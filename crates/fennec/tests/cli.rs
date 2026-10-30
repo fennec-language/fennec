@@ -596,12 +596,6 @@ fn dev_fallbacks_lists_what_isnt_native_hot_loops_first() {
     assert!(first.starts_with("bench/kernels/dicts.fen:7:"), "{printed}");
     assert!(first.contains("in `main` (in a loop)"), "{printed}");
     assert!(printed.contains("the interpreter calls the method `get`"), "{printed}");
-    assert!(
-        printed.contains(
-            "    counts[key] = counts.get(key, 0) + 1
-"
-        ),
-        "{printed}"
-    );
+    assert!(printed.contains("    counts[key] = counts.get(key, 0) + 1\n"), "{printed}");
     assert!(printed.ends_with("places aren't native\n"), "{printed}");
 }

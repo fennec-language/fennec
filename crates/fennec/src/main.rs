@@ -4,6 +4,7 @@
 
 mod aot;
 mod changes;
+mod fallbacks;
 mod fmt;
 mod repl;
 mod run;
@@ -46,6 +47,8 @@ fn main() -> ExitCode {
         ["dev", "tokens", path] => dev(fennec_syntax::dump::tokens, path),
         ["dev", "tree", path] => dev(fennec_syntax::dump::tree, path),
         ["dev", "check", path] => dev(check_dump, path),
+        ["dev", "fallbacks"] => on_big_stack(fallbacks::fallbacks, "."),
+        ["dev", "fallbacks", path] => on_big_stack(fallbacks::fallbacks, path),
         ["dev", "changes"] => changes::changes("."),
         ["dev", "changes", path] => changes::changes(path),
         ["--version" | "-V"] => {

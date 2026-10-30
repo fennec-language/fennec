@@ -21,8 +21,12 @@ pub struct Note {
 impl Lowerer<'_, '_> {
     /// Notes that the code at `span` isn't native, and why.
     pub(super) fn note(&mut self, span: Span, what: impl Into<String>) {
-        let note =
-            Note { function: self.current_key().to_owned(), span, what: what.into(), loops: self.loops.len() };
+        let note = Note {
+            function: self.current_key().to_owned(),
+            span,
+            what: what.into(),
+            loops: self.loops.len(),
+        };
         self.shared.notes.push(note);
     }
 }

@@ -286,7 +286,10 @@ impl Lowerer<'_, '_> {
             });
         }
         let (value, ty) = self.expr(object)?;
-        self.note(expr.span, format!("the runtime calls the method `{method}`, picked by the receiver's type"));
+        self.note(
+            expr.span,
+            format!("the runtime calls the method `{method}`, picked by the receiver's type"),
+        );
         let receiver = self.handle_of(value, ty, object.span)?;
         let type_id = self.help(Helper::TypeOf, &[receiver])?;
         let mut arms = Vec::new();

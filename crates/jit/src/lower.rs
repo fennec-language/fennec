@@ -20,6 +20,7 @@ mod inline;
 mod lists;
 mod matching;
 mod module;
+pub(crate) mod notes;
 pub(crate) mod object;
 mod objects;
 mod stmt;
@@ -85,6 +86,8 @@ pub(super) struct Shared {
     stack_limit: i64,
     /// The imported standard library modules, like `math`.
     modules: HashSet<String>,
+    /// Where compiled code isn't native.
+    notes: Vec<notes::Note>,
 }
 
 fn internal(err: impl std::fmt::Debug, span: Span) -> Diagnostic {
@@ -163,6 +166,7 @@ impl Shared {
             handed_over: 0,
             stack_limit,
             modules: program.modules.clone(),
+            notes: Vec::new(),
         }
     }
 }
@@ -238,6 +242,7 @@ fn lower_function(cx: &mut Cx<'_>, function: &Function<'_>) -> Result<(), Diagno
         tables.stmts.len(),
         tables.patterns.len(),
     ];
+    let notes = cx.shared.notes.len();
     match lower_with(cx, function, false) {
         Err(diagnostic) if diagnostic.message == NEEDS_FRAME => {
             cx.ctx.clear();
@@ -256,6 +261,7 @@ fn lower_function(cx: &mut Cx<'_>, function: &Function<'_>) -> Result<(), Diagno
             tables.exprs.truncate(exprs);
             tables.stmts.truncate(stmts);
             tables.patterns.truncate(patterns);
+            shared.notes.truncate(notes);
             if !function.prelude {
                 cx.shared.with_frames += 1;
             }

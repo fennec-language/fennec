@@ -8,9 +8,9 @@ use std::path::{Path, PathBuf};
 
 use fennec_jit::JitError;
 
-/// Examples the JIT must compile to native code, not hand back to the interpreter. The list
-/// grows as the JIT covers more of the language.
-const NATIVE: &[&str] = &["hello.fen", "numbers.fen", "errors/division_by_zero.fen", "errors/overflow.fen"];
+/// Examples the JIT may hand back to the interpreter whole, because it can't compile their
+/// `main` yet. Every other example must run natively.
+const INTERPRETED: &[&str] = &[];
 
 fn examples_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples")
@@ -90,7 +90,6 @@ fn the_jit_runs_examples_exactly_like_the_interpreter() {
     let dir = examples_dir();
     let mut paths = programs(&dir).unwrap();
     paths.extend(programs(&dir.join("errors")).unwrap());
-    let mut native = Vec::new();
     for path in paths {
         let name = path.strip_prefix(&dir).unwrap().to_string_lossy().replace('\\', "/");
         let source = fs::read_to_string(&path).unwrap();
@@ -105,7 +104,7 @@ fn the_jit_runs_examples_exactly_like_the_interpreter() {
             Err(JitError::Failed(diagnostic)) => Err(diagnostic.render(&shown_as, &source)),
             Err(JitError::Unsupported(why)) => {
                 assert!(
-                    !NATIVE.contains(&name.as_str()),
+                    INTERPRETED.contains(&name.as_str()),
                     "{name} should compile natively, but: {}",
                     why.message
                 );
@@ -113,9 +112,5 @@ fn the_jit_runs_examples_exactly_like_the_interpreter() {
             }
         };
         assert_eq!(actual, run(&source, &shown_as), "{name} ran differently as native code");
-        native.push(name);
-    }
-    for name in NATIVE {
-        assert!(native.iter().any(|ran| ran == name), "{name} isn't an example");
     }
 }

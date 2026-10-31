@@ -126,7 +126,7 @@ fn report(options: &Options, mut found: Found) -> ExitCode {
     }
     for result in found.results.iter().filter(|result| result.meets_floor()) {
         // A second twin's row is for comparison, and is never held to the floor.
-        if !result.target.as_ref().is_some_and(|target| target.enforced) && !result.kernel.ends_with(".std") {
+        if !result.target.as_ref().is_some_and(|target| target.enforced) && !result.kernel.contains('.') {
             println!(
                 "{} has reached the floor: mark it enforced in {}",
                 result.kernel,

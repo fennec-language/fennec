@@ -682,6 +682,31 @@ fn the_language_reference_is_up_to_date() {
     assert!(output.status.success(), "{}", text(&output.stderr));
 }
 
+#[test]
+fn the_reference_is_written_then_checked_and_a_stale_one_fails() {
+    let dir = scratch("reference").unwrap();
+    for folder in ["docs", "examples", "site/src/pages"] {
+        std::fs::create_dir_all(dir.join(folder)).unwrap();
+    }
+    std::fs::write(dir.join("docs/decisions.md"), "## Syntax\n\n**A rule.** Why.\n").unwrap();
+    std::fs::write(dir.join("examples/one.fen"), "# decision: A rule.\nx = 1\n").unwrap();
+    let page = dir.join("site/src/pages/reference.md");
+
+    let missing = fennec_in(&dir, &["dev", "reference", "--check"], "").unwrap();
+    assert_eq!(missing.status.code(), Some(1));
+    assert!(text(&missing.stderr).contains("out of date"), "{}", text(&missing.stderr));
+
+    assert!(fennec_in(&dir, &["dev", "reference"], "").unwrap().status.success());
+    assert!(std::fs::read_to_string(&page).unwrap().contains("**A rule.**"));
+    assert!(fennec_in(&dir, &["dev", "reference", "--check"], "").unwrap().status.success());
+
+    std::fs::write(dir.join("examples/one.fen"), "# decision: Another rule.\nx = 1\n").unwrap();
+    let stale = fennec_in(&dir, &["dev", "reference"], "").unwrap();
+    assert_eq!(stale.status.code(), Some(1));
+    assert!(text(&stale.stderr).contains("names a decision"), "{}", text(&stale.stderr));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// Every command the guidance tells an agent to run has to exist.
 #[test]
 fn the_guidance_names_only_commands_there_are() {

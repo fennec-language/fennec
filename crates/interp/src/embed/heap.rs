@@ -436,10 +436,19 @@ fn children_into(state: &State, block: &[u64], found: &mut Vec<u64>) {
             found.extend(super::dicts::children(state, block));
             return;
         }
-        if let Some(element) = super::lists::element_in(state, block)
-            && super::lists::owns_items(element)
-        {
-            found.extend(super::lists::items(block, 1).iter().copied().filter(|address| *address != 0));
+        if let Some(element) = super::lists::element_in(state, block) {
+            if super::lists::owns_items(element) {
+                found.extend(super::lists::items(block, 1).iter().copied().filter(|address| *address != 0));
+            } else {
+                // Items laid out in place, holding blocks of their own.
+                let held = super::lists::held_words(element);
+                if !held.is_empty() {
+                    let stride = element.words().max(1);
+                    for item in super::lists::items(block, stride).chunks(stride) {
+                        found.extend(held.iter().filter_map(|at| item.get(*at).copied()).filter(|address| *address != 0));
+                    }
+                }
+            }
         }
         return;
     }

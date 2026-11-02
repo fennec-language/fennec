@@ -54,9 +54,40 @@ pub(super) fn owns_items(element: &Element) -> bool {
     matches!(element, Element::Str | Element::Boxed(_) | Element::Maybe(_) | Element::List(_))
 }
 
+/// Where an item of this kind, laid out in place, holds blocks: each word's place in it.
+pub(super) fn held_words(element: &Element) -> Vec<usize> {
+    match element {
+        Element::Struct { fields, .. } => {
+            let mut found = Vec::new();
+            let mut at = 0;
+            for (_, field) in fields {
+                match field {
+                    Element::Str | Element::List(_) | Element::Boxed(_) => found.push(at),
+                    Element::Struct { .. } => found.extend(held_words(field).into_iter().map(|inner| inner + at)),
+                    _ => {}
+                }
+                at += field.words();
+            }
+            found
+        }
+        _ => Vec::new(),
+    }
+}
+
 /// One more owner for each block a list of this kind of item holds, for a new list that
 /// holds them too.
 fn retain_items(state: &mut State, element: &Element, words: &[u64]) {
+    let held = held_words(element);
+    if !held.is_empty() {
+        for item in words.chunks(element.words().max(1)) {
+            for at in &held {
+                if let Some(count) = item.get(*at).and_then(|word| state.heap.block_mut(*word)).and_then(|block| block.first_mut()) {
+                    *count += 1;
+                }
+            }
+        }
+        return;
+    }
     if !owns_items(element) {
         return;
     }

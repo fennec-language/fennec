@@ -58,6 +58,9 @@ pub struct Layouts {
     /// Whether a `Buffer[T]` is laid out as a list's block, for a backend that does its
     /// methods. Otherwise it's an object the interpreter holds.
     native_buffers: bool,
+    /// Whether a struct's string and list fields live inside it, so a struct holding them is
+    /// still plain: kept in place, its fields owned by whatever holds it.
+    inline_counted: bool,
     /// The types `Ty::Block` names, by number.
     blocks: std::cell::RefCell<Vec<Ty>>,
 }
@@ -108,7 +111,12 @@ impl Layouts {
             enums: HashMap::new(),
             definitions: definitions.iter().map(|(name, def)| (name.as_str(), def)).collect(),
         };
-        let mut layouts = Layouts { one_word_optionals: true, native_buffers: true, ..Layouts::default() };
+        let mut layouts = Layouts {
+            one_word_optionals: true,
+            native_buffers: true,
+            inline_counted: std::env::var_os("FENNEC_INLINE_STRUCTS").is_some(),
+            ..Layouts::default()
+        };
         for (name, def) in definitions {
             if let Written::Enum(cases) = def {
                 for (case, _) in cases {
@@ -132,17 +140,17 @@ impl Layouts {
         def: &Written,
         visiting: &mut Vec<String>,
     ) -> Option<Layout> {
-        let mut place = |fields: &[WrittenField], start: u32| {
+        let mut place = |fields: &[WrittenField], start: u32, holds: bool| {
             let mut typed = Vec::with_capacity(fields.len());
             for (field, ty, default) in fields {
-                typed.push((field.clone(), self.field_ty(sources, ty, visiting)?, default.clone()));
+                typed.push((field.clone(), self.field_ty(sources, ty, visiting, holds)?, default.clone()));
             }
             self.place_fields(typed, start)
         };
         match def {
             Written::Generator(_) => None,
             Written::Struct(fields) => {
-                let (fields, size) = place(fields, 0)?;
+                let (fields, size) = place(fields, 0, true)?;
                 Some(Layout {
                     name: name.to_owned(),
                     fields,
@@ -155,7 +163,7 @@ impl Layouts {
                 let mut placed = Vec::with_capacity(cases.len());
                 let mut size = WORD;
                 for (case, fields) in cases {
-                    let (fields, end) = place(fields, WORD)?;
+                    let (fields, end) = place(fields, WORD, false)?;
                     size = size.max(end);
                     placed.push(Case { name: case.clone(), fields });
                 }
@@ -240,7 +248,7 @@ impl Layouts {
             Some(structure) if !structure.rules => {
                 let mut fields = Vec::with_capacity(structure.fields.len());
                 for (field, ty) in &structure.fields {
-                    fields.push((field.clone(), self.field_ty(sources, ty, visiting)?, None));
+                    fields.push((field.clone(), self.field_ty(sources, ty, visiting, true)?, None));
                 }
                 let (fields, size) = self.place_fields(fields, 0)?;
                 Layout { name: name.to_owned(), fields, size: size.max(WORD), cases: None, boxed: false }
@@ -277,7 +285,7 @@ impl Layouts {
                 let ty = written_type(field.ty.as_ref()?);
                 fields.push((
                     field.name.clone(),
-                    self.field_ty(sources, &ty, visiting)?,
+                    self.field_ty(sources, &ty, visiting, false)?,
                     field.default.clone(),
                 ));
             }
@@ -289,12 +297,29 @@ impl Layouts {
     }
 
     /// How a plain field is held, laying out the type it names first.
-    fn field_ty(&mut self, sources: &Sources<'_>, ty: &Type, visiting: &mut Vec<String>) -> Option<Ty> {
+    fn field_ty(
+        &mut self,
+        sources: &Sources<'_>,
+        ty: &Type,
+        visiting: &mut Vec<String>,
+        holds: bool,
+    ) -> Option<Ty> {
         Some(match ty {
             Type::Int => Ty::Int,
             Type::Float => Ty::Float,
             Type::Bool => Ty::Bool,
             Type::Named(inner) => Ty::Struct(self.add(sources, inner, visiting)?),
+            Type::Str if holds && self.inline_counted => Ty::Str,
+            Type::List(item) if holds && self.inline_counted => {
+                let item = match item.as_ref() {
+                    Type::Int => Ty::Int,
+                    Type::Float => Ty::Float,
+                    Type::Bool => Ty::Bool,
+                    Type::Str => Ty::Str,
+                    _ => return None,
+                };
+                Ty::List(self.list_item(item)?)
+            }
             _ => return None,
         })
     }

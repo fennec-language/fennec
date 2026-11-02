@@ -146,7 +146,8 @@ impl Layouts {
         match def {
             Written::Generator(_) => None,
             Written::Struct(fields) => {
-                let (fields, size) = place(fields, 0, true)?;
+                // An `IdMap` is a block of its own, shared until it changes, like a list.
+                let (fields, size) = place(fields, 0, !name.starts_with("IdMap["))?;
                 Some(Layout {
                     name: name.to_owned(),
                     fields,

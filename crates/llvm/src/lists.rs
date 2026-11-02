@@ -66,7 +66,14 @@ impl Emit<'_, '_, '_> {
             self.retain_value(&value, kind);
         }
         self.store_field(kind, &value, at, access);
-        if !fresh {
+        // An inline struct in a local read only here moves its blocks over; any other gets
+        // another owner for each.
+        let moved =
+            matches!(operand, Operand::Local(local) if self.owns_inline(*local) && self.known.moves(*local));
+        if moved {
+            let text = self.text_of(kind);
+            self.line(&format!("store {text} zeroinitializer, ptr {value}"));
+        } else if !fresh {
             self.retain_inline(kind, at);
         }
         Ok(())
@@ -117,7 +124,9 @@ impl Emit<'_, '_, '_> {
         for field in &layout.fields {
             match Kind::from_ty(self.module.layouts, field.ty) {
                 Some(inner @ Kind::Struct(_)) => {
-                    found.extend(self.inline_blocks(&inner).into_iter().map(|(at, held)| (at + field.offset, held)));
+                    found.extend(
+                        self.inline_blocks(&inner).into_iter().map(|(at, held)| (at + field.offset, held)),
+                    );
                 }
                 Some(held) if held.counted() => found.push((field.offset, held)),
                 _ => {}
@@ -162,7 +171,8 @@ impl Emit<'_, '_, '_> {
             .collect();
         let block = if matches!(kind, Kind::Boxed(_)) { Some(self.new_block(id)?) } else { None };
         // Holding blocks, it's made beside what the local holds, which may be read for it.
-        let beside = (block.is_none() && !self.inline_blocks(&kind).is_empty()).then(|| self.place_for(&kind));
+        let beside =
+            (block.is_none() && !self.inline_blocks(&kind).is_empty()).then(|| self.place_for(&kind));
         let base = match (&block, &beside) {
             (Some(block), _) => self.offset(block, FIELDS_OFFSET),
             (None, Some(place)) => place.clone(),

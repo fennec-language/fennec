@@ -428,3 +428,29 @@ fn a_program_cant_extend_dict_or_set() {
         );
     }
 }
+
+const AREAS: &str = "interface Shape:
+    def area(self) -> float
+
+struct Square:
+    side = 1.0
+
+    def area(self) -> float:
+        self.side * self.side
+
+";
+
+#[test]
+fn a_parameter_typed_by_an_interface_takes_any_type_that_fits_it() {
+    let text = format!(
+        "{AREAS}def total(first: Shape, second: Shape) -> float:\n    first.area() + second.area()\n\n\
+         def main(stdout: Stdout):\n    stdout.print(total(Square(), Square(side=2.0)))\n"
+    );
+    assert_eq!(problems(&text), Vec::<String>::new());
+    let text = format!(
+        "{AREAS}def main(stdout: Stdout):\n    stdout.print(total(5))\n\ndef total(first: Shape) -> float:\n    first.area()\n"
+    );
+    assert_eq!(problems(&text), ["an int isn't a `Shape`: it has no `area(self) -> float` @ total(5)"]);
+    let text = format!("{AREAS}def size(shape: Shape) -> float:\n    shape.side\n");
+    assert_eq!(problems(&text), ["`Shape` has no field `side` @ shape.side"]);
+}

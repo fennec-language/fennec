@@ -1,0 +1,26 @@
+# A parameter whose type is an interface takes any type that has the interface's methods. Each
+# call is compiled for the type it's given, like any generic function.
+
+interface Shape:
+    def area(self) -> float
+
+struct Square:
+    side = 1.0
+
+    def area(self) -> float:
+        self.side * self.side
+
+struct Circle:
+    radius = 1.0
+
+    def area(self) -> float:
+        3.0 * self.radius * self.radius
+
+def total(first: Shape, second: Shape) -> float:
+    first.area() + second.area()
+
+def main(stdout: Stdout):
+    stdout.print(
+        total(Square(side=2.0), second=Circle()),
+        total(Circle(radius=2.0), second=Square()),
+    )

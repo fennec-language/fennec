@@ -267,7 +267,7 @@ impl<'p> Module<'_, 'p> {
     }
 
     /// Has the types a kind needs defined.
-    fn define_types(&mut self, kind: &Kind) {
+    pub(crate) fn define_types(&mut self, kind: &Kind) {
         match kind {
             Kind::Struct(id) => {
                 let mut lines = Vec::new();
@@ -947,6 +947,8 @@ impl Emit<'_, '_, '_> {
 
     /// Reads a value of this kind from inside something, as a number or a block's address.
     pub(crate) fn load_field(&mut self, kind: &Kind, at: &str, access: &str) -> String {
+        // A struct held in place inside something no local holds may be new to this module.
+        self.module.define_types(kind);
         let memory = kind.memory(self.module.layouts);
         let held = self.temp();
         self.line(&format!("{held} = load {memory}, ptr {at}{access}"));
@@ -960,6 +962,7 @@ impl Emit<'_, '_, '_> {
 
     /// Writes a value inside something: a number as a word, or what's at a slot, in memory.
     pub(crate) fn store_field(&mut self, kind: &Kind, value: &str, at: &str, access: &str) {
+        self.module.define_types(kind);
         let memory = kind.memory(self.module.layouts);
         if kind.in_memory() {
             let held = self.temp();

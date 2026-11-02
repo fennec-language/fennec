@@ -199,7 +199,8 @@ impl Emit<'_, '_, '_> {
                 let mut text = self.literal(if tuple { "(" } else { "" });
                 self.retain(&text);
                 if !tuple {
-                    let name = self.literal(&format!("{}(", layout.name));
+                    // A program's own type named like one of std's is marked apart inside, not when shown.
+                    let name = self.literal(&format!("{}(", layout.name.trim_end_matches('\'')));
                     text = self.joined(&text, &name, false);
                 }
                 for (at, field) in layout.fields.iter().enumerate() {

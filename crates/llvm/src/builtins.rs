@@ -374,7 +374,7 @@ impl Emit<'_, '_, '_> {
             Some(dest) if held.in_memory() => self.assign_memory(dest, &value, ""),
             Some(dest) => self.assign(dest, &value),
             None if held.counted() => {
-                self.release(&value);
+                self.release_kind(&value, &held);
                 Ok(())
             }
             None => Ok(()),
@@ -421,7 +421,7 @@ impl Emit<'_, '_, '_> {
             Some(_) if held.in_memory() => Ok(()),
             Some(dest) => self.assign(dest, &value),
             None if held.counted() => {
-                self.release(&value);
+                self.release_kind(&value, &held);
                 Ok(())
             }
             None => Ok(()),
@@ -452,7 +452,7 @@ impl Emit<'_, '_, '_> {
         self.line(&format!("br i1 {gone}, label %{drop}, label %{keep}"));
         self.start_block(&drop);
         if held.counted() {
-            self.release(&value);
+            self.release_kind(&value, &held);
         }
         self.line(&format!("br label %{next}"));
         self.start_block(&keep);

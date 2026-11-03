@@ -379,7 +379,7 @@ impl Emit<'_, '_, '_> {
         };
         let value_kind = self.word_kind(value_word).ok_or("a dict value this backend doesn't take yet")?;
         let optional = self.kind_of(dest)?.clone();
-        if matches!(optional, Kind::Maybe(_)) {
+        if matches!(optional, Kind::Maybe(_) | Kind::MaybeText) {
             let key = self.key_value(key, key_word)?;
             let entry = self.find(&dict, key_word, &key);
             self.remember_entry(&looked_up, &entry);
@@ -581,7 +581,7 @@ impl Emit<'_, '_, '_> {
         self.line(&format!("br label %{done}"));
         self.start_block(&found);
         let optional = self.kind_of(dest)?.clone();
-        if matches!(optional, Kind::Maybe(_)) {
+        if matches!(optional, Kind::Maybe(_) | Kind::MaybeText) {
             self.read_into(dest, &value_kind, &value_at, "")?;
         } else {
             let (number, fields) = self.case_of(&optional, "Some")?;

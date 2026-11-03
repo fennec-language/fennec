@@ -1496,6 +1496,9 @@ impl Emit<'_, '_, '_> {
         if let Some(done) = self.loop_builtin(dest, name, args, span) {
             return done;
         }
+        if let Some(done) = self.conversion(dest, name, args, span) {
+            return done;
+        }
         let first = args.first();
         match name {
             "Stdout.print" => self.print(args.get(1..).unwrap_or_default()),

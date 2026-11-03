@@ -1521,12 +1521,24 @@ fn fails_itself(function: &Function, known: &Analysis) -> bool {
             (Some(Type::Int), BinOp::Add | BinOp::Sub | BinOp::Mul) => !known.is_safe(*dest),
             (Some(Type::Int), BinOp::FloorDiv | BinOp::Mod | BinOp::Div) => !matches!(rhs, Operand::Int(1..)),
             (Some(Type::Float), BinOp::Div | BinOp::FloorDiv | BinOp::Mod) => !known.is_nonzero(rhs),
-            (Some(Type::Int), BinOp::Pow) => true,
+            (Some(Type::Int), BinOp::Pow | BinOp::ShiftLeft | BinOp::ShiftRight) => true,
+            // Items may order by a type's own `<`, which can fail.
+            (Some(Type::List(_)), BinOp::Lt | BinOp::LtEq | BinOp::Gt | BinOp::GtEq) => true,
             _ => false,
         },
         InstKind::Unary { dest, op: UnaryOp::Neg, value } => {
             function.type_of(value) == Some(Type::Int) && !known.is_safe(*dest)
         }
+        // A capability's method runs in the runtime, which can fail it, as when it's narrowed.
+        InstKind::Builtin { args, .. }
+            if args.first().and_then(|first| function.type_of(first)).is_some_and(
+                |ty| matches!(&ty, Type::Named(name) if fennec_layout::Cap::named(name).is_some()),
+            ) =>
+        {
+            true
+        }
+        InstKind::Builtin { name, .. } if name.starts_with("crypto.") => true,
+        InstKind::Builtin { name, .. } if name.starts_with("json.") || name.starts_with("toml.") => true,
         InstKind::Builtin { name, .. } => {
             matches!(
                 name.as_str(),
@@ -1548,6 +1560,21 @@ fn fails_itself(function: &Function, known: &Analysis) -> bool {
                     | "result.expect"
                     | "dict.pop"
                     | "random.random_int"
+                    | "random_choice"
+                    | "random.random_choice"
+                    | "int"
+                    | "math.floor"
+                    | "math.ceil"
+                    | "round"
+                    | "range"
+                    | "max"
+                    | "min"
+                    | "max.key"
+                    | "min.key"
+                    | "list.remove"
+                    | "main.result"
+                    | "toml.dumps"
+                    | "toml.loads"
                     | "Regex.replace"
                     | "Regex.split"
                     | "Regex.find_all"

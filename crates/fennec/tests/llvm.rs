@@ -1349,6 +1349,9 @@ fn string_keys_in_place_match_the_jit() -> std::io::Result<()> {
         counts[word] = (counts.get(word) else 0) + 1
     stdout.print(counts.len(), counts[""], counts["abc"], counts[held], counts[letters[:23]], counts[letters[:24]])
     stdout.print(counts.pop("the"), counts.pop(letters[:24]), counts.len())
+    counts["the"] = 7
+    counts[letters[:24]] = 8
+    stdout.print(counts["the"], counts[letters[:24]], counts.len(), list(counts.keys())[-2:])
     mut order: list[str] = []
     for key in counts.keys():
         if key.len() < 3:

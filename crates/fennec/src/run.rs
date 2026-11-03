@@ -94,7 +94,11 @@ fn built_and_run(
     } else {
         program
     };
-    let executable = std::env::temp_dir().join(format!("fennec-run-{}", std::process::id()));
+    let executable = std::env::temp_dir().join(format!(
+        "fennec-run-{}{}",
+        std::process::id(),
+        std::env::consts::EXE_SUFFIX
+    ));
     crate::aot::executable(program, &executable, false)?;
     let ran = std::process::Command::new(&executable).args(arguments).status();
     let _ = std::fs::remove_file(&executable);

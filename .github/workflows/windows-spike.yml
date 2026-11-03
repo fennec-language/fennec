@@ -1,0 +1,44 @@
+name: Windows LLVM spike
+on:
+  push:
+    branches: ["spike/windows-llvm"]
+permissions:
+  contents: read
+jobs:
+  spike:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup component add llvm-tools-preview
+      - name: The MSVC linker's environment
+        shell: pwsh
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" >nul && set" | ForEach-Object {
+            if ($_ -match '^(LIB|LIBPATH|PATH)=(.*)$') { "$($matches[1])=$($matches[2])" >> $env:GITHUB_ENV }
+          }
+      - run: cargo build --locked -p fennec -p fennec-runtime
+      - name: Try the examples
+        shell: pwsh
+        run: |
+          (Get-Command link.exe).Source
+          Get-ChildItem target\debug\*.lib | ForEach-Object { $_.Name }
+          $built = 0; $right = 0; $wrong = @(); $refused = @{}
+          $programs = Get-ChildItem examples\*.fen | Where-Object { Test-Path ($_.FullName -replace '\.fen$','.out') }
+          foreach ($program in $programs) {
+            $out = "$env:RUNNER_TEMP\$($program.BaseName).exe"
+            $said = & target\debug\fennec.exe build --llvm $program.FullName -o $out 2>&1 | Out-String
+            if ($LASTEXITCODE -ne 0) { $first = ($said -split "`n")[0]; $refused[$first] = 1 + [int]$refused[$first]; continue }
+            $built++
+            $ran = & $out 2>&1 | Out-String
+            $want = (Get-Content -Raw ($program.FullName -replace '\.fen$','.out'))
+            if (($ran -replace "`r`n","`n").TrimEnd() -eq ($want -replace "`r`n","`n").TrimEnd()) { $right++ }
+            else { $wrong += "$($program.Name) (exit $LASTEXITCODE): $(($ran -split "`n" | Select-Object -First 3) -join ' | ')" }
+          }
+          "built $built of $($programs.Count), printed the right thing $right"
+          "--- wrong"; $wrong | Select-Object -First 25
+          "--- refused or failed to build"; $refused.GetEnumerator() | Sort-Object Value -Descending | Select-Object -First 25 | ForEach-Object { "$($_.Value)  $($_.Key)" }
+          if ($right -lt 1) { exit 1 }

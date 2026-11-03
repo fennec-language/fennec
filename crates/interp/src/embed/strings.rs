@@ -731,3 +731,81 @@ pub extern "C" fn split(address: i64, separator: i64, start: i64, end: i64) -> i
         super::lists::write_list(state, &element, &parts).ok_or_else(|| lost(start, end))
     })
 }
+
+#[cfg(test)]
+mod place_tests {
+    use std::rc::Rc;
+
+    use super::super::text::inline_bytes;
+    use super::super::{Tables, finish, heap, start, with};
+    use super::{index_text, slice};
+    use crate::packed::Element;
+
+    fn begin() {
+        let tables = Tables { shapes: vec![Rc::new(Element::Str)], ..Tables::default() };
+        start(&fennec_syntax::Module { items: Vec::new() }, tables, crate::Inputs::default()).unwrap();
+    }
+
+    fn character(text: i64, at: i64) -> String {
+        let bytes = inline_bytes(&index_text(text, at, 0, 0).words).unwrap_or_default();
+        String::from_utf8(bytes).unwrap_or_default()
+    }
+
+    fn kept() -> (usize, usize, usize) {
+        with(|state| {
+            let cursor = state.heap.cursor();
+            (cursor.address, cursor.chars, cursor.bytes)
+        })
+    }
+
+    #[test]
+    fn reading_keeps_the_place_it_got_to_and_finds_each_character_from_it() {
+        begin();
+        let wide = "a\u{e9}b\u{65e5}c\u{1f98a}d long enough to have a block of its own";
+        let text = with(|state| heap::text_address(state, wide));
+        let at = usize::try_from(text).unwrap();
+        let all: Vec<char> = wide.chars().collect();
+        for (number, expected) in all.iter().enumerate().rev() {
+            assert_eq!(character(text, i64::try_from(number).unwrap()), expected.to_string());
+        }
+        for (number, expected) in wide.chars().enumerate() {
+            assert_eq!(character(text, i64::try_from(number).unwrap()), expected.to_string());
+            let place = wide.char_indices().nth(number).map(|(place, _)| place).unwrap();
+            assert_eq!(kept(), (at, number, place));
+        }
+        assert_eq!(character(text, -1), wide.chars().last().unwrap().to_string());
+        finish();
+    }
+
+    #[test]
+    fn a_place_is_forgotten_only_when_its_own_string_goes() {
+        begin();
+        let wide = "\u{e9} a string long enough to have a block of its own";
+        let text = with(|state| heap::text_address(state, wide));
+        let other = with(|state| heap::text_address(state, "\u{e9} another one, also with a block of its own"));
+        character(text, 5);
+        let at = usize::try_from(text).unwrap();
+        // Letting go of another string leaves it.
+        heap::free_text(other);
+        assert_eq!(kept().0, at);
+        heap::free_text(text);
+        assert_eq!(kept(), (0, 0, 0));
+        finish();
+    }
+
+    #[test]
+    fn a_slice_of_a_string_that_isnt_ascii_is_counted_in_characters() {
+        begin();
+        let wide = "a\u{e9}b\u{65e5}c\u{1f98a}d long enough to have a block of its own";
+        let text = with(|state| heap::text_address(state, wide));
+        let part = slice(text, 1, 6, 0, 0);
+        with(|state| {
+            assert_eq!(super::text(state, part).as_deref(), Some("\u{e9}b\u{65e5}c\u{1f98a}"));
+        });
+        let tail = slice(text, -3, i64::MIN, 0, 0);
+        with(|state| assert_eq!(super::text(state, tail).as_deref(), Some("own")));
+        let empty = slice(text, 5, 2, 0, 0);
+        with(|state| assert_eq!(super::text(state, empty).as_deref(), Some("")));
+        finish();
+    }
+}

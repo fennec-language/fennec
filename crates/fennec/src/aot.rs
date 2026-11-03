@@ -112,8 +112,13 @@ fn llvm_objects(
     let checked =
         fennec_check::check(&reached).map_err(|_| "the program didn't check once trimmed".to_owned())?;
     let lowered = fennec_ir::lower(&reached, &checked);
-    if let Some(skipped) = lowered.not_lowered.first() {
-        return Err(format!("`{}` isn't lowered yet: {}", skipped.function, skipped.why));
+    if !lowered.not_lowered.is_empty() {
+        let skipped: Vec<String> = lowered
+            .not_lowered
+            .iter()
+            .map(|skipped| format!("`{}` isn't lowered yet: {}", skipped.function, skipped.why))
+            .collect();
+        return Err(skipped.join("\n"));
     }
     let cpu = if BASELINE.load(std::sync::atomic::Ordering::Relaxed) {
         fennec_llvm::Cpu::Baseline

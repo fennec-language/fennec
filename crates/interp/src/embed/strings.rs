@@ -203,7 +203,8 @@ pub extern "C" fn index(address: i64, at: i64, start: i64, end: i64) -> i64 {
 pub extern "C" fn index_text(address: i64, at: i64, start: i64, end: i64) -> super::text::Text {
     attempt(|state: &mut State| {
         let found = u64::try_from(address).ok().and_then(|address| state.heap.block(address));
-        let block = found.filter(|block| super::heap::is_text(state, block)).ok_or_else(|| lost(start, end))?;
+        let block =
+            found.filter(|block| super::heap::is_text(state, block)).ok_or_else(|| lost(start, end))?;
         let (length, chars) = lengths(block);
         let count = i64::try_from(chars).map_err(|_| lost(start, end))?;
         let wanted = if at < 0 { at + count } else { at };
@@ -215,7 +216,8 @@ pub extern "C" fn index_text(address: i64, at: i64, start: i64, end: i64) -> sup
         }
         let words = block.get(TEXT_HEADER_WORDS..).unwrap_or_default();
         let known = state.heap.cursor();
-        let kept = (known.address == usize::try_from(address).unwrap_or(0)).then_some((known.chars, known.bytes));
+        let kept =
+            (known.address == usize::try_from(address).unwrap_or(0)).then_some((known.chars, known.bytes));
         let place = if length == usize::try_from(chars).unwrap_or(0) {
             wanted
         } else {
@@ -298,7 +300,8 @@ fn walk_to_char(
     kept: Option<(usize, usize)>,
     wanted: usize,
 ) -> usize {
-    let byte = |place: usize| words.get(place / 8).and_then(|word| word.to_le_bytes().get(place % 8).copied());
+    let byte =
+        |place: usize| words.get(place / 8).and_then(|word| word.to_le_bytes().get(place % 8).copied());
     // Every byte but a continuation byte starts a character.
     let continues = |place: usize| byte(place).is_some_and(|byte| byte & 0xC0 == 0x80);
     let mut here = (0_usize, 0_usize);
@@ -782,7 +785,8 @@ mod place_tests {
         begin();
         let wide = "\u{e9} a string long enough to have a block of its own";
         let text = with(|state| heap::text_address(state, wide));
-        let other = with(|state| heap::text_address(state, "\u{e9} another one, also with a block of its own"));
+        let other =
+            with(|state| heap::text_address(state, "\u{e9} another one, also with a block of its own"));
         character(text, 5);
         let at = usize::try_from(text).unwrap();
         // Letting go of another string leaves it.

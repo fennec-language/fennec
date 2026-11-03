@@ -220,6 +220,15 @@ pub fn compile_whole(
         Command::new(&tools.opt)
             .arg(format!("-passes=internalize,{}", pipeline()))
             .arg("-internalize-public-api-list=main")
+            // Experiment: `FENNEC_PGO=gen` instruments, `FENNEC_PGO=use:<profdata>` uses a profile.
+            .args(match std::env::var("FENNEC_PGO").ok().as_deref() {
+                Some("gen") => vec!["-pgo-kind=pgo-instr-gen-pipeline".to_owned()],
+                Some(other) if other.starts_with("use:") => vec![
+                    "-pgo-kind=pgo-instr-use-pipeline".to_owned(),
+                    format!("-profile-file={}", other.trim_start_matches("use:")),
+                ],
+                _ => Vec::new(),
+            })
             .arg(&whole)
             .arg("-o")
             .arg(&optimized),

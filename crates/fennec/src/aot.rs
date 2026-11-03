@@ -172,6 +172,7 @@ fn link_objects(objects: &[Vec<u8>], output: &Path, runtime_in: bool) -> Result<
     let linked = Command::new("cc")
         .args(&paths)
         .arg(&runtime)
+        .args(std::env::var_os("FENNEC_PGO_RUNTIME"))
         .args(SYSTEM_LIBRARIES)
         // `FENNEC_SANITIZE=address` links in AddressSanitizer's runtime.
         .args(fennec_llvm::sanitizing().then_some("-fsanitize=address"))
@@ -211,6 +212,7 @@ fn link(object: &[u8], output: &Path) -> Result<std::time::Duration, String> {
     let linked = Command::new("cc")
         .arg(&object_path)
         .arg(&runtime)
+        .args(std::env::var_os("FENNEC_PGO_RUNTIME"))
         .args(SYSTEM_LIBRARIES)
         .arg("-o")
         .arg(output)

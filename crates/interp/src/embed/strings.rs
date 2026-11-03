@@ -198,6 +198,56 @@ pub extern "C" fn index(address: i64, at: i64, start: i64, end: i64) -> i64 {
     byte.map_or(0, |byte| char_at(address, byte))
 }
 
+/// `text[at]` as a header, for native code holding strings as headers: no block is made for the
+/// character, as one of four bytes or fewer is always inline, and the block's found only once.
+pub extern "C" fn index_text(address: i64, at: i64, start: i64, end: i64) -> super::text::Text {
+    attempt(|state: &mut State| {
+        let found = u64::try_from(address).ok().and_then(|address| state.heap.block(address));
+        let block = found.filter(|block| super::heap::is_text(state, block)).ok_or_else(|| lost(start, end))?;
+        let (length, chars) = lengths(block);
+        let count = i64::try_from(chars).map_err(|_| lost(start, end))?;
+        let wanted = if at < 0 { at + count } else { at };
+        let Ok(wanted) = usize::try_from(wanted).map(|wanted| wanted.min(usize::MAX - 1)) else {
+            return out_of_range(state, address, at, (start, end)).map(|()| super::text::Text::default());
+        };
+        if wanted >= usize::try_from(chars).unwrap_or(0) {
+            return out_of_range(state, address, at, (start, end)).map(|()| super::text::Text::default());
+        }
+        let words = block.get(TEXT_HEADER_WORDS..).unwrap_or_default();
+        let known = state.heap.cursor();
+        let kept = (known.address == usize::try_from(address).unwrap_or(0)).then_some((known.chars, known.bytes));
+        let place = if length == usize::try_from(chars).unwrap_or(0) {
+            wanted
+        } else {
+            walk_to_char(words, (length, usize::try_from(chars).unwrap_or(0)), kept, wanted)
+        };
+        let byte = |at: usize| words.get(at / 8).and_then(|word| word.to_le_bytes().get(at % 8).copied());
+        let lead = byte(place).ok_or_else(|| lost(start, end))?;
+        let width: u8 = match lead {
+            0xF0.. => 4,
+            0xE0.. => 3,
+            0xC0.. => 2,
+            _ => 1,
+        };
+        let mut first = 0_u64;
+        for offset in 0..usize::from(width) {
+            first |= u64::from(byte(place + offset).unwrap_or(0)) << (offset * 8);
+        }
+        if length != usize::try_from(chars).unwrap_or(0) {
+            let address = usize::try_from(address).unwrap_or(0);
+            state.heap.set_cursor(super::heap::Cursor { address, chars: wanted, bytes: place });
+        }
+        Ok(super::text::Text { words: super::text::inline_word(first, width) })
+    })
+}
+
+/// The failure for an index past either end of a string, as the interpreter's says it.
+fn out_of_range(state: &State, address: i64, at: i64, (start, end): (i64, i64)) -> Result<(), Diagnostic> {
+    let whole = text(state, address).ok_or_else(|| lost(start, end))?;
+    crate::ops::index(&Value::str(&whole), &Value::Int(at), span(start, end))?;
+    Err(lost(start, end))
+}
+
 /// Where the `at`th character starts, in bytes, reading none of the text for ASCII. An index
 /// past either end fails as the interpreter's does.
 fn byte_of_char(
@@ -229,17 +279,30 @@ fn byte_of_char(
 /// found. So reading a string in order takes a step for each character.
 fn place_of_char(state: &mut State, address: i64, wanted: usize) -> Option<usize> {
     let at = usize::try_from(address).ok()?;
-    let cursor = state.heap.cursor();
+    let known = state.heap.cursor();
     let block = state.heap.block(u64::try_from(address).ok()?)?;
     let (length, chars) = lengths(block);
     let chars = usize::try_from(chars).ok()?;
     let words = block.get(TEXT_HEADER_WORDS..)?;
-    let byte =
-        |place: usize| words.get(place / 8).and_then(|word| word.to_le_bytes().get(place % 8).copied());
+    let kept = (known.address == at).then_some((known.chars, known.bytes));
+    let place = walk_to_char(words, (length, chars), kept, wanted);
+    state.heap.set_cursor(super::heap::Cursor { address: at, chars: wanted, bytes: place });
+    Some(place)
+}
+
+/// Where a character starts in a string's words, from the nearest of its start, its end and a
+/// place already known.
+fn walk_to_char(
+    words: &[u64],
+    (length, chars): (usize, usize),
+    kept: Option<(usize, usize)>,
+    wanted: usize,
+) -> usize {
+    let byte = |place: usize| words.get(place / 8).and_then(|word| word.to_le_bytes().get(place % 8).copied());
     // Every byte but a continuation byte starts a character.
     let continues = |place: usize| byte(place).is_some_and(|byte| byte & 0xC0 == 0x80);
     let mut here = (0_usize, 0_usize);
-    for known in [(chars, length), if cursor.address == at { (cursor.chars, cursor.bytes) } else { (0, 0) }] {
+    for known in [Some((chars, length)), kept].into_iter().flatten() {
         if known.0.abs_diff(wanted) < here.0.abs_diff(wanted) {
             here = known;
         }
@@ -253,14 +316,13 @@ fn place_of_char(state: &mut State, address: i64, wanted: usize) -> Option<usize
         char_at += 1;
     }
     while char_at > wanted {
-        place -= 1;
+        place = place.saturating_sub(1);
         while place > 0 && continues(place) {
             place -= 1;
         }
         char_at -= 1;
     }
-    state.heap.set_cursor(super::heap::Cursor { address: at, chars: wanted, bytes: place });
-    Some(place)
+    place
 }
 
 /// A new string with the characters `from..to` of one that isn't ASCII, Python's clamping and

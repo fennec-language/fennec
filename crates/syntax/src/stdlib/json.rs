@@ -5,7 +5,7 @@ use super::Module;
 
 pub(crate) const MODULE: Module = Module {
     name: "json",
-    names: &["loads", "dumps", "ParseError", "JsonNames", "JsonExtra"],
+    names: &["loads", "dumps", "ParseError", "JsonNames", "JsonExtra", "JsonWriter", "JsonReader"],
     source: include_str!("json.fen"),
     gives: &[],
 };

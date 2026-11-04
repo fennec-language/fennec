@@ -1,3 +1,5 @@
+from std.intrinsics import text_byte, text_part, text_size
+
 ## How field names are spelled in JSON, set with `names=`. `snake_case` writes them as the
 ## program does. The keys of a dict are written as they are.
 enum JsonNames:
@@ -10,3 +12,339 @@ enum JsonNames:
 enum JsonExtra:
     error
     ignore
+
+struct JsonWriter:
+    text = ""
+    first = True
+
+    def int(mut self, value: int):
+        self.text += str(value)
+
+    def float(mut self, value: float):
+        self.text += str(value)
+
+    def bool(mut self, value: bool):
+        self.text += "true" if value else "false"
+
+    def text(mut self, value: str):
+        self.text += "\""
+        size = text_size(value)
+        mut start = 0
+        mut at = 0
+        while at < size:
+            b = text_byte(value, at)
+            if b >= 32 and b != 34 and b != 92 and b != 127:
+                at += 1
+            else:
+                self.text += text_part(value, start, at)
+                self.text += _escaped(b)
+                at += 1
+                start = at
+        if start == 0:
+            self.text += value
+        else:
+            self.text += text_part(value, start, size)
+        self.text += "\""
+
+    def none(mut self):
+        self.text += "null"
+
+    def value[T: Serializable](mut self, x: T):
+        x.serialize(mut self)
+
+    def renamed[T: Serializable](mut self, key: str, x: T):
+        self.field(key, x)
+
+    def sequence[T: Serializable](mut self, items: list[T]):
+        self.text += "["
+        mut first = True
+        for item in items:
+            if not first:
+                self.text += ", "
+            first = False
+            item.serialize(mut self)
+        self.text += "]"
+
+    def map[K: Serializable, V: Serializable](mut self, pairs: list[(K, V)]):
+        self.text += "{"
+        mut first = True
+        for key, value in pairs:
+            if not first:
+                self.text += ", "
+            first = False
+            key.serialize(mut self)
+            self.text += ": "
+            value.serialize(mut self)
+        self.text += "}"
+
+    def record(mut self, name: str, count: int):
+        self.text += "{"
+        self.first = True
+
+    def field[T: Serializable](mut self, key: str, x: T):
+        if not self.first:
+            self.text += ", "
+        self.text += "\""
+        self.text += key
+        self.text += "\": "
+        x.serialize(mut self)
+        self.first = False
+
+    def end(mut self):
+        self.text += "}"
+        self.first = False
+
+    def case(mut self, name: str, case: str):
+        self.text += "\""
+        self.text += case
+        self.text += "\""
+
+    def case_record(mut self, name: str, case: str, count: int):
+        self.text += "{\""
+        self.text += case
+        self.text += "\": {"
+        self.first = True
+
+struct JsonReader:
+    source: str
+    at = 0
+    place = 0
+    first = True
+    in_key = False
+    closes = 0
+
+    def oops(self, message: str) -> ParseError:
+        ParseError(message=message, line=1, column=self.at)
+
+    def space(mut self):
+        while True:
+            b = text_byte(self.source, self.at)
+            if b != 32 and b != 10 and b != 13 and b != 9:
+                return
+            self.at += 1
+
+    def peek(mut self) -> int:
+        self.space()
+        text_byte(self.source, self.at)
+
+    def int(mut self) -> int fails ParseError:
+        mut b = self.peek()
+        mut negative = False
+        if b == 45:
+            negative = True
+            self.at += 1
+            b = self.peek()
+        if b < 48 or b > 57:
+            fail self.oops("expected an int")
+        mut value = 0
+        while b >= 48 and b <= 57:
+            value = value * 10 + b - 48
+            self.at += 1
+            b = text_byte(self.source, self.at)
+        -value if negative else value
+
+    def float(mut self) -> float fails ParseError:
+        mut b = self.peek()
+        mut negative = False
+        if b == 45:
+            negative = True
+            self.at += 1
+            b = self.peek()
+        if b < 48 or b > 57:
+            fail self.oops("expected a float")
+        mut whole = 0
+        while b >= 48 and b <= 57:
+            whole = whole * 10 + b - 48
+            self.at += 1
+            b = text_byte(self.source, self.at)
+        mut places = 1
+        if b == 46:
+            self.at += 1
+            b = text_byte(self.source, self.at)
+            while b >= 48 and b <= 57:
+                whole = whole * 10 + b - 48
+                places *= 10
+                self.at += 1
+                b = text_byte(self.source, self.at)
+        value = float(whole) / float(places)
+        -value if negative else value
+
+    def bool(mut self) -> bool fails ParseError:
+        b = self.peek()
+        if b == 116:
+            self.at += 4
+            return True
+        if b == 102:
+            self.at += 5
+            return False
+        fail self.oops("expected a bool")
+
+    def text(mut self) -> str fails ParseError:
+        if self.peek() != 34:
+            fail self.oops("expected a string")
+        self.at += 1
+        start = self.at
+        mut plain = True
+        while True:
+            b = text_byte(self.source, self.at)
+            if b == 34:
+                break
+            if b < 0:
+                fail self.oops("unended string")
+            if b == 92:
+                plain = False
+                self.at += 1
+            self.at += 1
+        words = text_part(self.source, start, self.at)
+        self.at += 1
+        if plain:
+            return words
+        _unescaped(words)
+
+    def none(mut self) -> bool fails ParseError:
+        if self.peek() == 110:
+            self.at += 4
+            return True
+        False
+
+    def value[T: Deserializable](mut self) -> T fails ParseError:
+        T.deserialize(mut self)?
+
+    def sequence[T: Deserializable](mut self) -> list[T] fails ParseError:
+        if self.peek() != 91:
+            fail self.oops("expected an array")
+        self.at += 1
+        mut found = list[T]()
+        if self.peek() == 93:
+            self.at += 1
+            return found
+        while True:
+            found.append(T.deserialize(mut self)?)
+            b = self.peek()
+            self.at += 1
+            if b == 93:
+                return found
+            if b != 44:
+                fail self.oops("expected , or ]")
+
+    def map[K: Deserializable, V: Deserializable](mut self) -> list[(K, V)] fails ParseError:
+        if self.peek() != 123:
+            fail self.oops("expected an object")
+        self.at += 1
+        mut found = list[(K, V)]()
+        if self.peek() == 125:
+            self.at += 1
+            return found
+        while True:
+            key = K.deserialize(mut self)?
+            if self.peek() != 58:
+                fail self.oops("expected :")
+            self.at += 1
+            value = V.deserialize(mut self)?
+            found.append((key, value))
+            b = self.peek()
+            self.at += 1
+            if b == 125:
+                return found
+            if b != 44:
+                fail self.oops("expected , or }")
+
+    def record(mut self, name: str) fails ParseError:
+        if self.peek() != 123:
+            fail self.oops("expected an object")
+        self.at += 1
+        self.first = True
+
+    def next_field(mut self, fields: list[(str, bool)]) -> bool fails ParseError:
+        mut b = self.peek()
+        if self.first:
+            self.first = False
+            if b == 125:
+                self.at += 1
+                return False
+        else:
+            if b == 125:
+                self.at += 1
+                return False
+            if b != 44:
+                fail self.oops("expected , or }")
+            self.at += 1
+        key = self.text()?
+        if self.peek() != 58:
+            fail self.oops("expected :")
+        self.at += 1
+        mut at = 0
+        for name, _ in fields:
+            if name == key:
+                self.place = at
+                self.first = False
+                return True
+            at += 1
+        fail self.oops("unknown field")
+
+    def field_at(self) -> int:
+        self.place
+
+    def missing(self, name: str) -> ParseError:
+        ParseError(message=f"`{name}` is missing", line=0, column=0)
+
+    def case(mut self, name: str, cases: list[str]) -> int fails ParseError:
+        b = self.peek()
+        if b == 123:
+            self.at += 1
+            key = self.text()?
+            if self.peek() != 58:
+                fail self.oops("expected :")
+            self.at += 1
+            mut at = 0
+            for one in cases:
+                if one == key:
+                    return at
+                at += 1
+            fail self.oops("no such case")
+        key = self.text()?
+        mut at = 0
+        for one in cases:
+            if one == key:
+                return at
+            at += 1
+        fail self.oops("no such case")
+
+    def end_case(mut self) fails ParseError:
+        if self.peek() != 125:
+            fail self.oops("expected }")
+        self.at += 1
+
+def _unescaped(words: str) -> str:
+    mut out = list[str]()
+    mut escaped = False
+    for c in words:
+        if escaped:
+            out.append("\n" if c == "n" else c)
+            escaped = False
+        elif c == "\\":
+            escaped = True
+        else:
+            out.append(c)
+    "".join(out)
+
+## How a byte JSON can't hold as it is gets written.
+def _escaped(b: int) -> str:
+    match b:
+        case 34:
+            "\\\""
+        case 92:
+            "\\\\"
+        case 10:
+            "\\n"
+        case 13:
+            "\\r"
+        case 9:
+            "\\t"
+        case 8:
+            "\\b"
+        case 12:
+            "\\f"
+        case _:
+            digits = "0123456789abcdef"
+            f"\\u00{digits[b // 16]}{digits[b % 16]}"

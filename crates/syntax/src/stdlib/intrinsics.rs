@@ -1,4 +1,4 @@
-//! `std.intrinsics`: the machine operations `int` and `float` stand on, for the standard
+//! `std.intrinsics`: the machine operations `int`, `float` and `str` stand on, for the standard
 //! library alone.
 
 use super::Module;
@@ -34,6 +34,9 @@ pub(crate) const MODULE: Module = Module {
         "float_lt",
         "float_to_int",
         "float_bits",
+        "text_byte",
+        "text_size",
+        "text_part",
     ],
     source: include_str!("intrinsics.fen"),
     gives: &[],

@@ -1,0 +1,70 @@
+name: Windows license probe
+on:
+  push:
+    branches: ["spike/windows-licenses"]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup set default-host x86_64-pc-windows-gnu
+      - run: rustup component add llvm-tools-preview
+      - name: What the toolchain has
+        shell: bash
+        run: |
+          root="$(rustc --print sysroot)"
+          echo "$root"; rustc -vV
+          tools="$root/lib/rustlib/x86_64-pc-windows-gnu"
+          echo "--- docs"; find "$root/share/doc" -maxdepth 2 | grep -v 'html\|\.css\|\.js' | head -40
+          echo "--- third party"; find "$root" -ipath '*third-party*' | head -20
+          for file in $(find "$root" -ipath '*third-party*' -type f | head -5); do echo "=== $file"; head -c 1500 "$file"; echo; done
+          echo "--- bin"; ls -l "$tools/bin"
+          echo "--- self-contained"; ls -l "$tools/lib/self-contained"
+          echo "--- gcc in it"; strings "$tools/lib/self-contained/libgcc.a" 2>/dev/null | grep -m3 'GCC: ' || true
+          echo "--- libstdc++ and iconv version strings"; strings "$tools/lib/self-contained/libiconv.a" 2>/dev/null | grep -i -m5 'copyright\|libiconv\|GCC:' || true
+          echo "--- members of libiconv"; "$tools/bin/llvm-ar.exe" t "$tools/lib/self-contained/libiconv.a" | head -10
+          echo "--- members of libgcc_eh"; "$tools/bin/llvm-ar.exe" t "$tools/lib/self-contained/libgcc_eh.a" | head -20
+          echo "--- members of libpthread"; "$tools/bin/llvm-ar.exe" t "$tools/lib/self-contained/libpthread.a" | head -30
+          cd "$tools/bin"
+          7z a "$RUNNER_TEMP/ar.zip" llvm-ar.exe > /dev/null; ls -l "$RUNNER_TEMP/ar.zip"
+      - run: cargo build --locked -p fennec -p fennec-runtime
+      - name: The runtime with threads
+        shell: bash
+        run: |
+          cargo build --locked -p fennec-runtime --features threads --target-dir target/threads
+          cp target/threads/debug/libfennec_runtime.a target/debug/libfennec_runtime_threads.a
+      - name: What a program links, and what it can do without
+        shell: bash
+        run: |
+          fennec="$PWD/target/debug/fennec.exe"
+          source=examples/parallel_loops.fen
+          map="$RUNNER_TEMP/map.txt"
+          echo "--- with a map: hello"
+          FENNEC_PROBE_LINK="-Map=$map" "$fennec" build --llvm examples/hello.fen -o "$RUNNER_TEMP/one.exe" 2>&1 | tail -3
+          "$RUNNER_TEMP/one.exe"
+          grep -oE '[A-Za-z0-9_+-]+\.a\([^)]*\)' "$map" | sed 's/(.*//' | sort | uniq -c | sort -rn
+          echo "--- members from GCC's and mingw's libraries"
+          grep -oE '(libgcc|libgcc_eh|libpthread|libmingw32|libmingwex|libstdc\+\+|libiconv|libm|libmoldname)\.a\([^)]*\)' "$map" | sort -u | head -80
+          for library in -lkernel32 -lntdll -luserenv -lws2_32 -ldbghelp -lbcrypt -ladvapi32 -lsynchronization -lgcc_eh -l:libpthread.a -lmingw32 -lgcc -luser32; do
+            for program in examples/hello.fen "$source"; do
+              out="$RUNNER_TEMP/drop.exe"
+              /usr/bin/rm -f "$out"
+              if FENNEC_PROBE_DROP="$library" FENNEC_THREADS_RUNTIME=1 "$fennec" build --llvm "$program" -o "$out" > "$RUNNER_TEMP/said" 2>&1 && "$out" > /dev/null 2>&1; then
+                echo "$library not needed by $program"
+              else
+                echo "$library needed by $program: $(grep -m2 -E 'undefined|refus|doesn' "$RUNNER_TEMP/said" | cut -c1-110 | tr '\n' ' ')"
+              fi
+            done
+          done
+          echo "--- threads and release"
+          FENNEC_THREADS_RUNTIME=1 "$fennec" build --llvm "$source" -o "$RUNNER_TEMP/threads.exe" 2>&1 | tail -3
+          "$RUNNER_TEMP/threads.exe" | diff --strip-trailing-cr - examples/parallel_loops.out && echo same
+          "$fennec" build --llvm --release examples/hello.fen -o "$RUNNER_TEMP/release.exe" 2>&1 | tail -3
+          "$RUNNER_TEMP/release.exe"
+          echo "--- dlls"; "$(rustc --print sysroot)/lib/rustlib/x86_64-pc-windows-gnu/bin/llvm-readobj.exe" --coff-imports "$RUNNER_TEMP/one.exe" | grep 'Name: .*dll' | sort -u
+          exit 0

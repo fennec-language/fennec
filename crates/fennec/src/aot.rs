@@ -406,7 +406,8 @@ fn linker(objects: &[PathBuf], runtime: &Path, output: &Path) -> Command {
         .arg(libraries.join("crt2.o"))
         .args(objects)
         .arg(runtime)
-        .args(WINDOWS_LIBRARIES)
+        .args(WINDOWS_LIBRARIES.iter().filter(|name| std::env::var("FENNEC_PROBE_DROP").ok().as_deref() != Some(**name)))
+        .args(std::env::var("FENNEC_PROBE_LINK").ok())
         .arg("-o")
         .arg(output);
     command

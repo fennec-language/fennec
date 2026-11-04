@@ -7,34 +7,63 @@ permissions:
 jobs:
   probe:
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - run: rustup component add llvm-tools-preview
       - run: rustup target add x86_64-pc-windows-gnu
-      - name: What's there, and how big
+      - run: rustup component add rust-mingw --target x86_64-pc-windows-gnu
+        continue-on-error: true
+      - name: Gather what would ship, in one folder
         shell: pwsh
         run: |
-          rustc -vV
           $root = rustc --print sysroot
-          $size = { param($path) "{0:N1} MB  {1}" -f ((Get-ChildItem $path -Recurse -File -ErrorAction SilentlyContinue | Measure-Object Length -Sum).Sum / 1MB), $path }
-          & $size "$root\lib\rustlib\x86_64-pc-windows-msvc\bin\rust-lld.exe"
-          & $size "$root\lib\rustlib\x86_64-pc-windows-msvc\bin\opt.exe"
-          & $size "$root\lib\rustlib\x86_64-pc-windows-msvc\bin\llc.exe"
-          & $size "$root\lib\rustlib\x86_64-pc-windows-msvc\bin\llvm-link.exe"
-          & $size "$root\lib\rustlib\x86_64-pc-windows-gnu\lib\self-contained"
-          & $size "$root\lib\rustlib\x86_64-pc-windows-gnu\lib"
-          Get-ChildItem "$root\lib\rustlib\x86_64-pc-windows-msvc\bin" | ForEach-Object { "{0,10:N0}  {1}" -f $_.Length, $_.Name }
-          "--- self-contained"
-          Get-ChildItem "$root\lib\rustlib\x86_64-pc-windows-gnu\lib\self-contained" | ForEach-Object { "{0,10:N0}  {1}" -f $_.Length, $_.Name }
-          Get-Command gcc -ErrorAction SilentlyContinue | ForEach-Object { $_.Source }
-      - name: The link line rustc would use, with no Visual Studio
+          $host_bin = "$root\lib\rustlib\x86_64-pc-windows-msvc\bin"
+          $gnu = "$root\lib\rustlib\x86_64-pc-windows-gnu"
+          Get-ChildItem "$gnu" -Recurse -File -Filter "lib*.a" | Where-Object { $_.Name -match 'kernel32|mingwex|msvcrt|gcc_eh|libgcc\.a|pthread' } | ForEach-Object { "{0,10:N0}  {1}" -f $_.Length, $_.FullName } | Select-Object -First 12
+          $ship = "$env:RUNNER_TEMP\ship"
+          New-Item -ItemType Directory -Force "$ship\lib" | Out-Null
+          Copy-Item "$host_bin\rust-lld.exe" $ship
+          foreach ($dir in "$gnu\lib\self-contained","$gnu\self-contained") { if (Test-Path $dir) { Copy-Item "$dir\*" "$ship\lib" -Recurse -Force } }
+          "lib folder: {0:N1} MB in {1} files" -f ((Get-ChildItem "$ship\lib" -Recurse -File | Measure-Object Length -Sum).Sum / 1MB), (Get-ChildItem "$ship\lib" -Recurse -File).Count
+          Get-ChildItem "$ship\lib" | Select-Object -First 8 | ForEach-Object { $_.Name }
+          "FENNEC_SELF_CONTAINED=$ship" >> $env:GITHUB_ENV
+          # What it adds to a download, compressed, with the tools a build needs.
+          $zip = "$env:RUNNER_TEMP\tools"
+          New-Item -ItemType Directory -Force $zip | Out-Null
+          foreach ($tool in "opt.exe","llc.exe","llvm-link.exe") { Copy-Item "$host_bin\$tool" $zip }
+          Compress-Archive -Path "$zip\*" -DestinationPath "$env:RUNNER_TEMP\tools.zip" -CompressionLevel Optimal
+          Compress-Archive -Path "$ship\*" -DestinationPath "$env:RUNNER_TEMP\linker.zip" -CompressionLevel Optimal
+          "opt, llc, llvm-link zipped: {0:N1} MB" -f ((Get-Item "$env:RUNNER_TEMP\tools.zip").Length / 1MB)
+          "rust-lld and libs zipped: {0:N1} MB" -f ((Get-Item "$env:RUNNER_TEMP\linker.zip").Length / 1MB)
+      - name: Build fennec and the runtime for the GNU target
+        run: cargo build --locked -p fennec -p fennec-runtime --target x86_64-pc-windows-gnu
+      - name: Try the examples, with Visual Studio out of reach
         shell: pwsh
         run: |
-          'fn main() { println!("hello from lld"); }' | Set-Content hello.rs
-          rustc --target x86_64-pc-windows-gnu -C linker-flavor=gnu-lld -C linker=rust-lld -C link-self-contained=yes -Zunstable-options --print link-args hello.rs -o hello.exe 2>&1
-          $env:RUSTC_BOOTSTRAP = 1
-          rustc --target x86_64-pc-windows-gnu -C linker-flavor=gnu-lld -C linker=rust-lld -C link-self-contained=yes -Zunstable-options --print link-args hello.rs -o hello.exe 2>&1
-          if (Test-Path hello.exe) { .\hello.exe; "exit $LASTEXITCODE" }
+          Remove-Item Env:LIB -ErrorAction SilentlyContinue
+          Remove-Item Env:VCINSTALLDIR -ErrorAction SilentlyContinue
+          $env:PATH = (($env:PATH -split ';') | Where-Object { $_ -notmatch 'Visual Studio|mingw' }) -join ';'
+          (Get-Command link.exe -ErrorAction SilentlyContinue).Source
+          (Get-Command gcc.exe -ErrorAction SilentlyContinue).Source
+          $fennec = "target\x86_64-pc-windows-gnu\debug\fennec.exe"
+          Get-ChildItem target\x86_64-pc-windows-gnu\debug\*.a | ForEach-Object { "{0,12:N0}  {1}" -f $_.Length, $_.Name }
+          $built = 0; $right = 0; $wrong = @(); $refused = @{}
+          $programs = Get-ChildItem examples\*.fen | Where-Object { Test-Path ($_.FullName -replace '\.fen$','.out') }
+          foreach ($program in $programs) {
+            $out = "$env:RUNNER_TEMP\$($program.BaseName).exe"
+            $said = & $fennec build --llvm $program.FullName -o $out 2>&1 | Out-String
+            if ($LASTEXITCODE -ne 0) { $first = ($said -split "`n")[0]; if ($first.Length -gt 110) { $first = $first.Substring(0,110) }; $refused[$first] = 1 + [int]$refused[$first]; continue }
+            $built++
+            $ran = & $out 2>&1 | Out-String
+            $want = (Get-Content -Raw ($program.FullName -replace '\.fen$','.out'))
+            if (($ran -replace "`r`n","`n").TrimEnd() -eq ($want -replace "`r`n","`n").TrimEnd()) { $right++ }
+            else { $wrong += "$($program.Name) (exit $LASTEXITCODE): $(($ran -split "`n" | Select-Object -First 3) -join ' | ')" }
+          }
+          "built $built of $($programs.Count), printed the right thing $right"
+          "--- wrong"; $wrong | Select-Object -First 25
+          "--- refused or failed to build"; $refused.GetEnumerator() | Sort-Object Value -Descending | Select-Object -First 14 | ForEach-Object { "$($_.Value)  $($_.Key)" }
+          if ($built -gt 0) { "--- one executable"; Get-ChildItem "$env:RUNNER_TEMP\*.exe" | Select-Object -First 3 | ForEach-Object { "{0,12:N0}  {1}" -f $_.Length, $_.Name } }
+          exit 0

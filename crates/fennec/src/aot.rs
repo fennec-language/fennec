@@ -47,8 +47,8 @@ impl Runtime {
     fn library(self) -> &'static str {
         match self {
             // Cargo names a static library this way on Windows.
-            Self::Plain if cfg!(windows) => "fennec_runtime.lib",
-            Self::Threads if cfg!(windows) => "fennec_runtime_threads.lib",
+            Self::Plain if cfg!(target_env = "msvc") => "fennec_runtime.lib",
+            Self::Threads if cfg!(target_env = "msvc") => "fennec_runtime_threads.lib",
             Self::Plain => "libfennec_runtime.a",
             Self::Threads => "libfennec_runtime_threads.a",
         }
@@ -197,14 +197,7 @@ pub(crate) struct Built {
 
 /// Whether there's a linker to find. Windows doesn't come with one: Visual Studio's Build Tools do.
 fn linker_here() -> bool {
-    #[cfg(windows)]
-    {
-        cc::windows_registry::find_tool("x86_64-pc-windows-msvc", "link.exe").is_some()
-    }
-    #[cfg(not(windows))]
-    {
-        true
-    }
+    true
 }
 
 /// Whether this machine can build through LLVM at all: its tools are there, and the runtime
@@ -385,19 +378,24 @@ fn linker(objects: &[PathBuf], runtime: &Path, output: &Path) -> Command {
     command
 }
 
-/// The system's linker, set to link objects with a runtime library into an executable.
+/// LLD and the MinGW libraries Rust ships, with no Visual Studio anywhere.
 #[cfg(windows)]
 fn linker(objects: &[PathBuf], runtime: &Path, output: &Path) -> Command {
-    // Where Visual Studio's linker is, with what it needs to find the system's libraries, or
-    // else one a developer prompt has set up.
-    let found = cc::windows_registry::find_tool("x86_64-pc-windows-msvc", "link.exe");
-    let mut command = found.map_or_else(|| Command::new("link.exe"), |tool| tool.to_command());
+    let tuple = "x86_64-pc-windows-gnu";
+    let root = std::env::var("FENNEC_SELF_CONTAINED").unwrap_or_default();
+    let root = Path::new(&root);
+    let mut command = Command::new(root.join("rust-lld.exe"));
     command
-        .args(["/NOLOGO", "/SUBSYSTEM:CONSOLE", "/OPT:REF", "/NODEFAULTLIB:libcmt"])
-        .arg(format!("/OUT:{}", output.display()))
+        .args(["-flavor", "gnu", "--dynamicbase", "--disable-auto-image-base", "-m", "i386pep", "--high-entropy-va"])
+        .arg(root.join("lib").join("crt2.o"))
         .args(objects)
         .arg(runtime)
-        .args(WINDOWS_LIBRARIES);
+        .args(["-Bdynamic", "-lkernel32", "-lntdll", "-luserenv", "-lws2_32", "-ldbghelp", "-lbcrypt", "-ladvapi32", "-lsynchronization", "-lgcc_eh", "-l:libpthread.a", "-lmsvcrt", "-lmingwex", "-lmingw32", "-lgcc", "-lmsvcrt", "-lmingwex", "-luser32", "-lkernel32", "--nxcompat", "--gc-sections", "--subsystem", "console"])
+        .arg("-L")
+        .arg(root.join("lib"))
+        .arg("-o")
+        .arg(output);
+    let _ = tuple;
     command
 }
 

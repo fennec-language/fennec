@@ -1,0 +1,40 @@
+name: Windows lld probe
+on:
+  push:
+    branches: ["spike/windows-lld"]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup component add llvm-tools-preview
+      - run: rustup target add x86_64-pc-windows-gnu
+      - name: What's there, and how big
+        shell: pwsh
+        run: |
+          rustc -vV
+          $root = rustc --print sysroot
+          $size = { param($path) "{0:N1} MB  {1}" -f ((Get-ChildItem $path -Recurse -File -ErrorAction SilentlyContinue | Measure-Object Length -Sum).Sum / 1MB), $path }
+          & $size "$root\lib\rustlib\x86_64-pc-windows-msvc\bin\rust-lld.exe"
+          & $size "$root\lib\rustlib\x86_64-pc-windows-msvc\bin\opt.exe"
+          & $size "$root\lib\rustlib\x86_64-pc-windows-msvc\bin\llc.exe"
+          & $size "$root\lib\rustlib\x86_64-pc-windows-msvc\bin\llvm-link.exe"
+          & $size "$root\lib\rustlib\x86_64-pc-windows-gnu\lib\self-contained"
+          & $size "$root\lib\rustlib\x86_64-pc-windows-gnu\lib"
+          Get-ChildItem "$root\lib\rustlib\x86_64-pc-windows-msvc\bin" | ForEach-Object { "{0,10:N0}  {1}" -f $_.Length, $_.Name }
+          "--- self-contained"
+          Get-ChildItem "$root\lib\rustlib\x86_64-pc-windows-gnu\lib\self-contained" | ForEach-Object { "{0,10:N0}  {1}" -f $_.Length, $_.Name }
+          Get-Command gcc -ErrorAction SilentlyContinue | ForEach-Object { $_.Source }
+      - name: The link line rustc would use, with no Visual Studio
+        shell: pwsh
+        run: |
+          'fn main() { println!("hello from lld"); }' | Set-Content hello.rs
+          rustc --target x86_64-pc-windows-gnu -C linker-flavor=gnu-lld -C linker=rust-lld -C link-self-contained=yes -Zunstable-options --print link-args hello.rs -o hello.exe 2>&1
+          $env:RUSTC_BOOTSTRAP = 1
+          rustc --target x86_64-pc-windows-gnu -C linker-flavor=gnu-lld -C linker=rust-lld -C link-self-contained=yes -Zunstable-options --print link-args hello.rs -o hello.exe 2>&1
+          if (Test-Path hello.exe) { .\hello.exe; "exit $LASTEXITCODE" }

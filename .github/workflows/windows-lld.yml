@@ -14,8 +14,12 @@ jobs:
           persist-credentials: false
       - run: rustup component add llvm-tools-preview
       - run: rustup target add x86_64-pc-windows-gnu
-      - run: rustup component add rust-mingw --target x86_64-pc-windows-gnu
-        continue-on-error: true
+      - name: MinGW's libraries, from the Rust toolchain hosted on them
+        shell: pwsh
+        run: |
+          $version = (rustc -vV | Select-String '^release: ').ToString().Split(' ')[1]
+          rustup toolchain install "$version-x86_64-pc-windows-gnu" --profile minimal --no-self-update --force-non-host
+          "MINGW_TOOLCHAIN=$version-x86_64-pc-windows-gnu" >> $env:GITHUB_ENV
       - name: Gather what would ship, in one folder
         shell: pwsh
         run: |
@@ -26,9 +30,10 @@ jobs:
           $ship = "$env:RUNNER_TEMP\ship"
           New-Item -ItemType Directory -Force "$ship\lib" | Out-Null
           Copy-Item "$host_bin\rust-lld.exe" $ship
-          foreach ($dir in "$gnu\lib\self-contained","$gnu\self-contained") { if (Test-Path $dir) { Copy-Item "$dir\*" "$ship\lib" -Recurse -Force } }
+          $mingw = "$env:USERPROFILE\.rustup\toolchains\$env:MINGW_TOOLCHAIN\lib\rustlib\x86_64-pc-windows-gnu\lib\self-contained"
+          Copy-Item "$mingw\*" "$ship\lib" -Recurse -Force
           "lib folder: {0:N1} MB in {1} files" -f ((Get-ChildItem "$ship\lib" -Recurse -File | Measure-Object Length -Sum).Sum / 1MB), (Get-ChildItem "$ship\lib" -Recurse -File).Count
-          Get-ChildItem "$ship\lib" | Select-Object -First 8 | ForEach-Object { $_.Name }
+          Get-ChildItem "$ship\lib" | Sort-Object Length -Descending | Select-Object -First 12 | ForEach-Object { "{0,12:N0}  {1}" -f $_.Length, $_.Name }
           "FENNEC_SELF_CONTAINED=$ship" >> $env:GITHUB_ENV
           # What it adds to a download, compressed, with the tools a build needs.
           $zip = "$env:RUNNER_TEMP\tools"
@@ -65,5 +70,6 @@ jobs:
           "built $built of $($programs.Count), printed the right thing $right"
           "--- wrong"; $wrong | Select-Object -First 25
           "--- refused or failed to build"; $refused.GetEnumerator() | Sort-Object Value -Descending | Select-Object -First 14 | ForEach-Object { "$($_.Value)  $($_.Key)" }
+          "--- a link failure"; $one = "$env:RUNNER_TEMP\one.exe"; & $fennec build --llvm examples\hello.fen -o $one 2>&1 | Select-Object -First 14
           if ($built -gt 0) { "--- one executable"; Get-ChildItem "$env:RUNNER_TEMP\*.exe" | Select-Object -First 3 | ForEach-Object { "{0,12:N0}  {1}" -f $_.Length, $_.Name } }
           exit 0

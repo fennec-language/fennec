@@ -818,6 +818,9 @@ fn only_looks(inst: &InstKind, local: LocalId) -> bool {
                         | "set.len"
                         | "set.contains"
                         | "str.len"
+                        | "intrinsics.text_byte"
+                        | "intrinsics.text_size"
+                        | "intrinsics.text_part"
                 )
         }
         _ => false,
@@ -828,6 +831,7 @@ fn only_looks(inst: &InstKind, local: LocalId) -> bool {
 /// that only looks inside it, before anything could change what it came from; and a field
 /// taken out, changed and put back, with nothing able to see it in between.
 fn find_borrows(function: &Function, changes: &dyn Fn(&str) -> Vec<usize>, known: &mut Analysis) {
+    find_text_growing_in_a_field(function, known);
     for inst in function.blocks.iter().flat_map(|block| &block.insts) {
         // A character's block lasts the whole run.
         if let InstKind::Builtin { dest: Some(dest), name, .. } = &inst.kind
@@ -943,6 +947,35 @@ fn find_borrows(function: &Function, changes: &dyn Fn(&str) -> Vec<usize>, known
                     other if is_quiet(other) => {}
                     _ => break,
                 }
+            }
+        }
+    }
+}
+
+/// `object.field += text`, which the IR writes as a local read from the field, added to and put
+/// straight back: the text is taken out, not given another owner, so it grows where it is.
+fn find_text_growing_in_a_field(function: &Function, known: &mut Analysis) {
+    for block in &function.blocks {
+        for insts in block.insts.windows(3) {
+            let [read, grow, put] = insts else { continue };
+            let InstKind::GetField { dest, object: Operand::Local(from), field } = &read.kind else {
+                continue;
+            };
+            let InstKind::Binary { dest: grown, op: BinOp::Add, lhs, rhs } = &grow.kind else { continue };
+            let InstKind::SetField { object, path, value: Operand::Local(put_back) } = &put.kind else {
+                continue;
+            };
+            let is_text = matches!(function.locals.get(dest.0).map(|local| &local.ty), Some(Type::Str));
+            if is_text
+                && grown == dest
+                && *lhs == Operand::Local(*dest)
+                && *rhs != Operand::Local(*dest)
+                && *rhs != Operand::Local(*from)
+                && object == from
+                && put_back == dest
+                && path.as_slice() == std::slice::from_ref(field)
+            {
+                known.taken.insert(dest.0);
             }
         }
     }

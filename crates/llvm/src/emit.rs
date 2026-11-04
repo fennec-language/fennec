@@ -1165,12 +1165,19 @@ impl Emit<'_, '_, '_> {
                 temp
             }
             Kind::Str
-                if self.headers() && op == BinOp::Add && *lhs == Operand::Local(dest) && self.owns(dest) =>
+                if self.headers()
+                    && op == BinOp::Add
+                    && *lhs == Operand::Local(dest)
+                    && (self.owns(dest) || self.known.is_taken(dest)) =>
             {
                 return self.header_append(dest, &a, &b);
             }
             Kind::Str if self.headers() => self.header_binary(op, (&a, &b))?,
-            Kind::Str if op == BinOp::Add && *lhs == Operand::Local(dest) && self.owns(dest) => {
+            Kind::Str
+                if op == BinOp::Add
+                    && *lhs == Operand::Local(dest)
+                    && (self.owns(dest) || self.known.is_taken(dest)) =>
+            {
                 // `text += more` takes over the owner the local had, and grows in place if it can.
                 let joined = self.append_text(&a, &b);
                 let slot = self.slot(dest);
@@ -1493,6 +1500,9 @@ impl Emit<'_, '_, '_> {
             "list.append" => self.append(args),
             "result.expect" => self.expect(dest, args, span),
             "str.byte_len" | "str.char_at_byte" => self.text_by_bytes(dest, name, args),
+            "intrinsics.text_byte" | "intrinsics.text_size" | "intrinsics.text_part" => {
+                self.text_by_place(dest, name, args, span)
+            }
             "random.random_int" | "random.random_float" => self.random_builtin(dest, name, args, span),
             parallel if parallel.starts_with("parallel.") => self.parallel_builtin(dest, name, args, span),
             // A list of a list's items is the list, shared until one changes.

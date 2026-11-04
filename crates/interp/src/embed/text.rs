@@ -165,6 +165,44 @@ pub extern "C" fn of(address: i64) -> Text {
     })
 }
 
+/// `fennec_int_header(n)`: an int's text as a header, which its digits always fit inline, with
+/// no block.
+pub extern "C" fn int_header(n: i64) -> Text {
+    let mut digits = [0_u8; 20];
+    let mut at = digits.len();
+    let mut rest = n.unsigned_abs();
+    loop {
+        at -= 1;
+        if let (Some(digit), Ok(low)) = (digits.get_mut(at), u8::try_from(rest % 10)) {
+            *digit = b'0' + low;
+        }
+        rest /= 10;
+        if rest == 0 {
+            break;
+        }
+    }
+    if n < 0 {
+        at -= 1;
+        if let Some(sign) = digits.get_mut(at) {
+            *sign = b'-';
+        }
+    }
+    Text { words: inline(digits.get(at..).unwrap_or_default()) }
+}
+
+/// `fennec_float_header(x)`: a float's text as it prints, as a header, inline unless it's the
+/// longest there is.
+pub extern "C" fn float_header(x: f64) -> Text {
+    let text = crate::format::display(&crate::value::Value::Float(x));
+    if text.len() <= INLINE_BYTES {
+        return Text { words: inline(text.as_bytes()) };
+    }
+    with(|state| {
+        let address = text_from_bytes(state, text.as_bytes(), text.len()).cast_unsigned();
+        Text { words: [address, u64::try_from(text.len()).unwrap_or(0), 0] }
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use std::rc::Rc;

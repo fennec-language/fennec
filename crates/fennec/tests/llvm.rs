@@ -1968,6 +1968,39 @@ fn walking_a_map_in_a_cell_while_another_name_changes_it() -> std::io::Result<()
     )
 }
 
+/// `==` on handles asks whether they're names for one cell, which is all it can ask without taking
+/// their locks, here and in what holds them.
+#[test]
+fn handles_are_equal_when_they_name_one_cell() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    same_as_the_interpreter(
+        "handles_equal",
+        r#"shared Cell:
+    count = 0
+
+struct Holder:
+    cell: Cell
+    name = "a"
+
+struct Outer:
+    holder: Holder
+
+def main(stdout: Stdout):
+    first = Cell()
+    second = first
+    other = Cell()
+    stdout.print(first == first, first == second, first == other)
+    stdout.print(first != first, first != second, first != other)
+    stdout.print(Holder(cell=first) == Holder(cell=second), Holder(cell=first) == Holder(cell=other))
+    stdout.print(Holder(cell=first) != Holder(cell=second), Holder(cell=first) != Holder(cell=other))
+    stdout.print(Outer(holder=Holder(cell=first)) == Outer(holder=Holder(cell=second)))
+    stdout.print(Outer(holder=Holder(cell=first)) == Outer(holder=Holder(cell=other)))
+"#,
+    )
+}
+
 #[test]
 fn every_name_for_a_shared_value_sees_it_change() -> std::io::Result<()> {
     if !ready() {

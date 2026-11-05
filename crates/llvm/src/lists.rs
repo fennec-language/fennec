@@ -734,6 +734,13 @@ impl Emit<'_, '_, '_> {
                         Kind::Float => self.float_equal(BinOp::Eq, (&x, &y)),
                         Kind::Str if self.headers() => self.same_headers(&x, &y),
                         Kind::Str => self.string_binary(BinOp::Eq, (&x, &y))?,
+                        held if self.is_cell(held) => self.same_handle(BinOp::Eq, (&x, &y)),
+                        Kind::Boxed(inner) if self.holds_handle(kind, &mut Vec::new()) => {
+                            self.compare_boxed(BinOp::Eq, *inner, (&x, &y))?
+                        }
+                        held @ Kind::List(_) if self.holds_handle(held, &mut Vec::new()) => {
+                            return Err("it compares a list holding a `shared` value, which this backend doesn't take yet".to_owned());
+                        }
                         Kind::Boxed(_) | Kind::List(_) | Kind::Dict(..) => {
                             self.same_blocks(BinOp::Eq, (&x, &y))
                         }
@@ -849,6 +856,35 @@ impl Emit<'_, '_, '_> {
     }
 
     /// Whether a value of this layout has a float anywhere in it, in place.
+    /// Whether a value of this kind has a `shared` handle in it, which the runtime's comparison
+    /// of blocks would look inside. `open` is the types being looked through, since a boxed type
+    /// can hold itself.
+    pub(crate) fn holds_handle(&self, kind: &Kind, open: &mut Vec<u32>) -> bool {
+        if self.is_cell(kind) {
+            return true;
+        }
+        match kind {
+            Kind::List(ListItem::Boxed(id)) => self.holds_handle(&Kind::Boxed(*id), open),
+            Kind::List(ListItem::Struct(id)) => self.holds_handle(&Kind::Struct(*id), open),
+            Kind::Struct(id) | Kind::Enum(id) | Kind::Boxed(id) => {
+                if open.contains(id) {
+                    return false;
+                }
+                open.push(*id);
+                let Some(layout) = self.module.layouts.get(*id) else { return false };
+                let fields =
+                    layout.fields.iter().chain(layout.cases.iter().flatten().flat_map(|case| &case.fields));
+                let found = fields
+                    .into_iter()
+                    .filter_map(|field| Kind::from_ty(self.module.layouts, field.ty))
+                    .any(|held| self.holds_handle(&held, open));
+                open.pop();
+                found
+            }
+            _ => false,
+        }
+    }
+
     fn holds_a_float(&self, id: u32) -> bool {
         let Some(layout) = self.module.layouts.get(id) else { return false };
         let fields = layout.fields.iter().chain(layout.cases.iter().flatten().flat_map(|case| &case.fields));

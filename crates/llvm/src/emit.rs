@@ -1257,6 +1257,14 @@ impl Emit<'_, '_, '_> {
                 _ => self.string_binary(op, (&a, &b))?,
             },
             Kind::Str => self.string_binary(op, (&a, &b))?,
+            Kind::Boxed(_) if self.is_cell(&kind) && matches!(op, BinOp::Eq | BinOp::NotEq) => {
+                self.same_handle(op, (&a, &b))
+            }
+            Kind::Boxed(id)
+                if self.holds_handle(&kind, &mut Vec::new()) && matches!(op, BinOp::Eq | BinOp::NotEq) =>
+            {
+                self.compare_boxed(op, id, (&a, &b))?
+            }
             Kind::Boxed(_) if matches!(op, BinOp::Eq | BinOp::NotEq) => self.same_blocks(op, (&a, &b)),
             Kind::Enum(id) if matches!(op, BinOp::Eq | BinOp::NotEq) => self.same_enums(op, id, (&a, &b))?,
             Kind::Struct(id) => self.compare_structs(op, id, (&a, &b))?,

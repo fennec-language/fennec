@@ -792,6 +792,14 @@ impl Emit<'_, '_, '_> {
         flipped
     }
 
+    /// `==` on two `shared` handles: whether they're names for one cell, whatever's in them.
+    pub(crate) fn same_handle(&mut self, op: BinOp, (a, b): (&str, &str)) -> String {
+        let same = self.temp();
+        let cc = if op == BinOp::Eq { "eq" } else { "ne" };
+        self.line(&format!("{same} = icmp {cc} ptr {a}, {b}"));
+        same
+    }
+
     /// `==` on two blocks, as the runtime compares them.
     pub(crate) fn same_blocks(&mut self, op: BinOp, (a, b): (&str, &str)) -> String {
         self.declare("declare i8 @fennec_box_equal(ptr, ptr) nounwind");

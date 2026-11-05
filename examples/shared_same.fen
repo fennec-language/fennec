@@ -1,0 +1,19 @@
+# `==` on `shared` handles asks whether they're names for one cell, whatever's in them. Reading
+# what's in them would take their locks.
+
+shared Cell:
+    count = 0
+
+struct Holder:
+    cell: Cell
+
+def main(stdout: Stdout):
+    first = Cell()
+    second = first
+    other = Cell()
+    stdout.print(first == first, first == second, first == other)
+    stdout.print(first != first, first != second, first != other)
+    stdout.print(
+        Holder(cell=first) == Holder(cell=second),
+        Holder(cell=first) == Holder(cell=other),
+    )

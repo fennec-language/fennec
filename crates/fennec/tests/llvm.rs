@@ -391,7 +391,7 @@ const GIVEN_MUT: &str = r#"struct Box:
         self.items.append(value)
 
     def fewer(mut self):
-        self.items.pop()
+        self.items._pop()
 
     def renamed(mut self, name: str):
         self.name = name
@@ -414,14 +414,14 @@ def grown(mut xs: list[int]):
     xs.append(99)
 
 def shrunk(mut xs: list[int]):
-    xs.pop()
+    xs._pop()
 
 def replaced(mut xs: list[int]):
     xs = [7]
 
 def emptied(mut xs: list[int]):
     while xs.len() > 0:
-        xs.pop()
+        xs._pop()
 
 def retext(mut text: str, by: str):
     text = by
@@ -762,7 +762,7 @@ fn what_a_mut_argument_changes_fails_as_it_should() -> std::io::Result<()> {
         (
             "given_mut_fails_1",
             r"def shrunk(mut xs: list[int]):
-    xs.pop()
+    xs._pop()
 
 def main(stdout: Stdout):
     mut xs = [1, 2, 3]
@@ -777,7 +777,7 @@ def main(stdout: Stdout):
     items: list[int]
 
     def fewer(mut self):
-        self.items.pop()
+        self.items._pop()
 
 def main(stdout: Stdout):
     mut box = Box([1, 2, 3])
@@ -883,8 +883,8 @@ def main(stdout: Stdout):
 
     # A list read as an argument, then changed by a later one, and its length.
     mut zs = [1, 2, 3]
-    stdout.print(listed(zs, zs.pop()), zs)
-    stdout.print(zs, zs.pop(), zs.len())
+    stdout.print(listed(zs, zs._pop()), zs)
+    stdout.print(zs, zs._pop(), zs.len())
 
     # An optional given to what can clear it, its value held in a name first.
     mut maybe: int? = 3
@@ -1062,16 +1062,16 @@ def main(stdout: Stdout):
     lists[0].tags.append(lists[0].tags.len())
     lists[1].tags.extend(lists[0].tags)
     lists[1].tags.extend(lists[1].tags)
-    lists[2].inner.tags.append(lists[1].tags.pop())
+    lists[2].inner.tags.append(lists[1].tags._pop())
     lists[2].tags.insert(0, lists[0].tags[0])
-    lists[0].tags.pop()
+    lists[0].tags._pop()
     show(stdout, lists)
     mut pick = 0
     mut chosen = [[1], [2]]
     chosen[pick].append(pick)
     chosen[pick + 1].append(chosen[pick][0])
     copied_chosen = chosen
-    chosen[0].append(chosen[1].pop())
+    chosen[0].append(chosen[1]._pop())
     stdout.print(chosen, copied_chosen)
     mut tables = [{"a": 1}, {"b": 2}]
     tables[0]["c"] = tables[1]["b"]
@@ -1135,10 +1135,10 @@ fn changing_a_list_in_a_shared_value_copies_nothing() -> std::io::Result<()> {
     }
     let types = "struct Row:\n    tags: list[int]\n\nshared Queue:\n    items = list[int]()\n    \
                  rows = [Row(tags=[1])]\n\n    def push(mut self, item: int):\n        self.items.append(item)\n\n    \
-                 def pop(mut self) -> int:\n        self.items.pop()\n\n    \
+                 def pop(mut self) -> int:\n        self.items._pop()\n\n    \
                  def first(mut self, item: int):\n        self.items.insert(0, item)\n\n    \
                  def more(mut self, others: list[int]):\n        self.items.extend(others)\n\n    \
-                 def nested(mut self, item: int):\n        self.rows[0].tags.append(item)\n        self.rows[0].tags.pop()\n\n    \
+                 def nested(mut self, item: int):\n        self.rows[0].tags.append(item)\n        self.rows[0].tags._pop()\n\n    \
                  def called(mut self, item: int):\n        grow(mut self.items, item)\n\n\
                  def grow(mut numbers: list[int], item: int):\n    numbers.append(item)\n\n\
                  def main(stdout: Stdout):\n    queue = Queue()\n    mut seen = 0\n";
@@ -1153,7 +1153,7 @@ fn changing_a_list_in_a_shared_value_copies_nothing() -> std::io::Result<()> {
         ("called", "    for n in range(2000):\n        queue.called(n)\n"),
         (
             "with",
-            "    with queue as mut held:\n        for n in range(2000):\n            held.items.append(n)\n        for n in range(2000):\n            seen += held.items.pop()\n",
+            "    with queue as mut held:\n        for n in range(2000):\n            held.items.append(n)\n        for n in range(2000):\n            seen += held.items._pop()\n",
         ),
     ] {
         let counts =
@@ -2690,7 +2690,7 @@ def show(a: list[int], b: int) -> str:
     f"{a} {b}"
 
 def take(mut a: list[int]) -> int:
-    a.pop()
+    a._pop()
 
 def pair(a: int, b: int) -> str:
     f"{a} {b}"
@@ -2700,14 +2700,14 @@ def bump(mut a: int) -> int:
     a
 
 def through(called: (list[int], int) -> str, mut items: list[int]) -> str:
-    called(items, items.pop())
+    called(items, items._pop())
 
 def main(stdout: Stdout):
     mut xs = [1, 2, 3]
-    stdout.print(xs, xs.pop())
+    stdout.print(xs, xs._pop())
     stdout.print(xs)
     mut ys = [1, 2, 3]
-    stdout.print(show(ys, ys.pop()), ys)
+    stdout.print(show(ys, ys._pop()), ys)
     mut zs = [1, 2, 3]
     stdout.print(show(zs, take(mut zs)), zs)
     mut d = {1: 2, 3: 4}
@@ -2722,34 +2722,34 @@ def main(stdout: Stdout):
     stdout.print(b.items, b.grow(), b.items)
     stdout.print(b, b.grow(), b)
     mut q = [1]
-    stdout.print([q, [q.pop()]], q)
+    stdout.print([q, [q._pop()]], q)
     mut r = [1, 2]
-    stdout.print((r, r.pop()), r)
+    stdout.print((r, r._pop()), r)
     mut s = [1, 2]
-    stdout.print(f"{s} {s.pop()} {s}")
+    stdout.print(f"{s} {s._pop()} {s}")
     mut u = [1, 2]
-    stdout.print(show(u, show(u, u.pop()).len()), u)
+    stdout.print(show(u, show(u, u._pop()).len()), u)
     mut v = [1, 2]
-    stdout.print(v[0], v.pop(0), v[0])
+    stdout.print(v[0], v._pop(0), v[0])
     mut w = [1, 2, 3]
-    stdout.print(w[w.pop() - 3], w)
+    stdout.print(w[w._pop() - 3], w)
     mut x = [1, 2, 3]
-    stdout.print(x[:x.pop()], x)
+    stdout.print(x[:x._pop()], x)
     mut f = 2
     stdout.print(f + bump(mut f), f)
     mut i = [1]
-    stdout.print(Pair(first=i, second=i.pop()), i)
+    stdout.print(Pair(first=i, second=i._pop()), i)
     mut j = [1]
-    stdout.print(Pair(second=j.pop(), first=j), j)
+    stdout.print(Pair(second=j._pop(), first=j), j)
     mut m = [1, 2]
-    stdout.print([m.pop(), m.len(), m.pop(), m.len()], m)
+    stdout.print([m._pop(), m.len(), m._pop(), m.len()], m)
     mut o = [1, 2]
     stdout.print(through((a, b) => show(a, b), mut o), o)
     mut t = {1: 1, 2: 2}
     stdout.print(t.get(t.pop(2) - 1), t.get(t.pop(1)), t)
     mut aa = "a"
     mut ab = [aa]
-    stdout.print(ab, ab.pop(), aa)
+    stdout.print(ab, ab._pop(), aa)
 "#,
     )
 }
@@ -3147,7 +3147,7 @@ fn an_index_is_checked_again_once_its_list_changes() -> std::io::Result<()> {
     items: list[int]
 
     def drop_last(mut self):
-        self.items.pop()
+        self.items._pop()
 
     def swap_in(mut self):
         self.items = [7]
@@ -3156,7 +3156,7 @@ def main(stdout: Stdout):
     mut xs = [1, 2, 3]
     mut at = -1
     stdout.print(xs[at], xs[at])
-    xs.pop()
+    xs._pop()
     stdout.print(xs[at])
     mut bag = Bag(items=[1, 2, 3])
     at = 2
@@ -4443,11 +4443,11 @@ def main(stdout: Stdout):
     flag = 3 > 2
     stdout.print(f"at {at} {one} {flag} {not flag} {Team.Red}")
     mut items = [5, 6, 7, 8]
-    gone = items.pop(1)
-    last = items.pop(-1)
+    gone = items._pop(1)
+    last = items._pop(-1)
     stdout.print(gone, last, items)
     mut spots = [Spot(x=9, y=0.5, on=False, team=Team.Red), one]
-    first = spots.pop(0)
+    first = spots._pop(0)
     stdout.print(f"{first}", spots.len())
 "#,
     )?;
@@ -4573,7 +4573,7 @@ def main(stdout: Stdout):
     mut xs = [Packet(a2=[0], link=0), Packet(a2=[0], link=0), shared]
     mut at = 1
     xs[at].a2[0] = 2
-    xs.pop(0)
+    xs._pop(0)
     xs[at].a2[0] = 3
     stdout.print(shared.a2, xs[0].a2, xs[1].a2)
 ";
@@ -4702,8 +4702,8 @@ fn strings_let_go_of_match_the_jit() -> std::io::Result<()> {
         "strings_let_go_of",
         r#"def main(stdout: Stdout):
     mut parts = ["a", "a much longer string than a header holds", "b", "c"]
-    parts.pop()
-    parts.pop(0)
+    parts._pop()
+    parts._pop(0)
     parts.remove_where((s) => s.len() > 10)
     stdout.print(parts)
     names: dict[str, str] = {"one": "uno", "long": "a value longer than twenty-three bytes"}
@@ -4924,7 +4924,7 @@ def main(stdout: Stdout):
     for at in range(100):
         list_of.append(word(f"item number {at} long enough not to be held inline"))
     list_of[0] = Token.Num(9)
-    popped = list_of.pop()
+    popped = list_of._pop()
     stdout.print(list_of.len(), describe(list_of[0]), describe(list_of[50]), describe(popped))
     # First case holding a string, moved out and let go of at the end.
     mut first = First.Named(long)
@@ -5127,7 +5127,7 @@ def main(stdout: Stdout):
     copied = items
     items.append(document(1))
     items[0] = Json.Text("replaced")
-    last = items.pop()
+    last = items._pop()
     stdout.print(items.len(), copied.len(), printed(items[0]), printed(copied[0]), printed(last))
     stdout.print(items)
 
@@ -5299,13 +5299,13 @@ def main(stdout: Stdout):
         same = token == other
         set_token(mut token, other)
         mut people = [Person(long + "a", 1), Person(long + "b", 2), Person(long + "c", 3)]
-        gone = people.pop()
-        first = people.pop(0)
-        people.pop()
+        gone = people._pop()
+        first = people._pop(0)
+        people._pop()
         mut tokens = [Token.Word(long + "a"), Token.Blank, Token.Word(long + "b"), Token.Word(long + "c")]
-        last = tokens.pop()
-        early = tokens.pop(0)
-        tokens.pop(0)
+        last = tokens._pop()
+        early = tokens._pop(0)
+        tokens._pop(0)
         tokens.remove_where((item) => item == Token.Blank)
         total += gone.name.len() + first.name.len() + people.len() + tokens.len()
         if same or last == early:

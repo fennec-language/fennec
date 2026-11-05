@@ -2073,7 +2073,7 @@ fn fails_itself(function: &Function, known: &Analysis) -> bool {
                     | "int.abs"
                     | "sum"
                     | "sum.start"
-                    | "list.pop"
+                    | "list._pop"
                     | "list.insert"
                     | "sorted.key"
                     | "list.remove_where"

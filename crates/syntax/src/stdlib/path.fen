@@ -55,7 +55,7 @@ struct Path:
             if part != "..":
                 kept.append(part)
             elif kept.len() > 0 and kept[-1] != "..":
-                kept.pop()
+                kept._pop()
             elif not self.is_absolute():
                 kept.append("..")
         self.rebuild(kept)

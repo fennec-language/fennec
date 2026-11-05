@@ -160,7 +160,8 @@ fn list_method(item: &Type, name: &str) -> Option<Method> {
         "clear" => changes(&[], Type::Unit),
         "remove_where" => changes(&[], Type::Unit).receiving(&item).any_args(),
         "sort" => changes(&[], Type::Unit).receiving(&item),
-        "pop" => changes(&[Type::Int], item).optional(1),
+        // What `pop` in std stands on: it takes the item off, which must be there.
+        "_pop" => changes(&[Type::Int], item).optional(1),
         _ => return None,
     })
 }

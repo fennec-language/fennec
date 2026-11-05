@@ -211,7 +211,7 @@ struct Planner:
     def add_propagate(mut self, at: int, mark: int):
         mut todo = [at]
         while todo.len() > 0:
-            next = todo.pop()
+            next = todo.pop() else continue
             self.recalculate(next)
             self.consuming(self.constraints[next].output(), mut todo)
 
@@ -228,7 +228,7 @@ struct Planner:
         mut unsatisfied = []
         mut todo = [place]
         while todo.len() > 0:
-            next = todo.pop()
+            next = todo.pop() else continue
             determining = self.variables[next].determined_by
             for other in self.variables[next].constraints:
                 if not self.constraints[other].satisfied():
@@ -244,7 +244,7 @@ struct Planner:
         mut plan = []
         mut todo = sources
         while todo.len() > 0:
-            next = todo.pop()
+            next = todo.pop() else continue
             out = self.constraints[next].output()
             if self.variables[out].mark != mark and self.inputs_known(next, mark):
                 plan.append(next)

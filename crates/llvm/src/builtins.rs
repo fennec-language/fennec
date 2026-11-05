@@ -638,7 +638,7 @@ impl Emit<'_, '_, '_> {
             ("sorted.key", [list, key]) => {
                 result(dest).and_then(|dest| self.sorted_by(dest, list, key, span))
             }
-            ("list.pop", _) => self.pop(dest, args, span),
+            ("list._pop", _) => self.pop(dest, args, span),
             ("list.insert", _) => self.insert(args, "fennec_list_insert", span),
             ("list.remove_where", _) => self.remove_where(args, span),
             ("str.chars", [text]) => result(dest).and_then(|dest| self.chars(dest, text)),

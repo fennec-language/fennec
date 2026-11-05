@@ -38,7 +38,7 @@ pub(super) fn has_call(expr: &Expr) -> bool {
 }
 
 /// The list methods that change the list.
-const CHANGES_LIST: [&str; 7] = ["append", "clear", "insert", "pop", "remove", "remove_where", "sort"];
+const CHANGES_LIST: [&str; 7] = ["_pop", "append", "clear", "insert", "remove", "remove_where", "sort"];
 
 /// The dict and set methods that change them.
 const CHANGES_DICT: [&str; 5] = ["add", "clear", "discard", "pop", "remove"];

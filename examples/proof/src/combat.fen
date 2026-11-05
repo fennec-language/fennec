@@ -69,7 +69,7 @@ def heal(mut world: World, mut board: Scoreboard, actor: Id[Unit], target: Id[Un
     team = medic.team
     # Taken out once `medic` is done with, so the medic's items aren't copied.
     if used >= 0:
-        world.units[actor].items.pop(used)
+        _ = world.units[actor].items.pop(at=used)
     given = amount if amount < room else room
     world.units[target].health += given
     board.healed(team, given)

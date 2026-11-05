@@ -273,10 +273,10 @@ impl Interp<'_> {
     ) -> Result<Value, Diagnostic> {
         match (method, args) {
             ("append", [value]) => items.push(value.clone()),
-            ("pop", []) => {
+            ("_pop", []) => {
                 return items.pop().ok_or_else(|| Diagnostic::new("can't pop from an empty list", span));
             }
-            ("pop", [Value::Int(at)]) => return Ok(items.remove(ops::position(*at, items.len(), span)?)),
+            ("_pop", [Value::Int(at)]) => return Ok(items.remove(ops::position(*at, items.len(), span)?)),
             ("insert", [Value::Int(at), value]) => {
                 let at = usize::try_from(*at).ok().filter(|&at| at <= items.len()).ok_or_else(|| {
                     Diagnostic::new(format!("can't insert at {at} in a list of length {}", items.len()), span)

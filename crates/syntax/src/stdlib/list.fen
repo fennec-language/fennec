@@ -6,6 +6,18 @@ extend list[T]:
         for item in more:
             self.append(item)
 
+    ## Takes off the last item, or the one at `at`, counting back from the end when it's negative,
+    ## and gives it back: None when there's nothing there.
+    def pop(mut self, at: int = -1) -> T?:
+        size = self.len()
+        if at == -1:
+            if size == 0:
+                return None
+            return self._pop()
+        if at >= size or at < -size:
+            return None
+        self._pop(at)
+
     ## Reverses the items in place.
     def reverse(mut self):
         mut low = 0

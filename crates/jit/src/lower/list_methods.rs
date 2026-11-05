@@ -26,8 +26,8 @@ impl Lowerer<'_, '_> {
         }
         let plain = args.iter().all(|arg| arg.name.is_none());
         match (name.as_str(), args) {
-            ("pop", []) => self.pop_last(&list, item, span).map(Some),
-            ("pop", [at]) if plain => self.pop_at(&list, item, &at.value, span).map(Some),
+            ("_pop", []) => self.pop_last(&list, item, span).map(Some),
+            ("_pop", [at]) if plain => self.pop_at(&list, item, &at.value, span).map(Some),
             ("clear", []) => {
                 let held = self.own_list_named(&list)?;
                 self.call_helper(Helper::ListClear, &[held])?;

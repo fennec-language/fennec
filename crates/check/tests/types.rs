@@ -274,11 +274,11 @@ fn builtins_give_back_the_right_types() {
         ("{'a': 1}.items()[0][1] + 1.0", "can't mix int and float in `+` @ {\"a\": 1}.items()[0][1] + 1.0"),
         ("'a'.split()[0] + 1", "can't use `+` on a str and an int @ \"a\".split()[0] + 1"),
         ("'a'.isdigit() + 1", "can't use `+` on a bool and an int @ \"a\".isdigit() + 1"),
-        ("IdMap[str]().values()[0] + 1", "can't use `+` on a str and an int @ IdMap[str]().values()[0] + 1"),
+        ("Table[str]().values()[0] + 1", "can't use `+` on a str and an int @ Table[str]().values()[0] + 1"),
     ];
     for (expression, expected) in cases {
         let program = format!(
-            "from std.math import PI, sqrt, floor\nfrom std.game import IdMap\n\ndef main(stdout: Stdout):\n    mut xs = [1]\n    stdout.print({expression})\n"
+            "from std.math import PI, sqrt, floor\nfrom std.collections import Table\n\ndef main(stdout: Stdout):\n    mut xs = [1]\n    stdout.print({expression})\n"
         );
         assert_eq!(problems(&program), [expected.to_owned()], "{expression}");
     }
@@ -287,10 +287,10 @@ fn builtins_give_back_the_right_types() {
 #[test]
 fn optional_results_of_builtins_might_be_none() {
     let cases =
-        ["[1].index(1) + 1", "'abc'.find('b') + 1", "{'a': 1}.get('a') + 1", "pool.get(pool.insert(1)) + 1"];
+        ["[1].index(1) + 1", "'abc'.find('b') + 1", "{'a': 1}.get('a') + 1", "pool.get(pool.add(1)) + 1"];
     for expression in cases {
         let program = format!(
-            "from std.game import IdMap\n\ndef main(stdout: Stdout):\n    mut pool = IdMap[int]()\n    stdout.print({expression})\n"
+            "from std.collections import Table\n\ndef main(stdout: Stdout):\n    mut pool = Table[int]()\n    stdout.print({expression})\n"
         );
         let expression = expression.replace('\'', "\"");
         let operand = expression.rsplit_once(" + ").map_or("", |(left, _)| left);
@@ -421,4 +421,32 @@ fn a_float_compared_as_not_itself_isnt_a_nan_test() {
     }
     let found = crate::in_main_after(held, "x = 1\nstdout.print(x.is_nan())");
     assert_eq!(found.len(), 1, "{found:?}");
+}
+
+#[test]
+fn a_dict_or_set_cant_hold_what_might_be_missing() {
+    let dict = "a dict can't hold optional values";
+    for body in [
+        "mut ages: dict[str, int?] = {}\nstdout.print(ages)",
+        "ages = dict[str, int?]()\nstdout.print(ages)",
+        "maybe: int? = None\nages = {\"a\": maybe}\nstdout.print(ages)",
+        "ages = {\"a\": 1, \"b\": None}\nstdout.print(ages)",
+    ] {
+        let found = in_main(body);
+        assert!(found.iter().any(|one| one.starts_with(dict)), "{body}: {found:?}");
+    }
+    let found = in_main("names: dict[str?, int] = {}\nstdout.print(names)");
+    assert!(found.iter().any(|one| one.starts_with("a dict's keys can't be optional")), "{found:?}");
+    let found = in_main("seen: set[int?] = set()\nstdout.print(seen)");
+    assert!(found.iter().any(|one| one.starts_with("a set can't hold optional items")), "{found:?}");
+    let fields = problems("struct Book:\n    pages: dict[str, int?]\n");
+    assert!(fields.iter().any(|one| one.starts_with(dict)), "{fields:?}");
+    // A list of optionals stays, and so does looking up what may be missing.
+    let empty: [&str; 0] = [];
+    assert_eq!(
+        in_main(
+            "mut numbers: list[int?] = [1]\nnumbers.append(None)\nages = {\"a\": 1}\nstdout.print(numbers, ages.get(\"b\"))"
+        ),
+        empty
+    );
 }

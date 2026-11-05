@@ -194,7 +194,7 @@ impl Program {
 
     /// Whether a name, used as a value, means a type: `Enemy` in `Enemy.at(...)`.
     pub(crate) fn is_type_name(&self, name: &str) -> bool {
-        self.types.contains_key(name) || matches!(name, "Id" | "IdMap" | "SoaList" | "Buffer")
+        self.types.contains_key(name) || matches!(name, "Id" | "Table" | "SoaList" | "Buffer")
     }
 
     /// The enums that have a case with this name, in name order.
@@ -243,7 +243,7 @@ impl Program {
         }
         let wanted = match name {
             "->" => written.args.len().max(1),
-            "list" | "set" | "SoaList" | "Buffer" | "Id" | "IdMap" | "Iterator" => 1,
+            "list" | "set" | "SoaList" | "Buffer" | "Id" | "Table" | "Iterator" => 1,
             "dict" | "Result" => 2,
             "tuple" => written.args.len(),
             name => self.type_params(name).len(),
@@ -280,7 +280,7 @@ impl Program {
                 Type::Arrow(params, Box::new(ret))
             }
             "Id" => Type::Id(arg()),
-            "IdMap" => Type::IdMap(arg()),
+            "Table" => Type::Table(arg()),
             "Stdout" | "Fs" | "Clock" | "Args" | "Stdin" | "Process" | "Entropy" | "Net" => Type::named(name),
             name if generics.iter().any(|generic| generic == name) => Type::Param(name.to_owned()),
             name if self.types.contains_key(name) && !args.is_empty() => Type::Generic(name.to_owned(), args),
@@ -295,6 +295,9 @@ impl Program {
                 }
             },
         };
+        if let Some(problem) = optional_inside(&ty, written.span) {
+            return Err(problem);
+        }
         Ok(if written.optional { Type::optional(ty) } else { ty })
     }
 
@@ -384,7 +387,7 @@ pub(crate) use fennec_syntax::visit::BUILT_IN_INTERFACES;
 
 pub(crate) const BUILT_IN_TYPES: [&str; 26] = [
     "int", "float", "bool", "str", "bytes", "None", "nothing", "list", "SoaList", "Buffer", "set", "dict",
-    "tuple", "Id", "IdMap", "Stdout", "Fs", "Clock", "Args", "Stdin", "Process", "Entropy", "Net", "Result",
+    "tuple", "Id", "Table", "Stdout", "Fs", "Clock", "Args", "Stdin", "Process", "Entropy", "Net", "Result",
     "Iterator", "->",
 ];
 
@@ -401,7 +404,7 @@ fn wrong_type_args(written: &TypeExpr, wanted: usize) -> Diagnostic {
         "dict" => "dict[str, int]".to_owned(),
         "Result" => "Result[int, IoError]".to_owned(),
         "list" | "set" | "SoaList" | "Buffer" => format!("{name}[int]"),
-        "Id" | "IdMap" => format!("{name}[Enemy]"),
+        "Id" | "Table" => format!("{name}[Enemy]"),
         _ => name.clone(),
     };
     let message = if wanted == 0 {
@@ -521,4 +524,24 @@ pub(crate) fn default_problem(
             .with_help(format!("remove the type, so it reads `{name} = ` and its default"))
             .with_fix(between, " = "),
     )
+}
+
+/// What's wrong with a dict or set that holds optionals: not being in one already means missing,
+/// so a `None` in it would be a second way to say so.
+pub(crate) fn optional_inside(ty: &Type, span: Span) -> Option<Diagnostic> {
+    let (message, help) = match ty {
+        Type::Dict(_, value) if matches!(**value, Type::Optional(_) | Type::None) => (
+            "a dict can't hold optional values",
+            "leave the key out instead, since not being in the dict already means missing",
+        ),
+        Type::Dict(key, _) if matches!(**key, Type::Optional(_) | Type::None) => {
+            ("a dict's keys can't be optional", "keep a key that's missing out of the dict")
+        }
+        Type::Set(item) if matches!(**item, Type::Optional(_) | Type::None) => (
+            "a set can't hold optional items",
+            "leave a missing item out, since not being in the set already says so",
+        ),
+        _ => return None,
+    };
+    Some(Diagnostic::new(message, span).with_help(help))
 }

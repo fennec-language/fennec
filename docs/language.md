@@ -69,6 +69,8 @@ for unit in units:
 #        use `for ref`, or loop over indexes
 ```
 
+`dict[str, int?]` is an error too: leave the key out, since not being in a dict already means missing. The same goes for optional keys and set items.
+
 One silent mistake remains: changing a `mut` copy and then reading it, believing the list changed. A rule gets added for that only if testing shows real bugs.
 
 ## Copies
@@ -93,7 +95,7 @@ target = units.get(enemy.target_id) else return    # may be gone
 units[unit_id].health -= 1                         # sure: stops loudly if wrong
 ```
 
-Tables are for large, flat data. An `Id` is an index, a generation and a tag for its table, so it finds the right thing or nothing. `Table` is called `IdMap`, in `std.game`, until it's renamed and moved to `std.collections`.
+Tables are for large, flat data. An `Id` is an index, a generation and a tag for its table, so it finds the right thing or nothing.
 
 ## `shared`: the class-like option
 

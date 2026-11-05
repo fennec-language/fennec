@@ -67,12 +67,43 @@ pub extern "C" fn append(text: i64, more: i64) -> i64 {
 }
 
 fn grow(state: &mut State, text: i64, more: i64) -> Option<i64> {
+    if let Some(joined) = grow_into_new(state, text, more) {
+        return Some(joined);
+    }
     // Copied first: `text += text` reads the block it writes.
     let mut copied = std::mem::take(&mut state.heap.scratch);
     let lengths = copy_text(state, more, &mut copied);
     let grown = lengths.and_then(|(extra, extra_chars)| grow_by(state, text, &copied, extra, extra_chars));
     state.heap.scratch = copied;
     grown
+}
+
+/// `grow`, when the joined string needs a new block: both strings' words go straight into it,
+/// with no copy on the way. None, having done nothing, when it can go in place.
+fn grow_into_new(state: &mut State, text: i64, more: i64) -> Option<i64> {
+    let at = u64::try_from(text).ok()?;
+    let block = state.heap.block(at)?;
+    let added = state.heap.block(u64::try_from(more).ok()?)?;
+    if !super::heap::is_text(state, added) {
+        return None;
+    }
+    let ((length, chars), (extra, extra_chars)) = (lengths(block), lengths(added));
+    let total = length + extra;
+    if state.heap.is_alone(at, block) && block.len() >= TEXT_HEADER_WORDS + total.div_ceil(8).max(1) {
+        return None;
+    }
+    let room = 2 * total.div_ceil(8).max(1);
+    let used = TEXT_HEADER_WORDS + length.div_ceil(8);
+    let spare = state.heap.spare_block(TEXT_HEADER_WORDS + room);
+    let (block, added) = (state.heap.block(at)?, state.heap.block(u64::try_from(more).ok()?)?);
+    let header = [1, state.tables.str_shape, 0, 0, u64::try_from(room * 8).unwrap_or(0)];
+    let words = header.into_iter().chain(block.get(TEXT_HEADER_WORDS..used)?.iter().copied());
+    let mut grown = super::heap::filled(spare, TEXT_HEADER_WORDS + room, words);
+    put_words(&mut grown, length, added.get(TEXT_HEADER_WORDS..)?, extra);
+    set_lengths(&mut grown, total, chars + extra_chars);
+    let joined = state.heap.insert(grown);
+    release(state, at);
+    Some(joined)
 }
 
 /// Copies a string's words into `words`, giving back its lengths in bytes and characters.

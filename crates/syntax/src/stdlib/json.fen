@@ -404,8 +404,7 @@ _POWERS = _powers()
 def _same_bytes(text: str, start: int, word: str, size: int) -> bool:
     mut at = 0
     while at < size:
-        if text_byte(text, start + at) != text_byte(word, at):
-            return False
+        if text_byte(text, start + at) != text_byte(word, at): return False
         at += 1
     True
 
@@ -896,8 +895,7 @@ struct JsonReader:
     ## isn't a plain match: then the key's read as usual.
     def _key_in_place(mut self, fields: list[(str, str)]) -> int:
         b = self._space()
-        if b != 34:
-            return -1
+        if b != 34: return -1
         start = self._at + 1
         count = fields.len()
         last = self._hints.len() - 1
@@ -908,14 +906,17 @@ struct JsonReader:
                 place = 0
             saved = fields[place][0]
             size = text_size(saved)
-            if size > 0 and text_byte(self._source, start + size) == 34 and _same_bytes(self._source, start, saved, size):
+            if (
+                size > 0
+                and text_byte(self._source, start + size) == 34
+                and _same_bytes(self._source, start, saved, size)
+            ):
                 mut at = start + size + 1
                 mut c = text_byte(self._source, at)
                 while c == 32 or c == 10 or c == 13 or c == 9:
                     at += 1
                     c = text_byte(self._source, at)
-                if c != 58:
-                    return -1
+                if c != 58: return -1
                 self._at = at + 1
                 return place
             place += 1

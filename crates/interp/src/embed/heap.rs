@@ -209,25 +209,14 @@ const SPARE_SIZE_WORDS: usize = 1 << 17;
 const SPARE_WORDS: usize = 256;
 
 /// Zeroes a block, with plain stores for the small blocks most are, which costs less than
-/// calling `memset`. A struct with a dozen fields, or a short list, is still small.
+/// calling `memset`.
 fn zero(block: &mut [u64]) {
-    // A loop of any length would be made a call to `memset` again; a known length isn't.
     let zeroed = match block.len() {
         2 => zero_words::<2>(block),
         3 => zero_words::<3>(block),
         4 => zero_words::<4>(block),
         5 => zero_words::<5>(block),
         6 => zero_words::<6>(block),
-        7 => zero_words::<7>(block),
-        8 => zero_words::<8>(block),
-        9 => zero_words::<9>(block),
-        10 => zero_words::<10>(block),
-        11 => zero_words::<11>(block),
-        12 => zero_words::<12>(block),
-        13 => zero_words::<13>(block),
-        14 => zero_words::<14>(block),
-        15 => zero_words::<15>(block),
-        16 => zero_words::<16>(block),
         _ => false,
     };
     if !zeroed {
@@ -235,19 +224,15 @@ fn zero(block: &mut [u64]) {
     }
 }
 
-/// `spare`, a freed block of `words` words, or a new one when there's none, holding what `from`
-/// gives and zeros after. Each word is written once.
-pub(super) fn filled(spare: Option<Box<[u64]>>, words: usize, from: impl Iterator<Item = u64>) -> Box<[u64]> {
-    let from = from.chain(std::iter::repeat(0)).take(words);
-    match spare {
-        Some(mut block) => {
-            for (to, word) in block.iter_mut().zip(from) {
-                *to = word;
-            }
-            block
-        }
-        None => from.collect(),
-    }
+/// `spare`, a freed block of `words` words, or a new one when there's none, holding what `write`
+/// puts in it and zeros after. Each word is written once.
+pub(super) fn filled(spare: Option<Box<[u64]>>, words: usize, write: impl FnOnce(&mut Vec<u64>)) -> Box<[u64]> {
+    // Made with room for exactly `words` words, so it's never moved to grow or shrink.
+    let mut block = spare.map_or_else(|| Vec::with_capacity(words), Vec::from);
+    block.clear();
+    write(&mut block);
+    block.resize(words, 0);
+    block.into_boxed_slice()
 }
 
 /// Zeroes a block of `N` words, if it is that long.
@@ -307,11 +292,11 @@ impl Heap {
         }
     }
 
-    /// A block of `words` words holding what `from` gives and zeros after, reusing a freed one
+    /// A block of `words` words holding what `write` puts in it and zeros after, reusing a freed one
     /// when there is one. Unlike `fresh`, nothing is zeroed only to be written again.
-    pub(super) fn filled(&mut self, words: usize, from: impl Iterator<Item = u64>) -> Box<[u64]> {
+    pub(super) fn filled(&mut self, words: usize, write: impl FnOnce(&mut Vec<u64>)) -> Box<[u64]> {
         let spare = self.spare_block(words);
-        filled(spare, words, from)
+        filled(spare, words, write)
     }
 
     /// A freed block of `words` words to reuse, holding what it held.
@@ -643,12 +628,14 @@ pub(super) fn text_from_bytes(state: &mut State, bytes: &[u8], chars: usize) -> 
     let words = bytes.len().div_ceil(8).max(1);
     let number = |n: usize| u64::try_from(n).unwrap_or(0);
     let header = [1, state.tables.str_shape, number(bytes.len()), number(chars), number(words * 8)];
-    let packed = bytes.chunks(8).map(|chunk| {
-        let mut packed = [0; 8];
-        packed.get_mut(..chunk.len()).unwrap_or_default().copy_from_slice(chunk);
-        u64::from_le_bytes(packed)
+    let block = state.heap.filled(TEXT_HEADER_WORDS + words, |block| {
+        block.extend_from_slice(&header);
+        block.extend(bytes.chunks(8).map(|chunk| {
+            let mut packed = [0; 8];
+            packed.get_mut(..chunk.len()).unwrap_or_default().copy_from_slice(chunk);
+            u64::from_le_bytes(packed)
+        }));
     });
-    let block = state.heap.filled(TEXT_HEADER_WORDS + words, header.into_iter().chain(packed));
     state.heap.insert(block)
 }
 

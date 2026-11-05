@@ -97,8 +97,11 @@ fn grow_into_new(state: &mut State, text: i64, more: i64) -> Option<i64> {
     let spare = state.heap.spare_block(TEXT_HEADER_WORDS + room);
     let (block, added) = (state.heap.block(at)?, state.heap.block(u64::try_from(more).ok()?)?);
     let header = [1, state.tables.str_shape, 0, 0, u64::try_from(room * 8).unwrap_or(0)];
-    let words = header.into_iter().chain(block.get(TEXT_HEADER_WORDS..used)?.iter().copied());
-    let mut grown = super::heap::filled(spare, TEXT_HEADER_WORDS + room, words);
+    let words = block.get(TEXT_HEADER_WORDS..used)?;
+    let mut grown = super::heap::filled(spare, TEXT_HEADER_WORDS + room, |grown| {
+        grown.extend_from_slice(&header);
+        grown.extend_from_slice(words);
+    });
     put_words(&mut grown, length, added.get(TEXT_HEADER_WORDS..)?, extra);
     set_lengths(&mut grown, total, chars + extra_chars);
     let joined = state.heap.insert(grown);

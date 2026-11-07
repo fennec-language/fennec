@@ -90,6 +90,9 @@ pub struct Shared {
     /// The boxed types whose blocks generated code makes and frees itself, outside the runtime's
     /// table: see `native`.
     pub native: BTreeSet<u32>,
+    /// The processor attribute every function takes, which the entry's take too, so `main` can
+    /// be inlined into them.
+    pub target: String,
     /// Each kind of dict's symbol for its shape's number, and what it holds.
     pub dicts: BTreeMap<String, (Word, Word)>,
     /// Whether each function sets a flag saying it ran, for a test to say what it ran. A function

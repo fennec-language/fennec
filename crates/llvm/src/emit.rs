@@ -28,14 +28,23 @@ pub enum Cpu {
 /// Each function's attributes, with the processor it's for, which LLVM's choices go by. Being
 /// in the text, it keeps code for one level from being cached as code for the other.
 fn attributes(cpu: Cpu) -> String {
-    let target = match (std::env::consts::ARCH, cpu) {
-        ("x86_64", Cpu::Usual) => " \"target-cpu\"=\"x86-64-v3\"",
-        ("x86_64", Cpu::Baseline) => " \"target-cpu\"=\"x86-64\"",
-        _ => "",
-    };
+    let target = target(cpu);
     format!(
         "attributes #0 = {{ nounwind \"frame-pointer\"=\"non-leaf\"{target} }}\nattributes #1 = {{ cold nounwind{target} }}\nattributes #2 = {{ alwaysinline nounwind \"frame-pointer\"=\"non-leaf\"{target} }}\n{METADATA}"
     )
+}
+
+/// The processor code is written for, as attributes every function takes: the same in every
+/// module of a program, since LLVM inlines a function only into one written for the same.
+pub(crate) fn target(cpu: Cpu) -> &'static str {
+    match (std::env::consts::ARCH, std::env::consts::OS, cpu) {
+        ("x86_64", _, Cpu::Usual) => " \"target-cpu\"=\"x86-64-v3\"",
+        ("x86_64", _, Cpu::Baseline) => " \"target-cpu\"=\"x86-64\"",
+        // Every Mac with an Arm processor has at least an M1's, which LLVM then schedules and
+        // weighs code for, as Rust does there; elsewhere it's left to LLVM's own default.
+        ("aarch64", "macos", _) => " \"target-cpu\"=\"apple-m1\"",
+        _ => "",
+    }
 }
 
 const METADATA: &str = "!0 = !{!\"branch_weights\", i32 1, i32 100000}\n\
@@ -122,6 +131,7 @@ pub(crate) fn emit_with(
     let mut units = Vec::with_capacity(program.functions.len());
     // Every module of a program agrees, since what it declares has to match what's defined.
     let threads = crate::parallel::uses_parallel(program);
+    shared.target = target(cpu).to_owned();
     shared.native = crate::native::native_types(program, &layouts);
     // Every function it can't take yet is named, not just the first.
     let mut refused = Vec::new();

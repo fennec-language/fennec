@@ -113,6 +113,16 @@ impl<'f> Modules<'f> {
 
 /// The definitions of each module a loaded program has.
 fn rows_by_module(program: &Program, files: &[KitFile]) -> HashMap<String, Vec<Row>> {
+    rows_of_modules(program, files, &|_| true)
+}
+
+/// Like `rows_by_module`, for just the modules `wanted` says, since working out every
+/// definition's hash in a big kit takes a while.
+fn rows_of_modules(
+    program: &Program,
+    files: &[KitFile],
+    wanted: &dyn Fn(&str) -> bool,
+) -> HashMap<String, Vec<Row>> {
     let modules = Modules::of(files);
     let mut items: HashMap<&str, (Option<&str>, Vec<&Item>)> = HashMap::new();
     for item in &program.module.items {
@@ -121,8 +131,8 @@ fn rows_by_module(program: &Program, files: &[KitFile]) -> HashMap<String, Vec<R
     }
     let mut found: HashMap<String, Vec<Row>> = HashMap::new();
     for (module, of_module) in items.values() {
-        if let Some(module) = module {
-            found.insert((*module).to_owned(), fennec_build::rows(of_module.iter().copied()));
+        if let Some(module) = module.filter(|module| wanted(module)) {
+            found.insert(module.to_owned(), fennec_build::rows(of_module.iter().copied()));
         }
     }
     found
@@ -229,11 +239,16 @@ pub(crate) fn checked_quickly(
 /// Remembers that all of the kit at `path` that `main` reaches, `program`, passes the checker
 /// with its files as they are, with each file's definitions, for `checked_quickly`.
 pub(crate) fn remember_checked(path: &str, cache: &Cache, files: &[KitFile], program: &Program) {
-    let rows = rows_by_module(program, files);
+    // Only a file whose text is new needs its definitions worked out: after an edit, that's the
+    // file edited.
+    let new: HashSet<&str> = files
+        .iter()
+        .filter(|file| !cache.has_file_rows(file.text))
+        .map(|file| file.module.as_str())
+        .collect();
+    let rows = rows_of_modules(program, files, &|module| new.contains(module));
     for file in files {
-        if let Some(rows) = rows.get(&file.module)
-            && !cache.has_file_rows(file.text)
-        {
+        if let Some(rows) = rows.get(&file.module) {
             let _ = cache.store_file_rows(file.text, rows);
         }
     }

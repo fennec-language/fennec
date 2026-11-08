@@ -8558,6 +8558,38 @@ fn a_channel_to_every_listener() -> std::io::Result<()> {
     Ok(())
 }
 
+/// A `with launch` right around a server's `parallel` loop builds and runs: each round's `?` leaves
+/// at the loop's end, where the block's cleanup runs, not inside the round.
+#[test]
+fn a_launch_around_a_servers_loop() -> std::io::Result<()> {
+    if !ready() || !crate::executables::threads_runtime_built() {
+        return Ok(());
+    }
+    let dir = folder("launch_around_server")?;
+    let program = dir.join("serves.fen");
+    std::fs::write(
+        &program,
+        "from std.concurrent import Crashed\nfrom std.net import NetError\n\ndef client(net: Net, port: int, stdout: Stdout) fails NetError:\n    with net.connect(\"127.0.0.1\", port)? as conn:\n        line = conn.read_line()? else \"nothing\"\n        stdout.print(\"client got\", line)\n\ndef main(net: Net, stdout: Stdout) fails Crashed | NetError:\n    with net.listen(0)? as server:\n        port = server.port\n        with launch(() => client(net, port, stdout))?:\n            for conn in parallel(server):\n                conn.write(\"hi\\n\")?\n                break\n    stdout.print(\"done\")\n",
+    )?;
+    let executable = dir.join("serves");
+    let mut command = crate::executables::fennec_command();
+    command.args(["build", "--llvm", &program.to_string_lossy(), "-o", &executable.to_string_lossy()]);
+    let built = command
+        .env("FENNEC_HOME", &dir)
+        .env_remove("FENNEC_THREADS_RUNTIME")
+        .output_before(FENNEC_DEADLINE)?;
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+    let ran = Command::new(&executable).current_dir(&dir).output_within()?;
+    std::fs::remove_dir_all(&dir)?;
+    assert_eq!(
+        String::from_utf8_lossy(&ran.stdout),
+        "client got hi\ndone\n",
+        "{}",
+        String::from_utf8_lossy(&ran.stderr)
+    );
+    Ok(())
+}
+
 /// A channel's messages cross it as the runtime holds them, of each kind: a number, a string long
 /// enough for a block, a struct held in place, and a list. A receive or a send that waits past its
 /// timeout fails as `Timeout`.

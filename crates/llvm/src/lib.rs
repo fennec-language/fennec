@@ -102,6 +102,16 @@ pub enum NativeBlocks {
     Watched,
 }
 
+/// Whether a program's code hashes keys with the run's seed.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum HashSeed {
+    /// No code hashes a key, so the entry doesn't ask for a seed.
+    #[default]
+    Unused,
+    /// Some code does, so the entry reads it once as the program starts.
+    Read,
+}
+
 /// What functions' text leaves to the module made fresh each build.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Shared {
@@ -145,6 +155,9 @@ pub struct Shared {
     pub proofs: Proofs,
     /// Whether native blocks are made known to the runtime, for it to stop if it's ever given one.
     pub native_blocks: NativeBlocks,
+    /// Whether any code hashes a key with the run's seed, which the entry then reads once. A
+    /// program with no dict or set of its own never asks the runtime for one.
+    pub hash_seed: HashSeed,
     /// The checks written, when they're noted: the same one more than once if its function is
     /// copied into callers.
     pub checks: Vec<CheckLeft>,

@@ -339,6 +339,9 @@ fn unit<'p>(
 
 impl<'p> Module<'_, 'p> {
     pub(crate) fn add_helper(&mut self, name: &str, text: String) {
+        if text.contains("@fennec_hash_seed") {
+            self.shared.hash_seed = crate::HashSeed::Read;
+        }
         self.helpers.entry(name.to_owned()).or_insert(text);
     }
 
@@ -369,6 +372,9 @@ impl<'p> Module<'_, 'p> {
     }
 
     pub(crate) fn declare(&mut self, line: &str) {
+        if line.contains("@fennec_hash_seed") {
+            self.shared.hash_seed = crate::HashSeed::Read;
+        }
         self.declares.insert(format!("{line}\n"));
     }
 
@@ -3220,6 +3226,22 @@ def main(stdout: Stdout):
         let text = text_of(source, "main")?;
         assert!(text.contains("call i1 @fen_add_plain("), "{text}");
         assert!(text.contains("call ptr @fennec_dict_set("), "{text}");
+        Ok(())
+    }
+
+    /// Only a program whose code hashes keys reads the run's hash seed as it starts: one with no
+    /// dict or set doesn't, and one with either does, whatever its keys are.
+    #[test]
+    fn only_code_that_hashes_keys_reads_the_seed() -> Result<(), String> {
+        let plain = "def main(stdout: Stdout):\n    stdout.print(\"hello\")\n";
+        let (_, shared, _) = emit(&lowered(plain)?)?;
+        assert_eq!(shared.hash_seed, crate::HashSeed::Unused, "a program with no dict reads no seed");
+        for keys in ["dict[int, int] = {1: 2}", "dict[str, int] = {\"a\": 1}", "set[str] = {\"a\"}"] {
+            let source =
+                format!("def main(stdout: Stdout):\n    held: {keys}\n    stdout.print(held.len())\n");
+            let (_, shared, _) = emit(&lowered(&source)?)?;
+            assert_eq!(shared.hash_seed, crate::HashSeed::Read, "{keys}");
+        }
         Ok(())
     }
 

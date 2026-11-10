@@ -491,24 +491,67 @@ impl Emit<'_, '_, '_> {
         if !matches!(kind, Kind::Boxed(_)) {
             return Ok(());
         }
-        let (mut place, mut kind) = (self.offset(&cell, FIELDS_OFFSET), kind);
-        for name in &whole {
+        let (mut block, mut place, mut kind) = (cell.clone(), self.offset(&cell, FIELDS_OFFSET), kind);
+        // Where the saves below come back together, when a struct's block on the way was alone.
+        let mut joined: Option<String> = None;
+        let mut steps = whole.iter().peekable();
+        while let Some(name) = steps.next() {
             let (offset, inner) = self.field(&kind, name)?;
             place = self.offset(&place, offset);
             kind = inner;
             if kind.counted() {
-                self.declare("declare void @fennec_lock_save_ref(i64, i64, i64) nounwind");
-                let (from, index) = self.word_in(&cell, &place);
-                let old = self.temp();
-                self.line(&format!("{old} = load i64, ptr {place}"));
-                self.line(&format!("call void @fennec_lock_save_ref(i64 {from}, i64 {index}, i64 {old})"));
+                // A struct's own block, with the path going on into it: alone, its field is saved
+                // instead of it, so changing the field changes it in place, a list marked rather
+                // than copied, and the struct's block isn't copied either. Shared, it's saved
+                // whole, and the write copies it.
+                if matches!(kind, Kind::Boxed(id) if self.is_struct(id)) && steps.peek().is_some() {
+                    let inner_block = self.temp();
+                    self.line(&format!("{inner_block} = load ptr, ptr {place}"));
+                    let alone = self.alone(&inner_block);
+                    let (inside, whole_saved) = (self.label("save_inside"), self.label("save_whole"));
+                    let after = joined.get_or_insert_with(|| self.label("saved_along")).clone();
+                    self.line(&format!("br i1 {alone}, label %{inside}, label %{whole_saved}"));
+                    self.start_block(&whole_saved);
+                    self.save_ref_at(&block, &place);
+                    self.line(&format!("br label %{after}"));
+                    self.start_block(&inside);
+                    place = self.offset(&inner_block, FIELDS_OFFSET);
+                    block = inner_block;
+                    continue;
+                }
+                self.save_ref_at(&block, &place);
+                self.join_saves(joined);
                 return Ok(());
             }
             if !matches!(kind, Kind::Struct(_)) {
                 break;
             }
         }
-        self.save_words(&cell, &place, &kind)
+        self.save_words(&block, &place, &kind)?;
+        self.join_saves(joined);
+        Ok(())
+    }
+
+    /// Saves the block address at `place`, inside `block`, for a crash to put back.
+    fn save_ref_at(&mut self, block: &str, place: &str) {
+        self.declare("declare void @fennec_lock_save_ref(i64, i64, i64) nounwind");
+        let (from, index) = self.word_in(block, place);
+        let old = self.temp();
+        self.line(&format!("{old} = load i64, ptr {place}"));
+        self.line(&format!("call void @fennec_lock_save_ref(i64 {from}, i64 {index}, i64 {old})"));
+    }
+
+    /// Goes on from where saves that took different ways come back together, if they did.
+    fn join_saves(&mut self, joined: Option<String>) {
+        if let Some(after) = joined {
+            self.line(&format!("br label %{after}"));
+            self.start_block(&after);
+        }
+    }
+
+    /// Whether layout `id` is a struct's, not an enum's.
+    fn is_struct(&self, id: u32) -> bool {
+        self.module.layouts.get(id).is_some_and(|layout| layout.cases.is_none())
     }
 
     /// Before a builtin changes in place a value read from a field of a `lock ... as ref` block's

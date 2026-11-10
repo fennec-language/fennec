@@ -1555,6 +1555,45 @@ fn changes_inside_a_list_in_a_shared_value_copy_nothing() -> std::io::Result<()>
     Ok(())
 }
 
+/// An append under `lock ... as ref` to a list in a struct with other fields beside it is made in
+/// place, as it is for a struct with that list alone: the struct, a block of its own, is saved by the
+/// field the append changes, not whole, so it isn't copied and the list isn't either. A failure
+/// still puts the list back. Saved whole, each lock copied the struct and then all of its list.
+#[test]
+fn an_append_under_a_lock_beside_other_fields_is_in_place() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let counts = counts_of("lock_append_beside", LOCK_APPEND_BESIDE)?;
+    assert!(count(&counts, "copies") < Some(5), "{counts}");
+    prints_in_both_builds("lock_append_beside", LOCK_APPEND_BESIDE, "10100 0 10100 3\n")
+}
+
+const LOCK_APPEND_BESIDE: &str = "error Refused:
+    code: int
+
+struct Big:
+    items: list[int]
+    table: dict[int, int]
+    name: str
+
+def refused(big: shared Big) -> int fails Refused:
+    lock big as ref held:
+        held.items.append(0)
+        held.name += \"!\"
+        fail Refused(code=1)
+    1
+
+def main(stdout: Stdout):
+    shared big = Big(items=[n for n in range(10_000)], table={1: 2}, name=\"big\")
+    for i in range(100):
+        lock big as ref held:
+            held.items.append(i)
+    gone = refused(big) else 0
+    lock big as held:
+        stdout.print(held.items.len(), gone, held.items[-1] + held.items.len() - 99, held.name.len())
+";
+
 /// Random changes to lists in a `shared` value under `lock ... as ref`, failing at a random step:
 /// appends and pops made in place are undone from the lock's log, and the rest copy, and either way
 /// a failure leaves the lists as they were, and an end leaves what plain lists get. Three thousand

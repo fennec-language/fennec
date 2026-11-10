@@ -391,8 +391,36 @@ export! {
 pub extern "C" fn fennec_aot_run(entry: extern "C" fn(i64), length: i64) -> i32 {
     #[cfg(windows)]
     fine_timer();
-    aot::run(entry, length, stop)
+    aot::mark("fennec_aot_run");
+    let code = aot::run(entry, length, stop);
+    aot::mark("aot::run done");
+    if aot::COUNTER.get().is_some() {
+        aot::print_marks();
+    }
+    code
 }
+
+/// MEASURING ONLY: instructions this process has retired, as `time -l` reads them.
+fn instructions() -> u64 {
+    unsafe extern "C" {
+        fn proc_pid_rusage(pid: i32, flavor: i32, buffer: *mut u64) -> i32;
+    }
+    let mut info = [0_u64; 64];
+    // SAFETY: measuring only.
+    unsafe { proc_pid_rusage(std::process::id() as i32, 4, info.as_mut_ptr()) };
+    info[31]
+}
+
+/// MEASURING ONLY: runs among the initializers.
+extern "C" fn counting_starts() {
+    if std::env::var_os("FENNEC_STARTUP_TRACE").is_some() {
+        let _ = aot::COUNTER.set(instructions);
+        aot::mark("an initializer");
+    }
+}
+#[used]
+#[unsafe(link_section = "__DATA,__mod_init_func")]
+static COUNTING_STARTS: extern "C" fn() = counting_starts;
 
 /// Asks Windows to tick its timer every millisecond while the program runs, as Go's runtime does.
 /// A task's wait gives up when the poll it parks on times out, which Windows ends only on a tick,

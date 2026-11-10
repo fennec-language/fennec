@@ -47,6 +47,7 @@ const IMAGE_ROOM: usize = 64 << 10;
 pub extern "C" fn image(word: i64) {
     IMAGE.with_borrow_mut(|bytes| {
         if bytes.capacity() == 0 {
+            mark("main's first word");
             bytes.reserve(IMAGE_ROOM);
         }
         bytes.extend_from_slice(&word.to_le_bytes());
@@ -56,8 +57,28 @@ pub extern "C" fn image(word: i64) {
 /// Runs the program handed over, `length` bytes of it, by calling `entry` with the lowest
 /// address its stack may grow to. Prints what it printed, and the failure if it failed.
 /// Gives back the process's exit code.
+/// MEASURING ONLY.
+pub static COUNTER: std::sync::OnceLock<fn() -> u64> = std::sync::OnceLock::new();
+static MARKS: std::sync::Mutex<Vec<(&'static str, u64)>> = std::sync::Mutex::new(Vec::new());
+pub fn mark(what: &'static str) {
+    if let Some(count) = COUNTER.get() {
+        let at = count();
+        MARKS.lock().unwrap().push((what, at));
+    }
+}
+pub fn print_marks() {
+    let marks = MARKS.lock().unwrap();
+    let mut last = 0;
+    for (what, at) in marks.iter() {
+        eprintln!("{what:>28} {at:>12} +{}", at.saturating_sub(last));
+        last = *at;
+    }
+}
+
 pub fn run(entry: extern "C" fn(i64), length: i64, stop: fn(i32)) -> i32 {
+    mark("aot::run");
     let bytes = program_handed_over(length, stop);
+    mark("program_handed_over");
     // On macOS `fennec build` links every executable with a main thread of `MAIN_STACK_BYTES`, so
     // the program runs there, with no thread to start. Elsewhere the main thread's stack is the
     // system's, so it gets a thread of its own.
@@ -307,14 +328,21 @@ fn execute(entry: extern "C" fn(i64), bytes: &[u8]) -> (Vec<u8>, String) {
     let Some(Image { sources, tables, literals }) = Image::from_bytes(bytes) else {
         return (Vec::new(), "error: this executable's program is damaged\n".to_owned());
     };
-    super::start(tables, live_inputs());
+    mark("Image::from_bytes");
+    let inputs = live_inputs();
+    mark("live_inputs");
+    super::start(tables, inputs);
+    mark("start");
     heap::share_abandons();
     LITERALS.set(literals);
     SOURCES.set(Some(sources.clone()));
+    mark("abandons+literals+sources");
     let here = 0_u8;
     let limit = std::ptr::from_ref(&here).addr().saturating_sub(NATIVE_STACK_BYTES);
     entry(i64::try_from(limit).unwrap_or(0));
+    mark("program ran");
     let (output, failure, leftovers) = super::finish_for_exit();
+    mark("finish_for_exit");
     // A replay that ended with its recording not all read isn't the run that was recorded.
     let failure = failure.or_else(|| {
         crate::replay::unfinished()

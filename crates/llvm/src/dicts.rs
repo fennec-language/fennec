@@ -61,7 +61,7 @@ fn find_start(name: &str, key_type: &str, strong: &str) -> String {
 fn find_start_wide(name: &str, key_type: &str, width: usize, strong: &str) -> String {
     let header = header_bytes();
     format!(
-        "define internal ptr @{name}(ptr %d, {key_type} %key, i64 %given) #0 {{\nentry:\n  %how_at = getelementptr inbounds i8, ptr %d, i64 {HOW_HASHED}\n  %how = load i64, ptr %how_at\n  %is_strong = icmp ne i64 %how, 0\n  br i1 %is_strong, label %rehash, label %probe, !prof !0\nrehash:\n{strong}  br label %probe\nprobe:\n  %hash = phi i64 [ %given, %entry ], [ %strong_hash, %rehash ]\n  %mask_at = getelementptr inbounds i8, ptr %d, i64 {MASK}\n  %mask = load i64, ptr %mask_at\n  %slots = getelementptr inbounds i8, ptr %d, i64 {header}\n  %count = add i64 %mask, 1\n  %first = and i64 %hash, %mask\n  %entries = getelementptr inbounds i64, ptr %slots, i64 %count\n  br label %head\nhead:\n  %at = phi i64 [ %first, %probe ], [ %after, %next ]\n  %slot = getelementptr inbounds i64, ptr %slots, i64 %at\n  %taken = load i64, ptr %slot\n  %empty = icmp eq i64 %taken, 0\n  br i1 %empty, label %none, label %check\nnone:\n  ret ptr null\ncheck:\n  %number = add i64 %taken, -1\n  %entry_at = getelementptr inbounds [{width} x i64], ptr %entries, i64 %number\n  %theirs = load i64, ptr %entry_at\n  %same_hash = icmp eq i64 %theirs, %hash\n  br i1 %same_hash, label %compare, label %next\nnext:\n  %stepped = add i64 %at, 1\n  %after = and i64 %stepped, %mask\n  br label %head\nfound:\n  ret ptr %entry_at\ncompare:\n  %other_at = getelementptr inbounds i8, ptr %entry_at, i64 {ENTRY_KEY}\n"
+        "define internal ptr @{name}(ptr %d, {key_type} %key, i64 %given) #0 {{\nentry:\n  %how_at = getelementptr inbounds i8, ptr %d, i64 {HOW_HASHED}\n  %how = load i64, ptr %how_at, !tbaa !4\n  %is_strong = icmp ne i64 %how, 0\n  br i1 %is_strong, label %rehash, label %probe, !prof !0\nrehash:\n{strong}  br label %probe\nprobe:\n  %hash = phi i64 [ %given, %entry ], [ %strong_hash, %rehash ]\n  %mask_at = getelementptr inbounds i8, ptr %d, i64 {MASK}\n  %mask = load i64, ptr %mask_at, !tbaa !4\n  %slots = getelementptr inbounds i8, ptr %d, i64 {header}\n  %count = add i64 %mask, 1\n  %first = and i64 %hash, %mask\n  %entries = getelementptr inbounds i64, ptr %slots, i64 %count\n  br label %head\nhead:\n  %at = phi i64 [ %first, %probe ], [ %after, %next ]\n  %slot = getelementptr inbounds i64, ptr %slots, i64 %at\n  %taken = load i64, ptr %slot\n  %empty = icmp eq i64 %taken, 0\n  br i1 %empty, label %none, label %check\nnone:\n  ret ptr null\ncheck:\n  %number = add i64 %taken, -1\n  %entry_at = getelementptr inbounds [{width} x i64], ptr %entries, i64 %number\n  %theirs = load i64, ptr %entry_at\n  %same_hash = icmp eq i64 %theirs, %hash\n  br i1 %same_hash, label %compare, label %next\nnext:\n  %stepped = add i64 %at, 1\n  %after = and i64 %stepped, %mask\n  br label %head\nfound:\n  ret ptr %entry_at\ncompare:\n  %other_at = getelementptr inbounds i8, ptr %entry_at, i64 {ENTRY_KEY}\n"
     )
 }
 
@@ -148,7 +148,7 @@ impl Emit<'_, '_, '_> {
     /// Defines what a find helper calls to hash a key for a dict hashed the strong way: the same
     /// words as `strong_hash` in the runtime, one `fennec_dict_strong_step` each.
     fn strong_hash_helpers(&mut self) {
-        self.declare("declare i64 @fennec_dict_strong_step(i64, i64) nounwind");
+        self.declare("declare i64 @fennec_dict_strong_step(i64, i64) nounwind memory(inaccessiblemem: readwrite)");
         self.declare("declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)");
         self.module.add_helper(
             "fen_strong_word",
@@ -600,7 +600,9 @@ impl Emit<'_, '_, '_> {
         let (block, word) = self.word_in(&dict, &value_at);
         self.save_plain(&block, &word, &old);
         let (held, _) = self.operand(value)?;
-        self.store_field(&value_kind, &held, &value_at, "");
+        // An entry's value is values, never the dict's header, so writing it leaves what the
+        // header says, like its mask and how it hashes, known for the next lookup.
+        self.store_field(&value_kind, &held, &value_at, crate::emit::VALUE_ACCESS);
         self.line(&format!("br label %{done}"));
         self.start_block(&old_way);
         Ok(Some(done))
@@ -720,7 +722,8 @@ impl Emit<'_, '_, '_> {
             self.line(&format!("store ptr {held}, ptr {value_at}"));
             self.release(&old);
         } else if value_kind != Kind::Unit {
-            self.store_field(&value_kind, &held, &value_at, "");
+            // An entry's value is values, never the dict's header (see `put_found_in_place`).
+            self.store_field(&value_kind, &held, &value_at, crate::emit::VALUE_ACCESS);
         }
         self.line(&format!("br label %{done}"));
         self.start_block(&slow);

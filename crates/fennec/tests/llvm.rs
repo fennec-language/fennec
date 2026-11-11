@@ -7704,7 +7704,9 @@ fn int_key_hash(key: i64) -> u64 {
 /// where they are, in the order they went in. Keys sharing only their first slot are among them.
 /// Then a crowd of keys sharing a first slot makes the dict change to its strong hash, which gives
 /// every slot the top half of its key's new hash, and all of them are found again. A copy taken
-/// before the first change, which makes the dict copy itself, still finds what it had.
+/// before the first change, which makes the dict copy itself, still finds what it had. A key taken
+/// out leaves its entry cleared, with a key of 0 and a slot that matches no key, so 0, whose hash
+/// has the same top half and first slot, isn't found there.
 #[test]
 fn keys_alike_in_the_half_a_slot_keeps_are_told_apart() -> std::io::Result<()> {
     const TAG: u64 = 0x1234_5678;
@@ -7719,6 +7721,11 @@ fn keys_alike_in_the_half_a_slot_keeps_are_told_apart() -> std::io::Result<()> {
         .collect();
     let absent: Vec<i64> = (7..=9).map(alike).collect();
     let crowd: Vec<i64> = (1..=1100).map(|number| int_key_with_hash(number << 21)).collect();
+    let like_zero = int_key_with_hash(1 << 20);
+    assert_eq!(
+        (int_key_hash(0), int_key_hash(like_zero) >> 32, int_key_hash(like_zero) & 0xF_FFFF),
+        (0, 0, 0)
+    );
     for key in present.iter().chain(&absent) {
         assert_eq!(int_key_hash(*key) & 0xF_FFFF, FIRST_SLOT, "{key}");
     }
@@ -7750,6 +7757,10 @@ fn keys_alike_in_the_half_a_slot_keeps_are_told_apart() -> std::io::Result<()> {
     stdout.print([seen[key] for key in present], [key in seen for key in absent], seen.len())
     stdout.print(sum(seen[key] for key in crowd), [kept for kept in seen.values() if kept >= 10000])
     stdout.print([snapshot[key] for key in present], [key in snapshot for key in absent], snapshot.len())
+    mut zeros: dict[int, int] = {{}}
+    zeros[{like_zero}] = 1
+    _ = zeros.pop({like_zero}) else 0
+    stdout.print(0 in zeros, zeros.get(0) else -1, zeros.len())
 "#,
         list(&present),
         list(&absent),
@@ -7765,7 +7776,8 @@ fn keys_alike_in_the_half_a_slot_keeps_are_told_apart() -> std::io::Result<()> {
                   [False, False, False] 3112\n\
                   5500 [10001, 10003, 10005, 10006, 10007, 10008, 10009, 10010, 10011, 20000, 20002, 20004]\n\
                   [10000, 10001, 10002, 10003, 10004, 10005, 10006, 10007, 10008, 10009, 10010, 10011] \
-                  [False, False, False] 12\n";
+                  [False, False, False] 12\n\
+                  False -1 0\n";
     let dir = folder("tag_alike_keys")?;
     let program = dir.join("alike.fen");
     std::fs::write(&program, &source)?;

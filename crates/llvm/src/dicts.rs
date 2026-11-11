@@ -59,11 +59,29 @@ fn find_start(name: &str, key_type: &str, strong: &str) -> String {
     find_start_wide(name, key_type, ENTRY_WORDS, strong)
 }
 
+/// [`find_start`] for an int key, which is equal exactly when its word is: a slot whose top half
+/// matches goes straight to comparing the key, with no load of the entry's hash. A removed entry's
+/// slot matches no key's top half, so its cleared key is never compared.
+fn find_int_start() -> String {
+    find_start_checked("fen_find_int", "i64", ENTRY_WORDS, STRONG_WORD, false)
+}
+
 /// [`find_start`] for entries `width` words wide.
 fn find_start_wide(name: &str, key_type: &str, width: usize, strong: &str) -> String {
+    find_start_checked(name, key_type, width, strong, true)
+}
+
+/// The start of a lookup, comparing each matching slot's entry's hash before its key when
+/// `with_hash`, for keys whose words can be equal when they aren't.
+fn find_start_checked(name: &str, key_type: &str, width: usize, strong: &str, with_hash: bool) -> String {
     let header = header_bytes();
+    let to_key = if with_hash {
+        "  %theirs = load i64, ptr %entry_at\n  %same_hash = icmp eq i64 %theirs, %hash\n  br i1 %same_hash, label %compare, label %next\n"
+    } else {
+        "  br label %compare\n"
+    };
     format!(
-        "define internal ptr @{name}(ptr %d, {key_type} %key, i64 %given) #0 {{\nentry:\n  %how_at = getelementptr inbounds i8, ptr %d, i64 {HOW_HASHED}\n  %how = load i64, ptr %how_at\n  %is_strong = icmp ne i64 %how, 0\n  br i1 %is_strong, label %rehash, label %probe, !prof !0\nrehash:\n{strong}  br label %probe\nprobe:\n  %hash = phi i64 [ %given, %entry ], [ %strong_hash, %rehash ]\n  %mask_at = getelementptr inbounds i8, ptr %d, i64 {MASK}\n  %mask = load i64, ptr %mask_at\n  %slots = getelementptr inbounds i8, ptr %d, i64 {header}\n  %count = add i64 %mask, 1\n  %first = and i64 %hash, %mask\n  %entries = getelementptr inbounds i64, ptr %slots, i64 %count\n  br label %head\nhead:\n  %at = phi i64 [ %first, %probe ], [ %after, %next ]\n  %slot = getelementptr inbounds i64, ptr %slots, i64 %at\n  %taken = load i64, ptr %slot\n  %empty = icmp eq i64 %taken, 0\n  br i1 %empty, label %none, label %check\nnone:\n  ret ptr null\ncheck:\n  %slot_apart = xor i64 %taken, %hash\n  %slot_other = icmp ugt i64 %slot_apart, {SLOT_NUMBER}\n  br i1 %slot_other, label %next, label %fetch\nfetch:\n  %slot_low = and i64 %taken, {SLOT_NUMBER}\n  %number = add i64 %slot_low, -1\n  %entry_at = getelementptr inbounds [{width} x i64], ptr %entries, i64 %number\n  %theirs = load i64, ptr %entry_at\n  %same_hash = icmp eq i64 %theirs, %hash\n  br i1 %same_hash, label %compare, label %next\nnext:\n  %stepped = add i64 %at, 1\n  %after = and i64 %stepped, %mask\n  br label %head\nfound:\n  ret ptr %entry_at\ncompare:\n  %other_at = getelementptr inbounds i8, ptr %entry_at, i64 {ENTRY_KEY}\n"
+        "define internal ptr @{name}(ptr %d, {key_type} %key, i64 %given) #0 {{\nentry:\n  %how_at = getelementptr inbounds i8, ptr %d, i64 {HOW_HASHED}\n  %how = load i64, ptr %how_at\n  %is_strong = icmp ne i64 %how, 0\n  br i1 %is_strong, label %rehash, label %probe, !prof !0\nrehash:\n{strong}  br label %probe\nprobe:\n  %hash = phi i64 [ %given, %entry ], [ %strong_hash, %rehash ]\n  %mask_at = getelementptr inbounds i8, ptr %d, i64 {MASK}\n  %mask = load i64, ptr %mask_at\n  %slots = getelementptr inbounds i8, ptr %d, i64 {header}\n  %count = add i64 %mask, 1\n  %first = and i64 %hash, %mask\n  %entries = getelementptr inbounds i64, ptr %slots, i64 %count\n  br label %head\nhead:\n  %at = phi i64 [ %first, %probe ], [ %after, %next ]\n  %slot = getelementptr inbounds i64, ptr %slots, i64 %at\n  %taken = load i64, ptr %slot\n  %empty = icmp eq i64 %taken, 0\n  br i1 %empty, label %none, label %check\nnone:\n  ret ptr null\ncheck:\n  %slot_apart = xor i64 %taken, %hash\n  %slot_other = icmp ugt i64 %slot_apart, {SLOT_NUMBER}\n  br i1 %slot_other, label %next, label %fetch\nfetch:\n  %slot_low = and i64 %taken, {SLOT_NUMBER}\n  %number = add i64 %slot_low, -1\n  %entry_at = getelementptr inbounds [{width} x i64], ptr %entries, i64 %number\n{to_key}next:\n  %stepped = add i64 %at, 1\n  %after = and i64 %stepped, %mask\n  br label %head\nfound:\n  ret ptr %entry_at\ncompare:\n  %other_at = getelementptr inbounds i8, ptr %entry_at, i64 {ENTRY_KEY}\n"
     )
 }
 
@@ -241,7 +259,7 @@ impl Emit<'_, '_, '_> {
                 (name, "ptr")
             }
             _ => {
-                let mut text = find_start("fen_find_int", "i64", STRONG_WORD);
+                let mut text = find_int_start();
                 text += "  %other = load i64, ptr %other_at\n  %same = icmp eq i64 %other, %key\n  br i1 %same, label %found, label %next\n}\n\n";
                 self.module.add_helper("fen_find_int", text);
                 ("fen_find_int".to_owned(), "i64")

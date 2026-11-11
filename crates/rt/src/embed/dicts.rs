@@ -281,6 +281,10 @@ fn slot_entry(slot: u64) -> Option<usize> {
     usize::try_from(slot & SLOT_NUMBER).ok()?.checked_sub(1)
 }
 
+/// The bit a removed entry's slot has set: no hash has it, so no lookup matches the slot, while
+/// probes still pass it.
+pub const SLOT_REMOVED: u64 = 1 << 63;
+
 /// Whether a slot can hold the entry of a key with `hash`: the top halves are the same.
 fn slot_may_hold(slot: u64, hash: u64) -> bool {
     (slot ^ hash) & !SLOT_NUMBER == 0
@@ -1297,6 +1301,19 @@ fn unshared(state: &mut State, at: u64) -> Option<u64> {
     u64::try_from(state.heap.insert(copy)).ok()
 }
 
+/// Where in a dict's block the slot of entry number `entry`, whose key has `hash`, is.
+fn slot_of(block: &[u64], hash: u64, entry: usize) -> Option<usize> {
+    let mask = usize::try_from(*block.get(4)?).ok()?;
+    let mut slot = usize::try_from(hash).unwrap_or(0) & mask;
+    loop {
+        let taken = *block.get(DICT_HEADER_WORDS + slot)?;
+        if slot_entry(taken)? == entry {
+            return Some(DICT_HEADER_WORDS + slot);
+        }
+        slot = (slot + 1) & mask;
+    }
+}
+
 /// What taking a key out of a dict or set found.
 enum Taken {
     /// It was there, with this value, whose owner goes to the caller.
@@ -1329,6 +1346,9 @@ fn take(state: &mut State, at: u64, key: &[u64]) -> Option<Taken> {
             let new = if offset == 0 { REMOVED } else { 0 };
             noted_write(state, at, place + offset, new, holds(offset))?;
         }
+        let slot = slot_of(state.heap.block(at)?, hash, entry)?;
+        let marked = *state.heap.block(at)?.get(slot)? | SLOT_REMOVED;
+        noted_write(state, at, slot, marked, false)?;
         let keys = *state.heap.block(at)?.get(2)?;
         noted_write(state, at, 2, keys - 1, false)?;
         if let Some(address) = held {
@@ -1337,9 +1357,11 @@ fn take(state: &mut State, at: u64, key: &[u64]) -> Option<Taken> {
         return Some(Taken::Removed(value));
     }
     // The whole entry is cleared, so nothing reads a key it no longer owns.
+    let slot = slot_of(state.heap.block(at)?, hash, entry)?;
     state.heap.block_mut(at)?.get_mut(place..place + layout.width)?.fill(0);
     let block = state.heap.block_mut(at)?;
     *block.get_mut(place)? = REMOVED;
+    *block.get_mut(slot)? |= SLOT_REMOVED;
     *block.get_mut(2)? -= 1;
     if let Some(address) = held {
         release(state, address);

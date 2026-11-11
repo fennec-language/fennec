@@ -275,7 +275,10 @@ fn whole_values(module: &Module) -> HashSet<(u32, u32)> {
     }
     for stmt in stmts {
         match &stmt.kind {
-            StmtKind::Expr(value) | StmtKind::Return(Some(value)) | StmtKind::Assign { value, .. } => {
+            // Not `x += f() else d`: `except` can't stand there, so that's left to be written by hand.
+            StmtKind::Expr(value)
+            | StmtKind::Return(Some(value))
+            | StmtKind::Assign { value, op: None, .. } => {
                 note(value);
             }
             _ => {}
@@ -367,6 +370,19 @@ fn arms_under(
                 .collect();
             if !left.is_empty() {
                 written = written.replacen("case _", &format!("case {}", left.join(" | ")), 1);
+            }
+        }
+        // `case error:` names the failure again, which `why` names already: it's `case _:`, with
+        // `error` given `why` first.
+        if let fennec_syntax::Pattern::Bind(other) = &arm.pattern
+            && arm.guard.is_none()
+            && let Some(first) = arm.body.first()
+        {
+            let line = text.get(Span { start: text.base, end: first.span.start })?;
+            let body_indent = line.rsplit('\n').next().unwrap_or_default();
+            let named = format!("case {other}:");
+            if written.starts_with(&named) {
+                written = written.replacen(&named, &format!("case _:\n{body_indent}{other} = {name}"), 1);
             }
         }
         variant_names(&arm.pattern, &mut cased);
@@ -550,6 +566,22 @@ mod tests {
             def main(stdout: Stdout):\n    stdout.print(shown(1, stdout))\n";
         let expected = "    got = load(n) except why:\n        case .Long(size):\n            return size\n        \
             case .Empty | .Odd:\n            stdout.print(\"short\")\n            0\n    return got\n";
+        let migrated = migrated(source);
+        assert!(migrated.contains(expected), "{migrated}");
+    }
+
+    /// A case that names the failure again, `case error:`, becomes `case _:` with `error`
+    /// given `why`, and `x += f() else d`, where `except` can't stand, is left as it is.
+    #[test]
+    fn a_case_naming_the_failure_again_reads_why() {
+        let source = "error Bad:\n    Empty\n    Long(size: int)\n\n\
+            def load(n: int) -> int fails Bad:\n    if n == 1: fail .Empty\n    return n\n\n\
+            def shown(n: int, stdout: Stdout) -> int:\n    mut total = 0\n    total += load(n) else 1\n    \
+            got = load(n) else as why:\n        match why:\n            case .Long(size):\n                return size\n            \
+            case problem:\n                stdout.print(problem)\n                return -1\n    return got + total\n\n\
+            def main(stdout: Stdout):\n    stdout.print(shown(1, stdout))\n";
+        let expected = "    total += load(n) else 1\n    got = load(n) except why:\n        case .Long(size):\n            \
+            return size\n        case _:\n            problem = why\n            stdout.print(problem)\n            return -1\n";
         let migrated = migrated(source);
         assert!(migrated.contains(expected), "{migrated}");
     }

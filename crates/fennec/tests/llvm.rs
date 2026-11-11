@@ -7685,6 +7685,101 @@ def main(stdout: Stdout, stdin: Stdin):
     Ok(())
 }
 
+/// The int key whose fast hash under seed 0 is `hash`, whose top bit is clear: the hash undone.
+fn int_key_with_hash(hash: u64) -> i64 {
+    const INVERSE_OF_MIX: u64 = 0xF1DE_83E1_9937_733D;
+    let doubled = hash << 1;
+    let mixed = doubled ^ (doubled >> 29) ^ (doubled >> 58);
+    mixed.wrapping_mul(INVERSE_OF_MIX).cast_signed()
+}
+
+/// The fast hash of an int key under seed 0, as compiled code works it out.
+fn int_key_hash(key: i64) -> u64 {
+    let mixed = key.cast_unsigned().wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    (mixed ^ (mixed >> 29)) >> 1
+}
+
+/// Keys whose hashes share their top half, which a slot keeps beside its entry's number, and their
+/// first slot, so a lookup meets slots that match it there and must still look at the entry: each is
+/// found, missing keys like them aren't, and keys taken out, put back and moved by growing are found
+/// where they are, in the order they went in. Keys sharing only their first slot are among them.
+/// Then a crowd of keys sharing a first slot makes the dict change to its strong hash, which gives
+/// every slot the top half of its key's new hash, and all of them are found again.
+#[test]
+fn keys_alike_in_the_half_a_slot_keeps_are_told_apart() -> std::io::Result<()> {
+    const TAG: u64 = 0x1234_5678;
+    const FIRST_SLOT: u64 = 0x5_A5A5;
+    if !ready() {
+        return Ok(());
+    }
+    let alike = |middle: u64| int_key_with_hash(TAG << 32 | middle << 20 | FIRST_SLOT);
+    let present: Vec<i64> = (1..=6)
+        .map(alike)
+        .chain((1..=6).map(|other| int_key_with_hash((TAG + other) << 32 | 1 << 20 | FIRST_SLOT)))
+        .collect();
+    let absent: Vec<i64> = (7..=9).map(alike).collect();
+    let crowd: Vec<i64> = (1..=1100).map(|number| int_key_with_hash(number << 21)).collect();
+    for key in present.iter().chain(&absent) {
+        assert_eq!(int_key_hash(*key) & 0xF_FFFF, FIRST_SLOT, "{key}");
+    }
+    let list = |keys: &[i64]| keys.iter().map(i64::to_string).collect::<Vec<_>>().join(", ");
+    let source = format!(
+        r#"def main(stdout: Stdout):
+    present = [{}]
+    absent = [{}]
+    crowd = [{}]
+    mut seen: dict[int, int] = {{}}
+    mut value = 10000
+    for key in present:
+        seen[key] = value
+        value += 1
+    stdout.print([seen[key] for key in present])
+    stdout.print([key in seen for key in absent])
+    for at in range(0, 6, 2):
+        _ = seen.pop(present[at]) else 0
+    stdout.print([seen.get(key) else -1 for key in present])
+    for at in range(0, 6, 2):
+        seen[present[at]] = 20000 + at
+    for small in range(2000):
+        seen[small] = small
+    stdout.print([seen[key] for key in present], [key in seen for key in absent], seen.len())
+    stdout.print([kept for kept in seen.values() if kept >= 10000])
+    for key in crowd:
+        seen[key] = 5
+    stdout.print([seen[key] for key in present], [key in seen for key in absent], seen.len())
+    stdout.print(sum(seen[key] for key in crowd), [kept for kept in seen.values() if kept >= 10000])
+"#,
+        list(&present),
+        list(&absent),
+        list(&crowd)
+    );
+    let wanted = "[10000, 10001, 10002, 10003, 10004, 10005, 10006, 10007, 10008, 10009, 10010, 10011]\n\
+                  [False, False, False]\n\
+                  [-1, 10001, -1, 10003, -1, 10005, 10006, 10007, 10008, 10009, 10010, 10011]\n\
+                  [20000, 10001, 20002, 10003, 20004, 10005, 10006, 10007, 10008, 10009, 10010, 10011] \
+                  [False, False, False] 2012\n\
+                  [10001, 10003, 10005, 10006, 10007, 10008, 10009, 10010, 10011, 20000, 20002, 20004]\n\
+                  [20000, 10001, 20002, 10003, 20004, 10005, 10006, 10007, 10008, 10009, 10010, 10011] \
+                  [False, False, False] 3112\n\
+                  5500 [10001, 10003, 10005, 10006, 10007, 10008, 10009, 10010, 10011, 20000, 20002, 20004]\n";
+    let dir = folder("tag_alike_keys")?;
+    let program = dir.join("alike.fen");
+    std::fs::write(&program, &source)?;
+    for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
+        let executable = dir.join("alike");
+        let (program, output) = (program.to_string_lossy(), executable.to_string_lossy());
+        let args: Vec<&str> =
+            ["build"].into_iter().chain(how.iter().copied()).chain([&*program, "-o", &*output]).collect();
+        let built = fennec(&args, &dir)?;
+        assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+        let ran = Command::new(&executable).env("FENNEC_HASH_SEED", "0").output_within()?;
+        assert_eq!(String::from_utf8_lossy(&ran.stderr), "", "{how:?}");
+        assert_eq!(String::from_utf8_lossy(&ran.stdout), wanted, "{how:?}");
+    }
+    std::fs::remove_dir_all(&dir)?;
+    Ok(())
+}
+
 /// The seed changes nothing a program can see: a dict and a set go in the order keys were added.
 #[test]
 fn a_dicts_order_is_the_same_for_every_seed() -> std::io::Result<()> {

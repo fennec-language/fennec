@@ -263,6 +263,41 @@ pub fn capacity(slots: usize) -> usize {
     slots - slots / 4
 }
 
+/// The most entries a dict holds: what a table of 2^32 slots holds before it would grow, so every
+/// entry's number plus one fits in the low half of a slot's word.
+pub const MOST_ENTRIES: usize = 3 << 30;
+
+/// The bits of a slot holding its entry's number plus one. The rest hold the top half of the entry's
+/// hash, so a probe passes a slot whose hash is plainly another's without reading its entry.
+pub const SLOT_NUMBER: u64 = 0xFFFF_FFFF;
+
+/// A slot for entry number `entry`, whose key has `hash`.
+fn slot_word(hash: u64, entry: usize) -> u64 {
+    hash & !SLOT_NUMBER | u64::try_from(entry + 1).unwrap_or(0) & SLOT_NUMBER
+}
+
+/// The number of the entry a slot holds, or `None` for an empty one.
+fn slot_entry(slot: u64) -> Option<usize> {
+    usize::try_from(slot & SLOT_NUMBER).ok()?.checked_sub(1)
+}
+
+/// Whether a slot can hold the entry of a key with `hash`: the top halves are the same.
+fn slot_may_hold(slot: u64, hash: u64) -> bool {
+    (slot ^ hash) & !SLOT_NUMBER == 0
+}
+
+/// How many slots a table needs to hold `room` keys, or `None` when that's more than a dict holds.
+fn slots_for(room: usize) -> Option<usize> {
+    if room > MOST_ENTRIES {
+        return None;
+    }
+    let mut slots = MIN_SLOTS;
+    while capacity(slots) < room {
+        slots = slots.checked_mul(2)?;
+    }
+    Some(slots)
+}
+
 /// An int key's hash. Native code works it out the same way.
 pub fn hash_int(key: u64) -> u64 {
     finish((key ^ hash_keys().seed).wrapping_mul(MIX))
@@ -527,13 +562,7 @@ fn strengthen(state: &mut State, at: u64, layout: Layout) -> Option<()> {
 
 /// A dict's new block, not filled in yet, with room for at least `room` keys and all `live`.
 fn with_room(state: &mut State, width: usize, live: usize, room: usize) -> (Box<[u64]>, usize) {
-    let mut slots = MIN_SLOTS;
-    while capacity(slots) < room.max(live) {
-        slots = slots.saturating_mul(2);
-        if slots == usize::MAX {
-            super::heap::too_big();
-        }
-    }
+    let Some(slots) = slots_for(room.max(live)) else { super::heap::too_big() };
     (state.heap.fresh(super::heap::words_for(DICT_HEADER_WORDS + slots, capacity(slots), width)), slots)
 }
 
@@ -566,7 +595,7 @@ fn place_entries(
             }
         }
         if let Some(taken) = taken.get_mut(slot) {
-            *taken = count(at + 1);
+            *taken = slot_word(hash, at);
         }
     }
     true
@@ -611,10 +640,11 @@ fn find(state: &State, block: &[u64], layout: Layout, key: &[u64], hash: u64) ->
     let start = DICT_HEADER_WORDS + mask + 1;
     let mut slot = usize::try_from(hash).unwrap_or(0) & mask;
     loop {
-        let taken = block.get(DICT_HEADER_WORDS + slot).and_then(|taken| usize::try_from(*taken).ok());
-        let Some(entry) = taken.and_then(|taken| taken.checked_sub(1)) else { return Probe::Empty(slot) };
+        let taken = block.get(DICT_HEADER_WORDS + slot).copied().unwrap_or(0);
+        let Some(entry) = slot_entry(taken) else { return Probe::Empty(slot) };
         let at = start + entry * layout.width;
-        if block.get(at) == Some(&hash)
+        if slot_may_hold(taken, hash)
+            && block.get(at) == Some(&hash)
             && block
                 .get(at + 1..at + layout.value_at())
                 .is_some_and(|other| keys_equal(state, layout.key, other, key))
@@ -690,12 +720,12 @@ fn find_text(state: &State, block: &[u64], (bytes, chars): (&[u8], usize)) -> Op
     let header = [length, u64::try_from(chars).ok()?];
     let mut slot = usize::try_from(hash).unwrap_or(0) & mask;
     loop {
-        let taken = block.get(DICT_HEADER_WORDS + slot).and_then(|taken| usize::try_from(*taken).ok());
-        let Some(entry) = taken.and_then(|taken| taken.checked_sub(1)) else {
+        let taken = block.get(DICT_HEADER_WORDS + slot).copied().unwrap_or(0);
+        let Some(entry) = slot_entry(taken) else {
             return Some((Probe::Empty(slot), hash));
         };
         let at = start + entry * width;
-        if block.get(at) == Some(&hash) {
+        if slot_may_hold(taken, hash) && block.get(at) == Some(&hash) {
             let same_block = |address: u64| {
                 state.heap.block(address).is_some_and(|key| {
                     key.get(2..4) == Some(&header[..])
@@ -1120,7 +1150,7 @@ fn set_words(state: &mut State, dict: i64, key: &[u64], value: u64) -> Option<i6
         }
         Probe::Empty(slot) => {
             let used = usize::try_from(*block.get(3)?).ok()?;
-            *block.get_mut(DICT_HEADER_WORDS + slot)? = u64::try_from(used + 1).ok()?;
+            *block.get_mut(DICT_HEADER_WORDS + slot)? = slot_word(hash, used);
             let entry = start + used * layout.width;
             let words = block.get_mut(entry..entry + layout.width)?;
             let (hash_word, rest) = words.split_first_mut()?;
@@ -1167,7 +1197,7 @@ fn set_marked(state: &mut State, at: u64, layout: Layout, key: &[u64], value: u6
             for (offset, word) in words.enumerate() {
                 noted_write(state, at, entry + offset, word, false)?;
             }
-            noted_write(state, at, DICT_HEADER_WORDS + slot, count(used + 1), false)?;
+            noted_write(state, at, DICT_HEADER_WORDS + slot, slot_word(hash, used), false)?;
             noted_write(state, at, 2, keys + 1, false)?;
             noted_write(state, at, 3, count(used + 1), false)?;
         }
@@ -1216,7 +1246,7 @@ fn set_inline(state: &mut State, dict: i64, key: [u64; 3], value: u64) -> Option
     let start = DICT_HEADER_WORDS + mask + 1;
     let mut slot = usize::try_from(hash).unwrap_or(0) & mask;
     // Inline headers are equal exactly when their words are, and never equal a block's.
-    while let Some(entry) = usize::try_from(*block.get(DICT_HEADER_WORDS + slot)?).ok()?.checked_sub(1) {
+    while let Some(entry) = slot_entry(*block.get(DICT_HEADER_WORDS + slot)?) {
         let at = start + entry * HEADER_ENTRY_WORDS;
         let words =
             <&mut [u64; HEADER_ENTRY_WORDS]>::try_from(block.get_mut(at..at + HEADER_ENTRY_WORDS)?).ok()?;
@@ -1232,7 +1262,7 @@ fn set_inline(state: &mut State, dict: i64, key: [u64; 3], value: u64) -> Option
     if too_far(hash, slot, mask) {
         return None;
     }
-    *block.get_mut(DICT_HEADER_WORDS + slot)? = u64::try_from(used + 1).ok()?;
+    *block.get_mut(DICT_HEADER_WORDS + slot)? = slot_word(hash, used);
     let at = start + used * HEADER_ENTRY_WORDS;
     let [a, b, c] = key;
     *<&mut [u64; HEADER_ENTRY_WORDS]>::try_from(block.get_mut(at..at + HEADER_ENTRY_WORDS)?).ok()? =
@@ -1659,4 +1689,36 @@ pub(super) fn equal(state: &State, left: &[u64], right: &[u64]) -> bool {
                 Probe::Empty(_) => false,
             }
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A slot keeps its entry's number in its low half and the top half of the key's hash above it,
+    /// and a slot whose hash differs only in the low half may still hold the key.
+    #[test]
+    fn a_slot_holds_its_entry_and_the_top_of_its_hash() {
+        let hash = 0x1234_5678_9ABC_DEF0 >> 1;
+        let slot = slot_word(hash, 41);
+        assert_eq!(slot_entry(slot), Some(41));
+        assert_eq!(slot_entry(0), None);
+        assert!(slot_may_hold(slot, hash));
+        assert!(slot_may_hold(slot, hash ^ 0xFFFF_FFFF));
+        assert!(!slot_may_hold(slot, hash ^ 1 << 32));
+    }
+
+    /// A dict holds up to `MOST_ENTRIES` entries, whose numbers fit in a slot, and is refused more
+    /// rather than having a number wrap round to another entry's.
+    #[test]
+    fn a_dict_past_the_entries_a_slot_can_number_is_refused() {
+        assert_eq!(slots_for(0), Some(MIN_SLOTS));
+        assert_eq!(slots_for(6), Some(8));
+        assert_eq!(slots_for(7), Some(16));
+        let most = slots_for(MOST_ENTRIES).unwrap();
+        assert_eq!((most, capacity(most)), (1 << 32, MOST_ENTRIES));
+        let last = capacity(most) - 1;
+        assert_eq!(slot_entry(slot_word(u64::MAX >> 1, last)), Some(last));
+        assert_eq!(slots_for(MOST_ENTRIES + 1), None);
+    }
 }

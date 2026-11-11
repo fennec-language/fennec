@@ -7704,7 +7704,8 @@ fn int_key_hash(key: i64) -> u64 {
 /// found, missing keys like them aren't, and keys taken out, put back and moved by growing are found
 /// where they are, in the order they went in. Keys sharing only their first slot are among them.
 /// Then a crowd of keys sharing a first slot makes the dict change to its strong hash, which gives
-/// every slot the top half of its key's new hash, and all of them are found again.
+/// every slot the top half of its key's new hash, and all of them are found again. A copy taken
+/// before the first change, which makes the dict copy itself, still finds what it had.
 #[test]
 fn keys_alike_in_the_half_a_slot_keeps_are_told_apart() -> std::io::Result<()> {
     const TAG: u64 = 0x1234_5678;
@@ -7735,6 +7736,7 @@ fn keys_alike_in_the_half_a_slot_keeps_are_told_apart() -> std::io::Result<()> {
         value += 1
     stdout.print([seen[key] for key in present])
     stdout.print([key in seen for key in absent])
+    snapshot = seen
     for at in range(0, 6, 2):
         _ = seen.pop(present[at]) else 0
     stdout.print([seen.get(key) else -1 for key in present])
@@ -7748,6 +7750,7 @@ fn keys_alike_in_the_half_a_slot_keeps_are_told_apart() -> std::io::Result<()> {
         seen[key] = 5
     stdout.print([seen[key] for key in present], [key in seen for key in absent], seen.len())
     stdout.print(sum(seen[key] for key in crowd), [kept for kept in seen.values() if kept >= 10000])
+    stdout.print([snapshot[key] for key in present], [key in snapshot for key in absent], snapshot.len())
 "#,
         list(&present),
         list(&absent),
@@ -7761,7 +7764,9 @@ fn keys_alike_in_the_half_a_slot_keeps_are_told_apart() -> std::io::Result<()> {
                   [10001, 10003, 10005, 10006, 10007, 10008, 10009, 10010, 10011, 20000, 20002, 20004]\n\
                   [20000, 10001, 20002, 10003, 20004, 10005, 10006, 10007, 10008, 10009, 10010, 10011] \
                   [False, False, False] 3112\n\
-                  5500 [10001, 10003, 10005, 10006, 10007, 10008, 10009, 10010, 10011, 20000, 20002, 20004]\n";
+                  5500 [10001, 10003, 10005, 10006, 10007, 10008, 10009, 10010, 10011, 20000, 20002, 20004]\n\
+                  [10000, 10001, 10002, 10003, 10004, 10005, 10006, 10007, 10008, 10009, 10010, 10011] \
+                  [False, False, False] 12\n";
     let dir = folder("tag_alike_keys")?;
     let program = dir.join("alike.fen");
     std::fs::write(&program, &source)?;

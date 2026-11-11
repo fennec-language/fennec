@@ -23,7 +23,6 @@ pub(crate) fn fix(path: &str) -> ExitCode {
         // and those are for `fennec lint` to report.
         let Err(mut diagnostics) = fennec_check::check(&program.module) else {
             let mut lints = fennec_lint::lint(&program.module, &program.sources);
-            lints.extend(fennec_lint::needless_copies(&program.module, &program.sources));
             lints.extend(fennec_lint::needless_conversions(&program.module, &program.sources));
             lints.extend(fennec_lint::double_lookups(&program.module, &program.sources));
             lints.extend(fennec_lint::self_compares(&program.module, &program.sources));

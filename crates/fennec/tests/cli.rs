@@ -2570,27 +2570,30 @@ fn a_loop_changing_a_dict_in_a_struct_stays_small() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
-/// A copy made each time round a loop without saying so is a compile error, which names where
-/// the other holder is used again. `copy(...)` says it's on purpose.
+/// A copy made each time round a loop is a hint, which names where the other holder is used
+/// again: every copy is a snapshot, as the program says, so it checks and runs. In a `@hot`
+/// function it's a compile error.
 #[test]
-fn a_copy_each_time_round_a_loop_has_to_be_written() {
+fn a_copy_each_time_round_a_loop_is_a_hint_and_a_hot_path_refuses_it() {
     let dir = scratch("copy-rule").unwrap();
     let program = dir.join("loop.fen");
-    let source = "def main(stdout: Stdout):\n    mut h = [1, 2]\n    for _ in range(3):\n        k = h\n        \
-                  h.append(k.len())\n        stdout.print(k.len(), h.len())\n";
-    std::fs::write(&program, source).unwrap();
-    for command in ["check", "run"] {
-        let output = fennec(&[command, program.to_str().unwrap()], "").unwrap();
-        assert!(!output.status.success(), "{command}");
-        let printed = text(&output.stderr);
-        assert!(
-            printed.contains("`h` is copied each time round the loop, since `k` still holds it"),
-            "{printed}"
-        );
-    }
-    std::fs::write(&program, source.replace("k = h", "k = copy(h)")).unwrap();
+    let body = "    mut h = [1, 2]\n    for _ in range(3):\n        k = h\n        h.append(k.len())\n        \
+                stdout.print(k.len(), h.len())\n";
+    let said = "`h` is copied each time round the loop, since `k` still holds it";
+    std::fs::write(&program, format!("def main(stdout: Stdout):\n{body}")).unwrap();
     let output = fennec(&["run", program.to_str().unwrap()], "").unwrap();
-    assert_eq!(text(&output.stdout), "2 3\n3 4\n4 5\n");
+    assert_eq!(text(&output.stdout), "2 3\n3 4\n4 5\n", "{}", text(&output.stderr));
+    let linted = fennec(&["lint", program.to_str().unwrap()], "").unwrap();
+    assert!(linted.status.success(), "{}", text(&linted.stderr));
+    assert!(text(&linted.stdout).contains(said), "{}", text(&linted.stdout));
+    std::fs::write(
+        &program,
+        format!("@hot\ndef grow(stdout: Stdout):\n{body}\ndef main(stdout: Stdout):\n    grow(stdout)\n"),
+    )
+    .unwrap();
+    let output = fennec(&["check", program.to_str().unwrap()], "").unwrap();
+    assert!(!output.status.success());
+    assert!(text(&output.stderr).contains(said), "{}", text(&output.stderr));
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -2748,7 +2751,8 @@ fn constants_are_worked_out_while_compiling() {
     );
 }
 
-/// A build refuses what `check` and a run refuse, including a copy each time round a loop.
+/// A build refuses what `check` and a run refuse, including a copy each time round a loop in a
+/// `@hot` function.
 #[test]
 fn a_build_refuses_what_a_check_refuses() -> std::io::Result<()> {
     let dir = std::env::temp_dir().join(format!("fennec_build_refuses_{}", std::process::id()));
@@ -2756,8 +2760,9 @@ fn a_build_refuses_what_a_check_refuses() -> std::io::Result<()> {
     let program = dir.join("copies.fen");
     std::fs::write(
         &program,
-        "def main(stdout: Stdout):\n    mut xs = [1]\n    mut history = [[0]]\n    for frame in range(3):\n        \
-         history.append(xs)\n        xs.append(frame)\n    stdout.print(history, xs)\n",
+        "@hot\ndef record(stdout: Stdout):\n    mut xs = [1]\n    mut history = [[0]]\n    for frame in range(3):\n        \
+         history.append(xs)\n        xs.append(frame)\n    stdout.print(history, xs)\n\ndef main(stdout: Stdout):\n    \
+         record(stdout)\n",
     )?;
     let program = program.to_string_lossy().into_owned();
     let executable = dir.join("copies").to_string_lossy().into_owned();
@@ -2830,10 +2835,9 @@ fn a_copy_names_the_item_it_is_in() -> std::io::Result<()> {
                  stdout.print(held.tags, at)\n"
             ),
         )?;
-        let checked = fennec(&["check", &program.to_string_lossy()], "")?;
-        let told = text(&checked.stderr);
+        let linted = fennec(&["lint", &program.to_string_lossy()], "")?;
+        let told = text(&linted.stdout);
         assert!(told.contains(&format!("`{said}` is copied each time round the loop")), "{told}");
-        assert!(told.contains(&format!("write `copy({said})`")), "{told}");
     }
     std::fs::remove_dir_all(&dir)?;
     Ok(())

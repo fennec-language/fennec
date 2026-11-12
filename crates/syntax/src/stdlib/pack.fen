@@ -406,7 +406,16 @@ export struct PackWriter:
 
     def int(ref self, value: int):
         # Zigzag: small numbers either side of 0 take one byte.
-        self._varint((value << 1) ^ (value >> 63))
+        zigzag = (value << 1) ^ (value >> 63)
+        # One byte or two, as most numbers are, written straight, without the loop.
+        if zigzag >= 0 and zigzag < 128:
+            bytes_push(ref self._out, zigzag)
+            return
+        if zigzag >= 0 and zigzag < 16384:
+            bytes_push(ref self._out, (zigzag & 127) | 128)
+            bytes_push(ref self._out, zigzag >> 7)
+            return
+        self._varint(zigzag)
 
     def float(ref self, value: float):
         self._word(float_bits(value))

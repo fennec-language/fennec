@@ -7,7 +7,7 @@ from std import compress
 
 ## A save written small: what a game might keep on disk.
 def packed_save(text: str) -> bytes:
-    compress.gzip(text, level=9)
+    return compress.gzip(text, level=9)
 
 test "what goes in comes back, at every level"():
     text = "the quick brown fox jumps over the lazy dog. " * 200
@@ -18,8 +18,8 @@ test "what goes in comes back, at every level"():
 
 test "repeats get small"():
     text = "fennec " * 1000
-    assert compress.gzip(text).len() < 60
-    assert compress.deflate(text, level=0).len() > text.len()
+    assert len(compress.gzip(text)) < 60
+    assert len(compress.deflate(text, level=0)) > len(text)
 
 test "it reads what Python's zlib writes"():
     # `zlib.compress(b"hello")`.
@@ -33,7 +33,7 @@ test "data that isn't what it says fails"():
     assert problem is not None
     assert problem.message == "this isn't gzip data: it doesn't start as gzip data does"
     mut numbers = [b for b in compress.gzip("fennec")]
-    numbers[numbers.len() - 6] = numbers[numbers.len() - 6] ^ 1
+    numbers[len(numbers) - 6] = numbers[len(numbers) - 6] ^ 1
     problem = failure_of(() => compress.gunzip(bytes(numbers))?)
     assert problem is not None
     assert problem.message == "this isn't gzip data: its check doesn't match what it holds"
@@ -45,4 +45,4 @@ test "any bytes come back as they were" for numbers: list[int]:
 def main(stdout: Stdout):
     save = "{\"level\": 3, \"score\": 120} " * 100
     small = packed_save(save)
-    stdout.print(save.len(), small.len(), (compress.gunzip(small) else bytes([])) == save.encode())
+    stdout.print(len(save), len(small), (compress.gunzip(small) else bytes([])) == save.encode())

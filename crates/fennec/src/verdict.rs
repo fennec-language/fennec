@@ -183,7 +183,10 @@ pub(crate) fn plan(
         let new = rows.get(module).map_or(&[][..], Vec::as_slice);
         bodies.extend(fennec_build::changed_bodies(&old, new)?);
     }
-    let changed_functions: Vec<String> = bodies.iter().cloned().collect();
+    // Everything below goes in one order every run, never a hash map's: the test program built
+    // from it has to be the same for the same edit, byte for byte.
+    let mut changed_functions: Vec<String> = bodies.iter().cloned().collect();
+    changed_functions.sort();
     let changed_modules = changed.clone();
     let affected = |record: &TestRecord| {
         bodies.contains(&format!("test \"{}\"", record.test))
@@ -191,14 +194,7 @@ pub(crate) fn plan(
                 .iter()
                 .any(|key| key.strip_prefix("def ").is_some_and(|function| record.depends_on(function)))
     };
-    let (wanted, unchanged): (Vec<&TestRecord>, Vec<&TestRecord>) =
-        passed.values().partition(|record| affected(record));
-    let mut needed = changed;
-    for record in &wanted {
-        if !needed.contains(&record.module) {
-            needed.push(record.module.clone());
-        }
-    }
+    let (wanted, unchanged, needed) = in_order(passed, changed, affected);
     let mut program = fennec_kit::load_modules_to_test(dir, path, &needed).ok()?;
     // What runs a module needs it checked and resolved.
     let edited = changed_items(&program, files, &changed_modules);
@@ -217,40 +213,160 @@ pub(crate) fn plan(
     })
 }
 
+/// The tests an edit affects and those it doesn't, and the modules a quick run loads: the changed
+/// ones and the affected tests' own. All in one order every run, never `passed`'s, a hash map's,
+/// which changes from process to process: the test program built from them has to be the same for
+/// the same edit, byte for byte.
+fn in_order(
+    passed: &HashMap<String, TestRecord>,
+    changed: Vec<String>,
+    affected: impl Fn(&TestRecord) -> bool,
+) -> (Vec<&TestRecord>, Vec<&TestRecord>, Vec<String>) {
+    let mut records: Vec<&TestRecord> = passed.values().collect();
+    records.sort_by(|first, second| (&first.module, &first.test).cmp(&(&second.module, &second.test)));
+    let (wanted, unchanged): (Vec<&TestRecord>, Vec<&TestRecord>) =
+        records.into_iter().partition(|record| affected(record));
+    let mut needed = changed;
+    for record in &wanted {
+        if !needed.contains(&record.module) {
+            needed.push(record.module.clone());
+        }
+    }
+    needed.sort();
+    (wanted, unchanged, needed)
+}
+
 /// What each function waits on or locks, by its key, as the checker judges a `lock` that calls it.
 pub(crate) type LockVerdicts = BTreeMap<String, String>;
 
-/// What a quick check holds the changed files against, kept from the last whole check, since an
-/// edit to bodies changes none of it: each function's lock verdict, every top-level name the kit
-/// defines, enum cases included, and every case name more than one enum has.
+/// What a kit's files define, as a whole load reads them: every top-level name, enum cases
+/// included, and every case name more than one enum has. A load of part of the kit can read a
+/// body differently only through these.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct KitFacts {
-    lock_verdicts: LockVerdicts,
+pub(crate) struct KitNames {
     names: BTreeSet<String>,
     shared_cases: BTreeSet<String>,
 }
 
-impl KitFacts {
-    /// What a check of the whole `program` found, and what it defines.
-    pub(crate) fn of(program: &Program, signatures: &fennec_check::Signatures) -> KitFacts {
-        let names = fennec_build::Defined::of(&program.module.items).names;
-        let mut enums_with: HashMap<&str, usize> = HashMap::new();
-        for item in &program.module.items {
+/// What one file defines: its top-level names, enum cases included, and each enum's cases.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct FileNames {
+    names: BTreeSet<String>,
+    enum_cases: Vec<(String, String)>,
+}
+
+impl FileNames {
+    fn of<'i>(items: impl IntoIterator<Item = &'i Item> + Clone) -> FileNames {
+        let names = fennec_build::Defined::of(items.clone()).names;
+        let mut enum_cases = Vec::new();
+        for item in items {
             if let Item::Enum(def) = item {
-                def.cases.iter().for_each(|case| *enums_with.entry(case.name.as_str()).or_default() += 1);
+                enum_cases.extend(def.cases.iter().map(|case| (def.name.clone(), case.name.clone())));
+            }
+        }
+        FileNames { names, enum_cases }
+    }
+
+    /// `n` and a name, or `e` and an enum and one of its cases, apart by a nul, a line each.
+    fn text(&self) -> String {
+        let mut text = String::new();
+        for name in &self.names {
+            text.push_str("n\0");
+            text.push_str(name);
+            text.push('\n');
+        }
+        for (owner, case) in &self.enum_cases {
+            text.push_str("e\0");
+            text.push_str(owner);
+            text.push('\0');
+            text.push_str(case);
+            text.push('\n');
+        }
+        text
+    }
+
+    fn from_text(text: &str) -> Option<FileNames> {
+        let mut names = FileNames::default();
+        for line in text.lines() {
+            match line.split('\0').collect::<Vec<&str>>().as_slice() {
+                ["n", name] => {
+                    names.names.insert((*name).to_owned());
+                }
+                ["e", owner, case] => names.enum_cases.push(((*owner).to_owned(), (*case).to_owned())),
+                _ => return None,
+            }
+        }
+        Some(names)
+    }
+}
+
+/// The cache's kind for what one file defines, by its text.
+const FILE_NAMES: &str = "file-names";
+
+impl KitNames {
+    /// What `items`, all of a kit, define.
+    pub(crate) fn of(items: &[Item]) -> KitNames {
+        KitNames::joined(std::iter::once(FileNames::of(items)))
+    }
+
+    fn joined(files: impl Iterator<Item = FileNames>) -> KitNames {
+        let mut names = BTreeSet::new();
+        let mut owners: HashMap<String, BTreeSet<String>> = HashMap::new();
+        for file in files {
+            names.extend(file.names);
+            for (owner, case) in file.enum_cases {
+                owners.entry(case).or_default().insert(owner);
             }
         }
         let shared_cases =
-            enums_with.into_iter().filter(|(_, count)| *count > 1).map(|(case, _)| case.to_owned()).collect();
-        KitFacts { lock_verdicts: signatures.lock_verdicts().clone(), names, shared_cases }
+            owners.into_iter().filter(|(_, owners)| owners.len() > 1).map(|(case, _)| case).collect();
+        KitNames { names, shared_cases }
     }
 
-    /// Whether the changed files' `items`, as `partial` loaded them, may not be what a whole load
-    /// makes of them. They may use a name the kit defines in a file `partial` didn't load, which a
-    /// whole load refuses, as the file doesn't import it, and which `partial` may read as a
-    /// builtin's. Or they may keep a leading-dot case another enum in the kit has too, which a
-    /// whole load writes with its enum where it can tell which, and refuses where it can't.
-    fn may_differ(&self, items: &[Item], partial: &Program) -> bool {
+    /// What the whole kit at `path`, with `files` as they are, defines, from `program` for the
+    /// files it loaded and from each other file's text, kept in `cache` by its text after the
+    /// first time. None when a file `program` didn't load doesn't parse, which a whole load
+    /// refuses.
+    pub(crate) fn of_kit(
+        path: &str,
+        cache: Option<&Cache>,
+        files: &[KitFile],
+        program: &Program,
+    ) -> Option<KitNames> {
+        let loaded = items_of_modules(program, files, &|_| true);
+        let paths = own_sources(path)?;
+        let mut each = Vec::new();
+        for file in files.iter().filter(|file| paths.contains_key(&file.module)) {
+            if let Some(items) = loaded.get(&file.module) {
+                each.push(FileNames::of(items.iter().copied()));
+                continue;
+            }
+            let key = format!("{}.names", file.text.to_hex());
+            let kept = cache
+                .and_then(|cache| cache.read(FILE_NAMES, &key))
+                .and_then(|bytes| FileNames::from_text(&String::from_utf8(bytes).ok()?));
+            if let Some(names) = kept {
+                each.push(names);
+                continue;
+            }
+            let text = std::fs::read_to_string(paths.get(&file.module)?).ok()?;
+            let module = fennec_syntax::parse(&text).ok()?;
+            let names = FileNames::of(&module.items);
+            if let Some(cache) = cache {
+                // A cache that can't be written only means reading the file again next time.
+                let _ = cache.write(FILE_NAMES, &key, names.text().as_bytes());
+            }
+            each.push(names);
+        }
+        Some(KitNames::joined(each.into_iter()))
+    }
+
+    /// Whether `items`, as `partial` loaded them, may not be what a whole load makes of them.
+    /// They may use a name the kit defines in a file `partial` didn't load, which a whole load
+    /// refuses, as the file doesn't import it, and which `partial` may read as a builtin's. Or
+    /// they may keep a leading-dot case another enum in the kit has too, which a whole load
+    /// writes with its enum where it can tell which, and refuses where it can't.
+    pub(crate) fn may_differ(&self, items: &[Item], partial: &Program) -> bool {
         let loaded = fennec_build::Defined::of(&partial.module.items).names;
         let elsewhere = |name: &String| self.names.contains(name) && !loaded.contains(name);
         if fennec_build::names_used(items).iter().any(elsewhere) {
@@ -264,6 +380,25 @@ impl KitFacts {
             }
         });
         shared
+    }
+}
+
+/// What a quick check holds the changed files against, kept from the last whole check, since an
+/// edit to bodies changes none of it: each function's lock verdict, and what the kit defines.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct KitFacts {
+    lock_verdicts: LockVerdicts,
+    kit: KitNames,
+}
+
+impl KitFacts {
+    /// What a whole check found, with what the kit defines.
+    pub(crate) fn of(kit: KitNames, signatures: &fennec_check::Signatures) -> KitFacts {
+        KitFacts { lock_verdicts: signatures.lock_verdicts().clone(), kit }
+    }
+
+    fn may_differ(&self, items: &[Item], partial: &Program) -> bool {
+        self.kit.may_differ(items, partial)
     }
 
     /// Whether each function whose body changed has the lock verdict it had: everything a changed
@@ -285,7 +420,7 @@ impl KitFacts {
             }
             text.push('\n');
         }
-        for (kind, words) in [("n", &self.names), ("c", &self.shared_cases)] {
+        for (kind, words) in [("n", &self.kit.names), ("c", &self.kit.shared_cases)] {
             for word in words {
                 text.push_str(kind);
                 text.push('\0');
@@ -306,16 +441,38 @@ impl KitFacts {
                     facts.lock_verdicts.insert((*key).to_owned(), (*verdict).to_owned());
                 }
                 ["n", name, ""] => {
-                    facts.names.insert((*name).to_owned());
+                    facts.kit.names.insert((*name).to_owned());
                 }
                 ["c", case, ""] => {
-                    facts.shared_cases.insert((*case).to_owned());
+                    facts.kit.shared_cases.insert((*case).to_owned());
                 }
                 _ => return None,
             }
         }
         Some(facts)
     }
+}
+
+/// Every item of `program` that a kit's own file holds, not a dependency's or std's.
+pub(crate) fn kit_items(program: &Program, files: &[KitFile]) -> Vec<Item> {
+    items_of_modules(program, files, &|_| true).into_values().flatten().cloned().collect()
+}
+
+/// Whether `program` holds every one of the source files of the kit at `path`.
+pub(crate) fn has_every_file(path: &str, program: &Program, files: &[KitFile]) -> bool {
+    let Some(sources) = own_sources(path) else { return false };
+    let loaded = items_of_modules(program, files, &|_| true);
+    sources.keys().all(|module| loaded.contains_key(module))
+}
+
+/// The kit at `path`'s own source files, under its `src`, by module: not its manifest, its lock
+/// or a dependency's.
+fn own_sources(path: &str) -> Option<HashMap<String, std::path::PathBuf>> {
+    let paths = fennec_kit::kit_paths(Path::new(path))?;
+    let root = paths.iter().find(|(module, _)| module == "kit.toml")?.1.parent()?.to_path_buf();
+    let src = root.join("src");
+    let is_source = |file: &Path| file.starts_with(&src) && file.extension().is_some_and(|ext| ext == "fen");
+    Some(paths.into_iter().filter(|(_, file)| is_source(file)).collect())
 }
 
 /// The changed modules' items, as `program` loaded them.
@@ -469,4 +626,50 @@ pub(crate) fn remember(
 /// Forgets what's remembered, since a test failed.
 pub(crate) fn forget((cache, name): (&Cache, &str)) {
     cache.clear_kit_state(name, BUILD);
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashMap;
+
+    use fennec_build::TestRecord;
+
+    /// The same records in two hash maps, which iterate in two orders, plan the same: the same
+    /// tests wanted and left, in the same order, and the same modules loaded.
+    #[test]
+    fn a_quick_runs_plan_is_the_same_whatever_order_a_hash_map_gives() {
+        let record = |module: &str, test: &str| TestRecord {
+            test: test.to_owned(),
+            module: module.to_owned(),
+            key: fennec_blake3::hash(test.as_bytes()),
+            ran: None,
+            reach: Vec::new(),
+        };
+        let records: Vec<TestRecord> =
+            (0..40).map(|at| record(&format!("module{}", at % 7), &format!("test {at}"))).collect();
+        let map = || -> HashMap<String, TestRecord> {
+            records.iter().map(|record| (record.test.clone(), record.clone())).collect()
+        };
+        let affected = |record: &TestRecord| record.test.ends_with('3') || record.module == "module2";
+        let planned = |passed: &HashMap<String, TestRecord>| {
+            let (wanted, unchanged, needed) = super::in_order(passed, vec!["module6".to_owned()], affected);
+            let names = |records: Vec<&TestRecord>| {
+                records.iter().map(|record| record.test.clone()).collect::<Vec<_>>()
+            };
+            (names(wanted), names(unchanged), needed)
+        };
+        let (first, second) = (map(), map());
+        // Each map has a hasher of its own, so the two go in two orders, or the test shows nothing.
+        let order = |passed: &HashMap<String, TestRecord>| passed.keys().cloned().collect::<Vec<_>>();
+        let maps: Vec<HashMap<String, TestRecord>> = (0..8).map(|_| map()).collect();
+        assert!(maps.iter().any(|other| order(other) != order(&first)), "every map iterated in one order");
+        let want = planned(&first);
+        assert_eq!(planned(&second), want);
+        for other in &maps {
+            assert_eq!(planned(other), want);
+        }
+        // The changed module, and the modules of the tests it affects: `module2`'s, and tests 3, 13,
+        // 23 and 33, in modules 3, 6, 2 and 5. In one order, sorted.
+        assert_eq!(want.2, ["module2", "module3", "module5", "module6"]);
+    }
 }

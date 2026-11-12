@@ -5,9 +5,14 @@
 //! knows what changed, and doesn't parse a file whose bytes are the same. Reformatting a
 //! file, editing its comments or moving code around changes no definition's hash.
 
+// A hash map's order changes with every process, so iterating one would make what the compiler
+// emits, or the order it checks in, differ from run to run. Iterate a sorted copy or a BTreeMap.
+#![deny(clippy::iter_over_hash_type)]
+
 mod cache;
 mod changes;
 mod locals;
+mod private;
 mod reach;
 mod reached;
 mod snapshot;
@@ -19,6 +24,7 @@ mod verdict;
 
 pub use cache::{CLEANUP_EVERY, Cache, Cleanup, DEFAULT_CAP, FOLDER, KEPT_RECENT, UNUSED_BUILD, VERSION};
 pub use changes::{Change, Kind, changes};
+pub use private::{Refused, own_uid, private_folder};
 pub use reach::test_keys;
 pub use reached::{
     Defined, keep_what_functions_reach, keep_what_main_reaches, names_used, reached_by_main, reaches_into,

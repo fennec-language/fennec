@@ -51,7 +51,9 @@ const METADATA: &str = "!0 = !{!\"branch_weights\", i32 1, i32 100000}\n\
 !10 = !{!9, !9, i64 0}\n\
 !11 = !{!\"values\", !2, i64 0}\n\
 !12 = !{!11, !11, i64 0}\n\
-!13 = !{!\"llvm.loop.interleave.count\", i32 1}\n";
+!13 = !{!\"llvm.loop.interleave.count\", i32 1}\n\
+!14 = !{!\"bytes\", !2, i64 0}\n\
+!15 = !{!14, !14, i64 0}\n";
 
 /// The dict locals no other owner can ever hold: each is made fresh, by `{...}`, every time it's
 /// set, and is only ever read by looking things up in it, asking its length, or indexing into it
@@ -213,6 +215,9 @@ pub(crate) const LENGTH_ACCESS: &str = ", !tbaa !4, !range !7";
 /// never a block's header. So changing one, like a parser's place in its text, doesn't make a
 /// string's lengths read again.
 pub(crate) const VALUE_ACCESS: &str = ", !tbaa !12";
+/// A `bytes` block's bytes, which never overlap a header, an item or a field. So writing one, as a
+/// binary format does a byte at a time, doesn't make the builder's count and length read again.
+pub(crate) const BYTES_ACCESS: &str = ", !tbaa !15";
 
 /// Below this many instructions, a function that calls nothing is always inlined.
 const ALWAYS_INLINE: usize = 16;

@@ -1422,6 +1422,18 @@ impl Emit<'_, '_, '_> {
             self.proof_held(&negative, "index not negative", span);
         }
         let length = self.list_length(list);
+        if std::env::var_os("FENNEC_X_SHARED").is_some() {
+            self.declare("declare void @fennec_out_of_range(i64, i64, i64, i64) #1");
+            let (inside, ok) = (self.temp(), self.label("ok"));
+            self.line(&format!("{inside} = icmp ult i64 {index}, {length}"));
+            self.next_check(span, Some(crate::CheckKind::Bounds));
+            let failed = self.failed_exit();
+            let from = self.current.clone();
+            let shared = self.shared_fail(&from, (index, &length), span, &failed);
+            self.line(&format!("br i1 {inside}, label %{ok}, label %{shared}, !prof !8"));
+            self.start_block(&ok);
+            return index.to_owned();
+        }
         let (inside, ok, fail) = (self.temp(), self.label("ok"), self.label("outside"));
         self.line(&format!("{inside} = icmp ult i64 {index}, {length}"));
         self.line(&format!("br i1 {inside}, label %{ok}, label %{fail}, !prof !8"));
@@ -1444,6 +1456,23 @@ impl Emit<'_, '_, '_> {
 
     /// Where an index points in something this long, as [`Self::position`] says.
     pub(crate) fn position_in(&mut self, length: &str, index: &str, span: Span) -> String {
+        if std::env::var_os("FENNEC_X_SHARED").is_some() {
+            self.declare("declare void @fennec_out_of_range(i64, i64, i64, i64) #1");
+            let (inside, from, ok) = (self.temp(), self.label("from_end"), self.label("ok"));
+            self.line(&format!("{inside} = icmp ult i64 {index}, {length}"));
+            let came_from = self.current.clone();
+            self.line(&format!("br i1 {inside}, label %{ok}, label %{from}, !prof !8"));
+            self.next_check(span, Some(crate::CheckKind::Bounds));
+            let failed = self.failed_exit();
+            let shared = self.shared_fail(&from, (index, length), span, &failed);
+            let (back, back_inside, resolved) = (self.temp(), self.temp(), self.temp());
+            self.cold_block(&format!(
+                "{from}:\n  {back} = add i64 {index}, {length}\n  {back_inside} = icmp ult i64 {back}, {length}\n  br i1 {back_inside}, label %{ok}, label %{shared}\n"
+            ));
+            self.start_block(&ok);
+            self.line(&format!("{resolved} = phi i64 [ {index}, %{came_from} ], [ {back}, %{from} ]"));
+            return resolved;
+        }
         let (inside, from, ok, fail) =
             (self.temp(), self.label("from_end"), self.label("ok"), self.label("outside"));
         self.line(&format!("{inside} = icmp ult i64 {index}, {length}"));

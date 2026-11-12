@@ -34,7 +34,7 @@ fn attributes(cpu: Cpu) -> String {
         _ => "",
     };
     format!(
-        "attributes #0 = {{ nounwind \"frame-pointer\"=\"non-leaf\"{target} }}\nattributes #1 = {{ cold nounwind{target} }}\nattributes #2 = {{ alwaysinline nounwind \"frame-pointer\"=\"non-leaf\"{target} }}\n{METADATA}"
+        "attributes #0 = {{ nounwind \"frame-pointer\"=\"non-leaf\"{target} }}\nattributes #1 = {{ cold nounwind{target} }}\nattributes #2 = {{ alwaysinline nounwind \"frame-pointer\"=\"non-leaf\"{target} }}\nattributes #3 = {{ alwaysinline }}\n{METADATA}"
     )
 }
 
@@ -643,6 +643,7 @@ impl<'p> Module<'_, 'p> {
             zeros_counted: HashMap::new(),
             out: String::new(),
             cold: String::new(),
+            shared_fails: Vec::new(),
             next: 0,
             current: "entry".to_owned(),
             runs: Runs::AsItsFunction,
@@ -706,6 +707,7 @@ impl<'p> Module<'_, 'p> {
         emit.holding = holding(&emit, &untracked, emit.split);
         emit.body()?;
         emit.write_traced_exit();
+        emit.write_shared_fails();
         let (allocas, out, cold, failed, needs_prop) =
             (emit.allocas, emit.out, emit.cold, emit.failed, emit.needs_prop && !emit.wrote_prop);
         // Leaving a function that says it can't fail would be undefined, so it's refused here.
@@ -771,6 +773,8 @@ pub(crate) struct Emit<'e, 'w, 'p> {
     needs_prop: bool,
     start: u32,
     start_symbol: String,
+    /// Scratch: bounds failures sharing one cold exit per way out: (label, way out, incoming).
+    pub(crate) shared_fails: Vec<(String, String, Vec<(String, String, String, u32, u32)>)>,
     self_target: Option<&'e str>,
     /// Where each item taken out of a list to change was, to put it back without looking again.
     pub(crate) taken_at: BTreeMap<usize, String>,
@@ -888,6 +892,38 @@ impl Emit<'_, '_, '_> {
     /// Adds a block away from the hot path.
     pub(crate) fn cold_block(&mut self, text: &str) {
         self.cold.push_str(text);
+    }
+
+    /// Scratch: the label of the one cold exit bounds failures leaving by `failed` share, with
+    /// this one's index, length and place added to what it takes in from `from`.
+    pub(crate) fn shared_fail(&mut self, from: &str, (index, length): (&str, &str), span: Span, failed: &str) -> String {
+        let (a, b) = (span.start.saturating_sub(self.start), span.end.saturating_sub(self.start));
+        let at = self.shared_fails.iter().position(|(_, way, _)| way == failed);
+        let at = match at {
+            Some(at) => at,
+            None => {
+                let label = self.label("outside_shared");
+                self.shared_fails.push((label, failed.to_owned(), Vec::new()));
+                self.shared_fails.len() - 1
+            }
+        };
+        let entry = &mut self.shared_fails[at];
+        entry.2.push((from.to_owned(), index.to_owned(), length.to_owned(), a, b));
+        entry.0.clone()
+    }
+
+    fn write_shared_fails(&mut self) {
+        let fails = std::mem::take(&mut self.shared_fails);
+        let symbol = self.start_symbol.clone();
+        for (label, failed, incoming) in fails {
+            let phi = |pick: &dyn Fn(&(String, String, String, u32, u32)) -> String| {
+                incoming.iter().map(|each| format!("[ {}, %{} ]", pick(each), each.0)).collect::<Vec<_>>().join(", ")
+            };
+            let (i, n, a, b) = (phi(&|e| e.1.clone()), phi(&|e| e.2.clone()), phi(&|e| e.3.to_string()), phi(&|e| e.4.to_string()));
+            self.cold.push_str(&format!(
+                "{label}:\n  %{label}.i = phi i64 {i}\n  %{label}.n = phi i64 {n}\n  %{label}.a = phi i64 {a}\n  %{label}.b = phi i64 {b}\n  %{label}.s = load i64, ptr @\"{symbol}\"\n  %{label}.sa = add i64 %{label}.s, %{label}.a\n  %{label}.sb = add i64 %{label}.s, %{label}.b\n  call void @fennec_out_of_range(i64 %{label}.i, i64 %{label}.n, i64 %{label}.sa, i64 %{label}.sb)\n  {failed}\n"
+            ));
+        }
     }
 
     pub(crate) fn declare(&mut self, line: &str) {
@@ -2631,10 +2667,14 @@ impl Emit<'_, '_, '_> {
             self.when_made(borrowed, |emit| emit.retain(borrowed));
         }
         let result = self.temp();
+        let hot = std::env::var("FENNEC_X_HOT_INLINE").ok().and_then(|n| n.parse::<usize>().ok()).is_some_and(|most| {
+            name != self.function.name && callee.mut_params.contains(&0) && size(callee) <= most
+        });
+        let site = if hot { " #3" } else { "" };
         if ret == "void" {
-            self.line(&format!("call swiftcc void {target}({shown})"));
+            self.line(&format!("call swiftcc void {target}({shown}){site}"));
         } else {
-            self.line(&format!("{result} = call swiftcc {ret} {target}({shown})"));
+            self.line(&format!("{result} = call swiftcc {ret} {target}({shown}){site}"));
         }
         for borrowed in &borrows_lent {
             self.when_made(borrowed, |emit| {

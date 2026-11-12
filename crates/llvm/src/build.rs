@@ -496,6 +496,7 @@ fn whole_object(
     run(
         Command::new(&tools.opt)
             .arg(format!("-passes=internalize,{}", pipeline()))
+            .args(std::env::var("FENNEC_X_INLINE_THRESHOLD").ok().map(|t| format!("-inline-threshold={t}")))
             .arg(format!("-internalize-public-api-file={}", kept.display()))
             .arg(&whole)
             .arg("-o")

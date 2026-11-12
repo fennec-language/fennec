@@ -1416,6 +1416,9 @@ impl Emit<'_, '_, '_> {
     /// Where an index proven not negative points: one unsigned comparison with the length, with
     /// no way back from the end. A build that checks proofs checks it isn't negative.
     fn position_not_negative(&mut self, list: &str, index: &str, span: Span) -> String {
+        if std::env::var_os("FENNEC_X_NO_BOUNDS").is_some() {
+            return index.to_owned();
+        }
         if self.checks_proofs() {
             let negative = self.temp();
             self.line(&format!("{negative} = icmp slt i64 {index}, 0"));
@@ -1444,6 +1447,20 @@ impl Emit<'_, '_, '_> {
 
     /// Where an index points in something this long, as [`Self::position`] says.
     pub(crate) fn position_in(&mut self, length: &str, index: &str, span: Span) -> String {
+        if std::env::var_os("FENNEC_X_NO_BOUNDS").is_some() {
+            return index.to_owned();
+        }
+        if std::env::var_os("FENNEC_X_NONNEG").is_some() {
+            let (inside, ok, fail) = (self.temp(), self.label("ok"), self.label("outside"));
+            self.line(&format!("{inside} = icmp ult i64 {index}, {length}"));
+            self.line(&format!("br i1 {inside}, label %{ok}, label %{fail}, !prof !8"));
+            self.start_block(&ok);
+            self.declare("declare void @fennec_out_of_range(i64, i64, i64, i64) #1");
+            let (place, args) = self.span_values(&fail, span);
+            let failed = self.failed_exit();
+            self.cold_block(&format!("{fail}:\n{place}  call void @fennec_out_of_range(i64 {index}, i64 {length}, {args})\n  {failed}\n"));
+            return index.to_owned();
+        }
         let (inside, from, ok, fail) =
             (self.temp(), self.label("from_end"), self.label("ok"), self.label("outside"));
         self.line(&format!("{inside} = icmp ult i64 {index}, {length}"));

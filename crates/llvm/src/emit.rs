@@ -1349,6 +1349,9 @@ impl Emit<'_, '_, '_> {
     /// Whether a block has one owner, so changing it in place changes nobody else's. Every
     /// such question native code asks of a block comes here.
     pub(crate) fn alone(&mut self, block: &str) -> String {
+        if std::env::var_os("FENNEC_X_ALONE").is_some() {
+            return "true".to_owned();
+        }
         if self.on_workers() {
             self.alone_helper();
             let alone = self.temp();
@@ -2073,6 +2076,12 @@ impl Emit<'_, '_, '_> {
     }
 
     fn checked(&mut self, name: &str, a: &str, b: &str, span: Span) -> String {
+        if std::env::var_os("FENNEC_X_NO_OVERFLOW").is_some() {
+            let op = match name { "sadd" => "add", "ssub" => "sub", _ => "mul" };
+            let value = self.temp();
+            self.line(&format!("{value} = {op} i64 {a}, {b}"));
+            return value;
+        }
         let intrinsic = format!("@llvm.{name}.with.overflow.i64");
         self.declare(&format!("declare {{ i64, i1 }} {intrinsic}(i64, i64)"));
         let (pair, value, bad) = (self.temp(), self.temp(), self.temp());

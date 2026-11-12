@@ -615,6 +615,8 @@ Fennec has no sandbox for untrusted code: don't run code you don't trust, and do
 
 A dependency gets only the capabilities its line in `kit.toml` grants, as `http = { ..., gets = ["Net"] }`. No `gets` means nothing, `gets = []` is an error, and no tool, fix or error help ever writes it. It's checked wherever one kit hands a value to another, and `kit.lock` records what each kit `holds`. Narrowing comes later, as `{ Fs = { only = "saves/" } }`. Locked 2026-11-12; not built yet. See the guide's Dependencies.
 
+A kit's own program is held the same way: with one `main`, `gets` at the top of `kit.toml`. Several environments are `[entries]`, each `{ main = "src/deploy.fen", gets = [...] }`, picked with `--entry`. An entry is only `main` plus `gets`, forever. There's no conditional compilation of any kind, no `cfg`, no feature flags and no environment conditions, and settings are plain values in a `Config` each `main` builds. Agreed 2026-11-12; not built yet.
+
 ## Capabilities
 
 ```fennec

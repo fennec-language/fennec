@@ -1652,6 +1652,20 @@ These are default lints, and the Den requires them.
 
 *Why:* Capabilities limit what a dependency can do only if something says what each one may hold. Written by a person, beside the line that brings the kit in, it's reviewed where the kit is, and no tool mending a red build can widen it.
 
+**A program's environments are entries: a file with a `main`, and what it `gets`.** Chris agreed it on 2026-11-12, from Fable 5.2's environments design.
+- A kit with one `main` may have `gets` at the top of `kit.toml`, holding the program to that list: "this tool gets `Fs` and `Stdout`, never `Net`".
+- Several environments are an `[entries]` table, each `{ main = "src/deploy.fen", gets = [...] }`, picked with `--entry`, as `fennec build --entry deploy --release`.
+- `main`'s signature isn't the last word, since `fennec fix` writes it: a function that starts using `fs` gets an `fs: Fs` parameter, up to `main`. An entry's `gets`, which no tool writes, is.
+- A dependency's `gets` is its ceiling in every entry, and an entry's `gets` the ceiling for the whole program built from it. `kit.lock` keeps what each kit holds for each entry.
+- Built later, after the security holes at the kit boundary: `gets` for a kit's own `main` first, then `[entries]`.
+
+**Locked guardrails:**
+- **An entry is only `main` plus `gets`, forever.** No other key ever joins it.
+- **No conditional compilation of any kind.** No `cfg`, no feature flags, no environment conditions, nothing in the source or in `kit.toml` that picks code for an environment. The proof that a deploy program can't reach the file system would then hang on a flag, and what's checked while editing wouldn't be what ships.
+- **Settings are plain values:** a `Config` each `main` builds, from `Env`, literals or a file, and hands down. Only an entry's `main` reads `Env`.
+
+*Why:* Chris: Fennec must not grow into Rust with Python syntax. Environments differ in what they may do, and that's a capability list a person writes; everything else that differs is a value. Feature flags and `cfg` would make every combination a different program to check, which is what this keeps out.
+
 **An update that asks for more capabilities stops until you approve it.** `kit.lock` records the capabilities each dependency receives, as `holds`. A logging kit that starts asking for `Net` doesn't install until you say so. The same goes for an update that adds `unsafe` code.
 *Why:* A trusted package turning malicious in an update is the attack that hit event-stream and ua-parser-js.
 

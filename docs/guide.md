@@ -74,6 +74,39 @@ Narrowing comes later, as an entry that's a table from the type to how it's narr
 
 Not built yet: today `kit.toml` doesn't read `gets`, and nothing is checked.
 
+#### What `main` gets, and several environments
+
+`gets` holds a kit's own program to a list too. With one `main`, it goes at the top of `kit.toml`:
+
+```toml
+name = "tidy"
+version = "0.1.0"
+fennec = "0.4.2"
+# a tool that reads and writes files, and never reaches the network
+gets = ["Fs", "Stdout"]
+```
+
+A `main` that takes more doesn't build, and no tool adds to the list: `fennec fix` gives a function the capability it uses, up to `main`, and the build then says `main` takes what the kit doesn't get.
+
+A program that runs differently in different places, as SQLite in a file on a laptop and Postgres over the network when deployed, has an entry for each, under `[entries]`. Each is a file with a `main`, and what it gets:
+
+```toml
+[entries]
+# on a laptop: SQLite in a file
+local = { main = "src/local.fen", gets = ["Fs", "Net", "Stdout"] }
+# deployed: Postgres over the network, settings from the environment, no file system
+deploy = { main = "src/deploy.fen", gets = ["Net", "Env", "Entropy", "Stdout"] }
+```
+
+`fennec run --entry local` and `fennec build --entry deploy --release` pick one.
+
+- **A new entry only when the capabilities differ.** Staging and production differ in values, so they're one entry with different settings. A game's client and its dedicated server differ in capabilities, so they're two.
+- **Settings are plain values.** Each `main` reads what it needs, from `Env` or literals, and builds a `Config` that it hands to the rest of the program. Nothing below `main` reads `Env`, and a test builds a `Config` directly.
+- **An entry is a `main` and its `gets`, and nothing else.** There's no conditional compilation: no `cfg`, no feature flags, no code chosen by environment. What's checked while editing is what ships.
+- **Tests are an environment already.** A test names its capabilities and gets fakes, or real ones with `fennec test --real`, and belongs to no entry.
+
+Not built yet: `gets` for a kit's own `main` comes first, then `[entries]`.
+
 `import physics` reaches the kit's `src/lib.fen`, and `import physics.shapes` its `src/shapes.fen`, and `from physics import Body` works as it does for a kit's own files. A kit imports only what its own `kit.toml` names, so a dependency's dependencies stay its own.
 
 Each kit keeps its own names: a program's `Circle` and a dependency's `Circle` are different types, and neither gets in the other's way. Another kit reaches only what's marked `export`. A dependency's tests and lints are its own, so `fennec test` and `fennec lint` leave them out, and a change to `kit.lock`, or to a kit from a path, is seen by the next run.

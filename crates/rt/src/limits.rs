@@ -323,8 +323,10 @@ mod tests {
     }
 
     /// Another process swapping a folder inside a narrowed `Fs`'s for a link to one outside, and
-    /// back, over and over while the `Fs` reads a file under it, never lets it read the file
-    /// outside: each read gives the file inside, or fails.
+    /// back, never lets it read the file outside: each read gives the file inside, or fails. First
+    /// in lockstep, a read in each state the swap goes through, so both happen however the machine's
+    /// threads are scheduled: the folder gives the file inside, and the link out, or nothing there,
+    /// is refused. Then with the swap racing the reads, which only has to read nothing outside.
     #[cfg(unix)]
     #[test]
     fn a_folder_swapped_for_a_link_out_never_lets_a_narrowed_fs_read_outside() {
@@ -340,6 +342,27 @@ mod tests {
         std::fs::write(format!("{staged}/secret.txt"), "INSIDE").unwrap();
         std::os::unix::fs::symlink(&outside, &link).unwrap();
         std::fs::rename(&staged, &sub).unwrap();
+        let fs = fs_in(&inside);
+        let secret = Value::str(&format!("{sub}/secret.txt"));
+        let read = || match call(&fs, "read_text", std::slice::from_ref(&secret)) {
+            Value::Ok(text) => {
+                assert_eq!(*text, Value::str("INSIDE"), "a narrowed Fs read outside its folder");
+                true
+            }
+            _ => false,
+        };
+        // Each step of the swap, and what a read there gives: the folder inside, nothing, the link
+        // out, nothing, and the folder back.
+        for _ in 0..10 {
+            assert!(read(), "the folder inside is read");
+            std::fs::rename(&sub, &staged).unwrap();
+            assert!(!read(), "nothing's there");
+            std::fs::rename(&link, &sub).unwrap();
+            assert!(!read(), "the link out is refused");
+            std::fs::rename(&sub, &link).unwrap();
+            assert!(!read(), "nothing's there");
+            std::fs::rename(&staged, &sub).unwrap();
+        }
         let stop = Arc::new(AtomicBool::new(false));
         let swapping = {
             let stop = Arc::clone(&stop);
@@ -353,22 +376,12 @@ mod tests {
                 }
             })
         };
-        let fs = fs_in(&inside);
-        let secret = Value::str(&format!("{sub}/secret.txt"));
-        let (mut read, mut refused) = (0, 0);
-        let until = std::time::Instant::now() + std::time::Duration::from_secs(3);
-        while std::time::Instant::now() < until {
-            match call(&fs, "read_text", std::slice::from_ref(&secret)) {
-                Value::Ok(text) => {
-                    assert_eq!(*text, Value::str("INSIDE"), "a narrowed Fs read outside its folder");
-                    read += 1;
-                }
-                _ => refused += 1,
-            }
+        // However the reads and the swap fall, nothing outside is read.
+        for _ in 0..5_000 {
+            read();
         }
         stop.store(true, Ordering::Relaxed);
         swapping.join().unwrap();
-        assert!(read > 0 && refused > 0, "{read} read, {refused} refused: the swap never raced the reads");
         let _ = std::fs::remove_dir_all(&base);
     }
 

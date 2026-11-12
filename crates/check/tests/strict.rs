@@ -211,7 +211,7 @@ fn builtins_check_what_they_are_given() {
         in_main("stdout.print(sum(['a']), abs('a'), int([1]), range(1.5), round(1.5, 'a'))"),
         [
             "`sum` of `str` needs a starting value: sum(..., start=\"\") @ sum([\"a\"])",
-            "a str has no method `abs` @ \"a\".abs()",
+            "a str has no method `abs` @ abs(\"a\")",
             "`int` converts a number or text, not a list[int] @ [1]",
             "`range` takes one to three ints @ range(1.5)",
             "`round` takes a number, but this is a float @ round(1.5, \"a\")",
@@ -297,9 +297,11 @@ fn several_errors_make_one_of_them() {
 
         def main(stdout: Stdout):
             name = challenge(1, 'Kit') except why:
-                case NotFound(missing): stdout.print(missing)
+                case NotFound(missing):
+                    stdout.print(missing)
                     return
-                case TooWeak(level): stdout.print(level + 1)
+                case TooWeak(level):
+                    stdout.print(level + 1)
                     return
             stdout.print(name)
             assert challenge(1, '') fails TooWeak(level=1)

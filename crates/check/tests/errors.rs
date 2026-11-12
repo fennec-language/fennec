@@ -94,7 +94,8 @@ fn question_mark_and_else_get_the_value_out() {
     let program = "
         def total(n: int):
             a = risky(n)? + 1
-            b = (risky(n) else 0) + 1
+            risky_value = risky(n) except Oops(): 0
+            b = risky_value + 1
             c = (player('x')?).name.upper()
             d = risky(n) except oops:
                 len(oops.why)
@@ -111,7 +112,7 @@ fn a_match_over_a_failure_handles_each_case() {
     let one = "error Bad:\n    Empty\n    Long(size: int)\n\n\
         def load(n: int) -> int fails Bad:\n    if n == 1: fail .Empty\n    return n\n\n\
         def f(n: int) -> int:\n    return load(n) except why:\n        case .Empty: 1\n";
-    assert_eq!(problems(one), ["this `match` doesn't handle `Bad.Long` @ why"]);
+    assert_eq!(problems(one), ["this `except` doesn't handle `Bad.Long` @ why"]);
     let all = format!("{one}            case .Long(size): size\n");
     assert_eq!(problems(&all), Vec::<String>::new());
     let caught = format!("{one}            case _: 0\n");
@@ -417,8 +418,8 @@ fn fails_names_the_one_error_a_function_can_fail_with() {
     let text = format!(
         "{LOAD_ERROR}def load(path: str) -> float fails LoadError:\n    if path == \"\":\n        \
          fail .NotFound(path)\n    if path == \"bad\":\n        fail .BadRow(3)\n    return 1.5\n\n\
-         def total(paths: list[str]) -> float fails LoadError:\n    mut sum = 0.0\n    for path in paths:\n        \
-         sum += load(path)?\n    return sum\n\ndef check(path: str) fails LoadError:\n    if load(path)? < 0.0:\n        \
+         def total(paths: list[str]) -> float fails LoadError:\n    mut total = 0.0\n    for path in paths:\n        \
+         total += load(path)?\n    return total\n\ndef check(path: str) fails LoadError:\n    if load(path)? < 0.0:\n        \
          fail .BadRow(0)\n"
     );
     assert_eq!(problems(&text), Vec::<String>::new());
@@ -432,7 +433,7 @@ fn fails_can_name_several_errors_and_question_mark_passes_any_up() {
          def load(path: str) -> int fails LoadError | ParseError:\n    if path == \"\":\n        \
          fail .NotFound(path)\n    return parse(path)?\n\n\
          def apply(read: (str) -> int fails LoadError | ParseError, path: str) -> int fails LoadError | ParseError:\n    return read(path)?\n\n\
-         def main(stdout: Stdout):\n    n = load(\"a\") except why:\n        case .NotFound(path): stdout.print(path)\n            -1\n        case .Bad(text): stdout.print(text)\n            -1\n        case _: pass\n            -1\n    stdout.print(n)\n    stdout.print(apply(path => load(path)?, \"b\") else 0)\n    \
+         def main(stdout: Stdout):\n    n = load(\"a\") except why:\n        case .NotFound(path):\n            stdout.print(path)\n            -1\n        case .Bad(text):\n            stdout.print(text)\n            -1\n        case _:\n            stdout.print(why)\n            -1\n    stdout.print(n)\n    stdout.print(apply(path => load(path)?, \"b\") else 0)\n    \
          reader: (str) -> int fails LoadError | ParseError = path => load(path)?\n    \
          stdout.print(said(() => reader(\"c\")?))\n\n\
          def said(run: () -> int fails LoadError | ParseError) -> int:\n    return run() else -1\n"
@@ -560,10 +561,11 @@ fn an_arrow_function_passes_a_failure_up_only_with_question_mark() {
     assert_eq!(found.len(), 1, "{found:?}");
     assert!(found.iter().all(|one| one.starts_with(said)), "{found:?}");
     // After an arrow, `?` is as it was.
-    let after = "def after(text: str) -> int fails InvalidValue:\n    kept = sorted(['1'], key=one => one)\n    int(text)? + kept.len()\n\ndef main(stdout: Stdout):\n    stdout.print(after(\"1\") else 0)\n";
+    let after = "def after(text: str) -> int fails InvalidValue:\n    kept = sorted(['1'], key=one => one)\n    return int(text)? + len(kept)\n\ndef main(stdout: Stdout):\n    after_value = after(\"1\") except InvalidValue(): 0\n    stdout.print(after_value)\n";
     assert_eq!(problems(after), Vec::<String>::new());
-    // `?` still leaves from a comprehension, and an arrow can still give a value instead.
-    let fine = "def parsed(texts: list[str]) -> list[int] fails InvalidValue:\n    return [int(text)? for text in texts]\n\ndef main(stdout: Stdout):\n    stdout.print(sorted(['1'], key=text => int(text) else 0))\n";
+    // `?` still leaves from a comprehension, and a function an arrow is given for can still give
+    // a value instead.
+    let fine = "def parsed(texts: list[str]) -> list[int] fails InvalidValue:\n    return [int(text)? for text in texts]\n\ndef number(text: str) -> int:\n    found = int(text) except InvalidValue(): 0\n    return found\n\ndef main(stdout: Stdout):\n    stdout.print(sorted(['1'], key=number))\n";
     assert_eq!(problems(fine), Vec::<String>::new());
 }
 
@@ -604,11 +606,11 @@ fn else_as_is_for_what_can_fail_and_its_block_leaves() {
 fn an_else_block_gives_a_value_or_leaves() {
     let declared = "error Oops:\n    why: str\n\nstruct World:\n    size: int\n\ndef load(n: int) -> World fails Oops:\n    if n > 1:\n        fail Oops('big')\n    return World(size=n)\n\ndef find(n: int) -> int?:\n    if n > 1:\n        return None\n    return n\n";
     let fine = format!(
-        "{declared}\ndef main(stdout: Stdout):\n    world = load(3) except why:\n        stdout.print(why.why)\n        World(size=0)\n    kept = load(1) else:\n        World(size=-1)\n    found = find(5) else:\n        stdout.print('none')\n        0\n    for at in range(2):\n        held = load(at) else:\n            continue\n        stdout.print(held.size)\n    stdout.print(world.size, kept.size, found)\n"
+        "{declared}\ndef main(stdout: Stdout):\n    world = load(3) except why:\n        stdout.print(why.why)\n        World(size=0)\n    kept = load(1) except Oops():\n        World(size=-1)\n    found = find(5) else:\n        stdout.print('none')\n        0\n    for at in range(2):\n        held = load(at) except Oops():\n            continue\n        stdout.print(held.size)\n    stdout.print(world.size, kept.size, found)\n"
     );
     assert_eq!(problems(&fine), Vec::<String>::new());
     let set = format!(
-        "{declared}\ndef main(stdout: Stdout):\n    mut total = 0\n    world = load(3) else as why:\n        total = 1\n    stdout.print(world.size, total)\n"
+        "{declared}\ndef main(stdout: Stdout):\n    mut total = 0\n    world = load(3) except Oops():\n        total = 1\n    stdout.print(world.size, total)\n"
     );
     assert_eq!(
         problems(&set),
@@ -667,7 +669,7 @@ fn a_plain_else_cant_handle_a_failure_and_a_none_alike() {
         );
     }
     let fine = format!(
-        "{declared}\ndef first(n: int) -> int fails Bad:\n    return cached(n)? else 0\n\ndef main(stdout: Stdout):\n    held = cached(7) else as why:\n        None\n    stdout.print(held, first(1) else 2)\n"
+        "{declared}\ndef first(n: int) -> int fails Bad:\n    return cached(n)? else 0\n\ndef main(stdout: Stdout):\n    held = cached(7) except why:\n        stdout.print(why.why)\n        None\n    first_value = first(1) except Bad(): 2\n    stdout.print(held, first_value)\n"
     );
     assert_eq!(problems(&fine), Vec::<String>::new());
 }
@@ -722,7 +724,7 @@ fn a_failure_of_several_kinds_is_matched_case_by_case() {
     let missing = format!(
         "{declared}\ndef main(stdout: Stdout):\n    got = load(1) except why:\n        case Gone(path):\n            stdout.print(path)\n            0\n    stdout.print(got)\n"
     );
-    assert_eq!(problems(&missing), ["this `match` doesn't handle `Bad` @ why"]);
+    assert_eq!(problems(&missing), ["this `except` doesn't handle `Bad` @ why"]);
     let narrowed = format!(
         "{declared}\ndef main(stdout: Stdout):\n    got = load(2) except why:\n        case Gone(path):\n            stdout.print(path)\n            0\n        case _:\n            rest = why\n            stdout.print(rest.said())\n            0\n    stdout.print(got)\n"
     );
@@ -742,7 +744,7 @@ fn ok_err_and_result_are_refused_with_what_to_write() {
         [
             "`Err` is gone: a function fails with `fail error` @ Err(Bad(\"small\"))",
             "`Ok` is gone: a value is given as it is @ Ok(n - 1)",
-            "`Ok` and `Err` are gone: a failure is handled with `except why:` @ case Ok(value): str(value)\n",
+            "`Ok` and `Err` are gone: a failure is handled with `except why:` @ case Ok(value): return str(value)\n",
             "`Result` is gone: what can fail says so with `fails` @ Result[int, Bad]",
         ]
     );
@@ -797,7 +799,7 @@ fn what_can_fail_is_never_a_plain_value() {
         assert_eq!(crate::problems_as_written(&program), [format!("{said} @ {call}")], "{line}");
     }
     let fine = format!(
-        "{declared}\ntest \"half\":\n    assert half(-1) fails Bad()\n    assert half(3)? == 2\n\ndef main(stdout: Stdout):\n    stdout.print(half(3) else 0, half(3).expect(\"3 is big enough\"))\n    held = half(3) except why:\n        stdout.print(why.why)\n        0\n    stdout.print(held)\n\ntest \"its failure\":\n    problem = failure_of(() => half(-1)?)\n    assert problem is not None\n"
+        "{declared}\ntest \"half\":\n    assert half(-1) fails Bad()\n    assert half(3)? == 2\n\ndef main(stdout: Stdout):\n    half_value = half(3) except Bad(): 0\n    stdout.print(half_value, half(3).expect(\"3 is big enough\"))\n    held = half(3) except why:\n        stdout.print(why.why)\n        0\n    stdout.print(held)\n\ntest \"its failure\":\n    problem = failure_of(() => half(-1)?)\n    assert problem is not None\n"
     );
     assert_eq!(crate::problems_as_written(&fine), Vec::<String>::new());
     // In a function that fails with what the call does, the fix passes the failure up.

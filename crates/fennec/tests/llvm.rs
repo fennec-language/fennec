@@ -18042,7 +18042,7 @@ fn a_failure_says_its_call_chain() -> std::io::Result<()> {
         assert!(said.contains(" --> <dir>/raised_chain.fen:5:20\n"), "{how:?}: {said}");
         assert!(
             said.ends_with(
-                "  = in `find`\n  = called from `look` at <dir>/raised_chain.fen:9:5\n  \
+                "  = in `find`\n  = called from `look` at <dir>/raised_chain.fen:9:12\n  \
                  = called from `main` at <dir>/raised_chain.fen:12:18\n"
             ),
             "{how:?}: {said}"

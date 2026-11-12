@@ -67,6 +67,33 @@ pub const NEVER_FAIL: &[&str] = &[
     "fennec_dict_strong_step",
     // A fresh tag, from a counter.
     "fennec_new_tag",
+    // `free`, for a value whose type holds no generator, so no program code runs: a generator
+    // found anyway waits for the next `fennec_free` to close it.
+    "fennec_free_quiet",
+    // Run under `with`, which sets no flag, reading, counting or making values, with no program
+    // code: a parse or a regex that doesn't work gives its answer for that, not a failure.
+    "fennec_args_len",
+    "fennec_box_equal",
+    "fennec_box_to_value",
+    "fennec_constant_kept",
+    "fennec_dict_popped",
+    "fennec_error_of",
+    "fennec_input",
+    "fennec_list_contains",
+    "fennec_native_freed",
+    "fennec_native_made",
+    "fennec_notes_add",
+    "fennec_notes_frame",
+    "fennec_notes_list",
+    "fennec_parse_float",
+    "fennec_parse_int",
+    "fennec_regex_groups",
+    "fennec_regex_is_valid",
+    "fennec_str_compare",
+    "fennec_str_find",
+    "fennec_text_contains",
+    "fennec_trace_allocated",
+    "fennec_unwrap",
 ];
 
 /// Whether `symbol` is in [`NEVER_FAIL`], worked out as each export is compiled.
@@ -300,6 +327,7 @@ export! {
     fennec_alloc(a0: i64) -> i64 => heap::alloc(a0);
     fennec_new_tag() -> i64 => heap::new_tag();
     fennec_free(a0: i64) => heap::free(a0);
+    fennec_free_quiet(a0: i64) => heap::free_quiet(a0);
     fennec_retain_shared(a0: i64, a1: i64) => threads::retain_shared(a0, a1);
     fennec_release_shared(a0: i64, a1: i64) => threads::release_shared(a0, a1);
     fennec_parallel_for(a0: i64, a1: parallel::Body, a2: i64) -> i64 => parallel::parallel_for(a0, a1, a2);

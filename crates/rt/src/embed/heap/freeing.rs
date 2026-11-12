@@ -11,6 +11,35 @@ use crate::embed::table::Released;
 use crate::embed::{State, with};
 use crate::value::Value;
 
+/// `fennec_free_quiet(address)`: [`free`], for a value whose type generated code knows holds no
+/// generator, so freeing it runs no program code and can't fail. A generator it finds anyway isn't
+/// closed here: it waits for the next `free`, or the run's end, to close it. A debug build, which
+/// tests run, stops instead, as generated code judged the value's type wrong.
+pub extern "C" fn free_quiet(address: i64) {
+    if freed_quietly(address) && cfg!(debug_assertions) {
+        super::runtime_bug(
+            "`fennec_free_quiet` let go of a generator, whose closing runs program code: only `fennec_free` can",
+        );
+    }
+}
+
+/// Frees as `free_quiet` does, closing nothing, and says whether what it let go of held a
+/// generator, now waiting to be closed.
+fn freed_quietly(address: i64) -> bool {
+    with(|state| {
+        if crate::embed::threads::any_waiting() {
+            free_waiting(state);
+        }
+        // Only what this value held counts: blocks other threads let go of may hold generators.
+        let before = state.heap.abandoning.len();
+        let address = u64::try_from(address).unwrap_or(0);
+        if !free_plain_list(state, address) {
+            free_block(state, address);
+        }
+        state.heap.abandoning.len() > before
+    })
+}
+
 /// Frees a block whose last owner let it go, and releases its boxed fields, freeing those
 /// that had no other owner, all the way down.
 ///
@@ -581,6 +610,41 @@ mod tests {
     use super::Heap;
     use crate::embed::{Tables, finish, start, with};
     use crate::packed::Element;
+
+    /// How many times the generator closer below has run.
+    static CLOSED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+    extern "C" fn closes(_generator: i64) {
+        CLOSED.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// A quiet free runs no closing code: a generator it finds waits for the next plain `free`,
+    /// which closes it, and it says it found one, which a debug build stops on. A value with no
+    /// generator in it is freed as `free` frees it.
+    #[test]
+    fn a_quiet_free_closes_nothing_and_leaves_a_generator_for_the_next_free() {
+        let fields = (0..=super::GENERATOR_PC).map(|at| (Rc::from(format!("f{at}").as_str()), Element::Int));
+        let generator = Element::Struct { name: Rc::from("Gen"), fields: fields.collect() };
+        let tables = Tables { shapes: vec![Rc::new(generator), Rc::new(Element::Int)], ..Tables::default() };
+        start(tables, crate::Inputs::default());
+        super::set_abandon(0, closes);
+        let before = with(|state| state.heap.live());
+        let plain = crate::embed::heap::alloc(1);
+        assert!(!super::freed_quietly(plain), "a value with no generator in it");
+        assert_eq!(with(|state| state.heap.live()), before);
+        let started = crate::embed::heap::alloc(0);
+        with(|state| {
+            let block = state.heap.block_mut(started.cast_unsigned()).unwrap();
+            *block.get_mut(super::GENERATOR_PC).unwrap() = 1;
+        });
+        let closed = CLOSED.load(std::sync::atomic::Ordering::SeqCst);
+        assert!(super::freed_quietly(started), "a generator let go partway is found");
+        assert_eq!(CLOSED.load(std::sync::atomic::Ordering::SeqCst), closed, "and not closed");
+        crate::embed::heap::free(crate::embed::heap::alloc(1));
+        assert_eq!(CLOSED.load(std::sync::atomic::Ordering::SeqCst), closed + 1, "the next free closes it");
+        assert_eq!(with(|state| state.heap.live()), before);
+        finish();
+    }
 
     /// Frees `count` blocks of `words` words at once, as a program dropping a big structure does.
     fn free_many(count: usize, words: usize) {

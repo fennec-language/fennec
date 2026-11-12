@@ -3528,6 +3528,47 @@ fn a_file_with_no_kit_embeds_only_from_its_own_folder() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// What's embedded is bounded, as a cloned project is read just by checking it: a file bigger than
+/// a program may embed is refused from its size, before it's read, and a named pipe, which would
+/// hold the build until something wrote to it, is refused before it's opened, whether it's named
+/// or in a folder that's embedded.
+#[test]
+#[cfg(unix)]
+fn embedding_reads_only_plain_files_and_only_so_much() {
+    use crate::executables::Within as _;
+    let dir = fennec_temp::Temp::at(
+        std::env::temp_dir().join(format!("fennec-cli-embed-bounded-{}", std::process::id())),
+    );
+    std::fs::create_dir_all(dir.join("assets")).unwrap();
+    // Sparse: as big as it says on disk, as a file of zeros from a clone can be, without the bytes.
+    std::fs::File::create(dir.join("huge.bin")).unwrap().set_len(300 << 20).unwrap();
+    let made = std::process::Command::new("mkfifo").arg(dir.join("assets/pipe")).status().unwrap();
+    assert!(made.success());
+    std::os::unix::fs::symlink("assets/pipe", dir.join("pipe.bin")).unwrap();
+    let game = dir.join("game.fen");
+    let checked = |constant: &str| {
+        let source =
+            format!("DATA = {constant}\n\ndef main(stdout: Stdout):\n    stdout.print(DATA.len())\n");
+        std::fs::write(&game, source).unwrap();
+        let output = crate::executables::fennec_command()
+            .args(["check", &game.to_string_lossy()])
+            .env("FENNEC_NO_DAEMON", "1")
+            .output_within()
+            .unwrap();
+        (output.status.success(), text(&output.stderr))
+    };
+    let (passed, said) = checked("embed_file(\"huge.bin\")");
+    assert!(!passed && said.contains("past 256 MiB embedded, the most a program embeds"), "{said}");
+    let (passed, said) = checked("embed_file(\"pipe.bin\")");
+    assert!(!passed && said.contains("`pipe.bin` is a named pipe, not a plain file"), "{said}");
+    let (passed, said) = checked("embed_folder(\"assets\")");
+    assert!(!passed && said.contains("`assets/pipe` is a named pipe, not a plain file"), "{said}");
+    std::fs::remove_file(dir.join("assets/pipe")).unwrap();
+    std::fs::write(dir.join("assets/fine.txt"), "fine").unwrap();
+    assert!(checked("embed_folder(\"assets\")").0);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// `embed_folder` bakes in a folder's files by their paths from it, sorted, leaving hidden ones
 /// out, as a read-only map from path to `bytes`. It refuses a missing folder, a file, and a link
 /// that leads out of the file's folder.

@@ -1,7 +1,13 @@
 //! `embed_file("path")`: a file's bytes, read while the program loads. The file is an input to the
 //! build rather than something the program reads when it runs, so it takes no `Fs` capability,
 //! and from here on the program just holds the bytes.
+//!
+//! What's read is bounded, as a cloned project is read just by checking it: only plain files, as
+//! a named pipe would hold the build for good and a device would never end, and no more than
+//! `MOST_EMBEDDED` bytes a program, as a file of zeros is tiny in git and any size on disk.
 
+use std::cell::Cell;
+use std::io::Read as _;
 use std::path::{Component, Path, PathBuf};
 
 use fennec_syntax::{Blob, Diagnostic, Expr, ExprKind, Item, Module, Span, visit};
@@ -13,6 +19,78 @@ pub(crate) const NAME: &str = "embed_file";
 
 /// What a program calls to embed a folder's files.
 pub(crate) const FOLDER: &str = "embed_folder";
+
+/// The most bytes a program embeds, all told: far more than a program's own data, and little
+/// enough that building it can't take the machine's memory. A file bigger than that is read when
+/// the program runs, through `Fs`.
+pub(crate) const MOST_EMBEDDED: u64 = 256 << 20;
+
+/// Why a file wasn't read to embed.
+enum Unread {
+    Failed(std::io::Error),
+    /// A named pipe, a device or a socket, said as which.
+    NotPlain(&'static str),
+    TooBig,
+}
+
+/// Reads a file to embed: a plain file, and no more than what's `left` of what a program may
+/// embed, which it takes from. What isn't a plain file is refused before it's opened, since
+/// opening a named pipe waits for a writer; it's checked again once open.
+fn read_plain(path: &Path, left: &Cell<u64>) -> Result<Vec<u8>, Unread> {
+    let plain = |found: &std::fs::Metadata| -> Result<(), Unread> {
+        if found.is_file() {
+            return Ok(());
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::FileTypeExt as _;
+            let kind = found.file_type();
+            if kind.is_fifo() {
+                return Err(Unread::NotPlain("a named pipe"));
+            }
+            if kind.is_socket() {
+                return Err(Unread::NotPlain("a socket"));
+            }
+            if kind.is_block_device() || kind.is_char_device() {
+                return Err(Unread::NotPlain("a device"));
+            }
+        }
+        Err(Unread::NotPlain("not a plain file"))
+    };
+    plain(&std::fs::metadata(path).map_err(Unread::Failed)?)?;
+    let file = std::fs::File::open(path).map_err(Unread::Failed)?;
+    let found = file.metadata().map_err(Unread::Failed)?;
+    plain(&found)?;
+    if found.len() > left.get() {
+        return Err(Unread::TooBig);
+    }
+    // No more than what's left, however it grows meanwhile.
+    let mut data = Vec::new();
+    file.take(left.get().saturating_add(1)).read_to_end(&mut data).map_err(Unread::Failed)?;
+    let read = data.len() as u64;
+    if read > left.get() {
+        return Err(Unread::TooBig);
+    }
+    left.set(left.get() - read);
+    Ok(data)
+}
+
+/// What a file that wasn't read says, for one written `path`.
+fn unread(path: &str, why: Unread, span: Span) -> Diagnostic {
+    match why {
+        Unread::Failed(err) => Diagnostic::new(format!("couldn't read `{path}` to embed: {err}"), span),
+        Unread::NotPlain(kind) => {
+            let kind = if kind.starts_with("not") { kind.to_owned() } else { format!("{kind}, not a plain file") };
+            Diagnostic::new(format!("`{path}` is {kind}, so it isn't embedded"), span)
+                .with_help("only plain files are embedded: what's read from a pipe or a device is read when the program runs, through `Fs`")
+        }
+        Unread::TooBig => Diagnostic::new(
+            format!("embedding `{path}` would take the program past {} MiB embedded, the most a program embeds", MOST_EMBEDDED >> 20),
+            span,
+        )
+        .with_help("embedded files go into the program itself; read a file this big when the program runs, through `Fs`"),
+    }
+}
 
 /// The file an `embed_file` is written in.
 pub(crate) struct Place<'a> {
@@ -33,6 +111,9 @@ pub(crate) fn read_files(
     errors: &mut Vec<Diagnostic>,
 ) {
     let (files, folders) = (!has_its_own(module, NAME), !has_its_own(module, FOLDER));
+    // What's left of what the program may embed, after what its other files embedded.
+    let so_far: u64 = embedded.iter().map(|known| known.data.0.len() as u64).sum();
+    let left = Cell::new(MOST_EMBEDDED.saturating_sub(so_far));
     let note = |read: Embedded, embedded: &mut Vec<Embedded>| {
         if !embedded.iter().any(|known| known.path == read.path) {
             embedded.push(read);
@@ -40,7 +121,7 @@ pub(crate) fn read_files(
     };
     visit::exprs_mut(module, &mut |expr| {
         if let Some(path) = called(expr, NAME).filter(|_| files) {
-            match path.and_then(|path| place.read(path, expr.span)) {
+            match path.and_then(|path| place.read(path, expr.span, &left)) {
                 Ok(file) => {
                     expr.kind = ExprKind::Bytes(file.data.clone());
                     note(file, embedded);
@@ -48,7 +129,7 @@ pub(crate) fn read_files(
                 Err(diagnostic) => errors.push(diagnostic),
             }
         } else if let Some(path) = called(expr, FOLDER).filter(|_| folders) {
-            match path.and_then(|path| place.read_folder(path, expr.span)) {
+            match path.and_then(|path| place.read_folder(path, expr.span, &left)) {
                 Ok(Found(held, read)) => {
                     expr.kind = ExprKind::Folder(held);
                     for each in read {
@@ -108,7 +189,7 @@ fn outside(path: &str, kit: bool, span: Span) -> Diagnostic {
 }
 
 impl Place<'_> {
-    fn read(&self, path: &str, span: Span) -> Result<Embedded, Diagnostic> {
+    fn read(&self, path: &str, span: Span, left: &Cell<u64>) -> Result<Embedded, Diagnostic> {
         let written = Path::new(path);
         if written.components().any(|part| matches!(part, Component::RootDir | Component::Prefix(_))) {
             return Err(Diagnostic::new(format!("`embed_file` can't take the whole path `{path}`"), span)
@@ -125,7 +206,7 @@ impl Place<'_> {
         }
         let data = match self.overlay.get(&beside) {
             Some(text) => text.clone().into_bytes(),
-            None => self.read_disk(path, &beside, span)?,
+            None => self.read_disk(path, &beside, span, left)?,
         };
         Ok(Embedded { path: real.unwrap_or(beside), data: Blob::from(data) })
     }
@@ -149,7 +230,7 @@ impl Place<'_> {
     /// The files under a folder, by their paths from it, sorted, with what was read to make
     /// them: each file, and each folder's list of names, so a file added or taken away is seen.
     /// Hidden files and folders are left out.
-    fn read_folder(&self, path: &str, span: Span) -> Result<Found, Diagnostic> {
+    fn read_folder(&self, path: &str, span: Span, left: &Cell<u64>) -> Result<Found, Diagnostic> {
         let written = Path::new(path);
         if written.components().any(|part| matches!(part, Component::RootDir | Component::Prefix(_))) {
             return Err(Diagnostic::new(format!("`{FOLDER}` can't take the whole path `{path}`"), span)
@@ -171,18 +252,25 @@ impl Place<'_> {
         }
         let mut found = Found::default();
         let walk =
-            Walk { edge: &edge, kit, span, overlay: self.overlay, seen: std::cell::RefCell::default() };
+            Walk { edge: &edge, kit, span, overlay: self.overlay, left, seen: std::cell::RefCell::default() };
         walk.folder(&real, &beside, "", path, &mut found)?;
         found.0.sort_by(|first, second| first.0.cmp(&second.0));
         Ok(found)
     }
 
-    fn read_disk(&self, path: &str, beside: &Path, span: Span) -> Result<Vec<u8>, Diagnostic> {
+    fn read_disk(
+        &self,
+        path: &str,
+        beside: &Path,
+        span: Span,
+        left: &Cell<u64>,
+    ) -> Result<Vec<u8>, Diagnostic> {
         if beside.is_dir() {
             return Err(Diagnostic::new(format!("`{path}` is a folder"), span)
                 .with_help("`embed_file` takes one file; embed each file you need"));
         }
-        std::fs::read(beside).map_err(|err| {
+        read_plain(beside, left).map_err(|why| {
+            let Unread::Failed(err) = why else { return unread(path, why, span) };
             if err.kind() == std::io::ErrorKind::NotFound {
                 let folder = self.shown.rsplit_once('/').map_or("", |(folder, _)| folder);
                 let shown = if folder.is_empty() { path.to_owned() } else { format!("{folder}/{path}") };
@@ -206,6 +294,8 @@ struct Walk<'a> {
     kit: bool,
     span: Span,
     overlay: &'a Overlay,
+    /// What's left of what the program may embed.
+    left: &'a Cell<u64>,
     /// The real folders read so far. A link can lead back to one, as `assets/loop -> .` does, and
     /// reading it again would read it again inside that, without end.
     seen: std::cell::RefCell<std::collections::HashSet<PathBuf>>,
@@ -252,7 +342,7 @@ impl Walk<'_> {
             }
             let data = match self.overlay.get(&inner) {
                 Some(text) => text.clone().into_bytes(),
-                None => std::fs::read(&real).map_err(unreadable)?,
+                None => read_plain(&real, self.left).map_err(|why| unread(&reached, why, self.span))?,
             };
             let data = Blob::from(data);
             found.0.push((shown, data.clone()));

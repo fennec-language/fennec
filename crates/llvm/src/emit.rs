@@ -599,7 +599,7 @@ impl<'p> Module<'_, 'p> {
         let Definition { linkage, name, always_inline, self_target } = *how;
         let ret = self.ret_text(function)?;
         let params = self.params(function, true)?;
-        let attributes = if always_inline { 2 } else { 0 };
+        let attributes = if always_inline || (std::env::var_os("FENNEC_X_INLINE").is_some() && function.name != "main") { 2 } else { 0 };
         let start_symbol = format!("p_{}", function.name);
         let start = function
             .blocks

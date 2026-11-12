@@ -318,6 +318,8 @@ pub(in crate::embed) struct Temporaries {
     /// Its failure, if it parked with one: it's the task's, not whatever its thread runs next.
     failure: Option<Diagnostic>,
     failed: u8,
+    /// For a server's round, the program serving.
+    program: u64,
 }
 
 #[cfg(any(test, feature = "threads"))]
@@ -335,8 +337,9 @@ impl Temporaries {
     pub(in crate::embed) fn of_round(
         named: Option<crate::replay::Task>,
         lent: Option<std::sync::Arc<table::Table>>,
+        program: u64,
     ) -> Temporaries {
-        Temporaries { replay: named, lent, round: true, ..Temporaries::default() }
+        Temporaries { replay: named, lent, round: true, program, ..Temporaries::default() }
     }
 
     /// A task's own, named `task` in a recording or a replay.
@@ -372,6 +375,10 @@ pub(in crate::embed) fn swap_temporaries(own: &mut Temporaries) {
     });
     own.failed = FLAGS.with(|flags| flags.failed.replace(own.failed));
     crate::replay::swap(&mut own.replay);
+    // A round's program is its server's. A range's and a launched task's come with their accounts.
+    if own.round {
+        own.program = threads::swap_program(own.program);
+    }
 }
 
 /// Puts a task's failure back in its thread's runtime, as it ends with one: what's run it says what
@@ -548,6 +555,8 @@ pub fn start(mut tables: Tables, inputs: crate::Inputs) {
     let name_ids = tables.names.iter().zip(0_i64..).map(|(name, id)| (name.clone(), id)).collect();
     set_failed(0);
     threads::run_starts();
+    // A worker's runtime belongs to no program of its own: it takes each job's and task's.
+    threads::program_starts();
     let keys_by_value = tables.shapes.iter().map(|shape| dicts::by_what_it_holds(shape)).collect();
     STATE.set(Some(State {
         output,

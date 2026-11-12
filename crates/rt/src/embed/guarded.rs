@@ -56,6 +56,8 @@ struct Slot {
     handles: AtomicU64,
     /// Its name as a place where tasks meet, in a recording or a replay.
     replay: Option<Arc<str>>,
+    /// The program that made it: only that program's code can reach it by its address.
+    program: u64,
 }
 
 type Slots = HashMap<u64, Arc<Slot>, BuildHasherDefault<AddressHasher>>;
@@ -110,7 +112,11 @@ pub(super) fn release_handle(state: &mut State, cell: u64) {
     }
 }
 
-/// Whether this address is a `shared` value's own block.
+/// Whether this address is the block of a `shared` value of the program running here. The values
+/// of every program in the process are kept together, by address, so one program's code reaching
+/// another's value, which can only be a bug upstream, is said rather than taken as its own: it would
+/// change the count of a value that isn't its own, and could free its table under it. Where it's
+/// not known which program is running, as on a worker between jobs, any value is taken.
 #[inline]
 pub(super) fn is_handle(address: u64) -> bool {
     ANY.load(Ordering::Relaxed) && handle_now(address)
@@ -119,7 +125,15 @@ pub(super) fn is_handle(address: u64) -> bool {
 #[cold]
 #[inline(never)]
 fn handle_now(address: u64) -> bool {
-    tables(|tables| tables.contains_key(&address))
+    let Some(theirs) = tables(|tables| tables.get(&address).map(|slot| slot.program)) else { return false };
+    let ours = super::threads::program();
+    if ours == 0 || theirs == 0 || ours == theirs {
+        return true;
+    }
+    super::heap::stray_found(&format!(
+        "program {ours} reached the `shared` value at {address:#x}, which is program {theirs}'s"
+    ));
+    false
 }
 
 /// What a value holds that a copy of it needs its own of, as places among its words.
@@ -323,6 +337,7 @@ pub extern "C" fn shared_new(cell: i64) -> i64 {
             held: RwLock::new(Held::Free(table)),
             handles: AtomicU64::new(count),
             replay: crate::replay::place("s"),
+            program: super::threads::program(),
         };
         // A value kept at this address before, by a run that ended without letting go of it, has
         // gone: what any thread remembers of it goes too.

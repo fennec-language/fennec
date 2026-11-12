@@ -78,11 +78,17 @@ pub(in crate::embed) fn strays() -> u64 {
 /// A block given back to be freed here that this heap doesn't hold: counted, and in a debug build,
 /// which tests run, a stop, so the bug upstream is found where it happens.
 fn stray(address: u64) {
+    stray_found(&format!(
+        "another thread gave back the block at {address:#x} to be freed here, which this heap doesn't hold"
+    ));
+}
+
+/// Something reached that this run doesn't hold, said by `what`: counted, and in a debug build,
+/// which tests run, a stop, so the bug upstream is found where it happens.
+pub(in crate::embed) fn stray_found(what: &str) {
     STRAYS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     if cfg!(debug_assertions) {
-        super::runtime_bug(&format!(
-            "another thread gave back the block at {address:#x} to be freed here, which this heap doesn't hold"
-        ));
+        super::runtime_bug(what);
     }
 }
 

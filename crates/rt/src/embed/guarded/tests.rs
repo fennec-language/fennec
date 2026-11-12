@@ -321,8 +321,11 @@ fn a_value_gone_while_its_lock_is_held_is_a_bug_and_its_table_stays() {
     shared_enter(log, 1);
     let inside = i64::try_from(word(log, FIELDS)).unwrap();
     let address = u64::try_from(log).unwrap();
+    // Another thread of the same program, as a worker running one of its jobs is.
+    let program = threads::program();
     std::thread::spawn(move || {
         start(Tables::default(), crate::Inputs::default());
+        threads::swap_program(program);
         with(|state| heap::release(state, address));
         finish();
     })
@@ -335,6 +338,31 @@ fn a_value_gone_while_its_lock_is_held_is_a_bug_and_its_table_stays() {
     assert!(failure.message.contains("went while its lock was held"), "{failure:?}");
 }
 
+/// Another program's code reaching a `shared` value by its address, as a test releasing a made-up
+/// address in the same process could, is said, and the value is left as it was: its count and its
+/// table are its own program's.
+#[test]
+fn another_program_reaching_a_value_is_said_and_changes_nothing() {
+    begin();
+    let log = log_of(&["kept"]);
+    shared_new(log);
+    let address = u64::try_from(log).unwrap();
+    let reached = std::thread::spawn(move || {
+        start(Tables::default(), crate::Inputs::default());
+        with(|state| heap::release(state, address));
+    })
+    .join();
+    let said = reached.expect_err("another program's release is said");
+    let said = said.downcast_ref::<String>().cloned().unwrap_or_default();
+    assert!(said.contains("reached the `shared` value") && said.contains("which is program"), "{said}");
+    assert!(is_handle(address), "the value is still there");
+    assert_eq!(shared_enter(log, 1), i64::try_from(GUARDED_OWNER).unwrap());
+    let inside = i64::try_from(word(log, FIELDS)).unwrap();
+    assert_eq!(lines(inside), ["kept"]);
+    shared_leave(log, 1);
+    finish();
+}
+
 /// The last handle to a value going while another thread reads it is a bug, since a reader holds
 /// a handle while it reads: it's said, rather than an empty table being freed in the value's place.
 #[test]
@@ -344,8 +372,10 @@ fn the_last_handle_going_while_a_reader_holds_the_table_is_said() {
     shared_new(log);
     shared_enter(log, 0);
     let address = u64::try_from(log).unwrap();
+    let program = threads::program();
     let gone = std::thread::spawn(move || {
         start(Tables::default(), crate::Inputs::default());
+        threads::swap_program(program);
         with(|state| heap::release(state, address));
     })
     .join();

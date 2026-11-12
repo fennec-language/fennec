@@ -651,6 +651,8 @@ struct Server {
     replayed: Option<(Replayed, AtomicU64)>,
     /// The TLS each connection starts with, if it has any.
     tls: Option<Arc<dyn TlsServer>>,
+    /// The program serving, whose its rounds are.
+    program: u64,
     /// Whether it's draining because the program was asked to stop, when `stop_on` asked it to:
     /// how long its rounds then have to finish.
     stop: Option<Duration>,
@@ -738,8 +740,9 @@ impl Io {
 
     /// Starts a range as a parked task on this worker, so it can park when it waits. If there's no
     /// stack for it, it runs here and now, as a range whose body can't wait does.
-    pub(in crate::embed) fn start_range(&mut self, range: Box<dyn FnOnce() -> i64>) {
-        let deferred = Deferred { run: range, accounts: Box::default(), started: None };
+    pub(in crate::embed) fn start_range(&mut self, range: Box<dyn FnOnce() -> i64>, program: u64) {
+        let accounts = Box::new(super::threads::Accounts::for_range(program));
+        let deferred = Deferred { run: range, accounts, started: None };
         if self.ranges.len() >= MOST_RANGES || !self.deferred_ranges.is_empty() {
             self.deferred_ranges.push_back(deferred);
             return;
@@ -939,7 +942,7 @@ impl Io {
             });
             // A round reads what its own server lent, whatever other server this worker serves.
             let lent = here.server.lent.lock().unwrap_or_else(PoisonError::into_inner).clone();
-            self.temporaries.insert(task, super::Temporaries::of_round(named, lent));
+            self.temporaries.insert(task, super::Temporaries::of_round(named, lent, here.server.program));
             self.ready.push_back((task, Wake::Ready(READY)));
         }
     }
@@ -1586,6 +1589,7 @@ pub(super) fn serve(
         accepted: AtomicU64::new(0),
         replayed: None,
         tls,
+        program: super::threads::program(),
         stop,
         draining: Arc::new(AtomicBool::new(false)),
     });
@@ -1633,6 +1637,7 @@ pub(super) fn serve_replayed(
         accepted: AtomicU64::new(0),
         replayed: Some((replayed, AtomicU64::new(rounds))),
         tls: None,
+        program: super::threads::program(),
         stop: None,
         draining: Arc::new(AtomicBool::new(false)),
     });

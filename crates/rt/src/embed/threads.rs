@@ -48,6 +48,35 @@ thread_local! {
 /// The next run a runtime starting gets.
 static NEXT_RUN: AtomicU64 = AtomicU64::new(1);
 
+thread_local! {
+    /// The program what runs on this thread belongs to, among all started in the process: the
+    /// program's own thread's, and on a worker, that of the job or task it's running, which carries
+    /// it. 0 for none known, as on a worker between jobs, where nothing is checked against it.
+    static PROGRAM: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// The next program a runtime starting on a thread of its own gets.
+static NEXT_PROGRAM: AtomicU64 = AtomicU64::new(1);
+
+/// A program starts on this thread, as a runtime does on a thread that isn't a worker's.
+pub(super) fn program_starts() {
+    PROGRAM.set(NEXT_PROGRAM.fetch_add(1, Ordering::Relaxed));
+}
+
+/// The program what runs here belongs to, or 0 for none known.
+pub(in crate::embed) fn program() -> u64 {
+    PROGRAM.get()
+}
+
+/// Says what runs here from now on belongs to `program`, giving back which it was.
+#[cfg_attr(
+    not(any(test, feature = "threads")),
+    expect(dead_code, reason = "only workers take on another program")
+)]
+pub(in crate::embed) fn swap_program(program: u64) -> u64 {
+    PROGRAM.replace(program)
+}
+
 /// A runtime starts on this thread: it's a run of its own, with a queue of its own.
 pub(super) fn run_starts() {
     RUN.set(NEXT_RUN.fetch_add(1, Ordering::Relaxed));
@@ -293,6 +322,8 @@ pub(crate) struct Accounts {
     task: u64,
     /// The capture of the test that launched it, if a test did, for what it prints.
     capture: Option<Arc<crate::fakes::Capture>>,
+    /// The program it belongs to: the one that launched it, or whose `parallel` call it's a range of.
+    program: u64,
 }
 
 #[cfg(any(test, feature = "threads"))]
@@ -308,8 +339,14 @@ impl Accounts {
             replay: crate::replay::child(),
             writes,
             capture,
+            program: program(),
             ..Accounts::default()
         }
+    }
+
+    /// A range's, of a `parallel` call of `program`.
+    pub(in crate::embed) fn for_range(program: u64) -> Accounts {
+        Accounts { program, ..Accounts::default() }
     }
 
     /// Marks what it makes from now on as the blocks of the task numbered `task` on this thread.
@@ -348,6 +385,7 @@ pub(crate) fn swap_accounts(accounts: &mut Accounts) {
         accounts.writes = super::swap_task_writes(accounts.writes);
         super::swap_capture(&mut accounts.capture);
         accounts.cleaning = CLEANING.replace(accounts.cleaning);
+        accounts.program = swap_program(accounts.program);
         crate::replay::swap(&mut accounts.replay);
         if !same {
             state.heap.texts.get_mut().clear();

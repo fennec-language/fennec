@@ -48,8 +48,15 @@ static SETUP: OnceLock<Box<dyn Fn() + Send + Sync>> = OnceLock::new();
 
 static POOL: OnceLock<Option<&'static Pool>> = OnceLock::new();
 
-/// Work for a worker, owning everything it uses.
-pub(super) type Job = Box<dyn FnOnce() + Send>;
+/// Work for a worker, owning everything it uses, and the program it's for, which the worker
+/// takes on while it runs it.
+pub(super) struct Job {
+    program: u64,
+    run: Box<dyn FnOnce() + Send>,
+}
+
+/// A range of a call whose body may wait, to start as a parked task.
+type Range = Box<dyn FnOnce() -> i64>;
 
 /// Work for one worker in particular, given what it serves.
 pub(in crate::embed) type IoJob = Box<dyn FnOnce(&mut Io) + Send>;
@@ -88,7 +95,7 @@ thread_local! {
     /// Which pool and which of its workers this thread is, on a worker.
     static HERE: Cell<Option<(&'static Pool, usize)>> = const { Cell::new(None) };
     /// Ranges a job just made, to start as parked tasks once it returns (see `as_task`).
-    static STARTING: RefCell<Vec<Box<dyn FnOnce() -> i64>>> = const { RefCell::new(Vec::new()) };
+    static STARTING: RefCell<Vec<(u64, Range)>> = const { RefCell::new(Vec::new()) };
 }
 
 /// Gives what each worker runs before its first job. The first one given is kept.
@@ -106,6 +113,8 @@ pub fn has_worker_setup() -> bool {
 pub fn run_worker_setup() {
     if let Some(setup) = SETUP.get() {
         setup();
+        // What it runs brings its program with it.
+        super::super::threads::swap_program(0);
     }
 }
 
@@ -215,21 +224,25 @@ impl Pool {
             Some(setup) => setup(),
             None => run_worker_setup(),
         }
+        // A worker belongs to no program: each job and task it runs brings its own.
+        super::super::threads::swap_program(0);
         let mut io = Io::new(poll, self, at);
         let mut idle = 0;
         loop {
             self.read_mail(at, &mut io);
             io.run_ready();
             io.publish_live(false);
-            for range in STARTING.take() {
-                io.start_range(range);
+            for (program, range) in STARTING.take() {
+                io.start_range(range, program);
             }
             if let Some(job) = self.find(at) {
                 let serving = super::super::threads::job_starts();
-                job();
+                let between = super::super::threads::swap_program(job.program);
+                (job.run)();
+                super::super::threads::swap_program(between);
                 super::super::threads::job_ends(serving);
-                for range in STARTING.take() {
-                    io.start_range(range);
+                for (program, range) in STARTING.take() {
+                    io.start_range(range, program);
                 }
                 idle = 0;
                 io.poll_now();
@@ -332,7 +345,8 @@ impl Pool {
     }
 
     /// Adds a job: to this worker's own deque on one of its workers, else to the shared queue.
-    pub(super) fn push(&self, job: Job) {
+    pub(super) fn push(&self, run: Box<dyn FnOnce() + Send>) {
+        let job = Job { program: super::super::threads::program(), run };
         let left = OWN.with_borrow(|own| match own {
             Some(own) if WORKER.get() => {
                 own.push(job);
@@ -514,7 +528,8 @@ pub(super) fn window(words: usize) -> usize {
 /// here and now.
 pub(super) fn as_task(range: impl FnOnce() -> i64 + 'static) {
     if WORKER.get() {
-        STARTING.with_borrow_mut(|starting| starting.push(Box::new(range)));
+        let program = super::super::threads::program();
+        STARTING.with_borrow_mut(|starting| starting.push((program, Box::new(range))));
     } else {
         let _ = range();
     }

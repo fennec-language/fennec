@@ -3798,7 +3798,7 @@ fn a_product_that_overflows_still_fails_as_pinned() -> std::io::Result<()> {
     }
     let program = |a: &str, b: &str| {
         format!(
-            "def scaled(i: int, j: int) -> float:\n    1.0 / float((i + j) * (i + j + 1) // 2 + i + 1)\n\ndef main(stdout: Stdout):\n    mut total = 0.0\n    for i in range(50):\n        for j in range(50):\n            total += scaled(i, j=j)\n    stdout.print(f\"{{total:.6f}}\")\n    big = {a}\n    stdout.print(big * {b})\n"
+            "def scaled(i: int, j: int) -> float:\n    return 1.0 / float((i + j) * (i + j + 1) // 2 + i + 1)\n\ndef main(stdout: Stdout):\n    mut total = 0.0\n    for i in range(50):\n        for j in range(50):\n            total += scaled(i, j=j)\n    stdout.print(f\"{{total:.6f}}\")\n    big = {a}\n    stdout.print(big * {b})\n"
         )
     };
     for (name, a, b) in [
@@ -9734,7 +9734,7 @@ fn a_field_changed_with_any_argument_is_never_copied() -> std::io::Result<()> {
     ];
     for shape in shapes {
         let source = format!(
-            "struct Bag:\n    items = list[int]()\n\n    def add(ref self, value: int):\n        self.items.append(value)\n\ndef push(ref items: list[int], value: int):\n    items.append(value)\n\nstruct Holder:\n    bag = Bag()\n    items = list[int]()\n\n    def put(ref self, value: int, flag: bool):\n        {shape}\n\n    def size(self) -> int:\n        self.items.len() + self.bag.items.len()\n\ndef main(stdout: Stdout):\n    mut holder = Holder()\n    for i in range(2000):\n        holder.put(i, i % 2 == 0)\n    stdout.print(holder.size())\n"
+            "struct Bag:\n    items = list[int]()\n\n    def add(ref self, value: int):\n        self.items.append(value)\n\ndef push(ref items: list[int], value: int):\n    items.append(value)\n\nstruct Holder:\n    bag = Bag()\n    items = list[int]()\n\n    def put(ref self, value: int, flag: bool):\n        {shape}\n\n    def size(self) -> int:\n        return len(self.items) + len(self.bag.items)\n\ndef main(stdout: Stdout):\n    mut holder = Holder()\n    for i in range(2000):\n        holder.put(i, i % 2 == 0)\n    stdout.print(holder.size())\n"
         );
         let counts = counts_of("changed_field", &source)?;
         assert_eq!(count(&counts, "copies"), Some(0), "{shape}: {counts}");
@@ -10931,7 +10931,8 @@ def write_big(fs: Fs) -> int fails IoError:
     return fs.metadata(\"big.txt\")?.size
 
 def main(stdout: Stdout, fs: Fs):
-    stdout.print(write_big(fs) else -1)
+    write_big_value = write_big(fs) except .NotFound() | .PermissionDenied() | .AlreadyExists() | .Other(): -1
+    stdout.print(write_big_value)
 "
     )
 }
@@ -11001,7 +11002,8 @@ def hashes(fs: Fs) -> list[str] fails IoError:
     return found
 
 def main(stdout: Stdout, fs: Fs):
-    for found in hashes(fs) else []:
+    hashes_value = hashes(fs) except .NotFound() | .PermissionDenied() | .AlreadyExists() | .Other(): []
+    for found in hashes_value:
         stdout.print(found)
 ";
 
@@ -15337,7 +15339,7 @@ fn postgres_asks_for_tls_and_never_falls_back_to_the_clear() -> std::io::Result<
     let refused = postgres_tls_answering(b"N")?;
     let injected = postgres_tls_answering(b"SR\0\0\0\x08\0\0\0\0")?;
     let source = format!(
-        "from std import postgres\nfrom std.crypto import Secret\nfrom std.sql import SqlError\n\ndef run(port: int, net: Net, entropy: Entropy) fails SqlError:\n    with postgres.connect(net, entropy, f\"postgres://u@localhost:{{port}}/d\", password=Secret.of(\"pw\"))? as _:\n        pass\n\ndef main(stdout: Stdout, net: Net, entropy: Entropy):\n    for port in [{refused}, {injected}]:\n        _ = run(port, net=net, entropy=entropy) else as error:\n            stdout.print(error.message())\n            continue\n        stdout.print(\"went through\")\n"
+        "from std import postgres\nfrom std.crypto import Secret\nfrom std.sql import SqlError\n\ndef run(port: int, net: Net, entropy: Entropy) fails SqlError:\n    with postgres.connect(net, entropy, f\"postgres://u@localhost:{{port}}/d\", password=Secret.of(\"pw\"))? as _:\n        pass\n\ndef main(stdout: Stdout, net: Net, entropy: Entropy):\n    for port in [{refused}, {injected}]:\n        _ = run(port, net=net, entropy=entropy) except error:\n            stdout.print(error.message())\n            continue\n        stdout.print(\"went through\")\n"
     );
     let printed = printed_by("postgres_tls", &source)?;
     let lines: Vec<&str> = printed.lines().collect();

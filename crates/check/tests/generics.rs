@@ -953,7 +953,7 @@ fn a_loop_over_fields_is_checked_once() {
     let types = "def take[V](value: V) -> int:\n    return 1\n\n";
     let body = |inside: &str| {
         problems(&format!(
-            "{types}def walk[T](value: T) -> int:\n    mut count = 0\n    for field in fields(T):\n        {inside}\n    count\n\n\
+            "{types}def walk[T](value: T) -> int:\n    mut count = 0\n    for field in fields(T):\n        {inside}\n    return count\n\n\
              def main(stdout: Stdout):\n    stdout.print(walk(3))\n"
         ))
         .into_iter()

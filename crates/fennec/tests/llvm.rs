@@ -13155,6 +13155,7 @@ def main(net: Net, stdout: Stdout) fails NetError:
         for conn in parallel(server):
             line = conn.read_line()? else \"\"
             if line == \"spin\":
+                conn.write(\"spinning\\n\")?
                 conn.write(f\"spun {churn(1_000_000_000_000)}\\n\")?
             else:
                 conn.write(\"pong\\n\")?
@@ -13186,10 +13187,13 @@ def main(net: Net, stdout: Stdout) fails NetError:
     let mut port = String::new();
     printed.read_line(&mut port)?;
     let port: u16 = port.trim().parse().unwrap_or(0);
-    // The spinning round has started before the ping comes: its line is read, so it's computing.
+    // The spinning round has started before the ping comes: it says so, then computes.
     let mut spinning = std::net::TcpStream::connect(("127.0.0.1", port))?;
+    spinning.set_read_timeout(Some(crate::executables::WALL_DEADLINE))?;
     spinning.write_all(b"spin\n")?;
-    std::thread::sleep(std::time::Duration::from_millis(300));
+    let mut started = String::new();
+    std::io::BufReader::new(&spinning).read_line(&mut started)?;
+    assert_eq!(started, "spinning\n", "the spinning round didn't start");
     let mut ping = std::net::TcpStream::connect(("127.0.0.1", port))?;
     ping.set_read_timeout(Some(crate::executables::WALL_DEADLINE))?;
     ping.write_all(b"ping\n")?;

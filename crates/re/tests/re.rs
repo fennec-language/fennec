@@ -143,3 +143,26 @@ fn a_pattern_nested_ten_thousand_deep_fails_as_too_deep() {
     assert_eq!(error(&deep("(", 250)), "<valid>");
     assert_eq!(search(&deep("(", 250), "xay"), Some("a".to_owned()));
 }
+
+/// The deepest pattern allowed compiles and matches in three quarters of a parked task's 256 KiB of
+/// stack, so a quarter's left over. Measured on 2026-11-12, it took 163 KiB on arm64 and 171 KiB
+/// on x86-64 in this workspace's debug build, and 162 and 166 KiB in a release one. A change that
+/// makes each level take more fails here, rather than in a task, which would end the process.
+#[test]
+fn the_deepest_pattern_allowed_fits_three_quarters_of_a_parked_task_s_stack() {
+    let deep = |open: &str, depth: usize| format!("{}a{}", open.repeat(depth), ")".repeat(depth));
+    let found = std::thread::Builder::new()
+        .stack_size(192 << 10)
+        .spawn(move || {
+            [
+                search(&deep("(", 250), "xay"),
+                search(&deep("(?:", 250), "xay"),
+                search(&deep("(b|", 250), "xay"),
+            ]
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+    let a = Some("a".to_owned());
+    assert_eq!(found, [a.clone(), a.clone(), a]);
+}

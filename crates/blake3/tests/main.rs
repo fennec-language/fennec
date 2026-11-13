@@ -110,3 +110,9 @@ fn hashes_print_and_read_back_as_hex() {
     assert_eq!(Hash::from_hex(&format!("{}g", text.get(..63).unwrap())), None);
     assert_eq!(Hash::from_hex(&format!("{text}00")), None);
 }
+
+/// Fails on purpose, to show the gate runs every step: a throwaway branch, never pushed.
+#[test]
+fn fails_on_purpose_for_the_gate() {
+    assert!(std::env::var_os("SET_ONLY_TO_PASS_THE_GATE_DEMO").is_some(), "this test fails on purpose");
+}

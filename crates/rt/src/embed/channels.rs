@@ -404,7 +404,10 @@ fn wait(
             super::serve::Parked::Ready => Waited::Again,
         };
     }
-    let _ = side;
+    // What this thread printed comes out first, as before anything else that waits, so nothing
+    // another thread prints while this one looks again goes before it.
+    super::write_kept_output();
+    let Some(queue) = still_waiting(channel, queue, side) else { return Waited::Again };
     // A crash of a task this code launched wakes it: told with the queue held, so the crash can't
     // come between this last look and the wait.
     #[cfg(any(test, feature = "threads"))]
@@ -421,9 +424,7 @@ fn wait(
             return Waited::CutShort;
         }
     }
-    // What this thread printed comes out first, as before anything else that waits. The queue stays
-    // held, so no change is missed before the wait.
-    super::write_kept_output();
+    // The queue stays held from the last look, so no change is missed before the wait.
     let (_queue, timed_out) = match deadline {
         Some(deadline) => {
             let left = deadline.saturating_duration_since(Instant::now());
@@ -436,6 +437,46 @@ fn wait(
     #[cfg(any(test, feature = "threads"))]
     super::threads::Launcher::waited_here();
     if timed_out { Waited::TimedOut } else { Waited::Again }
+}
+
+/// How long a thread that would block on a channel looks again before it sleeps. What it waits for
+/// is mostly a task on another core about to send or take, which comes within this, where sleeping
+/// and being woken through the system takes far longer, a task switch each way.
+const LOOKING: Duration = Duration::from_micros(20);
+
+/// Looks at the queue again, letting go of it between looks, for up to [`LOOKING`]: None once it's
+/// changed for `side`, so the caller looks again, and otherwise the queue, held from the last look,
+/// to wait on. A channel to `.Every` waits at once, as does a machine of one core, where looking
+/// again only takes the time the other side needs.
+fn still_waiting<'a>(
+    channel: &'a Channel,
+    mut queue: MutexGuard<'a, Queue>,
+    side: Side,
+) -> Option<MutexGuard<'a, Queue>> {
+    static CORES: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    let cores = *CORES.get_or_init(|| std::thread::available_parallelism().map_or(1, usize::from));
+    if queue.every.is_some() || cores < 2 {
+        return Some(queue);
+    }
+    let until = Instant::now() + LOOKING;
+    loop {
+        drop(queue);
+        for _ in 0..64 {
+            std::hint::spin_loop();
+        }
+        queue = channel.queue();
+        let changed = queue.closed
+            || match side {
+                Side::Receiving => !queue.messages.is_empty(),
+                Side::Sending => queue.messages.len() < channel.size,
+            };
+        if changed {
+            return None;
+        }
+        if Instant::now() >= until {
+            return Some(queue);
+        }
+    }
 }
 
 /// Wakes parked tasks that were waiting on a channel: each looks again.

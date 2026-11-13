@@ -409,7 +409,15 @@ fn grow_in(state: &mut State, list: i64, more: usize) -> Option<i64> {
 /// `grow_in`, with room for at least `least` items afterwards.
 fn grow_to(state: &mut State, list: i64, more: usize, least: usize) -> Option<i64> {
     let address = u64::try_from(list).ok()?;
-    let block = state.heap.block(address)?;
+    let Some(block) = state.heap.block(address) else {
+        // A list native code changes that this thread can't find is a bug: going on as if it were
+        // changed would drop what was added, as a task once did with a constant it couldn't see.
+        // The fuzzer hands made-up addresses on purpose, and goes on.
+        if address != 0 && !super::made_up_inputs() {
+            super::heap::runtime_bug("a list native code changed isn't one this thread can find");
+        }
+        return None;
+    };
     let at =
         usize::try_from(shape_word(block)?.checked_sub(state.tables.str_shape + 1 + super::dicts::SHAPES)?)
             .ok()?;
@@ -836,10 +844,15 @@ pub extern "C" fn clear(list: i64) {
         let Some(block) = state.heap.block(address) else { return };
         let Some(element) = element_of(state, block) else { return };
         let stride = element.words();
-        let old = items(block, stride).to_vec();
-        release_items(state, &element, &old);
+        let used = items(block, stride).len();
+        // Items that hold nothing, like ints, have nothing to let go of, so they aren't copied out
+        // to be: the words are only zeroed, as a list's room is kept.
+        if super::heap::holds_blocks(&element) {
+            let old = items(block, stride).to_vec();
+            release_items(state, &element, &old);
+        }
         if let Some(block) = state.heap.block_mut(address) {
-            block.get_mut(LIST_HEADER_WORDS..LIST_HEADER_WORDS + old.len()).unwrap_or_default().fill(0);
+            block.get_mut(LIST_HEADER_WORDS..LIST_HEADER_WORDS + used).unwrap_or_default().fill(0);
             if let Some(length) = block.get_mut(2) {
                 *length = 0;
             }
@@ -1128,6 +1141,25 @@ pub(super) fn list_of_items(state: &mut State, element: &Rc<Element>, words: &[u
         state.tables.elements.len() - 1
     });
     let block = build(state, at, element.words(), words, 0);
+    state.heap.insert(block)
+}
+
+/// A new list owned once of the strings `items` holds: three words of each one's header when
+/// native code holds strings as headers, and each one's block's address otherwise (see
+/// `text::string_element`). The kind of item is found by its variant, with nothing made to compare.
+pub(super) fn list_of_texts(state: &mut State, items: &[u64]) -> i64 {
+    let headers = state.tables.text_headers;
+    let found = state.tables.elements.iter().position(|known| match **known {
+        Element::Text => headers,
+        Element::Str => !headers,
+        _ => false,
+    });
+    let at = found.unwrap_or_else(|| {
+        state.tables.elements.push(super::text::string_element(state));
+        state.tables.elements.len() - 1
+    });
+    let stride = if headers { Element::Text.words() } else { Element::Str.words() };
+    let block = build(state, at, stride, items, 0);
     state.heap.insert(block)
 }
 

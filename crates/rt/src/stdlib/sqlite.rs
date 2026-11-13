@@ -18,7 +18,7 @@ fn failed(case: &str, reason: &str) -> Value {
     Value::Err(Rc::new(Value::made_case("SqlError", case, vec![("reason", Value::str(reason))])))
 }
 
-#[cfg(unix)]
+#[cfg(any(unix, windows))]
 pub(crate) use real::open_checked;
 pub(crate) use real::{Fakes, call, open_fake, open_file};
 
@@ -47,6 +47,14 @@ mod real {
     /// How long a query waits for another writer to finish before failing with `Busy`.
     const BUSY_WAIT: Duration = Duration::from_secs(5);
 
+    /// What a narrowed `Fs` found at a database's path, to tell it's the file SQLite opened: its
+    /// device and number on Unix, and on Windows the file itself, held open, which says its volume
+    /// and index.
+    #[cfg(unix)]
+    pub(crate) type FileId = (u64, u64);
+    #[cfg(windows)]
+    pub(crate) type FileId = Arc<same_file::Handle>;
+
     /// How many connections a database keeps for its next transactions once they're done.
     const KEPT_IDLE: usize = 8;
 
@@ -56,13 +64,16 @@ mod real {
     enum Place {
         File(String),
         Test(String),
-        /// A file an `Fs` narrowed with `only` opened, by its path and the device and number of
-        /// the file the narrowed `Fs` found there: each connection checks it opened that one.
-        #[cfg(unix)]
+        /// A file an `Fs` narrowed with `only` opened, by its path with no link in it and the
+        /// file the narrowed `Fs` found there: each connection checks it opened that one.
+        #[cfg(any(unix, windows))]
         Checked {
             path: String,
-            file: (u64, u64),
+            file: FileId,
         },
+        /// Any of those, opened through an `Fs` narrowed with `read_only`: for reading only, and
+        /// never made.
+        ReadOnly(Box<Place>),
     }
 
     /// An open database.
@@ -112,7 +123,7 @@ mod real {
                 // it's open, so the test's own are closed first.
                 let ours = |entry: &Entry| {
                     let (Entry::Database(opened) | Entry::Transaction(opened, _)) = entry;
-                    matches!(&opened.place, Place::Test(path) if std::path::Path::new(path).starts_with(&folder))
+                    matches!(path_of_test(&opened.place), Some(path) if std::path::Path::new(path).starts_with(&folder))
                 };
                 let closed: Vec<Entry> = {
                     let mut open = OPEN.lock().unwrap_or_else(PoisonError::into_inner);
@@ -163,19 +174,31 @@ mod real {
     /// A new connection, which never waits on a lock itself: see the module's comment.
     fn connect(place: &Place) -> rusqlite::Result<Connection> {
         // Serialized: SQLite takes a lock of its own around each call, as well as ours.
-        let flags = OpenFlags::SQLITE_OPEN_READ_WRITE
-            | OpenFlags::SQLITE_OPEN_CREATE
-            | OpenFlags::SQLITE_OPEN_FULL_MUTEX;
-        let path = match place {
-            Place::File(path) | Place::Test(path) => path,
-            #[cfg(unix)]
-            Place::Checked { path, .. } => path,
+        let (place, read_only) = match place {
+            Place::ReadOnly(inner) => (&**inner, true),
+            other => (other, false),
+        };
+        let flags = if read_only {
+            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_FULL_MUTEX
+        } else {
+            OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_FULL_MUTEX
+        };
+        let (path, flags) = match place {
+            // Nothing's made for a database read only: one that isn't there fails to open.
+            Place::File(path) | Place::Test(path) if read_only => (path, flags),
+            Place::File(path) | Place::Test(path) => (path, flags | OpenFlags::SQLITE_OPEN_CREATE),
+            // The narrowed `Fs` made the file already, beneath its folder, so SQLite makes none,
+            // and refuses a path with a link in it, which the `Fs` resolved to one with none: a
+            // link swapped in on the way can't lead it to make or open a file outside.
+            #[cfg(any(unix, windows))]
+            Place::Checked { path, .. } => (path, flags | OpenFlags::SQLITE_OPEN_NOFOLLOW),
+            Place::ReadOnly(_) => return Err(rusqlite::Error::InvalidPath(path_of(place).into())),
         };
         let mut conn = Connection::open_with_flags(path, flags)?;
         kept_to_its_file(&mut conn)?;
-        #[cfg(unix)]
+        #[cfg(any(unix, windows))]
         if let Place::Checked { path, file } = place
-            && !still_the_file(&conn, path, *file)
+            && !still_the_file(&conn, path, file)
         {
             let message = format!(
                 "the database at `{path}` changed while it was being opened, so it isn't the one this Fs \
@@ -187,8 +210,11 @@ mod real {
             ));
         }
         // Readers go on while a writer writes, and a commit is on the disk before it's done,
-        // as SQLite's default `synchronous=FULL` has it.
-        let _: String = conn.query_row("pragma journal_mode=wal", [], |row| row.get(0))?;
+        // as SQLite's default `synchronous=FULL` has it. One read only can't change its file's
+        // journal, and reads it as it is.
+        if !read_only {
+            let _: String = conn.query_row("pragma journal_mode=wal", [], |row| row.get(0))?;
+        }
         if let Place::Test(_) = place {
             // A test's database is gone when the test ends, so there's nothing to keep through
             // a power cut, and its commits needn't wait on the disk.
@@ -276,9 +302,34 @@ mod real {
         Ok(kept(Entry::Database(Arc::new(opened))))
     }
 
-    /// `fs._sqlite_open(path)` on the real disk: the handle of the database in the file at `path`.
-    pub(crate) fn open_file(path: &str) -> Value {
-        match open(Place::File(path.to_owned())) {
+    /// Where `place` is, for a message.
+    fn path_of(place: &Place) -> &str {
+        match place {
+            Place::File(path) | Place::Test(path) => path,
+            #[cfg(any(unix, windows))]
+            Place::Checked { path, .. } => path,
+            Place::ReadOnly(inner) => path_of(inner),
+        }
+    }
+
+    /// Where a test's database is, read only or not, or `None` for one that isn't a test's.
+    fn path_of_test(place: &Place) -> Option<&str> {
+        match place {
+            Place::Test(path) => Some(path),
+            Place::ReadOnly(inner) => path_of_test(inner),
+            _ => None,
+        }
+    }
+
+    /// `place`, read only when `read_only` says so.
+    fn reading(place: Place, read_only: bool) -> Place {
+        if read_only { Place::ReadOnly(Box::new(place)) } else { place }
+    }
+
+    /// `fs._sqlite_open(path)` on the real disk: the handle of the database in the file at `path`,
+    /// for reading only when it's opened through an `Fs` narrowed with `read_only`.
+    pub(crate) fn open_file(path: &str, read_only: bool) -> Value {
+        match open(reading(Place::File(path.to_owned()), read_only)) {
             Ok(handle) => Value::Ok(Rc::new(held("Database", handle))),
             Err(reason) => io_error(&reason),
         }
@@ -289,20 +340,28 @@ mod real {
     /// what the path names. A folder or link swapped in on the way is caught, short of one swapped
     /// back and forth between those looks.
     #[cfg(unix)]
-    pub(in crate::stdlib::sqlite) fn still_the_file(conn: &Connection, path: &str, file: (u64, u64)) -> bool {
+    pub(in crate::stdlib::sqlite) fn still_the_file(conn: &Connection, path: &str, file: &FileId) -> bool {
         use std::os::unix::fs::MetadataExt as _;
-        let named = || std::fs::metadata(path).is_ok_and(|found| (found.dev(), found.ino()) == file);
+        let named = || std::fs::metadata(path).is_ok_and(|found| (found.dev(), found.ino()) == *file);
         let before = named();
         let mut moved: std::ffi::c_int = -1;
         let asked = conn.file_control(rusqlite::DEFAULT_NAME, rusqlite::FileControl::HasMoved(&mut moved));
         before && asked.is_ok() && moved == 0 && named()
     }
 
+    /// On Windows, whether the path names the file the narrowed `Fs` noted, after SQLite has
+    /// opened it. SQLite can't say there whether its own open file has moved, so a file swapped
+    /// out and back while it opens isn't caught, as on Unix one swapped between the looks isn't.
+    #[cfg(windows)]
+    pub(in crate::stdlib::sqlite) fn still_the_file(_conn: &Connection, path: &str, file: &FileId) -> bool {
+        same_file::Handle::from_path(path).is_ok_and(|found| found == **file)
+    }
+
     /// `fs._sqlite_open(path)` for an `Fs` narrowed with `only`, on the real disk: the database in
     /// the file at `path`, refused unless SQLite opened `file`, the one the narrowed `Fs` found.
-    #[cfg(unix)]
-    pub(crate) fn open_checked(path: &str, file: (u64, u64)) -> Value {
-        match open(Place::Checked { path: path.to_owned(), file }) {
+    #[cfg(any(unix, windows))]
+    pub(crate) fn open_checked(path: &str, file: FileId, read_only: bool) -> Value {
+        match open(reading(Place::Checked { path: path.to_owned(), file }, read_only)) {
             Ok(handle) => Value::Ok(Rc::new(held("Database", handle))),
             Err(reason) => io_error(&reason),
         }
@@ -310,12 +369,12 @@ mod real {
 
     /// `fs._sqlite_open(path)` in a test: the test's own database for `path`, by the path's key
     /// in its fake file system.
-    pub(crate) fn open_fake(fakes: &mut Fakes, key: &str) -> Value {
+    pub(crate) fn open_fake(fakes: &mut Fakes, key: &str, read_only: bool) -> Value {
         let file = match fakes.file(key) {
             Ok(file) => file,
             Err(err) => return io_error(&err.to_string()),
         };
-        match open(Place::Test(file.to_string_lossy().into_owned())) {
+        match open(reading(Place::Test(file.to_string_lossy().into_owned()), read_only)) {
             Ok(handle) => Value::Ok(Rc::new(held("Database", handle))),
             Err(reason) => io_error(&reason),
         }

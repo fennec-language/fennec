@@ -9,6 +9,7 @@ A switch is for something permanent: an option a user or CI sets, or the way `fe
 - `FENNEC_HOME`: Fennec's own folder, in place of `~/.fennec`. See [store.md](store.md).
 - `FENNEC_CACHE_CAP`: the most bytes the store's cache holds; 1 GiB by default. See [store.md](store.md).
 - `FENNEC_OFFLINE`: never fetch anything. The launcher passes it on to the toolchain.
+- `FENNEC_TRUST`: folders, listed as `PATH` lists them, whose kits are trusted whoever owns them, as a project mounted into a container is the host user's. A folder anyone can write to still isn't. Without it, a kit is taken only through folders this user or the system owns.
 - `FENNEC_DIST`: the mirror the launcher fetches releases from.
 - `FENNEC_VERSION`: which release `install.sh` installs.
 - `FENNEC_DOWNLOAD`: where `install.sh` downloads from.
@@ -24,6 +25,7 @@ A switch is for something permanent: an option a user or CI sets, or the way `fe
 ## For CI and the tests
 
 - `FENNEC_CHECK_PROOFS`: `1` builds an assertion for every check a proof left out, so a wrong proof stops the program. It also checks, rather than hands to LLVM, every fact it can check where it runs: what's assumed, that a length is in range, and that a `ref` parameter's address is no other parameter's.
+- `FENNEC_BOXED_RESULTS`: `1` builds every result as a block of its own, as before results were kept in place: the case's number, then the value or the error, in the caller's slot. It's there to tell the two apart if a result kept in place is ever wrong.
 - `FENNEC_STRIP_FACTS`: `1` builds without the facts the compiler hands LLVM beside the code: `!range`, `!tbaa`, `!invariant.load`, `inbounds`, `nsw` and `nuw`, `noalias`, `captures(none)` and `llvm.assume`. The program runs the same, only slower. One that prints otherwise was handed a wrong fact, which is the only way to catch a wrong TBAA tag. The nightly proofs run builds everything both ways and compares.
 - `FENNEC_SANITIZE`: `address` or `thread` builds programs with that sanitizer.
 - `FENNEC_EXPECT_LLVM`: LLVM's tests fail rather than skip themselves when its tools are missing.
@@ -39,6 +41,8 @@ A switch is for something permanent: an option a user or CI sets, or the way `fe
 - `FENNEC_LIVE_REPORT`: a program writes the runtime's live counts to this file as it ends.
 - `FENNEC_HASH_SEED`: a fixed seed for dict hashing, so a run's order repeats. `fennec test` sets it.
 - `FENNEC_GATE_LOCK`: the lock file the pre-push hook takes, so the landing script's test can use its own.
+- `FENNEC_DOCKER_CONTEXT`: the Docker context the gate's Linux check runs in, in place of `colima-fennec`, Fennec's own VM. See [landing.md](landing.md).
+- `FENNEC_LINUX_CHECK_HELD`: set by the gate's Linux check for itself, run again under its lock: the lock's file descriptor.
 - `FENNEC_PARKED_STOP`: a parked-code test runs itself again with this set, to crash on purpose.
 - `FENNEC_CONNECTIONS`: how many connections an ignored serve memory test opens, run by hand.
 - `FENNEC_AI_TEST_BASE_URL`: the host `tools/ai-test` sends its requests to.

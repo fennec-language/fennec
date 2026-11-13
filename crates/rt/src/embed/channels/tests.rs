@@ -380,3 +380,14 @@ fn two_tasks_listening_each_hear_everything_sent() {
     }
     finish();
 }
+
+/// A thread looks again before it sleeps only with a core to spare: never on one core, nor with
+/// more of the program's threads running than there are cores.
+#[test]
+fn a_wait_looks_again_only_with_a_core_to_spare() {
+    assert!(!may_look(1, 1));
+    assert!(may_look(1, 2));
+    assert!(may_look(8, 8));
+    assert!(!may_look(9, 8));
+    assert!(!may_look(40, 18));
+}

@@ -698,6 +698,10 @@ mod pool {
         false
     }
 
+    pub(in crate::embed) fn workers_awake() -> usize {
+        0
+    }
+
     /// Without threads, no chunk runs ahead of a stream's reader.
     pub(super) fn streams_run_ahead() -> bool {
         false
@@ -788,6 +792,7 @@ pub use stream::{parallel_stream, stream_end, stream_next};
 
 #[cfg(test)]
 pub(in crate::embed) use pool::with_setup;
+pub(in crate::embed) use pool::workers_awake;
 pub(crate) use pool::workers_wanted;
 #[cfg(not(any(test, feature = "threads")))]
 use pool::{Latch, Pool};

@@ -363,6 +363,15 @@ pub(in crate::embed) fn here() -> Option<(&'static Pool, usize)> {
     HERE.get()
 }
 
+/// How many of the pool's workers are awake now: not asleep in their poll. None are before the
+/// pool starts.
+pub(in crate::embed) fn workers_awake() -> usize {
+    POOL.get()
+        .copied()
+        .flatten()
+        .map_or(0, |pool| pool.mail.len().saturating_sub(pool.sleeping.load(Ordering::Relaxed)))
+}
+
 /// The shared pool, started on first use.
 fn pool() -> Option<&'static Pool> {
     *POOL.get_or_init(|| Pool::start(threads_wanted(), None))

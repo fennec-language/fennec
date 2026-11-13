@@ -16,7 +16,7 @@
 //!   one receiver each (see `every`).
 
 use std::collections::{HashMap, VecDeque};
-use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -444,18 +444,52 @@ fn wait(
 /// and being woken through the system takes far longer, a task switch each way.
 const LOOKING: Duration = Duration::from_micros(20);
 
+/// How many threads are looking again in [`still_waiting`] now.
+static LOOKING_NOW: AtomicUsize = AtomicUsize::new(0);
+
+/// One thread counted in [`LOOKING_NOW`] while it's held.
+struct Looking;
+
+impl Looking {
+    fn start() -> Looking {
+        LOOKING_NOW.fetch_add(1, Ordering::Relaxed);
+        Looking
+    }
+}
+
+impl Drop for Looking {
+    fn drop(&mut self) {
+        LOOKING_NOW.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
+/// Whether a thread may look again before it sleeps, with `running` threads of this program running
+/// now, itself counted, on a machine of `cores`. A machine of one core never does, as looking only
+/// takes the time the other side needs, nor does one with more running than cores, as the thread it
+/// waits for may be one that needs the core it would look on.
+fn may_look(running: usize, cores: usize) -> bool {
+    cores >= 2 && running <= cores
+}
+
 /// Looks at the queue again, letting go of it between looks, for up to [`LOOKING`]: None once it's
 /// changed for `side`, so the caller looks again, and otherwise the queue, held from the last look,
-/// to wait on. A channel to `.Every` waits at once, as does a machine of one core, where looking
-/// again only takes the time the other side needs.
+/// to wait on. A channel to `.Every` waits at once, as does a thread that [`may_look`] says not to.
+///
+/// The threads counted running are the pool's workers that are awake and the threads looking here,
+/// this one with them. A worker that's looking is counted twice, which only makes this sleep sooner.
 fn still_waiting<'a>(
     channel: &'a Channel,
     mut queue: MutexGuard<'a, Queue>,
     side: Side,
 ) -> Option<MutexGuard<'a, Queue>> {
     static CORES: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    if queue.every.is_some() {
+        return Some(queue);
+    }
     let cores = *CORES.get_or_init(|| std::thread::available_parallelism().map_or(1, usize::from));
-    if queue.every.is_some() || cores < 2 {
+    let _looking = Looking::start();
+    let running = super::parallel::workers_awake() + LOOKING_NOW.load(Ordering::Relaxed);
+    if !may_look(running, cores) {
         return Some(queue);
     }
     let until = Instant::now() + LOOKING;

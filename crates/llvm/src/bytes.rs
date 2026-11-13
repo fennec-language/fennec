@@ -84,6 +84,44 @@ impl Emit<'_, '_, '_> {
                 self.line(&format!("store i64 {bits}, ptr {at}, align 1"));
                 self.lengthen(&block, &length, "8");
             }
+            // As many bytes as it takes, up to 10, with room made for 10 once, and the length
+            // moved on once after.
+            "intrinsics.bytes_push_varint" => {
+                let (bits, _) = self.operand(given)?;
+                let (block, length) = self.room_for(&slot, "10");
+                let start = self.byte_place(&block, &length);
+                let entry = self.current.clone();
+                let (again, done) = (self.label("varint_byte"), self.label("varint_done"));
+                self.line(&format!("br label %{again}"));
+                self.start_block(&again);
+                let (at, rest, more, low, marked, byte, small, place, next_at, next_rest) = (
+                    self.temp(),
+                    self.temp(),
+                    self.temp(),
+                    self.temp(),
+                    self.temp(),
+                    self.temp(),
+                    self.temp(),
+                    self.temp(),
+                    self.temp(),
+                    self.temp(),
+                );
+                self.line(&format!("{at} = phi i64 [ 0, %{entry} ], [ {next_at}, %{again} ]"));
+                self.line(&format!("{rest} = phi i64 [ {bits}, %{entry} ], [ {next_rest}, %{again} ]"));
+                // Unsigned, so a negative number is the big one its bits are.
+                self.line(&format!("{more} = icmp uge i64 {rest}, 128"));
+                self.line(&format!("{low} = and i64 {rest}, 127"));
+                self.line(&format!("{marked} = or i64 {low}, 128"));
+                self.line(&format!("{byte} = select i1 {more}, i64 {marked}, i64 {low}"));
+                self.line(&format!("{small} = trunc i64 {byte} to i8"));
+                self.line(&format!("{place} = getelementptr inbounds i8, ptr {start}, i64 {at}"));
+                self.line(&format!("store i8 {small}, ptr {place}"));
+                self.line(&format!("{next_at} = add nuw nsw i64 {at}, 1"));
+                self.line(&format!("{next_rest} = lshr i64 {rest}, 7"));
+                self.line(&format!("br i1 {more}, label %{again}, label %{done}"));
+                self.start_block(&done);
+                self.lengthen(&block, &length, &next_at);
+            }
             "intrinsics.bytes_push_text" | "intrinsics.bytes_push_bytes" => {
                 let (more, _) = self.operand(given)?;
                 let (from, size) = if name == "intrinsics.bytes_push_text" {

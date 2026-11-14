@@ -229,7 +229,9 @@ export struct Net:
         socket.close()
 
 ## A TCP port being listened on. Looping over it gives each connection as it arrives, and
-## `accept()` waits for the next one.
+## `accept()` waits for the next one. `close()` has it take no more: where its connections are
+## each served by a task, one waiting for its next message ends then, and one partway through a
+## message goes on.
 export shared Server:
     _handle: int
     ## Which of the program's servers it is, counted from 1: what it prints as.
@@ -266,14 +268,15 @@ export shared Server:
         _ = signals
         self._stop_on(grace)
 
-    ## Answers HTTP/1.1 with `respond`, each connection its own task, until the server is closed. A
-    ## connection is kept open for more requests unless either side says to close it. Each request,
-    ## head and body, has to come whole within `timeout`, however steadily its bytes come, or the
-    ## connection's closed: a client sending a byte at a time can't hold it open for longer. So a
-    ## server taking big uploads over slow links gives a longer `timeout`. A request that's too
-    ## big, or isn't HTTP, is answered with the 4xx status that says so, without calling
-    ## `respond`. Given `until=signals`, it stops when the program's asked to, as `stop_on` says:
-    ## requests being answered are finished, within `grace`, and then it returns.
+    ## Answers HTTP/1.1 with `respond`, each connection its own task, until the server is closed:
+    ## a request being answered then is answered, and a connection kept open with none ends at
+    ## once. A connection is kept open for more requests unless either side says to close it.
+    ## Each request, head and body, has to come whole within `timeout`, however steadily its
+    ## bytes come, or the connection's closed: a client sending a byte at a time can't hold it
+    ## open for longer. So a server taking big uploads over slow links gives a longer `timeout`.
+    ## A request that's too big, or isn't HTTP, is answered with the 4xx status that says so,
+    ## without calling `respond`. Given `until=signals`, it stops when the program's asked to, as
+    ## `stop_on` says: requests being answered are finished, within `grace`, and then it returns.
     def serve(
         self,
         respond: (Request) -> Response,

@@ -554,6 +554,15 @@ fn wait_until(what: &str, done: impl Fn() -> bool) {
 /// `break` or failure ends it. If it hasn't 10 s after the clients finish, it's stopped, and the
 /// result says so, so a server that doesn't end fails its test rather than hang it.
 fn run_until_it_ends(handler: &Handler, clients: impl FnOnce(SocketAddr) + Send + 'static) -> (Served, bool) {
+    run_until_it_ends_with(handler, move |address, _| clients(address))
+}
+
+/// As `run_until_it_ends`, with `clients` given the server's stopper too, to close it as a
+/// program does from inside.
+fn run_until_it_ends_with(
+    handler: &Handler,
+    clients: impl FnOnce(SocketAddr, &Stopper) + Send + 'static,
+) -> (Served, bool) {
     let (listener, address) = listener();
     let ended = Arc::new((std::sync::Mutex::new(false), std::sync::Condvar::new()));
     let (watching, had_to_stop) = (Arc::clone(&ended), Arc::new(AtomicBool::new(false)));
@@ -561,7 +570,7 @@ fn run_until_it_ends(handler: &Handler, clients: impl FnOnce(SocketAddr) + Send 
     let (sent, ran) = std::sync::mpsc::channel();
     let started = move |stopper: Stopper| {
         std::thread::spawn(move || {
-            let went = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| clients(address)));
+            let went = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| clients(address, &stopper)));
             let done = watching.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             let (done, waited) = watching
                 .1
@@ -637,6 +646,72 @@ fn a_round_that_fails_stops_the_server_and_cuts_the_others_short() {
     });
     assert!(!had_to_stop, "the server ended by itself");
     assert_eq!(served.connections, 2);
+}
+
+/// Sends back each line it's sent, reading a byte at a time and counting each in `read` as it
+/// comes, so a test can wait until a round has part of a line.
+fn echoes_counting(read: &Arc<AtomicUsize>) -> Handler {
+    let read = Arc::clone(read);
+    Arc::new(move |conn: Conn| {
+        let mut line = Vec::new();
+        loop {
+            match conn.read(1, None) {
+                Ok(byte) if byte.is_empty() => return 0,
+                Ok(byte) => {
+                    read.fetch_add(byte.len(), Ordering::SeqCst);
+                    line.extend_from_slice(&byte);
+                    if byte.ends_with(b"\n") {
+                        if conn.write(&line).is_err() {
+                            return 1;
+                        }
+                        line.clear();
+                    }
+                }
+                Err(_) => return 1,
+            }
+        }
+    })
+}
+
+/// Closing a server from inside the program ends a round that's waiting for a next message at
+/// once, as a kept-alive connection between requests is. It waited until the other side sent or
+/// went, or its read timed out, and the server's loop with it: only a server that stops when the
+/// program's asked to ended such a round. A round partway through a message is left to finish it,
+/// and ends at its next wait.
+#[test]
+fn closing_a_server_ends_a_round_waiting_for_a_next_message_and_one_partway_finishes() {
+    let read = Arc::new(AtomicUsize::new(0));
+    let seen = Arc::clone(&read);
+    let (served, had_to_stop) = run_until_it_ends_with(&echoes_counting(&read), move |address, server| {
+        let connect = || {
+            let stream = std::net::TcpStream::connect(address).unwrap();
+            stream.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+            let heard = BufReader::new(stream.try_clone().unwrap());
+            (stream, heard)
+        };
+        // One that's been answered and is quiet, and stays open.
+        let (mut quiet, mut from_quiet) = connect();
+        quiet.write_all(b"once\n").unwrap();
+        let mut back = String::new();
+        from_quiet.read_line(&mut back).unwrap();
+        assert_eq!(back, "once\n");
+        // One the server has half a line of.
+        let (mut partway, mut from_partway) = connect();
+        partway.write_all(b"half a").unwrap();
+        wait_until("the server to read half a line", || seen.load(Ordering::SeqCst) == 11);
+        server.close();
+        // The quiet one ends without either side sending, while the other is still served.
+        back.clear();
+        assert_eq!(from_quiet.read_line(&mut back).unwrap(), 0, "the quiet round ended: {back:?}");
+        partway.write_all(b" line\n").unwrap();
+        from_partway.read_line(&mut back).unwrap();
+        assert_eq!(back, "half a line\n", "the round partway through a line finished it");
+        // Answered, it's waiting for a next message too, and ends.
+        back.clear();
+        assert_eq!(from_partway.read_line(&mut back).unwrap(), 0, "the answered round ended: {back:?}");
+    });
+    assert!(!had_to_stop, "the server ended by itself once its rounds had");
+    assert_eq!((served.connections, served.failed), (2, 0));
 }
 
 static STOP_SPIN: AtomicBool = AtomicBool::new(false);

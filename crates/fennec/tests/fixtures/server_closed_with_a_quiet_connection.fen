@@ -1,0 +1,29 @@
+# A server closed while a connection it's answered stays open and quiet: the connection's round
+# ends at once, and the loop with it, rather than when the other side goes. For the test that a
+# server can be stopped from inside its program.
+from std.concurrent import Crashed
+from std.net import Connection, NetError, Server
+
+# Sends back each line a connection sends, until it ends.
+def echoed(conn: Connection) fails NetError:
+    for line in conn.lines()?:
+        conn.write(line + "\n")?
+
+def serving(server: Server, stdout: Stdout):
+    for conn in parallel(server):
+        echoed(conn) except why:
+            stdout.print(f"a round failed: {why}")
+    stdout.print("the loop ended")
+
+def main(net: Net, stdout: Stdout) fails NetError | Crashed:
+    with net.listen(0)? as server:
+        port = server.port
+        with launch(() => serving(server, stdout))?:
+            with net.connect("127.0.0.1", port)? as conn:
+                conn.write("hello\n")?
+                stdout.print(conn.read_line()? else "nothing")
+                server.close()
+                stdout.print("closed")
+                # Nothing more is sent, and the connection is still open: its round ends anyway.
+                stdout.print(conn.read_line()? else "the quiet connection ended")
+    stdout.print("stopped")

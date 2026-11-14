@@ -16057,6 +16057,9 @@ def main(net: Net, stdout: Stdout) fails NetError:
 /// - `server.close()` ends a loop over the server, and `serve`, as their docs say: it takes no more
 ///   connections, the rounds running finish, and the task goes on past the loop. A task can
 ///   close a server `main` serves the same way.
+/// - A connection that's been answered and is quiet, kept open by the other side, ends when its
+///   server is closed, and doesn't hold the loop or `serve` until the other side goes or its
+///   time for a next request is up. A request being answered as the server closes is answered.
 /// - Failing out of the block that launched the task stops the task, and its server with it.
 /// - So does the block's `stop_after`, when the block ends with the task still serving.
 ///
@@ -16070,9 +16073,23 @@ fn a_server_served_from_a_task_can_be_stopped_from_inside_the_program() -> std::
     }
     let dir = folder("server-stopped-inside")?;
     let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
-    let shapes: [(&str, &[&str]); 5] = [
+    let shapes: [(&str, &[&str]); 7] = [
         ("server_closed_while_served", &["closed", "hello", "stopped", "the loop ended"]),
         ("server_served_by_main_closed_by_a_task", &["hello", "stopped", "the loop ended"]),
+        (
+            "server_closed_with_a_quiet_connection",
+            &["closed", "hello", "stopped", "the loop ended", "the quiet connection ended"],
+        ),
+        (
+            "http_server_closed_with_a_kept_connection",
+            &[
+                "200 hello /close",
+                "HTTP/1.1 200 OK hello /den",
+                "serve returned",
+                "stopped",
+                "the kept connection ended",
+            ],
+        ),
         (
             "http_server_closed_while_served",
             &["200 hello /burrow", "200 hello /den", "serve returned", "stopped"],

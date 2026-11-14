@@ -1,0 +1,46 @@
+# An HTTP server closed by a request while a connection it's answered is kept open and quiet.
+# The request that closes it is answered, the quiet connection ends at once, and `serve`
+# returns, rather than when the quiet one's time for a next request is up. For the test that a
+# server can be stopped from inside its program.
+from std.concurrent import Crashed
+from std.net import Connection, NetError, Request, Response, Server
+
+# Answers with the path, and closes the server when asked for `/close`.
+def respond(server: Server, request: Request) -> Response:
+    if request.path == "/close":
+        server.close()
+    return Response(status=200, body=f"hello {request.path}".encode())
+
+def serving(server: Server, stdout: Stdout):
+    # A next request has ten minutes to come, so a quiet connection left to wait its time out
+    # fails the test by its clock.
+    server.serve((request) => respond(server, request), timeout=600s)
+    stdout.print("serve returned")
+
+# Asks for `path` on a connection that's kept open, and gives the status it's answered with and
+# the body, which is `size` bytes.
+def asked(conn: Connection, path: str, size: int) -> str fails NetError:
+    conn.write(f"GET {path} HTTP/1.1\r\n\r\n")?
+    status = conn.read_line(crlf=True)? else return "no answer"
+    while True:
+        header = conn.read_line(crlf=True)? else return "an answer cut short"
+        if header == "": break
+    mut body = bytes([])
+    while len(body) < size:
+        more = conn.read(size - len(body))?
+        if len(more) == 0: break
+        body += more
+    text = body.decode() except InvalidValue(): "not text"
+    return f"{status} {text}"
+
+def main(net: Net, stdout: Stdout) fails NetError | Crashed:
+    with net.listen(0)? as server:
+        port = server.port
+        with launch(() => serving(server, stdout))?:
+            with net.connect("127.0.0.1", port)? as kept:
+                stdout.print(asked(kept, "/den", 10)?)
+                got = net.get(f"http://127.0.0.1:{port}/close")?
+                stdout.print(got.status, got.text())
+                # Nothing more is asked on the kept connection, which is still open.
+                stdout.print(kept.read_line()? else "the kept connection ended")
+    stdout.print("stopped")

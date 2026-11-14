@@ -91,8 +91,9 @@ thread_local! {
     /// it doesn't wait for would, like a socket that keeps saying it's writable.
     #[cfg(test)]
     static WAKE_ALL: Cell<bool> = const { Cell::new(false) };
-    /// The tokens of connections parked in a read with nothing of a next message in hand, on a
-    /// server that stops when the program's asked to: what its drain wakes, to end them.
+    /// The tokens of a server's connections parked in a read with nothing of a next message in
+    /// hand: what the server's drain wakes, to end them, when it's closed or the program's asked
+    /// to stop.
     static IDLE_READS: RefCell<HashSet<usize>> = RefCell::new(HashSet::new());
     /// When the task running on this worker was last resumed.
     static SLICE: Cell<Option<Instant>> = const { Cell::new(None) };
@@ -189,8 +190,9 @@ pub struct Conn {
     parked: Cell<bool>,
     /// Its TLS, when its server has some.
     tls: RefCell<Option<Box<dyn ServerSession>>>,
-    /// Whether its server's draining, when its server stops when the program's asked to: a read
-    /// with nothing of a next message in hand then ends, as at the end of what was sent.
+    /// Whether its server's draining, when a server took it: closed, or stopping because the
+    /// program was asked to. A read with nothing of a next message in hand then ends, as at the
+    /// end of what was sent.
     draining: Option<Arc<AtomicBool>>,
     /// Whether anything's been read since it last wrote: a read before anything has is waiting
     /// for a next message, not partway through one.
@@ -651,9 +653,8 @@ struct Server {
     replayed: Option<(Replayed, AtomicU64)>,
     /// The TLS each connection starts with, if it has any.
     tls: Option<Arc<dyn TlsServer>>,
-    /// Whether it's draining because the program was asked to stop, when `stop_on` asked it to:
-    /// how long its rounds then have to finish.
-    stop: Option<Duration>,
+    /// Whether it's draining: closed from inside the program, or stopping because the program
+    /// was asked to. Each of its connections reads it.
     draining: Arc<AtomicBool>,
 }
 
@@ -919,13 +920,13 @@ impl Io {
         let Some(here) = self.servers.get_mut(&id) else { return };
         let handler = Arc::clone(&here.server.handler);
         let tls = here.server.tls.clone();
-        let draining = here.server.stop.map(|_| Arc::clone(&here.server.draining));
+        // Every connection ends its wait for a next message when its server drains, whether it's
+        // closed from inside the program or stops because the program was asked to. Only one of
+        // a server that stops when asked ended it once, so a closed server waited on each quiet
+        // connection until the other side went or sent, or its read timed out.
+        let draining = Arc::clone(&here.server.draining);
         let made = self.scheduler.spawn(move || {
-            let conn = match draining {
-                Some(draining) => Conn::new(stream).ending_when(draining),
-                None => Conn::new(stream),
-            }
-            .labelled(label);
+            let conn = Conn::new(stream).ending_when(draining).labelled(label);
             // A connection that fails its handshake closes, and its round never runs.
             if let Some(tls) = &tls
                 && conn.secure(tls).is_err()
@@ -1568,8 +1569,8 @@ impl Stopper {
     }
 
     /// Closes the server, as `server.close()` asks from inside the program, once: it takes no
-    /// more connections, its rounds waiting for a next message end where the server drains on a
-    /// stop, and those running finish. The loop over it then ends, as after a `break`.
+    /// more connections, its rounds waiting for a next message end at once, and those partway
+    /// through one finish. The loop over it then ends, as after a `break`.
     pub(super) fn close(&self) {
         if self.server.draining.swap(true, Ordering::SeqCst) {
             return;
@@ -1630,7 +1631,6 @@ pub(super) fn serve(
         accepted: AtomicU64::new(0),
         replayed: None,
         tls,
-        stop,
         draining: Arc::new(AtomicBool::new(false)),
     });
     // The worker that accepts joins last, so every other worker has joined before it hands one
@@ -1678,7 +1678,6 @@ pub(super) fn serve_replayed(
         accepted: AtomicU64::new(0),
         replayed: Some((replayed, AtomicU64::new(rounds))),
         tls: None,
-        stop: None,
         draining: Arc::new(AtomicBool::new(false)),
     });
     for at in 0..workers {

@@ -127,8 +127,8 @@ pub(super) fn receive(channel: &Arc<Channel>, listener: i64, timeout_ns: i64, va
         super::Turn::Gives(code) => return code,
     };
     let deadline = deadline(timeout_ns);
+    let mut queue = channel.queue();
     loop {
-        let mut queue = channel.queue();
         let kept = u64::try_from(queue.messages.len()).unwrap_or(0);
         let Some(every) = &mut queue.every else { return CLOSED };
         let first = every.first;
@@ -166,8 +166,8 @@ pub(super) fn receive(channel: &Arc<Channel>, listener: i64, timeout_ns: i64, va
             super::met(channel, "receive", CLOSED);
             return CLOSED;
         }
-        match wait(channel, queue, deadline, Side::Receiving) {
-            Waited::Again => {}
+        queue = match wait(channel, queue, deadline, Side::Receiving) {
+            Waited::Again(queue) => queue,
             Waited::TimedOut => {
                 super::met(channel, "receive", TIMED_OUT);
                 return TIMED_OUT;
@@ -177,7 +177,7 @@ pub(super) fn receive(channel: &Arc<Channel>, listener: i64, timeout_ns: i64, va
                 super::met(channel, "receive", CLOSED);
                 return CLOSED;
             }
-        }
+        };
     }
 }
 

@@ -152,6 +152,18 @@ impl Channel {
     }
 }
 
+#[cfg(any(test, feature = "threads"))]
+impl Queue {
+    /// Takes back the note a parked wait on `token` left on its `side`, if it's still there.
+    fn forget(&mut self, side: Side, token: mio::Token) {
+        let notes = match side {
+            Side::Sending => &mut self.senders,
+            Side::Receiving => &mut self.receivers,
+        };
+        notes.retain(|waiter| waiter.token != token);
+    }
+}
+
 /// A channel's size, or the failure of one that couldn't hold a message.
 fn size_of(size: i64) -> Option<usize> {
     let held = usize::try_from(size).ok().filter(|size| *size > 0);
@@ -211,8 +223,8 @@ pub extern "C" fn channel_send(channel: i64, value: i64, is_block: i64, timeout_
     };
     let deadline = deadline(timeout_ns);
     let mut message = Some(message);
+    let mut queue = channel.queue();
     loop {
-        let mut queue = channel.queue();
         if queue.closed {
             met(&channel, "send", CLOSED);
             drop(queue);
@@ -241,8 +253,8 @@ pub extern "C" fn channel_send(channel: i64, value: i64, is_block: i64, timeout_
             channel.tell(asleep);
             return DONE;
         }
-        match wait(&channel, queue, deadline, Side::Sending) {
-            Waited::Again => {}
+        queue = match wait(&channel, queue, deadline, Side::Sending) {
+            Waited::Again(queue) => queue,
             Waited::TimedOut => {
                 met(&channel, "send", TIMED_OUT);
                 let_go(message);
@@ -257,7 +269,7 @@ pub extern "C" fn channel_send(channel: i64, value: i64, is_block: i64, timeout_
                 let_go(message);
                 return CLOSED;
             }
-        }
+        };
     }
 }
 
@@ -289,8 +301,8 @@ pub extern "C" fn channel_receive(channel: i64, timeout_ns: i64, value: &mut i64
         Turn::Gives(code) => return code,
     };
     let deadline = deadline(timeout_ns);
+    let mut queue = channel.queue();
     loop {
-        let mut queue = channel.queue();
         if let Some(message) = queue.messages.pop_front() {
             met(&channel, "receive", DONE);
             let waiting = std::mem::take(&mut queue.senders);
@@ -305,8 +317,8 @@ pub extern "C" fn channel_receive(channel: i64, timeout_ns: i64, value: &mut i64
             met(&channel, "receive", CLOSED);
             return CLOSED;
         }
-        match wait(&channel, queue, deadline, Side::Receiving) {
-            Waited::Again => {}
+        queue = match wait(&channel, queue, deadline, Side::Receiving) {
+            Waited::Again(queue) => queue,
             Waited::TimedOut => {
                 met(&channel, "receive", TIMED_OUT);
                 return TIMED_OUT;
@@ -316,7 +328,7 @@ pub extern "C" fn channel_receive(channel: i64, timeout_ns: i64, value: &mut i64
                 met(&channel, "receive", CLOSED);
                 return CLOSED;
             }
-        }
+        };
     }
 }
 
@@ -423,9 +435,9 @@ enum Side {
     Receiving,
 }
 
-enum Waited {
-    /// Look again: something may have changed.
-    Again,
+enum Waited<'held> {
+    /// Look again: something may have changed. The queue's held already, for that look.
+    Again(MutexGuard<'held, Queue>),
     TimedOut,
     /// A stop cut it short: the task's failing.
     #[cfg_attr(not(any(test, feature = "threads")), expect(dead_code, reason = "only tasks are stopped"))]
@@ -438,12 +450,12 @@ enum Waited {
 
 /// Waits for the channel to change, with `queue` held to see that it hasn't: parked, in a task that
 /// can, and otherwise blocking.
-fn wait(
-    channel: &Arc<Channel>,
-    queue: MutexGuard<'_, Queue>,
+fn wait<'held>(
+    channel: &'held Arc<Channel>,
+    queue: MutexGuard<'held, Queue>,
     deadline: Option<Instant>,
     side: Side,
-) -> Waited {
+) -> Waited<'held> {
     if deadline.is_some_and(|deadline| deadline <= Instant::now()) {
         return Waited::TimedOut;
     }
@@ -472,18 +484,25 @@ fn wait(
         }
         drop(queue);
         let parked = super::serve::park_on(token, deadline);
+        // Awake again. Whoever woke it through its note took the note; its time running out, a
+        // stop, or a crash of a task it launched woke it another way and left the note, to be
+        // woken through for nothing by the next change, and to pile up from a wait that times out
+        // in a loop. So the note's taken back, with the queue held as the next look needs anyway.
+        let mut queue = channel.queue();
+        queue.forget(side, token);
         super::threads::Launcher::waited_here();
         return match parked {
             // Stopped, it's failing. Cancelled, as by a server that's stopping, it can't wait any more
             // and ends here: it'd never be parked again, and nothing would ever change what it saw.
             super::serve::Parked::Cancelled => {
+                drop(queue);
                 if !super::failed() {
                     super::serve::fail_as_stopped();
                 }
                 Waited::Stopped
             }
             super::serve::Parked::TimedOut => Waited::TimedOut,
-            super::serve::Parked::Ready => Waited::Again,
+            super::serve::Parked::Ready => Waited::Again(queue),
         };
     }
     let mut queue = queue;
@@ -532,10 +551,9 @@ fn wait(
     };
     debug_assert!(*counted > 0, "a thread woke on a channel that didn't count it asleep");
     *counted -= 1;
-    drop(queue);
     #[cfg(any(test, feature = "threads"))]
     super::threads::Launcher::waited_here();
-    if timed_out { Waited::TimedOut } else { Waited::Again }
+    if timed_out { Waited::TimedOut } else { Waited::Again(queue) }
 }
 
 /// Wakes parked tasks that were waiting on a channel: each looks again.

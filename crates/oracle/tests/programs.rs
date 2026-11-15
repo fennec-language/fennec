@@ -1059,6 +1059,57 @@ fn toml_loads_runs_std_tomls_own_reader_through_each_types_deserialize() {
     );
 }
 
+/// The sized ints' `parse` and `from` are the core's, written in Fennec, run from their source:
+/// a `u64` past the largest int, a sign and the space around it, and each failure as they say
+/// it. What it prints is what the compiled program printed.
+#[test]
+fn sized_parse_and_from_run_the_cores_own_code() {
+    prints(
+        "
+        def parsed(text: str) -> str:
+            value = u64.parse(text) except why:
+                return why.message
+            return f'{value}'
+
+        def small(text: str) -> str:
+            value = i8.parse(text) except why:
+                return why.message
+            return f'{value}'
+
+        def fitted(number: int) -> str:
+            value = u16.from(number) except why:
+                return why.message
+            return f'{value}'
+
+        def main(stdout: Stdout):
+            for text in ['0', '18446744073709551615', '18446744073709551616', '-1', ' 42 ', '1_000', 'x']:
+                stdout.print(parsed(text))
+            for text in ['127', '-128', '128', '-129', '+5', '']:
+                stdout.print(small(text))
+            for number in [0, 65535, 65536, -1]:
+                stdout.print(fitted(number))
+            return
+        ",
+        "0\n\
+         18446744073709551615\n\
+         18446744073709551616 doesn't fit in u64, which holds 0 to 18446744073709551615\n\
+         -1 doesn't fit in u64, which holds 0 to 18446744073709551615\n\
+         42\n\
+         \"1_000\" isn't an int\n\
+         \"x\" isn't an int\n\
+         127\n\
+         -128\n\
+         128 doesn't fit in i8, which holds -128 to 127\n\
+         -129 doesn't fit in i8, which holds -128 to 127\n\
+         5\n\
+         \"\" isn't an int\n\
+         0\n\
+         65535\n\
+         65536 doesn't fit in u16, which holds 0 to 65535\n\
+         -1 doesn't fit in u16, which holds 0 to 65535\n",
+    );
+}
+
 /// `main` may take `Env`, `Stderr`, `Signals` and a `Clock`. `Env` is `std.env`'s, run from its
 /// own source, with `get` reading the variables the oracle was started with and `secret`
 /// failing with `Missing`. Standard error is written and not compared, no signal ever comes, and

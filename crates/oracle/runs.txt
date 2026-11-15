@@ -60,6 +60,7 @@ game_math.fen
 generators.fen
 generators_fused.fen
 generic_methods.fen
+graph.fen
 hello.fen
 http_server.fen
 http_strict.fen
@@ -91,6 +92,7 @@ matching.fen
 method_chains.fen
 narrowed_net_and_fs.fen
 nested_functions_native.fen
+numbers.fen
 object_receivers.fen
 operators.fen
 own_equality.fen

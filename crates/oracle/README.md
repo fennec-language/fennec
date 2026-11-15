@@ -37,19 +37,21 @@ vectors, quaternions and matrices, `dot` and `lerp` are its Fennec code, and `sq
 the oracle models on its own, are left out. `std.time`'s `Duration`, `Instant` and `Time` are its
 Fennec code, and a duration written out, as `30s`, is its `Duration`. A template string, as
 `t"{name}"`, builds the core's own `Template`, whose `Template` and `Interpolation` are run from
-their source the same way. The intrinsics their code calls that only read, like `text_byte`,
-`text_size`, `text_part`, `text_escape_at` and `bytes_text`, are modeled here (`interp/library.rs`)
-from what `intrinsics.fen` says each does, and so is making a core error, like `InvalidValue`, by
-name. `std.random`'s draws, beneath its `Random`, are modeled here as `docs/language.md` pins them:
-SplitMix64, and a range by Lemire's method. The types of the modules' expressions are what the
-checker gave them as it checked the program. So the oracle still checks how the compiler and runtime
-run that code, but a mistake in the module's own Fennec would be the same on both sides. `std.json`
-is run for the helpers other modules call, like `float_text` and `quoted`, but its `dumps` and
-`loads` are modeled on their own, as below. `toml.dumps` and `toml.loads` are the runtime's, written
-in Rust, and `std.toml`'s own `native_dumps` and `native_loads`, written in Fennec, which the
-compiler uses for a type with its own `def serialize`, are run in their place, so the two are held
-to each other. `sin`, `cos`, `tan`, `acos`, `exp`, `log` and a float's `**` are computed with the
-`libm` crate, as `docs/language.md` says they are, at the version the workspace pins.
+their source the same way. So are the core's functions of the sized ints written in Fennec, as
+`u64.parse` and `u8.from`. The intrinsics their code calls that only read, like `text_byte`,
+`text_size`, `text_part`, `text_escape_at`, `bytes_text`, and `id_tag`, `table_tag` and `id_key` of
+a `Table`'s `Id`s, are modeled here (`interp/library.rs`) from what `intrinsics.fen` says each does,
+and so is making a core error, like `InvalidValue`, by name. `std.random`'s draws, beneath its
+`Random`, are modeled here as `docs/language.md` pins them: SplitMix64, and a range by Lemire's
+method. The types of the modules' expressions are what the checker gave them as it checked the
+program. So the oracle still checks how the compiler and runtime run that code, but a mistake in the
+module's own Fennec would be the same on both sides. `std.json` is run for the helpers other modules
+call, like `float_text` and `quoted`, but its `dumps` and `loads` are modeled on their own, as
+below. `toml.dumps` and `toml.loads` are the runtime's, written in Rust, and `std.toml`'s own
+`native_dumps` and `native_loads`, written in Fennec, which the compiler uses for a type with its
+own `def serialize`, are run in their place, so the two are held to each other. `sin`, `cos`, `tan`,
+`acos`, `exp`, `log` and a float's `**` are computed with the `libm` crate, as `docs/language.md`
+says they are, at the version the workspace pins.
 
 ## How it models a program
 

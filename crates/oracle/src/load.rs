@@ -199,6 +199,9 @@ const CAPABILITY_MODULES: &[(&str, &str)] = &[("Env", "env"), ("Clock", "time")]
 /// The core's types run from their own source, as `core_types` takes them in.
 const FROM_CORE: &[&str] = &["Template", "Interpolation"];
 
+/// The sized ints whose functions the core writes in Fennec, as `core_types` takes them in.
+const SIZED_FROM_CORE: &[&str] = &["i8", "i16", "i32", "u8", "u16", "u32", "u64"];
+
 /// The types the oracle models on its own, which a module run from its source declares or adds
 /// methods to in an `extend`: those are left out. `std.collections` extends `Table` and `Id`,
 /// which `interp/tables.rs` models, and `std.io` declares the capabilities `main` is given and
@@ -311,6 +314,14 @@ impl Gathered {
                 && !self.types.contains_key(&def.name)
             {
                 self.types.insert(def.name.clone(), Declared { def, kind: Kind::Struct, ruled: ruled(def) });
+            }
+            // The sized ints' functions written in Fennec, as `u64.parse` and `u8.from`, but
+            // those that take `self`, which the oracle models as it does an int's other methods.
+            if let Item::Extend(extension) = item
+                && SIZED_FROM_CORE.contains(&extension.name.as_str())
+            {
+                let functions = extension.methods.iter().filter(|def| !def.takes_self());
+                self.extensions.entry(extension.name.clone()).or_default().extend(functions);
             }
         }
         Ok(())

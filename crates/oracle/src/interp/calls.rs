@@ -83,6 +83,15 @@ const BUILT_IN_TYPES: &[&str] = &[
     "u32", "u64", "f32", "f64",
 ];
 
+/// A name, or names joined by dots, as `std.collections` is written: what an import binds.
+fn dotted(expr: &Expr) -> Option<String> {
+    match &expr.kind {
+        ExprKind::Name(name) => Some(name.clone()),
+        ExprKind::Attr { object, name, optional: false } => Some(format!("{}.{name}", dotted(object)?)),
+        _ => None,
+    }
+}
+
 /// The standard library's readers and writers the runtime has in Rust, each with the one
 /// written in Fennec beside it that the oracle runs in its place.
 const NATIVE_FORMATS: &[(&str, &str)] =
@@ -430,6 +439,10 @@ impl Interp {
                 return Ok(Some(Target::Construct { ty: owner.clone(), case: Some(name.to_owned()) }));
             }
             if BUILT_IN_TYPES.contains(&owner.as_str()) {
+                // `u64.parse(text)`, written in Fennec in the core.
+                if let Some(def) = self.program.method(owner, name).filter(|def| !def.takes_self()) {
+                    return Ok(Some(Target::Def { def, parent: None, receiver: None, types: Bound::new() }));
+                }
                 return Ok(Some(Target::Static { ty: owner.clone(), name: name.to_owned() }));
             }
             if let Some(from) = self.program.imported.get(owner.as_str()) {
@@ -451,6 +464,21 @@ impl Interp {
                 return unsupported(path);
             }
             return unsupported(format!("`{owner}.{name}`"));
+        }
+        // `std.collections.Deque()`, through `import std.collections`, which binds `std`.
+        if let Some(dotted) = dotted(object)
+            && let Some((root, _)) = dotted.split_once('.')
+            && !self.is_bound(root)
+            && let Some(from) = self.program.imported.get(&dotted)
+        {
+            let path = format!("{from}.{name}");
+            if let Some(found) = self.program.from_std.get(&path) {
+                return self.named_target(&found.clone(), expr.span).map(Some);
+            }
+            if super::library::has_function(&path) {
+                return Ok(Some(Target::Builtin(path)));
+            }
+            return unsupported(path);
         }
         if name == "expect" {
             return self.expected(object, args, expr).map(Some);

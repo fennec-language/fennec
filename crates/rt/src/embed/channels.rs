@@ -71,8 +71,20 @@ struct Queue {
     /// so whoever changes the queue knows whether there's anyone to tell, and tells nobody when
     /// there isn't: on Linux telling is a system call, made or not.
     asleep: Asleep,
+    /// How many times the notes on each side have been taken, to wake them. A wait reads it as it
+    /// leaves its note, and knows when it wakes whether its note has gone.
+    #[cfg(any(test, feature = "threads"))]
+    taken: Taken,
     /// For a channel to `.Every`: where each listener's up to.
     every: Option<every::Listeners>,
+}
+
+/// How many times a channel's notes have been taken, by which side they were on.
+#[cfg(any(test, feature = "threads"))]
+#[derive(Clone, Copy, Default)]
+struct Taken {
+    senders: u64,
+    receivers: u64,
 }
 
 /// The threads asleep on a channel, by what each waits for.
@@ -152,19 +164,51 @@ impl Channel {
     }
 }
 
-#[cfg(any(test, feature = "threads"))]
 impl Queue {
-    /// Takes back the note a parked wait on `token` left on its `side`, if it's still there.
-    /// Whoever woke the wait through its note took every note on that side, so there's usually
-    /// none to look through.
-    fn forget(&mut self, side: Side, token: mio::Token) {
+    /// Takes every note on a `side`, for the tasks that left them to be woken, and counts that it
+    /// did when there were any.
+    fn take_notes(&mut self, side: Side) -> Vec<Waiter> {
         let notes = match side {
             Side::Sending => &mut self.senders,
             Side::Receiving => &mut self.receivers,
         };
-        if !notes.is_empty() {
-            notes.retain(|waiter| waiter.token != token);
+        if notes.is_empty() {
+            return Vec::new();
         }
+        #[cfg(any(test, feature = "threads"))]
+        match side {
+            Side::Sending => self.taken.senders += 1,
+            Side::Receiving => self.taken.receivers += 1,
+        }
+        std::mem::take(notes)
+    }
+}
+
+#[cfg(any(test, feature = "threads"))]
+impl Queue {
+    /// How many times the notes on a `side` have been taken.
+    fn taken(&self, side: Side) -> u64 {
+        match side {
+            Side::Sending => self.taken.senders,
+            Side::Receiving => self.taken.receivers,
+        }
+    }
+
+    /// Takes back the note a parked wait on `token` left on its `side` when the notes there had
+    /// been taken `left_at` times, if it's still there. Whoever wakes a wait through its note takes
+    /// every note on that side, and counts it: a count that's moved on says the note has gone, with
+    /// no looking for it, which is how a wait nearly always ends. Only a wait woken another way, by
+    /// its time running out, a stop or a crash, finds the count where it left it, and looks its
+    /// note out from among the others'.
+    fn forget(&mut self, side: Side, token: mio::Token, left_at: u64) {
+        if self.taken(side) != left_at {
+            return;
+        }
+        let notes = match side {
+            Side::Sending => &mut self.senders,
+            Side::Receiving => &mut self.receivers,
+        };
+        notes.retain(|waiter| waiter.token != token);
     }
 }
 
@@ -239,7 +283,7 @@ pub extern "C" fn channel_send(channel: i64, value: i64, is_block: i64, timeout_
             // It never waits: the oldest message goes, if there's no room.
             met(&channel, "send", DONE);
             let dropped = every::push(&mut queue, message.take(), channel.size);
-            let waiting = std::mem::take(&mut queue.receivers);
+            let waiting = queue.take_notes(Side::Receiving);
             let asleep = queue.asleep.for_a_message;
             drop(queue);
             let_go(dropped);
@@ -250,7 +294,7 @@ pub extern "C" fn channel_send(channel: i64, value: i64, is_block: i64, timeout_
         if queue.messages.len() < channel.size {
             met(&channel, "send", DONE);
             queue.messages.extend(message.take());
-            let waiting = std::mem::take(&mut queue.receivers);
+            let waiting = queue.take_notes(Side::Receiving);
             let asleep = queue.asleep.for_a_message;
             drop(queue);
             wake(waiting);
@@ -309,7 +353,7 @@ pub extern "C" fn channel_receive(channel: i64, timeout_ns: i64, value: &mut i64
     loop {
         if let Some(message) = queue.messages.pop_front() {
             met(&channel, "receive", DONE);
-            let waiting = std::mem::take(&mut queue.senders);
+            let waiting = queue.take_notes(Side::Sending);
             let asleep = queue.asleep.for_room;
             drop(queue);
             wake(waiting);
@@ -380,8 +424,8 @@ pub extern "C" fn channel_close(channel: i64) {
     let mut queue = channel.queue();
     met(&channel, "close", DONE);
     queue.closed = true;
-    let mut waiting = std::mem::take(&mut queue.senders);
-    waiting.append(&mut queue.receivers);
+    let mut waiting = queue.take_notes(Side::Sending);
+    waiting.append(&mut queue.take_notes(Side::Receiving));
     drop(queue);
     wake(waiting);
     channel.changed.notify_all();
@@ -486,6 +530,7 @@ fn wait<'held>(
             Side::Sending => queue.senders.push(waiter),
             Side::Receiving => queue.receivers.push(waiter),
         }
+        let left_at = queue.taken(side);
         drop(queue);
         let parked = super::serve::park_on(token, deadline);
         // Awake again. Whoever woke it through its note took the note; its time running out, a
@@ -493,7 +538,7 @@ fn wait<'held>(
         // woken through for nothing by the next change, and to pile up from a wait that times out
         // in a loop. So the note's taken back, with the queue held as the next look needs anyway.
         let mut queue = channel.queue();
-        queue.forget(side, token);
+        queue.forget(side, token, left_at);
         super::threads::Launcher::waited_here();
         return match parked {
             // Stopped, it's failing. Cancelled, as by a server that's stopping, it can't wait any more

@@ -93,8 +93,10 @@ thread_local! {
     static WAKE_ALL: Cell<bool> = const { Cell::new(false) };
     /// The tokens of a server's connections parked in a read with nothing of a next message in
     /// hand: what the server's drain wakes, to end them, when it's closed or the program's asked
-    /// to stop.
-    static IDLE_READS: RefCell<HashSet<usize>> = RefCell::new(HashSet::new());
+    /// to stop. Every served connection's wait for a next message goes in and comes out, so the
+    /// tokens, small numbers given out in turn, are hashed by mixing their bits once.
+    static IDLE_READS: RefCell<HashSet<usize, std::hash::BuildHasherDefault<super::heap::AddressHasher>>> =
+        RefCell::new(HashSet::default());
     /// When the task running on this worker was last resumed.
     static SLICE: Cell<Option<Instant>> = const { Cell::new(None) };
     /// Whether, when it was, anything else on the worker wanted the thread: another task ready or

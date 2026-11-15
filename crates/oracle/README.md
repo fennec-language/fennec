@@ -178,6 +178,9 @@ to each other. `sin`, `cos`, `tan`, `acos`, `exp`, `log` and a float's `**` are 
   keeps what caused it with it, but nothing reads that yet.
 - An `array[T, N]` is held as the list it prints as, and `array[T, N]()` is `N` of `T`'s zero, as
   the checker types it.
+- An `f32` is held as one, so each step rounds to 32 bits, as `docs/language.md` says, and it prints
+  as the shortest text that reads back as the same `f32`. `+`, `-`, `*` and `/` are modeled, and
+  conversions to and from it; `//`, `%`, `**`, a format spec and `sum` of them are refused.
 - `std.crypto`'s `equal` compares two texts or two runs of bytes; its time, which depends only on
   their lengths, isn't something a program can see. The intrinsics that write into a byte builder
   through a `ref`, `bytes_push` and the rest, are modeled as `intrinsics.fen` says they work, and

@@ -28,6 +28,7 @@ impl Interp {
             Value::Int(n) => n.to_string(),
             Value::Sized(_, n) => n.to_string(),
             Value::Float(x) => text::float(*x),
+            Value::F32(x) => text::float32(*x),
             Value::Str(text) => text::quoted(text),
             Value::Bytes(data) => {
                 let shown: Vec<String> = data.iter().map(u8::to_string).collect();
@@ -226,6 +227,7 @@ impl Interp {
             (Value::Int(a), Value::Int(b)) => Ok(a.cmp(b)),
             (Value::Sized(_, a), Value::Sized(_, b)) => Ok(a.cmp(b)),
             (Value::Float(a), Value::Float(b)) => Ok(float_order(*a, *b)),
+            (Value::F32(a), Value::F32(b)) => Ok(float_order(f64::from(*a), f64::from(*b))),
             (Value::Str(a), Value::Str(b)) => Ok(a.cmp(b)),
             (Value::Bytes(a), Value::Bytes(b)) => Ok(a.cmp(b)),
             (Value::Bool(a), Value::Bool(b)) => Ok(a.cmp(b)),
@@ -291,6 +293,7 @@ pub(crate) fn plain_equal(left: &Value, right: &Value) -> Run<bool> {
         (Value::Int(a), Value::Int(b)) => a == b,
         (Value::Sized(x, a), Value::Sized(y, b)) => x == y && a == b,
         (Value::Float(a), Value::Float(b)) => float_order(*a, *b) == Ordering::Equal,
+        (Value::F32(a), Value::F32(b)) => float_order(f64::from(*a), f64::from(*b)) == Ordering::Equal,
         (Value::Str(a), Value::Str(b)) => a == b,
         (Value::Bytes(a), Value::Bytes(b)) => a == b,
         (Value::List(a), Value::List(b))

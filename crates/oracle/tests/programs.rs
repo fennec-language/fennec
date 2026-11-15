@@ -969,6 +969,39 @@ fn toml_dumps_runs_std_tomls_own_writer() {
     );
 }
 
+/// An `f32` is rounded to 32 bits after each operation and prints as the shortest text that reads
+/// back as the same `f32`, as `docs/language.md` says: written out, converted from ints, floats
+/// and sized ints, added, multiplied, divided, compared, and back to a `float` and an `int`. What
+/// it prints is what the compiled program printed.
+#[test]
+fn an_f32_is_rounded_after_each_step_and_prints_shortest() {
+    prints(
+        "
+        struct Body:
+            mass: f32
+            speed: f32
+
+        def main(stdout: Stdout):
+            tenth: f32 = 0.1
+            three = f32(3)
+            summed = tenth + tenth + tenth
+            stdout.print(tenth, three, summed, tenth * three, three / f32(7), -tenth, summed == f32(0.3), summed < three)
+            stdout.print(float(tenth), int(three / f32(2)), f32(16777217), f32(1e39), f32(2.5e-7), f32(123456789.0))
+            body = Body(mass=1.5, speed=f32(1) / f32(3))
+            stdout.print(body, [tenth, three], {tenth: 'tenth'}, f'{summed}')
+            mut total: f32 = 0.0
+            for step in range(10):
+                total += f32(step) * tenth
+            stdout.print(total, f32(u8(200)), f32(-0.0), f32(1e20))
+            return
+        ",
+        "0.1 3.0 0.3 0.3 0.42857143 -0.1 True True\n\
+         0.10000000149011612 1 16777216.0 inf 2.5e-07 123456790.0\n\
+         Body(mass=1.5, speed=0.33333334) [0.1, 3.0] {0.1: \"tenth\"} 0.3\n\
+         4.5 200.0 -0.0 1e+20\n",
+    );
+}
+
 /// `main` may take `Env`, `Stderr`, `Signals` and a `Clock`. `Env` is `std.env`'s, run from its
 /// own source, with `get` reading the variables the oracle was started with and `secret`
 /// failing with `Missing`. Standard error is written and not compared, no signal ever comes, and

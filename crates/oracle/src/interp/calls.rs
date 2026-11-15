@@ -719,6 +719,7 @@ impl Interp {
         Ok(match ty {
             Type::Int => Value::Int(0),
             Type::Float => Value::Float(0.0),
+            Type::Sized(num) if num.is_float() => Value::F32(0.0),
             Type::Bool => Value::Bool(false),
             Type::Str | Type::LiteralStr => Value::Str(String::new()),
             Type::Optional(_) => Value::None,
@@ -859,6 +860,7 @@ pub(crate) fn type_name_of(value: &Value) -> Option<String> {
         Value::Str(_) => "str".to_owned(),
         Value::Int(_) => "int".to_owned(),
         Value::Float(_) => "float".to_owned(),
+        Value::F32(_) => "f32".to_owned(),
         Value::Bool(_) => "bool".to_owned(),
         Value::List(_) => "list".to_owned(),
         Value::Dict(_) => "dict".to_owned(),

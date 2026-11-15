@@ -2771,6 +2771,54 @@ fn random_changes_under_a_lock_are_undone_by_a_crash() -> std::io::Result<()> {
     )
 }
 
+/// A value that's out of the list or dict holding it goes back when a crash leaves the function,
+/// before anything looks at what it came out of. Taken out by a method on it or by hand, in the
+/// function that made the list or dict, in one handed it by `ref`, in a struct through `ref self`,
+/// and in a function handed part of what a lock holds, a task then crashing partway:
+/// - **Under a lock** the value is as it was before the lock. The rollback found the list or dict
+///   still holding what was there when the value came out, let go of that a second time, and left
+///   the lock's value holding a block that was gone.
+/// - **With no lock** nothing the task made outlives it. What the value had come to hold was never
+///   let go of.
+///
+/// It prints what the reference evaluator prints, on one thread and on four, with nothing left.
+#[test]
+fn a_value_out_of_its_list_or_dict_goes_back_when_a_task_crashes() -> std::io::Result<()> {
+    if !ready() || !crate::executables::threads_runtime_built() {
+        return Ok(());
+    }
+    let dir = folder("taken_out_when_a_task_crashes")?;
+    let program = dir.join("taken_out_when_a_task_crashes.fen");
+    std::fs::write(&program, include_str!("fixtures/workers/taken_out_when_a_task_crashes.fen"))?;
+    let (program, executable) =
+        (program.to_string_lossy().into_owned(), dir.join("taken_out_when_a_task_crashes"));
+    let output = executable.to_string_lossy().into_owned();
+    for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
+        let args: Vec<&str> = ["build"]
+            .into_iter()
+            .chain(how.iter().copied())
+            .chain([program.as_str(), "-o", &output])
+            .collect();
+        let built = fennec(&args, &dir)?;
+        assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+        for threads in ["1", "4"] {
+            let ran = Command::new(&executable)
+                .env("FENNEC_COUNTS", "1")
+                .env("FENNEC_THREADS", threads)
+                .output_within()?;
+            let printed = String::from_utf8_lossy(&ran.stdout).into_owned();
+            let wanted = include_str!("fixtures/workers/taken_out_when_a_task_crashes.out");
+            let errors = String::from_utf8_lossy(&ran.stderr).into_owned();
+            assert_eq!(printed, wanted, "{how:?}, {threads} threads: {errors}");
+            assert!(ran.status.success(), "{how:?}, {threads} threads: {errors}");
+            let counts = errors.lines().find(|line| line.starts_with("copies ")).unwrap_or_default();
+            assert!(counts.ends_with(" live 0"), "{how:?}, {threads} threads: {counts}");
+        }
+    }
+    std::fs::remove_dir_all(&dir)?;
+    Ok(())
+}
+
 /// A struct's field defaulting to an empty list, dict or set reads one made once, so a value
 /// nothing writes to makes no block: a thousand more values built and only read make exactly as
 /// many blocks as ten, on one thread and on four. Each default made a block of its own for every
@@ -14936,6 +14984,7 @@ fn process_runs_in_tasks_park_while_their_programs_run() -> std::io::Result<()> 
                   4: status 0, out , 0 bytes on stderr\n\
                   5: timed out\n\
                   6: status 3, out , 5 bytes on stderr\n\
+                  7: status 0, out , 0 bytes on stderr\n\
                   70 waiters: status 0, out here, 0 bytes on stderr\n\
                   wrote\n";
     for threads in ["1", "4", "16"] {
@@ -16381,6 +16430,67 @@ fn a_server_served_from_a_task_can_be_stopped_from_inside_the_program() -> std::
             let mut lines: Vec<&str> = printed.lines().collect();
             lines.sort_unstable();
             assert_eq!(lines, wanted, "{how}: {said}");
+            assert!(said.contains(" live 0"), "{how}: {said}");
+            assert!(!said.contains("heap audit"), "{how}: {said}");
+        }
+    }
+    std::fs::remove_dir_all(&dir)
+}
+
+/// A server's blocking work isn't starved by clients waiting on that same server. Clients in
+/// `parallel` rounds `net.post` to a server served from a task, whose handler writes to SQLite on
+/// a blocking thread. When each client's exchange held a blocking thread while it waited for its
+/// answer, eight clients took all of a fixed eight, the handlers queued behind them, and the
+/// clients failed at their 30-second timeout. Exchanges park on their sockets now (#1823), and the
+/// pool grows while every thread is busy, so the handlers get theirs at 300 clients too.
+///
+/// Each run is built for a heap audit and run under it, on 1, 4 and 16 threads: it ends with
+/// what it should have printed, nothing live and nothing said.
+#[test]
+fn a_servers_blocking_work_isnt_starved_by_its_own_clients() -> std::io::Result<()> {
+    served_while_its_clients_post("blocking-pool-not-starved", &[8, 32, 300])
+}
+
+/// Builds `served_handler_blocks_while_clients_post.fen` for a heap audit, and runs it with each
+/// number of `clients` on 1, 4 and 16 threads. Every client's answer has to be saved.
+fn served_while_its_clients_post(name: &str, clients: &[usize]) -> std::io::Result<()> {
+    if !ready() || !crate::executables::audited_runtimes_built() {
+        return Ok(());
+    }
+    let dir = folder(name)?;
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+    let shape = "served_handler_blocks_while_clients_post";
+    let program = dir.join(format!("{shape}.fen"));
+    std::fs::copy(fixtures.join(format!("{shape}.fen")), &program)?;
+    let executable = dir.join(shape);
+    let built = crate::executables::fennec_command()
+        .args(["build", "--llvm"])
+        .arg(&program)
+        .arg("-o")
+        .arg(&executable)
+        .env("FENNEC_HOME", &dir)
+        .env("FENNEC_AUDIT", "1")
+        .env("FENNEC_NO_DAEMON", "1")
+        .env_remove("FENNEC_THREADS_RUNTIME")
+        .output_before(FENNEC_DEADLINE)?;
+    assert!(built.status.success(), "{shape}: {}", String::from_utf8_lossy(&built.stderr));
+    for &count in clients {
+        for threads in ["1", "4", "16"] {
+            let how = format!("{count} clients on {threads} threads");
+            // A starved server fails its clients at their 30-second timeout, in waves: two minutes
+            // by the clock says so, where these take under a second.
+            let ended = Command::new(&executable)
+                .env("CLIENTS", count.to_string())
+                .env("TMPDIR", &dir)
+                .env("FENNEC_AUDIT", "1")
+                .env("FENNEC_COUNTS", "1")
+                .env("FENNEC_THREADS", threads)
+                .env_remove("FENNEC_AUDIT_SELFTEST")
+                .output_limited(crate::executables::PROGRAM_DEADLINE, std::time::Duration::from_secs(120))?;
+            let (printed, said) =
+                (String::from_utf8_lossy(&ended.stdout), String::from_utf8_lossy(&ended.stderr));
+            assert_eq!(ended.status.code(), Some(0), "{how}: {printed}{said}");
+            assert_eq!(printed, format!("{count} of {count} saved\n{count} rows kept\n"), "{how}: {said}");
             assert!(said.contains(" live 0"), "{how}: {said}");
             assert!(!said.contains("heap audit"), "{how}: {said}");
         }

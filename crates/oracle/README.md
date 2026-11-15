@@ -26,10 +26,12 @@ Where a standard library module is written in Fennec, the oracle can run its own
 beneath it. These are run this way (`RUN_FROM_SOURCE` in `src/load.rs`): `std.math`,
 `std.collections`, `std.time`, `std.string`, `std.env`, `std.base64`, `std.random`, `std.uuid`,
 `std.cli`, `std.crypto`, `std.csv`, `std.html`, `std.log`, `std.url`, `std.concurrent`,
-`std.postgres`, `std.re`, `std.template`, `std.sql`, `std.io`, `std.toml` and `std.json`. Each is
-loaded when the program imports from it, when a module loaded so imports from it, or, for `std.env`
-and `std.time`, when `main` takes the `Env` or the `Clock` whose types they declare. In `std.math`,
-the vectors, quaternions and matrices, `dot` and `lerp` are its Fennec code, and `sqrt`, `floor` and
+`std.postgres`, `std.re`, `std.template`, `std.sql`, `std.io`, `std.toml`, `std.json` and `std.net`.
+`std.net`'s requests, responses and router run as its Fennec code, so a program that answers
+requests in-process is checked; a `Net` that reaches the network is still refused. Each is loaded
+when the program imports from it, when a module loaded so imports from it, or, for `std.env` and
+`std.time`, when `main` takes the `Env` or the `Clock` whose types they declare. In `std.math`, the
+vectors, quaternions and matrices, `dot` and `lerp` are its Fennec code, and `sqrt`, `floor` and
 `ceil` are modeled here. In `std.collections`, `Deque`, `Heap`, `Counter`, `SortedMap`, `SortedSet`,
 `Grid`, `Packed`, `Tree` and the rest are its Fennec code. Its `extend`s of `Table` and `Id`, which
 the oracle models on its own, are left out. `std.time`'s `Duration`, `Instant` and `Time` are its

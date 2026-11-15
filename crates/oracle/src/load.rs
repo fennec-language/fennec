@@ -187,6 +187,7 @@ const RUN_FROM_SOURCE: &[&str] = &[
     "io",
     "toml",
     "json",
+    "net",
 ];
 
 /// The capabilities `main` may take whose type a module run from its own source declares, which

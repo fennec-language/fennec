@@ -214,3 +214,11 @@ goes nowhere else, and the oracle as if in an empty folder at that path. It exit
 compiled program and the oracle agree on standard output and exit code, and 1 when they don't.
 Both exit 3 when the program uses something the oracle doesn't model. Run every one of them under
 a time and memory limit, as any Fennec program is run.
+
+`coverage` says, for each example, whether it runs and prints its `.out` file, or why it's skipped.
+Two lists beside the crate set some apart. `never.txt` holds those the oracle can never model, as
+one that talks over real sockets. `excluded.txt` holds those left out of the useful set, each with
+the check that covers it instead: an algorithm the runtime writes in Rust to a published standard,
+like regex, DEFLATE, the Unicode tables and the hashes, which is checked against that standard's own
+answers. The report ends with how much of the useful set it runs, and names every other example it
+skips as a gap to build.

@@ -687,6 +687,7 @@ impl<'p> Module<'_, 'p> {
             self_target,
             taken_at: BTreeMap::new(),
             found_entries: Vec::new(),
+            fresh_fields: HashMap::new(),
             searched: HashMap::new(),
             alone_slots: HashSet::new(),
             alone_dicts: HashSet::new(),
@@ -831,7 +832,11 @@ pub(crate) struct Emit<'e, 'w, 'p> {
     pub(crate) taken_at: BTreeMap<usize, String>,
     /// Where lookups since the last change found their keys: the dict's local, the key, and the
     /// entry or null.
-    pub(crate) found_entries: Vec<(LocalId, Operand, String)>,
+    pub(crate) found_entries: Vec<(LocalId, crate::dicts::Asked, String)>,
+    /// Locals read, in the block being written, from a field of a local that holds its own value,
+    /// with nothing since changing either: each is what that field holds now, so two of the same
+    /// field are the same key.
+    pub(crate) fresh_fields: HashMap<usize, (LocalId, String)>,
     /// The dict each of those lookups searched, by its entry: a put that reuses an entry compares
     /// it with the dict it's writing, and uses the entry only for that same block.
     pub(crate) searched: HashMap<String, String>,
@@ -1128,7 +1133,7 @@ impl Emit<'_, '_, '_> {
                 before.entry(next.0).or_default().push(at);
             }
         }
-        let mut left_with: HashMap<usize, Vec<(LocalId, Operand, String)>> = HashMap::new();
+        let mut left_with: HashMap<usize, Vec<(LocalId, crate::dicts::Asked, String)>> = HashMap::new();
         let mut alone_left: HashMap<usize, Vec<FieldPath>> = HashMap::new();
         let mut inside_left: HashMap<usize, Vec<FieldPath>> = HashMap::new();
         let on_entry = std::mem::take(&mut self.alone_fields);
@@ -1147,6 +1152,7 @@ impl Emit<'_, '_, '_> {
                 coming_in(function, self.known, settles, (at, &before, &done), (&on_entry, &alone_left));
             self.inside_items =
                 coming_in(function, self.known, lengths, (at, &before, &done), (&[], &inside_left));
+            self.fresh_fields.clear();
             self.found_entries = match ways_in.split_first() {
                 Some((first, rest)) if ways_in.iter().all(|from| done.contains(from)) => {
                     let mut kept = left_with.get(first).cloned().unwrap_or_default();
@@ -1195,14 +1201,10 @@ impl Emit<'_, '_, '_> {
                     let hit = unsettled(function, self.known, &inst.kind, lengths);
                     self.inside_items.retain(|path| !hit.iter().any(|unsettled| unsettled.hits(path)));
                 }
-                // A store may have grown the dict, moving every entry: any dict, through a path.
-                if let InstKind::SetIndex { object, path, .. } = &inst.kind {
-                    if path.is_empty() {
-                        self.found_entries.retain(|(dict, _, _)| dict != object);
-                    } else {
-                        self.found_entries.clear();
-                    }
+                if let InstKind::SetIndex { object, path, value, .. } = &inst.kind {
+                    self.forget_after_store(*object, path, value);
                 }
+                self.note_fresh_field(&inst.kind);
                 self.let_go_after(&inst.kind);
                 let mut now = std::mem::take(&mut self.holding_now);
                 step(self, &self.holding, (at, index), &inst.kind, &mut now);
@@ -2278,7 +2280,7 @@ impl Emit<'_, '_, '_> {
         if let (BinOp::In | BinOp::NotIn, Operand::Local(right)) = (op, rhs)
             && matches!(self.kind_of(*right)?, Kind::Dict(..))
         {
-            let found = self.dict_contains(op, lhs, rhs)?;
+            let found = self.dict_contains(op, lhs, rhs, span)?;
             return self.assign(dest, &found);
         }
         let (a, mut kind) = self.operand(lhs)?;
@@ -3477,10 +3479,20 @@ impl Emit<'_, '_, '_> {
         self.assign(dest, &found)
     }
 
-    /// Lookups only stay good across instructions that leave dicts alone and don't change the
-    /// dict's or the key's local.
+    /// Forgets the lookups an instruction leaves in doubt, before it's written: where a key was
+    /// found holds while nothing adds to the dict, takes from it or writes its local, and while
+    /// the key is the same key.
+    ///
+    /// - What only works out a value keeps them all, as does a store, which says for itself
+    ///   afterwards what it moved (`forget_after_store`).
+    /// - What reads or changes other values where they are, running none of the program's own
+    ///   code, keeps those of a dict its own local holds an owner of: that block stays the
+    ///   local's until the local's written, so the block a lookup searched is the same dict for
+    ///   as long as it's the one there. A dict read from somewhere else can be let go of and
+    ///   another made at its address.
+    /// - Anything else, a call above all, forgets them all: under a lock it can reach the dict.
     fn forget_entries(&mut self, inst: &InstKind) {
-        if self.found_entries.is_empty() {
+        if self.found_entries.is_empty() && self.fresh_fields.is_empty() {
             return;
         }
         let harmless = matches!(
@@ -3493,15 +3505,110 @@ impl Emit<'_, '_, '_> {
                 | InstKind::MakeSome { .. }
                 | InstKind::SetIndex { .. }
         );
-        let mut written = Vec::new();
-        visit(inst, |_| {}, |local| written.push(local));
-        if !harmless {
+        let quiet = harmless || self.leaves_dicts_alone(inst);
+        if !quiet {
             self.found_entries.clear();
+            self.fresh_fields.clear();
             return;
         }
-        self.found_entries.retain(|(dict, key, _)| {
-            !written.contains(dict) && !matches!(key, Operand::Local(local) if written.contains(local))
+        let mut written = Vec::new();
+        visit(inst, |_| {}, |local| written.push(local));
+        // What it changes where it is, besides what it writes. A store's dict is seen to after.
+        let changed = match inst {
+            InstKind::SetField { object, .. } => Some(*object),
+            InstKind::Builtin { args, changes: true, .. } => match args.first() {
+                Some(Operand::Local(local)) => Some(*local),
+                _ => None,
+            },
+            _ => None,
+        };
+        let touched = |local: LocalId| written.contains(&local) || changed == Some(local);
+        self.fresh_fields.retain(|read, (root, _)| !touched(LocalId(*read)) && !touched(*root));
+        let own: Vec<bool> =
+            self.found_entries.iter().map(|(dict, _, _)| harmless || self.owns(*dict)).collect();
+        let mut own = own.into_iter();
+        self.found_entries.retain(|(dict, asked, _)| {
+            own.next().unwrap_or(false)
+                && !touched(*dict)
+                && match asked {
+                    crate::dicts::Asked::Key(Operand::Local(key)) => !written.contains(key),
+                    crate::dicts::Asked::Key(_) => true,
+                    crate::dicts::Asked::Field(root, _) => !touched(*root),
+                }
         });
+    }
+
+    /// Whether an instruction reads values, or changes one where it is, without running any of
+    /// the program's own code and without reaching a dict it isn't given.
+    fn leaves_dicts_alone(&self, inst: &InstKind) -> bool {
+        let plain = |operand: &Operand| match operand {
+            Operand::Local(local) => {
+                matches!(self.kinds.get(local.0), Some(Kind::Int | Kind::Float | Kind::Bool | Kind::Str))
+            }
+            _ => true,
+        };
+        match inst {
+            // Reads, a field set where it is, and values made of the ones given.
+            InstKind::GetField { .. }
+            | InstKind::SetField { .. }
+            | InstKind::GetIndex { .. }
+            | InstKind::GetTupleItem { .. }
+            | InstKind::GetCaseField { .. }
+            | InstKind::IsCase { .. }
+            | InstKind::Slice { .. }
+            | InstKind::Make { .. }
+            | InstKind::MakeCase { .. }
+            | InstKind::MakeList { .. }
+            | InstKind::MakeTuple { .. } => true,
+            // A value of the program's own type may write its own text, which is its code.
+            InstKind::Format { parts, .. } => parts.iter().all(|part| match part {
+                FormatPart::Value { value, .. } => plain(value),
+                FormatPart::Text(_) => true,
+            }),
+            InstKind::Builtin { name, .. } => matches!(
+                name.as_str(),
+                "str.len"
+                    | "str.contains"
+                    | "list.len"
+                    | "list.append"
+                    | "dict.len"
+                    | "dict.contains"
+                    | "set.len"
+                    | "set.contains"
+            ),
+            _ => false,
+        }
+    }
+
+    /// After a store is written: one that may have added a key may have grown the dict, moving
+    /// every entry, in any dict when it went through a path. A value taken out of a local's dict
+    /// and put back goes to the entry it came from, so that dict's entries are where they were.
+    /// What was read from the stored-to local's fields may be something else now.
+    fn forget_after_store(&mut self, object: LocalId, path: &[String], value: &Operand) {
+        let put_back = path.is_empty()
+            && matches!(self.kinds.get(object.0), Some(Kind::Dict(..)))
+            && matches!(value, Operand::Local(local) if self.known.is_taken(*local));
+        if !path.is_empty() {
+            self.found_entries.clear();
+        } else if !put_back {
+            self.found_entries.retain(|(dict, _, _)| *dict != object);
+        }
+        self.found_entries
+            .retain(|(_, asked, _)| !matches!(asked, crate::dicts::Asked::Field(root, _) if *root == object));
+        self.fresh_fields.retain(|_, (root, _)| *root != object);
+    }
+
+    /// Notes a local just read from a field, for the next read of that field to be known as the
+    /// same key: only where the field's local holds its own value, which nothing else changes.
+    fn note_fresh_field(&mut self, inst: &InstKind) {
+        let InstKind::GetField { dest, object: Operand::Local(root), field } = inst else { return };
+        let its_own = !self.is_mut_param(*root)
+            && self.known.alias(*root).is_none()
+            && !self.known.is_borrowed(*root)
+            && !self.known.is_taken(*root);
+        if its_own && self.known.field_of(*dest) == Some(&(*root, field.clone())) {
+            self.fresh_fields.insert(dest.0, (*root, field.clone()));
+        }
     }
 
     /// A local read once lets go of its value right after that, rather than when the function
@@ -4611,6 +4718,46 @@ def main(stdout: Stdout):
         let source = "enum Twig:\n    Leaf\n    Node(left: Twig, right: Twig)\n\nerror Refused:\n    code: int\n\nerror Shut:\n    code: int\n\ndef build(depth: int) -> Twig:\n    if depth == 0: return .Leaf\n    return .Node(left=build(depth - 1), right=build(depth - 1))\n\ndef count(twig: Twig) -> int:\n    match twig:\n        case .Leaf:\n            return 1\n        case .Node(left, right):\n            return 1 + count(left) + count(right)\n\ndef both(a: int) -> str fails Refused | Shut:\n    if a < 0: fail Refused(code=a)\n    if a == 0: fail Shut(code=a)\n    return \"open\"\n\ndef either(run: () -> str fails Refused | Shut) -> str:\n    return run() except Refused() | Shut(): \"failed\"\n\ndef main(stdout: Stdout):\n    both_value = both(-1) except Refused() | Shut(): \"failed\"\n    stdout.print(both_value, either(() => both(1)?), count(build(4)))\n";
         let (_, shared, _) = emit(&lowered(source)?)?;
         assert!(!shared.native.is_empty(), "Twig's blocks are native");
+        Ok(())
+    }
+
+    /// How many times `go`, the body given, asks again for a key's entry: a lookup that may use
+    /// the entry the last one found is written with a search to fall back on, at a label of its
+    /// own.
+    fn asked_again(body: &str) -> Result<usize, String> {
+        let source = format!(
+            "struct Visit:\n    cost: int\n    hops: int\n\nstruct Message:\n    user: int\n\n\
+             def more(ref seen: dict[int, Visit]):\n    seen[9] = Visit(cost=9, hops=9)\n    return\n\n\
+             def go(first: Message) -> int:\n    mut message = first\n    \
+             mut seen = {{1: Visit(cost=0, hops=0), 2: Visit(cost=5, hops=1)}}\n{body}    \
+             return seen[message.user].cost + message.user\n"
+        );
+        let text = text_of(&source, "go")?;
+        Ok(text.lines().filter(|line| line.starts_with("look") && line.ends_with(':')).count())
+    }
+
+    /// A key looked up in a local's dict is found where the last lookup found it, across reads of
+    /// the same field for the key, until something could have moved it or made it another key.
+    #[test]
+    fn a_key_is_found_where_the_last_lookup_found_it() -> Result<(), String> {
+        // The read and the take of one `+=`, its put back, and the `return`'s read.
+        let twice = "    seen[message.user].cost += 1\n";
+        assert_eq!(asked_again(twice)?, 3);
+        // Each further `+=` asks three times more.
+        let more = "    seen[message.user].cost += 1\n    seen[message.user].hops += 2\n";
+        assert_eq!(asked_again(more)?, 6);
+        // A key added, a call given the dict to change, and a key taken out start again, as do
+        // the key's field set and its struct written.
+        for between in [
+            "    seen[7] = Visit(cost=7, hops=7)\n",
+            "    more(ref seen)\n",
+            "    _ = seen.pop(2)\n",
+            "    message.user = 2\n",
+            "    message = Message(user=2)\n",
+        ] {
+            let body = format!("    seen[message.user].cost += 1\n{between}");
+            assert_eq!(asked_again(&body)?, 2, "{between}");
+        }
         Ok(())
     }
 

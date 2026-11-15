@@ -1,0 +1,15 @@
+Visit(cost=206, came_from=81, seen=["text number 14", "text number 21", "text number 28", "text number 35"]) 206 68 7
+134249 299 298 298 299
+4 7 501 False 19
+71 1 False
+23 21 1022 1 0
+[1, 11, 21, 31, 42, 51]
+9 3000 1 6 3112
+41 43 2
+stopped at door 2
+stopped at door 1
+[0, 3, 2, 5] {"door": 4} 1
+{"the": 6, "cat": 2, "and": 4, "dog": 2, "bird": 2} {"the": 15, "cat": 3, "and": 8, "dog": 3, "bird": 3}
+[2, 104, 206, 308, 410] [4, 4, 4, 7, 8]
+[1, 102, 203, 304, 405]
+[4, 14, 2, 12, 3, 13]

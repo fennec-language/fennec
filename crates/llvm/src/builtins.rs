@@ -832,7 +832,7 @@ impl Emit<'_, '_, '_> {
             ("dict.keys", [dict]) => result(dest).and_then(|dest| self.dict_list(dest, dict, "keys")),
             ("dict.values", [dict]) => result(dest).and_then(|dest| self.dict_list(dest, dict, "values")),
             ("dict.contains" | "set.contains", [dict, key]) => result(dest).and_then(|dest| {
-                let found = self.dict_contains(fennec_syntax::BinOp::In, key, dict)?;
+                let found = self.dict_contains(fennec_syntax::BinOp::In, key, dict, span)?;
                 self.assign(dest, &found)
             }),
             ("dict.len" | "set.len", [dict]) => result(dest).and_then(|dest| {

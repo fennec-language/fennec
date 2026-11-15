@@ -12,6 +12,16 @@ use fennec_syntax::{BinOp, Span};
 use crate::emit::Emit;
 use crate::kinds::Kind;
 
+/// What a lookup asked a dict for, to tell the next lookup of the same key by.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Asked {
+    /// The key's operand: a constant, or a local, the same key until the local's written.
+    Key(Operand),
+    /// A field of a local, which the key was just read from: the same key in every local read
+    /// from that field, until the local's written or changed.
+    Field(LocalId, String),
+}
+
 const MIX: i64 = 0x9E37_79B9_7F4A_7C15_u64.cast_signed();
 /// Where a dict's count of keys, entries used and slots less one are.
 const KEYS: u32 = 16;
@@ -915,7 +925,7 @@ impl Emit<'_, '_, '_> {
     pub(crate) fn dict_read(
         &mut self,
         dest: LocalId,
-        dict: &str,
+        (held, dict): (&Operand, &str),
         (key_word, value_word): (Word, Word),
         key: &Operand,
         span: Span,
@@ -929,6 +939,13 @@ impl Emit<'_, '_, '_> {
         // Where a lock's log is asked first, a dict the log marked stays where it is.
         let in_entry = matches!(value_word, Word::InPlace(_));
         let asks = taking && self.asks_the_log();
+        // The local whose dict this is, for a lookup to be found again: the one read, or the one
+        // the value's taken out of when the dict is the local itself.
+        let home = match (&taken, held) {
+            (Some((root, path)), _) => path.is_empty().then_some(*root),
+            (None, Operand::Local(local)) => Some(*local),
+            (None, _) => None,
+        };
         let dict = match taken {
             Some((root, path)) => {
                 let place = self.place_of(root, &path)?;
@@ -938,8 +955,9 @@ impl Emit<'_, '_, '_> {
             }
             None => dict,
         };
+        let asked = key;
         let key = self.key_value(key, key_word)?;
-        let entry = self.find(dict, (key_word, value_word), &key);
+        let entry = self.find_again(home, dict, (key_word, value_word), (asked, &key), span);
         let missing = self.temp();
         let (absent, found) = (self.label("absent"), self.label("found"));
         self.line(&format!("{missing} = icmp eq ptr {entry}, null"));
@@ -999,18 +1017,19 @@ impl Emit<'_, '_, '_> {
     /// isn't there stops the program rather than being added.
     pub(crate) fn dict_put_back(
         &mut self,
-        place: &str,
+        (home, place): (Option<LocalId>, &str),
         (key_word, value_word): (Word, Word),
         key: &Operand,
         value: &Operand,
         span: Span,
     ) -> Result<(), String> {
         let value_kind = self.word_kind(value_word).ok_or("a dict value this backend doesn't take yet")?;
+        let asked = key;
         let key = self.key_value(key, key_word)?;
         let (held, _) = self.operand(value)?;
         let dict = self.temp();
         self.line(&format!("{dict} = load ptr, ptr {place}"));
-        let entry = self.find(&dict, (key_word, value_word), &key);
+        let entry = self.find_again(home, &dict, (key_word, value_word), (asked, &key), span);
         let missing = self.temp();
         let (gone, found) = (self.label("gone"), self.label("home"));
         self.line(&format!("{missing} = icmp eq ptr {entry}, null"));
@@ -1060,8 +1079,10 @@ impl Emit<'_, '_, '_> {
         let in_entry = matches!(value_word, Word::InPlace(_));
         let asks = self.asks_the_log();
         let dict = if asks { self.changeable_at(&place) } else { self.alone_at(&place, "fennec_unshare") };
+        let home = path.is_empty().then_some(root);
+        let asked = key;
         let key = self.key_value(key, key_word)?;
-        let entry = self.find(&dict, (key_word, value_word), &key);
+        let entry = self.find_again(home, &dict, (key_word, value_word), (asked, &key), span);
         let missing = self.temp();
         let (gone, found) = (self.label("gone"), self.label("field"));
         self.line(&format!("{missing} = icmp eq ptr {entry}, null"));
@@ -1155,9 +1176,70 @@ impl Emit<'_, '_, '_> {
     /// after, and the dict it searched, `searched`.
     fn remember_entry(&mut self, (dict, key): &(Operand, Operand), searched: &str, entry: &str) {
         if let Operand::Local(dict) = dict {
-            self.found_entries.push((*dict, key.clone(), entry.to_owned()));
+            let asked = self.asked(key);
+            self.found_entries.push((*dict, asked, entry.to_owned()));
             self.searched.insert(entry.to_owned(), searched.to_owned());
         }
+    }
+
+    /// What a lookup of `key` asks for: the field it was just read from, when it's a local read
+    /// from a field of a local that holds its own value and nothing has changed since, so the
+    /// next read of that field asks for the same; or else the operand itself.
+    pub(crate) fn asked(&self, key: &Operand) -> Asked {
+        let fresh = match key {
+            Operand::Local(local) => self.fresh_fields.get(&local.0),
+            _ => None,
+        };
+        fresh.map_or_else(|| Asked::Key(key.clone()), |(root, field)| Asked::Field(*root, field.clone()))
+    }
+
+    /// Where `key` is in the dict a local holds, `dict` now, or null: the entry the last lookup
+    /// of the same key in it found, when the block that searched is still the one there, and
+    /// where a search finds it otherwise. Nothing since that lookup has added to the dict, taken
+    /// from it or written the local, or it would have been forgotten (`forget_entries`), so in
+    /// the same block the key's entry is where it was. A dict no local of its own holds, `None`,
+    /// is searched.
+    fn find_again(
+        &mut self,
+        home: Option<LocalId>,
+        dict: &str,
+        (key_word, value_word): (Word, Word),
+        (asked, key): (&Operand, &str),
+        span: Span,
+    ) -> String {
+        let Some(home) = home else { return self.find(dict, (key_word, value_word), key) };
+        let wanted = self.asked(asked);
+        let known = self
+            .found_entries
+            .iter()
+            .rev()
+            .find(|(held, looked_up, _)| *held == home && *looked_up == wanted)
+            .and_then(|(_, _, entry)| Some((self.searched.get(entry)?.clone(), entry.clone())));
+        let Some((searched, entry)) = known else {
+            let entry = self.find(dict, (key_word, value_word), key);
+            self.found_entries.push((home, wanted, entry.clone()));
+            self.searched.insert(entry.clone(), dict.to_owned());
+            return entry;
+        };
+        let (same, look, have) = (self.temp(), self.label("look"), self.label("have"));
+        self.line(&format!("{same} = icmp eq ptr {dict}, {searched}"));
+        let came = self.current.clone();
+        self.line(&format!("br i1 {same}, label %{have}, label %{look}"));
+        self.start_block(&look);
+        let looked = self.find(dict, (key_word, value_word), key);
+        let looked_from = self.current.clone();
+        self.line(&format!("br label %{have}"));
+        self.start_block(&have);
+        let entry_now = self.temp();
+        self.line(&format!("{entry_now} = phi ptr [ {entry}, %{came} ], [ {looked}, %{looked_from} ]"));
+        if self.checks_proofs() {
+            // A search says for itself where the key is now.
+            let found = self.find(dict, (key_word, value_word), key);
+            let broken = self.temp();
+            self.line(&format!("{broken} = icmp ne ptr {found}, {entry_now}"));
+            self.proof_held(&broken, "a key is still where the last lookup in its dict found it", span);
+        }
+        entry_now
     }
 
     /// `dict.get(key)`: the value as an optional, `None` when the key isn't there.
@@ -2010,13 +2092,19 @@ found:
         op: BinOp,
         key: &Operand,
         dict: &Operand,
+        span: Span,
     ) -> Result<String, String> {
+        let home = match dict {
+            Operand::Local(local) => Some(*local),
+            _ => None,
+        };
         let (dict, kind) = self.operand(dict)?;
         let Kind::Dict(key_word, value_word) = kind else {
             return Err("`in` on something else".to_owned());
         };
+        let asked = key;
         let key = self.key_value(key, key_word)?;
-        let entry = self.find(&dict, (key_word, value_word), &key);
+        let entry = self.find_again(home, &dict, (key_word, value_word), (asked, &key), span);
         let result = self.temp();
         let cc = if op == BinOp::In { "ne" } else { "eq" };
         self.line(&format!("{result} = icmp {cc} ptr {entry}, null"));

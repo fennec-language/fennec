@@ -1690,7 +1690,7 @@ impl Emit<'_, '_, '_> {
             return self.args_item(dest, index, span);
         }
         if let Kind::Dict(key, value) = kind {
-            return self.dict_read(dest, &list, (key, value), index, span);
+            return self.dict_read(dest, (object, &list), (key, value), index, span);
         }
         if kind == Kind::Str {
             if self.headers() {
@@ -2086,6 +2086,7 @@ impl Emit<'_, '_, '_> {
             [field] => self.known.field_of(dict).is_some_and(|(from, name)| *from == object && name == field),
             _ => false,
         };
+        let asked = self.asked(index);
         // A lookup on a local read from this place however deep, as a lock's `held.counts` is the
         // shared value's `value.counts`: the put uses its entry only if it searched the dict
         // that's there now (see `put_found_in_place`).
@@ -2094,7 +2095,7 @@ impl Emit<'_, '_, '_> {
             .iter()
             .rev()
             .find(|(dict, looked_up, _)| {
-                (same_dict(*dict) || self.reads_from(*dict, object, path)) && looked_up == index
+                (same_dict(*dict) || self.reads_from(*dict, object, path)) && *looked_up == asked
             })
             .map(|(_, _, entry)| entry.clone());
         let Some((place, alone)) = self.dict_alone_along(object, path)? else { return Ok(None) };
@@ -2125,7 +2126,8 @@ impl Emit<'_, '_, '_> {
         if let Kind::Dict(key, value_word) = kind {
             let place = self.place_of(object, path)?;
             if matches!(value, Operand::Local(local) if self.known.is_taken(*local)) {
-                return self.dict_put_back(&place, (key, value_word), index, value, span);
+                let home = path.is_empty().then_some(object);
+                return self.dict_put_back((home, &place), (key, value_word), index, value, span);
             }
             // A lookup on this dict, or on a local read from this field holding it: where it
             // found the key, or for a slice where it found the value.
@@ -2136,11 +2138,12 @@ impl Emit<'_, '_, '_> {
                 }
                 _ => false,
             };
+            let asked = self.asked(index);
             let found = self
                 .found_entries
                 .iter()
                 .rev()
-                .find(|(dict, looked_up, _)| same_dict(*dict) && looked_up == index)
+                .find(|(dict, looked_up, _)| same_dict(*dict) && *looked_up == asked)
                 .map(|(_, _, entry)| entry.clone());
             if let Operand::Local(sliced) = index
                 && let Some(slice) = self.known.slice_keys.get(&sliced.0).cloned()
@@ -2160,7 +2163,7 @@ impl Emit<'_, '_, '_> {
                         .iter()
                         .rev()
                         .find(|(dict, looked_up, _)| {
-                            self.reads_from(*dict, object, path) && looked_up == index
+                            self.reads_from(*dict, object, path) && *looked_up == asked
                         })
                         .map(|(_, _, entry)| entry.clone())
                 })

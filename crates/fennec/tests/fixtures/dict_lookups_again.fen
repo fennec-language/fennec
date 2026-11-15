@@ -1,0 +1,226 @@
+# A key looked up in a dict again and again, with everything that can move its entry or change
+# which key it is in between: the entry found the first time is used again only while it's still
+# that key's entry in that dict.
+
+struct Visit:
+    cost: int
+    came_from: int
+    seen: list[str]
+
+struct Message:
+    user: int
+    text: str
+
+struct World:
+    visits: dict[int, Visit]
+    hits: dict[str, int]
+
+error Stop:
+    door: int
+
+def visit(cost: int) -> Visit:
+    return Visit(cost=cost, came_from=cost - 1, seen=[])
+
+## The shape a mailbox update has: one key, one value, several fields in a row.
+def in_a_row(stdout: Stdout):
+    mut boxes = dict[int, Visit]()
+    for round_at in range(40):
+        message = Message(user=round_at % 7, text=f"text number {round_at}")
+        if message.user not in boxes:
+            boxes[message.user] = visit(0)
+        boxes[message.user].cost += 1
+        boxes[message.user].came_from += len(message.text)
+        if round_at % 3 == 0:
+            boxes[message.user].cost += 100
+        boxes[message.user].seen.append(message.text)
+        if len(boxes[message.user].seen) > 4:
+            boxes[message.user].seen = boxes[message.user].seen[2:]
+    stdout.print(boxes[0], boxes[3].cost, boxes[6].came_from, len(boxes))
+    return
+
+## A key added between two lookups of another grows the dict, and the first key's entry moves.
+def added_between(stdout: Stdout):
+    mut seen = {1: visit(1)}
+    mut total = 0
+    for next_key in range(2, 300):
+        total += seen[1].cost
+        seen[next_key] = visit(next_key)
+        seen[1].cost += 1
+        seen[1].seen.append(f"after {next_key}")
+        total += seen[next_key].cost + seen[1].cost
+    stdout.print(total, seen[1].cost, len(seen[1].seen), seen[299].came_from, len(seen))
+    return
+
+## A key popped or the dict cleared between two lookups.
+def removed_between(stdout: Stdout):
+    mut seen = {key: visit(key) for key in range(20)}
+    seen[5].cost += 1
+    gone = seen.pop(4)
+    seen[5].cost += 1
+    lost = seen.pop(5)
+    seen[5] = visit(500)
+    seen[5].cost += 1
+    stdout.print(gone.cost, lost.cost, seen[5].cost, 4 in seen, len(seen))
+    seen[7].cost += 1
+    seen.clear()
+    seen[7] = visit(70)
+    seen[7].cost += 1
+    stdout.print(seen[7].cost, len(seen), 5 in seen)
+    return
+
+## A copy of the dict taken between two changes keeps what it held.
+def copied_between(stdout: Stdout):
+    mut first = {key: visit(key * 10) for key in range(6)}
+    first[2].cost += 1
+    second = first
+    first[2].cost += 1
+    first[2].seen.append("only in the first")
+    mut third = first
+    third[2].cost += 1000
+    first[2].cost += 1
+    stdout.print(
+        first[2].cost,
+        second[2].cost,
+        third[2].cost,
+        len(first[2].seen),
+        len(second[2].seen),
+    )
+    return
+
+## The key's local written, its struct's field set, and its struct replaced, between lookups.
+def key_changed(stdout: Stdout):
+    mut seen = {key: visit(key * 10) for key in range(6)}
+    mut key = 1
+    seen[key].cost += 1
+    key = 2
+    seen[key].cost += 1
+    mut message = Message(user=3, text="three")
+    seen[message.user].cost += 1
+    message.user = 4
+    seen[message.user].cost += 1
+    seen[message.user].cost += 1
+    message = Message(user=5, text="five")
+    seen[message.user].cost += 1
+    moved(ref message)
+    seen[message.user].cost += 1
+    stdout.print([seen[at].cost for at in range(6)])
+    return
+
+def moved(ref message: Message):
+    message.user = 0
+    return
+
+def added(ref seen: dict[int, Visit], from_key: int):
+    for key in range(from_key, from_key + 64):
+        seen[key] = visit(key)
+    return
+
+## The dict's local written, and the dict changed by a call, between lookups.
+def dict_changed(stdout: Stdout):
+    mut seen = {key: visit(key * 10) for key in range(6)}
+    other = {key: visit(key * 1000) for key in range(5, -1, -1)}
+    seen[3].cost += 1
+    mut total = seen[3].cost
+    seen = other
+    seen[3].cost += 1
+    seen[3].cost += 1
+    added(ref seen, from_key=100)
+    seen[3].cost += 1
+    total += seen[3].cost + len(seen)
+    seen = {}
+    seen[3] = visit(7)
+    seen[3].cost += 1
+    total += seen[3].cost
+    seen = {}
+    seen[3] = visit(8)
+    seen[3].cost += 1
+    stdout.print(seen[3].cost, other[3].cost, len(seen), len(other), total)
+    return
+
+## A dict in a struct's field, set again between lookups, twice.
+def in_a_field(stdout: Stdout):
+    mut world = World(visits={key: visit(key) for key in range(8)}, hits={"door": 1})
+    world.visits[3].cost += 1
+    world.hits["door"] += 1
+    world.visits[3].cost += 1
+    world.visits = {3: visit(30)}
+    world.visits[3].cost += 1
+    world.visits = {2: visit(20), 3: visit(40)}
+    world.visits[3].cost += 1
+    world.hits["door"] += world.visits[3].cost
+    stdout.print(world.visits[3].cost, world.hits["door"], len(world.visits))
+    return
+
+## Under a lock: a change that fails is undone, each lookup after it finding what was there.
+def bumped(world: shared World, door: int, stop: bool) fails Stop:
+    lock world as ref current:
+        current.visits[door].cost += 1
+        current.visits[door].seen.append(f"through {door}")
+        current.visits[door].cost += 1
+        current.hits["door"] += 1
+        current.hits["door"] += 1
+        if stop: fail Stop(door=door)
+    return
+
+def under_a_lock(stdout: Stdout):
+    shared lobby = World(visits={key: visit(key) for key in range(4)}, hits={"door": 0})
+    for door, stop in [(1, False), (2, True), (1, True), (3, False)]:
+        bumped(lobby, door=door, stop=stop) except why:
+            stdout.print("stopped at door", why.door)
+    lock lobby as held:
+        stdout.print([held.visits[at].cost for at in range(4)], held.hits, len(held.visits[1].seen))
+    return
+
+## Plain values, counted the three ways counts are written.
+def counted(stdout: Stdout):
+    words = "the cat and the dog and the bird".split(" ")
+    mut plain = dict[str, int]()
+    mut by_get = dict[str, int]()
+    for word in words:
+        if word not in plain:
+            plain[word] = 0
+        plain[word] += 1
+        plain[word] += 1
+        count = by_get.get(word) else 0
+        by_get[word] = count + 1
+        by_get[word] += plain[word]
+    stdout.print(plain, by_get)
+    return
+
+## Two dicts asked for the same key, and one key asked for after another.
+def two_dicts(stdout: Stdout):
+    mut left = {key: visit(key) for key in range(5)}
+    mut right = {key: visit(key * 100) for key in range(5)}
+    for key in range(5):
+        left[key].cost += 1
+        right[key].cost += left[key].cost
+        left[key].cost += right[key].cost
+        left[4 - key].came_from += 1
+        left[key].came_from += left[4 - key].came_from
+    stdout.print([left[key].cost for key in range(5)], [left[key].came_from for key in range(5)])
+    stdout.print([right[key].cost for key in range(5)])
+    return
+
+## A generator that leaves and comes back between lookups, while the caller changes nothing of it.
+def costs(keys: list[int]) -> Iterator[int]:
+    mut seen = {key: visit(key) for key in keys}
+    for key in keys:
+        seen[key].cost += 1
+        yield seen[key].cost
+        seen[key].cost += 10
+        seen[key + 1000] = visit(key)
+        yield seen[key].cost
+
+def main(stdout: Stdout):
+    in_a_row(stdout)
+    added_between(stdout)
+    removed_between(stdout)
+    copied_between(stdout)
+    key_changed(stdout)
+    dict_changed(stdout)
+    in_a_field(stdout)
+    under_a_lock(stdout)
+    counted(stdout)
+    two_dicts(stdout)
+    stdout.print(list(costs([3, 1, 2])))
+    return

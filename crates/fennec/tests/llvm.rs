@@ -697,6 +697,31 @@ fn a_dict_of_structs_is_the_same_with_values_in_its_entries() -> std::io::Result
     )
 }
 
+/// A key looked up in a dict again and again is found where the lookup before found it only while
+/// that's still its entry in that dict. Between two lookups of a key: another key added, which
+/// grows the dict and moves every entry; a key popped and the dict cleared; a copy of the dict
+/// taken, so the next change makes a block of its own; the key's local written, its struct's field
+/// set, its struct replaced and changed by a call; the dict's local written, twice, and the dict
+/// changed by a call; a dict in a struct's field set again, twice; a lock whose change fails and
+/// is undone; and a generator left and come back to. It prints what main's compiler printed before
+/// lookups were kept, with values in entries and boxed, and in a build that checks proofs, which
+/// searches at every lookup and stops where the entry about to be used isn't the one it finds.
+#[test]
+fn a_key_looked_up_again_is_found_where_it_is_now() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    for switch in ["FENNEC_BOXED_DICT_VALUES", "FENNEC_CHECK_PROOFS"] {
+        same_with_and_without(
+            switch,
+            "dict_lookups_again",
+            include_str!("fixtures/dict_lookups_again.fen"),
+            include_str!("fixtures/dict_lookups_again.out"),
+        )?;
+    }
+    Ok(())
+}
+
 /// A struct holding a `u64`, an `f32`, `bytes`, a set, a text, a `str?` and a dict is held in place,
 /// as are a program's own types named `Option`, `Match`, `Table` and `Id`: each compared with `==`,
 /// printed, copied and changed, its copy unchanged, and used as a dict's value, after other values

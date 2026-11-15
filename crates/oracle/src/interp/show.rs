@@ -85,8 +85,8 @@ impl Interp {
             return unsupported(format!("printing a {}", instance.ty));
         }
         let name = match &instance.case {
-            Some(case) => format!("{}.{case}", instance.ty),
-            None => instance.ty.clone(),
+            Some(case) => format!("{}.{case}", fennec_syntax::rename::shown_type_name(&instance.ty)),
+            None => fennec_syntax::rename::shown_type_name(&instance.ty).to_owned(),
         };
         if instance.fields.is_empty() && instance.case.is_some() {
             return Ok(name);

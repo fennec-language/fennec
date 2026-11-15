@@ -350,6 +350,7 @@ impl Interp {
     /// Writes text to standard output.
     pub(crate) fn print(&self, text: &str) -> Run<()> {
         self.reach_out(parallel::Outside::Printing)?;
+        self.outside_in_order(parallel::Outside::Printing)?;
         let Ok(mut out) = self.shared.out.lock() else { return unsupported("standard output was lost") };
         if out.len() + text.len() > MOST_OUTPUT {
             return unsupported("ran too long: it printed too much");

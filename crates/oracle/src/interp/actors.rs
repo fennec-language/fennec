@@ -87,6 +87,8 @@ struct State {
     next_number: i64,
     /// Whether the run was given up, so every thread that waits is to end.
     given_up: bool,
+    /// The last that printed, and the last that reached the file system, each with its clock then.
+    last_outside: [Option<(usize, Clock)>; 2],
 }
 
 impl Default for State {
@@ -98,6 +100,7 @@ impl Default for State {
             listeners: BTreeMap::new(),
             next_number: 1,
             given_up: false,
+            last_outside: [None, None],
         }
     }
 }
@@ -310,6 +313,33 @@ impl Interp {
         unsupported(refused.unwrap_or_else(|| "a task ran on after the run was given up".to_owned()))
     }
 
+    /// Notes printing, or reaching the file system, refusing it where it could come before or after
+    /// what another task did last of the same, as which hangs on time: it has to have heard of
+    /// that, through a message, a task's end or a launch.
+    pub(crate) fn outside_in_order(&self, outside: super::parallel::Outside) -> Run<()> {
+        let mut state = self.sched_state()?;
+        if state.actors.len() < 2 {
+            return Ok(());
+        }
+        let me = self.actor;
+        let Some(actor) = state.actors.get_mut(me) else { return unsupported("a task was lost") };
+        tick(&mut actor.clock, me);
+        let mine = actor.clock.clone();
+        let kind = usize::from(matches!(outside, super::parallel::Outside::Disk));
+        let Some(last) = state.last_outside.get_mut(kind) else { return Ok(()) };
+        if let Some((who, clock)) = last.as_ref()
+            && *who != me
+            && !happened_before(clock, &mine)
+        {
+            return unsupported(format!(
+                "{} in two tasks at once, whose order hangs on time",
+                outside.what()
+            ));
+        }
+        *last = Some((me, mine));
+        Ok(())
+    }
+
     /// Gives up the run: every task waiting ends, running nothing more of the program.
     pub(crate) fn give_up(&self) {
         if let Ok(mut state) = self.shared.sched.state.lock() {
@@ -324,7 +354,7 @@ impl Interp {
     pub(crate) fn launch_beside(&mut self, task: Value, body: &'static [Stmt], span: Span) -> Run<()> {
         let task_expr = super::tasks::task_expr(&task)?;
         let started = self.shared.rounds_started.fetch_add(1, Ordering::SeqCst) + 1;
-        let launched = Launched::new();
+        let launched = Launched::beside();
         let mut task_scopes = Vec::new();
         {
             let Ok(scopes) = self.shared.scopes.lock() else { return unsupported("a launch was lost") };
@@ -550,8 +580,10 @@ impl Interp {
                     state.can_go(other)
                 })
         };
-        if others_can_go {
-            self.wait_for(Wait::Message(number), false)?;
+        // A receive given a timeout times out here if, once everything else has gone as far as
+        // it can, there's still nothing to take.
+        if others_can_go && self.wait_for(Wait::Message(number), timeout >= 0)? {
+            return Ok((Value::None, 2));
         }
         loop {
             {

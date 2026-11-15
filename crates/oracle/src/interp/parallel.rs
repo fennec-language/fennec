@@ -47,7 +47,7 @@ pub(crate) enum Outside {
 }
 
 impl Outside {
-    fn what(self) -> &'static str {
+    pub(crate) fn what(self) -> &'static str {
         match self {
             Outside::Printing => "printing",
             Outside::Disk => "the file system",

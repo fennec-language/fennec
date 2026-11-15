@@ -101,6 +101,7 @@ own_in.fen
 own_index_places.fen
 own_positions.fen
 own_std_names.fen
+own_std_types.fen
 own_str.fen
 packed_lists.fen
 parallel_put_back.fen
@@ -116,6 +117,7 @@ projects/aliases
 projects/arena
 projects/cases
 projects/constants
+projects/embedded
 projects/notes_api
 projects/packages
 projects/shadowing
@@ -188,6 +190,7 @@ toml.fen
 toml_hostile.fen
 tree_values.fen
 trees.fen
+types_more.fen
 unions.fen
 values.fen
 vectors.fen

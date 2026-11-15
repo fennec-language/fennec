@@ -27,6 +27,9 @@ use crate::value::{Channel, Value};
 #[derive(Clone)]
 pub(crate) struct Launched {
     pub(crate) task: bool,
+    /// Whether its task runs beside its block, as `actors.rs` runs it, where what each reaches
+    /// outside is held in order by when it happened, not refused for being in both.
+    beside: bool,
     seen: Arc<Mutex<Seen>>,
     /// How many rounds and tasks had started when the task started.
     pub(crate) started: u64,
@@ -44,20 +47,29 @@ struct Seen {
 impl Launched {
     /// A launch's block's view of it, before its task starts.
     pub(crate) fn new() -> Launched {
-        Launched { task: false, seen: Arc::new(Mutex::new(Seen::default())), started: 0 }
+        Launched { task: false, beside: false, seen: Arc::new(Mutex::new(Seen::default())), started: 0 }
+    }
+
+    /// A launch whose task runs beside its block, the block's view of it.
+    pub(crate) fn beside() -> Launched {
+        Launched { beside: true, ..Launched::new() }
     }
 
     /// The task's view of the same launch, started as the `started`th round or task.
     pub(crate) fn task_view(&self, started: u64) -> Launched {
-        Launched { task: true, seen: Arc::clone(&self.seen), started }
+        Launched { task: true, beside: self.beside, seen: Arc::clone(&self.seen), started }
     }
 
     pub(crate) fn reads_since(&self) -> u64 {
         if self.task { self.started } else { 0 }
     }
 
-    /// Notes reaching outside, saying whether the other side hasn't.
+    /// Notes reaching outside, saying whether the other side hasn't. Beside its block, a task's
+    /// reaching outside is held in order by `actors.rs` instead.
     pub(crate) fn reach_out(&mut self, outside: Outside) -> bool {
+        if self.beside {
+            return true;
+        }
         let kind = match outside {
             Outside::Printing => 0,
             Outside::Disk => 1,

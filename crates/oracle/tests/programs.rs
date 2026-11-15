@@ -498,8 +498,10 @@ fn std_math_runs_from_its_own_source() {
          2.5 4.0 0.8414709848078965 1.2311444133449163\n\
          [3, 2, 1] 2 1.5\n",
     );
-    // A program's own type with the name of one of the module's is refused, not mixed up with it.
-    let (_, ended) = ran("
+    // A program's own type with the name of one of the module's is its own, renamed as the checker
+    // renames it, never mixed up with the module's.
+    prints(
+        "
         from std.math import sqrt
 
         struct Vec3:
@@ -507,8 +509,9 @@ fn std_math_runs_from_its_own_source() {
 
         def main(stdout: Stdout):
             stdout.print(Vec3(x=sqrt(4.0)))
-        ");
-    assert_eq!(ended, Ended::Unsupported("`Vec3`, declared by the program and by std.math".to_owned()));
+        ",
+        "Vec3(x=2.0)\n",
+    );
 }
 
 /// `std.collections` runs from its own Fennec source too: a `Deque`, a `Heap` and a

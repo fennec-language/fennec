@@ -267,6 +267,20 @@ impl Interp {
             {
                 Target::Given(Value::List(Vec::new()))
             }
+            // `std.layout`'s `SoaList[T]()`, which the checker types as a `list[T]`: its items are
+            // laid out field by field, which nothing a program does can see.
+            ExprKind::Name(name)
+                if name == "SoaList"
+                    && args.is_empty()
+                    && !self.is_bound(name)
+                    && self
+                        .program
+                        .imported
+                        .get(name.as_str())
+                        .is_some_and(|from| from == "std.layout.SoaList") =>
+            {
+                Target::Given(Value::List(Vec::new()))
+            }
             ExprKind::Name(name) if matches!(name.as_str(), "list" | "dict" | "set") && args.is_empty() => {
                 Target::Given(match name.as_str() {
                     "list" => Value::List(Vec::new()),
@@ -938,7 +952,7 @@ pub(crate) fn type_name_of(value: &Value) -> Option<String> {
 fn type_names(ty: &Type, names: &mut Vec<String>) {
     match ty {
         Type::Named(name) | Type::Generic(name, _) => {
-            names.push(fennec_syntax::rename::shown_type_name(name).to_owned());
+            names.push(name.clone());
         }
         Type::Optional(inner) => type_names(inner, names),
         Type::Result(value, error) => {
@@ -951,7 +965,7 @@ fn type_names(ty: &Type, names: &mut Vec<String>) {
             }
         }
         Type::Errors(errors) => {
-            names.extend(errors.iter().map(|name| fennec_syntax::rename::shown_type_name(name).to_owned()));
+            names.extend(errors.iter().cloned());
         }
         _ => {}
     }

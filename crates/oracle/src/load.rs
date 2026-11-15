@@ -147,12 +147,19 @@ fn load_module(module: Module, sources: Sources) -> Result<&'static Program, Ref
     // Every expression the checker typed: the program's own, and those of the standard library
     // code it reaches, which a module run from its own source needs.
     let mut types_at = HashMap::new();
-    let typed = typed_fields(&module, &checked.signatures);
     for (_, body) in checked.types.iter() {
         for (span, ty) in body.exprs() {
             types_at.insert((span.start, span.end), ty.clone());
         }
     }
+    // A program's own type with a standard library type's name is renamed as the checker renames
+    // it, so the library's code run from its source still means its own, and the types the
+    // checker gave are the program's.
+    let mut module = module;
+    let renamed = fennec_check::renamed_own_types(&module);
+    fennec_syntax::rename::rename_types(&mut module, &renamed);
+    // Each field's type, by the names the types are checked under, as the checker gave them.
+    let typed = typed_fields(&module, &checked.signatures);
     // The tree is kept for the rest of the process, since values and generators running on
     // other threads point into it.
     let module: &'static Module = Box::leak(Box::new(module));

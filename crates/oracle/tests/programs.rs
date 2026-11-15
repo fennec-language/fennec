@@ -1954,7 +1954,10 @@ fn a_launched_task_reads_what_its_block_sent_and_its_failure_is_the_withs() {
         ",
         "crashed the task crashed\nPoint(x=245, y=5)\ntask 1\ntask 3\ntask 7\nrefused 7\n",
     );
-    let (_, ended) = ran("
+    // The block prints before it sends, and the task prints after it receives, so the order is
+    // promised.
+    prints(
+        "
         from std.concurrent import Closed, Crashed, Inbox, Timeout
 
         def echoing(inbox: Inbox[int], stdout: Stdout):
@@ -1965,11 +1968,25 @@ fn a_launched_task_reads_what_its_block_sent_and_its_failure_is_the_withs() {
             with launch((inbox) => echoing(inbox, stdout))? as sends:
                 stdout.print('block')
                 sends.send(1)?
+        ",
+        "block\ntask 1\n",
+    );
+    // Here nothing orders the task's first print and the block's.
+    let (_, ended) = ran("
+        from std.concurrent import Closed, Crashed, Inbox, Timeout
+
+        def echoing(inbox: Inbox[int], stdout: Stdout):
+            stdout.print('task')
+            for number in inbox:
+                stdout.print('task', number)
+
+        def main(stdout: Stdout) fails Crashed | Closed | Timeout:
+            with launch((inbox) => echoing(inbox, stdout))? as sends:
+                stdout.print('block')
+                sends.send(1)?
         ");
     assert_eq!(
         ended,
-        Ended::Unsupported(
-            "printing in both a launched task and its `with` block, whose order isn't promised".to_owned()
-        )
+        Ended::Unsupported("printing in two tasks at once, whose order hangs on time".to_owned())
     );
 }

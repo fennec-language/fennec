@@ -102,29 +102,26 @@ says they are, at the version the workspace pins.
   it. A float `sum` over `parallel` adds in a tree of the runtime's own, and is refused; an int
   `sum` is modeled where no way of splitting it can overflow. `parallel` anywhere else, over
   anything else, and set and dict comprehensions over it are refused.
-- `with launch(task)? as sends:` runs its block first, keeping what it sends in order, and then its
-  task, which reads it and then finds its inbox closed. That's exact only where neither sees the
-  other run, so printing, the file system and a `shared` value one of them changes are refused where
-  both reach them, and so is a generator made before the task, read in it. Messages go only from the
-  block to the task. The `with` ends as the task does, with its failure, or `Crashed(why="the task
-  crashed")` for a crash. Refused: a block that fails, which cuts its task short at once, a task
-  that ends with messages left unread, which closes its inbox so that a send after that fails with
-  `Closed` and one before it doesn't, and `stop_after=`.
-- A `with launch(task)?:` with no `as`, whose task takes no inbox, runs its task beside its block,
-  talking through `std.concurrent`'s channels, whose intrinsics are modeled here
-  (`interp/actors.rs`). Each task runs on a thread of its own, but only one runs at a time: it runs
-  until it waits, for a message, for room to send one, or for a task to end, and then the next in
-  launch order that can go on runs. Where nothing waits on a channel that's the block and then its
-  task, as above. Where several tasks send on one channel, which message comes next can hang on
-  time: before a receive everything else that can go on runs, vector clocks tell which of the
-  messages there could have come first, and each that differs is taken on a run of its own
-  (`lib.rs`), up to 256 runs, which all have to print the same and end the same. A channel to every
-  listener gives each listener every message from when it started listening, and a plain `receive()`
-  on one stops the program, as `docs/language.md` says. Refused: two tasks taking from one channel
-  to one receiver; several senders to a listener whose next messages differ; a channel to every
-  listener sent more than it keeps; a send waiting for room when its channel closes; waiting inside
-  a `lock`; and every task waiting on another, which hangs. A wait given a timeout times out only
-  when nothing else can go on.
+- A `with launch(task)?:`, or `with launch((inbox) => ...)? as sends:`, runs its task beside its
+  block, talking through `std.concurrent`'s channels, whose intrinsics are modeled here
+  (`interp/actors.rs`), and through its inbox, a channel of `inbox_size` messages, 16 unless given,
+  which closes when the block ends. Each task runs on a thread of its own, but only one runs at a
+  time: it runs until it waits, for a message, for room to send one, or for a task to end, and then
+  the next in launch order that can go on runs. Where several tasks send on one channel, which
+  message comes next can hang on time: before a receive everything else that can go on runs, vector
+  clocks tell which of the messages there could have come first, and each that differs is taken on a
+  run of its own (`lib.rs`), up to 256 runs, which all have to print the same and end the same.
+  Printing, and reaching the file system, from two tasks has to be in an order their messages,
+  launches and ends make: one that could come before or after another task's is refused as hanging
+  on time. A channel to every listener gives each listener every message from when it started
+  listening, and a plain `receive()` on one stops the program, as `docs/language.md` says. The
+  `with` ends as the task does, with its failure, or `Crashed(why="the task crashed")` for a crash.
+  Refused: two tasks taking from one channel to one receiver; several senders to a listener whose
+  next messages differ; a channel to every listener sent more than it keeps; a send waiting for room
+  when its channel closes; a task that ends with messages left in its inbox, and a send to the inbox
+  after; a `shared` value one side changes and the other reaches; a block that fails, which cuts its
+  task short at once; waiting inside a `lock`; `stop_after=`; and every task waiting on another,
+  which hangs. A wait given a timeout times out only when nothing else can go on.
 - `std.json`'s `dumps` and `loads[T]` are written here on their own, by the type the checker gave
   the value, never by running the standard library's reader and writer. A struct is an object of the
   fields it saves, under the names `@serialize(name=...)` and `names=` give them, and `@skip` leaves

@@ -32,13 +32,13 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 
-use fennec_syntax::{Span, Stmt};
+use fennec_syntax::{Span, Stmt, WithName};
 
 use super::calls::ArgVal;
 use super::parallel::Scope;
 use super::tasks::Launched;
 use super::{Flow, Interp, Run, unsupported};
-use crate::value::{Value, same};
+use crate::value::{Channel, Value, same};
 
 /// What a run where every task waits on another says.
 const HANGS: &str = "every task waits on another, so the program hangs";
@@ -191,6 +191,8 @@ struct Chan {
     receivers: BTreeSet<usize>,
     /// Each send waiting for room.
     waiting_sends: Vec<Sent>,
+    /// Whether it's a task's inbox the task has left by ending.
+    left: bool,
 }
 
 /// A listener to a channel to every listener: the channel, and how many of its messages it's read.
@@ -351,10 +353,76 @@ impl Interp {
     /// `with launch(task)?:` with no `as`, whose task takes no inbox: the task launched on a
     /// thread of its own, the block run, and then the task waited for. What the `with` ends with
     /// is the block's leaving, once the task has ended well, or how the task ended.
-    pub(crate) fn launch_beside(&mut self, task: Value, body: &'static [Stmt], span: Span) -> Run<()> {
+    pub(crate) fn launch_beside(
+        &mut self,
+        task: Value,
+        (inbox, names): (Option<usize>, &'static [WithName]),
+        body: &'static [Stmt],
+        span: Span,
+    ) -> Run<()> {
+        // A task with an inbox has a channel of its own, which its block sends on through what it
+        // lends, `as sends`, and which closes when the block ends.
+        let channel = match inbox {
+            Some(size) => Some(self.new_channel(size, false)?),
+            None => None,
+        };
+        let end = |sends: bool, number: i64| Value::Channel(Channel { sends, number });
+        let given: Vec<Value> = channel.map(|number| end(false, number)).into_iter().collect();
+        let (number, launched) = self.start_task(task, given, channel)?;
+        self.push_scope(Scope::Launch(launched))?;
+        let mark = self.mark();
+        let lent = channel.map_or(Value::Int(0), |number| end(true, number));
+        let ran = self.lend_names(names, lent, span).and_then(|()| self.stmts(body));
+        self.restore(mark);
+        self.pop_scope();
+        let pending = match ran {
+            Ok(()) => None,
+            Err(flow @ (Flow::Return(_) | Flow::Break | Flow::Continue)) => Some(flow),
+            Err(Flow::Fail(..) | Flow::Crash(..)) => {
+                self.give_up();
+                return unsupported("a `with launch` block that fails, which cuts its task short at once");
+            }
+            Err(other) => {
+                self.give_up();
+                return Err(other);
+            }
+        };
+        if let Some(channel) = channel {
+            let mut state = self.sched_state()?;
+            if let Some(chan) = state.channels.get_mut(&channel) {
+                chan.closed = true;
+            }
+        }
+        let ended = self.task_ended(number)?;
+        if let Some(channel) = channel {
+            let mut state = self.sched_state()?;
+            // A task that ends with messages left closes its inbox, and whether the block's sends
+            // after that failed with `Closed`, and so how the `with` ends, hangs on time.
+            if state.channels.remove(&channel).is_some_and(|chan| !chan.queue.is_empty()) {
+                return unsupported("a launched task that ends with messages left in its inbox");
+            }
+        }
+        match ended {
+            Ok(()) => pending.map_or(Ok(()), Err),
+            Err(Flow::Fail(error, _)) => Err(Flow::Fail(error, span)),
+            Err(Flow::Crash(..)) => {
+                let why = Value::Str("the task crashed".to_owned());
+                Err(Flow::Fail(Value::instance("Crashed", None, vec![("why".to_owned(), why)]), span))
+            }
+            Err(Flow::Return(_) | Flow::Break | Flow::Continue) => {
+                unsupported("a `return`, `break` or `continue` leaving a launched task")
+            }
+            Err(other) => Err(other),
+        }
+    }
+
+    /// Starts `task` on a thread of its own, given `given`, after what's run so far, and gives
+    /// back its number and its launch's block's view of the launch. Its inbox, if it has one,
+    /// closes as it ends.
+    fn start_task(&mut self, task: Value, given: Vec<Value>, inbox: Option<i64>) -> Run<(usize, Launched)> {
         let task_expr = super::tasks::task_expr(&task)?;
         let started = self.shared.rounds_started.fetch_add(1, Ordering::SeqCst) + 1;
-        let launched = Launched::beside();
+        let launched = Launched::new();
         let mut task_scopes = Vec::new();
         {
             let Ok(scopes) = self.shared.scopes.lock() else { return unsupported("a launch was lost") };
@@ -384,39 +452,34 @@ impl Interp {
         let shared = Arc::clone(&self.shared);
         let thread = std::thread::Builder::new()
             .stack_size(TASK_STACK)
-            .spawn(move || task_thread(&shared, number, &task, task_expr));
+            .spawn(move || task_thread(&shared, (number, inbox), &task, (task_expr, given)));
         if thread.is_err() {
             self.give_up();
             return unsupported("a task's thread couldn't start");
         }
-        self.push_scope(Scope::Launch(launched))?;
-        let ran = self.stmts(body);
-        self.pop_scope();
-        let pending = match ran {
-            Ok(()) => None,
-            Err(flow @ (Flow::Return(_) | Flow::Break | Flow::Continue)) => Some(flow),
-            Err(Flow::Fail(..) | Flow::Crash(..)) => {
-                self.give_up();
-                return unsupported("a `with launch` block that fails, which cuts its task short at once");
-            }
-            Err(other) => {
-                self.give_up();
-                return Err(other);
-            }
-        };
-        let ended = self.task_ended(number)?;
-        match ended {
-            Ok(()) => pending.map_or(Ok(()), Err),
-            Err(Flow::Fail(error, _)) => Err(Flow::Fail(error, span)),
-            Err(Flow::Crash(..)) => {
-                let why = Value::Str("the task crashed".to_owned());
-                Err(Flow::Fail(Value::instance("Crashed", None, vec![("why".to_owned(), why)]), span))
-            }
-            Err(Flow::Return(_) | Flow::Break | Flow::Continue) => {
-                unsupported("a `return`, `break` or `continue` leaving a launched task")
-            }
-            Err(other) => Err(other),
+        Ok((number, launched))
+    }
+
+    /// A new channel of `size`, to every listener when `every`, by its number.
+    fn new_channel(&self, size: usize, every: bool) -> Run<i64> {
+        if size == 0 {
+            return unsupported("a channel of no size");
         }
+        let mut state = self.sched_state()?;
+        let number = state.next_number;
+        state.next_number += 1;
+        let chan = Chan {
+            size,
+            every,
+            closed: false,
+            queue: VecDeque::new(),
+            sent: Vec::new(),
+            receivers: BTreeSet::new(),
+            waiting_sends: Vec::new(),
+            left: false,
+        };
+        state.channels.insert(number, chan);
+        Ok(number)
     }
 
     /// Waits for task `number` to end, and gives back how it did. What it did happened before
@@ -454,23 +517,7 @@ impl Interp {
         match (name, values.as_slice()) {
             ("new" | "new_every", [Value::Int(size)]) => {
                 let Ok(size) = usize::try_from(*size) else { return unsupported("a channel of no size") };
-                if size == 0 {
-                    return unsupported("a channel of no size");
-                }
-                let mut state = self.sched_state()?;
-                let number = state.next_number;
-                state.next_number += 1;
-                let chan = Chan {
-                    size,
-                    every: name == "new_every",
-                    closed: false,
-                    queue: VecDeque::new(),
-                    sent: Vec::new(),
-                    receivers: BTreeSet::new(),
-                    waiting_sends: Vec::new(),
-                };
-                state.channels.insert(number, chan);
-                Ok(Value::Int(number))
+                self.new_channel(size, name == "new_every").map(Value::Int)
             }
             ("listen", [Value::Int(number), Value::Bool(_)]) => {
                 let mut state = self.sched_state()?;
@@ -520,7 +567,7 @@ impl Interp {
     }
 
     /// `channel_send`: 0 sent, 1 closed, 2 timed out.
-    fn channel_send(&mut self, number: i64, message: &Value, timeout: i64) -> Run<Value> {
+    pub(crate) fn channel_send(&mut self, number: i64, message: &Value, timeout: i64) -> Run<Value> {
         let me = self.actor;
         loop {
             {
@@ -534,6 +581,11 @@ impl Interp {
                 };
                 let Some(chan) = state.channels.get_mut(&number) else { return Ok(Value::Int(1)) };
                 chan.waiting_sends.retain(|sent| sent.sender != me);
+                if chan.left {
+                    return unsupported(
+                        "a send to the inbox of a task that's ended, which got in or not by time",
+                    );
+                }
                 if chan.closed {
                     return Ok(Value::Int(1));
                 }
@@ -568,7 +620,7 @@ impl Interp {
 
     /// `channel_receive`: the message, or `None`, and why: 0 a message, 1 closed and empty, 2
     /// timed out.
-    fn channel_receive(&mut self, number: i64, timeout: i64) -> Run<(Value, i64)> {
+    pub(crate) fn channel_receive(&mut self, number: i64, timeout: i64) -> Run<(Value, i64)> {
         let me = self.actor;
         // Whatever else can go on goes first, so every message that could be the next one has
         // been sent or is waiting to be.
@@ -692,9 +744,9 @@ fn could_come_next(sent: &[&Sent]) -> Vec<usize> {
 /// A task's thread: it waits for the baton, runs the task, and notes how it ended.
 fn task_thread(
     shared: &Arc<super::Shared>,
-    number: usize,
+    (number, inbox): (usize, Option<i64>),
     task: &Value,
-    task_expr: &'static fennec_syntax::Expr,
+    (task_expr, given): (&'static fennec_syntax::Expr, Vec<Value>),
 ) {
     let sched = &shared.sched;
     let Ok(mut state) = sched.state.lock() else { return };
@@ -713,7 +765,7 @@ fn task_thread(
     }
     let mut interp = Interp::new(Arc::clone(shared), None);
     interp.actor = number;
-    let ended = interp.call_value(task, Vec::new(), task_expr).map(|_| ());
+    let ended = interp.call_value(task, given, task_expr).map(|_| ());
     if matches!(ended, Err(Flow::Abandoned)) {
         return;
     }
@@ -733,6 +785,11 @@ fn task_thread(
     if let Some(actor) = state.actors.get_mut(number) {
         actor.state = Doing::Ended;
         actor.ended = Some(ended);
+    }
+    // Its inbox closes as it ends: a send after that fails.
+    if let Some(chan) = inbox.and_then(|inbox| state.channels.get_mut(&inbox)) {
+        chan.closed = true;
+        chan.left = true;
     }
     if let Ok(mut held) = shared.scopes.lock() {
         held.clear();

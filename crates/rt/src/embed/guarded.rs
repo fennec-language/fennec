@@ -163,21 +163,82 @@ pub(super) fn copied_for_task(state: &mut State, address: u64) -> Result<(u64, B
     Ok((copy?, table))
 }
 
-fn copied_as(state: &mut State, address: u64, how: Copying) -> Result<u64, Diagnostic> {
-    let mut copies: HashMap<u64, u64> = HashMap::new();
-    let mut left = Vec::new();
-    let root = copy_of(state, address, &mut copies, &mut left, how)?;
-    if root == address && how == Copying::ForReaders {
-        copy_read_in(state, address, &mut copies, &mut left)?;
+/// How many of a copy's blocks are kept in a row before a map and a list are made for them.
+const FEW: usize = 8;
+
+/// A copy as it's made: which block each one copied so far became, and the copies whose own
+/// holdings are still to be copied. A message is mostly a struct and what it holds, a few blocks,
+/// so the first few of each are kept in a row, with nothing made for them. Every send used to
+/// make a map hashed with SipHash and a list, for three blocks. More than a few go on into a map,
+/// hashed by mixing an address's bits once, and a list.
+#[derive(Default)]
+struct Copied {
+    few: [(u64, u64); FEW],
+    count: usize,
+    more: HashMap<u64, u64, BuildHasherDefault<AddressHasher>>,
+    left_few: [u64; FEW],
+    left_count: usize,
+    left_more: Vec<u64>,
+}
+
+impl Copied {
+    /// What the block at `address` became, if it's been copied.
+    fn copy_of(&self, address: u64) -> Option<u64> {
+        let few = self.few.get(..self.count).unwrap_or_default();
+        if let Some((_, copy)) = few.iter().find(|(old, _)| *old == address) {
+            return Some(*copy);
+        }
+        if self.more.is_empty() {
+            return None;
+        }
+        self.more.get(&address).copied()
     }
-    while let Some(new) = left.pop() {
+
+    /// The block at `address` became `copy`, whose own holdings are still to be copied.
+    fn became(&mut self, address: u64, copy: u64) {
+        match self.few.get_mut(self.count) {
+            Some(slot) => {
+                *slot = (address, copy);
+                self.count += 1;
+            }
+            None => {
+                self.more.insert(address, copy);
+            }
+        }
+        // Last in, first out, as a list is: once any are in the list, the rest follow them there.
+        match self.left_few.get_mut(self.left_count) {
+            Some(slot) if self.left_more.is_empty() => {
+                *slot = copy;
+                self.left_count += 1;
+            }
+            _ => self.left_more.push(copy),
+        }
+    }
+
+    /// The next copy whose holdings are to be copied: the last one made.
+    fn next(&mut self) -> Option<u64> {
+        if let Some(copy) = self.left_more.pop() {
+            return Some(copy);
+        }
+        self.left_count = self.left_count.checked_sub(1)?;
+        self.left_few.get(self.left_count).copied()
+    }
+}
+
+fn copied_as(state: &mut State, address: u64, how: Copying) -> Result<u64, Diagnostic> {
+    let mut copied = Copied::default();
+    let root = copy_of(state, address, &mut copied, how)?;
+    if root == address && how == Copying::ForReaders {
+        copy_read_in(state, address, &mut copied)?;
+    }
+    while let Some(new) = copied.next() {
         for place in places_in(state, new)? {
             let block = state.heap.block(new).ok_or_else(|| lost(new))?;
             let old = block.get(place).copied().unwrap_or(0);
             if old == 0 {
                 continue;
             }
-            let held = copy_of(state, old, &mut copies, &mut left, how)?;
+            let held = copy_of(state, old, &mut copied, how)?;
             if let Some(word) = state.heap.block_mut(new).and_then(|block| block.get_mut(place)) {
                 *word = held;
             }
@@ -191,12 +252,7 @@ fn copied_as(state: &mut State, address: u64, how: Copying) -> Result<u64, Diagn
 /// such a value holding blocks of the `shared` value's table, whose counts went nowhere, as what's
 /// kept past a read lock is copied out. Without the copy, once the lock's let go, the runtime can't
 /// find those blocks, and a string of them prints as nothing.
-fn copy_read_in(
-    state: &mut State,
-    address: u64,
-    copies: &mut HashMap<u64, u64>,
-    left: &mut Vec<u64>,
-) -> Result<(), Diagnostic> {
+fn copy_read_in(state: &mut State, address: u64, copied: &mut Copied) -> Result<(), Diagnostic> {
     if state.heap.reading.is_empty() {
         return Ok(());
     }
@@ -219,7 +275,7 @@ fn copy_read_in(
             if !state.heap.reading.iter().any(|table| table.get(at).is_some()) {
                 continue;
             }
-            let copy = copy_of(state, held, copies, left, Copying::ForReaders)?;
+            let copy = copy_of(state, held, copied, Copying::ForReaders)?;
             if let Some(word) = state.heap.block_mut(here).and_then(|block| block.get_mut(place)) {
                 *word = copy;
             }
@@ -229,18 +285,12 @@ fn copy_read_in(
 }
 
 /// The block in the copy for what's at `address`, added to `left` if it's new.
-fn copy_of(
-    state: &mut State,
-    address: u64,
-    copies: &mut HashMap<u64, u64>,
-    left: &mut Vec<u64>,
-    how: Copying,
-) -> Result<u64, Diagnostic> {
+fn copy_of(state: &mut State, address: u64, copied: &mut Copied, how: Copying) -> Result<u64, Diagnostic> {
     if is_handle(address) {
         count_handle(address);
         return Ok(address);
     }
-    if let Some(copy) = copies.get(&address).copied() {
+    if let Some(copy) = copied.copy_of(address) {
         bump(state, copy);
         return Ok(copy);
     }
@@ -263,8 +313,7 @@ fn copy_of(
     mark_owner(&mut copy, state.heap.owner_bits());
     state.heap.copied(copy.len());
     let new = u64::try_from(state.heap.insert(copy)).unwrap_or(0);
-    copies.insert(address, new);
-    left.push(new);
+    copied.became(address, new);
     Ok(new)
 }
 

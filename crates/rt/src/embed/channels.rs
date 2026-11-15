@@ -155,12 +155,16 @@ impl Channel {
 #[cfg(any(test, feature = "threads"))]
 impl Queue {
     /// Takes back the note a parked wait on `token` left on its `side`, if it's still there.
+    /// Whoever woke the wait through its note took every note on that side, so there's usually
+    /// none to look through.
     fn forget(&mut self, side: Side, token: mio::Token) {
         let notes = match side {
             Side::Sending => &mut self.senders,
             Side::Receiving => &mut self.receivers,
         };
-        notes.retain(|waiter| waiter.token != token);
+        if !notes.is_empty() {
+            notes.retain(|waiter| waiter.token != token);
+        }
     }
 }
 

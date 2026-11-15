@@ -121,10 +121,10 @@ fn run_here(program: &'static Program, most_steps: u64, workdir: &Workdir) -> Ou
         match &first {
             None => first = Some(outcome),
             Some(seen) if seen.stdout != outcome.stdout || seen.ended != outcome.ended => {
-                return Outcome::unsupported(
-                    "what it prints, or how it ends, hangs on the order its tasks' messages come in"
-                        .to_owned(),
-                );
+                return Outcome::unsupported(format!(
+                    "what it prints, or how it ends, hangs on the order its tasks' messages come in: {}",
+                    first_difference(seen, &outcome)
+                ));
             }
             Some(_) => {}
         }
@@ -141,6 +141,22 @@ fn run_here(program: &'static Program, most_steps: u64, workdir: &Workdir) -> Ou
         script = made.into_iter().map(|(chosen, _)| chosen).collect();
     }
     Outcome::unsupported(format!("more than {MOST_ORDERS} orders of its tasks' messages to try"))
+}
+
+/// Where two orders' runs part: the first line one prints differently from the other, or how
+/// each ended.
+fn first_difference(one: &Outcome, other: &Outcome) -> String {
+    let lines = |out: &[u8]| String::from_utf8_lossy(out).lines().map(str::to_owned).collect::<Vec<_>>();
+    let (mine, theirs) = (lines(&one.stdout), lines(&other.stdout));
+    let at = mine.iter().zip(&theirs).take_while(|(a, b)| a == b).count();
+    match (mine.get(at), theirs.get(at)) {
+        (None, None) => format!("one ends {:?}, another {:?}", one.ended, other.ended),
+        (a, b) => {
+            let shown =
+                |line: Option<&String>| line.map_or_else(|| "nothing".to_owned(), |line| format!("{line:?}"));
+            format!("line {} is {} in one order and {} in another", at + 1, shown(a), shown(b))
+        }
+    }
 }
 
 /// One run, making the choices of `script` where messages could come in more than one order,

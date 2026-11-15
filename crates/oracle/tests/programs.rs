@@ -1163,7 +1163,7 @@ fn tasks_talk_through_channels_and_listeners() {
 }
 
 /// Where which of several tasks' messages comes first changes what's printed, every order is
-/// tried, and the program is refused: what it prints hangs on time.
+/// tried, and the program is refused: what it prints hangs on time, from the line it parts at.
 #[test]
 fn messages_whose_order_changes_what_prints_are_refused() {
     let (_, ended) = ran("
@@ -1183,7 +1183,9 @@ fn messages_whose_order_changes_what_prints_are_refused() {
     assert_eq!(
         ended,
         Ended::Unsupported(
-            "what it prints, or how it ends, hangs on the order its tasks' messages come in".to_owned()
+            "what it prints, or how it ends, hangs on the order its tasks' messages come in: \
+             line 1 is \"1\" in one order and \"2\" in another"
+                .to_owned()
         )
     );
 }

@@ -203,61 +203,9 @@ impl Interp {
                 let ty = self.enum_named_at(case, &[expr.span, callee.span])?;
                 Target::Construct { ty, case: Some(case.clone()) }
             }
-            ExprKind::Index { object, .. } => match &object.kind {
-                ExprKind::Attr { object: owner, name, optional: false } => {
-                    match self.attr_target(owner, name, args, expr)? {
-                        Some(target) => target,
-                        None => return Ok((Target::Given(Value::None), Vec::new())),
-                    }
-                }
-                ExprKind::Name(name)
-                    if self.program.functions.contains_key(name.as_str()) && !self.is_bound(name) =>
-                {
-                    self.named_target(name, callee.span)?
-                }
-                // A `Buffer` is held as the list it prints as. What it has room for isn't modeled.
-                ExprKind::Name(name)
-                    if name == "Buffer"
-                        && args.iter().all(|arg| arg.name.as_deref() == Some("capacity"))
-                        && !self.program.types.contains_key("Buffer") =>
-                {
-                    Target::Given(Value::List(Vec::new()))
-                }
-                ExprKind::Name(name)
-                    if matches!(name.as_str(), "list" | "dict" | "set") && args.is_empty() =>
-                {
-                    Target::Given(match name.as_str() {
-                        "list" => Value::List(Vec::new()),
-                        "dict" => Value::Dict(Vec::new()),
-                        _ => Value::Set(Vec::new()),
-                    })
-                }
-                ExprKind::Name(name) if self.program.types.contains_key(&*self.type_named(name)) => {
-                    Target::Construct { ty: self.type_named(name).into_owned(), case: None }
-                }
-                // `array[T, N]()`: N items, each T's zero, as the checker typed it. An array is
-                // held as the list it prints as.
-                ExprKind::Name(name) if name == "array" && args.is_empty() && !self.is_bound(name) => {
-                    match self.program.type_at(expr.span).cloned() {
-                        Some(ty @ Type::Array(..)) => Target::Given(self.zero_of(&ty, expr.span)?),
-                        _ => return unsupported("`array[...]()` whose type isn't known"),
-                    }
-                }
-                ExprKind::Name(name) if name == "Table" && args.is_empty() && self.is_the_table() => {
-                    Target::Given(Value::Table(Box::new(crate::value::Table::new(self.shared.new_tag()))))
-                }
-                ExprKind::Name(name) => match self.program.imported.get(name.as_str()) {
-                    Some(from) if !self.is_bound(name) && super::library::has_function(from) => {
-                        Target::Builtin(from.clone())
-                    }
-                    Some(from) if !self.is_bound(name) => match self.native_format(from) {
-                        Some(found) => self.named_target(&found, callee.span)?,
-                        None => return unsupported(from.clone()),
-                    },
-                    Some(from) => return unsupported(from.clone()),
-                    None => return unsupported(format!("`{name}[...]()`")),
-                },
-                _ => return unsupported("calling something in brackets"),
+            ExprKind::Index { object, .. } => match self.bracketed_target(expr, object, args)? {
+                Some(target) => target,
+                None => return Ok((Target::Given(Value::None), Vec::new())),
             },
             _ => {
                 let value = self.eval(callee)?;
@@ -287,6 +235,79 @@ impl Interp {
         };
         let types = self.bound_at_call(def, object, args, expr);
         Target::Def { def, parent, receiver, types }
+    }
+
+    /// What `name[...](...)` calls, written with type arguments in brackets: `None` when it's a
+    /// method of a missing value in a chain an `else` ends, so nothing's called.
+    fn bracketed_target(
+        &mut self,
+        expr: &'static Expr,
+        object: &'static Expr,
+        args: &'static [Arg],
+    ) -> Run<Option<Target>> {
+        let target = match &object.kind {
+            ExprKind::Attr { object: owner, name, optional: false } => {
+                match self.attr_target(owner, name, args, expr)? {
+                    Some(target) => target,
+                    None => return Ok(None),
+                }
+            }
+            ExprKind::Name(name)
+                if (self.program.functions.contains_key(name.as_str())
+                    || self.program.std_name(name).is_some())
+                    && !self.is_bound(name) =>
+            {
+                self.named_target(name, object.span)?
+            }
+            // A `Buffer` is held as the list it prints as. What it has room for isn't modeled.
+            ExprKind::Name(name)
+                if name == "Buffer"
+                    && args.iter().all(|arg| arg.name.as_deref() == Some("capacity"))
+                    && !self.program.types.contains_key("Buffer") =>
+            {
+                Target::Given(Value::List(Vec::new()))
+            }
+            ExprKind::Name(name) if matches!(name.as_str(), "list" | "dict" | "set") && args.is_empty() => {
+                Target::Given(match name.as_str() {
+                    "list" => Value::List(Vec::new()),
+                    "dict" => Value::Dict(Vec::new()),
+                    _ => Value::Set(Vec::new()),
+                })
+            }
+            ExprKind::Name(name) if self.program.types.contains_key(&*self.type_named(name)) => {
+                Target::Construct { ty: self.type_named(name).into_owned(), case: None }
+            }
+            // `array[T, N]()`: N items, each T's zero, as the checker typed it. An array is
+            // held as the list it prints as.
+            ExprKind::Name(name) if name == "array" && args.is_empty() && !self.is_bound(name) => {
+                match self.program.type_at(expr.span).cloned() {
+                    Some(ty @ Type::Array(..)) => Target::Given(self.zero_of(&ty, expr.span)?),
+                    _ => return unsupported("`array[...]()` whose type isn't known"),
+                }
+            }
+            ExprKind::Name(name) if name == "Table" && args.is_empty() && self.is_the_table() => {
+                Target::Given(Value::Table(Box::new(crate::value::Table::new(self.shared.new_tag()))))
+            }
+            ExprKind::Name(name) => match self.program.imported.get(name.as_str()) {
+                Some(from) if !self.is_bound(name) && super::library::has_function(from) => {
+                    Target::Builtin(from.clone())
+                }
+                Some(from) if !self.is_bound(name) => match self.native_format(from) {
+                    Some(found) => self.named_target(&found, object.span)?,
+                    None => return unsupported(from.clone()),
+                },
+                Some(from) => return unsupported(from.clone()),
+                // `intrinsics.channel_send[T](...)`, as a module run from its source calls one.
+                None => {
+                    match name.split_once('.').map(|(module, function)| format!("std.{module}.{function}")) {
+                        Some(path) if super::library::has_function(&path) => Target::Builtin(path),
+                        _ => return unsupported(format!("`{name}[...]()`")),
+                    }
+                }
+            },
+            _ => return unsupported("calling something in brackets"),
+        };
+        Ok(Some(target))
     }
 
     /// `len(place)`, counted where the value is rather than on a copy of it.

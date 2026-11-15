@@ -44,6 +44,9 @@ impl Interp {
         if name.starts_with("std.json.") {
             return self.json_call(name, given, expr);
         }
+        if let Some(op) = name.strip_prefix("std.intrinsics.channel_") {
+            return self.channel_intrinsic(op, given, span);
+        }
         if let Some(intrinsic) = name.strip_prefix("std.intrinsics.")
             && WRITES_BYTES.contains(&intrinsic)
         {

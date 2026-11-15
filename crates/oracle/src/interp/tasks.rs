@@ -22,19 +22,36 @@ use super::parallel::{Outside, Scope};
 use super::{Flow, Interp, Run, unsupported};
 use crate::value::{Channel, Value};
 
-/// A `with launch` running now: whether it's its task that runs, rather than its block, and what
-/// each has reached.
+/// A `with launch` running now, as one side of it sees it: whether it's its task, rather than its
+/// block, and what both have reached, which each side's view shares.
+#[derive(Clone)]
 pub(crate) struct Launched {
-    task: bool,
+    pub(crate) task: bool,
+    seen: Arc<Mutex<Seen>>,
+    /// How many rounds and tasks had started when the task started.
+    pub(crate) started: u64,
+}
+
+/// What a launch's block and its task have reached.
+#[derive(Default)]
+struct Seen {
     /// Whether the block, then the task, has printed, and reached the file system.
     reached: [[bool; 2]; 2],
     /// The `shared` values each has locked: which, whether by the task, and whether to change it.
     locked: Vec<(u64, bool, bool)>,
-    /// How many rounds and tasks had started when the task started.
-    started: u64,
 }
 
 impl Launched {
+    /// A launch's block's view of it, before its task starts.
+    pub(crate) fn new() -> Launched {
+        Launched { task: false, seen: Arc::new(Mutex::new(Seen::default())), started: 0 }
+    }
+
+    /// The task's view of the same launch, started as the `started`th round or task.
+    pub(crate) fn task_view(&self, started: u64) -> Launched {
+        Launched { task: true, seen: Arc::clone(&self.seen), started }
+    }
+
     pub(crate) fn reads_since(&self) -> u64 {
         if self.task { self.started } else { 0 }
     }
@@ -46,7 +63,8 @@ impl Launched {
             Outside::Disk => 1,
         };
         let side = usize::from(self.task);
-        let Some(reached) = self.reached.get_mut(kind) else { return false };
+        let Ok(mut seen) = self.seen.lock() else { return false };
+        let Some(reached) = seen.reached.get_mut(kind) else { return false };
         if reached.get(1 - side).copied().unwrap_or(true) {
             return false;
         }
@@ -59,9 +77,10 @@ impl Launched {
     /// Notes a `lock`, saying whether the other side hasn't reached what this one changes.
     pub(crate) fn note_lock(&mut self, cell: u64, writes: bool) -> bool {
         let task = self.task;
+        let Ok(mut seen) = self.seen.lock() else { return false };
         let clashes =
-            self.locked.iter().any(|&(held, by, wrote)| held == cell && by != task && (wrote || writes));
-        self.locked.push((cell, task, writes));
+            seen.locked.iter().any(|&(held, by, wrote)| held == cell && by != task && (wrote || writes));
+        seen.locked.push((cell, task, writes));
         !clashes
     }
 }
@@ -103,9 +122,13 @@ impl Interp {
             ExprKind::Lambda { params, .. } if params.len() <= 1 => params.len() == 1,
             _ => return unsupported("a launch of something other than an arrow function"),
         };
+        // A task with no inbox, whose block gets no `as`, talks through channels it's handed, if
+        // at all: it runs beside its block, as `actors.rs` says.
+        if !inbox && names.is_empty() {
+            return self.launch_beside(task, body, call.span);
+        }
         let queue = Arc::new(Mutex::new(VecDeque::new()));
-        let launched = Launched { task: false, reached: [[false; 2]; 2], locked: Vec::new(), started: 0 };
-        self.push_scope(Scope::Launch(launched))?;
+        self.push_scope(Scope::Launch(Launched::new()))?;
         let ended = self.block_then_task(&task, inbox.then_some(&queue), names, body, call.span);
         self.pop_scope();
         if let Err(flow @ (Flow::Unsupported(_) | Flow::Abandoned)) = ended {
@@ -207,7 +230,7 @@ fn launch_args(args: &'static [Arg]) -> Run<Written> {
 }
 
 /// The arrow a task is, for calling it.
-fn task_expr(task: &Value) -> Run<&'static Expr> {
+pub(crate) fn task_expr(task: &Value) -> Run<&'static Expr> {
     match task {
         Value::Func(func) => match &**func {
             crate::value::Func::Lambda { body, .. } => Ok(body),

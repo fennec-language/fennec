@@ -1110,6 +1110,123 @@ fn sized_parse_and_from_run_the_cores_own_code() {
     );
 }
 
+/// Tasks launched with no `as` run beside their block, talking through `std.concurrent`'s
+/// channels: a task answering each job its block sends, and two listeners of a channel to every
+/// listener, each hearing every message sent from when its inbox was made. What it prints is
+/// what the compiled program printed.
+#[test]
+fn tasks_talk_through_channels_and_listeners() {
+    prints(
+        "
+        from std.concurrent import Closed, Crashed, Inbox, Sender, channel
+
+        def doubled(jobs: Inbox[int], back: Sender[int], count: int) fails Closed:
+            for _ in range(count):
+                job = jobs.receive() else 0
+                back.send(job * 2)?
+
+        def summed(news: Inbox[int], back: Sender[int], count: int) fails Closed:
+            mut total = 0
+            mut heard = 0
+            for item in news:
+                total += item
+                heard += 1
+                if heard == count: break
+            back.send(total)?
+
+        def main(stdout: Stdout) fails Closed | Crashed:
+            with channel[int](size=2) as jobs, channel[int](size=4) as answers:
+                with launch(() => doubled(jobs.inbox(), back=answers.sender(), count=5)?)?:
+                    for job in range(1, 6):
+                        jobs.send(job)?
+                        stdout.print(answers.receive() else -1)
+            with channel[int](size=8, to=.Every) as news, channel[int](size=2) as totals:
+                first = news.inbox()
+                second = news.inbox()
+                with launch(() => summed(first, back=totals.sender(), count=3)?)?:
+                    with launch(() => summed(second, back=totals.sender(), count=3)?)?:
+                        for item in [3, 4, 5]:
+                            news.send(item)?
+                stdout.print(totals.receive() else -1, totals.receive() else -1)
+            return
+        ",
+        "2\n\
+         4\n\
+         6\n\
+         8\n\
+         10\n\
+         12 12\n",
+    );
+}
+
+/// Where which of several tasks' messages comes first changes what's printed, every order is
+/// tried, and the program is refused: what it prints hangs on time.
+#[test]
+fn messages_whose_order_changes_what_prints_are_refused() {
+    let (_, ended) = ran("
+        from std.concurrent import Closed, Crashed, Sender, channel
+
+        def told(back: Sender[int], what: int) fails Closed:
+            back.send(what)?
+
+        def main(stdout: Stdout) fails Closed | Crashed:
+            with channel[int](size=4) as answers:
+                with launch(() => told(answers.sender(), what=1)?)?:
+                    with launch(() => told(answers.sender(), what=2)?)?:
+                        stdout.print(answers.receive() else -1)
+                        stdout.print(answers.receive() else -1)
+            return
+        ");
+    assert_eq!(
+        ended,
+        Ended::Unsupported(
+            "what it prints, or how it ends, hangs on the order its tasks' messages come in".to_owned()
+        )
+    );
+}
+
+/// A task waiting for its inbox to close, which closes only once the task's own `with launch`
+/// has ended, waits forever, as its block does for it: a hang, which is refused.
+#[test]
+fn tasks_that_all_wait_are_refused_as_a_hang() {
+    let (_, ended) = ran("
+        from std.concurrent import Closed, Crashed, Inbox, channel
+
+        def drained(jobs: Inbox[int]) -> int:
+            mut total = 0
+            for job in jobs:
+                total += job
+            return total
+
+        def main(stdout: Stdout) fails Closed | Crashed:
+            with channel[int](size=2) as jobs:
+                with launch(() => stdout.print(drained(jobs.inbox())))?:
+                    jobs.send(1)?
+            return
+        ");
+    assert_eq!(ended, Ended::Unsupported("every task waits on another, so the program hangs".to_owned()));
+}
+
+/// A wait given a timeout times out when nothing else can answer it. What it prints is what the
+/// compiled program printed.
+#[test]
+fn a_wait_times_out_when_nothing_can_answer_it() {
+    prints(
+        "
+        from std.concurrent import Closed, Timeout, channel
+
+        def main(stdout: Stdout) fails Closed:
+            with channel[int](size=1) as quiet:
+                got = quiet.receive_within(10ms) except Timeout():
+                    stdout.print('timed out')
+                    return
+                stdout.print(got)
+            return
+        ",
+        "timed out\n",
+    );
+}
+
 /// `main` may take `Env`, `Stderr`, `Signals` and a `Clock`. `Env` is `std.env`'s, run from its
 /// own source, with `get` reading the variables the oracle was started with and `secret`
 /// failing with `Missing`. Standard error is written and not compared, no signal ever comes, and

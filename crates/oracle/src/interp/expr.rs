@@ -749,6 +749,19 @@ impl Interp {
         self.block_value(&arm.body).map(Some)
     }
 
+    /// The type or case a pattern names, for a value: `PoolError.Open(...)` names a case of the
+    /// type before its dot, which a value of another type never fits, and `physics.Hit(...)`, of
+    /// a module imported whole, names what's after it.
+    fn variant_named<'n>(&self, name: &'n str, value: &Value) -> Option<&'n str> {
+        let Some((owner, last)) = name.rsplit_once('.') else { return Some(name) };
+        match value {
+            Value::Instance(instance) if self.program.types.contains_key(owner) => {
+                (instance.ty == owner).then_some(last)
+            }
+            _ => Some(last),
+        }
+    }
+
     /// Whether a value fits a pattern, with the names it binds.
     fn fits(
         &mut self,
@@ -795,6 +808,7 @@ impl Interp {
                 Ok(false)
             }
             Pattern::Variant { name, args, fields, .. } => {
+                let Some(name) = self.variant_named(name, value) else { return Ok(false) };
                 let Value::Instance(instance) = value else {
                     return match value {
                         Value::None => Ok(false),
@@ -802,8 +816,8 @@ impl Interp {
                         _ => Ok(false),
                     };
                 };
-                let fits_case = instance.case.as_deref() == Some(name.as_str());
-                let fits_type = instance.ty == *name;
+                let fits_case = instance.case.as_deref() == Some(name);
+                let fits_type = instance.ty == name;
                 if !fits_case && !fits_type {
                     return Ok(false);
                 }

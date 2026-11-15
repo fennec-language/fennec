@@ -348,11 +348,12 @@ impl Interp {
             shared.threads.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
             return unsupported("ran too long: too many generators at once");
         }
+        let actor = self.actor;
         let (items, read) = channel();
         let (resume, asked) = channel();
         let thread = std::thread::Builder::new()
             .stack_size(GENERATOR_STACK)
-            .spawn(move || generator_thread(&shared, YieldSide { items, resume: asked }, body));
+            .spawn(move || generator_thread(&shared, actor, YieldSide { items, resume: asked }, body));
         let Ok(thread) = thread else {
             self.shared.threads.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
             return unsupported("a generator's thread couldn't start");
@@ -374,10 +375,17 @@ impl Interp {
     }
 }
 
-fn generator_thread(shared: &Arc<Shared>, side: YieldSide, body: impl FnOnce(&mut Interp) -> Run<()>) {
+fn generator_thread(
+    shared: &Arc<Shared>,
+    actor: usize,
+    side: YieldSide,
+    body: impl FnOnce(&mut Interp) -> Run<()>,
+) {
     if side.resume.recv().is_ok() {
         let items = side.items.clone();
         let mut interp = Interp::new(Arc::clone(shared), Some(side));
+        // It runs for whoever reads it, `main` or a task, and waits as they do.
+        interp.actor = actor;
         match body(&mut interp) {
             Ok(()) => {
                 let _ = items.send(Msg::End);

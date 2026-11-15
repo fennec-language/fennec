@@ -12,6 +12,7 @@ builtins.fen
 bytes.fen
 calculator.fen
 case_guards.fen
+channel_to_every.fen
 collections.fen
 collections_equality.fen
 collections_more.fen
@@ -153,6 +154,7 @@ std_net_hostile.fen
 std_odds.fen
 std_packed.fen
 std_parse.fen
+std_pool_edges.fen
 std_postgres_hostile.fen
 std_random.fen
 std_router.fen

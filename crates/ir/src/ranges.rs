@@ -470,6 +470,13 @@ impl World<'_> {
     fn function(&self, function: &Function, next: &mut Next) -> Option<FunctionRanges> {
         let mut walk = Walk::new(self, function);
         let settled = (0..MOST_ROUNDS).any(|_| !walk.round(false));
+        if !settled && std::env::var("RANGES_DEBUG").is_ok() {
+            walk.debug = true;
+            walk.round(false);
+            walk.round(false);
+            walk.debug = false;
+            eprintln!("UNSETTLED {}", function.name);
+        }
         // The last round, with nothing moving, writes what's found.
         walk.round(true);
         walk.hand_over(next);
@@ -477,21 +484,32 @@ impl World<'_> {
     }
 }
 
-/// What's known about each list local where a block starts or ends.
-type Lists = BTreeMap<usize, Fact>;
+/// What's known about locals where a block starts or ends: each list's items, and what each
+/// followed local holds there, as after a branch on it or a write to it earlier in the block. Any
+/// other local, or a followed one not yet written on every way here, is what every write gives it.
+type State = BTreeMap<usize, Fact>;
 
 /// One function's walk, round after round until nothing moves.
 struct Walk<'w, 'p> {
     world: &'w World<'p>,
     function: &'w Function,
-    /// What each list local holds where each block ends.
-    ends: Vec<Option<Lists>>,
+    /// The blocks that lead to each block.
+    comes_from: Vec<Vec<usize>>,
+    /// The locals followed through the function, each of which can hold less somewhere than every
+    /// write gives it: one written more than once, or one a branch compares. Which these are
+    /// depends only on the code, so what's carried never comes and goes from round to round.
+    followed: Vec<bool>,
+    /// What's known where each block ends.
+    ends: Vec<Option<State>>,
+    /// What's known where each block starts, as the last round had it.
+    entries: Vec<Option<State>>,
+    /// How many rounds each local's fact where each block starts has grown, by block and local:
+    /// one that keeps growing round a loop is let go, for what every write gives it, which widens.
+    entry_grew: Vec<BTreeMap<usize, usize>>,
+    /// The locals let go where each block starts.
+    let_go: Vec<BTreeSet<usize>>,
     /// How many times each local's fact grew, for widening.
     grew: Vec<usize>,
-    /// How many instructions write each local, counting what changes one in place.
-    writes: Vec<usize>,
-    /// What branches say in each block: the comparisons that came out each way on the only way in.
-    narrowed: Vec<Vec<(BinOp, Operand, Operand, bool)>>,
     /// Each loop count's local, with its limit's and whether it counts down.
     counts: BTreeMap<usize, (LocalId, bool)>,
     /// What's known about each count's first value: every write to it but its step.
@@ -505,17 +523,11 @@ struct Walk<'w, 'p> {
     /// Whether this is the last round, which notes what checks can be left out, what calls
     /// give, and what's given back.
     noting: bool,
+    debug: bool,
 }
 
 impl<'w, 'p> Walk<'w, 'p> {
     fn new(world: &'w World<'p>, function: &'w Function) -> Self {
-        let changes = |callee: &str| {
-            world.functions.get(callee).map(|callee| callee.mut_params.clone()).unwrap_or_default()
-        };
-        let facts = crate::facts::Facts::of(function, &changes);
-        let writes = (0..function.locals.len())
-            .map(|at| if facts.holds_one_value(LocalId(at)) { 1 } else { 2 })
-            .collect();
         let mut found =
             FunctionRanges { locals: vec![Fact::Unset; function.locals.len()], ..FunctionRanges::default() };
         for at in 0..function.params {
@@ -523,13 +535,49 @@ impl<'w, 'p> Walk<'w, 'p> {
                 *slot = world.param(function, at);
             }
         }
+        let mut comes_from = vec![Vec::new(); function.blocks.len()];
+        for (at, block) in function.blocks.iter().enumerate() {
+            for target in block.end.targets() {
+                if let Some(from) = comes_from.get_mut(target.0) {
+                    from.push(at);
+                }
+            }
+        }
+        let changes = |callee: &str| {
+            world.functions.get(callee).map(|callee| callee.mut_params.clone()).unwrap_or_default()
+        };
+        let facts = crate::facts::Facts::of(function, &changes);
+        let mut followed: Vec<bool> =
+            (0..function.locals.len()).map(|at| !facts.holds_one_value(LocalId(at))).collect();
+        for block in &function.blocks {
+            for target in block.end.targets() {
+                let Some((_, lhs, rhs, _, _)) = comparison_along(block, target.0) else { continue };
+                for side in [lhs, rhs] {
+                    if let Operand::Local(local) = side
+                        && let Some(slot) = followed.get_mut(local.0)
+                    {
+                        *slot = true;
+                    }
+                }
+            }
+        }
+        // A count's range comes from its first value and its limit, wherever it's read.
+        for count in &function.counts {
+            if let Some(slot) = followed.get_mut(count.count.0) {
+                *slot = false;
+            }
+        }
+        let blocks = function.blocks.len();
         Walk {
             world,
             function,
-            ends: vec![None; function.blocks.len()],
+            comes_from,
+            followed,
+            ends: vec![None; blocks],
+            entries: vec![None; blocks],
+            entry_grew: vec![BTreeMap::new(); blocks],
+            let_go: vec![BTreeSet::new(); blocks],
             grew: vec![0; function.locals.len()],
-            writes,
-            narrowed: narrowings(function),
             counts: function.counts.iter().map(|count| (count.count.0, (count.stop, count.down))).collect(),
             starts: BTreeMap::new(),
             found,
@@ -537,6 +585,7 @@ impl<'w, 'p> Walk<'w, 'p> {
             returned: Fact::Unset,
             puts: vec![Fact::Unset; function.params],
             noting: false,
+            debug: false,
         }
     }
 
@@ -557,15 +606,18 @@ impl<'w, 'p> Walk<'w, 'p> {
         }
         for at in 0..self.function.blocks.len() {
             let Some(block) = self.function.blocks.get(at) else { continue };
-            let mut lists = self.entering(at);
+            let mut state = self.entering(at);
             for (place, inst) in block.insts.iter().enumerate() {
-                moved |= self.step(&inst.kind, &mut lists, (at, place));
+                moved |= self.step(&inst.kind, &mut state, (at, place));
             }
             if last && let Terminator::Return(Some(value)) = &block.end {
-                let given = self.read(value, &lists, at);
+                let given = self.read(value, &state, at);
                 self.returned = self.returned.join(&given);
             }
-            let ended = Some(lists);
+            let ended = Some(state);
+            if self.debug && self.ends.get(at) != Some(&ended) {
+                eprintln!("  block {at} end moved: was {:?}\n    now {:?}", self.ends.get(at), ended);
+            }
             if self.ends.get(at) != Some(&ended) {
                 moved = true;
                 if let Some(end) = self.ends.get_mut(at) {
@@ -576,88 +628,126 @@ impl<'w, 'p> Walk<'w, 'p> {
         moved
     }
 
-    /// What each list local holds where a block starts: what the blocks leading to it left, or
-    /// what the parameters are given where the function starts.
-    fn entering(&self, block: usize) -> Lists {
-        let mut lists = Lists::new();
+    /// What's known where a block starts: what each block leading to it left, with what its
+    /// branch says on the way here, joined; or what the parameters are given where the function
+    /// starts. It's joined with what the last round had here too, so it only grows, and a local's
+    /// fact that keeps growing here is let go: so the walk settles.
+    fn entering(&mut self, block: usize) -> State {
+        let mut state: Option<State> = None;
         if block == 0 {
+            let mut start = State::new();
             for at in 0..self.function.params {
                 if self.is_list(LocalId(at)) {
-                    lists.insert(at, self.world.param(self.function, at).items());
+                    start.insert(at, self.world.param(self.function, at).items());
+                }
+            }
+            state = Some(start);
+        }
+        for from in self.comes_from.get(block).cloned().unwrap_or_default() {
+            let Some(Some(ended)) = self.ends.get(from) else { continue };
+            let along = self.along(from, block, ended.clone());
+            state = Some(match state {
+                None => along,
+                Some(known) => self.joined(known, &along),
+            });
+        }
+        let mut state = state.unwrap_or_default();
+        let let_go = self.let_go.get(block).cloned().unwrap_or_default();
+        state.retain(|local, _| !let_go.contains(local));
+        let before = self.entries.get(block).cloned().flatten();
+        if let Some(before) = &before {
+            state = self.joined(before.clone(), &state);
+        }
+        let before = before.unwrap_or_default();
+        for (local, fact) in &state {
+            let Some(old) = before.get(local) else { continue };
+            if *fact != *old {
+                let times = self.entry_grew.get_mut(block).map(|grew| grew.entry(*local).or_insert(0));
+                if let Some(times) = times {
+                    *times += 1;
+                    if *times > GROWTHS_BEFORE_WIDENING
+                        && let Some(let_go) = self.let_go.get_mut(block)
+                    {
+                        let_go.insert(*local);
+                    }
                 }
             }
         }
-        for (from, ended) in self.ends.iter().enumerate() {
-            let Some(ended) = ended else { continue };
-            let leads_here = self
-                .function
-                .blocks
-                .get(from)
-                .is_some_and(|candidate| candidate.end.targets().iter().any(|target| target.0 == block));
-            if !leads_here {
-                continue;
-            }
-            for (local, items) in ended {
-                let joined = lists.get(local).map_or_else(|| items.clone(), |known| known.join(items));
-                lists.insert(*local, joined);
+        let let_go = self.let_go.get(block).cloned().unwrap_or_default();
+        state.retain(|local, _| !let_go.contains(local));
+        if let Some(entry) = self.entries.get_mut(block) {
+            *entry = Some(state.clone());
+        }
+        state
+    }
+
+    /// Two ways into a block, joined: a list holds what it holds either way, and another local is
+    /// known better than by every write only if it's known so both ways.
+    fn joined(&self, mut known: State, other: &State) -> State {
+        known.retain(|local, _| self.is_list(LocalId(*local)) || other.contains_key(local));
+        for (local, fact) in other {
+            if let Some(slot) = known.get_mut(local) {
+                *slot = slot.join(fact);
+            } else if self.is_list(LocalId(*local)) {
+                known.insert(*local, fact.clone());
             }
         }
-        lists
+        known
+    }
+
+    /// What a block leaves on the way to `to`: what its branch's comparison says there, of each
+    /// side that's a local nothing writes after the comparison.
+    fn along(&self, from: usize, to: usize, mut state: State) -> State {
+        let Some(block) = self.function.blocks.get(from) else { return state };
+        let Some((op, lhs, rhs, holds, at)) = comparison_along(block, to) else { return state };
+        // A loop's count against anything is the count's own test, whose range its first value
+        // and its limit give: it would narrow the limit by the count, and the count by that
+        // limit, round after round.
+        let is_count =
+            |side: &Operand| matches!(side, Operand::Local(local) if self.counts.contains_key(&local.0));
+        if is_count(&lhs) || is_count(&rhs) {
+            return state;
+        }
+        let sides = [(&lhs, &rhs, Some(op)), (&rhs, &lhs, crate::facts::flipped(op))];
+        let mut narrowed = Vec::new();
+        for (side, other, op) in sides {
+            let (Operand::Local(local), Some(op)) = (side, op) else { continue };
+            if self.is_list(*local) || written_after(block, at, *local) {
+                continue;
+            }
+            let known = self.read(side, &state, from);
+            let other = self.read(other, &state, from);
+            narrowed.push((local.0, narrow(&known, op, &other, holds)));
+        }
+        state.extend(narrowed);
+        state
     }
 
     /// What's known about an operand read in a block.
-    fn read(&self, value: &Operand, lists: &Lists, block: usize) -> Fact {
+    fn read(&self, value: &Operand, state: &State, block: usize) -> Fact {
         match value {
             Operand::Int(number) => Fact::Int(*number, *number),
             Operand::Float(number) => Fact::Float(Float::exactly(*number)),
             Operand::Local(local) if self.is_list(*local) => {
-                Fact::List(Box::new(lists.get(&local.0).cloned().unwrap_or(Fact::Any)))
+                Fact::List(Box::new(state.get(&local.0).cloned().unwrap_or(Fact::Any)))
             }
-            Operand::Local(local) => self.local_in(*local, block),
-            _ => Fact::Any,
-        }
-    }
-
-    /// What's known about a local that isn't a list where a block reads it: what writes it,
-    /// narrowed by what the branches on the only way in say, or a count's range.
-    fn local_in(&self, local: LocalId, block: usize) -> Fact {
-        let known = self.found.locals.get(local.0).cloned().unwrap_or(Fact::Any);
-        if let Some((stop, down)) = self.counts.get(&local.0) {
-            return self.count_range(local, *stop, *down, block);
-        }
-        if self.writes.get(local.0).copied().unwrap_or(2) > 1 {
-            return known;
-        }
-        let mut narrowed = known;
-        for (op, lhs, rhs, holds) in self.narrowed.get(block).into_iter().flatten() {
-            if *lhs == Operand::Local(local) {
-                let other = self.plain(rhs);
-                narrowed = narrow(&narrowed, *op, &other, *holds);
-            } else if *rhs == Operand::Local(local)
-                && let Some(op) = crate::facts::flipped(*op)
-            {
-                let other = self.plain(lhs);
-                narrowed = narrow(&narrowed, op, &other, *holds);
+            Operand::Local(local) => {
+                if let Some((stop, down)) = self.counts.get(&local.0) {
+                    return self.count_range(*local, *stop, *down, state, block);
+                }
+                state.get(&local.0).or_else(|| self.found.locals.get(local.0)).cloned().unwrap_or(Fact::Any)
             }
-        }
-        narrowed
-    }
-
-    /// What's known about an operand without what branches say, as the other side of one.
-    fn plain(&self, value: &Operand) -> Fact {
-        match value {
-            Operand::Int(number) => Fact::Int(*number, *number),
-            Operand::Float(number) => Fact::Float(Float::exactly(*number)),
-            Operand::Local(local) => self.found.locals.get(local.0).cloned().unwrap_or(Fact::Any),
             _ => Fact::Any,
         }
     }
 
     /// A count's range where the loop's body reads it: from its first value to its limit, as
     /// `crate::facts` has it.
-    fn count_range(&self, count: LocalId, stop: LocalId, down: bool, block: usize) -> Fact {
+    fn count_range(&self, count: LocalId, stop: LocalId, down: bool, state: &State, block: usize) -> Fact {
         let Some(first) = self.starts.get(&count.0).and_then(Fact::int) else { return Fact::Any };
-        let Some((stop_low, stop_high)) = self.local_in(stop, block).int() else { return Fact::Any };
+        let Some((stop_low, stop_high)) = self.read(&Operand::Local(stop), state, block).int() else {
+            return Fact::Any;
+        };
         if down {
             Fact::Int(stop_low.saturating_add(1).min(first.0), first.1)
         } else {
@@ -665,9 +755,12 @@ impl<'w, 'p> Walk<'w, 'p> {
         }
     }
 
-    /// Writes what's known about a local, joined with what was, widened once it's grown a few
-    /// times. Says whether it moved.
-    fn write(&mut self, local: LocalId, fact: &Fact) -> bool {
+    /// Writes what's known about a local: from here on in the block it's this, and every write's
+    /// fact joins this, widened once it's grown a few times. Says whether that moved.
+    fn write(&mut self, local: LocalId, fact: &Fact, state: &mut State) -> bool {
+        if self.followed.get(local.0).copied().unwrap_or(false) {
+            state.insert(local.0, fact.clone());
+        }
         let Some(old) = self.found.locals.get(local.0) else { return false };
         let joined = old.join(fact);
         if joined == *old {
@@ -678,6 +771,9 @@ impl<'w, 'p> Walk<'w, 'p> {
         if let Some(slot) = self.grew.get_mut(local.0) {
             *slot += 1;
         }
+        if self.debug {
+            eprintln!("  local {} grew {:?} -> {:?}", local.0, self.found.locals.get(local.0), settled);
+        }
         if let Some(slot) = self.found.locals.get_mut(local.0) {
             *slot = settled;
         }
@@ -685,13 +781,13 @@ impl<'w, 'p> Walk<'w, 'p> {
     }
 
     /// Notes what a list local holds after a change: replaced, or joined with what's put in.
-    fn hold(lists: &mut Lists, local: LocalId, items: Fact, replace: bool) {
+    fn hold(state: &mut State, local: LocalId, items: Fact, replace: bool) {
         let held = if replace {
             items
         } else {
-            lists.get(&local.0).map_or_else(|| items.clone(), |known| known.join(&items))
+            state.get(&local.0).map_or_else(|| items.clone(), |known| known.join(&items))
         };
-        lists.insert(local.0, held);
+        state.insert(local.0, held);
     }
 
     /// The field's place among a struct type's fields.
@@ -715,83 +811,83 @@ impl<'w, 'p> Walk<'w, 'p> {
     }
 
     /// One instruction. Says whether what's known of a local moved.
-    fn step(&mut self, kind: &InstKind, lists: &mut Lists, place: Place) -> bool {
+    fn step(&mut self, kind: &InstKind, state: &mut State, place: Place) -> bool {
         let block = place.0;
         let mut moved = false;
         match kind {
-            InstKind::Copy { dest, value } => moved |= self.copy(*dest, value, lists, block),
+            InstKind::Copy { dest, value } => moved |= self.copy(*dest, value, state, block),
             InstKind::Unary { dest, op, value } => {
-                let given = self.read(value, lists, block);
-                moved |= self.write(*dest, &unary(*op, &given));
+                let given = self.read(value, state, block);
+                moved |= self.write(*dest, &unary(*op, &given), state);
             }
             InstKind::Binary { dest, op, lhs, rhs } => {
-                let (left, right) = (self.read(lhs, lists, block), self.read(rhs, lists, block));
+                let (left, right) = (self.read(lhs, state, block), self.read(rhs, state, block));
                 if self.noting {
                     self.note_binary(*op, &left, &right, place);
                 }
-                moved |= self.write(*dest, &binary(*op, &left, &right));
+                moved |= self.write(*dest, &binary(*op, &left, &right), state);
             }
             InstKind::Make { dest, fields, .. } => {
-                let fields = fields.iter().map(|field| self.read(field, lists, block)).collect();
-                moved |= self.write(*dest, &Fact::Struct(fields));
+                let fields = fields.iter().map(|field| self.read(field, state, block)).collect();
+                moved |= self.write(*dest, &Fact::Struct(fields), state);
             }
             InstKind::GetField { dest, object, field } => {
-                let fact = self.read(object, lists, block).part(self.field_place(object, field));
-                moved |= self.put(*dest, &fact, lists);
+                let fact = self.read(object, state, block).part(self.field_place(object, field));
+                moved |= self.put(*dest, &fact, state);
             }
             InstKind::SetField { object, path, value } => {
-                let value = self.read(value, lists, block);
-                let known = self.found.locals.get(object.0).cloned().unwrap_or(Fact::Any);
+                let value = self.read(value, state, block);
+                let known = self.read(&Operand::Local(*object), state, block);
                 let changed = self.with_field(*object, &known, path, &value);
-                moved |= self.write(*object, &changed);
+                moved |= self.write(*object, &changed, state);
             }
             InstKind::MakeTuple { dest, items } => {
-                let items = items.iter().map(|item| self.read(item, lists, block)).collect();
-                moved |= self.write(*dest, &Fact::Tuple(items));
+                let items = items.iter().map(|item| self.read(item, state, block)).collect();
+                moved |= self.write(*dest, &Fact::Tuple(items), state);
             }
             InstKind::GetTupleItem { dest, value, at } => {
-                let fact = self.read(value, lists, block).part(Some(*at));
-                moved |= self.put(*dest, &fact, lists);
+                let fact = self.read(value, state, block).part(Some(*at));
+                moved |= self.put(*dest, &fact, state);
             }
             InstKind::MakeList { dest, items } => {
                 let held =
-                    items.iter().fold(Fact::Unset, |held, item| held.join(&self.read(item, lists, block)));
+                    items.iter().fold(Fact::Unset, |held, item| held.join(&self.read(item, state, block)));
                 // An `array` is made as a list is, but isn't followed as one.
-                moved |= self.put(*dest, &Fact::List(Box::new(held)), lists);
+                moved |= self.put(*dest, &Fact::List(Box::new(held)), state);
             }
             InstKind::GetIndex { dest, object, index } => {
-                self.note_index(object, index, true, lists, place);
+                self.note_index(object, index, true, state, place);
                 let fact = match object {
                     Operand::Local(held) if self.is_list(*held) => {
-                        lists.get(&held.0).cloned().unwrap_or(Fact::Any)
+                        state.get(&held.0).cloned().unwrap_or(Fact::Any)
                     }
                     _ => Fact::Any,
                 };
-                moved |= self.put(*dest, &fact, lists);
+                moved |= self.put(*dest, &fact, state);
             }
             InstKind::SetIndex { object, path, index, value } => {
-                self.note_index(&Operand::Local(*object), index, path.is_empty(), lists, place);
-                let value = self.read(value, lists, block);
-                moved |= self.set_index(*object, path.is_empty(), &value, lists);
+                self.note_index(&Operand::Local(*object), index, path.is_empty(), state, place);
+                let value = self.read(value, state, block);
+                moved |= self.set_index(*object, path.is_empty(), &value, state);
             }
             InstKind::Builtin { dest, name, args, changes } => {
-                let given: Vec<Fact> = args.iter().map(|arg| self.read(arg, lists, block)).collect();
+                let given: Vec<Fact> = args.iter().map(|arg| self.read(arg, state, block)).collect();
                 if *changes {
-                    self.changed_by(name, args, &given, lists);
+                    self.changed_by(name, args, &given, state);
                 }
                 let fact = self.gives(name, &given, place);
-                moved |= dest.is_some_and(|dest| self.put(dest, &fact, lists));
+                moved |= dest.is_some_and(|dest| self.put(dest, &fact, state));
             }
             InstKind::Call { dest, function, args } => {
-                moved |= self.call(*dest, function, args, lists, block);
+                moved |= self.call(*dest, function, args, state, block);
             }
             InstKind::Constant { dest, name } => {
                 let fact = self.world.returns.get(name).cloned().unwrap_or(Fact::Any);
-                moved |= self.put(*dest, &fact, lists);
+                moved |= self.put(*dest, &fact, state);
             }
             other => {
                 if let Some(dest) = other.dest() {
-                    moved |= self.put(dest, &Fact::Any, lists);
+                    moved |= self.put(dest, &Fact::Any, state);
                 }
             }
         }
@@ -799,8 +895,8 @@ impl<'w, 'p> Walk<'w, 'p> {
     }
 
     /// A copy: a count's start joins what it's given, and the copy holds what was copied.
-    fn copy(&mut self, dest: LocalId, value: &Operand, lists: &mut Lists, block: usize) -> bool {
-        let given = self.read(value, lists, block);
+    fn copy(&mut self, dest: LocalId, value: &Operand, state: &mut State, block: usize) -> bool {
+        let given = self.read(value, state, block);
         let mut moved = false;
         if self.counts.contains_key(&dest.0) {
             let start = self.starts.get(&dest.0).map_or_else(|| given.clone(), |known| known.join(&given));
@@ -809,38 +905,38 @@ impl<'w, 'p> Walk<'w, 'p> {
                 moved = true;
             }
         }
-        moved | self.put(dest, &given, lists)
+        moved | self.put(dest, &given, state)
     }
 
     /// A write to an item: a list's own item joins what it holds, and anything deeper, or in
     /// something that isn't a list, knows nothing after.
-    fn set_index(&mut self, object: LocalId, own_item: bool, value: &Fact, lists: &mut Lists) -> bool {
+    fn set_index(&mut self, object: LocalId, own_item: bool, value: &Fact, state: &mut State) -> bool {
         if !self.is_list(object) {
-            return self.write(object, &Fact::Any);
+            return self.write(object, &Fact::Any, state);
         }
         let item = if own_item { value } else { &Fact::Any };
-        Self::hold(lists, object, item.clone(), !own_item);
+        Self::hold(state, object, item.clone(), !own_item);
         self.note_put(object, item);
         false
     }
 
     /// Writes a value to a local: a list's items to what it holds, anything else to its fact.
-    fn put(&mut self, dest: LocalId, fact: &Fact, lists: &mut Lists) -> bool {
+    fn put(&mut self, dest: LocalId, fact: &Fact, state: &mut State) -> bool {
         if self.is_list(dest) {
-            Self::hold(lists, dest, fact.items(), true);
+            Self::hold(state, dest, fact.items(), true);
             false
         } else {
-            self.write(dest, fact)
+            self.write(dest, fact, state)
         }
     }
 
     /// Notes a list's index known not negative, read or set straight into the list.
-    fn note_index(&mut self, object: &Operand, index: &Operand, own_item: bool, lists: &Lists, place: Place) {
+    fn note_index(&mut self, object: &Operand, index: &Operand, own_item: bool, state: &State, place: Place) {
         let Operand::Local(list) = object else { return };
         if self.noting
             && own_item
             && self.is_list(*list)
-            && let Some((low, _)) = self.read(index, lists, place.0).int()
+            && let Some((low, _)) = self.read(index, state, place.0).int()
             && low >= 0
         {
             self.found.not_negative.insert(place);
@@ -878,21 +974,21 @@ impl<'w, 'p> Walk<'w, 'p> {
     }
 
     /// What a builtin that changes its first argument does to it.
-    fn changed_by(&mut self, name: &str, args: &[Operand], given: &[Fact], lists: &mut Lists) {
+    fn changed_by(&mut self, name: &str, args: &[Operand], given: &[Fact], state: &mut State) {
         let Some(Operand::Local(first)) = args.first() else { return };
         if !self.is_list(*first) {
-            self.write(*first, &Fact::Any);
+            self.write(*first, &Fact::Any, state);
             return;
         }
         match name {
             "list.append" => {
                 let item = given.get(1).cloned().unwrap_or(Fact::Any);
-                Self::hold(lists, *first, item.clone(), false);
+                Self::hold(state, *first, item.clone(), false);
                 self.note_put(*first, &item);
             }
             kept if KEEPS_ITEMS.contains(&kept) => {}
             _ => {
-                Self::hold(lists, *first, Fact::Any, true);
+                Self::hold(state, *first, Fact::Any, true);
                 self.note_put(*first, &Fact::Any);
             }
         }
@@ -961,10 +1057,10 @@ impl<'w, 'p> Walk<'w, 'p> {
         dest: Option<LocalId>,
         callee: &str,
         args: &[Operand],
-        lists: &mut Lists,
+        state: &mut State,
         block: usize,
     ) -> bool {
-        let given: Vec<Fact> = args.iter().map(|arg| self.read(arg, lists, block)).collect();
+        let given: Vec<Fact> = args.iter().map(|arg| self.read(arg, state, block)).collect();
         if self.noting {
             let params = self.calls.entry(callee.to_owned()).or_default();
             if params.len() < given.len() {
@@ -986,12 +1082,12 @@ impl<'w, 'p> Walk<'w, 'p> {
                     self.world.sets_every.get(callee).and_then(|all| all.get(at)).copied().unwrap_or(false);
                 let leaves = self.world.leaves.get(callee).and_then(|all| all.get(at)).cloned().flatten();
                 let puts = leaves.map_or(Fact::Unset, |leaves| leaves.puts);
-                Self::hold(lists, *arg, puts, every);
+                Self::hold(state, *arg, puts, every);
                 // What the callee puts in a list this function was lent is put in it here too.
-                let put = lists.get(&arg.0).cloned().unwrap_or(Fact::Any);
+                let put = state.get(&arg.0).cloned().unwrap_or(Fact::Any);
                 self.note_put(*arg, &put);
             } else {
-                moved |= self.write(*arg, &Fact::Any);
+                moved |= self.write(*arg, &Fact::Any, state);
             }
         }
         let Some(dest) = dest else { return moved };
@@ -1000,7 +1096,7 @@ impl<'w, 'p> Walk<'w, 'p> {
         } else {
             Fact::Any
         };
-        moved | self.put(dest, &fact, lists)
+        moved | self.put(dest, &fact, state)
     }
 
     /// Puts what this function's calls gave, what it gave back and what it put in its lists in
@@ -1213,9 +1309,15 @@ fn narrow(value: &Fact, op: BinOp, other: &Fact, holds: bool) -> Fact {
                 BinOp::Gt => (low.max(other_low.saturating_add(1)), high),
                 BinOp::GtEq => (low.max(*other_low), high),
                 BinOp::Eq => (low.max(*other_low), high.min(*other_high)),
+                // Not one number: a range that ends at it ends one short of it.
+                BinOp::NotEq if other_low == other_high && low == *other_low => (low.saturating_add(1), high),
+                BinOp::NotEq if other_low == other_high && high == *other_low => {
+                    (low, high.saturating_sub(1))
+                }
                 _ => (low, high),
             };
-            if low > high { value.clone() } else { Fact::Int(low, high) }
+            // No value passes the test, so nothing reaches here.
+            if low > high { Fact::Unset } else { Fact::Int(low, high) }
         }
         (Fact::Float(..) | Fact::Any, Fact::Float(other)) => {
             let Some(known) = value.as_float() else { return value.clone() };
@@ -1236,7 +1338,7 @@ fn narrow(value: &Fact, op: BinOp, other: &Fact, holds: bool) -> Fact {
                 }
                 _ => known,
             };
-            if narrowed.empty() && !narrowed.nan { value.clone() } else { Fact::Float(narrowed) }
+            if narrowed.empty() && !narrowed.nan { Fact::Unset } else { Fact::Float(narrowed) }
         }
         _ => value.clone(),
     }
@@ -1251,41 +1353,14 @@ fn negated(op: BinOp) -> Option<BinOp> {
         BinOp::Gt => BinOp::LtEq,
         BinOp::GtEq => BinOp::Lt,
         BinOp::NotEq => BinOp::Eq,
+        BinOp::Eq => BinOp::NotEq,
         _ => return None,
     })
 }
 
-/// What branches say in each block: each comparison that came out one way on the only way in,
-/// back along a chain of blocks each only one block leads to.
-fn narrowings(function: &Function) -> Vec<Vec<(BinOp, Operand, Operand, bool)>> {
-    let mut comes_from: Vec<Vec<usize>> = vec![Vec::new(); function.blocks.len()];
-    for (at, block) in function.blocks.iter().enumerate() {
-        for target in block.end.targets() {
-            if let Some(from) = comes_from.get_mut(target.0) {
-                from.push(at);
-            }
-        }
-    }
-    let only_way_in = |block: usize| match comes_from.get(block).map(Vec::as_slice) {
-        Some([from]) => Some(*from),
-        _ => None,
-    };
-    let mut known = Vec::with_capacity(function.blocks.len());
-    for at in 0..function.blocks.len() {
-        let mut facts = Vec::new();
-        let (mut here, mut seen) = (at, vec![at]);
-        while let Some(from) = only_way_in(here).filter(|from| !seen.contains(from)) {
-            facts.extend(function.blocks.get(from).and_then(|block| comparison_along(block, here)));
-            seen.push(from);
-            here = from;
-        }
-        known.push(facts);
-    }
-    known
-}
-
-/// The comparison a block's branch made, and which way it came out on the way to `to`.
-fn comparison_along(from: &Block, to: usize) -> Option<(BinOp, Operand, Operand, bool)> {
+/// The comparison a block's branch made, which way it came out on the way to `to`, and where in
+/// the block it was made.
+fn comparison_along(from: &Block, to: usize) -> Option<(BinOp, Operand, Operand, bool, usize)> {
     let Terminator::Branch { cond: Operand::Local(cond), then, otherwise } = &from.end else { return None };
     let holds = if then.0 == to && otherwise.0 != to {
         true
@@ -1294,11 +1369,25 @@ fn comparison_along(from: &Block, to: usize) -> Option<(BinOp, Operand, Operand,
     } else {
         return None;
     };
-    from.insts.iter().rev().find_map(|inst| match &inst.kind {
+    from.insts.iter().enumerate().rev().find_map(|(at, inst)| match &inst.kind {
         InstKind::Binary { dest, op, lhs, rhs } if dest == cond => {
-            Some((*op, lhs.clone(), rhs.clone(), holds))
+            Some((*op, lhs.clone(), rhs.clone(), holds, at))
         }
         _ => None,
+    })
+}
+
+/// Whether anything in a block after the instruction at `at` may write a local: as what it
+/// gives, as what it changes in place, or as what it hands a call or a builtin that may change it.
+fn written_after(block: &Block, at: usize, local: LocalId) -> bool {
+    block.insts.iter().skip(at + 1).any(|inst| match &inst.kind {
+        InstKind::SetField { object, .. } | InstKind::SetIndex { object, .. } if *object == local => true,
+        InstKind::Call { args, .. } | InstKind::Builtin { args, .. }
+            if args.contains(&Operand::Local(local)) =>
+        {
+            true
+        }
+        other => other.dest() == Some(local),
     })
 }
 

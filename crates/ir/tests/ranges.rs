@@ -266,3 +266,11 @@ fn every_fact_holds_while_the_kernels_and_examples_run() {
     assert!(programs >= 20, "only {programs} programs ran");
     assert!(checks > 100_000, "only {checks} facts were checked");
 }
+
+#[test]
+fn debug_comprehensions() {
+    let file = std::env::var("DEBUG_FILE").unwrap_or_else(|_| "bench/kernels/comprehensions.fen".to_owned());
+    let source = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").join(file)).unwrap();
+    let program = lowered(&source).unwrap();
+    let _ = Ranges::of(&program);
+}

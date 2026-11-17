@@ -48,6 +48,11 @@ const GROWTHS_BEFORE_WIDENING: usize = 4;
 /// taken as unknown.
 const MOST_ROUNDS: usize = 24;
 
+/// Where an int's least value that's still falling stops before it's let go: 0, which keeps
+/// what isn't negative, and -1, which a missing index is often written as. Each is passed at most
+/// once, so widening still ends.
+const INT_FLOORS: [i64; 2] = [0, -1];
+
 /// The changes to a list that keep its items.
 const KEEPS_ITEMS: [&str; 2] = ["list.sort", "list.reverse"];
 
@@ -156,7 +161,7 @@ impl Fact {
         match (self, newer) {
             (Fact::Unset, known) | (known, Fact::Unset) => known.clone(),
             (Fact::Int(low, high), Fact::Int(new_low, new_high)) => Fact::Int(
-                if new_low < low { i64::MIN } else { *low },
+                if new_low < low { INT_FLOORS.into_iter().find(|floor| floor <= new_low).unwrap_or(i64::MIN) } else { *low },
                 if new_high > high { i64::MAX } else { *high },
             ),
             (Fact::Float(old), Fact::Float(new)) => {
@@ -164,7 +169,11 @@ impl Fact {
                     return Fact::Float(*new);
                 }
                 Fact::Float(Float {
-                    low: if new.low < old.low { f64::NEG_INFINITY } else { old.low },
+                    low: if new.low < old.low {
+                        if new.low >= 0.0 { 0.0 } else { f64::NEG_INFINITY }
+                    } else {
+                        old.low
+                    },
                     high: if new.high > old.high { f64::INFINITY } else { old.high },
                     nan: old.nan || new.nan,
                 })
@@ -564,6 +573,8 @@ struct Walk<'w, 'p> {
     entry_grew: Vec<BTreeMap<usize, usize>>,
     /// The locals let go where each block starts.
     let_go: Vec<BTreeSet<usize>>,
+    /// How many rounds something grew where each block starts.
+    block_grew: Vec<usize>,
     /// How many times each local's fact grew, for widening.
     grew: Vec<usize>,
     /// Each loop count's local, with its limit's and whether it counts down.
@@ -636,6 +647,7 @@ impl<'w, 'p> Walk<'w, 'p> {
             entries: vec![None; blocks],
             entry_grew: vec![BTreeMap::new(); blocks],
             let_go: vec![BTreeSet::new(); blocks],
+            block_grew: vec![0; blocks],
             grew: vec![0; function.locals.len()],
             counts: function.counts.iter().map(|count| (count.count.0, (count.stop, count.down))).collect(),
             starts: BTreeMap::new(),
@@ -657,6 +669,9 @@ impl<'w, 'p> Walk<'w, 'p> {
     /// One walk over every block. With `last`, it also notes what checks can be left out, what
     /// calls give, and what's given back. Says whether anything moved.
     fn round(&mut self, last: bool) -> bool {
+        if self.debug {
+            eprintln!("  ROUND last={last}");
+        }
         let mut moved = false;
         self.noting = last;
         if last {
@@ -727,25 +742,33 @@ impl<'w, 'p> Walk<'w, 'p> {
             state = self.joined(before.clone(), &state);
         }
         let before = before.unwrap_or_default();
+        // A block where something has grown in a few rounds widens whatever grows there from then
+        // on, as far as it can go: counted by block, not by local, as values that go round several
+        // locals in turn, like `sum`'s eight running totals, grow each local only every few rounds.
+        let widening = self.block_grew.get(block).copied().unwrap_or(0) >= GROWTHS_BEFORE_WIDENING;
+        let mut grew = false;
         for (local, fact) in &mut state {
             let Some(old) = before.get(local) else { continue };
             if *fact == *old {
                 continue;
             }
+            grew = true;
             let Some(times) = self.entry_grew.get_mut(block).map(|grew| grew.entry(*local).or_insert(0))
             else {
                 continue;
             };
             *times += 1;
-            // Grown a few times: what's still moving goes as far as it can. Still moving after
-            // that, as a struct's or a list's can, it's let go.
+            // Still growing after it's been widened, as a struct's or a list's can, it's let go.
             if *times > 2 * GROWTHS_BEFORE_WIDENING {
                 if let Some(let_go) = self.let_go.get_mut(block) {
                     let_go.insert(*local);
                 }
-            } else if *times > GROWTHS_BEFORE_WIDENING {
+            } else if widening {
                 *fact = old.widen(fact);
             }
+        }
+        if grew && let Some(count) = self.block_grew.get_mut(block) {
+            *count += 1;
         }
         let let_go = self.let_go.get(block).cloned().unwrap_or_default();
         state.retain(|local, _| !let_go.contains(local));

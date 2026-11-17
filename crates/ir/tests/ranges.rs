@@ -272,6 +272,18 @@ fn debug_comprehensions() {
     let file = std::env::var("DEBUG_FILE").unwrap_or_else(|_| "bench/kernels/comprehensions.fen".to_owned());
     let source = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").join(file)).unwrap();
     let program = lowered(&source).unwrap();
+    if let Ok(range) = std::env::var("DEBUG_BLOCKS") {
+        let (from, to) = range.split_once('-').unwrap();
+        let (from, to): (usize, usize) = (from.parse().unwrap(), to.parse().unwrap());
+        let main = program.functions.iter().find(|f| f.name == "main").unwrap();
+        for (at, block) in main.blocks.iter().enumerate().skip(from).take(to - from) {
+            eprintln!("BLOCK {at}: end {:?}", block.end);
+            for inst in &block.insts {
+                eprintln!("    {:?}", inst.kind);
+            }
+        }
+        return;
+    }
     let _ = Ranges::of(&program);
 }
 

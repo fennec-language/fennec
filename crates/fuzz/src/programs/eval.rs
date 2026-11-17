@@ -2150,6 +2150,20 @@ impl Machine {
                 let moved = if way == RefWay::IndexMoved { " 1" } else { "" };
                 let _ = writeln!(self.out, "{} {}{moved}", digest(&named), digest(&leaf("z")));
             }
+            RefWay::ForRefWhile | RefWay::ForRefElif | RefWay::ForRefAnd => {
+                // The first tag grows, and the `?` after it fails with its length, which the
+                // case puts back with the change.
+                match &mut named {
+                    Named::Leaf(name) => name.push_str(text),
+                    Named::Pair(_, _, _, tags) => {
+                        if let Some(tag) = tags.first_mut() {
+                            tag.push_str(text);
+                            let _ = writeln!(self.out, "refused {}", tag.chars().count());
+                        }
+                    }
+                }
+                let _ = writeln!(self.out, "{}", digest(&named));
+            }
             RefWay::Guarded => {
                 match &mut named {
                     Named::Pair(_, _, label, tags) if label.chars().count() < 3 => {

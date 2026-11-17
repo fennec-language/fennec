@@ -799,11 +799,26 @@ pub(crate) enum RefWay {
     /// The index of what the `match` is over changed in the case, which still goes back where
     /// it matched.
     IndexMoved,
+    /// A `for ref` over the case's `ref` list changing its item, then a `?` failing in a `while`
+    /// condition: the item's change wasn't put back (#2025).
+    ForRefWhile,
+    /// The same, the `?` failing in a later `elif`.
+    ForRefElif,
+    /// The same, the `?` failing after an `and`.
+    ForRefAnd,
 }
 
 /// Every `RefWay`.
-pub(crate) const REF_WAYS: [RefWay; 5] =
-    [RefWay::Deep, RefWay::NewValue, RefWay::Shadowed, RefWay::Guarded, RefWay::IndexMoved];
+pub(crate) const REF_WAYS: [RefWay; 8] = [
+    RefWay::Deep,
+    RefWay::NewValue,
+    RefWay::Shadowed,
+    RefWay::Guarded,
+    RefWay::IndexMoved,
+    RefWay::ForRefWhile,
+    RefWay::ForRefElif,
+    RefWay::ForRefAnd,
+];
 
 /// How a `Shelved` step changes the pouch.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

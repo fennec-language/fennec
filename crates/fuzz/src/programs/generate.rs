@@ -77,8 +77,9 @@ const LOOKUPS_SWAPPED: bool = true;
 
 /// Whether random programs write a `match` with `ref` each way the compiled program put back wrong
 /// or couldn't build (`RefWay`): three `match`es deep, a whole new value through a pattern naming
-/// its fields out of order, a `ref` name a parameter has too, a guard reading a `ref` name, and
-/// the index of what's matched changed in the case. The oracle found them, held to the compiled
+/// its fields out of order, a `ref` name a parameter has too, a guard reading a `ref` name, the
+/// index of what's matched changed in the case, and a `for ref` in the case whose item's change a
+/// `?` failing in a `while` condition, a later `elif` or after an `and` lost (#2025). The oracle found them, held to the compiled
 /// program. Off until the checker's fix, which puts each case back by its fields' names
 /// (`claude/case-ref-put-back`), lands, and on with it.
 const REF_CASES: bool = false;

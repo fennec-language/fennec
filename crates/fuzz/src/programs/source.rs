@@ -803,6 +803,27 @@ fn ref_cased_written(casing: &RefCasing) -> String {
              case .Leaf(ref at):\n            at += \"{text}\"\n\n"
         );
     }
+    let failed = match way {
+        RefWay::ForRefWhile => Some(format!("while ref_failing{id}(len(tag))?:\n                    pass")),
+        RefWay::ForRefElif => Some(format!(
+            "if len(tag) == 0:\n                    pass\n                elif ref_failing{id}(len(tag))?:\n                    pass"
+        )),
+        RefWay::ForRefAnd => {
+            Some(format!("if len(tag) > 0 and ref_failing{id}(len(tag))?:\n                    pass"))
+        }
+        _ => None,
+    };
+    if let Some(failed) = &failed {
+        let _ = write!(
+            out,
+            "def ref_failing{id}(count: int) -> bool fails Refused:\n    if count > 0:\n        \
+             fail Refused(code=count)\n    return False\n\n\
+             def ref_forred{id}(ref named: Named) fails Refused:\n    match named:\n        \
+             case .Pair(_, _, _, ref tags):\n            for ref tag in tags:\n                \
+             tag += \"{text}\"\n                {failed}\n        \
+             case .Leaf(ref name):\n            name += \"{text}\"\n\n"
+        );
+    }
     let _ = writeln!(out, "def ref_cased{id}(stdout: Stdout):");
     let lines: Vec<String> = match way {
         RefWay::Deep => vec![
@@ -859,6 +880,12 @@ fn ref_cased_written(casing: &RefCasing) -> String {
             "        at += 1".to_owned(),
             format!("        name += \"{text}\""),
             "stdout.print(named_digest(row[0]), named_digest(row[1]), at)".to_owned(),
+        ],
+        RefWay::ForRefWhile | RefWay::ForRefElif | RefWay::ForRefAnd => vec![
+            format!("mut named = {start}"),
+            format!("ref_forred{id}(ref named) except why:"),
+            "    stdout.print(\"refused\", why.code)".to_owned(),
+            "stdout.print(named_digest(named))".to_owned(),
         ],
     };
     for line in lines {

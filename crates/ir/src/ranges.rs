@@ -400,10 +400,6 @@ impl Ranges {
                     None => settled = false,
                 }
             }
-            if std::env::var("RANGES_DEBUG").is_ok() {
-                eprintln!("ROUND next params {:?} returns {:?}", next.params, next.returns);
-                eprintln!("FIELDS {:?} OUTSIDE {:?}", world.fields, world.outside);
-            }
             if !world.take(next) {
                 // A function's walk that never settled ended on facts still moving: neither what it
                 // found nor what it handed its callees can be trusted.
@@ -546,15 +542,7 @@ impl World<'_> {
     /// lent, in `next`. None when its walk is still moving after every round.
     fn function(&self, function: &Function, next: &mut Next) -> Option<FunctionRanges> {
         let mut walk = Walk::new(self, function);
-        walk.debug = std::env::var("RANGES_DEBUG_FN").is_ok_and(|name| name == function.name);
         let settled = (0..MOST_ROUNDS).any(|_| !walk.round(false));
-        if !settled && std::env::var("RANGES_DEBUG").is_ok() {
-            walk.debug = true;
-            walk.round(false);
-            walk.round(false);
-            walk.debug = false;
-            eprintln!("UNSETTLED {}", function.name);
-        }
         // The last round, with nothing moving, writes what's found.
         walk.round(true);
         walk.hand_over(next);
@@ -608,7 +596,6 @@ struct Walk<'w, 'p> {
     /// Whether this is the last round, which notes what checks can be left out, what calls
     /// give, and what's given back.
     noting: bool,
-    debug: bool,
 }
 
 impl<'w, 'p> Walk<'w, 'p> {
@@ -674,7 +661,6 @@ impl<'w, 'p> Walk<'w, 'p> {
             puts: vec![Fact::Unset; function.params],
             fields: BTreeMap::new(),
             noting: false,
-            debug: false,
         }
     }
 
@@ -686,9 +672,6 @@ impl<'w, 'p> Walk<'w, 'p> {
     /// One walk over every block. With `last`, it also notes what checks can be left out, what
     /// calls give, and what's given back. Says whether anything moved.
     fn round(&mut self, last: bool) -> bool {
-        if self.debug {
-            eprintln!("  ROUND last={last}");
-        }
         let mut moved = false;
         self.noting = last;
         if last {
@@ -700,23 +683,14 @@ impl<'w, 'p> Walk<'w, 'p> {
         for at in self.order.clone() {
             let Some(block) = self.function.blocks.get(at) else { continue };
             let Some(mut state) = self.entering(at) else { continue };
-            if self.debug {
-                eprintln!("  enter {at} last={last}: {state:?} param0={:?}", self.found.locals.first());
-            }
             for (place, inst) in block.insts.iter().enumerate() {
                 moved |= self.step(&inst.kind, &mut state, (at, place));
             }
             if last && let Terminator::Return(Some(value)) = &block.end {
                 let given = self.read(value, &state, at);
-                if self.debug {
-                    eprintln!("  return from {at}: {given:?}");
-                }
                 self.returned = self.returned.join(&given);
             }
             let ended = Some(state);
-            if self.debug && self.ends.get(at) != Some(&ended) {
-                eprintln!("  block {at} end moved: was {:?}\n    now {:?}", self.ends.get(at), ended);
-            }
             if self.ends.get(at) != Some(&ended) {
                 moved = true;
                 if let Some(end) = self.ends.get_mut(at) {
@@ -891,9 +865,6 @@ impl<'w, 'p> Walk<'w, 'p> {
         let settled = if grew >= GROWTHS_BEFORE_WIDENING { old.widen(&joined) } else { joined };
         if let Some(slot) = self.grew.get_mut(local.0) {
             *slot += 1;
-        }
-        if self.debug {
-            eprintln!("  local {} grew {:?} -> {:?}", local.0, self.found.locals.get(local.0), settled);
         }
         if let Some(slot) = self.found.locals.get_mut(local.0) {
             *slot = settled;

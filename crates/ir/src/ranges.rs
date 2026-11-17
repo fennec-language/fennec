@@ -53,8 +53,15 @@ const MOST_ROUNDS: usize = 24;
 /// once, so widening still ends.
 const INT_FLOORS: [i64; 2] = [0, -1];
 
-/// The changes to a list that keep its items.
+/// The changes to a list that keep its items, and its length.
 const KEEPS_ITEMS: [&str; 2] = ["list.sort", "list.reverse"];
+
+/// The changes to a list that put nothing new in it: they take items out or move them about.
+const ADDS_NOTHING: [&str; 6] =
+    ["list.sort", "list.reverse", "list.pop", "list.clear", "list.remove", "list.swap"];
+
+/// The builtins that give a collection's or a string's length.
+const LENGTHS: [&str; 5] = ["len", "list.len", "dict.len", "set.len", "str.len"];
 
 /// The largest float that `int(x)` can take without overflowing: 2^63 is just past `i64::MAX`.
 const INT_CEILING: f64 = 9_223_372_036_854_775_808.0;
@@ -161,7 +168,11 @@ impl Fact {
         match (self, newer) {
             (Fact::Unset, known) | (known, Fact::Unset) => known.clone(),
             (Fact::Int(low, high), Fact::Int(new_low, new_high)) => Fact::Int(
-                if new_low < low { INT_FLOORS.into_iter().find(|floor| floor <= new_low).unwrap_or(i64::MIN) } else { *low },
+                if new_low < low {
+                    INT_FLOORS.into_iter().find(|floor| floor <= new_low).unwrap_or(i64::MIN)
+                } else {
+                    *low
+                },
                 if new_high > high { i64::MAX } else { *high },
             ),
             (Fact::Float(old), Fact::Float(new)) => {
@@ -497,8 +508,8 @@ impl World<'_> {
         self.params.get(&function.name).and_then(|params| params.get(at)).cloned().unwrap_or(Fact::Unset)
     }
 
-    /// Whether what every write gives a struct's field is followed: an int or float field of a
-    /// struct the program makes all of, and only its own code changes.
+    /// Whether what every write gives a struct's field is followed: an int or float field, or a
+    /// list of them, of a struct the program makes all of, and only its own code changes.
     fn followed_field(&self, name: &str, at: usize) -> bool {
         if self.outside.contains(name) {
             return false;
@@ -506,7 +517,11 @@ impl World<'_> {
         let Some(def) = self.program.structs.iter().find(|def| def.name == name && !def.shared) else {
             return false;
         };
-        def.fields.get(at).is_some_and(|(_, ty)| matches!(ty, Type::Int | Type::Float))
+        def.fields.get(at).is_some_and(|(_, ty)| match ty {
+            Type::Int | Type::Float => true,
+            Type::List(item) => matches!(**item, Type::Int | Type::Float),
+            _ => false,
+        })
     }
 
     /// The struct and the place of the field a write along `path` from a value of type `ty`
@@ -972,12 +987,10 @@ impl<'w, 'p> Walk<'w, 'p> {
             InstKind::SetIndex { object, path, index, value } => {
                 self.note_index(&Operand::Local(*object), index, path.is_empty(), state, place);
                 let value = self.read(value, state, block);
-                let item = self.function.locals.get(object.0).and_then(|local| match &local.ty {
-                    Type::List(item) => Some((**item).clone()),
-                    _ => None,
-                });
-                if let Some((name, at)) = item.and_then(|item| self.world.field_at(&item, path)) {
-                    self.note_field(&name, at, &value);
+                // An item set in a list a struct's field holds, along `path` from the local.
+                let ty = self.function.locals.get(object.0).map(|local| local.ty.clone());
+                if let Some((name, at)) = ty.and_then(|ty| self.world.field_at(&ty, path)) {
+                    self.note_field(&name, at, &Fact::List(Box::new(value.clone())));
                 }
                 moved |= self.set_index(*object, path.is_empty(), &value, state);
             }
@@ -1098,12 +1111,17 @@ impl<'w, 'p> Walk<'w, 'p> {
             return;
         }
         match name {
-            "list.append" => {
-                let item = given.get(1).cloned().unwrap_or(Fact::Any);
+            "list.append" | "list.insert" | "list.extend" => {
+                let item = match name {
+                    "list.append" => given.get(1).cloned(),
+                    "list.insert" => given.get(2).cloned(),
+                    _ => given.get(1).map(Fact::items),
+                };
+                let item = item.unwrap_or(Fact::Any);
                 Self::hold(state, *first, item.clone(), false);
                 self.note_put(*first, &item);
             }
-            kept if KEEPS_ITEMS.contains(&kept) => {}
+            kept if ADDS_NOTHING.contains(&kept) => {}
             _ => {
                 Self::hold(state, *first, Fact::Any, true);
                 self.note_put(*first, &Fact::Any);
@@ -1118,7 +1136,7 @@ impl<'w, 'p> Walk<'w, 'p> {
             return Fact::Unset;
         }
         match (name, given) {
-            ("list.len" | "len", _) => Fact::Int(0, i64::MAX),
+            (length, _) if LENGTHS.contains(&length) => Fact::Int(0, i64::MAX),
             ("int", [Fact::Float(float)]) => {
                 let fits =
                     !float.nan && !float.empty() && float.low > -INT_CEILING && float.high < INT_CEILING;

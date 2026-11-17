@@ -350,6 +350,8 @@ impl Ranges {
         let functions: HashMap<&str, &Function> =
             every(program).map(|function| (function.name.as_str(), function)).collect();
         let other_ways = called_other_ways(program);
+        let closures = closures(program);
+        let outside = outside_structs(program, &other_ways, &closures);
         let sets_every: HashMap<&str, Vec<bool>> =
             functions.iter().map(|(name, function)| (*name, sets_every_item(function))).collect();
         let mut world = World {
@@ -360,6 +362,9 @@ impl Ranges {
             leaves: BTreeMap::new(),
             sets_every: &sets_every,
             other_ways: &other_ways,
+            closures: &closures,
+            outside: &outside,
+            fields: BTreeMap::new(),
             grew: BTreeMap::new(),
         };
         let mut found = BTreeMap::new();
@@ -374,6 +379,9 @@ impl Ranges {
                     }
                     None => settled = false,
                 }
+            }
+            if std::env::var("RANGES_DEBUG").is_ok() {
+                eprintln!("ROUND next params {:?} returns {:?}", next.params, next.returns);
             }
             if !world.take(next) {
                 // A function's walk that never settled ended on facts still moving: neither what it
@@ -398,6 +406,14 @@ struct World<'p> {
     leaves: BTreeMap<String, Vec<Option<Leaves>>>,
     sets_every: &'p HashMap<&'p str, Vec<bool>>,
     other_ways: &'p HashSet<&'p str>,
+    /// Each function only ever reached through a closure, with how many of its first parameters
+    /// every closure made of it captures.
+    closures: &'p HashMap<&'p str, usize>,
+    /// The structs whose values can come from outside the program's own code, or be changed
+    /// there, so what its writes give a field isn't all a field can hold.
+    outside: &'p HashSet<String>,
+    /// What every write in the program gives each followed struct field, by struct and place.
+    fields: BTreeMap<(String, usize), Fact>,
     /// How many times each fact across functions has grown, by what it's of, for widening.
     grew: BTreeMap<(String, usize, u8), usize>,
 }
@@ -408,6 +424,7 @@ struct Next {
     params: BTreeMap<String, Vec<Fact>>,
     returns: BTreeMap<String, Fact>,
     puts: BTreeMap<String, Vec<Fact>>,
+    fields: BTreeMap<(String, usize), Fact>,
 }
 
 impl World<'_> {
@@ -439,6 +456,10 @@ impl World<'_> {
             let old = self.returns.entry(name.clone()).or_insert(Fact::Unset);
             merge((name, 0, 1), old, &fact);
         }
+        for ((name, at), fact) in next.fields {
+            let old = self.fields.entry((name.clone(), at)).or_insert(Fact::Unset);
+            merge((name, at, 3), old, &fact);
+        }
         for (name, puts) in next.puts {
             let every = self.sets_every.get(name.as_str()).cloned().unwrap_or_default();
             let known = self.leaves.entry(name.clone()).or_default();
@@ -458,10 +479,41 @@ impl World<'_> {
 
     /// What's known of a parameter of a function, from every call that gives it one.
     fn param(&self, function: &Function, at: usize) -> Fact {
-        if self.other_ways.contains(function.name.as_str()) {
+        // A closure's first parameters are what each closure made of it captured, and the rest are
+        // what whatever calls the closure gives it.
+        let captured = self.closures.get(function.name.as_str()).copied().unwrap_or(0);
+        if self.other_ways.contains(function.name.as_str()) && at >= captured {
             return Fact::Any;
         }
         self.params.get(&function.name).and_then(|params| params.get(at)).cloned().unwrap_or(Fact::Unset)
+    }
+
+    /// Whether what every write gives a struct's field is followed: an int or float field of a
+    /// struct the program makes all of, and only its own code changes.
+    fn followed_field(&self, name: &str, at: usize) -> bool {
+        if self.outside.contains(name) {
+            return false;
+        }
+        let Some(def) = self.program.structs.iter().find(|def| def.name == name && !def.shared) else {
+            return false;
+        };
+        def.fields.get(at).is_some_and(|(_, ty)| matches!(ty, Type::Int | Type::Float))
+    }
+
+    /// The struct and the place of the field a write along `path` from a value of type `ty`
+    /// ends at.
+    fn field_at(&self, ty: &Type, path: &[String]) -> Option<(String, usize)> {
+        let (last, through) = path.split_last()?;
+        let mut ty = ty.clone();
+        for name in through {
+            let Type::Named(owner) = &ty else { return None };
+            let def = self.program.structs.iter().find(|def| &def.name == owner)?;
+            ty = def.fields.iter().find(|(field, _)| field == name)?.1.clone();
+        }
+        let Type::Named(owner) = &ty else { return None };
+        let def = self.program.structs.iter().find(|def| &def.name == owner)?;
+        let at = def.fields.iter().position(|(field, _)| field == last)?;
+        Some((owner.clone(), at))
     }
 
     /// Works out what's known in one function, given what's known across functions, and puts
@@ -469,6 +521,7 @@ impl World<'_> {
     /// lent, in `next`. None when its walk is still moving after every round.
     fn function(&self, function: &Function, next: &mut Next) -> Option<FunctionRanges> {
         let mut walk = Walk::new(self, function);
+        walk.debug = std::env::var("RANGES_DEBUG_FN").is_ok_and(|name| name == function.name);
         let settled = (0..MOST_ROUNDS).any(|_| !walk.round(false));
         if !settled && std::env::var("RANGES_DEBUG").is_ok() {
             walk.debug = true;
@@ -495,6 +548,9 @@ struct Walk<'w, 'p> {
     function: &'w Function,
     /// The blocks that lead to each block.
     comes_from: Vec<Vec<usize>>,
+    /// The blocks the function's start reaches, each after every block that leads to it but by
+    /// going round a loop: so a round sees what each way in left before it walks a block.
+    order: Vec<usize>,
     /// The locals followed through the function, each of which can hold less somewhere than every
     /// write gives it: one written more than once, or one a branch compares. Which these are
     /// depends only on the code, so what's carried never comes and goes from round to round.
@@ -520,6 +576,8 @@ struct Walk<'w, 'p> {
     calls: BTreeMap<String, Vec<Fact>>,
     returned: Fact,
     puts: Vec<Fact>,
+    /// What's written to each followed struct field, by struct and field place.
+    fields: BTreeMap<(String, usize), Fact>,
     /// Whether this is the last round, which notes what checks can be left out, what calls
     /// give, and what's given back.
     noting: bool,
@@ -572,6 +630,7 @@ impl<'w, 'p> Walk<'w, 'p> {
             world,
             function,
             comes_from,
+            order: walk_order(function),
             followed,
             ends: vec![None; blocks],
             entries: vec![None; blocks],
@@ -584,6 +643,7 @@ impl<'w, 'p> Walk<'w, 'p> {
             calls: BTreeMap::new(),
             returned: Fact::Unset,
             puts: vec![Fact::Unset; function.params],
+            fields: BTreeMap::new(),
             noting: false,
             debug: false,
         }
@@ -601,17 +661,24 @@ impl<'w, 'p> Walk<'w, 'p> {
         self.noting = last;
         if last {
             self.calls.clear();
+            self.fields.clear();
             self.returned = Fact::Unset;
             self.puts = vec![Fact::Unset; self.function.params];
         }
-        for at in 0..self.function.blocks.len() {
+        for at in self.order.clone() {
             let Some(block) = self.function.blocks.get(at) else { continue };
-            let mut state = self.entering(at);
+            let Some(mut state) = self.entering(at) else { continue };
+            if self.debug {
+                eprintln!("  enter {at} last={last}: {state:?} param0={:?}", self.found.locals.first());
+            }
             for (place, inst) in block.insts.iter().enumerate() {
                 moved |= self.step(&inst.kind, &mut state, (at, place));
             }
             if last && let Terminator::Return(Some(value)) = &block.end {
                 let given = self.read(value, &state, at);
+                if self.debug {
+                    eprintln!("  return from {at}: {given:?}");
+                }
                 self.returned = self.returned.join(&given);
             }
             let ended = Some(state);
@@ -632,7 +699,7 @@ impl<'w, 'p> Walk<'w, 'p> {
     /// branch says on the way here, joined; or what the parameters are given where the function
     /// starts. It's joined with what the last round had here too, so it only grows, and a local's
     /// fact that keeps growing here is let go: so the walk settles.
-    fn entering(&mut self, block: usize) -> State {
+    fn entering(&mut self, block: usize) -> Option<State> {
         let mut state: Option<State> = None;
         if block == 0 {
             let mut start = State::new();
@@ -651,7 +718,8 @@ impl<'w, 'p> Walk<'w, 'p> {
                 Some(known) => self.joined(known, &along),
             });
         }
-        let mut state = state.unwrap_or_default();
+        // Nothing leads here yet, so nothing's known to reach it: it isn't walked this round.
+        let mut state = state?;
         let let_go = self.let_go.get(block).cloned().unwrap_or_default();
         state.retain(|local, _| !let_go.contains(local));
         let before = self.entries.get(block).cloned().flatten();
@@ -659,18 +727,24 @@ impl<'w, 'p> Walk<'w, 'p> {
             state = self.joined(before.clone(), &state);
         }
         let before = before.unwrap_or_default();
-        for (local, fact) in &state {
+        for (local, fact) in &mut state {
             let Some(old) = before.get(local) else { continue };
-            if *fact != *old {
-                let times = self.entry_grew.get_mut(block).map(|grew| grew.entry(*local).or_insert(0));
-                if let Some(times) = times {
-                    *times += 1;
-                    if *times > GROWTHS_BEFORE_WIDENING
-                        && let Some(let_go) = self.let_go.get_mut(block)
-                    {
-                        let_go.insert(*local);
-                    }
+            if *fact == *old {
+                continue;
+            }
+            let Some(times) = self.entry_grew.get_mut(block).map(|grew| grew.entry(*local).or_insert(0))
+            else {
+                continue;
+            };
+            *times += 1;
+            // Grown a few times: what's still moving goes as far as it can. Still moving after
+            // that, as a struct's or a list's can, it's let go.
+            if *times > 2 * GROWTHS_BEFORE_WIDENING {
+                if let Some(let_go) = self.let_go.get_mut(block) {
+                    let_go.insert(*local);
                 }
+            } else if *times > GROWTHS_BEFORE_WIDENING {
+                *fact = old.widen(fact);
             }
         }
         let let_go = self.let_go.get(block).cloned().unwrap_or_default();
@@ -678,7 +752,7 @@ impl<'w, 'p> Walk<'w, 'p> {
         if let Some(entry) = self.entries.get_mut(block) {
             *entry = Some(state.clone());
         }
-        state
+        Some(state)
     }
 
     /// Two ways into a block, joined: a list holds what it holds either way, and another local is
@@ -827,16 +901,23 @@ impl<'w, 'p> Walk<'w, 'p> {
                 }
                 moved |= self.write(*dest, &binary(*op, &left, &right), state);
             }
-            InstKind::Make { dest, fields, .. } => {
-                let fields = fields.iter().map(|field| self.read(field, state, block)).collect();
+            InstKind::Make { dest, type_name, fields } => {
+                let fields: Vec<Fact> = fields.iter().map(|field| self.read(field, state, block)).collect();
+                for (at, fact) in fields.iter().enumerate() {
+                    self.note_field(type_name, at, fact);
+                }
                 moved |= self.write(*dest, &Fact::Struct(fields), state);
             }
             InstKind::GetField { dest, object, field } => {
-                let fact = self.read(object, state, block).part(self.field_place(object, field));
+                let fact = self.field_read(object, field, state, block);
                 moved |= self.put(*dest, &fact, state);
             }
             InstKind::SetField { object, path, value } => {
                 let value = self.read(value, state, block);
+                let ty = self.function.locals.get(object.0).map(|local| local.ty.clone());
+                if let Some((name, at)) = ty.and_then(|ty| self.world.field_at(&ty, path)) {
+                    self.note_field(&name, at, &value);
+                }
                 let known = self.read(&Operand::Local(*object), state, block);
                 let changed = self.with_field(*object, &known, path, &value);
                 moved |= self.write(*object, &changed, state);
@@ -868,6 +949,13 @@ impl<'w, 'p> Walk<'w, 'p> {
             InstKind::SetIndex { object, path, index, value } => {
                 self.note_index(&Operand::Local(*object), index, path.is_empty(), state, place);
                 let value = self.read(value, state, block);
+                let item = self.function.locals.get(object.0).and_then(|local| match &local.ty {
+                    Type::List(item) => Some((**item).clone()),
+                    _ => None,
+                });
+                if let Some((name, at)) = item.and_then(|item| self.world.field_at(&item, path)) {
+                    self.note_field(&name, at, &value);
+                }
                 moved |= self.set_index(*object, path.is_empty(), &value, state);
             }
             InstKind::Builtin { dest, name, args, changes } => {
@@ -884,6 +972,12 @@ impl<'w, 'p> Walk<'w, 'p> {
             InstKind::Constant { dest, name } => {
                 let fact = self.world.returns.get(name).cloned().unwrap_or(Fact::Any);
                 moved |= self.put(*dest, &fact, state);
+            }
+            InstKind::MakeClosure { dest, function, captures } => {
+                let given: Vec<Fact> =
+                    captures.iter().map(|capture| self.read(capture, state, block)).collect();
+                self.note_given(function, &given);
+                moved |= self.put(*dest, &Fact::Any, state);
             }
             other => {
                 if let Some(dest) = other.dest() {
@@ -1050,6 +1144,49 @@ impl<'w, 'p> Walk<'w, 'p> {
         }
     }
 
+    /// Notes, in the last round, what's written to a struct's field, by its place.
+    fn note_field(&mut self, name: &str, at: usize, fact: &Fact) {
+        if self.noting && self.world.followed_field(name, at) {
+            let known = self.fields.entry((name.to_owned(), at)).or_insert(Fact::Unset);
+            *known = known.join(fact);
+        }
+    }
+
+    /// What reading a field gives: what's known of the object's field, or, where that's nothing,
+    /// what every write of that field in the program gives it.
+    fn field_read(&self, object: &Operand, field: &str, state: &State, block: usize) -> Fact {
+        let at = self.field_place(object, field);
+        let fact = self.read(object, state, block).part(at);
+        if !matches!(fact, Fact::Any) {
+            return fact;
+        }
+        let Operand::Local(local) = object else { return fact };
+        let Some(Type::Named(name)) = self.function.locals.get(local.0).map(|local| &local.ty) else {
+            return fact;
+        };
+        match at {
+            Some(at) if self.world.followed_field(name, at) => {
+                self.world.fields.get(&(name.clone(), at)).cloned().unwrap_or(Fact::Unset)
+            }
+            _ => fact,
+        }
+    }
+
+    /// Notes, in the last round, what's given a function's first parameters: by a call, or as a
+    /// closure's captures.
+    fn note_given(&mut self, callee: &str, given: &[Fact]) {
+        if !self.noting {
+            return;
+        }
+        let params = self.calls.entry(callee.to_owned()).or_default();
+        if params.len() < given.len() {
+            params.resize(given.len(), Fact::Unset);
+        }
+        for (known, fact) in params.iter_mut().zip(given) {
+            *known = known.join(fact);
+        }
+    }
+
     /// A call by name: what it gives each parameter, what the lists it's lent hold after, and
     /// what it gives back. Says whether a local moved.
     fn call(
@@ -1061,15 +1198,7 @@ impl<'w, 'p> Walk<'w, 'p> {
         block: usize,
     ) -> bool {
         let given: Vec<Fact> = args.iter().map(|arg| self.read(arg, state, block)).collect();
-        if self.noting {
-            let params = self.calls.entry(callee.to_owned()).or_default();
-            if params.len() < given.len() {
-                params.resize(given.len(), Fact::Unset);
-            }
-            for (known, fact) in params.iter_mut().zip(&given) {
-                *known = known.join(fact);
-            }
-        }
+        self.note_given(callee, &given);
         let known = self.world.functions.get(callee);
         let lent = known.map(|function| function.mut_params.clone()).unwrap_or_default();
         let mut moved = false;
@@ -1121,7 +1250,122 @@ impl<'w, 'p> Walk<'w, 'p> {
             }
         }
         next.puts.insert(self.function.name.clone(), puts);
+        for (key, fact) in std::mem::take(&mut self.fields) {
+            let known = next.fields.entry(key).or_insert(Fact::Unset);
+            *known = known.join(&fact);
+        }
     }
+}
+
+/// The structs whose values can come from outside the program's own code, or be changed there:
+/// one a builtin gives back or changes in place, other than a collection giving back what the
+/// program put in it, or a parameter of a function something other than the program's own calls
+/// may call, beyond a closure's captures; and every struct inside one of those.
+fn outside_structs(
+    program: &Program,
+    other_ways: &HashSet<&str>,
+    closures: &HashMap<&str, usize>,
+) -> HashSet<String> {
+    let mut made_outside: Vec<Type> = Vec::new();
+    for function in every(program) {
+        for inst in function.blocks.iter().flat_map(|block| &block.insts) {
+            let InstKind::Builtin { dest, name, args, changes } = &inst.kind else { continue };
+            let holds = name == "Table"
+                || ["Table.", "list.", "dict.", "set."].iter().any(|prefix| name.starts_with(prefix));
+            if let Some(dest) = dest
+                && !holds
+                && let Some(local) = function.locals.get(dest.0)
+            {
+                made_outside.push(local.ty.clone());
+            }
+            if *changes
+                && let Some(Operand::Local(first)) = args.first()
+                && let Some(local) = function.locals.get(first.0)
+            {
+                made_outside.push(local.ty.clone());
+            }
+        }
+        if other_ways.contains(function.name.as_str()) {
+            let captured = closures.get(function.name.as_str()).copied().unwrap_or(0);
+            made_outside.extend(
+                function.locals.iter().take(function.params).skip(captured).map(|local| local.ty.clone()),
+            );
+        }
+    }
+    let mut outside = HashSet::new();
+    while let Some(ty) = made_outside.pop() {
+        named_in(&ty, &mut |name| {
+            if outside.insert(name.to_owned())
+                && let Some(def) = program.structs.iter().find(|def| def.name == name)
+            {
+                made_outside.extend(def.fields.iter().map(|(_, ty)| ty.clone()));
+            }
+        });
+    }
+    outside
+}
+
+/// Calls `found` with each struct or other named type `ty` names, however deep.
+fn named_in(ty: &Type, found: &mut dyn FnMut(&str)) {
+    match ty {
+        Type::Named(name) => found(name),
+        Type::List(inner)
+        | Type::Buffer(inner)
+        | Type::Array(inner, _)
+        | Type::Set(inner)
+        | Type::Iterator(inner)
+        | Type::Optional(inner)
+        | Type::Id(inner)
+        | Type::Table(inner) => named_in(inner, found),
+        Type::Dict(key, value) | Type::Result(key, value) => {
+            named_in(key, found);
+            named_in(value, found);
+        }
+        Type::Tuple(items) | Type::Union(items) => {
+            for item in items {
+                named_in(item, found);
+            }
+        }
+        Type::Generic(name, args) => {
+            found(name);
+            for arg in args {
+                named_in(arg, found);
+            }
+        }
+        Type::Arrow(params, returns) => {
+            for param in params {
+                named_in(param, found);
+            }
+            named_in(returns, found);
+        }
+        _ => {}
+    }
+}
+
+/// Each function only ever reached through a closure, with the fewest captures any closure made
+/// of it has: one also called by name, or a generator's, or `main`, gets nothing from them.
+fn closures(program: &Program) -> HashMap<&str, usize> {
+    let mut closures: HashMap<&str, usize> = HashMap::new();
+    let mut called: HashSet<&str> = HashSet::from(["main"]);
+    for def in &program.generators {
+        called.insert(def.name.as_str());
+        called.insert(def.resume.as_str());
+        called.extend(def.abandon.as_deref());
+    }
+    for inst in every(program).flat_map(|function| &function.blocks).flat_map(|block| &block.insts) {
+        match &inst.kind {
+            InstKind::MakeClosure { function, captures, .. } => {
+                let fewest = closures.entry(function.as_str()).or_insert(captures.len());
+                *fewest = (*fewest).min(captures.len());
+            }
+            InstKind::Call { function, .. } => {
+                called.insert(function.as_str());
+            }
+            _ => {}
+        }
+    }
+    closures.retain(|name, _| !called.contains(name));
+    closures
 }
 
 /// What's known about the result of a unary operator.
@@ -1356,6 +1600,38 @@ fn negated(op: BinOp) -> Option<BinOp> {
         BinOp::Eq => BinOp::NotEq,
         _ => return None,
     })
+}
+
+/// The blocks the start of a function reaches, in reverse postorder: each after every block that
+/// leads to it, except along a way back round a loop.
+fn walk_order(function: &Function) -> Vec<usize> {
+    let mut seen = vec![false; function.blocks.len()];
+    let mut finished = Vec::with_capacity(function.blocks.len());
+    // Each block on the way down, with how many of its targets have been looked at.
+    let mut stack: Vec<(usize, usize)> = Vec::new();
+    if let Some(first) = seen.first_mut() {
+        *first = true;
+        stack.push((0, 0));
+    }
+    while let Some((block, next)) = stack.last().copied() {
+        let targets = function.blocks.get(block).map(|found| found.end.targets()).unwrap_or_default();
+        if let Some(target) = targets.get(next) {
+            if let Some(top) = stack.last_mut() {
+                top.1 += 1;
+            }
+            if let Some(slot) = seen.get_mut(target.0)
+                && !*slot
+            {
+                *slot = true;
+                stack.push((target.0, 0));
+            }
+        } else {
+            finished.push(block);
+            stack.pop();
+        }
+    }
+    finished.reverse();
+    finished
 }
 
 /// The comparison a block's branch made, which way it came out on the way to `to`, and where in

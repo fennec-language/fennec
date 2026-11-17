@@ -274,3 +274,22 @@ fn debug_comprehensions() {
     let program = lowered(&source).unwrap();
     let _ = Ranges::of(&program);
 }
+
+#[test]
+fn debug_clamp() {
+    let kept = "from std.math import NAN\n\n\
+                def clamp(at: float) -> float:\n    if at > 10.0:\n        return 10.0\n    if at < 0.0:\n        return 0.0\n    return at\n\n\
+                def main(stdout: Stdout):\n    stdout.print(int(clamp(NAN)), int(clamp(4.5)))\n";
+    let program = lowered(kept).unwrap();
+    let clamp = program.functions.iter().find(|f| f.name == "main").unwrap();
+    for (at, block) in clamp.blocks.iter().enumerate() {
+        eprintln!(
+            "BLOCK {at}: {:?} end {:?}",
+            block.insts.iter().map(|i| format!("{:?}", i.kind)).collect::<Vec<_>>(),
+            block.end
+        );
+    }
+    let ranges = Ranges::of(&program);
+    eprintln!("CLAMP {:?}", ranges.function("clamp"));
+    eprintln!("MAIN {:?}", ranges.function("main"));
+}

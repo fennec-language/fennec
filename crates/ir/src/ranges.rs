@@ -402,6 +402,7 @@ impl Ranges {
             }
             if std::env::var("RANGES_DEBUG").is_ok() {
                 eprintln!("ROUND next params {:?} returns {:?}", next.params, next.returns);
+                eprintln!("FIELDS {:?} OUTSIDE {:?}", world.fields, world.outside);
             }
             if !world.take(next) {
                 // A function's walk that never settled ended on facts still moving: neither what it
@@ -637,10 +638,11 @@ impl<'w, 'p> Walk<'w, 'p> {
             for target in block.end.targets() {
                 let Some((_, lhs, rhs, _, _)) = comparison_along(block, target.0) else { continue };
                 for side in [lhs, rhs] {
-                    if let Operand::Local(local) = side
-                        && let Some(slot) = followed.get_mut(local.0)
-                    {
-                        *slot = true;
+                    let Operand::Local(local) = side else { continue };
+                    for same in same_as(block, local) {
+                        if let Some(slot) = followed.get_mut(same.0) {
+                            *slot = true;
+                        }
                     }
                 }
             }
@@ -827,9 +829,13 @@ impl<'w, 'p> Walk<'w, 'p> {
             if self.is_list(*local) || written_after(block, at, *local) {
                 continue;
             }
-            let known = self.read(side, &state, from);
             let other = self.read(other, &state, from);
-            narrowed.push((local.0, narrow(&known, op, &other, holds)));
+            // What a comparison says of a copy it says of what the copy was made of, and of every
+            // other copy of that, while none of them is written.
+            for same in same_as(block, *local) {
+                let known = self.read(&Operand::Local(same), &state, from);
+                narrowed.push((same.0, narrow(&known, op, &other, holds)));
+            }
         }
         state.extend(narrowed);
         state
@@ -856,10 +862,13 @@ impl<'w, 'p> Walk<'w, 'p> {
     /// A count's range where the loop's body reads it: from its first value to its limit, as
     /// `crate::facts` has it.
     fn count_range(&self, count: LocalId, stop: LocalId, down: bool, state: &State, block: usize) -> Fact {
-        let Some(first) = self.starts.get(&count.0).and_then(Fact::int) else { return Fact::Any };
-        let Some((stop_low, stop_high)) = self.read(&Operand::Local(stop), state, block).int() else {
-            return Fact::Any;
-        };
+        let first = self.starts.get(&count.0).cloned().unwrap_or(Fact::Unset);
+        let stop = self.read(&Operand::Local(stop), state, block);
+        // Nothing reaches its first value or its limit yet, so nothing reaches it.
+        if matches!(first, Fact::Unset) || matches!(stop, Fact::Unset) {
+            return Fact::Unset;
+        }
+        let (Some(first), Some((stop_low, stop_high))) = (first.int(), stop.int()) else { return Fact::Any };
         if down {
             Fact::Int(stop_low.saturating_add(1).min(first.0), first.1)
         } else {
@@ -935,7 +944,7 @@ impl<'w, 'p> Walk<'w, 'p> {
             InstKind::Binary { dest, op, lhs, rhs } => {
                 let (left, right) = (self.read(lhs, state, block), self.read(rhs, state, block));
                 if self.noting {
-                    self.note_binary(*op, &left, &right, place);
+                    self.note_binary(*op, *dest, &left, &right, place);
                 }
                 moved |= self.write(*dest, &binary(*op, &left, &right), state);
             }
@@ -1063,12 +1072,7 @@ impl<'w, 'p> Walk<'w, 'p> {
     /// Notes a list's index known not negative, read or set straight into the list.
     fn note_index(&mut self, object: &Operand, index: &Operand, own_item: bool, state: &State, place: Place) {
         let Operand::Local(list) = object else { return };
-        if self.noting
-            && own_item
-            && self.is_list(*list)
-            && let Some((low, _)) = self.read(index, state, place.0).int()
-            && low >= 0
-        {
+        if self.noting && own_item && self.is_list(*list) && not_negative(&self.read(index, state, place.0)) {
             self.found.not_negative.insert(place);
         }
     }
@@ -1081,13 +1085,12 @@ impl<'w, 'p> Walk<'w, 'p> {
     }
 
     /// Notes what a `//`, `%`, `*` or float comparison can leave out.
-    fn note_binary(&mut self, op: BinOp, left: &Fact, right: &Fact, place: Place) {
+    fn note_binary(&mut self, op: BinOp, dest: LocalId, left: &Fact, right: &Fact, place: Place) {
         match op {
             BinOp::FloorDiv | BinOp::Mod | BinOp::Mul => {
-                if let (Some((left_low, _)), Some((right_low, _))) = (left.int(), right.int())
-                    && left_low >= 0
-                    && right_low >= 0
-                {
+                let ints =
+                    self.function.locals.get(dest.0).is_some_and(|local| matches!(local.ty, Type::Int));
+                if ints && not_negative(left) && not_negative(right) {
                     self.found.not_negative.insert(place);
                 }
             }
@@ -1313,8 +1316,10 @@ fn outside_structs(
             let InstKind::Builtin { dest, name, args, changes } = &inst.kind else { continue };
             let holds = name == "Table"
                 || ["Table.", "list.", "dict.", "set."].iter().any(|prefix| name.starts_with(prefix));
+            if holds {
+                continue;
+            }
             if let Some(dest) = dest
-                && !holds
                 && let Some(local) = function.locals.get(dest.0)
             {
                 made_outside.push(local.ty.clone());
@@ -1407,6 +1412,12 @@ fn closures(program: &Program) -> HashMap<&str, usize> {
     }
     closures.retain(|name, _| !called.contains(name));
     closures
+}
+
+/// Whether an int is known not to be negative. One nothing reaches can't be: an operation on it
+/// never runs, so what's said of its sides is never wrong.
+fn not_negative(fact: &Fact) -> bool {
+    matches!(fact, Fact::Unset) || fact.int().is_some_and(|(low, _)| low >= 0)
 }
 
 /// What's known about the result of a unary operator.
@@ -1692,6 +1703,38 @@ fn comparison_along(from: &Block, to: usize) -> Option<(BinOp, Operand, Operand,
         }
         _ => None,
     })
+}
+
+/// The locals that hold the same value as `local` where a block ends, itself included: each copy
+/// made in the block of one of them, or that one was made from, where nothing writes either after.
+fn same_as(block: &Block, local: LocalId) -> Vec<LocalId> {
+    let copies: Vec<(LocalId, LocalId)> = block
+        .insts
+        .iter()
+        .enumerate()
+        .filter_map(|(at, inst)| match &inst.kind {
+            InstKind::Copy { dest, value: Operand::Local(from) }
+                if !written_after(block, at, *dest) && !written_after(block, at, *from) =>
+            {
+                Some((*dest, *from))
+            }
+            _ => None,
+        })
+        .collect();
+    let mut same = vec![local];
+    let mut grew = true;
+    while grew {
+        grew = false;
+        for (dest, from) in &copies {
+            for (one, other) in [(dest, from), (from, dest)] {
+                if same.contains(one) && !same.contains(other) {
+                    same.push(*other);
+                    grew = true;
+                }
+            }
+        }
+    }
+    same
 }
 
 /// Whether anything in a block after the instruction at `at` may write a local: as what it

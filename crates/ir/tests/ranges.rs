@@ -275,7 +275,14 @@ fn debug_comprehensions() {
     if let Ok(range) = std::env::var("DEBUG_BLOCKS") {
         let (from, to) = range.split_once('-').unwrap();
         let (from, to): (usize, usize) = (from.parse().unwrap(), to.parse().unwrap());
-        let main = program.functions.iter().find(|f| f.name == "main").unwrap();
+        let wanted = std::env::var("DEBUG_FUNC").unwrap_or_else(|_| "main".to_owned());
+        let main = program.functions.iter().find(|f| f.name == wanted).unwrap();
+        eprintln!(
+            "PARAMS {} LOCALS {:?}",
+            main.params,
+            main.locals.iter().map(|l| format!("{:?}", l.ty)).collect::<Vec<_>>()
+        );
+        eprintln!("FACTS {:?}", Ranges::of(&program).function(&wanted));
         for (at, block) in main.blocks.iter().enumerate().skip(from).take(to - from) {
             eprintln!("BLOCK {at}: end {:?}", block.end);
             for inst in &block.insts {

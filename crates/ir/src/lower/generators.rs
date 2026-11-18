@@ -488,7 +488,6 @@ impl<'a> Lowering<'a> {
             FunctionInstance { base: self.base.clone(), name: key.clone(), subst: self.subst.clone() };
         let mut lifted = Lowering::new(&instance, self.context, self.body, Type::Unit);
         lifted.owner_passes_up = super::lists::owned_name(first);
-        let second_owned = super::lists::owned_name(second);
         lifted.begin_generator((**pair).clone());
         let params = vec![lifted.declare(FIRST, first_ty), lifted.declare(SECOND, second_ty.clone())];
         let other = params.get(1).copied().ok_or("`zip` lost an argument")?;
@@ -504,7 +503,7 @@ impl<'a> Lowering<'a> {
         let wanted = wanted.clone();
         lifted.looping(Over { names: &names, iter: &read, back: None }, span, |inner| {
             let item = inner.lookup(&each).ok_or("`zip` lost its item")?;
-            let taken = inner.next_of_second((other, second_owned), at, &wanted, span)?;
+            let taken = inner.next_of_second(other, at, &wanted, span)?;
             let dest = inner.temporary(tuple_ty);
             let fields = vec![Operand::Local(item), Operand::Local(taken)];
             inner.emit(InstKind::MakeTuple { dest, items: fields }, span);
@@ -518,40 +517,13 @@ impl<'a> Lowering<'a> {
         Ok(Operand::Local(dest))
     }
 
-    /// The next item of `zip`'s second, leaving the loop when it has run out. A generator there that
-    /// failed is passed up by the loop that owns it (`owned`), and one held anywhere else stops the
-    /// program, as it does as `zip`'s first: its failure can't be passed up from here, and isn't lost
-    /// (#2089).
-    fn next_of_second(
-        &mut self,
-        (other, owned): (LocalId, bool),
-        at: LocalId,
-        item: &Type,
-        span: Span,
-    ) -> Lowered<LocalId> {
+    /// The next item of `zip`'s second, leaving the loop when it has run out.
+    fn next_of_second(&mut self, other: LocalId, at: LocalId, item: &Type, span: Span) -> Lowered<LocalId> {
         let exit = self.loops.last().ok_or("`zip` outside its loop")?.exit;
         let more = self.temporary(Type::Bool);
         let source = Operand::Local(other);
         if matches!(self.local_type(other), Type::Iterator(_)) {
             self.emit(InstKind::Resume { dest: more, generator: source.clone(), known: None }, span);
-            let (then, done) = (self.new_block(), self.new_block());
-            self.finish(Terminator::Branch { cond: Operand::Local(more), then, otherwise: done });
-            self.current = done;
-            if owned {
-                self.finish(Terminator::Jump(exit));
-            } else {
-                let pc = self.temporary(Type::Int);
-                self.emit(InstKind::GetSlot { dest: pc, generator: source.clone(), slot: slot::PC }, span);
-                let failed = self.temporary(Type::Bool);
-                let (lhs, rhs) = (Operand::Local(pc), Operand::Int(FAILED));
-                self.emit(InstKind::Binary { dest: failed, op: BinOp::Eq, lhs, rhs }, span);
-                let stop = self.new_block();
-                self.finish(Terminator::Branch { cond: Operand::Local(failed), then: stop, otherwise: exit });
-                self.current = stop;
-                let message = "this function can't pass up a generator's failure".to_owned();
-                self.finish(Terminator::Stop { message, span });
-            }
-            self.current = then;
         } else {
             let length = self.temporary(Type::Int);
             let args = vec![source.clone()];
@@ -560,11 +532,9 @@ impl<'a> Lowering<'a> {
             let (lhs, rhs) = (Operand::Local(at), Operand::Local(length));
             self.emit(InstKind::Binary { dest: more, op: BinOp::Lt, lhs, rhs }, span);
         }
-        if !matches!(self.local_type(other), Type::Iterator(_)) {
-            let then = self.new_block();
-            self.finish(Terminator::Branch { cond: Operand::Local(more), then, otherwise: exit });
-            self.current = then;
-        }
+        let then = self.new_block();
+        self.finish(Terminator::Branch { cond: Operand::Local(more), then, otherwise: exit });
+        self.current = then;
         let taken = self.temporary(item.clone());
         if matches!(self.local_type(other), Type::Iterator(_)) {
             self.emit(InstKind::GetSlot { dest: taken, generator: source, slot: slot::ITEM }, span);

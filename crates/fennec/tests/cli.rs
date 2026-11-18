@@ -6259,8 +6259,9 @@ fn an_edit_build_makes_what_a_build_without_the_cache_makes() -> std::io::Result
 }
 
 /// With `FENNEC_CACHE_AUDIT=1`, a build writes each unit it uses again anyway, into what's thrown
-/// away, and fails if it doesn't come out as kept: its text, what it shares, and the numbers it
-/// asks for. So each of these edit builds checks every unit it uses again.
+/// away, and fails if it doesn't come out as kept: its text, what it shares, every kind it asks
+/// the layouts for, in order, and every read it makes. So each of these edit builds, one for
+/// every kind of edit, checks every unit it uses again. The first three edits use some again.
 #[test]
 fn an_edit_build_audited_writes_each_unit_it_uses_again_the_same() -> std::io::Result<()> {
     if !crate::llvm::ready() {
@@ -6279,7 +6280,7 @@ fn an_edit_build_audited_writes_each_unit_it_uses_again_the_same() -> std::io::R
     };
     let mut wrote = Vec::new();
     for (at, (what, changes)) in
-        [("the first build", &[][..])].into_iter().chain(EDITS.iter().copied().take(3)).enumerate()
+        [("the first build", &[][..])].into_iter().chain(EDITS.iter().copied()).enumerate()
     {
         let mut edited = EDITED_BASE.to_owned();
         for (from, to) in changes {
@@ -6291,7 +6292,7 @@ fn an_edit_build_audited_writes_each_unit_it_uses_again_the_same() -> std::io::R
         wrote.push((what, written_of(&built)));
     }
     assert!(
-        wrote.iter().skip(1).all(|(_, written)| written.is_some()),
+        wrote.iter().skip(1).take(3).all(|(_, written)| written.is_some()),
         "edits that used nothing again: {wrote:?}"
     );
     std::fs::remove_dir_all(&dir)?;

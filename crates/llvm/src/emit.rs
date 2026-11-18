@@ -269,8 +269,6 @@ pub struct Reuse<'r> {
     pub audit: bool,
     /// The index to keep for the next build, once emission has made it.
     pub keep: Option<Vec<u8>>,
-    /// How many units were used again.
-    pub reused: usize,
 }
 
 /// What can't be emitted yet says so, by function.
@@ -425,38 +423,39 @@ pub(crate) fn emit_keeping(
             && let Some(record) = using.usable(&function.name, &ir)
         {
             if using.audit {
-                audit_unit(function, &record, (&reads, threads), &layouts, &shared, (header, &attributes))?;
+                let kept_reads = using.reads_of(&record);
+                let unit_in = (&reads, threads, kept_reads.as_slice());
+                audit_unit(function, &record, unit_in, &layouts, &shared, (header, &attributes))?;
             }
-            layouts
-                .ask_again(&record.asked)
-                .ok_or_else(|| format!("`{}` was kept asking for what has no layout", function.name))?;
+            // Asked again, then added into a `Shared` of its own, which goes into what units
+            // share only once all of it is added. A unit kept with what can't be asked or added
+            // again as it was is written instead, as if it hadn't been kept, rather than failing
+            // this build and every one after it.
             let share = Share { added: Some(record.share.clone()) };
-            // Added as writing it added it: into a `Shared` of its own when the build checks
-            // what units keep, as a written unit is.
-            let mut wrote = checking.then(|| crate::share::settings_of(&shared));
-            share
-                .add_to(wrote.as_mut().unwrap_or(&mut shared), &layouts, &anchor_of)
-                .ok_or_else(|| format!("`{}` was kept with what it can't share now", function.name))?;
-            let hash = fennec_blake3::Hash(record.text);
-            units.push(Unit {
-                function: function.name.clone(),
-                text: String::new(),
-                hash,
-                huge: record.huge,
-            });
-            if let Some(wrote) = wrote {
+            let mut wrote = crate::share::settings_of(&shared);
+            let added = layouts
+                .ask_again(&record.asked)
+                .and_then(|()| share.add_to(&mut wrote, &layouts, &anchor_of));
+            if added.is_some() {
                 crate::share::merge(&mut shared, &wrote);
-                let reads = using.reads_of(&record);
-                kept.push(Kept {
+                units.push(Unit {
                     function: function.name.clone(),
-                    reads,
-                    share,
-                    asked: Some(record.asked.clone()),
-                    wrote,
+                    text: String::new(),
+                    hash: fennec_blake3::Hash(record.text),
+                    huge: record.huge,
                 });
+                if checking {
+                    kept.push(Kept {
+                        function: function.name.clone(),
+                        reads: using.reads_of(&record),
+                        share,
+                        asked: Some(record.asked.clone()),
+                        wrote,
+                    });
+                }
+                using.keep(record);
+                continue;
             }
-            using.keep(record);
-            continue;
         }
         if keeping {
             layouts.note_asked();
@@ -549,21 +548,24 @@ fn build_key(
 }
 
 /// Writes a unit a build is using again, into what's then thrown away, and checks it comes out as
-/// it was kept: its text, what it shares, and asking for no number the kept unit's asking didn't
-/// give already. `FENNEC_CACHE_AUDIT=1` has every unit used again checked.
+/// it was kept: its text, what it shares, every kind it asks the layouts for, in order, and every
+/// read it makes of the whole program. `FENNEC_CACHE_AUDIT=1` has every unit used again checked.
 fn audit_unit<'p>(
     function: &'p Function,
     record: &Record,
-    (reads, threads): (&Reads<'_, 'p>, bool),
+    (reads, threads, kept_reads): (&Reads<'_, 'p>, bool, &[(What, String)]),
     layouts: &Layouts,
     shared: &Shared,
     (header, attributes): (&str, &str),
 ) -> Result<(), String> {
     layouts.ask_again(&record.asked).ok_or("asking again failed")?;
-    let asked = layouts.fingerprint();
     let mut scratch = crate::share::settings_of(shared);
-    let (text, share) = unit(function, (reads, threads), layouts, &mut scratch, (header, attributes))?;
-    reads.take();
+    layouts.note_asked();
+    let made = unit(function, (reads, threads), layouts, &mut scratch, (header, attributes));
+    let read: BTreeSet<(What, String)> =
+        reads.take().into_iter().map(|(what, name)| (what, name.into_owned())).collect();
+    let asked = layouts.asked();
+    let (text, share) = made?;
     let text = if shared.facts == crate::Facts::Stripped { crate::facts::stripped(&text) } else { text };
     let name = &function.name;
     if *fennec_blake3::hash(text.as_bytes()).as_bytes() != record.text {
@@ -572,10 +574,15 @@ fn audit_unit<'p>(
     if share.added.as_ref() != Some(&record.share) {
         return Err(format!("the audit wrote `{name}` again and what it shares isn't what was kept"));
     }
-    if layouts.fingerprint() != asked {
+    // Every kind, in the order it was first asked for, whether something before had numbered it
+    // or not: a kind the kept asking leaves out could be one it later can't find.
+    if asked.as_ref() != Some(&record.asked) {
         return Err(format!(
-            "the audit wrote `{name}` again and it asked for a number its kept asking didn't"
+            "the audit wrote `{name}` again and it asked for other kinds than it kept, or in another order"
         ));
+    }
+    if read != kept_reads.iter().cloned().collect::<BTreeSet<_>>() {
+        return Err(format!("the audit wrote `{name}` again and it read other things than it kept"));
     }
     Ok(())
 }

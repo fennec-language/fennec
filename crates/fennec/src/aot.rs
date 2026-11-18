@@ -930,7 +930,6 @@ fn emitted_reusing(
         has_object: &has_object,
         audit: std::env::var("FENNEC_CACHE_AUDIT").as_deref() == Ok("1"),
         keep: None,
-        reused: 0,
     });
     let emit = |lowered: &fennec_ir::Program, cpu: fennec_llvm::Cpu| {
         fennec_llvm::emit_reusing(lowered, cpu, &mut reuse.borrow_mut())

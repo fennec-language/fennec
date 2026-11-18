@@ -227,7 +227,6 @@ impl<'u, 'r, 'w, 'p> Using<'u, 'r, 'w, 'p> {
         record.reads =
             reads.into_iter().map(|(what, name, value)| self.number_kept(what, name, value)).collect();
         self.keeping.units.push(record);
-        self.reuse.reused += 1;
     }
 
     /// Keeps a unit just written for next time, with what each read it made gives now. One that
@@ -283,33 +282,54 @@ impl<'u, 'r, 'w, 'p> Using<'u, 'r, 'w, 'p> {
     }
 }
 
-/// Each kind of read's number in an index.
-const WHATS: [What; 17] = [
-    What::Function,
-    What::Analysis,
-    What::CanFail,
-    What::Generator,
-    What::Settles,
-    What::Lengths,
-    What::Builders,
-    What::Needs,
-    What::UnderLocks,
-    What::Constant,
-    What::OnWorkers,
-    What::Task,
-    What::NonNegative,
-    What::Waiting,
-    What::Constants,
-    What::Native,
-    What::WaitingClosures,
-];
-
+/// Each kind of read's number in an index. A kind added to `What` has to be given one here, and
+/// the same in [`what_of`], which the debug check below holds to.
 fn what_number(what: What) -> u8 {
-    WHATS.iter().position(|known| *known == what).and_then(|at| u8::try_from(at).ok()).unwrap_or(u8::MAX)
+    let number = match what {
+        What::Function => 0,
+        What::Analysis => 1,
+        What::CanFail => 2,
+        What::Generator => 3,
+        What::Settles => 4,
+        What::Lengths => 5,
+        What::Builders => 6,
+        What::Needs => 7,
+        What::UnderLocks => 8,
+        What::Constant => 9,
+        What::OnWorkers => 10,
+        What::Task => 11,
+        What::NonNegative => 12,
+        What::Waiting => 13,
+        What::Constants => 14,
+        What::Native => 15,
+        What::WaitingClosures => 16,
+    };
+    debug_assert_eq!(what_of(number), Some(what), "`what_of` reads {what:?}'s number back as another");
+    number
 }
 
+/// The kind of read an index's number names, as [`what_number`] gave it.
 fn what_of(number: u8) -> Option<What> {
-    WHATS.get(usize::from(number)).copied()
+    Some(match number {
+        0 => What::Function,
+        1 => What::Analysis,
+        2 => What::CanFail,
+        3 => What::Generator,
+        4 => What::Settles,
+        5 => What::Lengths,
+        6 => What::Builders,
+        7 => What::Needs,
+        8 => What::UnderLocks,
+        9 => What::Constant,
+        10 => What::OnWorkers,
+        11 => What::Task,
+        12 => What::NonNegative,
+        13 => What::Waiting,
+        14 => What::Constants,
+        15 => What::Native,
+        16 => What::WaitingClosures,
+        _ => return None,
+    })
 }
 
 /// Bytes being written.

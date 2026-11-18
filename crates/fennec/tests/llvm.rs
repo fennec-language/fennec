@@ -5711,6 +5711,33 @@ def main(stdout: Stdout):
     stdout.print(h)
 "#;
 
+/// A `for` over a slice of a list walks the list's own items between the slice's bounds, with no
+/// list made for it: every pair of bounds from -7 to 7 against a slice walked, from the end, past
+/// either end and an end before the start; what it's of and its bounds worked out once, in order;
+/// a body that changes the list; a field's list, a list of lists, `break`, and the same slice walked
+/// twice. It prints what the reference evaluator prints, with nothing left, and a loop over
+/// `lines[1:]` run 1,000 times makes no list for any of them.
+#[test]
+fn a_for_over_a_slice_walks_the_list_with_no_list_made() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let source = include_str!("fixtures/for_over_slices.fen");
+    prints_in_both_builds("for_over_slices", source, include_str!("fixtures/for_over_slices.out"))?;
+    assert!(counts_of("for_over_slices_counts", source)?.ends_with(" live 0"));
+    let counts = counts_of(
+        "for_over_a_slice_allocations",
+        "def main(stdout: Stdout):\n    lines = [\"head\", \"a\", \"b\", \"c\"]\n    mut total = 0\n    for round in range(1000):\n        for line in lines[1:]:\n            total += len(line) + round % 2\n    stdout.print(total)\n",
+    )?;
+    let allocations = counts
+        .split_whitespace()
+        .skip_while(|word| *word != "allocations")
+        .nth(1)
+        .and_then(|count| count.parse::<u64>().ok());
+    assert!(allocations.is_some_and(|count| count < 100), "{counts}");
+    Ok(())
+}
+
 /// A `for mut` item is taken out for the whole of the body, so what it holds changes in place.
 /// What's shared, and a body that reads the list, see what they should.
 #[test]

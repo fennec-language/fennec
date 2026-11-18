@@ -599,6 +599,13 @@ impl Lowering<'_> {
                 body,
             );
         }
+        if back.is_none()
+            && let ExprKind::Slice { object, start, end } = &iter.kind
+            && let Some(Type::List(item)) = self.type_at(object.span)
+        {
+            let bounds = (start.as_deref(), end.as_deref());
+            return self.through_part_of(names, (object, bounds, *item), span, body);
+        }
         if let Some((made, owned)) = self.made_inside(iter)? {
             return self.owning(&owned, Over { names, iter: &made, back }, span, body);
         }
@@ -662,6 +669,86 @@ impl Lowering<'_> {
             span,
         );
         self.count_through(names, (items, item), back, span, body)
+    }
+
+    /// `for x in xs[a:b]`: the list's own items from where the slice starts to where it ends,
+    /// with no list made of them. The bounds are the slice's: one below 0 counts from the end,
+    /// each is held within the list, and the end is never before the start. What the slice is of
+    /// and its bounds are worked out first, in order, as the slice works them out. The list goes
+    /// into the loop as any list a loop goes through does, so the body changing `xs` changes
+    /// nothing here.
+    fn through_part_of<F>(
+        &mut self,
+        names: &[String],
+        (object, (start, end), item): (&Expr, (Option<&Expr>, Option<&Expr>), Type),
+        span: Span,
+        body: F,
+    ) -> Lowered<()>
+    where
+        F: FnOnce(&mut Self) -> Lowered<()>,
+    {
+        let list = self.type_at(object.span).ok_or("what it loops over has no type")?;
+        let mut reads = super::order::Reads::default();
+        let value = self.expr(object)?;
+        reads.add(self, value);
+        for bound in [start, end].into_iter().flatten() {
+            let bound = self.expr(bound)?;
+            reads.add(self, bound);
+        }
+        let mut values = reads.finish(self, span).into_iter();
+        let value = values.next().ok_or("a slice lost what it's of")?;
+        let start = if start.is_some() { values.next() } else { None };
+        let end = if end.is_some() { values.next() } else { None };
+        let items = self.temporary(list);
+        self.emit(InstKind::Copy { dest: items, value }, span);
+        let length = self.temporary(Type::Int);
+        let args = vec![Operand::Local(items)];
+        self.emit(
+            InstKind::Builtin { dest: Some(length), name: "list.len".to_owned(), args, changes: false },
+            span,
+        );
+        let first = match start {
+            Some(at) => self.slice_bound(at, length, span),
+            None => Operand::Int(0),
+        };
+        let limit = match end {
+            Some(at) => self.slice_bound(at, length, span),
+            None => Operand::Local(length),
+        };
+        // The end is never before the start.
+        let limit = self.extreme("max", (limit, first.clone()), span);
+        let counting = Counting { names, first, limit, down: false, items: Some((items, item)), back: None };
+        self.counting(counting, span, body)
+    }
+
+    /// Where a slice's bound puts it in a list `length` long: one below 0 counts from the end,
+    /// and it's held between 0 and the length.
+    fn slice_bound(&mut self, at: Operand, length: LocalId, span: Span) -> Operand {
+        let bound = self.temporary(Type::Int);
+        self.emit(InstKind::Copy { dest: bound, value: at.clone() }, span);
+        let negative = self.temporary(Type::Bool);
+        let (lhs, rhs) = (at.clone(), Operand::Int(0));
+        self.emit(InstKind::Binary { dest: negative, op: BinOp::Lt, lhs, rhs }, span);
+        let (from_end, held) = (self.new_block(), self.new_block());
+        self.finish(Terminator::Branch { cond: Operand::Local(negative), then: from_end, otherwise: held });
+        self.current = from_end;
+        // It's below 0 and the length isn't, so this can't overflow.
+        let (lhs, rhs) = (at, Operand::Local(length));
+        self.emit(InstKind::Binary { dest: bound, op: BinOp::Add, lhs, rhs }, span);
+        let lowest = self.extreme("max", (Operand::Local(bound), Operand::Int(0)), span);
+        self.emit(InstKind::Copy { dest: bound, value: lowest }, span);
+        self.finish(Terminator::Jump(held));
+        self.current = held;
+        self.extreme("min", (Operand::Local(bound), Operand::Local(length)), span)
+    }
+
+    /// The larger or smaller of two ints, as `max` and `min` give it.
+    fn extreme(&mut self, name: &str, (a, b): (Operand, Operand), span: Span) -> Operand {
+        let dest = self.temporary(Type::Int);
+        let kind =
+            InstKind::Builtin { dest: Some(dest), name: name.to_owned(), args: vec![a, b], changes: false };
+        self.emit(kind, span);
+        Operand::Local(dest)
     }
 
     /// Goes through a `Table`'s slots in place, with nothing made for it: each slot in use, in

@@ -9,7 +9,7 @@ use fennec_layout::ListItem;
 use fennec_rt::embed::bytes::DATA_OFFSET;
 use fennec_syntax::{BinOp, Span};
 
-use crate::emit::{Emit, ITEM_ACCESS};
+use crate::emit::{BYTES_ACCESS, Emit, HEADER_ACCESS, ITEM_ACCESS, LENGTH_ACCESS};
 
 impl Emit<'_, '_, '_> {
     /// A literal's block, made the first time it's read, then kept by a global, which owns it for
@@ -74,14 +74,14 @@ impl Emit<'_, '_, '_> {
                 let (block, length) = self.room_for(&slot, "1");
                 let (at, small) = (self.byte_place(&block, &length), self.temp());
                 self.line(&format!("{small} = trunc i64 {byte} to i8"));
-                self.line(&format!("store i8 {small}, ptr {at}"));
+                self.line(&format!("store i8 {small}, ptr {at}{BYTES_ACCESS}"));
                 self.lengthen(&block, &length, "1");
             }
             "intrinsics.bytes_push_word" => {
                 let (bits, _) = self.operand(given)?;
                 let (block, length) = self.room_for(&slot, "8");
                 let at = self.byte_place(&block, &length);
-                self.line(&format!("store i64 {bits}, ptr {at}, align 1"));
+                self.line(&format!("store i64 {bits}, ptr {at}, align 1{BYTES_ACCESS}"));
                 self.lengthen(&block, &length, "8");
             }
             "intrinsics.bytes_push_varint" => {
@@ -94,7 +94,7 @@ impl Emit<'_, '_, '_> {
                     (self.header_bytes(&more), self.header_byte_length(&more))
                 } else {
                     let (size_at, size) = (self.offset(&more, 16), self.temp());
-                    self.line(&format!("{size} = load i64, ptr {size_at}"));
+                    self.line(&format!("{size} = load i64, ptr {size_at}{LENGTH_ACCESS}"));
                     (self.offset(&more, DATA_OFFSET), size)
                 };
                 let (block, length) = self.room_for(&slot, &size);
@@ -111,7 +111,7 @@ impl Emit<'_, '_, '_> {
                 let (block, _) = self.room_for(&slot, "0");
                 let (at, small) = (self.byte_place(&block, &place), self.temp());
                 self.line(&format!("{small} = trunc i64 {byte} to i8"));
-                self.line(&format!("store i8 {small}, ptr {at}"));
+                self.line(&format!("store i8 {small}, ptr {at}{BYTES_ACCESS}"));
             }
             other => return Err(format!("it calls `{other}`, which this backend doesn't take yet")),
         }
@@ -134,7 +134,7 @@ impl Emit<'_, '_, '_> {
         let (block, length) = self.room_for(slot, "1");
         let (at, byte) = (self.byte_place(&block, &length), self.temp());
         self.line(&format!("{byte} = trunc i64 {n} to i8"));
-        self.line(&format!("store i8 {byte}, ptr {at}"));
+        self.line(&format!("store i8 {byte}, ptr {at}{BYTES_ACCESS}"));
         self.lengthen(&block, &length, "1");
         self.line(&format!("br label %{done}"));
         self.start_block(&many);
@@ -161,7 +161,7 @@ impl Emit<'_, '_, '_> {
             self.line(&format!("{low} = trunc i64 {rest} to i8"));
             self.line(&format!("{marked} = or i8 {low}, -128"));
             self.line(&format!("{place} = getelementptr inbounds i8, ptr {start}, i64 {at}"));
-            self.line(&format!("store i8 {marked}, ptr {place}"));
+            self.line(&format!("store i8 {marked}, ptr {place}{BYTES_ACCESS}"));
             self.line(&format!("{next} = lshr i64 {rest}, 7"));
             rest = next;
         }
@@ -176,7 +176,7 @@ impl Emit<'_, '_, '_> {
         let (place, byte, count) = (self.temp(), self.temp(), self.temp());
         self.line(&format!("{place} = getelementptr inbounds i8, ptr {start}, i64 {at}"));
         self.line(&format!("{byte} = trunc i64 {left} to i8"));
-        self.line(&format!("store i8 {byte}, ptr {place}"));
+        self.line(&format!("store i8 {byte}, ptr {place}{BYTES_ACCESS}"));
         self.line(&format!("{count} = add nuw nsw i64 {at}, 1"));
         self.lengthen(&block, &length, &count);
         self.line(&format!("br label %{done}"));
@@ -188,7 +188,7 @@ impl Emit<'_, '_, '_> {
         let block = self.temp();
         self.line(&format!("{block} = load ptr, ptr {slot}"));
         let (length_at, length, wanted) = (self.offset(&block, 16), self.temp(), self.temp());
-        self.line(&format!("{length} = load i64, ptr {length_at}"));
+        self.line(&format!("{length} = load i64, ptr {length_at}{LENGTH_ACCESS}"));
         self.line(&format!("{wanted} = add i64 {length}, {extra}"));
         let fits = self.room_test(&block, &wanted);
         let ready = self.temp();
@@ -214,7 +214,7 @@ impl Emit<'_, '_, '_> {
     /// which the runtime writes whenever it makes or grows one.
     fn room_test(&mut self, block: &str, wanted: &str) -> String {
         let (room_at, room, fits) = (self.offset(block, 24), self.temp(), self.temp());
-        self.line(&format!("{room} = load i64, ptr {room_at}"));
+        self.line(&format!("{room} = load i64, ptr {room_at}{HEADER_ACCESS}"));
         self.line(&format!("{fits} = icmp ule i64 {wanted}, {room}"));
         fits
     }
@@ -231,7 +231,7 @@ impl Emit<'_, '_, '_> {
     fn lengthen(&mut self, block: &str, length: &str, more: &str) {
         let (length_at, longer) = (self.offset(block, 16), self.temp());
         self.line(&format!("{longer} = add i64 {length}, {more}"));
-        self.line(&format!("store i64 {longer}, ptr {length_at}"));
+        self.line(&format!("store i64 {longer}, ptr {length_at}{HEADER_ACCESS}"));
     }
 
     /// `bytes()`.

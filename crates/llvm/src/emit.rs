@@ -51,7 +51,9 @@ const METADATA: &str = "!0 = !{!\"branch_weights\", i32 1, i32 100000}\n\
 !10 = !{!9, !9, i64 0}\n\
 !11 = !{!\"values\", !2, i64 0}\n\
 !12 = !{!11, !11, i64 0}\n\
-!13 = !{!\"llvm.loop.interleave.count\", i32 1}\n";
+!13 = !{!\"llvm.loop.interleave.count\", i32 1}\n\
+!14 = !{!\"bytes\", !11, i64 0}\n\
+!15 = !{!14, !14, i64 0}\n";
 
 /// The dict locals no other owner can ever hold: each is made fresh, by `{...}`, every time it's
 /// set, and is only ever read by looking things up in it, asking its length, or indexing into it
@@ -210,6 +212,9 @@ pub(crate) const ITEM_ACCESS: &str = ", !tbaa !6";
 pub(crate) const FIELD_ACCESS: &str = ", !tbaa !10";
 /// A length is always written, so it's never undefined or poison.
 pub(crate) const LENGTH_ACCESS: &str = ", !tbaa !4, !range !7, !noundef !1";
+/// A byte builder's bytes, which never overlap its header: so a run of pushes keeps the builder's
+/// length and room in registers rather than reading them again after every byte it stores.
+pub(crate) const BYTES_ACCESS: &str = ", !tbaa !15";
 /// A struct's field wherever the struct is, which could be an item or a boxed field, but is
 /// never a block's header. So changing one, like a parser's place in its text, doesn't make a
 /// string's lengths read again.
@@ -4786,7 +4791,7 @@ def main(stdout: Stdout):
                 let [address, loaded] = pair else { return None };
                 let at =
                     address.strip_suffix(", i64 24")?.split_once(" = getelementptr inbounds i8, ptr ")?.0;
-                loaded.strip_suffix(&format!(" = load i64, ptr {at}"))
+                loaded.strip_suffix(&format!(" = load i64, ptr {at}{HEADER_ACCESS}"))
             });
             let compared: Vec<&str> = read
                 .filter(|room| {
@@ -4797,6 +4802,34 @@ def main(stdout: Stdout):
                 .collect();
             assert!(!compared.is_empty(), "no room read from the header and compared: {text}");
         }
+        Ok(())
+    }
+
+    /// Every byte a builder's push stores is tagged as a builder's bytes, which LLVM knows never
+    /// overlap the header the push reads its length and room from: so a run of pushes keeps the
+    /// length in a register rather than reading it again after each byte, as it did when every
+    /// store might have written the header.
+    #[test]
+    fn a_byte_builders_bytes_never_overlap_its_header() -> Result<(), String> {
+        let source = "from std import pack\n\nstruct Snap:\n    number: int\n    health: int\n\ndef main(stdout: Stdout):\n    snaps = [Snap(number=n * 1000003, health=n) for n in range(10)]\n    stdout.print(len(pack.dumps(snaps)) > 0)\n";
+        let (units, _, _) = emit(&lowered(source)?)?;
+        let pushing: Vec<&str> = units
+            .iter()
+            .map(|unit| unit.text.as_str())
+            .filter(|text| text.contains("call ptr @fennec_bytes_grow("))
+            .collect();
+        assert!(!pushing.is_empty(), "nothing pushes into a builder");
+        for text in &pushing {
+            assert!(text.contains(LENGTH_ACCESS), "no builder's length read as a length: {text}");
+        }
+        // Some only copy text or whole words in; the rest store bytes one at a time.
+        let stores: Vec<&str> = pushing
+            .iter()
+            .flat_map(|text| text.lines())
+            .filter(|line| line.trim_start().starts_with("store i8 "))
+            .collect();
+        assert!(!stores.is_empty(), "no byte stored");
+        assert!(stores.iter().all(|line| line.ends_with(BYTES_ACCESS)), "a byte stored untagged: {stores:?}");
         Ok(())
     }
 

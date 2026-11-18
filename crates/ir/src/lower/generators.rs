@@ -71,6 +71,9 @@ pub(super) fn resume_name(generator: &str) -> String {
     format!("{generator}.resume")
 }
 
+/// The most names a generator is followed through to the `?` it was taken out of.
+const MOST_NAMES_THROUGH: usize = 16;
+
 impl<'a> Lowering<'a> {
     /// A yield function, as the function that makes its block and the one that resumes it.
     pub(super) fn generator(
@@ -694,25 +697,58 @@ impl<'a> Lowering<'a> {
         self.current = after;
     }
 
-    /// A generator's own error, from the result `?` took it out of.
+    /// A generator's own error, from the result `?` took it out of, through each name it was given
+    /// to: what every place a name is given a generator says, when they agree. Nothing when it isn't
+    /// known, and its failure is then read as the function's own (#2086).
     fn generator_error(&self, generator: &Operand) -> Option<Type> {
         let Operand::Local(local) = generator else { return None };
-        match self.local_type(self.taken_from(*local)?) {
-            Type::Result(_, own) => Some(*own),
-            _ => None,
+        self.error_of(*local, 0)
+    }
+
+    /// `generator_error` for what `local` holds, `depth` names in.
+    fn error_of(&self, local: LocalId, depth: usize) -> Option<Type> {
+        if depth > MOST_NAMES_THROUGH {
+            return None;
         }
+        let mut found: Option<Type> = None;
+        for write in
+            self.blocks.iter().flat_map(|block| &block.insts).filter(|inst| inst.kind.dest() == Some(local))
+        {
+            let own = match &write.kind {
+                InstKind::GetOk { value: Operand::Local(result), .. } => match self.local_type(*result) {
+                    Type::Result(_, own) => *own,
+                    _ => return None,
+                },
+                InstKind::Copy { value: Operand::Local(from), .. } if *from != local => {
+                    self.error_of(*from, depth + 1)?
+                }
+                _ => return None,
+            };
+            match &found {
+                Some(known) if *known != own => return None,
+                _ => found = Some(own),
+            }
+        }
+        found
     }
 
     fn set_generator_slot(&mut self, generator: &Operand, at: usize, value: Operand, span: Span) {
         self.emit(InstKind::SetSlot { generator: generator.clone(), slot: at, value }, span);
     }
 
-    /// The result a local was taken out of, as `?` takes a call's value out of what it gives.
+    /// The result a local was taken out of, as `?` takes a call's value out of what it gives, through
+    /// a name it was given to, as `kept = made()?` gives one: a name given a value in one place only,
+    /// so what it holds is that. Nothing when that isn't known, as for one given values in two
+    /// places, which may have come from generators failing in different ways (#2086).
     fn taken_from(&self, local: LocalId) -> Option<LocalId> {
-        self.blocks.iter().flat_map(|block| &block.insts).find_map(|inst| match &inst.kind {
-            InstKind::GetOk { dest, value: Operand::Local(result) } if *dest == local => Some(*result),
+        let mut writes =
+            self.blocks.iter().flat_map(|block| &block.insts).filter(|inst| inst.kind.dest() == Some(local));
+        let (Some(write), None) = (writes.next(), writes.next()) else { return None };
+        match &write.kind {
+            InstKind::GetOk { value: Operand::Local(result), .. } => Some(*result),
+            InstKind::Copy { value: Operand::Local(from), .. } if *from != local => self.taken_from(*from),
             _ => None,
-        })
+        }
     }
 
     /// A generator can be used once, at `span`, which is what names it.

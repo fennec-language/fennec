@@ -13494,6 +13494,111 @@ inside: shut 103 inside 3, in words long enough for a block
 a thousand: -6000
 ";
 
+/// A generator held in a name fails through its loop as what it fails with, in a function that fails
+/// with a union of errors: the name is followed to the `?` it was taken out of, or to each place
+/// it's given one when they agree, in a loop, a list comprehension, and `zip`. Before, its failure
+/// was read as the union and printed as nothing (#2086).
+#[test]
+fn a_named_generator_s_failure_passes_up_as_its_own_into_a_union() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    prints_in_both_builds("loop_union", NAMED_GENERATOR_LOOP_UNION, "1\nShut(name=\"other\")\n")?;
+    prints_in_both_builds(
+        "r4b_comprehension_union",
+        NAMED_GENERATOR_COMPREHENSION_UNION,
+        "Shut(name=\"other\")\n",
+    )?;
+    prints_in_both_builds("mut_union", NAMED_GENERATOR_GIVEN_TWICE_UNION, "1\nShut(name=\"second\")\n")?;
+    prints_in_both_builds("r4_wrap_leak", NAMED_GENERATOR_ZIPPED_UNION, "Shut(name=\"other\")\n")?;
+    Ok(())
+}
+
+const NAMED_GENERATOR_LOOP_UNION: &str = r#"error Shut:
+    name: str
+
+error Wrapped:
+    why: str
+
+def other(name: str) -> Iterator[int] fails Shut:
+    yield 1
+    fail Shut(name=name)
+
+def run(stdout: Stdout) fails Shut | Wrapped:
+    kept = other("other")?
+    for each in kept:
+        stdout.print(each)
+
+def main(stdout: Stdout):
+    run(stdout) except why:
+        stdout.print(why)
+"#;
+
+const NAMED_GENERATOR_COMPREHENSION_UNION: &str = r#"error Shut:
+    name: str
+
+error Wrapped:
+    why: str
+
+def other(name: str) -> Iterator[int] fails Shut:
+    yield 1
+    fail Shut(name=name)
+
+def run(stdout: Stdout) fails Shut | Wrapped:
+    kept = other("other")?
+    items = [each for each in kept]
+    stdout.print(items)
+
+def main(stdout: Stdout):
+    run(stdout) except why:
+        stdout.print(why)
+"#;
+
+const NAMED_GENERATOR_GIVEN_TWICE_UNION: &str = r#"error Shut:
+    name: str
+
+error Wrapped:
+    why: str
+
+def other(name: str) -> Iterator[int] fails Shut:
+    yield 1
+    fail Shut(name=name)
+
+def run(stdout: Stdout) fails Shut | Wrapped:
+    mut kept = other("first")?
+    kept = other("second")?
+    for each in kept:
+        stdout.print(each)
+
+def main(stdout: Stdout):
+    run(stdout) except why:
+        stdout.print(why)
+"#;
+
+const NAMED_GENERATOR_ZIPPED_UNION: &str = r#"error Shut:
+    name: str
+
+error Wrapped:
+    why: str
+
+def other(name: str) -> Iterator[int] fails Shut:
+    yield 1
+    fail Shut(name=name)
+
+def made(name: str) -> Iterator[int] fails Shut:
+    yield 10
+    yield 20
+
+def run(stdout: Stdout) fails Shut | Wrapped:
+    kept = other("other")?
+    for step, item in zip(made("made")? from Wrapped(why="zip"), [each for each in kept]):
+        stdout.print(step, item)
+
+def main(stdout: Stdout):
+    run(stdout) except why:
+        stdout.print(why)
+"#;
+
 /// A generator's failure passes up however the generator was reached: from a name, and from inside
 /// `with` blocks, where the loop is over a name too, as well as from the loop that calls it.
 #[test]

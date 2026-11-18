@@ -222,7 +222,7 @@ pub(crate) fn tracing_executable(
     output: &Path,
 ) -> Result<(std::collections::BTreeMap<u32, String>, fennec_ir::Program), String> {
     let reached = main_reaches(&program.module);
-    let emitted = emitted_with(&reached, fennec_llvm::emit_tracing_costs, false, None)?;
+    let emitted = emitted_with(&reached, &fennec_llvm::emit_tracing_costs, false, None)?;
     let image_of = |image: &mut fennec_llvm::Image| {
         fennec_rt::embed::codec::Image {
             sources: program.sources.clone(),
@@ -439,7 +439,6 @@ struct Stored {
     cache: fennec_build::Cache,
     root: String,
     functions: String,
-    hashes: Vec<fennec_blake3::Hash>,
     program: Option<Vec<u8>>,
 }
 
@@ -454,10 +453,9 @@ fn root_hash(
     entry: &str,
     runtime: Runtime,
     (release, statically): (bool, bool),
-) -> (String, String, Vec<fennec_blake3::Hash>) {
-    let texts: Vec<fennec_blake3::Hash> =
-        units.iter().map(|unit| fennec_blake3::hash(unit.text.as_bytes())).collect();
-    let functions: Vec<String> = texts.iter().map(fennec_blake3::Hash::to_hex).collect();
+) -> (String, String) {
+    // Each unit's hash was taken as its text was written, or kept with a unit used again.
+    let functions: Vec<String> = units.iter().map(|unit| unit.hash.to_hex()).collect();
     let mut hasher = fennec_blake3::Hasher::new_derive_key("fennec build root 2026-11-07");
     let baseline = BASELINE.load(std::sync::atomic::Ordering::Relaxed);
     // Every switch that changes what's built, so a program built one way is never handed back for
@@ -497,7 +495,7 @@ fn root_hash(
         hasher.update(function.as_bytes());
     }
     hasher.update(fennec_blake3::hash(entry.as_bytes()).to_hex().as_bytes());
-    (hasher.finalize().to_hex(), functions.join("\n"), texts)
+    (hasher.finalize().to_hex(), functions.join("\n"))
 }
 
 /// What compiling a program with LLVM gives.
@@ -530,7 +528,12 @@ struct Emitted {
 
 /// Lowers a trimmed program and writes its text, or says why LLVM can't.
 fn emitted(reached: &fennec_syntax::Module, traced: bool) -> Result<Emitted, String> {
-    emitted_with(reached, if traced { fennec_llvm::emit_traced } else { fennec_llvm::emit_for }, traced, None)
+    emitted_with(
+        reached,
+        if traced { &fennec_llvm::emit_traced } else { &fennec_llvm::emit_for },
+        traced,
+        None,
+    )
 }
 
 /// What LLVM emits for a program: each function's text, and what they share.
@@ -540,7 +543,7 @@ type Emits = Result<(Vec<fennec_llvm::Unit>, fennec_llvm::Shared, fennec_llvm::L
 /// tests, whose network is a fake.
 fn emitted_with(
     reached: &fennec_syntax::Module,
-    emit: fn(&fennec_ir::Program, fennec_llvm::Cpu) -> Emits,
+    emit: &dyn Fn(&fennec_ir::Program, fennec_llvm::Cpu) -> Emits,
     tests: bool,
     checked: Option<fennec_check::Signatures>,
 ) -> Result<Emitted, String> {
@@ -564,7 +567,7 @@ fn emitted_with(
 /// What LLVM emits for a trimmed program, with its calls as they are.
 fn emitted_as_written(
     reached: &fennec_syntax::Module,
-    emit: fn(&fennec_ir::Program, fennec_llvm::Cpu) -> Emits,
+    emit: &dyn Fn(&fennec_ir::Program, fennec_llvm::Cpu) -> Emits,
     tests: bool,
     checked: Option<fennec_check::Signatures>,
 ) -> Result<Emitted, String> {
@@ -695,7 +698,11 @@ fn llvm_objects(
     let reached = main_reaches(&program.module);
     // What was checked is only this module if cutting it down left it as it was.
     let checked = checked.filter(|_| reached == program.module);
-    let emitted = emitted_with(&reached, fennec_llvm::emit_for, false, checked)?;
+    let emitted = if release {
+        emitted_with(&reached, &fennec_llvm::emit_for, false, checked)?
+    } else {
+        emitted_reusing(program, &reached, checked)?
+    };
     let image_of = |image: &mut fennec_llvm::Image| {
         fennec_rt::embed::codec::Image {
             sources: if release { portable_sources(program) } else { program.sources.clone() },
@@ -708,6 +715,47 @@ fn llvm_objects(
         fennec_llvm::entry(lowered, shared, image, bytes)
     })
 }
+
+/// A dev build's text, using again each unit the last build of this program kept whose function,
+/// and everything it read, are as they were, so it isn't written or compiled again (edit builds,
+/// stage 1). What's kept is one cache entry for the program, named by where its first file is,
+/// written after every build. `FENNEC_CACHE_AUDIT=1` writes every unit used again anyway and
+/// checks it comes out as it was kept. Without a cache, every unit is written, as always.
+fn emitted_reusing(
+    program: &fennec_kit::Program,
+    reached: &fennec_syntax::Module,
+    checked: Option<fennec_check::Signatures>,
+) -> Result<Emitted, String> {
+    let cache = fennec_build::fennec_home()
+        .filter(|_| std::env::var_os("FENNEC_NO_CACHE").is_none())
+        .map(|home| fennec_build::Cache::new(&home));
+    let first = program.sources.files().next().map(|(shown, _)| shown.to_owned());
+    let named = first.and_then(|shown| std::fs::canonicalize(shown).ok());
+    let (Some(cache), Some(named)) = (cache, named) else {
+        return emitted_with(reached, &fennec_llvm::emit_for, false, checked);
+    };
+    let key = fennec_blake3::hash(named.as_os_str().as_encoded_bytes()).to_hex();
+    let tools = fennec_llvm::Tools::find()?;
+    let has_object = fennec_llvm::has_object(&cache, &tools)?;
+    let reuse = std::cell::RefCell::new(fennec_llvm::Reuse {
+        kept: cache.read(UNITS, &key),
+        has_object: &has_object,
+        audit: std::env::var("FENNEC_CACHE_AUDIT").as_deref() == Ok("1"),
+        keep: None,
+        reused: 0,
+    });
+    let emit = |lowered: &fennec_ir::Program, cpu: fennec_llvm::Cpu| {
+        fennec_llvm::emit_reusing(lowered, cpu, &mut reuse.borrow_mut())
+    };
+    let emitted = emitted_with(reached, &emit, false, checked)?;
+    if let Some(index) = reuse.borrow_mut().keep.take() {
+        fennec_build::kept("keep what the build's units read", cache.write(UNITS, &key, &index));
+    }
+    Ok(emitted)
+}
+
+/// The store's kind for each program's index of kept units (see [`emitted_reusing`]).
+const UNITS: &str = "units";
 
 /// Compiles what LLVM has text for, with the module made fresh each build from `entry_of`.
 fn compile_emitted(
@@ -743,9 +791,9 @@ fn compile_emitted(
         .map(fennec_build::Cache::new);
     // A build that's been made before is in the store whole, under its root hash.
     let stored = cache.clone().map(|cache| {
-        let (root, functions, hashes) = root_hash(units, &entry, runtime, (release, statically));
+        let (root, functions) = root_hash(units, &entry, runtime, (release, statically));
         let program = cache.read(PROGRAMS, &root);
-        Stored { cache, root, functions, hashes, program }
+        Stored { cache, root, functions, program }
     });
     if stored.as_ref().is_some_and(|stored| stored.program.is_some()) {
         return Ok(Compiled {
@@ -769,8 +817,7 @@ fn compile_emitted(
             runtime_bitcode(runtime, statically).as_deref(),
         )
     } else {
-        let cached = stored.as_ref().map(|stored| (&stored.cache, stored.hashes.as_slice()));
-        fennec_llvm::compile(&tools, units, &entry, cached, &work)
+        fennec_llvm::compile(&tools, units, &entry, stored.as_ref().map(|stored| &stored.cache), &work)
     };
     // `FENNEC_LLVM_KEEP` leaves the modules' text to look at.
     if std::env::var_os("FENNEC_LLVM_KEEP").is_none() {

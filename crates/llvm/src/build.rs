@@ -133,11 +133,13 @@ fn kept_for(huge: &[&Unit]) -> Result<(String, Vec<String>), String> {
 /// for a build to say so. Only a module of more than `SMALLEST_HUGE` bytes is looked through.
 #[must_use]
 pub fn huge_functions(units: &[Unit]) -> Vec<String> {
-    units
-        .iter()
-        .filter(|unit| unit.text.len() > SMALLEST_HUGE && huge(&unit.text))
-        .map(|unit| unit.function.clone())
-        .collect()
+    units.iter().filter(|unit| unit.huge).map(|unit| unit.function.clone()).collect()
+}
+
+/// Whether a module defines a function too big to optimize. Only a module of more than
+/// `SMALLEST_HUGE` bytes is looked through.
+pub(crate) fn is_huge(text: &str) -> bool {
+    text.len() > SMALLEST_HUGE && huge(text)
 }
 
 /// The fewest bytes a module of a huge function has: one has thousands of allocas and of blocks,
@@ -459,7 +461,7 @@ pub fn compile_whole(
     std::fs::create_dir_all(work).map_err(|err| format!("couldn't make {}: {err}", work.display()))?;
     let mut inputs = Vec::with_capacity(units.len() + 2);
     let (apart, together): (Numbered<'_>, Numbered<'_>) =
-        units.iter().enumerate().partition(|(_, unit)| huge(&unit.text));
+        units.iter().enumerate().partition(|(_, unit)| unit.huge);
     let kept = work.join("kept.txt");
     let mut keep = vec!["main".to_owned()];
     if !apart.is_empty() {
@@ -563,6 +565,19 @@ fn whole_object(
     std::fs::read(&output).map_err(|err| format!("couldn't read {}: {err}", output.display()))
 }
 
+/// Whether the cache holds the object a unit with this text's hash compiles to, as `tools` and
+/// this build's passes make it: a build uses a unit again without writing it only then.
+///
+/// # Errors
+/// When `llc` can't be run to ask its version.
+pub fn has_object(cache: &Cache, tools: &Tools) -> Result<impl Fn(&fennec_blake3::Hash) -> bool, String> {
+    let (version, pipeline) = (tools.version()?, pipeline());
+    let cache = cache.clone();
+    Ok(move |text: &fennec_blake3::Hash| {
+        cache.kept_entry(KIND, &object_key(&version, &pipeline, text)).is_some()
+    })
+}
+
 /// What names a function's compiled object in the cache: the hash of its module's text, with the
 /// LLVM it's compiled by and how.
 fn object_key(version: &str, pipeline: &str, text: &fennec_blake3::Hash) -> String {
@@ -576,7 +591,7 @@ pub fn compile(
     tools: &Tools,
     units: &[Unit],
     entry: &str,
-    cache: Option<(&Cache, &[fennec_blake3::Hash])>,
+    cache: Option<&Cache>,
     work: &Path,
 ) -> Result<Built, String> {
     std::fs::create_dir_all(work).map_err(|err| format!("couldn't make {}: {err}", work.display()))?;
@@ -599,10 +614,7 @@ pub fn compile(
                         at
                     };
                     let Some(unit) = units.get(at) else { return };
-                    // A unit without a hash isn't looked for in the cache, or kept there.
-                    let keyed = cache.and_then(|(cache, hashes)| {
-                        Some((cache, object_key(&version, &pipeline, hashes.get(at)?)))
-                    });
+                    let keyed = cache.map(|cache| (cache, object_key(&version, &pipeline, &unit.hash)));
                     // The cache's own file, which the linker reads where it lies; or, kept the
                     // way every entry was once, its bytes.
                     let cached = keyed.as_ref().and_then(|(cache, key)| {
@@ -613,9 +625,15 @@ pub fn compile(
                     });
                     let result = match cached {
                         Some(object) => Ok((object, false)),
+                        // A unit used again without writing it has no text to compile: it was
+                        // used because its object was there, so cleanup took it since.
+                        None if unit.text.is_empty() => Err(format!(
+                            "`{}` was used again, and its compiled object is gone: build again",
+                            unit.function
+                        )),
                         None => {
                             // Which way is the text's own doing, so the key needn't say.
-                            let way = if huge(&unit.text) { Way::Quickly } else { Way::Optimized };
+                            let way = if unit.huge { Way::Quickly } else { Way::Optimized };
                             one(tools, &unit.text, work, &format!("f{at}"), way)
                         }
                         .map(|bytes| match &keyed {

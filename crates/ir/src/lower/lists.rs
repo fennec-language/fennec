@@ -599,8 +599,17 @@ impl Lowering<'_> {
                 body,
             );
         }
-        if let Some(walk) = self.walk_of(iter).filter(|_| back.is_none()) {
-            return self.walking(names, walk, span, body);
+        if back.is_none()
+            && let ExprKind::Slice { object, start, end } = &iter.kind
+            && let Some(Type::List(item)) = self.type_at(object.span).and_then(|ty| self.held(&ty))
+        {
+            let bounds = (start.as_deref(), end.as_deref());
+            return self.through_part_of(names, (object, bounds, *item), span, body);
+        }
+        if back.is_none()
+            && let Some(split) = self.split_of(iter)
+        {
+            return self.through_split(names, split, (span, iter.span), body);
         }
         if let Some((made, owned)) = self.made_inside(iter)? {
             return self.owning(&owned, Over { names, iter: &made, back }, span, body);
@@ -647,7 +656,7 @@ impl Lowering<'_> {
                 };
                 let items = self.temporary(Type::List(item.clone()));
                 self.emit(InstKind::Call { dest: Some(items), function, args: vec![value] }, span);
-                return self.count_through(names, (items, *item), (Operand::Int(0), back), span, body);
+                return self.count_through(names, (items, *item), back, span, body);
             }
             other => return Err(format!("it has a `for` loop over {other}")),
         };
@@ -664,7 +673,87 @@ impl Lowering<'_> {
             },
             span,
         );
-        self.count_through(names, (items, item), (Operand::Int(0), back), span, body)
+        self.count_through(names, (items, item), back, span, body)
+    }
+
+    /// `for x in xs[a:b]`: the list's own items from where the slice starts to where it ends,
+    /// with no list made of them. The bounds are the slice's: one below 0 counts from the end,
+    /// each is held within the list, and the end is never before the start. What the slice is of
+    /// and its bounds are worked out first, in order, as the slice works them out. The list goes
+    /// into the loop as any list a loop goes through does, so the body changing `xs` changes
+    /// nothing here.
+    fn through_part_of<F>(
+        &mut self,
+        names: &[String],
+        (object, (start, end), item): (&Expr, (Option<&Expr>, Option<&Expr>), Type),
+        span: Span,
+        body: F,
+    ) -> Lowered<()>
+    where
+        F: FnOnce(&mut Self) -> Lowered<()>,
+    {
+        let list = Type::List(Box::new(item.clone()));
+        let mut reads = super::order::Reads::default();
+        let value = self.expr(object)?;
+        reads.add(self, value);
+        for bound in [start, end].into_iter().flatten() {
+            let bound = self.expr(bound)?;
+            reads.add(self, bound);
+        }
+        let mut values = reads.finish(self, span).into_iter();
+        let value = values.next().ok_or("a slice lost what it's of")?;
+        let start = if start.is_some() { values.next() } else { None };
+        let end = if end.is_some() { values.next() } else { None };
+        let items = self.temporary(list);
+        self.emit(InstKind::Copy { dest: items, value }, span);
+        let length = self.temporary(Type::Int);
+        let args = vec![Operand::Local(items)];
+        self.emit(
+            InstKind::Builtin { dest: Some(length), name: "list.len".to_owned(), args, changes: false },
+            span,
+        );
+        let first = match start {
+            Some(at) => self.slice_bound(at, length, span),
+            None => Operand::Int(0),
+        };
+        let limit = match end {
+            Some(at) => self.slice_bound(at, length, span),
+            None => Operand::Local(length),
+        };
+        // The end is never before the start.
+        let limit = self.extreme("max", (limit, first.clone()), span);
+        let counting = Counting { names, first, limit, down: false, items: Some((items, item)), back: None };
+        self.counting(counting, span, body)
+    }
+
+    /// Where a slice's bound puts it in a list `length` long: one below 0 counts from the end,
+    /// and it's held between 0 and the length.
+    fn slice_bound(&mut self, at: Operand, length: LocalId, span: Span) -> Operand {
+        let bound = self.temporary(Type::Int);
+        self.emit(InstKind::Copy { dest: bound, value: at.clone() }, span);
+        let negative = self.temporary(Type::Bool);
+        let (lhs, rhs) = (at.clone(), Operand::Int(0));
+        self.emit(InstKind::Binary { dest: negative, op: BinOp::Lt, lhs, rhs }, span);
+        let (from_end, held) = (self.new_block(), self.new_block());
+        self.finish(Terminator::Branch { cond: Operand::Local(negative), then: from_end, otherwise: held });
+        self.current = from_end;
+        // It's below 0 and the length isn't, so this can't overflow.
+        let (lhs, rhs) = (at, Operand::Local(length));
+        self.emit(InstKind::Binary { dest: bound, op: BinOp::Add, lhs, rhs }, span);
+        let lowest = self.extreme("max", (Operand::Local(bound), Operand::Int(0)), span);
+        self.emit(InstKind::Copy { dest: bound, value: lowest }, span);
+        self.finish(Terminator::Jump(held));
+        self.current = held;
+        self.extreme("min", (Operand::Local(bound), Operand::Local(length)), span)
+    }
+
+    /// The larger or smaller of two ints, as `max` and `min` give it.
+    fn extreme(&mut self, name: &str, (a, b): (Operand, Operand), span: Span) -> Operand {
+        let dest = self.temporary(Type::Int);
+        let kind =
+            InstKind::Builtin { dest: Some(dest), name: name.to_owned(), args: vec![a, b], changes: false };
+        self.emit(kind, span);
+        Operand::Local(dest)
     }
 
     /// Goes through a `Table`'s slots in place, with nothing made for it: each slot in use, in
@@ -792,7 +881,7 @@ impl Lowering<'_> {
         &mut self,
         names: &[String],
         (items, item): (LocalId, Type),
-        (first, back): (Operand, Option<Back>),
+        back: Option<Back>,
         span: Span,
         body: F,
     ) -> Lowered<()>
@@ -810,7 +899,8 @@ impl Lowering<'_> {
             self.emit(kind, span);
             Operand::Local(limit)
         };
-        let counting = Counting { names, first, limit, down: false, items: Some((items, item)), back };
+        let counting =
+            Counting { names, first: Operand::Int(0), limit, down: false, items: Some((items, item)), back };
         self.counting(counting, span, body)
     }
 
@@ -1007,67 +1097,18 @@ impl Lowering<'_> {
     }
 }
 
-/// A loop that goes through what it's over with no list made for it.
-enum Unlisted<'e> {
-    /// `for x in items[k:]`, a list from a place written as a number, `k`.
-    From { items: &'e Expr, item: Type, first: i64 },
-    /// `for part in text.split(separator)`, the call written at `call`.
-    Split { text: &'e Expr, separator: &'e Expr, call: Span },
-}
-
 impl Lowering<'_> {
-    /// How a `for` over `iter` can go through it with no list made, if it can.
-    fn walk_of<'e>(&self, iter: &'e Expr) -> Option<Unlisted<'e>> {
-        match &iter.kind {
-            // A list from a place written as a number: its own items from there, with no list
-            // copied for the slice. From the end, the slice is made as before.
-            ExprKind::Slice { object, start, end: None } => {
-                let Some(Type::List(item)) = self.type_at(object.span).and_then(|ty| self.held(&ty)) else {
-                    return None;
-                };
-                Some(Unlisted::From { items: object, item: *item, first: counted_from(start.as_deref())? })
-            }
-            // A text split by a separator given: a part at a time.
-            ExprKind::Call { callee, args } => {
-                let ExprKind::Attr { object, name, optional: false } = &callee.kind else { return None };
-                let [fennec_syntax::Arg { name: None, is_mut: false, value: separator }] = args.as_slice()
-                else {
-                    return None;
-                };
-                let texts = self.type_at(object.span) == Some(Type::Str)
-                    && self.type_at(separator.span) == Some(Type::Str);
-                (name == "split" && texts).then_some(Unlisted::Split {
-                    text: object,
-                    separator,
-                    call: iter.span,
-                })
-            }
-            _ => None,
-        }
-    }
-
-    /// A loop through what [`Self::walk_of`] found, with no list made for it.
-    fn walking<F>(&mut self, names: &[String], walk: Unlisted<'_>, span: Span, body: F) -> Lowered<()>
-    where
-        F: FnOnce(&mut Self) -> Lowered<()>,
-    {
-        match walk {
-            // The loop holds the list as it was, as the slice would have, whatever its body does
-            // to the name. Past the end there's nothing, as the slice would have been empty.
-            Unlisted::From { items, item, first } => {
-                let value = self.expr(items)?;
-                let held = self.temporary(Type::List(Box::new(item.clone())));
-                self.emit(InstKind::Copy { dest: held, value }, span);
-                self.count_through(names, (held, item), (Operand::Int(first), None), span, body)
-            }
-            // The text as it was read, even if working out the separator changes its name, as
-            // `split`'s own arguments are read.
-            Unlisted::Split { text, separator, call } => {
-                let text = self.expr(text)?;
-                let read = self.both(text, |lowering| lowering.expr(separator), call)?;
-                self.through_split(names, read, (span, call), body)
-            }
-        }
+    /// The text and the separator of `text.split(separator)`, a text split by a separator given,
+    /// which a loop goes through a part at a time.
+    fn split_of<'e>(&self, iter: &'e Expr) -> Option<(&'e Expr, &'e Expr)> {
+        let ExprKind::Call { callee, args } = &iter.kind else { return None };
+        let ExprKind::Attr { object, name, optional: false } = &callee.kind else { return None };
+        let [fennec_syntax::Arg { name: None, is_mut: false, value: separator }] = args.as_slice() else {
+            return None;
+        };
+        let texts =
+            self.type_at(object.span) == Some(Type::Str) && self.type_at(separator.span) == Some(Type::Str);
+        (name == "split" && texts).then_some((object, separator))
     }
 }
 
@@ -1081,7 +1122,7 @@ impl Lowering<'_> {
     fn through_split<F>(
         &mut self,
         names: &[String],
-        (text, separator): (Operand, Operand),
+        (text, separator): (&Expr, &Expr),
         (span, call): (Span, Span),
         body: F,
     ) -> Lowered<()>
@@ -1089,6 +1130,10 @@ impl Lowering<'_> {
         F: FnOnce(&mut Self) -> Lowered<()>,
     {
         let [name] = names else { return Err("it unpacks a split's parts".to_owned()) };
+        // The text as it was read, even if working out the separator changes its name, as
+        // `split`'s own arguments are read.
+        let text = self.expr(text)?;
+        let (text, separator) = self.both(text, |lowering| lowering.expr(separator), call)?;
         let builtin = |name: &str, dest, args| InstKind::Builtin {
             dest: Some(dest),
             name: name.to_owned(),
@@ -1328,14 +1373,3 @@ pub(super) fn owned_name(read: &Expr) -> bool {
 
 /// What starts the name `made_inside` gives a generator the loop owns.
 const OWNED: &str = "\0owned";
-
-/// Where a loop over `items[start:]` starts counting: 0 with no start, or the start when it's
-/// written as a number that isn't negative. Anything else, like a start counted from the end,
-/// is left to the slice.
-fn counted_from(start: Option<&Expr>) -> Option<i64> {
-    match start.map(|start| &start.kind) {
-        None => Some(0),
-        Some(ExprKind::Int(first)) if *first >= 0 => Some(*first),
-        Some(_) => None,
-    }
-}

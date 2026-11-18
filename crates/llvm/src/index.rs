@@ -225,7 +225,7 @@ impl<'u, 'r, 'w, 'p> Using<'u, 'r, 'w, 'p> {
             .filter_map(|read| self.found.reads.get(usize::try_from(*read).ok()?).cloned())
             .collect();
         record.reads =
-            reads.into_iter().map(|(what, name, value)| self.number(what, name, Some(value))).collect();
+            reads.into_iter().map(|(what, name, value)| self.number_kept(what, name, value)).collect();
         self.keeping.units.push(record);
         self.reuse.reused += 1;
     }
@@ -241,7 +241,7 @@ impl<'u, 'r, 'w, 'p> Using<'u, 'r, 'w, 'p> {
         asked: Option<Vec<Asked>>,
     ) {
         let (Some(share), Some(asked)) = (share.added, asked) else { return };
-        let reads = reads.iter().map(|(what, name)| self.number(*what, name.clone(), None)).collect();
+        let reads = reads.iter().map(|(what, name)| self.number_now(*what, name.clone())).collect();
         self.keeping.units.push(Record {
             function: unit.function.clone(),
             ir,
@@ -253,13 +253,24 @@ impl<'u, 'r, 'w, 'p> Using<'u, 'r, 'w, 'p> {
         });
     }
 
-    /// A read's number in the index being kept, with what it gives: `value` when it's known to
-    /// give what it did, or what it gives now.
-    fn number(&mut self, what: What, name: String, value: Option<Option<Key>>) -> u32 {
+    /// A read's number in the index being kept, known to give `value`.
+    fn number_kept(&mut self, what: What, name: String, value: Option<Key>) -> u32 {
+        match self.numbered.get(&(what, name.clone())) {
+            Some(number) => *number,
+            None => self.add_read(what, name, value),
+        }
+    }
+
+    /// A read's number in the index being kept, with what it gives now.
+    fn number_now(&mut self, what: What, name: String) -> u32 {
         if let Some(number) = self.numbered.get(&(what, name.clone())) {
             return *number;
         }
-        let value = value.unwrap_or_else(|| self.reads.value_of(what, &name, self.layouts));
+        let value = self.reads.value_of(what, &name, self.layouts);
+        self.add_read(what, name, value)
+    }
+
+    fn add_read(&mut self, what: What, name: String, value: Option<Key>) -> u32 {
         let number = u32::try_from(self.keeping.reads.len()).unwrap_or(u32::MAX);
         self.keeping.reads.push((what, name.clone(), value));
         self.numbered.insert((what, name), number);
@@ -396,8 +407,13 @@ impl Out {
 
     fn added(&mut self, added: &Added) -> Option<()> {
         match added {
-            Added::String(symbol, text) | Added::Literal(symbol, text) => {
-                self.byte(if matches!(added, Added::String(..)) { 0 } else { 1 });
+            Added::String(symbol, text) => {
+                self.byte(0);
+                self.text(symbol);
+                self.text(text);
+            }
+            Added::Literal(symbol, text) => {
+                self.byte(1);
                 self.text(symbol);
                 self.text(text);
             }

@@ -34,8 +34,7 @@ impl Hasher for Stable {
 
     fn finish(&self) -> u64 {
         let key = self.key();
-        let [a, b, c, d, e, f, g, h, ..] = key;
-        u64::from_le_bytes([a, b, c, d, e, f, g, h])
+        u64::from_le_bytes(*key.first_chunk::<8>().unwrap_or(&[0; 8]))
     }
 }
 

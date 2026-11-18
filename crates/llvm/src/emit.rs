@@ -364,7 +364,7 @@ pub(crate) fn emit_keeping(
     program: &Program,
     cpu: Cpu,
     mut shared: Shared,
-    (checking, mut reuse): (bool, Option<&mut Reuse<'_>>),
+    (checking, reuse): (bool, Option<&mut Reuse<'_>>),
 ) -> Result<(Vec<Unit>, Shared, Layouts, Vec<Kept>), String> {
     // A build that uses units again keeps what each one read and shares, for the next build.
     let keeping = checking || reuse.is_some();
@@ -406,7 +406,7 @@ pub(crate) fn emit_keeping(
     // they're written, and put in `shared` after, for the entry.
     let reads = Reads::new(&everything, &native, (&waiting, !waiting_closures.is_empty()), keeping);
     let build = build_key(&shared, (header, &attributes), (threads, &reads), &layouts);
-    let mut using = reuse.as_deref_mut().map(|reuse| Using::new(reuse, build, &reads, &layouts));
+    let mut using = reuse.map(|reuse| Using::new(reuse, build, &reads, &layouts));
     let functions: HashMap<&str, &Function> = program
         .functions
         .iter()
@@ -5266,7 +5266,7 @@ def main(stdout: Stdout):
     /// units keeps it.
     fn kept_of(source: &str) -> Result<(Vec<Kept>, Program), String> {
         let program = lowered(source)?;
-        let (_, _, _, kept) = emit_keeping(&program, Cpu::Usual, Shared::default(), true)?;
+        let (_, _, _, kept) = emit_keeping(&program, Cpu::Usual, Shared::default(), (true, None))?;
         Ok((kept, program))
     }
 
@@ -5356,7 +5356,7 @@ def main(stdout: Stdout):
             let unit = if unit.function == "helper" { kept_helper } else { unit };
             layouts.ask_again(unit.asked.as_deref().ok_or("unnamed")?).ok_or("didn't ask again")?;
         }
-        let (_, _, written, _) = emit_keeping(&program, Cpu::Usual, Shared::default(), true)?;
+        let (_, _, written, _) = emit_keeping(&program, Cpu::Usual, Shared::default(), (true, None))?;
         assert_eq!(layouts.fingerprint(), written.fingerprint());
         Ok(())
     }

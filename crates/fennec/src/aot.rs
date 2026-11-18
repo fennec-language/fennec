@@ -179,8 +179,14 @@ pub(crate) fn build_kept(
 
 /// What a build says it made.
 pub(crate) fn said_built(output: &Path, built: &Built) {
+    // How many functions' text was written, when the build used any again without writing it.
+    let written = if built.reused > 0 {
+        format!(" (wrote {} of {})", built.total.saturating_sub(built.reused), built.total)
+    } else {
+        String::new()
+    };
     println!(
-        "🦊 built {} with LLVM: compiled {} of {} functions in {} ms, linked in {} ms",
+        "🦊 built {} with LLVM: compiled {} of {} functions in {} ms, linked in {} ms{written}",
         output.display(),
         built.fresh,
         built.total,
@@ -258,6 +264,8 @@ pub(crate) struct Built {
     /// How many functions the program has, and how many weren't in the cache.
     pub(crate) total: usize,
     pub(crate) fresh: usize,
+    /// How many were used again as the last build kept them, without writing their text.
+    pub(crate) reused: usize,
     pub(crate) compiled: std::time::Duration,
     pub(crate) linked: std::time::Duration,
     /// Its place in the store, when there's one: what a run of the same program can start from.
@@ -320,7 +328,7 @@ pub(crate) fn executable_checked(
     // taking another way.
     let linked = finish(&built, output, runtime_in)?;
     let root = built.stored.as_ref().map(|stored| stored.root.clone());
-    Ok(Built { total: built.total, fresh: built.fresh, compiled, linked, root })
+    Ok(Built { total: built.total, fresh: built.fresh, reused: built.reused, compiled, linked, root })
 }
 
 /// Puts the finished program in the store under `root` at `output`, if it's there.
@@ -505,6 +513,8 @@ struct Compiled {
     total: usize,
     /// How many of them weren't already in the cache.
     fresh: usize,
+    /// How many were used again as kept, without writing their text (see [`emitted_reusing`]).
+    reused: usize,
     /// The runtime the objects link against.
     runtime: Runtime,
     /// Whether the program makes requests, so it links what TLS needs.
@@ -800,6 +810,7 @@ fn compile_emitted(
             objects: Vec::new(),
             total: units.len(),
             fresh: 0,
+            reused: units.iter().filter(|unit| unit.text.is_empty()).count(),
             runtime,
             tls,
             statically,
@@ -828,6 +839,7 @@ fn compile_emitted(
         objects: built.objects,
         total: units.len(),
         fresh: built.compiled,
+        reused: units.iter().filter(|unit| unit.text.is_empty()).count(),
         runtime,
         tls,
         statically,

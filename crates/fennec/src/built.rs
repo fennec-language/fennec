@@ -86,7 +86,7 @@ pub(crate) fn build_here(path: &str, output: Option<&str>, release: bool) -> Exi
     let before =
         if Path::new(path).is_dir() { crate::verdict::kit_files(path, state.as_ref()) } else { None };
     // The check the build daemon keeps of it knows what to take back, if it's found wrong later.
-    crate::kept::building_as(Some(name.clone()));
+    crate::kept::building_as(Some(crate::kept::Stored::Build(name.clone())));
     let built = crate::aot::build_kept(path, output, release);
     crate::kept::building_as(None);
     match built {

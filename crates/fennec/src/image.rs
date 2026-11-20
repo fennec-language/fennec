@@ -93,6 +93,11 @@ pub(crate) fn store(path: &str, cache: &Cache, files: &[KitFile], program: &Prog
     Some(kept_hash(path, &kept_files(path, &state)?, &bytes))
 }
 
+/// Forgets a kit's kept program, so its next run loads it from its files.
+pub(crate) fn forget(path: &str, cache: &Cache) {
+    cache.clear_kit_state(&name_of(path), BUILD);
+}
+
 /// What a kit's files are now, with what was last noted to save reading them.
 pub(crate) fn files_now(path: &str, cache: &Cache) -> Option<Vec<KitFile>> {
     let state: Option<KitState> = cache.kit_state(&name_of(path), BUILD);

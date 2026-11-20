@@ -366,6 +366,30 @@ fn loaded(
     path: &str,
     cache: &fennec_build::Cache,
 ) -> Result<(fennec_kit::Program, Checked, Option<String>), ExitCode> {
+    // Each check the build daemon keeps of the run knows what to take back, if it's found wrong
+    // later.
+    crate::kept::building_as(Some(crate::kept::Stored::Run(path.to_owned())));
+    let found = checked_and_cut(path, cache);
+    crate::kept::building_as(None);
+    found
+}
+
+/// What runs of the kit at `path` kept, gone, once a check the build daemon kept for one is found
+/// wrong: its image, and that its files passed the checker, so its next run checks and builds all
+/// of it again.
+pub(crate) fn forget(path: &str) {
+    let Some(cache) = cache() else { return };
+    crate::image::forget(path, &cache);
+    crate::verdict::forget_checked(path, &cache);
+    let checked = cache.path("checked", &passed_name(path));
+    fennec_build::touched("forget that a run's files passed the checker", std::fs::remove_file(checked));
+}
+
+/// `loaded`.
+fn checked_and_cut(
+    path: &str,
+    cache: &fennec_build::Cache,
+) -> Result<(fennec_kit::Program, Checked, Option<String>), ExitCode> {
     let cache = cache.clone();
     let files = crate::image::files_now(path, &cache);
     let loaded = crate::load(path, fennec_kit::Entry::Main).map(std::sync::Arc::new);
@@ -388,7 +412,14 @@ fn loaded(
             Some(Ok(facts)) => facts,
             None => {
                 let kit = refused_as_a_whole(path, Some(&cache), files.as_deref(), &program)?;
-                match crate::copy_rule::check_rules(&mut program.module.clone(), &program.sources) {
+                // The build daemon carries over what its last check of all of the kit found, as
+                // `fennec build`'s does, for what the edit left as it was.
+                let check = if crate::kept::keeping() {
+                    crate::copy_rule::check_rules_keeping
+                } else {
+                    crate::copy_rule::check_rules
+                };
+                match check(&mut program.module.clone(), &program.sources) {
                     Ok(signatures) => crate::verdict::KitFacts::of(kit, &signatures),
                     Err(diagnostics) => return Err(reject(&program, &diagnostics)),
                 }
@@ -417,8 +448,13 @@ fn loaded(
     } else {
         None
     };
-    match fennec_check::check_to_build(&mut program.module) {
-        Ok(signatures) => Ok((program, Checked::Resolved(signatures.map(Box::new)), kept)),
+    // The build daemon keeps this check apart from its check of all of the kit, since it's of
+    // another program.
+    let checks = (&program.sources, crate::kept::Checks::Reached);
+    match crate::kept::check_to_build(&mut program.module, checks) {
+        Ok((signatures, as_left)) => {
+            Ok((program, Checked::Resolved(as_left.then(|| Box::new(signatures))), kept))
+        }
         // Cutting it down missed something the whole program has.
         Err(_) => whole(path).map(|(program, _)| (program, Checked::Resolved(None), None)),
     }

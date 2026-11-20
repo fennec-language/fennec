@@ -3,6 +3,10 @@
 //! build of the kit carries over what an edit left as it was (`fennec_check::check_to_build_keeping`).
 //! A build in the command's own process keeps nothing, and checks as it always has.
 //!
+//! A kit has a kept check for each program of it that's checked (`Checks`): all of what `main`'s
+//! load gives, as `fennec build` checks it and a run does when it can't check just the edit, and
+//! what `main` reaches of that, as a run checks it to build.
+//!
 //! An edit to one file moves no other file's spans, since each file starts in a slot of its own
 //! (`Sources::add`). In an edited file, the text from its first changed byte on is the edit's: to
 //! its last changed byte when its length is the same, or else to the end of the file's slots.
@@ -33,17 +37,35 @@ const BYTES_PER_SOURCE_BYTE: usize = 100;
 /// The checks kept, once the daemon keeps them.
 static KEPT: Mutex<Option<Kept>> = Mutex::new(None);
 
-/// What the build in progress is noted as in the store once it's built (`built::build_here`), for
-/// the check it keeps: a disagreement found later takes that back.
-static STORED_AS: Mutex<Option<String>> = Mutex::new(None);
+/// What the build or run in progress keeps in the store (`built::build_here`, `run::loaded`), for
+/// the checks it keeps: a disagreement found later takes that back.
+static STORED_AS: Mutex<Option<Stored>> = Mutex::new(None);
+
+/// Which of a kit's programs a check is of, which each have a kept check of their own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum Checks {
+    /// All of what `main`'s load gives.
+    Whole,
+    /// What `main` reaches of that, as a run builds it.
+    Reached,
+}
+
+/// What a build or a run keeps in the store, that a kept check found wrong later takes back.
+#[derive(Clone, Debug)]
+pub(crate) enum Stored {
+    /// What `fennec build` noted the kit's build as (`built::forget`).
+    Build(String),
+    /// What `fennec run` keeps of the kit at this path (`run::forget`).
+    Run(String),
+}
 
 #[derive(Default)]
 struct Kept {
-    kits: HashMap<PathBuf, Kit>,
+    kits: HashMap<(PathBuf, Checks), Kit>,
     /// How many functions and tests the last build could carry over, for `daemon status`.
     last_carried: Option<usize>,
     /// What each kit's next build says, once checking all of it again after its last disagreed.
-    notices: HashMap<PathBuf, String>,
+    notices: HashMap<(PathBuf, Checks), String>,
     /// How many checks have been kept, which tells a kit's kept check from the next build's.
     generations: u64,
 }
@@ -69,12 +91,12 @@ struct Kit {
         expect(dead_code, reason = "only the build daemon, which is unix's alone, reads it")
     )]
     pending: Option<(Module, Vec<String>)>,
-    /// What the build that kept it is noted as in the store.
+    /// What the build or run that kept it keeps in the store.
     #[cfg_attr(
         not(unix),
         expect(dead_code, reason = "only the build daemon, which is unix's alone, reads it")
     )]
-    stored_as: Option<String>,
+    stored_as: Option<Stored>,
 }
 
 /// From now on this process keeps each kit's check for its build after an edit: the build daemon.
@@ -90,17 +112,18 @@ pub(crate) fn status() -> Option<String> {
     let kept = KEPT.lock().unwrap_or_else(PoisonError::into_inner);
     let kept = kept.as_ref().filter(|kept| !kept.kits.is_empty() || kept.last_carried.is_some())?;
     let size: usize = kept.kits.values().map(|kit| kit.size).sum();
-    let kits = if kept.kits.len() == 1 { "1 kit".to_owned() } else { format!("{} kits", kept.kits.len()) };
+    let count = kept.kits.keys().map(|(kit, _)| kit).collect::<std::collections::HashSet<_>>().len();
+    let kits = if count == 1 { "1 kit".to_owned() } else { format!("{count} kits") };
     let last = kept
         .last_carried
         .map_or_else(String::new, |carried| format!("; the last build carried over {carried} functions"));
     Some(format!("checks kept: {kits}, about {} MB{last}\n", size >> 20))
 }
 
-/// The build in progress is noted in the store as `name` once it's built, so the check it keeps
-/// knows what to take back if checking it all again disagrees later.
-pub(crate) fn building_as(name: Option<String>) {
-    *STORED_AS.lock().unwrap_or_else(PoisonError::into_inner) = name;
+/// What the build or run in progress keeps in the store, so each check it keeps knows what to take
+/// back if checking it all again disagrees later.
+pub(crate) fn building_as(stored: Option<Stored>) {
+    *STORED_AS.lock().unwrap_or_else(PoisonError::into_inner) = stored;
 }
 
 /// `fennec_check::check_to_build_saying`, as a build checks. In the build daemon, it carries over
@@ -114,23 +137,27 @@ pub(crate) fn building_as(name: Option<String>) {
 /// What the checker finds wrong with it.
 pub(crate) fn check_to_build(
     module: &mut Module,
-    sources: &Sources,
+    (sources, checks): (&Sources, Checks),
 ) -> Result<(Signatures, bool), Vec<Diagnostic>> {
     let compare = match std::env::var_os("FENNEC_COMPARE_KEPT") {
         Some(said) => said != "0",
         None => fennec_check::compares_kept_check(inputs_hash(sources)),
     };
-    checked_keeping(module, sources, compare)
+    checked_keeping(module, (sources, checks), compare)
+}
+
+/// Whether this process keeps checks: the build daemon does.
+pub(crate) fn keeping() -> bool {
+    KEPT.lock().unwrap_or_else(PoisonError::into_inner).is_some()
 }
 
 /// `check_to_build`, comparing as `compare` says.
 fn checked_keeping(
     module: &mut Module,
-    sources: &Sources,
+    (sources, checks): (&Sources, Checks),
     compare: bool,
 ) -> Result<(Signatures, bool), Vec<Diagnostic>> {
-    let keeping = KEPT.lock().unwrap_or_else(PoisonError::into_inner).is_some();
-    let Some(kit) = keeping.then(|| kit_of(sources)).flatten() else {
+    let Some(kit) = keeping().then(|| kit_of(sources)).flatten().map(|kit| (kit, checks)) else {
         return fennec_check::check_to_build_saying(module);
     };
     let (before, notice) = KEPT
@@ -168,7 +195,7 @@ fn checked_keeping(
 /// Keeps `check` for `kit`, found in `sources` after an edit to `edited`, letting go of the kits
 /// built longest ago while the kept checks come to more than the budget: this one too, if it's past
 /// it by itself. One that carried anything over is checked all again later (`verify_pending`).
-fn keep(kit: PathBuf, mut check: KeptCheck, sources: Sources, edited: Vec<String>) {
+fn keep(kit: (PathBuf, Checks), mut check: KeptCheck, sources: Sources, edited: Vec<String>) {
     let mut kept = KEPT.lock().unwrap_or_else(PoisonError::into_inner);
     let Some(kept) = kept.as_mut() else { return };
     kept.last_carried = Some(check.carried_over());
@@ -177,7 +204,8 @@ fn keep(kit: PathBuf, mut check: KeptCheck, sources: Sources, edited: Vec<String
     let size = bytes.saturating_mul(BYTES_PER_SOURCE_BYTE);
     let pending = check.take_module().map(|module| (module, edited));
     let generation = kept.generations;
-    let stored_as = STORED_AS.lock().unwrap_or_else(PoisonError::into_inner).take();
+    // A run keeps two checks, so each takes what it stores, rather than the first taking it all.
+    let stored_as = STORED_AS.lock().unwrap_or_else(PoisonError::into_inner).clone();
     let built = Instant::now();
     kept.kits.insert(kit, Kit { check, sources, size, built, generation, pending, stored_as });
     within_budget(&mut kept.kits, BUDGET);
@@ -238,15 +266,17 @@ pub(crate) fn verify_pending(home: &std::path::Path) -> Vec<PathBuf> {
             }
             continue;
         };
-        if let Some(name) = &found.stored_as {
-            crate::built::forget(name);
+        match &found.stored_as {
+            Some(Stored::Build(name)) => crate::built::forget(name),
+            Some(Stored::Run(path)) => crate::run::forget(path),
+            None => {}
         }
         drop(found);
         let report =
             home.join("daemon").join(format!("kept-check-differs-{generation}-{}.txt", std::process::id()));
         let text = format!(
             "The build daemon checked all of a kit again after a build that carried over what its last build's check found, and they disagree, in {part}. This is a mistake in the compiler, not in the program: please report it with the kit and this file.\n\nkit: {}\nfiles the edit changed: {}\nFennec {}\n",
-            kit.display(),
+            kit.0.display(),
             if edited.is_empty() { "none".to_owned() } else { edited.join(", ") },
             env!("CARGO_PKG_VERSION"),
         );
@@ -356,7 +386,7 @@ mod tests {
         fn kept_build(root: &Path) -> Result<(), Vec<String>> {
             keep_checks();
             let mut program = load(root);
-            built(checked_keeping(&mut program.module, &program.sources, true))
+            built(checked_keeping(&mut program.module, (&program.sources, Checks::Whole), true))
         }
 
         /// A build that keeps nothing.
@@ -365,14 +395,14 @@ mod tests {
             built(fennec_check::check_to_build_saying(&mut program.module))
         }
 
-        /// How many functions the kit at `root`'s kept check carried over.
-        fn carried(root: &Path) -> Option<usize> {
+        /// How many functions the kit at `root`'s kept check of `checks` carried over.
+        fn carried(root: &Path, checks: Checks) -> Option<usize> {
             let kit = std::fs::canonicalize(root.join("src/main.fen")).ok()?;
             KEPT.lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .as_ref()?
                 .kits
-                .get(&kit)
+                .get(&(kit, checks))
                 .map(|kit| kit.check.carried_over())
         }
 
@@ -459,7 +489,35 @@ mod tests {
                 &[("src/shapes.fen", &longer)],
             );
             assert_eq!(found, Ok(()));
-            assert!(carried(&root).is_some_and(|carried| carried > 0), "{:?}", carried(&root));
+            let carried = carried(&root, Checks::Whole);
+            assert!(carried.is_some_and(|carried| carried > 0), "{carried:?}");
+        }
+
+        /// A kit's check of all of it and a run's check of what `main` reaches of it are kept apart,
+        /// so neither takes the other's place: after an edit, each carries over from its own.
+        #[test]
+        fn a_kits_two_checks_are_kept_apart() {
+            let main = "def main(stdout: Stdout):\n    stdout.print(first(1))\n\n\
+                        def first(n: int) -> int:\n    return n + 1\n\n\
+                        def unreached(n: int) -> int:\n    return n * 2\n";
+            let root = kit("apart", &[("src/main.fen", main)]);
+            keep_checks();
+            let check = |checks: Checks| {
+                let mut program = load(&root);
+                if checks == Checks::Reached {
+                    program = program.with_module(fennec_build::what_main_reaches(&program.module));
+                }
+                built(checked_keeping(&mut program.module, (&program.sources, checks), true))
+            };
+            for checks in [Checks::Whole, Checks::Reached] {
+                assert_eq!(check(checks), Ok(()));
+            }
+            write(&root, &[("src/main.fen", &main.replace("n * 2", "n * 3"))]);
+            for checks in [Checks::Whole, Checks::Reached] {
+                assert_eq!(check(checks), Ok(()));
+                let carried = carried(&root, checks);
+                assert!(carried.is_some_and(|carried| carried > 0), "{checks:?}: {carried:?}");
+            }
         }
 
         /// After a build that carried anything over, all of the kit is checked again: when it agrees,
@@ -475,13 +533,13 @@ mod tests {
             keep_checks();
             let build = |root: &Path| {
                 let mut program = load(root);
-                built(checked_keeping(&mut program.module, &program.sources, false))
+                built(checked_keeping(&mut program.module, (&program.sources, Checks::Whole), false))
             };
             assert_eq!(build(&root), Ok(()));
             write(&root, &[("src/main.fen", &main.replace("n * 2", "n * 3"))]);
             assert_eq!(build(&root), Ok(()));
-            let kit_key = std::fs::canonicalize(root.join("src/main.fen")).unwrap();
-            let pending = |kit: &Path| {
+            let kit_key = (std::fs::canonicalize(root.join("src/main.fen")).unwrap(), Checks::Whole);
+            let pending = |kit: &(PathBuf, Checks)| {
                 KEPT.lock()
                     .unwrap_or_else(PoisonError::into_inner)
                     .as_ref()

@@ -200,6 +200,18 @@ pub(crate) fn check_rules(
     if copies.is_empty() { Ok(signatures) } else { Err(copies) }
 }
 
+/// `check_rules`, as the build daemon checks all of a kit for a run: with what its last check of
+/// all of the kit found carried over, for what an edit left as it was, as `fennec build`'s check
+/// is (`check_rules_to_build`).
+pub(crate) fn check_rules_keeping(
+    module: &mut Module,
+    sources: &Sources,
+) -> Result<fennec_check::Signatures, Vec<Diagnostic>> {
+    let (signatures, _) = crate::kept::check_to_build(module, (sources, crate::kept::Checks::Whole))?;
+    let copies = implicit_copies(module, &signatures, sources);
+    if copies.is_empty() { Ok(signatures) } else { Err(copies) }
+}
+
 /// Like `check_rules`, as a build checks: with the library's types' fields typed too, as lowering
 /// them wants, giving back what it found when that's what checking the module as it's left would
 /// find, so the build needn't check it again.
@@ -207,7 +219,7 @@ pub(crate) fn check_rules_to_build(
     module: &mut Module,
     sources: &Sources,
 ) -> Result<Option<fennec_check::Signatures>, Vec<Diagnostic>> {
-    let (signatures, as_left) = crate::kept::check_to_build(module, sources)?;
+    let (signatures, as_left) = crate::kept::check_to_build(module, (sources, crate::kept::Checks::Whole))?;
     let copies = implicit_copies(module, &signatures, sources);
     if copies.is_empty() { Ok(as_left.then_some(signatures)) } else { Err(copies) }
 }

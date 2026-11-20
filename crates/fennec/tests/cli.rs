@@ -5660,6 +5660,115 @@ fn a_build_the_daemon_finds_wrong_later_is_taken_back() {
     fennec(&["daemon", "stop"], true);
 }
 
+/// A run after an edit to a function's body carries over what the daemon kept of the last run's
+/// check of what `main` reaches, kept apart from its check of all of the kit, and prints what a
+/// run here prints. Every check that carried anything over is compared with checking it all again
+/// (`FENNEC_COMPARE_KEPT`), which fails the run on a difference.
+#[cfg(unix)]
+#[test]
+fn a_run_after_an_edit_carries_over_what_the_daemon_kept() {
+    let (folder, kit, home) = small_kit("kept-run").unwrap();
+    let manifest =
+        format!("name = \"demo\"\nversion = \"0.1.0\"\nfennec = \"{}\"\n", env!("CARGO_PKG_VERSION"));
+    std::fs::write(kit.join("kit.toml"), manifest).unwrap();
+    let here_home = folder.join("home-here");
+    let main = kit.join("src/main.fen");
+    let before = "def main(stdout: Stdout):\n    stdout.print(first(1) + edited(2) + later(3))\n\n\
+                  def first(n: int) -> int:\n    return n + 1\n\n\
+                  def edited(n: int) -> int:\n    return n * 2\n\n\
+                  struct Point:\n    x = 1\n\n\
+                  def later(n: int) -> int:\n    return Point().x + n\n";
+    let after = before.replace("    return n * 2\n", "    total = n * 2 + 1\n    return total\n");
+    let fennec = |args: &[&str], daemon: bool, home: &Path| {
+        let mut command = crate::executables::fennec_command();
+        command.args(args).current_dir(&kit).env("FENNEC_HOME", home);
+        command.env("FENNEC_DAEMON_IDLE", "30").env("FENNEC_COMPARE_KEPT", "1").env_remove("CI");
+        if daemon {
+            command.env_remove("FENNEC_NO_DAEMON").env("FENNEC_DAEMONS", home.join("noted-daemons"));
+        }
+        command.output().unwrap()
+    };
+    for (source, printed) in [(before, "10\n"), (after.as_str(), "11\n")] {
+        std::fs::write(&main, source).unwrap();
+        let here = fennec(&["run", "."], false, &here_home);
+        let ran = fennec(&["run", "."], true, &home);
+        assert_eq!(ran.status.code(), Some(0), "{}", text(&ran.stderr));
+        assert_eq!(text(&ran.stdout), printed);
+        assert_eq!(text(&ran.stdout), text(&here.stdout));
+        assert_eq!(text(&ran.stderr), text(&here.stderr));
+    }
+    let status = text(&fennec(&["daemon", "status"], true, &home).stdout);
+    assert!(status.contains("checks kept: 1 kit"), "{status}");
+    let carried = status.split("the last build carried over ").nth(1).and_then(|rest| rest.split(' ').next());
+    assert!(
+        carried.and_then(|carried| carried.parse::<usize>().ok()).is_some_and(|carried| carried > 0),
+        "{status}"
+    );
+    fennec(&["daemon", "stop"], true, &home);
+    std::fs::remove_dir_all(kit.parent().unwrap()).unwrap();
+}
+
+/// When the daemon checks all of a kit again in the background, after a run whose checks carried
+/// anything over, and disagrees with that run, what runs of the kit kept is taken back: the next
+/// run of the files as they were says so, checks all of it and refuses it, rather than starting
+/// the program the wrong run built. As in `a_build_the_daemon_finds_wrong_later_is_taken_back`, a
+/// dev compiler leaves out the rule for a callee's bounds, and nothing compares before a run goes
+/// on.
+#[cfg(unix)]
+#[test]
+fn a_run_the_daemon_finds_wrong_later_is_taken_back() {
+    if !cfg!(debug_assertions) {
+        return;
+    }
+    let (_folder, kit, home) = small_kit("kept-run-disagrees").unwrap();
+    let manifest =
+        format!("name = \"demo\"\nversion = \"0.1.0\"\nfennec = \"{}\"\n", env!("CARGO_PKG_VERSION"));
+    std::fs::write(kit.join("kit.toml"), manifest).unwrap();
+    let main = kit.join("src/main.fen");
+    let before = "interface Shape:\n    def area(self) -> float\n\n\
+                  struct Dot:\n    x: int\n\n\
+                  def main(stdout: Stdout):\n    stdout.print(measure(Dot(1)))\n\n\
+                  def measure[T](item: T) -> int:\n    return 1\n";
+    let after = before.replace("measure[T](item", "measure[T: Shape](item");
+    let fennec = |args: &[&str], daemon: bool| {
+        let mut command = crate::executables::fennec_command();
+        command.args(args).current_dir(&kit).env("FENNEC_HOME", &home).env("FENNEC_DAEMON_IDLE", "30");
+        command.env("FENNEC_COMPARE_KEPT", "0").env("FENNEC_KEPT_RULE_OFF", "bounds").env_remove("CI");
+        if daemon {
+            command.env_remove("FENNEC_NO_DAEMON").env("FENNEC_DAEMONS", home.join("noted-daemons"));
+        }
+        command.output().unwrap()
+    };
+    std::fs::write(&main, before).unwrap();
+    let first = fennec(&["run", "."], true);
+    assert_eq!(first.status.code(), Some(0), "{}", text(&first.stderr));
+    // With the rule left out, the edit's run carries over `main`, which no longer fits.
+    std::fs::write(&main, &after).unwrap();
+    let wrong = fennec(&["run", "."], true);
+    assert_eq!(wrong.status.code(), Some(0), "{}", text(&wrong.stderr));
+    let reported = || {
+        std::fs::read_dir(home.join("daemon")).is_ok_and(|listing| {
+            listing
+                .flatten()
+                .any(|entry| entry.file_name().to_string_lossy().starts_with("kept-check-differs-"))
+        })
+    };
+    let waiting = std::time::Instant::now();
+    while !reported() {
+        assert!(waiting.elapsed().as_secs() < 120, "the daemon never found the run wrong");
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    // Run again with the files as they are, it says so, checks all of it and refuses it.
+    let again = fennec(&["run", "."], true);
+    let said = text(&again.stderr);
+    assert_eq!(again.status.code(), Some(1), "{said}");
+    assert!(said.contains("checked the last build of this kit all again, and it disagreed"), "{said}");
+    assert!(text(&again.stdout).is_empty(), "{}", text(&again.stdout));
+    let refused = fennec(&["run", "."], false);
+    assert_eq!(refused.status.code(), Some(1), "{}", text(&refused.stderr));
+    fennec(&["daemon", "stop"], true);
+}
+
 /// Two builds of one kit at once through the daemon queue, so neither's output takes in the
 /// other's: each prints what a build made here prints, once.
 #[cfg(unix)]

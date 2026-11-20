@@ -609,6 +609,12 @@ pub(crate) fn checked_quickly(
     }
 }
 
+/// Forgets that the kit at `path` passed the checker, so `checked_quickly` has nothing to hold an
+/// edit against.
+pub(crate) fn forget_checked(path: &str, cache: &Cache) {
+    cache.clear_kit_state(&checked_name(path), BUILD);
+}
+
 /// Remembers that all of the kit at `path` that `main` reaches, `program`, passes the checker
 /// with its files as they are, with each file's definitions and its lock verdicts, for
 /// `checked_quickly`.

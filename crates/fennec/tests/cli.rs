@@ -5725,9 +5725,13 @@ fn a_run_the_daemon_finds_wrong_later_is_taken_back() {
         format!("name = \"demo\"\nversion = \"0.1.0\"\nfennec = \"{}\"\n", env!("CARGO_PKG_VERSION"));
     std::fs::write(kit.join("kit.toml"), manifest).unwrap();
     let main = kit.join("src/main.fen");
+    // `main` reaches `Shape` before the edit too, so the run's check of what it reaches carries
+    // `main` over as its check of all of the kit does.
     let before = "interface Shape:\n    def area(self) -> float\n\n\
                   struct Dot:\n    x: int\n\n\
-                  def main(stdout: Stdout):\n    stdout.print(measure(Dot(1)))\n\n\
+                  struct Square:\n    side: float\n\n    def area(self) -> float:\n        return self.side * self.side\n\n\
+                  def main(stdout: Stdout):\n    stdout.print(measure(Dot(1)), area_of(Square(2.0)))\n\n\
+                  def area_of[T: Shape](item: T) -> float:\n    return item.area()\n\n\
                   def measure[T](item: T) -> int:\n    return 1\n";
     let after = before.replace("measure[T](item", "measure[T: Shape](item");
     let fennec = |args: &[&str], daemon: bool| {
@@ -5746,6 +5750,7 @@ fn a_run_the_daemon_finds_wrong_later_is_taken_back() {
     std::fs::write(&main, &after).unwrap();
     let wrong = fennec(&["run", "."], true);
     assert_eq!(wrong.status.code(), Some(0), "{}", text(&wrong.stderr));
+    assert_eq!(text(&wrong.stdout), "1 4.0\n");
     let reported = || {
         std::fs::read_dir(home.join("daemon")).is_ok_and(|listing| {
             listing

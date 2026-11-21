@@ -335,6 +335,31 @@ impl Graph {
 }
 
 impl Tables {
+    /// Whether what a round writes in from these is only of the kinds a check of what's written
+    /// finds nothing more of, `method_calls` and `cases`, or finds again just as it was,
+    /// `generator_types`: then that check's tables are these, less what's spent (`spent`). A
+    /// function the round wrote any other kind into is checked again.
+    fn written_again_or_spent(&self) -> bool {
+        self.float_sums.is_empty()
+            && self.sized_sums.is_empty()
+            && self.defaults.is_empty()
+            && self.not_equals.is_empty()
+            && self.array_zeros.is_empty()
+            && self.optional_steps.is_empty()
+            && self.failing_steps.is_empty()
+            && self.std_names.is_empty()
+            && self.std_calls.is_empty()
+            && self.field_args.is_empty()
+            && self.named_patterns.is_empty()
+    }
+
+    /// These, less what a round wrote in that a check of what's written finds nothing more of.
+    fn spent(mut self) -> Tables {
+        self.method_calls.clear();
+        self.cases.clear();
+        self
+    }
+
     /// Every type in what's written, for whether one is still open.
     fn types(&self) -> Vec<&Type> {
         let mut all: Vec<&Type> = self.sources.values().map(|source| &source.gives).collect();
@@ -794,6 +819,163 @@ impl Checker {
         // their callers carried over are checked against (`recheck_callers_of_changed`).
         next.before = std::mem::take(&mut previous.signatures.functions);
         next
+    }
+
+    /// A check of a module a round of rewriting left, carrying over what the round before's check,
+    /// `previous`, found for each function the round left as it was, or only wrote into what that
+    /// check found, of the kinds a check of what's written finds again or nothing more of
+    /// (`Tables::written_again_or_spent`). The round only added to what the module declares:
+    /// imports, and the structs lock lowering writes for `shared` types, which `shared_retyped`
+    /// says it did. Then a written `shared T` means that struct, so a function whose types mention
+    /// a `shared` type is checked again. One that calls a function that's gone is checked again,
+    /// and so are the callers of each function checked again that gives back or fails with
+    /// something else now (`run`). `previous` kept what each function's check found apart
+    /// (`keeping`), and this one does too, for the round after it.
+    pub(crate) fn carrying_round(
+        module: &Module,
+        mut previous: Checked,
+        (shared_retyped, only_written): (bool, &crate::Written),
+    ) -> Checker {
+        let mut next = Checker::with_imports_unchecked(module);
+        next.again = true;
+        next.keeping = true;
+        next.before_bounds =
+            previous.defs.iter().map(|(key, entry)| (key.clone(), bounds_of(entry))).collect();
+        next.before_types =
+            Some((std::mem::take(&mut previous.const_types), std::mem::take(&mut previous.field_types)));
+        let mut carried = BTreeSet::new();
+        // Those the round only wrote into what their check found.
+        let mut written_into = BTreeSet::new();
+        for (key, entry) in &previous.defs {
+            if !previous.signatures.functions.contains_key(key) {
+                continue;
+            }
+            if self_same(&next.program.functions, key, entry) {
+                carried.insert(key.clone());
+            } else if only_written_into(&next.program.functions, key, entry, &only_written.defs)
+                && previous.tables_of.get(key).is_none_or(Tables::written_again_or_spent)
+            {
+                carried.insert(key.clone());
+                written_into.insert(key.clone());
+            }
+        }
+        // Tests too, by their keys, the same way.
+        for (key, now) in tests_by_key(&next.program.tests) {
+            let Some(was) = previous.tests.get(&key) else { continue };
+            if !previous.signatures.functions.contains_key(&key) {
+                continue;
+            }
+            if was == now {
+                carried.insert(key);
+            } else if only_written.tests.get(&(was.name.clone(), was.span.start, was.span.end)) == Some(now)
+                && previous.tables_of.get(&key).is_none_or(Tables::written_again_or_spent)
+            {
+                carried.insert(key.clone());
+                written_into.insert(key);
+            }
+        }
+        // Every function it called is still there, as what was a function before.
+        carried.retain(|key| {
+            previous.graph_of.get(key).is_none_or(|graph| {
+                graph.own_callers.keys().chain(&graph.reached).all(|callee| {
+                    !previous.defs.contains_key(callee) || next.program.functions.contains_key(callee)
+                })
+            })
+        });
+        let mut nested = written_inside(&previous, &next.program, &mut carried);
+        // A function written inside one the round wrote into is as the round before had it, so the
+        // one around it is checked again, with it.
+        for outer in &written_into {
+            if let Some(inside) = nested.remove(outer) {
+                carried.remove(outer);
+                for key in inside {
+                    carried.remove(&key);
+                }
+            }
+        }
+        // What the round before found is taken, not copied: it's done with once this is made.
+        let mut locals: BTreeMap<String, Vec<(String, Type)>> = BTreeMap::new();
+        for (local, ty) in std::mem::take(&mut previous.signatures.locals) {
+            // A local's name has no `/`, but a function's key can: `Path./` is a method.
+            if let Some((key, _)) = local.rsplit_once('/')
+                && carried.contains(key)
+            {
+                locals.entry(key.to_owned()).or_default().push((local, ty));
+            }
+        }
+        // One whose check left a type variable open, as a generic library method's can, is
+        // checked again: an open variable means nothing to another check, which has its own. Once
+        // a `shared` type's struct is written in, a written `shared T` means it, so one whose types
+        // mention a `shared` type is checked again too.
+        let stale = |ty: &Type| ty.has_var() || (shared_retyped && mentions_shared(ty));
+        let open = |key: &String| {
+            let signature = previous.signatures.functions.get(key);
+            let body = previous.types.functions.get(key);
+            let tables = previous.tables_of.get(key);
+            signature.is_some_and(|signature| {
+                stale(&signature.returns) || signature.params.iter().any(|param| stale(&param.ty))
+            }) || body.is_some_and(|body| body.exprs.values().chain(body.names.values()).any(&stale))
+                || tables.is_some_and(|tables| tables.types().into_iter().any(&stale))
+                || locals.get(key).is_some_and(|locals| locals.iter().any(|(_, ty)| stale(ty)))
+        };
+        let unusable: Vec<String> = carried.iter().filter(|key| open(key)).cloned().collect();
+        // A function and those written inside it are checked again together, whichever of them
+        // can't be carried over: from the outermost.
+        let outermost: BTreeSet<String> =
+            unusable.iter().map(|key| outermost_carried(key, &nested)).collect();
+        carried.retain(|key| {
+            !outermost.iter().any(|outer| key == outer || key.starts_with(&format!("{outer}.")))
+        });
+        for outer in &outermost {
+            nested.remove(outer);
+        }
+        // One carried over used no type without its import when the round before looked, and the
+        // round wrote into it only what its check found.
+        let passed: BTreeSet<(&str, u32, u32)> = carried
+            .iter()
+            .filter_map(|key| previous.defs.get(key))
+            .map(|entry| (entry.def.name.as_str(), entry.def.span.start, entry.def.span.end))
+            .collect();
+        let unimported = crate::imports::unimported_but(module, &next.program, &|def| {
+            passed.contains(&(def.name.as_str(), def.span.start, def.span.end))
+        });
+        next.diagnostics.extend(unimported);
+        for key in carried {
+            let Some(signature) = previous.signatures.functions.remove(&key) else { continue };
+            let entry = previous.defs.remove(&key);
+            let test_error = previous
+                .tests
+                .get(&key)
+                .and_then(|test| previous.test_errors.remove_entry(&(test.span.start, test.span.end)));
+            let found = Carried {
+                test_error,
+                signature,
+                body: previous.types.functions.remove(&key),
+                tables: previous
+                    .tables_of
+                    .remove(&key)
+                    .map(|tables| if written_into.contains(&key) { tables.spent() } else { tables }),
+                // What it hands over is judged in the first check alone (`holds::refused`), and a
+                // round's check notes none.
+                graph: previous
+                    .graph_of
+                    .remove(&key)
+                    .map(|graph| Graph { handovers: crate::holds::Handovers::default(), ..graph }),
+                locals: locals.remove(&key).unwrap_or_default(),
+                entry: entry.filter(|_| !next.program.functions.contains_key(&key)),
+                nested: nested.remove(&key).unwrap_or_default(),
+            };
+            next.carriable.insert(key, found);
+        }
+        // Each function's signature as the round before had it, for those checked again: what
+        // their callers carried over are checked against (`recheck_callers_of_changed`).
+        next.before = std::mem::take(&mut previous.signatures.functions);
+        next
+    }
+
+    /// Whether anything can be carried over from the check before.
+    pub(crate) fn carries_any(&self) -> bool {
+        !self.carriable.is_empty()
     }
 
     /// Carries over what the check before found for `key`, and for the functions written inside
@@ -2243,6 +2425,30 @@ fn left_as_they_were(previous: &Checked, program: &Program) -> BTreeSet<String> 
         })
     });
     found
+}
+
+/// Whether the function `key`, `entry` to the round before, is now just what the round left it
+/// once it wrote in what the check found (`written`), before rewriting anything: only written into.
+fn only_written_into(
+    functions: &BTreeMap<String, FnEntry>,
+    key: &str,
+    entry: &FnEntry,
+    written: &BTreeMap<(String, u32, u32), FnDef>,
+) -> bool {
+    let Some(now) = functions.get(key) else { return false };
+    let was: &FnDef = &entry.def;
+    written.get(&(was.name.clone(), was.span.start, was.span.end)).is_some_and(|after| *after == *now.def)
+        && now.owner == entry.owner
+        && now.prelude == entry.prelude
+        && now.inherited == entry.inherited
+        && now.extension == entry.extension
+        && now.nested == entry.nested
+}
+
+/// Whether a type is, or holds, a written `shared T`.
+fn mentions_shared(ty: &Type) -> bool {
+    matches!(ty, Type::Generic(name, _) if name == crate::lock::SHARED)
+        || ty.children().into_iter().any(mentions_shared)
 }
 
 /// Each test by its key, but those whose name another shares, since their key is both's.

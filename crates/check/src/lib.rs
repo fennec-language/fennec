@@ -664,7 +664,8 @@ pub fn check_to_build_saying(module: &mut Module) -> Result<(Signatures, bool), 
     lend_lowering::start_program();
     let names = own_types_apart(module);
     refuse_reserved(module)?;
-    let checked = checker::Checker::new(module)
+    // What each function's check finds is kept apart, for the rounds after it to carry over.
+    let checked = checker::Checker::keeping(module)
         .run(checker::Scope::Building)
         .map_err(|problems| as_written(problems, &names))?;
     refuse_old_forms(module, &checked).map_err(|problems| as_written(problems, &names))?;
@@ -936,7 +937,7 @@ fn checked_in(module: &mut Module, scope: checker::Scope) -> Result<Signatures, 
     let names = own_types_apart(module);
     refuse_reserved(module)?;
     let checked =
-        checker::Checker::new(module).run(scope).map_err(|problems| as_written(problems, &names))?;
+        checker::Checker::keeping(module).run(scope).map_err(|problems| as_written(problems, &names))?;
     refuse_old_forms(module, &checked).map_err(|problems| as_written(problems, &names))?;
     resolved(module, checked, scope)
 }
@@ -1092,9 +1093,13 @@ fn resolved_from(
     for round in 1.. {
         // Only the last round's changes are looked at, to name what didn't stop changing.
         let before = (round >= most).then(|| module.clone());
+        // What the module declares as the check saw it, besides its functions: while a round only
+        // adds to it, what's found for a function the round leaves as it was carries over.
+        let declared = declarations(module);
         // The library's functions this program needs rewritten go through this round with its own.
         let std_in = std_rewritten_in(module, &checked);
-        let written = resolved_round(module, &checked);
+        let mut only_written = Written::default();
+        let written = resolved_round(module, &checked, &mut only_written);
         std_rewritten_out(module);
         if lend_lowering::program_copies_ran_out() {
             return Err(vec![no_room_for_copies()]);
@@ -1131,17 +1136,128 @@ fn resolved_from(
         if let Some(seen) = &mut seen {
             seen.clone_from(module);
         }
-        let mut next = checker::Checker::new(module);
-        next.again = true;
-        let found = next.run(scope).map_err(|problems| {
-            problems.iter().map(|problem| not_checked_again(problem, &module.copied)).collect::<Vec<_>>()
-        })?;
-        let done_with = std::mem::replace(&mut checked, found);
-        if keep_first && kept.is_none() {
-            kept = Some(done_with);
-        }
+        // The first check is kept whole for the build after an edit, so this round carries from a
+        // copy of it then.
+        let previous = if keep_first && kept.is_none() {
+            let first = checked.clone();
+            kept = Some(std::mem::take(&mut checked));
+            first
+        } else {
+            std::mem::take(&mut checked)
+        };
+        checked = checked_again(module, previous, (&declared, &only_written), scope)?;
     }
     unreachable!("the rounds go on until one returns")
+}
+
+/// A round's check of the module it rewrote. What the round before found, `previous`, is carried
+/// over for each function the round left as it was or only wrote into, when the round only added
+/// imports and `shared` types' structs to what the module declares (`still_declared`) and the
+/// check before kept what each function's check found apart. Otherwise all of it is checked
+/// again. A dev compiler checks all of it again after a round that carried anything over, and the
+/// two must agree, unless `FENNEC_COMPARE_KEPT` is `0`.
+fn checked_again(
+    module: &Module,
+    previous: Checked,
+    (declared, only_written): (&[Item], &Written),
+    scope: checker::Scope,
+) -> Result<Checked, Vec<Diagnostic>> {
+    let not_again = |problems: Vec<Diagnostic>| {
+        problems.iter().map(|problem| not_checked_again(problem, &module.copied)).collect()
+    };
+    let retyped = still_declared(declared, &declarations(module)).filter(|_| previous.kept_apart());
+    let Some(shared_retyped) = retyped else {
+        let mut next = checker::Checker::new(module);
+        next.again = true;
+        next.keeping = true;
+        return next.run(scope).map_err(not_again);
+    };
+    let next = checker::Checker::carrying_round(module, previous, (shared_retyped, only_written));
+    let carries = next.carries_any();
+    let (found, moved) = next.run_saying(scope);
+    // A constant's or a field's type worked out differently: what read it was carried over with
+    // the type it had, so it's all checked again.
+    if moved {
+        let mut next = checker::Checker::new(module);
+        next.again = true;
+        next.keeping = true;
+        return next.run(scope).map_err(not_again);
+    }
+    if carries && compares_rounds() {
+        let mut again = checker::Checker::new(module);
+        again.again = true;
+        if let Some(part) = differs_from_checked_again_given(again.run(scope), &found) {
+            return Err(vec![kept_check_differs(&part)]);
+        }
+    }
+    found.map_err(not_again)
+}
+
+/// Whether a round that carried over what the round before found is compared with checking all of
+/// it again: in a dev compiler, unless `FENNEC_COMPARE_KEPT` is `0`. A release compiler compares
+/// none.
+fn compares_rounds() -> bool {
+    cfg!(debug_assertions) && std::env::var_os("FENNEC_COMPARE_KEPT").is_none_or(|said| said != "0")
+}
+
+/// Whether everything `before` declares is still declared, as it was and in the same order, with
+/// only imports added, or the structs lock lowering writes in for `shared` types: what a round of
+/// rewriting may do while a check carries over what the round before found. `None` when it did
+/// more, since a type added can change what a function written as it was means. Otherwise whether
+/// a `shared` type's struct was added, which changes what each written `shared T` means.
+fn still_declared(before: &[Item], after: &[Item]) -> Option<bool> {
+    let shared = fennec_syntax::shared_declaration("");
+    let mut retyped = false;
+    let mut added = |item: &Item| match item {
+        Item::Import(_) => true,
+        Item::Struct(def) if def.name.starts_with(&shared) => {
+            retyped = true;
+            true
+        }
+        _ => false,
+    };
+    let mut after = after.iter();
+    for item in before {
+        loop {
+            match after.next() {
+                Some(now) if now == item => break,
+                Some(now) if added(now) => {}
+                _ => return None,
+            }
+        }
+    }
+    after.all(&mut added).then_some(retyped)
+}
+
+/// Each function, method and test of a module, by its name and the span of its text.
+#[derive(Default)]
+pub(crate) struct Written {
+    pub(crate) defs: BTreeMap<(String, u32, u32), fennec_syntax::FnDef>,
+    pub(crate) tests: BTreeMap<(String, u32, u32), fennec_syntax::TestDef>,
+}
+
+/// Each function, method and test of `module` as it is: what a round left them once it wrote in
+/// what the check found, before rewriting any, so the round's check can carry over what the round
+/// before found for one that was only written into.
+fn written(module: &Module) -> Written {
+    let mut found = Written::default();
+    let mut add = |def: &fennec_syntax::FnDef| {
+        found.defs.insert((def.name.clone(), def.span.start, def.span.end), def.clone());
+    };
+    for item in &module.items {
+        match item {
+            Item::Function(def) => add(def),
+            Item::Struct(def) | Item::Enum(def) | Item::Error(def) => def.methods.iter().for_each(&mut add),
+            Item::Extend(extension) => extension.methods.iter().for_each(&mut add),
+            _ => {}
+        }
+    }
+    for item in &module.items {
+        if let Item::Test(test) = item {
+            found.tests.insert((test.name.clone(), test.span.start, test.span.end), test.clone());
+        }
+    }
+    found
 }
 
 /// What a module declares besides its functions and tests: its types and extensions without
@@ -1521,16 +1637,16 @@ fn library_functions() -> Vec<(String, fennec_syntax::FnDef)> {
 
 /// One round of writing in what the check found, saying whether anything was written that needs
 /// checking again.
-fn resolved_round(module: &mut Module, checked: &Checked) -> Round {
+fn resolved_round(module: &mut Module, checked: &Checked, only_written: &mut Written) -> Round {
     // What a round writes in more than once is noted where it went, with what's there already.
     lend_lowering::copies_from(module);
-    let round = written_in_round(module, checked);
+    let round = written_in_round(module, checked, only_written);
     lend_lowering::copies_into(module);
     round
 }
 
 /// What `resolved_round` writes in.
-fn written_in_round(module: &mut Module, checked: &Checked) -> Round {
+fn written_in_round(module: &mut Module, checked: &Checked, only_written: &mut Written) -> Round {
     fennec_syntax::visit::type_fields_from_defaults(module);
     named::put_in_order(module, &checked.named_patterns);
     unqualified_cases(module, &checked.signatures);
@@ -1585,6 +1701,8 @@ fn written_in_round(module: &mut Module, checked: &Checked) -> Round {
     }
     imports_for_std_calls(module, checked.std_calls.values());
     imports_for_cases(module, &checked.cases);
+    // What the check found is written in. What's rewritten below changes what's written.
+    *only_written = written(module);
     let rewritten = sources_copied(module, checked) || widened_values(module, &checked.widened_values);
     if rewritten || routes::lower(module, &checked.routes) {
         return Round::Again;
@@ -1782,6 +1900,12 @@ fn not_checked_again(problem: &Diagnostic, copied: &[fennec_syntax::Copied]) -> 
 }
 
 impl Checked {
+    /// Whether the check kept what each function's check found apart (`Checker::keeping`), for a
+    /// check after it to carry over.
+    fn kept_apart(&self) -> bool {
+        !self.defs.is_empty()
+    }
+
     /// Whether what this check found for `key`, kept apart, holds a span `hit` says yes to: its
     /// typed body, what it wrote in the tables and adds to what's followed, or its parameters'
     /// defaults.

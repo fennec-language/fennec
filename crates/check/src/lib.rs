@@ -664,8 +664,7 @@ pub fn check_to_build_saying(module: &mut Module) -> Result<(Signatures, bool), 
     lend_lowering::start_program();
     let names = own_types_apart(module);
     refuse_reserved(module)?;
-    // What each function's check finds is kept apart, for the rounds after it to carry over.
-    let checked = checker::Checker::keeping(module)
+    let checked = checker::Checker::new(module)
         .run(checker::Scope::Building)
         .map_err(|problems| as_written(problems, &names))?;
     refuse_old_forms(module, &checked).map_err(|problems| as_written(problems, &names))?;
@@ -937,7 +936,7 @@ fn checked_in(module: &mut Module, scope: checker::Scope) -> Result<Signatures, 
     let names = own_types_apart(module);
     refuse_reserved(module)?;
     let checked =
-        checker::Checker::keeping(module).run(scope).map_err(|problems| as_written(problems, &names))?;
+        checker::Checker::new(module).run(scope).map_err(|problems| as_written(problems, &names))?;
     refuse_old_forms(module, &checked).map_err(|problems| as_written(problems, &names))?;
     resolved(module, checked, scope)
 }
@@ -1165,11 +1164,15 @@ fn checked_again(
     let not_again = |problems: Vec<Diagnostic>| {
         problems.iter().map(|problem| not_checked_again(problem, &module.copied)).collect()
     };
-    let retyped = still_declared(declared, &declarations(module)).filter(|_| previous.kept_apart());
+    // Only a check that kept what each function's check found apart, as the build daemon's does,
+    // has anything to carry over, and only then does this round keep its own apart for the next:
+    // a build that keeps nothing checks as it always has.
+    let keeping = previous.kept_apart();
+    let retyped = still_declared(declared, &declarations(module)).filter(|_| keeping);
     let Some(shared_retyped) = retyped else {
         let mut next = checker::Checker::new(module);
         next.again = true;
-        next.keeping = true;
+        next.keeping = keeping;
         return next.run(scope).map_err(not_again);
     };
     let next = checker::Checker::carrying_round(module, previous, (shared_retyped, only_written));

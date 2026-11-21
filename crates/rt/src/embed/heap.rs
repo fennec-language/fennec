@@ -30,6 +30,7 @@ pub(super) mod shown;
 mod tests;
 #[cfg(test)]
 pub(super) use freeing::free_waiting;
+pub use freeing::routines::{free_child, free_plan_is, free_recycle, free_shadow, free_take};
 pub use freeing::{close_waiting, free, free_plain, free_text, set_abandon};
 pub(super) use freeing::{release, run_abandons, share_abandons, strays};
 pub(super) use named::packable;
@@ -160,6 +161,49 @@ pub(crate) struct Heap {
     pub(super) scratch: Vec<u64>,
     /// Where blocks freed now go (see `give_back`).
     freed: Freed,
+    /// What free routines the compiler made have taken and are reading (see `freeing::routines`).
+    routines: freeing::routines::Routines,
+    /// In a debug or audit build under `FENNEC_FREE_TRACE`, where each block kept for reuse or
+    /// given back is said, in order.
+    trace: Option<Trace>,
+}
+
+/// Where a heap says each block it's given back to keep or free, for a run's frees to be compared
+/// with another's: a file each line goes to as it's said, or in a test, a list.
+pub(super) enum Trace {
+    File(std::fs::File),
+    #[cfg(test)]
+    Kept(Vec<(u64, u64)>),
+}
+
+impl Trace {
+    /// The file `FENNEC_FREE_TRACE` names, in a debug or an audit build, made if it's not there and
+    /// added to if it is, as every thread's heap adds to it.
+    fn asked() -> Option<Trace> {
+        if !cfg!(debug_assertions) && !cfg!(feature = "audit") {
+            return None;
+        }
+        let path = std::env::var_os("FENNEC_FREE_TRACE")?;
+        let file = std::fs::OpenOptions::new().create(true).append(true).open(path).ok()?;
+        Some(Trace::File(file))
+    }
+
+    /// Says one block given back: its shape, and its address, which another run's trace of the same
+    /// frees has in the same places, one for one.
+    #[cold]
+    #[inline(never)]
+    fn say(&mut self, block: &[u64]) {
+        let shape = shape_word(block).unwrap_or(u64::MAX);
+        let address = u64::try_from(block.as_ptr().addr()).unwrap_or(0);
+        match self {
+            // One write a line, which a file opened to add to keeps whole beside other threads'.
+            Trace::File(file) => {
+                let _ = file.write_all(format!("{shape} {address:x}\n").as_bytes());
+            }
+            #[cfg(test)]
+            Trace::Kept(said) => said.push((shape, address)),
+        }
+    }
 }
 
 /// Freed blocks of one size kept for reuse, the last freed on top; how many more there's room
@@ -838,7 +882,14 @@ impl Heap {
         let counting = cfg!(test)
             || COUNTING.load(std::sync::atomic::Ordering::Relaxed)
             || std::env::var_os("FENNEC_COUNTS").is_some();
-        let mut heap = Heap { statics: statics.len(), owner_bits, counting, ..Heap::default() };
+        let mut heap = Heap {
+            statics: statics.len(),
+            owner_bits,
+            counting,
+            routines: freeing::routines::Routines::asked(),
+            trace: Trace::asked(),
+            ..Heap::default()
+        };
         for block in statics {
             heap.insert(block);
         }
@@ -923,6 +974,12 @@ impl Heap {
     /// made.
     #[inline]
     pub(super) fn recycle(&mut self, block: Box<[u64]>) {
+        // A release build never traces, so its frees don't even look.
+        if (cfg!(debug_assertions) || cfg!(feature = "audit"))
+            && let Some(trace) = &mut self.trace
+        {
+            trace.say(&block);
+        }
         // Under AddressSanitizer every freed block is given back, for it to watch.
         if cfg!(feature = "sanitize") || self.freed == Freed::GivenBack {
             return;

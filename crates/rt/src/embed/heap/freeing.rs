@@ -11,6 +11,8 @@ use crate::embed::table::Released;
 use crate::embed::{State, with};
 use crate::value::Value;
 
+pub(super) mod routines;
+
 /// Frees a block whose last owner let it go, and releases its boxed fields, freeing those
 /// that had no other owner, all the way down.
 ///

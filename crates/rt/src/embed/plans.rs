@@ -172,6 +172,58 @@ pub(super) fn item_plan(element: &Element) -> ItemPlan {
     ItemPlan { stride: element.words().max(1), plan: plan(element) }
 }
 
+/// Whether a free routine made for a shape with this plan can let go of what its blocks hold, word
+/// by word, as [`routine_words`] says: a plan with no enum inside a value, which would need
+/// walking by its case.
+pub(super) fn has_routine(plan: &Plan) -> bool {
+    match plan {
+        Plan::Fixed(_) | Plan::Cases(_) => true,
+        Plan::FixedWithTexts(holds) => holds.fixed(),
+        Plan::CasesWithTexts(cases) => cases.iter().all(Holds::fixed),
+        Plan::Walk => false,
+    }
+}
+
+/// What a free routine the compiler made for a shape with this plan has to have been made from:
+/// how many groups of words there are, 1 for a struct and one a case for an enum, then for each
+/// group how many words hold a block and which, then how many strings' headers hold one and where
+/// each starts. Every place counts from the block's first field, and a case's from the enum's case
+/// number, which is that first field. The routine lets go of them in this order, as
+/// [`addresses`] finds them. `None` for a plan [`has_routine`] says no to.
+pub(super) fn routine_words(plan: &Plan) -> Option<Vec<i64>> {
+    if !has_routine(plan) {
+        return None;
+    }
+    let mut words = Vec::new();
+    let mut group = |blocks: &[usize], texts: &[usize]| {
+        for places in [blocks, texts] {
+            words.push(i64::try_from(places.len()).unwrap_or(-1));
+            words.extend(places.iter().map(|at| i64::try_from(*at).unwrap_or(-1)));
+        }
+    };
+    let groups = match plan {
+        Plan::Fixed(blocks) => {
+            group(blocks, &[]);
+            1
+        }
+        Plan::Cases(cases) => {
+            cases.iter().for_each(|blocks| group(blocks, &[]));
+            cases.len()
+        }
+        Plan::FixedWithTexts(holds) => {
+            group(&holds.blocks, &holds.texts);
+            1
+        }
+        Plan::CasesWithTexts(cases) => {
+            cases.iter().for_each(|holds| group(&holds.blocks, &holds.texts));
+            cases.len()
+        }
+        Plan::Walk => return None,
+    };
+    words.insert(0, i64::try_from(groups).unwrap_or(-1));
+    Some(words)
+}
+
 /// The case a value's first word says.
 fn case_of<T>(cases: &[T], fields: &[u64]) -> Option<usize> {
     let case = usize::try_from(*fields.first()?).ok()?;

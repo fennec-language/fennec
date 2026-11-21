@@ -51,6 +51,14 @@ pub const NEVER_FAIL: &[&str] = &[
     // let go of waits for `fennec_free`, which can fail. A string's block holds nothing at all.
     "fennec_free_plain",
     "fennec_free_text",
+    // What a free routine for a struct's or an enum's type calls: only for a type whose free is
+    // `fennec_free_plain`, and each frees what that would, as that does. The plan's check stops
+    // the program on a routine made wrong, which isn't a failure the program sees.
+    "fennec_free_take",
+    "fennec_free_recycle",
+    "fennec_free_child",
+    "fennec_free_shadow",
+    "fennec_free_plan_is",
     // Temporaries pushed, copied and read. Dropping back to a mark lets go of blocks, which only
     // queues the generators among them to be closed: `fennec_free` runs those, so it can fail.
     "fennec_mark",
@@ -180,18 +188,29 @@ const fn never_fails(symbol: &str) -> bool {
     listed(NEVER_FAIL, symbol.as_bytes())
 }
 
-const fn listed(names: &[&str], symbol: &[u8]) -> bool {
-    match names {
-        [first, rest @ ..] => same(first.as_bytes(), symbol) || listed(rest, symbol),
-        [] => false,
+/// Whether `symbol` is one of `names`. A loop, not a call for each name: a constant can only go so
+/// many calls deep, and the list outgrew that once.
+const fn listed(mut names: &[&str], symbol: &[u8]) -> bool {
+    while let [first, rest @ ..] = names {
+        if same(first.as_bytes(), symbol) {
+            return true;
+        }
+        names = rest;
     }
+    false
 }
 
-const fn same(a: &[u8], b: &[u8]) -> bool {
-    match (a, b) {
-        ([x, a @ ..], [y, b @ ..]) => *x == *y && same(a, b),
-        ([], []) => true,
-        _ => false,
+/// Whether two names are the same, byte by byte, in a loop for the same reason.
+const fn same(mut a: &[u8], mut b: &[u8]) -> bool {
+    loop {
+        match (a, b) {
+            ([x, rest_a @ ..], [y, rest_b @ ..]) if *x == *y => {
+                a = rest_a;
+                b = rest_b;
+            }
+            ([], []) => return true,
+            _ => return false,
+        }
     }
 }
 
@@ -467,6 +486,11 @@ export! {
     fennec_new_tag() -> i64 => heap::new_tag();
     fennec_free(a0: i64) => heap::free(a0);
     fennec_free_plain(a0: i64) => heap::free_plain(a0);
+    fennec_free_take(a0: i64) -> i64 => heap::free_take(a0);
+    fennec_free_recycle(a0: i64) => heap::free_recycle(a0);
+    fennec_free_child(a0: i64) => heap::free_child(a0);
+    fennec_free_shadow(a0: i64, a1: i64) => heap::free_shadow(a0, a1);
+    fennec_free_plan_is(a0: i64, a1: i64, a2: i64) => heap::free_plan_is(a0, a1, a2);
     fennec_close_waiting() => heap::close_waiting();
     fennec_retain_shared(a0: i64, a1: i64) => threads::retain_shared(a0, a1);
     fennec_release_shared(a0: i64, a1: i64) => threads::release_shared(a0, a1);

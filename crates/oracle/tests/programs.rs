@@ -1027,7 +1027,7 @@ fn saving_holds_unions_tables_ids_and_rules_through_every_format() {
             SAVED_UNION_JSON_LOADS,
             r#"Holder(shape=Square(side=2.0))
 refused ParseError(message="`shape` is \"Triangle\", which is none of `Circle | Square`", line=0, column=0)
-refused ParseError(message="", line=0, column=0)
+refused ParseError(message="`shape` names more than one member: a union is an object with one key, its member's name", line=0, column=0)
 refused ParseError(message="`shape` should be a Circle | Square, but it's an object", line=0, column=0)
 refused ParseError(message="`shape.Circle` should be a Circle, but it's an int", line=0, column=0)
 refused ParseError(message="`shape` should be a Circle | Square, but it's a str", line=0, column=0)

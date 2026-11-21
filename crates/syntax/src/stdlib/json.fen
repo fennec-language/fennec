@@ -1668,7 +1668,14 @@ struct JsonReader:
         )
 
     def end_member(ref self) fails ParseError:
-        if self._space() != 125: fail no_reason()
+        if self._space() != 125:
+            if not self._explain: fail no_reason()
+            self._pop_path()
+            fail ParseError(
+                message=f"{self._where()} names more than one member: a union is an object with one key, its member's name",
+                line=0,
+                column=0,
+            )
         self._at += 1
         self._depth -= 1
         if self._explain:

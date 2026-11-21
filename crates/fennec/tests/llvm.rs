@@ -27045,6 +27045,7 @@ def main(stdout: Stdout):
     stdout.print(json.dumps(packed) == text)
     stdout.print(said(() => json.loads[Scene]("{\"shapes\": [{\"Triangle\": {}}]}")?))
     stdout.print(said(() => json.loads[Scene]("{\"shapes\": [5]}")?))
+    stdout.print(said(() => json.loads[Scene]("{\"shapes\": [{\"Circle\": {\"radius\": 1.5}, \"int\": 7}]}")?))
     stdout.print(said(() => toml.loads[Scene]("[[shapes]]\nTriangle = 1\n")?))
     mut items = list[int]()
     for at in range(len(data)):
@@ -27064,7 +27065,7 @@ fn union_members_are_saved_tagged_in_every_format() -> std::io::Result<()> {
     let printed = printed_by("union_members", UNION_MEMBERS)?;
     assert_eq!(
         printed,
-        "{\"shapes\": [{\"Circle\": {\"radius\": 1.5}}, {\"Square\": {\"side\": 2.0}}, {\"int\": 7}]}\nTrue\n[[shapes]]\n\n[shapes.Circle]\nradius = 1.5\n\n[[shapes]]\n\n[shapes.Square]\nside = 2.0\n\n[[shapes]]\nint = 7\n\nTrue\nTrue\n`shapes[0]` is \"Triangle\", which is none of `Circle | Square | int`\n`shapes[0]` should be a Circle | Square | int, but it's an int\n`shapes[0]` is \"Triangle\", which is none of `Circle | Square | int`\n`Circle | Square | int` has no member 9, at byte 34\n"
+        "{\"shapes\": [{\"Circle\": {\"radius\": 1.5}}, {\"Square\": {\"side\": 2.0}}, {\"int\": 7}]}\nTrue\n[[shapes]]\n\n[shapes.Circle]\nradius = 1.5\n\n[[shapes]]\n\n[shapes.Square]\nside = 2.0\n\n[[shapes]]\nint = 7\n\nTrue\nTrue\n`shapes[0]` is \"Triangle\", which is none of `Circle | Square | int`\n`shapes[0]` should be a Circle | Square | int, but it's an int\n`shapes[0]` names more than one member: a union is an object with one key, its member's name\n`shapes[0]` is \"Triangle\", which is none of `Circle | Square | int`\n`Circle | Square | int` has no member 9, at byte 34\n"
     );
     Ok(())
 }

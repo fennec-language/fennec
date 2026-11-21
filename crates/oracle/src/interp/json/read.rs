@@ -194,8 +194,7 @@ impl Interp {
     }
 
     /// A union's value, as std's JSON reads one: an object whose first key names a member, by its
-    /// type's name, and whose value is that member's. A key after it fails with no words, as
-    /// std's reader does today.
+    /// type's name, and whose value is that member's. A key after it fails, saying so.
     fn read_union(&mut self, node: &Node, members: &[Type], reading: &mut Reading) -> Run<Value> {
         let names: Vec<String> = members.iter().map(member_name).collect();
         let union = names.join(" | ");
@@ -210,7 +209,10 @@ impl Interp {
         reading.path.pop();
         let value = value?;
         if entries.len() > 1 {
-            return Err(says(String::new()));
+            let here = reading.here();
+            return Err(says(format!(
+                "{here} names more than one member: a union is an object with one key, its member's name"
+            )));
         }
         Ok(value)
     }

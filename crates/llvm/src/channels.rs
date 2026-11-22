@@ -150,7 +150,7 @@ impl Emit<'_, '_, '_> {
         let layouts = self.module.layouts;
         let item = match kind {
             Kind::Str if self.headers() => ListItem::Str,
-            Kind::Struct(id) => ListItem::Struct(*id),
+            Kind::Struct(id) | Kind::Enum(id) => ListItem::Struct(*id),
             _ => return None,
         };
         let flat =

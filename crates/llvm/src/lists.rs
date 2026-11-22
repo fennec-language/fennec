@@ -2203,9 +2203,8 @@ impl Emit<'_, '_, '_> {
         }
         let kind = self.place_kind(object, path)?;
         let Kind::Dict(key_word, value_word) = kind else { return Ok(None) };
-        if self.is_id_map(&kind)
-            || matches!(index, Operand::Local(sliced) if self.known.slice_keys.contains_key(&sliced.0))
-        {
+        // A slice used only as a key has no string to look for: `slice_set` stores it by its bytes.
+        if matches!(index, Operand::Local(sliced) if self.known.slice_keys.contains_key(&sliced.0)) {
             return Ok(None);
         }
         let same_dict = |dict: LocalId| match path {

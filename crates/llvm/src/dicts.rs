@@ -393,6 +393,14 @@ impl Emit<'_, '_, '_> {
 
     /// A key as `find` takes it: a word for a number, or an address.
     fn key_value(&mut self, operand: &Operand, word: Word) -> Result<String, String> {
+        // A slice used only as a key is never made as a string (`find_slice_keys`): its local's
+        // slot holds nothing, so a path that reads it as a key is a mistake here, not the
+        // program's. Only a lookup or a store by the slice's bytes may take such a key.
+        if let Operand::Local(local) = operand
+            && self.known.unmade.contains(&local.0)
+        {
+            return Err("it reads a dict's key that's a slice never made as a string".to_owned());
+        }
         let (value, kind) = self.operand(operand)?;
         if kind == Kind::Bool {
             let wide = self.temp();

@@ -213,3 +213,101 @@ fn a_task_never_takes_the_mark_of_one_still_alive_on_its_thread() {
     // One whose own mark is free keeps it.
     assert_eq!(number_to_mark(round + 20, alive), round + 20);
 }
+
+/// A `Table` of numbers, laid out with each slot's tag when `slot_tags`, as LLVM lays one out
+/// since #2424, or as before it.
+fn table_layout(slot_tags: bool) -> Element {
+    let mut fields = vec![
+        (Rc::from("items"), Element::List(Rc::new(Element::Int))),
+        (Rc::from("generations"), Element::List(Rc::new(Element::Int))),
+        (Rc::from("live"), Element::Int),
+        (Rc::from("free_from"), Element::Int),
+        (Rc::from("tag"), Element::Int),
+    ];
+    if slot_tags {
+        fields.push((Rc::from("slot_tags"), Element::List(Rc::new(Element::Int))));
+    }
+    Element::Struct { name: Rc::from("Table[int]"), fields }
+}
+
+/// A `Table`'s block of three numbers, the middle one removed, and its tag.
+fn table_block(slot_tags: bool) -> (i64, u64) {
+    use crate::value::{Slot, Table};
+    let tables = Tables {
+        shapes: vec![Rc::new(table_layout(slot_tags)), Rc::new(Element::Str)],
+        elements: vec![Rc::new(Element::Int)],
+        str_shape: 1,
+        ..Tables::default()
+    };
+    start(tables, crate::Inputs::default());
+    let tag = crate::value::new_tag();
+    let slots = vec![
+        Slot { generation: 0, value: Some(Value::Int(10)) },
+        Slot { generation: 2, value: None },
+        Slot { generation: 1, value: Some(Value::Int(30)) },
+    ];
+    let value = with(|state| Some(state.push(Value::Table(Rc::new(Table::tagged(slots, tag)))))).unwrap();
+    let block = heap::from_value(value, 0, 0, 0);
+    assert_ne!(block, 0);
+    (block, tag)
+}
+
+fn table_of(block: i64) -> crate::value::Table {
+    match temp(heap::to_value(block)) {
+        Value::Table(table) => (*table).clone(),
+        other => panic!("not a Table: {other:?}"),
+    }
+}
+
+#[test]
+fn a_table_copied_to_change_takes_a_tag_of_its_own_and_its_slots_keep_theirs() {
+    use crate::value::Id;
+    let (block, tag) = table_block(true);
+    // A second owner, so the write copies.
+    with(|state| {
+        heap::retain(state, u64::try_from(block).ok()?);
+        Some(())
+    });
+    let copy = heap::unshare(block);
+    assert_ne!(copy, block);
+    let (original, copied) = (table_of(block), table_of(copy));
+    assert_eq!((original.tag, original.slot_tags.len()), (tag, 0), "the original is as it was");
+    assert_ne!(copied.tag, tag, "the copy has a tag of its own");
+    assert_eq!(copied.slot_tags, vec![tag; 3], "each slot keeps the tag its item was added under");
+    // An `Id` from before the copy finds its item in both; one with the copy's tag only in the copy.
+    let old = Id::new(2, 1, tag);
+    assert_eq!((original.get(old), copied.get(old)), (Some(&Value::Int(30)), Some(&Value::Int(30))));
+    let new = Id::new(2, 1, copied.tag);
+    assert_eq!((original.get(new), copied.get(new)), (None, Some(&Value::Int(30))));
+    // Its entries' `Id`s carry each slot's tag.
+    assert!(copied.entries().all(|(id, _)| id.tag == tag));
+    finish();
+}
+
+#[test]
+fn a_table_copied_for_a_task_takes_a_tag_of_its_own() {
+    let (block, tag) = table_block(true);
+    let copy = with(|state| {
+        let (copy, made) = super::super::guarded::copied_for_task(state, u64::try_from(block).ok()?).ok()?;
+        state.heap.adopt_made(made.into_blocks());
+        Some(copy)
+    })
+    .unwrap();
+    let copied = table_of(i64::try_from(copy).unwrap());
+    assert_ne!(copied.tag, tag);
+    assert_eq!(copied.slot_tags, vec![tag; 3]);
+    assert_eq!(table_of(block).tag, tag);
+    finish();
+}
+
+#[test]
+fn a_table_laid_out_before_slot_tags_keeps_its_tag_when_copied() {
+    let (block, tag) = table_block(false);
+    with(|state| {
+        heap::retain(state, u64::try_from(block).ok()?);
+        Some(())
+    });
+    let copied = table_of(heap::unshare(block));
+    assert_eq!((copied.tag, copied.slot_tags.len()), (tag, 0));
+    finish();
+}

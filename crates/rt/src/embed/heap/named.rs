@@ -126,7 +126,18 @@ fn id_map(instance: &Instance) -> Option<Table> {
         Value::Int(tag) => u64::try_from(*tag).ok()?,
         _ => return None,
     };
-    Some(Table::tagged(slots.collect::<Option<_>>()?, tag))
+    let mut table = Table::tagged(slots.collect::<Option<_>>()?, tag);
+    // Each slot's tag, in a layout that keeps them, once the `Table`'s been copied (#2424).
+    if instance.field("slot_tags").is_some() {
+        table.slot_tags = list("slot_tags")?
+            .iter()
+            .map(|tag| match tag {
+                Value::Int(tag) => u64::try_from(*tag).ok(),
+                _ => None,
+            })
+            .collect::<Option<_>>()?;
+    }
+    Some(table)
 }
 
 /// What `write_named` did.
@@ -228,6 +239,10 @@ fn write_id_map(
     // Where to start looking for a free slot: from the first is always right.
     words.push(0);
     words.push(map.tag);
+    // Each slot's tag, in a layout that keeps them.
+    if fields.iter().any(|(field, _)| field.as_ref() == "slot_tags") {
+        words.push(u64::try_from(super::super::lists::list_of_items(state, &ints, &map.slot_tags)).ok()?);
+    }
     Some(())
 }
 

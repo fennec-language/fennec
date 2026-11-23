@@ -197,7 +197,14 @@ fn copied_as(
     if root == address && how == Copying::ForReaders {
         copy_read_in(state, address, under_way)?;
     }
+    // Each `Table`'s copy is another `Table`, with a tag of its own for what it adds (#2424): retagged
+    // once the whole copy's made, as writing its slot tags lets go of a list the walk still has to
+    // come to.
+    let mut tables = Vec::new();
     while let Some(new) = under_way.next_to_walk() {
+        if super::heap::retagged_later(state, new) {
+            tables.push(new);
+        }
         for place in places_in(state, new)? {
             let block = state.heap.block(new).ok_or_else(|| lost(new))?;
             let old = block.get(place).copied().unwrap_or(0);
@@ -209,6 +216,9 @@ fn copied_as(
                 *word = held;
             }
         }
+    }
+    for table in tables {
+        super::heap::retag_table_copy(state, table);
     }
     Ok(root)
 }

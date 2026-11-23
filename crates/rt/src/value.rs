@@ -112,9 +112,13 @@ impl Instance {
 #[derive(Clone, Debug)]
 pub(crate) struct Table {
     pub(crate) slots: Vec<Slot>,
-    /// Which `Table` this is, so an `Id` from another finds nothing in it. A copy keeps it, since
-    /// it holds the same items in the same slots.
+    /// Which `Table` this is, so an `Id` from another finds nothing in it: the tag of every item
+    /// it adds. A copy that's written to takes a new one (#2424).
     pub(crate) tag: u64,
+    /// The tag each slot's item was added under, kept once the `Table` has been copied: an item
+    /// from before the copy keeps the tag it had, so its old `Id` still finds it. Empty until then,
+    /// when every slot's tag is `tag`.
+    pub(crate) slot_tags: Vec<u64>,
 }
 
 /// The next `Table`'s tag. Tags count up from 1 for the whole run and are never used again; a
@@ -187,11 +191,18 @@ impl Table {
     }
 
     pub(crate) fn tagged(slots: Vec<Slot>, tag: u64) -> Table {
-        Table { slots, tag }
+        Table { slots, tag, slot_tags: Vec::new() }
     }
 
+    /// The tag slot `at`'s item was added under.
+    fn tag_at(&self, at: usize) -> u64 {
+        self.slot_tags.get(at).copied().unwrap_or(self.tag)
+    }
+
+    /// The item `id` names: its slot's generation is the `Id`'s, and the `Id`'s tag is this
+    /// `Table`'s or, in a copy, the one the slot's item was added under.
     pub(crate) fn get(&self, id: Id) -> Option<&Value> {
-        if id.tag != self.tag {
+        if id.tag != self.tag && (self.slot_tags.is_empty() || self.tag_at(id.at()) != id.tag) {
             return None;
         }
         self.slots
@@ -200,10 +211,10 @@ impl Table {
             .and_then(|slot| slot.value.as_ref())
     }
 
-    /// Live entries, in slot order.
+    /// Live entries, in slot order, each `Id` with its slot's tag.
     pub(crate) fn entries(&self) -> impl Iterator<Item = (Id, &Value)> {
         self.slots.iter().enumerate().filter_map(|(at, slot)| {
-            slot.value.as_ref().map(|value| (Id::new(at, slot.generation, self.tag), value))
+            slot.value.as_ref().map(|value| (Id::new(at, slot.generation, self.tag_at(at)), value))
         })
     }
 }

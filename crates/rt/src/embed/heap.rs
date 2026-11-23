@@ -2069,8 +2069,74 @@ pub extern "C" fn unshare(address: i64) -> i64 {
             retain(state, child);
         }
         state.heap.keep_scratch(held);
-        state.heap.insert(copy)
+        let copy = state.heap.insert(copy);
+        retag_table_copy(state, u64::try_from(copy).unwrap_or(0));
+        copy
     })
+}
+
+/// Where a `Table`'s block keeps its generations, its tag and its slots' tags, by its layout's
+/// fields: `None` for a block that isn't a `Table`'s, or one laid out before slot tags.
+fn table_places(state: &State, block: &[u64]) -> Option<(usize, usize, usize)> {
+    let shape = usize::try_from(shape_word(block)?).ok()?;
+    let Element::Struct { name, fields } = &**state.tables.shapes.get(shape)? else { return None };
+    if !named::is_id_map(name) {
+        return None;
+    }
+    let (mut at, mut generations, mut tag, mut slot_tags) = (HEADER_WORDS, None, None, None);
+    for (field, element) in fields {
+        match field.as_ref() {
+            "generations" => generations = Some(at),
+            "tag" => tag = Some(at),
+            "slot_tags" => slot_tags = Some(at),
+            _ => {}
+        }
+        at += element.words();
+    }
+    Some((generations?, tag?, slot_tags?))
+}
+
+/// Whether the block at `address` is a `Table`'s, laid out with slot tags, for a copy to retag
+/// once it's whole.
+pub(super) fn retagged_later(state: &State, address: u64) -> bool {
+    state.heap.block(address).is_some_and(|block| table_places(state, block).is_some())
+}
+
+/// Gives the copy at `address` of a `Table`'s block, made for an owner of its own to change or to
+/// take, a tag of its own, so an item it adds from now on can't be found through the `Table` it was
+/// copied from, nor theirs through it (#2424). Each slot's item keeps the tag it was added under:
+/// if the copy kept no slot tags yet, every slot's is the old tag, written out once. The block
+/// copied keeps its tag. Anything that isn't a `Table`'s block, or a `Table` laid out before slot
+/// tags, is left as it is.
+pub(super) fn retag_table_copy(state: &mut State, address: u64) {
+    let Some(block) = state.heap.block(address) else { return };
+    let Some((generations, tag, slot_tags)) = table_places(state, block) else { return };
+    let (Some(&old), Some(&kept), Some(&slots)) =
+        (block.get(tag), block.get(slot_tags), block.get(generations))
+    else {
+        return;
+    };
+    let count = |state: &State, list: u64| {
+        state.heap.block(list).and_then(|block| block.get(2)).and_then(|count| usize::try_from(*count).ok())
+    };
+    let fresh = crate::value::new_tag();
+    // Slot tags, written out the first time this `Table`'s copied: every slot's is the old tag.
+    let (kept_count, slot_count) = (count(state, kept).unwrap_or(0), count(state, slots).unwrap_or(0));
+    let written = (kept_count == 0).then(|| {
+        let tags = vec![old; slot_count];
+        super::lists::list_of_items(state, &Rc::new(Element::Int), &tags)
+    });
+    if let Some(block) = state.heap.block_mut(address) {
+        if let Some(word) = block.get_mut(tag) {
+            *word = fresh;
+        }
+        if let (Some(list), Some(word)) = (written, block.get_mut(slot_tags)) {
+            *word = u64::try_from(list).unwrap_or(0);
+        }
+    }
+    if written.is_some() && kept != 0 {
+        release(state, kept);
+    }
 }
 
 /// A temporary with a block's value, which holds an owner of the block rather than a copy of

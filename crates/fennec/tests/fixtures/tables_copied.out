@@ -1,0 +1,10 @@
+the two Ids are the same: False
+first finds second's: False
+second finds first's: False
+the Id from before finds 1 and 1
+after second refills its slot: True False
+first finds the refilled one: False
+third finds second's from before it: True 4
+second finds third's: False
+each finds every Id it gives: True
+2 2 3

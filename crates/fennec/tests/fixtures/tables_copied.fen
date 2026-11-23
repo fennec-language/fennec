@@ -1,0 +1,31 @@
+# Copies of a Table never share an Id (#2424): an item added to each copy after the copy has an Id
+# of its own, which finds nothing in the other copy. An Id from before the copy finds its item in
+# both, until a copy removes it and fills its slot again. A copy of a copy is the same.
+from std.collections import Id, Table
+
+struct Unit:
+    health: int
+
+def found(units: Table[Unit], id: Id[Unit]) -> bool:
+    return units.get(id) is not None
+
+def main(stdout: Stdout):
+    mut first = Table[Unit]()
+    before = first.add(Unit(health=1))
+    mut second = first
+    in_first = first.add(Unit(health=2))
+    in_second = second.add(Unit(health=3))
+    stdout.print("the two Ids are the same:", in_first == in_second)
+    stdout.print("first finds second's:", found(first, in_second))
+    stdout.print("second finds first's:", found(second, in_first))
+    stdout.print("the Id from before finds", first[before].health, "and", second[before].health)
+    _ = second.remove(before)
+    refilled = second.add(Unit(health=4))
+    stdout.print("after second refills its slot:", found(first, before), found(second, before))
+    stdout.print("first finds the refilled one:", found(first, refilled))
+    mut third = second
+    in_third = third.add(Unit(health=5))
+    stdout.print("third finds second's from before it:", found(third, in_second), third[refilled].health)
+    stdout.print("second finds third's:", found(second, in_third))
+    stdout.print("each finds every Id it gives:", all(found(third, id) for id in third.ids()))
+    stdout.print(len(first), len(second), len(third))

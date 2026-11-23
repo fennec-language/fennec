@@ -1384,6 +1384,7 @@ fn step_into_mut<'v>(value: &'v mut Value, step: &Step, span: Span, adding: bool
             pairs.get_mut(at).map(|(_, value)| value).map_or_else(|| unsupported("a key"), Ok)
         }
         (Value::Table(table), Step::At(Value::Id(id))) => {
+            table.alone();
             let missing = table.missing(*id);
             match table.find(*id).and_then(|at| table.slots.get_mut(at)).and_then(|slot| slot.item.as_mut()) {
                 Some(item) => Ok(item),

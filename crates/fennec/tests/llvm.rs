@@ -29206,6 +29206,22 @@ fn an_item_copied_out_and_put_back_means_a_copy() -> std::io::Result<()> {
     Ok(())
 }
 
+/// Copies of a `Table` never share an `Id` (#2424): an item added to each copy after the copy has an
+/// `Id` of its own, which finds nothing in the other. An `Id` from before the copy finds its item in
+/// both, until a copy removes it and fills its slot again, and a copy of a copy is the same. It
+/// prints what the reference evaluator prints, in both builds, with nothing left.
+#[test]
+fn copies_of_a_table_never_share_an_id() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let source = include_str!("fixtures/tables_copied.fen");
+    let wanted = include_str!("fixtures/tables_copied.out");
+    prints_in_both_builds("tables_copied", source, wanted)?;
+    assert!(counts_of("tables_copied_counts", source)?.ends_with(" live 0"));
+    Ok(())
+}
+
 /// An item read out of a `Table` by `Id`, changed and put back by the same `Id`, goes back where it
 /// was read, with no second lookup, and a build that checks proofs looks it up again and checks
 /// it's the same place. A call, a closure or a task given the `Table` in between, or the key read

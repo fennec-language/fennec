@@ -217,9 +217,21 @@ impl Cell {
 #[derive(Clone, Debug)]
 pub(crate) struct Table {
     pub(crate) slots: Vec<Slot>,
-    /// Which `Table` it is, so an `Id` from another finds nothing in it. A copy keeps it.
+    /// Which `Table` it is, so an `Id` from another finds nothing in it: the tag of every item it
+    /// adds. A copy keeps it until either is changed while the other still holds it, when the one
+    /// changed takes a new one, as the compiled program's copy-on-write does (#2424).
     pub(crate) tag: u64,
+    /// The tag each slot's item was added under, kept once it's taken a new one: an item from
+    /// before keeps its tag, so its old `Id` still finds it. Empty until then.
+    pub(crate) slot_tags: Vec<u64>,
+    /// Held by each copy of this `Table` there is, so a change can tell whether another copy still
+    /// holds what it's about to change: the block a compiled `Table`'s copies share.
+    shared: Arc<()>,
 }
+
+/// Tags given to `Table`s that took a new one when changed: from far past any the run gives a new
+/// `Table`, so the two never meet. No tag is ever shown, so which number it is makes no difference.
+static RETAGGED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1 << 62);
 
 /// One slot of a `Table`: the generation of the item it holds, or of the last it held, and the
 /// item, while it has one.
@@ -239,18 +251,42 @@ pub(crate) struct Id {
 
 impl Table {
     pub(crate) fn new(tag: u64) -> Table {
-        Table { slots: Vec::new(), tag }
+        Table { slots: Vec::new(), tag, slot_tags: Vec::new(), shared: Arc::new(()) }
+    }
+
+    /// The tag slot `at`'s item was added under.
+    fn tag_at(&self, at: usize) -> u64 {
+        self.slot_tags.get(at).copied().unwrap_or(self.tag)
+    }
+
+    /// Whether an `Id`'s tag is one this `Table` gave an item at its slot: its own, or the one the
+    /// slot's item was added under.
+    fn tagged(&self, id: Id) -> bool {
+        id.tag == self.tag || (!self.slot_tags.is_empty() && self.tag_at(id.slot) == id.tag)
+    }
+
+    /// Before it's changed: if another copy still holds it, it takes a tag of its own for what it
+    /// adds, each slot keeping the tag its item was added under, and is no longer that copy's.
+    pub(crate) fn alone(&mut self) {
+        if Arc::strong_count(&self.shared) == 1 {
+            return;
+        }
+        if self.slot_tags.is_empty() {
+            self.slot_tags = vec![self.tag; self.slots.len()];
+        }
+        self.tag = RETAGGED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        self.shared = Arc::new(());
     }
 
     /// Where the item an `Id` names is, while it's there.
     pub(crate) fn find(&self, id: Id) -> Option<usize> {
-        let slot = self.slots.get(id.slot).filter(|_| id.tag == self.tag)?;
+        let slot = self.slots.get(id.slot).filter(|_| self.tagged(id))?;
         (slot.generation == id.generation && slot.item.is_some()).then_some(id.slot)
     }
 
     /// What stops a program that reaches into the `Table` with an `Id` that finds nothing.
     pub(crate) fn missing(&self, id: Id) -> &'static str {
-        if id.tag == self.tag {
+        if self.tagged(id) {
             "this Id refers to something that's been removed"
         } else {
             "this Id is from another Table"
@@ -270,9 +306,16 @@ impl Table {
         if let Some((at, slot)) = free {
             slot.generation += 1;
             slot.item = Some(item);
-            return Id { slot: at, generation: slot.generation, tag };
+            let generation = slot.generation;
+            if let Some(kept) = self.slot_tags.get_mut(at) {
+                *kept = tag;
+            }
+            return Id { slot: at, generation, tag };
         }
         self.slots.push(Slot { generation: 0, item: Some(item) });
+        if !self.slot_tags.is_empty() {
+            self.slot_tags.push(tag);
+        }
         Id { slot: self.slots.len() - 1, generation: 0, tag }
     }
 
@@ -285,7 +328,7 @@ impl Table {
     /// Each item there, with its `Id`, in slot order.
     pub(crate) fn live(&self) -> impl Iterator<Item = (Id, &Value)> {
         self.slots.iter().enumerate().filter_map(|(at, slot)| {
-            let id = Id { slot: at, generation: slot.generation, tag: self.tag };
+            let id = Id { slot: at, generation: slot.generation, tag: self.tag_at(at) };
             slot.item.as_ref().map(|item| (id, item))
         })
     }

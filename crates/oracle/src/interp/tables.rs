@@ -62,6 +62,7 @@ impl Interp {
         let (first, second, more) = (args.next(), args.next(), args.next());
         self.change_place(place, span, false, |held| {
             let Value::Table(table) = held else { return unsupported("a Table that isn't one") };
+            table.alone();
             match (name, first, second, more) {
                 ("add", Some(item), None, None) => Ok(Value::Id(table.add(item))),
                 ("remove", Some(Value::Id(id)), None, None) => Ok(table.remove(id).unwrap_or(Value::None)),
@@ -139,8 +140,11 @@ impl Interp {
                 _ => return unsupported("a test for `remove_where` that doesn't give a bool"),
             }
         }
+        // The copy read is let go of first, so it doesn't count as another holding the `Table`.
+        drop(table);
         self.change_place(place, span, false, |held| {
             let Value::Table(table) = held else { return unsupported("a Table that isn't one") };
+            table.alone();
             for id in gone {
                 table.remove(id);
             }

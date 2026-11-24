@@ -47,8 +47,10 @@ pub(crate) fn run_logged(
     let executable = crate::own_temp("run").with_extension(std::env::consts::EXE_EXTENSION);
     // Made by the build daemon when there's one to be had, as `fennec build` is, and started here,
     // so the program has this process's input, output, signals and exit.
+    crate::probe::mark("run_logged");
     let made =
         crate::daemon::run(path, &executable, tested).unwrap_or_else(|| prepared(path, tested, &executable));
+    crate::probe::mark("made");
     if let Err(code) = made {
         return code;
     }
@@ -68,14 +70,18 @@ pub(crate) fn prepared(path: &str, tested: bool, executable: &std::path::Path) -
     if tested && let Some(failed) = crate::test::before_a_run(path) {
         return Err(failed);
     }
+    crate::probe::mark("prepared:tests");
     // What the linter finds doesn't stop a run, so iteration stays fast, but it's shown first, on
     // standard error. It's found while the program is built, which takes as long or longer.
     crate::lint::find_errors_beside(path);
+    crate::probe::mark("prepared:lint_started");
     let (program, checked, kept) = reached(path).inspect_err(|_| crate::lint::show_errors_found())?;
+    crate::probe::mark("prepared:reached");
     // What LLVM can't take yet, or a tool or library that isn't there, is said as `fennec build`
     // says it.
     match built((program, checked, kept.as_deref()), path, executable) {
         Ok(None) => {
+            crate::probe::mark("prepared:built");
             crate::lint::show_errors_found();
             Ok(())
         }
@@ -105,7 +111,13 @@ fn built(
     path: &str,
     executable: &std::path::Path,
 ) -> Result<Option<ExitCode>, String> {
+    crate::probe::mark("built:start");
     crate::kept::say_analyses_notice();
+    crate::probe::mark("built:notice");
+    let _s = crate::aot::dev_build_settings();
+    crate::probe::mark("built:dev_build_settings");
+    let _w = crate::kept::analyses_found_wrong();
+    crate::probe::mark("built:analyses_found_wrong");
     // A program the same as a run before had, kept as an image, starts from what that run built,
     // with nothing lowered or compiled to find it again: never one built before the build daemon
     // last found an analysis it kept wrong (`kept::analyses_found_wrong`).
@@ -126,14 +138,17 @@ fn built(
         (cache, name)
     });
     // A count of analyses found wrong that can't be read names nothing that can be trusted.
+    crate::probe::mark("built:started_from");
     let trusted = crate::kept::analyses_found_wrong() != u64::MAX;
     let ready = trusted
         && started_from.as_ref().is_some_and(|(cache, name)| {
             cache
                 .read(RUN_ROOTS, name)
                 .and_then(|root| String::from_utf8(root).ok())
-                .is_some_and(|root| crate::aot::stored_executable(cache, &root, executable).is_some())
+                .inspect(|_| crate::probe::mark("built:run_root_read"))
+                .is_some_and(|root| { let r = crate::aot::stored_executable(cache, &root, executable).is_some(); crate::probe::mark("built:stored_executable"); r })
         });
+    crate::probe::mark(if ready { "built:ready_check(ready)" } else { "built:ready_check(not ready)" });
     if !ready {
         let checked = match checked {
             Checked::Resolved(signatures) => signatures.map(|signatures| *signatures),
@@ -220,9 +235,11 @@ fn started(
     if std::env::var_os("FENNEC_RUN_WAITS").is_none() {
         use std::io::Write as _;
         use std::os::unix::process::CommandExt as _;
+        crate::probe::mark("before_sweep");
         sweep_old_runs(executable);
         let _ = std::io::stdout().flush();
         let _ = std::io::stderr().flush();
+        crate::probe::mark("exec");
         let failed = command.exec();
         let _ = std::fs::remove_file(executable);
         return Err(format!("the program it built didn't start: {failed}"));
@@ -364,7 +381,9 @@ fn reached(path: &str) -> Result<(fennec_kit::Program, Checked, Option<String>),
     };
     // A kept image is checked again only when the run has to build it: a program the store has,
     // by a key that holds the image's own, needs nothing more from it.
+    crate::probe::mark("reached:start");
     if let Some((program, kept)) = crate::image::load(path, &cache) {
+        crate::probe::mark("reached:image_loaded");
         crate::lint::lend_loaded(None, path);
         return Ok((program, Checked::Kept, Some(kept)));
     }

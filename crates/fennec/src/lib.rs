@@ -6,6 +6,7 @@
 #[global_allocator]
 static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
+mod probe;
 mod aot;
 mod bench;
 mod built;
@@ -178,15 +179,19 @@ fn keep_parses() {
 
 /// The command, on this process's arguments.
 fn command() -> ExitCode {
+    probe::mark("enter");
     keep_parses();
     builds_checking();
+    probe::mark("keep_parses+builds_checking");
     let Some(args) = arguments() else {
         return ExitCode::FAILURE;
     };
+    probe::mark("arguments");
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
     if !matches!(words.as_slice(), ["cache" | "daemon" | "build-child", ..]) {
         upkeep::start_if_due();
     }
+    probe::mark("upkeep");
     match words.as_slice() {
         ["cache", "clean"] => upkeep::clean(false),
         ["cache", "clean", "--quiet"] => upkeep::clean(true),

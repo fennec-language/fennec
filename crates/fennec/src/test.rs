@@ -99,6 +99,13 @@ pub(crate) fn before_a_run(path: &str) -> Option<ExitCode> {
     // A kit whose files are as they were when all its tests passed needs nothing read at all.
     if let Some(cache) = &crate::run::cache() {
         let name = crate::run::absolute(path);
+        crate::probe::mark("tests:start");
+        let st = crate::verdict::last_state((cache, &name));
+        crate::probe::mark(if st.is_some() { "tests:last_state(some)" } else { "tests:last_state(none)" });
+        let fl = st.as_ref().and_then(|state| crate::verdict::kit_files(path, Some(state)));
+        crate::probe::mark("tests:kit_files");
+        let same = st.as_ref().zip(fl.as_ref()).is_some_and(|(s, f)| crate::verdict::same_files(s, f));
+        crate::probe::mark(if same { "tests:same_files(yes)" } else { "tests:same_files(no)" });
         if let Some(state) = crate::verdict::last_state((cache, &name))
             && let Some(files) = crate::verdict::kit_files(path, Some(&state))
             && crate::verdict::same_files(&state, &files)
@@ -107,12 +114,14 @@ pub(crate) fn before_a_run(path: &str) -> Option<ExitCode> {
         }
     }
     let texts = fennec_kit::all_texts(std::path::Path::new(path))?;
+    crate::probe::mark("tests:all_texts");
     if !texts.iter().any(|(_, text)| text.contains("test \"")) {
         return None;
     }
     let passed = crate::run::fingerprint(
         texts.iter().map(|(path, text)| (path.as_str(), fennec_blake3::hash(text.as_bytes()))),
     );
+    crate::probe::mark("tests:fingerprint");
     let cache = crate::run::cache();
     let name = crate::run::passed_name(path);
     if let Some(cache) = &cache

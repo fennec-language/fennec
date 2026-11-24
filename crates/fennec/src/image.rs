@@ -28,13 +28,19 @@ fn image_name(path: &str) -> String {
 /// hash of it as it was kept, which says it's the same program another run had: see `kept_hash`.
 pub(crate) fn load(path: &str, cache: &Cache) -> Option<(Program, String)> {
     let state = cache.kit_state(&name_of(path), BUILD)?;
+    crate::probe::mark("image:kit_state");
     let files = kept_files(path, &state)?;
+    crate::probe::mark("image:kept_files");
     if !crate::verdict::same_files(&state, &files) {
         return None;
     }
+    crate::probe::mark("image:same_files");
     let bytes = cache.read("run-image", &image_name(path))?;
+    crate::probe::mark("image:read");
     let module = Module::decode(&mut Reader::new(&bytes))?;
+    crate::probe::mark("image:decode");
     let kept = kept_hash(path, &files, &bytes);
+    crate::probe::mark("image:kept_hash");
     let program = Program {
         module,
         sources: Sources::new(),

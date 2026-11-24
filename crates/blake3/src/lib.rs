@@ -13,6 +13,9 @@ use std::fmt;
 use compress::{DERIVE_KEY_CONTEXT, DERIVE_KEY_MATERIAL, IV, KEYED_HASH, words};
 use tree::Tree;
 
+/// PROBE: bytes hashed.
+pub static HASHED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 /// How many bytes a hash has.
 pub const OUT_LEN: usize = 32;
 
@@ -65,6 +68,7 @@ impl Hasher {
     }
 
     pub fn update(&mut self, input: &[u8]) -> &mut Self {
+        HASHED.fetch_add(input.len() as u64, std::sync::atomic::Ordering::Relaxed);
         self.tree.update(input);
         self
     }

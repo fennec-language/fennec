@@ -3155,7 +3155,10 @@ impl Emit<'_, '_, '_> {
             BinOp::Sub => self.checked("ssub", a, b, span),
             BinOp::Mul if self.operands_not_negative() => self.checked_not_negative_product(a, b, span),
             BinOp::Mul => self.checked("smul", a, b, span),
-            BinOp::FloorDiv | BinOp::Mod => self.division(op, (a, b), rhs, span),
+            BinOp::FloorDiv | BinOp::Mod => match self.known.not_negative_division(dest) {
+                Some(scan) => self.division_not_negative(op, (a, b), (rhs, scan), span)?,
+                None => self.division(op, (a, b), rhs, span),
+            },
             BinOp::Div => {
                 // A number written out that isn't zero needs no check.
                 if matches!(rhs, Operand::Local(_) | Operand::Int(0)) {
@@ -3212,6 +3215,44 @@ impl Emit<'_, '_, '_> {
             }
             other => return Err(format!("it uses {other:?} on ints, which this backend doesn't take yet")),
         })
+    }
+
+    /// A division `find_ranged_reads` found, of what's from a list checked to have no item below 0:
+    /// where that check held, the machine's unsigned division, which needs nothing fixed up, and
+    /// otherwise as any division is. A build that checks proofs checks what's divided isn't
+    /// negative there.
+    fn division_not_negative(
+        &mut self,
+        op: BinOp,
+        (a, b): (&str, &str),
+        (rhs, scan): (&Operand, usize),
+        span: Span,
+    ) -> Result<String, String> {
+        let flag =
+            self.ranged_flags.get(&scan).cloned().ok_or("a division leaning on a check with no flag")?;
+        let held = self.temp();
+        self.line(&format!("{held} = load i1, ptr {flag}"));
+        let (plain, signed, joined) = (self.label("unsigned"), self.label("signed"), self.label("divided"));
+        self.line(&format!("br i1 {held}, label %{plain}, label %{signed}, !prof !8"));
+        self.start_block(&signed);
+        let fixed = self.division(op, (a, b), rhs, span);
+        let fixed_in = self.current.clone();
+        self.line(&format!("br label %{joined}"));
+        self.start_block(&plain);
+        if self.checks_proofs() {
+            let negative = self.temp();
+            self.line(&format!("{negative} = icmp slt i64 {a}, 0"));
+            self.proof_held(&negative, "what's divided is from a list checked to have no item below 0", span);
+        }
+        let quick = self.temp();
+        let word = if op == BinOp::FloorDiv { "udiv" } else { "urem" };
+        self.line(&format!("{quick} = {word} i64 {a}, {b}"));
+        let quick_in = self.current.clone();
+        self.line(&format!("br label %{joined}"));
+        self.start_block(&joined);
+        let result = self.temp();
+        self.line(&format!("{result} = phi i64 [ {quick}, %{quick_in} ], [ {fixed}, %{fixed_in} ]"));
+        Ok(result)
     }
 
     /// Rounds toward negative infinity, unlike the machine's division.

@@ -166,6 +166,10 @@ pub(crate) struct Analysis {
     /// The checks of item ranges those reads lean on, each made at the end of the block going into
     /// the outermost loop the reads are in.
     pub(crate) range_scans: Vec<RangeScan>,
+    /// The `//` and `%` by a positive number of an item, or of what such a division gave, of a list
+    /// checked to have no item below 0, by the local each writes, with that check
+    /// (`find_ranged_reads`): where it held, neither has a sign to fix up.
+    pub(crate) not_negative_divisions: HashMap<usize, usize>,
     /// The loops written twice for those reads: once checking them as today, and once, chosen on
     /// the way in when the check held, reading with no check (`find_versioned_loops`).
     pub(crate) versioned: Vec<Versioned>,
@@ -230,6 +234,7 @@ impl Analysis {
             guarded_reads,
             ranged_reads,
             range_scans,
+            not_negative_divisions,
             versioned,
             param_ranges,
         } = self;
@@ -282,6 +287,7 @@ impl Analysis {
         hash_set(guarded_reads, state);
         hash_map(ranged_reads, state);
         range_scans.hash(state);
+        hash_map(not_negative_divisions, state);
         versioned.hash(state);
         param_ranges.hash(state);
     }
@@ -1359,7 +1365,8 @@ fn find_ranged_reads(function: &Function, known: &mut Analysis) {
         else {
             continue;
         };
-        let scan = RangeScan { bounds, read, before: *before, count: count.count.0, stop: count.stop.0 };
+        let scan =
+            RangeScan { bounds, read: Some(read), before: *before, count: count.count.0, stop: count.stop.0 };
         let id = scans.iter().position(|known| *known == scan).unwrap_or_else(|| {
             scans.push(scan);
             scans.len() - 1
@@ -1368,6 +1375,67 @@ fn find_ranged_reads(function: &Function, known: &mut Analysis) {
     }
     known.versioned = find_versioned_loops(function, &reads, &counted_by, &ways_in);
     known.ranged_reads = reads;
+    // A `//` or `%` by a positive number of an item of such a list, or of what such a division
+    // gave, has nothing to fix up for a sign where none of the list's items is below 0. The list
+    // is checked for that once, before the outermost loop the item is read in.
+    let mut not_negative: HashMap<usize, RangeScan> = HashMap::new();
+    for (at, block) in function.blocks.iter().enumerate() {
+        for inst in &block.insts {
+            if let InstKind::GetIndex { dest, object: Operand::Local(list), .. } = &inst.kind
+                && steady_items(list.0)
+                && once(dest.0)
+                && let Some((_, before, count)) = loops
+                    .iter()
+                    .filter(|(blocks, _, _)| blocks.contains(&at))
+                    .max_by_key(|(blocks, before, _)| (blocks.len(), usize::MAX - before))
+            {
+                let scan = RangeScan {
+                    bounds: list.0,
+                    read: None,
+                    before: *before,
+                    count: count.count.0,
+                    stop: count.stop.0,
+                };
+                not_negative.insert(dest.0, scan);
+            }
+        }
+    }
+    // Through copies and divisions, until nothing more is found.
+    let mut divided: BTreeMap<usize, RangeScan> = BTreeMap::new();
+    let mut grew = true;
+    while grew {
+        grew = false;
+        for inst in function.blocks.iter().flat_map(|block| &block.insts) {
+            let (dest, from, divides) = match &inst.kind {
+                InstKind::Copy { dest, value: Operand::Local(from) } => (*dest, *from, false),
+                InstKind::Binary {
+                    dest,
+                    op: BinOp::FloorDiv | BinOp::Mod,
+                    lhs: Operand::Local(from),
+                    rhs: Operand::Int(1..),
+                } => (*dest, *from, true),
+                _ => continue,
+            };
+            let Some(scan) = not_negative.get(&from.0).copied() else { continue };
+            if !once(dest.0) {
+                continue;
+            }
+            if divides {
+                divided.insert(dest.0, scan);
+            }
+            if not_negative.insert(dest.0, scan).is_none() {
+                grew = true;
+            }
+        }
+    }
+    // Only the checks some division leans on are made.
+    for (dest, scan) in divided {
+        let id = scans.iter().position(|known| *known == scan).unwrap_or_else(|| {
+            scans.push(scan);
+            scans.len() - 1
+        });
+        known.not_negative_divisions.insert(dest, id);
+    }
     known.range_scans = scans;
 }
 
@@ -1467,7 +1535,8 @@ pub(crate) struct Versioned {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct RangeScan {
     pub(crate) bounds: usize,
-    pub(crate) read: usize,
+    /// The list whose length bounds the items, or none for a check that none is below 0.
+    pub(crate) read: Option<usize>,
     pub(crate) before: usize,
     pub(crate) count: usize,
     pub(crate) stop: usize,
@@ -4260,6 +4329,7 @@ impl Analysis {
             guarded_reads: HashSet::new(),
             ranged_reads: HashMap::new(),
             range_scans: Vec::new(),
+            not_negative_divisions: HashMap::new(),
             versioned: Vec::new(),
             param_ranges: Vec::new(),
         }
@@ -4288,6 +4358,11 @@ impl Analysis {
     /// The loop written twice that a block is in, if it's in one.
     pub(crate) fn versioned_at(&self, block: usize) -> Option<&Versioned> {
         self.versioned.iter().find(|loop_| loop_.blocks.contains(&block))
+    }
+
+    /// The check that leaves the division writing this local with no sign to fix up, if one does.
+    pub(crate) fn not_negative_division(&self, dest: LocalId) -> Option<usize> {
+        self.not_negative_divisions.get(&dest.0).copied()
     }
 
     pub(crate) fn ranged_read(&self, at: (usize, usize)) -> Option<(usize, RangeScan)> {
@@ -6124,6 +6199,7 @@ fennec_syntax::codec_fields!(Analysis {
     guarded_reads,
     ranged_reads,
     range_scans,
+    not_negative_divisions,
     versioned,
     param_ranges,
     slice_ranges,

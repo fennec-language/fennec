@@ -259,6 +259,18 @@ mod tests {
         // known inside already): one more out-of-range call than the reads that keep checks.
         let reads = kept(body)?.iter().filter(|(what, _)| *what == CheckKind::Bounds).count();
         assert_eq!(text.matches("call void @fennec_out_of_range(").count(), reads + 1, "{text}");
+        // A cell divided by `//` and `%` has the cells checked not to be below 0 too, before the
+        // same loop, and each division picks the machine's unsigned one by that check.
+        let divided = body.replace(
+            "        for near in range(cell, cell + 3):\n",
+            "        x = cell % 24\n        y = cell // 24 % 24\n        for near in range(cell, cell + x + y):\n",
+        );
+        let (units, _, _) = crate::emit(&lowered(&divided)?)?;
+        let text = &units.iter().find(|unit| unit.function == "go").ok_or("`go` isn't emitted")?.text;
+        assert_eq!(text.matches("call i64 @llvm.umax.i64(").count(), 2, "{text}");
+        assert_eq!(text.matches(&format!(", {}\n", i64::MAX)).count(), 1, "{text}");
+        assert_eq!(text.matches(" = urem i64 ").count(), 2, "{text}");
+        assert_eq!(text.matches(" = udiv i64 ").count(), 1, "{text}");
         // Each of these leaves the read with nothing to check once: the bucket list can change;
         // the count starts at a number that may be below 0, or ends at an item of another list; or
         // the read list's length can change.

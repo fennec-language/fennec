@@ -1727,7 +1727,7 @@ impl Emit<'_, '_, '_> {
     /// one does (`find_ranged_reads`).
     fn ranged_flag(&self, from: Option<LocalId>) -> Option<String> {
         let (id, scan) = self.known.ranged_read(self.at)?;
-        if from != Some(LocalId(scan.read)) {
+        if from.is_none() || from.map(|local| local.0) != scan.read {
             return None;
         }
         self.ranged_flags.get(&id).cloned()
@@ -1768,9 +1768,15 @@ impl Emit<'_, '_, '_> {
             let skipped = self.current.clone();
             self.line(&format!("br i1 {worth}, label %{checking}, label %{done}"));
             self.start_block(&checking);
-            let (other, other_slot) = (self.temp(), self.slot(LocalId(scan.read)));
-            self.line(&format!("{other} = load ptr, ptr {other_slot}"));
-            let limit = self.length_of_list(Some(LocalId(scan.read)), &other);
+            let limit = match scan.read {
+                Some(read) => {
+                    let (other, other_slot) = (self.temp(), self.slot(LocalId(read)));
+                    self.line(&format!("{other} = load ptr, ptr {other_slot}"));
+                    self.length_of_list(Some(LocalId(read)), &other)
+                }
+                // None below 0: as unsigned, no item past the greatest int.
+                None => i64::MAX.to_string(),
+            };
             let (items, empty) = (self.temp(), self.temp());
             self.line(&format!("{items} = getelementptr inbounds i8, ptr {list}, i64 {LIST_ITEMS}"));
             self.line(&format!("{empty} = icmp eq i64 {count}, 0"));

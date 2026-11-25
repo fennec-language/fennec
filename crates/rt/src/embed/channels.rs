@@ -136,13 +136,17 @@ const QUEUE_TRIES: u32 = 16;
 static CHANNELS: Mutex<Option<ByNumber<Arc<Channel>>>> = Mutex::new(None);
 static NEXT: AtomicI64 = AtomicI64::new(1);
 
-/// How many channels a thread keeps to find again before it lets go of those that are gone.
+/// How many channels a thread keeps to find again before it lets go of those that are freed.
 const FOUND_KEPT: usize = 64;
 
 thread_local! {
     /// The channels this thread found lately, kept to find again without taking `CHANNELS`' lock,
     /// which every thread's sends and receives took each time, and waited on each other for.
-    static FOUND: std::cell::RefCell<ByNumber<std::sync::Weak<Channel>>> =
+    ///
+    /// Each is held, not watched: finding one again is a count added, where a `Weak` was
+    /// upgraded, a loop that compares and swaps. A freed channel kept here is one that says so,
+    /// emptied, and goes at the next sweep (`found_again`).
+    static FOUND: std::cell::RefCell<ByNumber<Arc<Channel>>> =
         std::cell::RefCell::new(ByNumber::default());
 }
 
@@ -150,20 +154,32 @@ fn channels<T>(use_them: impl FnOnce(&mut ByNumber<Arc<Channel>>) -> T) -> T {
     use_them(CHANNELS.lock().unwrap_or_else(PoisonError::into_inner).get_or_insert_with(ByNumber::default))
 }
 
+/// The channel numbered `channel`, unless it's freed or was never made. Every send and receive
+/// looks its channel up here, two a message: one this thread found before is in `FOUND`, and the
+/// rest is out of line, so finding one again doesn't save and restore what looking further needs.
+/// As one function it cost `chat_server` about 80 instructions a call.
+#[inline]
 fn find(channel: i64) -> Option<Arc<Channel>> {
-    let kept = FOUND.with_borrow(|found| found.get(&channel).and_then(std::sync::Weak::upgrade));
-    if let Some(kept) = kept {
-        return (!kept.freed.load(Ordering::Acquire)).then_some(kept);
+    match FOUND.with_borrow(|found| found.get(&channel).cloned()) {
+        Some(kept) => (!kept.freed.load(Ordering::Acquire)).then_some(kept),
+        None => found_again(channel),
     }
+}
+
+/// [`find`], for a channel this thread hasn't kept: looked up in `CHANNELS` and kept. Once this
+/// thread keeps `FOUND_KEPT`, the freed ones go first, and all of them if none was.
+#[cold]
+#[inline(never)]
+fn found_again(channel: i64) -> Option<Arc<Channel>> {
     let found = channels(|channels| channels.get(&channel).cloned())?;
     FOUND.with_borrow_mut(|kept| {
         if kept.len() >= FOUND_KEPT {
-            kept.retain(|_, channel| channel.strong_count() > 0);
+            kept.retain(|_, channel| !channel.freed.load(Ordering::Acquire));
             if kept.len() >= FOUND_KEPT {
                 kept.clear();
             }
         }
-        kept.insert(channel, Arc::downgrade(&found));
+        kept.insert(channel, Arc::clone(&found));
     });
     Some(found)
 }
@@ -519,7 +535,8 @@ pub extern "C" fn channel_free(channel: i64) {
     channel.freed.store(true, Ordering::Release);
     let mut queue = channel.queue();
     queue.closed = true;
-    let left: Vec<Message> = queue.messages.drain(..).collect();
+    // Taken whole, so a thread that still keeps the channel to find keeps no room for messages.
+    let left = std::mem::take(&mut queue.messages);
     let senders = channel.take_notes(&mut queue, Side::Sending);
     let receivers = channel.take_notes(&mut queue, Side::Receiving);
     drop(queue);

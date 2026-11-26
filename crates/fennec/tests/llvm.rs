@@ -26084,6 +26084,41 @@ def main(stdout: Stdout):
     Ok(())
 }
 
+/// `text_byte` reads a text's bytes where they are, inline in its local's slot or in its block,
+/// picked with no branch: base64, which reads a text byte by byte, gives back bytes of every
+/// length from 0 to 39, either side of the 23 an inline text holds, and finds a digit that isn't
+/// base64 at the end of a short text and of a long one.
+#[test]
+fn text_bytes_read_inline_and_from_a_block_alike() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let printed = printed_by(
+        "text_bytes",
+        r#"from std import base64
+
+def main(stdout: Stdout):
+    mut same = 0
+    for size in range(40):
+        data = bytes([n * 7 % 256 for n in range(size)])
+        text = base64.encode(data)
+        back = base64.decode(text) except InvalidValue():
+            stdout.print("refused", size)
+            continue
+        if back == data:
+            same += 1
+    stdout.print(same)
+    for text in ["aGk=", "aGk!", "QUJDREVGR0hJSktMTU5PUFFSU1RVVldY", "QUJDREVGR0hJSktMTU5PUFFSU1RVVld!"]:
+        back = base64.decode(text) except InvalidValue():
+            stdout.print("refused")
+            continue
+        stdout.print(len(back))
+"#,
+    )?;
+    assert_eq!(printed, "40\n2\nrefused\n24\nrefused\n");
+    Ok(())
+}
+
 /// CSV that `csv.dumps` writes reads back as the rows it was given: a first field starting with
 /// a byte order mark keeps it, rather than `loads` taking it for the text's, and a row with no
 /// fields, which CSV can't write, is refused rather than lost. Found by fuzzing `std.csv` (`fennec-fuzz run csv`).

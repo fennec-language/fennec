@@ -1412,7 +1412,16 @@ done:
         }
         let (first, _) = self.operand(args.get(1).ok_or("no argument")?)?;
         if name == "intrinsics.text_byte" {
-            let found = self.header_byte(&text, &length, &first);
+            // A text in a local's slot is read where its bytes are, inline in the slot or in its
+            // block, with no branch between the two (`header_byte_in`).
+            let home = match args.first() {
+                Some(fennec_ir::Operand::Local(local)) => Some(self.slot(*local)),
+                _ => None,
+            };
+            let found = match home {
+                Some(home) => self.header_byte_in(&text, &home, (&length, &first)),
+                None => self.header_byte(&text, &length, &first),
+            };
             return self.assign(dest, &found);
         }
         let bytes = self.header_bytes(&text);
@@ -1452,6 +1461,36 @@ done:
         let result = self.temp();
         self.line(&format!("{result} = phi {HEADER} [ {piece}, %{fast_end} ], [ {other}, %{slow_end} ]"));
         self.assign(dest, &result)
+    }
+
+    /// `text_byte(text, at)` of a text held at `home`, a local's slot: the byte at `at`, or -1 past
+    /// the end. An inline text's bytes are the header's own, in order, so the byte is loaded from
+    /// `home` or from the block, whichever holds them, picked with a `select` rather than a branch.
+    /// The pick and the length come from the header alone, so in a loop that doesn't change the
+    /// text LLVM works them out once, and a byte costs its bound's compare and one load.
+    fn header_byte_in(&mut self, text: &str, home: &str, (length, at): (&str, &str)) -> String {
+        let inside = self.temp();
+        self.line(&format!("{inside} = icmp ult i64 {at}, {length}"));
+        let (read, joined) = (self.label("byte_read"), self.label("byte_done"));
+        let before = self.current.clone();
+        self.line(&format!("br i1 {inside}, label %{read}, label %{joined}, !prof !8"));
+        self.start_block(&read);
+        let held = self.header_in_block(text);
+        let first = self.header_word(text, 0);
+        let (block, data, bytes) = (self.temp(), self.temp(), self.temp());
+        self.line(&format!("{block} = inttoptr i64 {first} to ptr"));
+        self.line(&format!("{data} = getelementptr i8, ptr {block}, i64 {}", crate::emit::TEXT_START));
+        self.line(&format!("{bytes} = select i1 {held}, ptr {data}, ptr {home}"));
+        let (place, byte, wide) = (self.temp(), self.temp(), self.temp());
+        self.line(&format!("{place} = getelementptr inbounds i8, ptr {bytes}, i64 {at}"));
+        self.line(&format!("{byte} = load i8, ptr {place}"));
+        self.line(&format!("{wide} = zext i8 {byte} to i64"));
+        let read_end = self.current.clone();
+        self.line(&format!("br label %{joined}"));
+        self.start_block(&joined);
+        let found = self.temp();
+        self.line(&format!("{found} = phi i64 [ {wide}, %{read_end} ], [ -1, %{before} ]"));
+        found
     }
 
     /// `text_byte(text, at)`: the byte at `at`, or -1 past the end. An inline text's byte is

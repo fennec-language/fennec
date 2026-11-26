@@ -297,13 +297,16 @@ pub extern "C" fn channel_send_words(channel: i64, kind: i64, width: i64, done: 
 /// was sent as one word, or as another kind, stops the program as a bug in Fennec.
 pub extern "C" fn channel_receive_words(channel: i64, kind: i64, width: i64, timeout_ns: i64) -> i64 {
     let Some(kind) = with(|state| Some(flat_kind(state, kind, width))) else { return CLOSED };
-    match next(channel, timeout_ns) {
+    // Read where `next` put it: moved on into `taken_in`, a message's words were copied twice more
+    // on their way to the buffer, about 70 instructions a receive in `chat_server`.
+    let mut got = next(channel, timeout_ns);
+    match &mut got {
         Ok(message) => {
             taken_in(message, kind);
             DONE
         }
         Err(DONE) => NO_MESSAGE,
-        Err(code) => code,
+        Err(code) => *code,
     }
 }
 
@@ -392,20 +395,25 @@ fn copies(
 
 /// Takes `message` in as the receiver's: its blocks into this thread's heap, marked as its own, and
 /// its words into the buffer.
-fn taken_in(message: Message, kind: usize) {
+/// The message is read where it is: its copies are taken out of it, and its words read from it.
+fn taken_in(message: &mut Message, kind: usize) {
     with(|state| {
-        let words = match message {
-            Message::Words(words) => words,
-            Message::SharedWords(kept) => kept.copied(state),
+        let mut copied;
+        let flat = match message {
+            Message::Words(flat) => flat,
+            Message::SharedWords(kept) => {
+                copied = kept.copied(state);
+                &mut copied
+            }
             Message::Word(_) | Message::Block(..) | Message::Shared(..) => {
                 heap::runtime_bug("a message sent as one word was received as words")
             }
         };
-        if words.kind != kind {
+        if flat.kind != kind {
             heap::runtime_bug("a message was received as a kind it wasn't sent as");
         }
-        let Flat { words, blocks, .. } = words;
-        state.heap.adopt_made(blocks);
+        state.heap.adopt_made(std::mem::take(&mut flat.blocks));
+        let words = &flat.words;
         let filled = super::super::dicts::value_buffer_of(state, |buffer| {
             buffer.get(..words.len()).map(|cells| {
                 for (cell, word) in cells.iter().zip(words.iter()) {

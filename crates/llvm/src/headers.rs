@@ -1412,10 +1412,14 @@ done:
         }
         let (first, _) = self.operand(args.get(1).ok_or("no argument")?)?;
         if name == "intrinsics.text_byte" {
-            // A text in a local's slot is read where its bytes are, inline in the slot or in its
-            // block, with no branch between the two (`header_byte_in`).
+            // A text a parameter points at is read where its bytes are, inline in the caller's
+            // header or in its block, with no branch between the two (`header_byte_in`). A local's
+            // own slot isn't used so: its address taken, LLVM keeps the whole header in memory
+            // rather than in registers, which cost api_handler and data_pipeline 1% more.
             let home = match args.first() {
-                Some(fennec_ir::Operand::Local(local)) => Some(self.slot(*local)),
+                Some(fennec_ir::Operand::Local(local)) => {
+                    Some(self.slot(*local)).filter(|slot| slot.starts_with("%p"))
+                }
                 _ => None,
             };
             let found = match home {

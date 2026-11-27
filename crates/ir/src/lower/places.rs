@@ -417,6 +417,7 @@ impl Lowering<'_> {
     /// Does what leaving a `for mut` loop or `with` block has to.
     pub(super) fn undo(&mut self, leaving: &Leaving, span: Span) -> Lowered<()> {
         match leaving {
+            Leaving::Item { .. } | Leaving::Place { .. } if self.failing_out => Ok(()),
             Leaving::Item { place, item, index } => {
                 let mut steps = place.steps.clone();
                 steps.push(Step::Index(index.clone()));

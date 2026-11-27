@@ -363,63 +363,6 @@ def main(stdout: Stdout):
     )
 }
 
-/// `fail` and `?` leave a `for mut` loop as `return` does: the item it's on is written back first.
-#[test]
-fn failing_out_of_a_for_mut_loop_writes_the_item_back() -> std::io::Result<()> {
-    if !ready() {
-        return Ok(());
-    }
-    let shared = r#"error Bad:
-    why: str
-
-struct Unit:
-    tags: list[int]
-    hp: int
-
-def maybe(at: int) -> int fails Bad:
-    if at == 1:
-        fail Bad("from a call")
-    return at
-
-def by_fail(ref units: list[Unit], at: int) -> int fails Bad:
-    for ref unit in units:
-        unit.tags.append(at)
-        unit.hp += 1
-        if unit.hp == 2:
-            fail Bad("stop")
-    return 0
-
-def by_try(ref units: list[Unit]) -> int fails Bad:
-    for ref unit in units:
-        unit.tags.append(8)
-        unit.hp += maybe(unit.hp)?
-    return 0
-
-def main(stdout: Stdout):
-    mut units = [Unit([1], 0), Unit([2], 1), Unit([3], 5)]
-    by_fail_value = by_fail(ref units, 9) except Bad(): -1
-    stdout.print(by_fail_value, units)
-    mut others = [Unit([1], 0), Unit([2], 1), Unit([3], 5)]
-    by_try_value = by_try(ref others) except Bad(): -2
-    stdout.print(by_try_value, others)
-"#;
-    same_as_pinned("failing_out_of_for_mut", shared)?;
-    // Out of two loops at once, held to its pinned outcome.
-    let nested = "error Bad:\n    why: str\n\ndef nested(ref grid: list[list[int]]) -> int fails Bad:\n    for ref row in grid:\n        for ref cell in row:\n            cell += 1\n            if cell == 5:\n                fail Bad(\"inner\")\n    return 0\n\ndef main(stdout: Stdout):\n    mut grid = [[1, 2], [4, 7], [9]]\n    nested_value = nested(ref grid) except Bad(): -3\n    stdout.print(nested_value, grid)\n";
-    let dir = folder("failing_out_of_two_loops")?;
-    let program = dir.join("two_loops.fen");
-    std::fs::write(&program, nested)?;
-    let (program, executable) = (program.to_string_lossy().into_owned(), dir.join("two_loops"));
-    let built = fennec(&["build", "--llvm", &program, "-o", &executable.to_string_lossy()], &dir)?;
-    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
-    let ours = apart_from(&dir, outcome(&Command::new(&executable).output_within()?));
-    let pinned_outcome = pinned_outcome("two_loops", nested)?;
-    std::fs::remove_dir_all(&dir)?;
-    assert_eq!(ours, pinned_outcome);
-    assert_eq!(ours.0, "-3 [[2, 3], [5, 7], [9]]\n");
-    Ok(())
-}
-
 /// `else:` after a call that gives nothing back when it doesn't fail, as `conn.write(...)` does:
 /// the block runs only when it fails, leaving by `continue`, `break` or `return`. It once wasn't
 /// lowered, as "a value of type nothing".

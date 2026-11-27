@@ -841,6 +841,10 @@ jobs:
             target/release/libfennec_runtime_threads.a
       # The half's examples: every other one, in order of their names, from the first or the
       # second.
+      # A read of freed memory has to be reported under this job's options, so a job whose
+      # sanitizer isn't on fails here rather than passing having checked nothing.
+      - name: AddressSanitizer is on
+        run: .github/scripts/asan-selfcheck.sh
       - name: Run every example LLVM takes in this half
         env:
           HALF: ${{ matrix.half }}

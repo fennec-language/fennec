@@ -110,6 +110,16 @@ answers "$(job 1 "Test (macos-latest, fennec)" success "runner 3" 9)" "$linux" "
 decide push '{"changes":{"result":"success"},"test":{"result":"success"},"x86-mac":{"result":"success"}}' \
   || fail "every job passing didn't pass: $(cat "$work/said")"
 
+# Postgres is waited on: failed or skipped on a push it fails the run, and skipped in a merge
+# group, which its `if` leaves it out of, it doesn't.
+answers "$(job 1 "Test (macos-latest, fennec)" success "runner 3" 9)" "$linux" "$intel"
+postgres_needs() {
+  echo "{\"changes\":{\"result\":\"success\"},\"test\":{\"result\":\"success\"},\"x86-mac\":{\"result\":\"success\"},\"postgres\":{\"result\":\"$1\"}}"
+}
+decide push "$(postgres_needs failure)" && fail "a push whose Postgres job failed passed"
+decide push "$(postgres_needs skipped)" && fail "a push whose Postgres job was skipped passed"
+decide merge_group "$(postgres_needs skipped)" || fail "a merge group's Postgres skip failed it: $(cat "$work/said")"
+
 # A scheduled run a push run covers skips what the push runs too, and passes; but coverage and the
 # heap audit, which it runs alone, still have to pass, and a skip with no push run is a failure.
 answers "$linux" "$intel"

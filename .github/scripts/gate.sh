@@ -61,7 +61,8 @@ export FENNEC_NEW_EXECUTABLES="$logs/new-executables.txt"
 # How many each step made, as `name|count`.
 made=()
 
-# Each step's outcome, in order, as `name|outcome`: passed, known, failed or didn't run.
+# Each step's outcome, in order, as `name|outcome`: passed, known, unavailable, failed or didn't
+# run.
 outcomes=()
 # What main is known to fail, one name a line, from `.github/known-failures.txt`.
 known="$logs/known.txt"
@@ -71,6 +72,10 @@ known="$logs/known.txt"
 # that fails naming only what main is known to fail is "known"; one that fails naming nothing, or
 # anything else, has failed.
 names="$logs/names.txt"
+# What a step writes in `$names` once it's run to its end, having named every failure: one that
+# stopped part way, as when a build it needs failed, may have named only some, so it can't pass as
+# failing on what's known.
+every_named=':every failure named'
 step() {
   local name=$1 started=$SECONDS status=0 before
   shift
@@ -84,11 +89,24 @@ step() {
     outcomes+=("$name|passed")
     return 0
   fi
-  local unknown
-  unknown=$(grep -vxF -f "$known" "$names" || true)
-  if [ -s "$names" ] && [ -z "$unknown" ]; then
+  # A check this machine can't run, as the Linux one with no VM, exits 75 having said why in a line
+  # `unavailable: <why>`: the gate goes on, and says so wherever it says what passed.
+  local why
+  why=$(sed -n 's/^unavailable: //p' "$logs/step.log" | tail -n 1)
+  if [ "$status" -eq 75 ] && [ -n "$why" ]; then
+    echo "${took}s  $name: unavailable here, $why"
+    outcomes+=("$name (not run here: $why)|unavailable")
+    return 0
+  fi
+  local unknown named complete=no
+  grep -qxF "$every_named" "$names" && complete=yes
+  named=$(grep -vxF "$every_named" "$names" || true)
+  unknown=$(grep -vxF -f "$known" <<< "$named" || true)
+  if [ -n "$named" ] && [ -z "$unknown" ] && [ "$complete" = no ]; then
+    unknown="(it stopped before its end, on something it didn't name)"
+  elif [ -n "$named" ] && [ -z "$unknown" ]; then
     echo "${took}s  $name: failed only on what main is known to fail:"
-    sed 's/^/  /' "$names"
+    printf '%s\n' "$named" | sed 's/^/  /'
     outcomes+=("$name|known")
     return 0
   fi
@@ -271,6 +289,7 @@ examples() {
       failed=1
     fi
   done
+  echo "$every_named" >> "$names"
   return "$failed"
 }
 
@@ -328,12 +347,23 @@ quick() {
     echo "the uses of unsafe" >> "$names"
     failed=1
   fi
-  if ! cargo test --locked -p fennec-llvm --lib -- failure_checks:: > "$said" 2>&1 \
-    || ! cargo test --locked -p fennec --test fennec -- --exact examples::benchmark_kernels_copy_what_was_pinned >> "$said" 2>&1; then
-    cat "$said"
-    .github/scripts/known-failures.sh tests-failed "$said" >> "$names"
-    failed=1
-  fi
+  # Each run on its own, so one failing doesn't leave the other unrun, and each held to run at
+  # least one test: a filter a rename leaves matching nothing passes with none.
+  local filtered
+  for filtered in "-p fennec-llvm --lib -- failure_checks::" \
+    "-p fennec --test fennec -- --exact examples::benchmark_kernels_copy_what_was_pinned"; do
+    # Split into its words on purpose.
+    # shellcheck disable=SC2086
+    if ! cargo test --locked $filtered > "$said" 2>&1; then
+      cat "$said"
+      .github/scripts/known-failures.sh tests-failed "$said" >> "$names"
+      failed=1
+    elif ! grep -qE '^test result: ok\. [1-9][0-9]* passed' "$said"; then
+      cat "$said"
+      echo "cargo test $filtered ran no test" | tee -a "$names" >&2
+      failed=1
+    fi
+  done
   .github/scripts/runtime-crates.sh || { echo "runtime-crates" >> "$names"; failed=1; }
   .github/scripts/tsan-suppressions-check.sh || { echo "tsan-suppressions-check" >> "$names"; failed=1; }
   .github/scripts/test-known-failures.sh > /dev/null || { echo "test-known-failures" >> "$names"; failed=1; }
@@ -353,14 +383,25 @@ quick() {
     echo "cargo doc" >> "$names"
     failed=1
   fi
-  if command -v actionlint > /dev/null && ! actionlint; then
+  # Each is a check the gate claims, so one that isn't installed fails it, saying so, rather than
+  # passing unrun.
+  if ! command -v actionlint > /dev/null; then
+    echo "actionlint isn't installed, so the workflows weren't checked: brew install actionlint" >&2
+    echo "actionlint" >> "$names"
+    failed=1
+  elif ! actionlint; then
     echo "actionlint" >> "$names"
     failed=1
   fi
-  if command -v zizmor > /dev/null && ! zizmor --offline --min-severity low -q .github/workflows; then
+  if ! command -v zizmor > /dev/null; then
+    echo "zizmor isn't installed, so the workflows' security wasn't checked: brew install zizmor" >&2
+    echo "zizmor" >> "$names"
+    failed=1
+  elif ! zizmor --offline --min-severity low -q .github/workflows; then
     echo "zizmor" >> "$names"
     failed=1
   fi
+  echo "$every_named" >> "$names"
   return "$failed"
 }
 
@@ -389,6 +430,7 @@ tests() {
   cat "$said"
   [ "$status" -eq 0 ] && return 0
   .github/scripts/known-failures.sh tests-failed "$said" >> "$names"
+  echo "$every_named" >> "$names"
   return "$status"
 }
 
@@ -474,7 +516,7 @@ passed=1
 for outcome in "${outcomes[@]}"; do
   printf '  %-12s %s\n' "${outcome##*|}" "${outcome%|*}"
   case "${outcome##*|}" in
-    passed | known) ;;
+    passed | known | unavailable) ;;
     *) passed=0 ;;
   esac
 done

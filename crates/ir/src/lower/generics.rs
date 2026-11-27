@@ -274,22 +274,12 @@ impl Context<'_> {
             // the checker has it. Another member given, as a `Router`, says nothing of them, and so
             // the function member's failure is nothing.
             (Type::Union(members), other) if !members.contains(other) => {
-                let mut arrows = members.iter().filter(|member| matches!(member, Type::Arrow(..)));
-                let (Some(arrow), None) = (arrows.next(), arrows.next()) else { return };
+                let Some(arrow) = one_arrow(members) else { return };
                 if matches!(other, Type::Function(_) | Type::Arrow(..)) {
                     self.unify(arrow, other, subst);
                 }
             }
-            (Type::Union(members), _) => {
-                for member in members {
-                    if let Type::Arrow(_, returns) = member
-                        && let Type::Result(_, error) = &**returns
-                        && let Type::Param(name) = &**error
-                    {
-                        subst.entry(name.clone()).or_insert_with(Type::nothing_failed);
-                    }
-                }
-            }
+            (Type::Union(members), _) => fails_with_nothing(members, subst),
             (Type::Generic(name, args), Type::Named(copy)) => {
                 let Some(instance) = self.type_instance(copy).filter(|instance| instance.base == *name)
                 else {
@@ -442,5 +432,27 @@ fn field_written(expr: &mut Expr, held: &str, field: &str) {
             }
         }
         _ => {}
+    }
+}
+
+/// A union's function member, when it has just one.
+fn one_arrow(members: &[Type]) -> Option<&Type> {
+    let mut arrows = members.iter().filter(|member| matches!(member, Type::Arrow(..)));
+    match (arrows.next(), arrows.next()) {
+        (Some(arrow), None) => Some(arrow),
+        _ => None,
+    }
+}
+
+/// A union's function member's failure stands for nothing, as when a `Router` is given for
+/// `Router | (Request) -> Response fails E`.
+fn fails_with_nothing(members: &[Type], subst: &mut Subst) {
+    for member in members {
+        if let Type::Arrow(_, returns) = member
+            && let Type::Result(_, error) = &**returns
+            && let Type::Param(name) = &**error
+        {
+            subst.entry(name.clone()).or_insert_with(Type::nothing_failed);
+        }
     }
 }

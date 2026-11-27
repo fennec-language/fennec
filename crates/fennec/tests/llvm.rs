@@ -21987,6 +21987,71 @@ def main(net: Net, stdout: Stdout):
     Ok(())
 }
 
+/// A handler's union passed on to `serve` from a function of the program's own: a plain one, one
+/// that fails `Busy`, and one whose failure is the function's own `E`. Each is served, a failure
+/// answered 500.
+#[test]
+fn a_handler_passed_on_to_serve_as_a_union_is_served() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let main = r#"
+def answer(request: Request) -> Response{fails}:
+{check}    return Response(status=200, body=request.path.encode())
+
+def main(net: Net, stdout: Stdout) fails NetError | Crashed:
+    with net.listen(0)? as server:
+        with launch(() => serving(server, answer))?:
+            for path in ["den", "busy"]:
+                got = net.get(f"http://127.0.0.1:{server.port}/{path}")?
+                stdout.print(got.status, got.text())
+            server.close()
+"#;
+    let busy = "\
+error Busy:
+    Now(why: str)
+";
+    let check = "    if request.path == \"/busy\":\n        fail .Now(why=\"the burrow is full\")\n";
+    let programs = [
+        (
+            "plain",
+            "from std.concurrent import Crashed\n",
+            "",
+            "def serving(server: Server, respond: Router | (Request) -> Response):\n",
+            "",
+            "",
+            "200 /busy\n",
+        ),
+        (
+            "busy",
+            "from std.concurrent import Crashed\n",
+            busy,
+            "def serving(server: Server, respond: Router | (Request) -> Response fails Busy):\n",
+            " fails Busy",
+            check,
+            "500 the server couldn't answer this request\n",
+        ),
+        (
+            "generic",
+            "from std.concurrent import Crashed, Worded\n",
+            busy,
+            "def serving[E: Worded](server: Server, respond: Router | (Request) -> Response fails E):\n",
+            " fails Busy",
+            check,
+            "500 the server couldn't answer this request\n",
+        ),
+    ];
+    for (name, imports, errors, serving, fails, checked, busy_answer) in programs {
+        let source = format!(
+            "{imports}from std.net import NetError, Request, Response, Router, Server\n\n{errors}\n{serving}    \
+             server.serve(respond)\n{}",
+            main.replace("{fails}", fails).replace("{check}", checked)
+        );
+        prints_in_both_builds(&format!("serve-union-{name}"), &source, &format!("200 /den\n{busy_answer}"))?;
+    }
+    Ok(())
+}
+
 /// The server's answers reach a client that's still sending when it's refused, and a blank line
 /// between requests is passed over, as HTTP/1.1 says a server should (RFC 9112, 2.2), rather than
 /// closing. A refused request's answer, here a 413 while the body is still coming, isn't lost to a

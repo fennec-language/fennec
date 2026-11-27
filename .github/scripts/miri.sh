@@ -119,24 +119,34 @@ if [ "$outcome" != UB ]; then
 fi
 passed=0 bad=0
 : > "$work/outcomes"
-while IFS='|' read -r target name; do
-  # shellcheck disable=SC2086
-  WITHIN_WALL=$((seconds * 3)) .github/scripts/within.sh "$seconds" \
-    cargo "+$toolchain" miri test --locked -q -p $target --features sanitize -- --exact "$name" > "$log" 2>&1
-  code=$?
-  classify "$code"
-  echo "$outcome|$target|$name|$reason" >> "$work/outcomes"
+# What a test, `$2` in `$1`, came to, from the exit `$3` of Miri's run that wrote `$log`: kept for
+# the report, counted, and for UB or a deadlock, said with all Miri said of it.
+record() {
+  classify "$3"
+  echo "$outcome|$1|$2|$reason" >> "$work/outcomes"
   case "$outcome" in
     passed) passed=$((passed + 1)) ;;
     UB | deadlock)
       bad=$((bad + 1))
-      echo "::error::$name: $reason"
+      echo "::error::$2: $reason"
       # The whole of what Miri said, with where it happened, for a repro.
       sed -E -n '/Undefined Behavior|deadlock/,/^error: aborting/p' "$log" | head -80
       ;;
   esac
-  echo "$outcome $name"
+  echo "$outcome $2"
+}
+while IFS='|' read -r target name; do
+  # shellcheck disable=SC2086
+  WITHIN_WALL=$((seconds * 3)) .github/scripts/within.sh "$seconds" \
+    cargo "+$toolchain" miri test --locked -q -p $target --features sanitize -- --exact "$name" > "$log" 2>&1
+  record "$target" "$name" $?
 done < "$work/mine"
+# The weekly canaries plant one test more, `MIRI_CANARY`: the self-check's read of freed memory,
+# recorded as the shard's tests are, so the shard has to fail with it in its report.
+if [ -n "${MIRI_CANARY:-}" ]; then
+  (cd "$work/check" && cargo "+$toolchain" miri run -q) > "$log" 2>&1
+  record "canary" "the planted read of freed memory" $?
+fi
 
 {
   echo "## Miri, shard $shard"

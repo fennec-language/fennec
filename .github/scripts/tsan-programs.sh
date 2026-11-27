@@ -45,6 +45,24 @@ wanted() {
   fi
 }
 
+# How a run of a program, `$1`, said as `$2`, went, from its exit `$3`, `$work/said.txt` and
+# `$work/printed.txt`: a report from ThreadSanitizer, an exit but 0 or something printed other than
+# its `.out` fails the run.
+judge() {
+  if grep -q "ThreadSanitizer" "$work/said.txt"; then
+    echo "::error::$1 at $2: ThreadSanitizer reported"
+    cat "$work/said.txt"
+    failed=1
+  elif [ "$3" -ne 0 ]; then
+    echo "::error::$1 at $2 ended with $3"
+    tail -20 "$work/said.txt"
+    failed=1
+  elif [ -s "$work/wanted.txt" ] && [ "$(LC_ALL=C sort "$work/printed.txt" | sha256sum)" != "$(cat "$work/wanted.txt")" ]; then
+    echo "::error::$1 at $2 printed something different"
+    failed=1
+  fi
+}
+
 programs=$(grep -lE 'parallel\(|launch\(|Inbox\[|\bshared\b|\block\(' examples/*.fen | xargs grep -LE '\bNet\b')
 real=""
 for name in game_tick chat_server api_handler log_crunch pathfind physics grep_tool data_pipeline; do
@@ -85,21 +103,26 @@ for program in $programs crates/fennec/tests/fixtures/workers/*.fen $real; do
     (cd "$folder" && env "${stress[@]}" FENNEC_THREADS="$count" "$root/.github/scripts/within.sh" 120 "$work/checked") \
       < /dev/null > "$work/printed.txt" 2> "$work/said.txt" || status=$?
     runs=$((runs + 1))
-    if grep -q "ThreadSanitizer" "$work/said.txt"; then
-      echo "::error::$program at $threads threads: ThreadSanitizer reported"
-      cat "$work/said.txt"
-      failed=1
-    elif [ "$status" -ne 0 ]; then
-      echo "::error::$program at $threads threads ended with $status"
-      tail -20 "$work/said.txt"
-      failed=1
-    elif [ -s "$work/wanted.txt" ] && [ "$(LC_ALL=C sort "$work/printed.txt" | sha256sum)" != "$(cat "$work/wanted.txt")" ]; then
-      echo "::error::$program at $threads threads printed something different"
-      failed=1
-    fi
+    judge "$program" "$threads threads" "$status"
   done
 done
 echo "$runs runs under ThreadSanitizer"
+
+# The weekly canaries' planted race, `TSAN_CANARY`, a C program two of whose threads add to one
+# counter with no lock: built with ThreadSanitizer and judged as every program here is, so a race
+# has to fail this run. Test-only C, never linked into fennec or its runtime.
+if [ -n "${TSAN_CANARY:-}" ]; then
+  : > "$work/wanted.txt"
+  if ! cc -fsanitize=thread -g -O1 -pthread "$TSAN_CANARY" -o "$work/canary" 2> "$work/said.txt"; then
+    echo "::error::the planted race $TSAN_CANARY didn't build"
+    cat "$work/said.txt"
+    failed=1
+  else
+    status=0
+    "$root/.github/scripts/within.sh" 120 "$work/canary" < /dev/null > "$work/printed.txt" 2> "$work/said.txt" || status=$?
+    judge "$TSAN_CANARY" "its two threads" "$status"
+  fi
+fi
 
 # Random programs, with the threads runtime there for those that launch tasks. The fuzzer fails
 # when any input does, and says how it failed and where it kept the input.

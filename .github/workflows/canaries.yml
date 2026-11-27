@@ -1,0 +1,280 @@
+name: Canaries
+# Each week, and by hand, one failure of each kind the nightly looks for is planted in the step that
+# looks for it, and that step has to go red and keep what it found. The nightly hid failures for four
+# weeks behind `| tee`, and the AddressSanitizer fuzz job ran nothing for three, all green: a step
+# that can't see its kind of failure has to be found the week it stops, not when a real one goes by.
+#
+# Each job runs the nightly's own script or command, with the failure planted, through
+# `.github/scripts/canary.sh`, which passes only if the step failed, said what the planted failure
+# says, and kept something for its job to upload. Each job then uploads it, as the nightly's job
+# does. The last job checks every canary passed and kept its artifact, and files an issue if one
+# didn't. The plants:
+# - fuzzing: `FENNEC_FUZZ_CANARY` fails an input of one target of each family the nightly runs:
+#   the checked targets, the readers, random programs and replayed tasks;
+# - the heap audit: `FENNEC_AUDIT_SELFTEST` leaks a block in every program the audit runs: the
+#   examples' audit, the audited random programs and the audited replays;
+# - ThreadSanitizer: `.github/canaries/race.c`, two threads with no lock, run by `tsan-programs.sh`;
+# - Miri: the self-check's read of freed memory, as one test more of a shard;
+# - the soak: `.github/canaries/soak-dies.fen`, whose rounds stop the program.
+# The C is test-only: it's never linked into fennec or its runtime.
+on:
+  schedule:
+    - cron: "29 6 * * 6"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  fuzz:
+    name: A fuzz finding in ${{ matrix.target }} goes red
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # One target from each of fuzz.yml's families: built with nothing native, a reader of
+          # outside input, random programs and replayed tasks.
+          - target: lexer
+            native: ""
+          - target: json-rules
+            native: "1"
+          - target: programs
+            native: "1"
+          - target: replay
+            native: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Build the fuzzer, and fennec with its runtimes where the target builds natively
+        env:
+          NATIVE: ${{ matrix.native }}
+        run: |
+          cargo build --release --locked -p fennec-fuzz
+          if [ -n "$NATIVE" ]; then
+            cargo build --release --locked -p fennec -p fennec-runtime
+            cargo build --release --locked -p fennec-runtime --features threads --target-dir target/threads
+            cp target/threads/release/libfennec_runtime.a target/release/libfennec_runtime_threads.a
+            echo "FENNEC=$PWD/target/release/fennec" >> "$GITHUB_ENV"
+            echo "FENNEC_EXPECT_LLVM=1" >> "$GITHUB_ENV"
+          fi
+      - name: Fuzz it with a failure planted
+        env:
+          TARGET: ${{ matrix.target }}
+          FENNEC_FUZZ_CANARY: ${{ matrix.target }}
+        run: |
+          .github/scripts/canary.sh "fuzz $TARGET" "$TARGET broke a rule" "found/$TARGET" -- \
+            ./target/release/fennec-fuzz run "$TARGET" --seed 1 --inputs 4 --found found
+      - name: Keep what was found
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: canary-fuzz-${{ matrix.target }}
+          retention-days: 7
+          path: found
+
+  audit:
+    name: A leak goes red under the heap audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      FENNEC_CHECK_PROOFS: "1"
+      FENNEC_NO_DAEMON: "1"
+      FENNEC_EXPECT_LLVM: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Build fennec, its runtime libraries and the fuzzer, as the nightly does
+        run: |
+          cargo build --release --locked -p fennec -p fennec-runtime -p fennec-fuzz
+          for features in threads audit threads,audit; do
+            dir="target/${features//,/-}"
+            cargo build --release --locked -p fennec-runtime --features "$features" --target-dir "$dir"
+            cp "$dir/release/libfennec_runtime.a" "target/release/libfennec_runtime_${features//,/_}.a"
+          done
+      # Every example and kit leaks a block, so the audit has to fail every one and say so.
+      - name: Audit every example and kit, each leaking a block
+        env:
+          FENNEC: target/release/fennec
+          FENNEC_AUDIT_SELFTEST: "1"
+        run: |
+          mkdir -p kept
+          .github/scripts/canary.sh "examples' heap audit" "heap audit: leaked" kept/audit.md -- \
+            .github/scripts/audit.sh kept/audit.md
+      - name: Fuzz random programs under the heap audit, each leaking a block
+        env:
+          FENNEC: ${{ github.workspace }}/target/release/fennec
+          FENNEC_AUDIT: "1"
+          FENNEC_AUDIT_SELFTEST: "1"
+        run: |
+          .github/scripts/canary.sh "audited random programs" "heap audit" found/programs -- \
+            ./target/release/fennec-fuzz run programs --seed 1 --inputs 3 --stuck 180 --found found
+      - name: Fuzz replayed tasks under the heap audit, each leaking a block
+        env:
+          FENNEC: ${{ github.workspace }}/target/release/fennec
+          FENNEC_AUDIT: "1"
+          FENNEC_AUDIT_SELFTEST: "1"
+        run: |
+          .github/scripts/canary.sh "audited replays" "heap audit" found/replay -- \
+            ./target/release/fennec-fuzz run replay --seed 1 --inputs 3 --found found
+      - name: Keep what was found
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: canary-audit
+          retention-days: 7
+          path: |
+            found
+            kept
+
+  tsan:
+    name: A data race goes red under ThreadSanitizer
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      NIGHTLY: nightly-2026-10-15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the nightly compiler ThreadSanitizer needs
+        run: rustup toolchain install "$NIGHTLY" --profile minimal --component rust-src
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Build fennec and the fuzzer, and the runtime libraries with ThreadSanitizer
+        run: .github/scripts/tsan-runtime.sh
+      # No random programs, as the race alone is the canary: every program that uses threads
+      # runs as it does each night, and the race beside them.
+      - name: Run the programs that use threads, with a race planted beside them
+        env:
+          TSAN_CANARY: .github/canaries/race.c
+        run: |
+          .github/scripts/canary.sh "ThreadSanitizer" "ThreadSanitizer reported" tsan.txt -- \
+            bash -o pipefail -c '.github/scripts/tsan-programs.sh target/release/fennec 0 | tee tsan.txt'
+      - name: Keep what it said
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: canary-tsan
+          retention-days: 7
+          path: tsan.txt
+
+  miri:
+    name: Undefined behavior goes red under Miri
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      MIRI_TOOLCHAIN: nightly-2026-10-15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the nightly compiler and Miri
+        run: rustup toolchain install "$MIRI_TOOLCHAIN" --profile minimal --component miri,rust-src
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: miri-canary
+      # One shard of the night's 8, with the planted test beside its own.
+      - name: Run a shard's tests under Miri, with a read of freed memory planted
+        env:
+          MIRI_CANARY: "1"
+        run: |
+          .github/scripts/canary.sh "Miri" "the planted read of freed memory" miri.md -- \
+            .github/scripts/miri.sh miri.md 1/8
+      - name: Keep what Miri said
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: canary-miri
+          retention-days: 7
+          path: miri.md
+
+  soak:
+    name: A soak that dies goes red
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Build fennec and its runtimes
+        run: |
+          cargo build --release --locked -p fennec -p fennec-runtime
+          cargo build --release --locked -p fennec-runtime --features threads --target-dir target/threads
+          cp target/threads/release/libfennec_runtime.a target/release/libfennec_runtime_threads.a
+      - name: Soak a program whose rounds stop it
+        env:
+          SOAK_IN: main
+        run: |
+          .github/scripts/canary.sh "soak" "stopped in minute" soak.md -- \
+            .github/scripts/soak.sh target/release/fennec .github/canaries/soak-dies.fen soak.md 3
+      - name: Keep the soak's report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: canary-soak
+          retention-days: 7
+          path: soak.md
+
+  verdict:
+    name: Every canary went red and kept what it found
+    needs: [fuzz, audit, tsan, miri, soak]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check each canary, and its artifact
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          {
+            echo "## Canaries"
+            echo
+            jq -r 'to_entries[] | "- \(.key): \(.value.result)"' <<< "$RESULTS"
+          } | tee verdict.md
+          bad=$(jq -r 'to_entries[] | select(.value.result != "success") | .key' <<< "$RESULTS")
+          kept=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" --paginate --jq '.artifacts[].name')
+          for name in canary-fuzz-lexer canary-fuzz-json-rules canary-fuzz-programs canary-fuzz-replay \
+            canary-audit canary-tsan canary-miri canary-soak; do
+            grep -qx "$name" <<< "$kept" || { echo "- $name: no artifact was kept" | tee -a verdict.md; bad="$bad $name"; }
+          done
+          cat verdict.md >> "$GITHUB_STEP_SUMMARY"
+          if [ -n "${bad// /}" ]; then
+            echo "::error::a canary stayed green or kept nothing: $bad"
+            exit 1
+          fi
+          echo "every canary went red and kept what it found"
+      - name: File an issue
+        if: failure() && github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          {
+            echo "A planted failure didn't turn its step red, or the step kept nothing, in this week's canaries: a nightly step may have stopped seeing its kind of failure."
+            echo
+            cat verdict.md
+            echo
+            echo "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          } > issue.md
+          gh issue create --title "A nightly step stopped seeing what it looks for" --body-file issue.md --label "bug" --label "priority: now" --repo "$GITHUB_REPOSITORY"

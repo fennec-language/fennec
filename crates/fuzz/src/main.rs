@@ -141,7 +141,14 @@ fn on_big_stack(work: impl FnOnce() -> Result<(), String> + Send + 'static) -> E
 fn one(name: &str, file: &Path) -> Result<ExitCode, String> {
     let target = target_named(name)?;
     let input = std::fs::read(file).map_err(|err| format!("{}: {err}", file.display()))?;
-    Ok(on_big_stack(move || (target.run)(&input)))
+    let planted = planted(target);
+    Ok(on_big_stack(move || {
+        (target.run)(&input)?;
+        if planted {
+            return Err(format!("the canary planted in `{}` by FENNEC_FUZZ_CANARY", target.name));
+        }
+        Ok(())
+    }))
 }
 
 /// Prints the program an input writes, or with `llvm` the `llvm` target's, since
@@ -169,13 +176,24 @@ fn worker(name: &str, seed: &str, (first, end): (&str, &str), progress: &Path) -
     let (seed, first, end) = (number(seed)?, number(first)?, number(end)?);
     let corpus = target.corpus(&repository());
     let mut progress = supervise::Progress::create(progress)?;
+    let planted = planted(target);
     Ok(on_big_stack(move || {
         for number in first..end {
             progress.note(number);
             (target.run)(&mutate::input(&corpus, target.tokens, seed, number))?;
+            if planted && number == 1 {
+                return Err(format!("the canary planted in `{}` by FENNEC_FUZZ_CANARY", target.name));
+            }
         }
         Ok(())
     }))
+}
+
+/// Whether `FENNEC_FUZZ_CANARY` names `target`, so its run has to find a failure: its input 1
+/// fails, and any input run on its own, so cutting it down keeps one. The weekly canaries plant it
+/// to show a run that finds a failure goes red and keeps what it found.
+fn planted(target: &Target) -> bool {
+    std::env::var("FENNEC_FUZZ_CANARY").is_ok_and(|named| named.split(',').any(|name| name == target.name))
 }
 
 /// Runs the first programs of a run of `programs` with `--seed`, 200 unless `--inputs` says,

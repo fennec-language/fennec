@@ -656,6 +656,8 @@ jobs:
         run: .github/scripts/check-pipefail.sh
       - name: Finding the pipes with no pipefail, on a throwaway repository
         run: .github/scripts/test-check-pipefail.sh
+      - name: A canary passes only when its step went red and kept what it found
+        run: .github/scripts/test-canary.sh
       - name: The landing hook and helper, on a throwaway repository
         run: .github/scripts/test-landing.sh
       - name: Opening a pull request, on a throwaway repository

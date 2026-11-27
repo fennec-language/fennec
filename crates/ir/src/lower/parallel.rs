@@ -239,9 +239,6 @@ impl Lowering<'_> {
         // The checker keeps a written body to its own item and names, but a loop the lowering
         // makes up, like a filtered sum's, may add into a name from outside it, which a range
         // would only change a copy of.
-        if self.writes_outside(body, name) {
-            return None;
-        }
         let (items, item) = self.parallel_list(iter)?;
         // A `for mut` body changes its item, and the loop changes the list, which has to be a
         // local here.

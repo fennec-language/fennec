@@ -5,7 +5,8 @@ name: Release
 # what goes in an archive builds them too, and tries each one with no toolchain around, but only
 # a tag publishes. Each night, and when it's started by hand, it also installs each archive
 # through the launcher and uses it for everything a person would, so a release can't quietly
-# stop working between tags.
+# stop working between tags. Started by hand on a tag that's been signed, it puts the launcher up
+# at https://dl.fennec-lang.dev, once Chris approves: see the `upload` job.
 on:
   push:
     tags: ["v*"]
@@ -113,7 +114,10 @@ jobs:
           # Ubuntu, `fennec` needed glibc 2.39, and the runtime 2.38 to link a program.
           - { os: ubuntu-latest, target: x86_64-unknown-linux-gnu, container: "almalinux:8@sha256:2d0f2eb2a83cc09dbc2eb92fade4dbe8f709628149e81aa00aec70630406603b" }
           - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-gnu, container: "almalinux:8@sha256:2d0f2eb2a83cc09dbc2eb92fade4dbe8f709628149e81aa00aec70630406603b" }
-          - { os: macos-latest, target: aarch64-apple-darwin }
+          # Each Mac is built with the Xcode `release-env.sh` pins, and fails if its image hasn't
+          # it. The Arm Mac's is the signing Mac's, 27.2, so a rebuild before signing checks it
+          # too (`rebuild-release.sh`); GitHub's `xcode-27` image has it.
+          - { os: xcode-27, target: aarch64-apple-darwin }
           # On an Intel Mac, so its archive is tried on the machine it's for.
           - { os: macos-15-intel, target: x86_64-apple-darwin }
           # Programs link with LLD and MinGW-w64's libraries there: see `.github/scripts/windows.sh`.
@@ -177,14 +181,20 @@ jobs:
             env PATH="$reach" RUSTUP_HOME="$RUNNER_TEMP/no-rustup" CARGO_HOME="$RUNNER_TEMP/no-cargo" \
               FENNEC_HOME="$RUNNER_TEMP/fennec-home" "$@"
           }
+          # What each program printed is read by an assignment, which fails the step when the
+          # program does: inside `[ "$( )" = … ]`, or piped to `sort`, its exit was lost.
           try "$fennec" build "$source/hello.fen" -o hello
-          [ "$(try ./hello)" = "$(cat "$source/hello.out")" ]
+          printed=$(try ./hello)
+          [ "$printed" = "$(cat "$source/hello.out")" ]
           try "$fennec" build --release "$source/hello.fen" -o hello_release
-          [ "$(try ./hello_release)" = "$(cat "$source/hello.out")" ]
+          printed=$(try ./hello_release)
+          [ "$printed" = "$(cat "$source/hello.out")" ]
           try "$fennec" build "$source/parallel_loops.fen" -o threads
-          [ "$(try ./threads | sort)" = "$(sort "$source/parallel_loops.out")" ]
+          printed=$(try ./threads)
+          [ "$(sort <<< "$printed")" = "$(sort "$source/parallel_loops.out")" ]
           try "$fennec" build --release "$source/parallel_loops.fen" -o threads_release
-          [ "$(try ./threads_release | sort)" = "$(sort "$source/parallel_loops.out")" ]
+          printed=$(try ./threads_release)
+          [ "$(sort <<< "$printed")" = "$(sort "$source/parallel_loops.out")" ]
           # On Linux, a release build asks for no loader, so it runs with nothing from the machine.
           if [ "$RUNNER_OS" = Linux ]; then
             for program in hello_release threads_release; do
@@ -199,10 +209,12 @@ jobs:
           subject-path: |
             ${{ env.ARCHIVE }}
             ${{ env.LAUNCHER_ARCHIVE }}
+      # A tag run keeps its archives and manifest 14 days, since its `upload` job uploads them only
+      # once Chris approves it, which may be days later. Other runs keep them 1 day.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ matrix.copy }}-${{ matrix.platform.target }}
-          retention-days: 1
+          retention-days: ${{ startsWith(github.ref, 'refs/tags/v') && 14 || 1 }}
           path: |
             ${{ matrix.copy == 'rebuild' && 'second-copy/' || '' }}${{ env.ARCHIVE }}
             ${{ matrix.copy == 'rebuild' && 'second-copy/' || '' }}${{ env.LAUNCHER_ARCHIVE }}
@@ -246,7 +258,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: manifest
-          retention-days: 1
+          retention-days: ${{ startsWith(github.ref, 'refs/tags/v') && 14 || 1 }}
           path: manifest
 
   # A dry run of a release, as a person gets one: the launcher's archive unpacked, and the
@@ -314,7 +326,8 @@ jobs:
           for again in second/*; do
             archive="${again#second/}"
             if cmp -s "first/$archive" "$again"; then
-              echo "the same: $archive $(sha256sum < "$again" | cut -c1-16)"
+              sum=$(sha256sum < "$again")
+              echo "the same: $archive ${sum:0:16}"
               continue
             fi
             differ=1
@@ -332,9 +345,10 @@ jobs:
           done
           exit "$differ"
 
+  # Pushing a tag publishes it. A run started by hand on a tag that's published already doesn't.
   publish:
     name: Publish the release
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     needs: [build, manifest, reproducible, dry-run]
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -355,3 +369,59 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --generate-notes --prerelease
+
+  # The launcher goes up to the bucket `fennec self update` reads, https://dl.fennec-lang.dev,
+  # only from a run started by hand on a tag, after the person signing has rebuilt it and put the
+  # launcher manifest's `.sig` on the release (docs/releases.md). The `release` environment asks
+  # Chris first, and holds the bucket's token. The token is tried before anything else, writing
+  # nothing. Nothing goes up unless the release keys built into `fennec-dist` signed the manifest,
+  # and it's the manifest this run built from the tag, byte for byte, after the run's own
+  # built-twice check and dry run passed: see `.github/scripts/release-upload.sh`. Uploading is last.
+  upload:
+    name: Upload the launcher to dl.fennec-lang.dev
+    if: github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/tags/v')
+    needs: [manifest, reproducible, dry-run]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: release
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install rclone, pinned by version and hash
+        run: .github/scripts/release-upload.sh install
+      - name: The bucket's token lists the bucket, writing nothing
+        env:
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+        run: .github/scripts/release-upload.sh check
+      - name: Install the toolchain `rust-toolchain.toml` names
+        run: rustup toolchain install
+      # It checks the signatures against the release keys built in, as the launcher does.
+      - run: cargo build --release --locked -q -p fennec-dist
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: built
+          pattern: release-*
+          merge-multiple: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: manifest
+          path: built
+      - name: Fetch what the signer put on the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir signed
+          gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --dir signed \
+            --pattern "fennec-launcher-$GITHUB_REF_NAME.manifest" --pattern "fennec-launcher-$GITHUB_REF_NAME.manifest.sig" || true
+          ls -l signed
+      - name: Upload the launcher, if it's signed
+        env:
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+        run: .github/scripts/release-upload.sh upload "${GITHUB_REF_NAME#v}" built signed

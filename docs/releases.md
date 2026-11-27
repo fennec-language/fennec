@@ -71,6 +71,24 @@ Print the private key, then destroy the file. Each `.pub` file's line goes in `R
 
 A launcher release is signed the same way in the `fennec-launcher` namespace, by two of the keys. The two signatures go one after the other in one `.sig` file.
 
+### Putting the launcher up
+
+Toolchains are fetched from the GitHub release. The launcher is fetched from the bucket `fennec-dl`, served at `https://dl.fennec-lang.dev`. Once `fennec-launcher-v0.4.2.manifest.sig` is on the release, start the release workflow by hand on the tag:
+
+```bash
+gh workflow run release.yml --ref v0.4.2
+```
+
+It builds the tag again, and its `upload` job waits for Chris to approve the `release` environment, which holds the bucket's token. Before anything else, it lists the bucket, writing nothing, so a wrong token fails there. Then it uploads only when all of these hold, and otherwise fails saying which one didn't:
+- the release has the `.sig`;
+- the release keys built into `fennec-dist` signed the manifest as the launcher needs;
+- the manifest is the one this run built, byte for byte;
+- the run's own `Built twice, the same` check and dry run passed.
+
+The archives it uploads are the ones that run built, kept 14 days for this, so approve it within 14 days. After that, the upload fails for want of them, uploading nothing, and a new run on the tag builds them again.
+
+It puts the archives, the manifest and its `.sig` under `launcher/v0.4.2/`, never replacing a file already there with other bytes. It moves `latest` last, and never to an older launcher. Then it reads both back from `https://dl.fennec-lang.dev`. Until there are release keys, nothing can verify, so it uploads nothing. The script is `.github/scripts/release-upload.sh`.
+
 ### What the rebuild checks
 
 The rebuild is what shows a release is its tag's source and nothing else, since it doesn't run on GitHub's machines. It builds what the signing machine runs without emulation:
@@ -79,10 +97,12 @@ The rebuild is what shows a release is its tag's source and nothing else, since 
 |---|---|
 | Arm Linux (`aarch64-unknown-linux-gnu`) | the signer's rebuild, from a Mac or an Arm Linux machine |
 | x86-64 Linux (`x86_64-unknown-linux-gnu`) | the signer's rebuild from an x86-64 Linux machine; from a Mac, CI's `Built twice, the same` check only |
-| Arm Mac (`aarch64-apple-darwin`) | CI's `Built twice, the same` check only, until the release's Xcode is pinned and the signer has that Xcode |
+| Arm Mac (`aarch64-apple-darwin`) | the signer's rebuild, from an Arm Mac with the Xcode the release pins; without it, CI's `Built twice, the same` check only |
 | Intel Mac (`x86_64-apple-darwin`) | CI's `Built twice, the same` check only |
 | Windows (`x86_64-pc-windows-gnullvm`) | CI's `Built twice, the same` check only |
 
 CI's check builds each archive twice on two of GitHub's machines, so it shows a build doesn't depend on where it ran, but not that GitHub built from the tag.
+
+Each Mac archive is built with one Xcode, named by its build number in `.github/scripts/release-env.sh`: 27.2 (27B52) for the Arm Mac, the signing Mac's own, and 26.3 (17C529) for the Intel Mac. Xcode's linker lays out a program differently from one version to the next, and GitHub's default Xcode moves between runs, so a build without its pinned Xcode stops rather than use another. **When the signing Mac's Xcode updates, the pin is moved first, in a pull request, and the rebuild has to match before the next signing,** so the two never drift apart unseen.
 
 `fennec self update` installs a launcher release. It reads `latest`, the newest launcher's version, then `v<version>/fennec-launcher-v<version>.manifest`, its `.sig` and the archive for its platform, from `https://dl.fennec-lang.dev/launcher` or `FENNEC_LAUNCHER_DIST`. The archive's one top folder, `fennec-launcher-v<version>-<platform>`, holds the launcher's three programs: `fennec`, `fennec-setup` and `fennec-fetch`. It replaces only the launcher installed as `~/.fennec/bin/fennec`, only with a newer version, and only one two of the keys signed. Until there are keys, it refuses before fetching anything.

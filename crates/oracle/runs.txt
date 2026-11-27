@@ -103,7 +103,6 @@ own_in.fen
 own_index_places.fen
 own_positions.fen
 own_std_names.fen
-own_std_types.fen
 own_str.fen
 packed_lists.fen
 parallel_loops.fen

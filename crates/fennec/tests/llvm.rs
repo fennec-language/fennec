@@ -22015,7 +22015,6 @@ error Busy:
     let programs = [
         (
             "plain",
-            "from std.concurrent import Crashed\n",
             "",
             "def serving(server: Server, respond: Router | (Request) -> Response):\n",
             "",
@@ -22024,7 +22023,6 @@ error Busy:
         ),
         (
             "busy",
-            "from std.concurrent import Crashed\n",
             busy,
             "def serving(server: Server, respond: Router | (Request) -> Response fails Busy):\n",
             " fails Busy",
@@ -22033,7 +22031,6 @@ error Busy:
         ),
         (
             "generic",
-            "from std.concurrent import Crashed, Worded\n",
             busy,
             "def serving[E: Worded](server: Server, respond: Router | (Request) -> Response fails E):\n",
             " fails Busy",
@@ -22041,10 +22038,10 @@ error Busy:
             "500 the server couldn't answer this request\n",
         ),
     ];
-    for (name, imports, errors, serving, fails, checked, busy_answer) in programs {
+    for (name, errors, serving, fails, checked, busy_answer) in programs {
         let source = format!(
-            "{imports}from std.net import NetError, Request, Response, Router, Server\n\n{errors}\n{serving}    \
-             server.serve(respond)\n{}",
+            "from std.concurrent import Crashed\nfrom std.net import NetError, Request, Response, Router, \
+             Server\n\n{errors}\n{serving}    server.serve(respond)\n{}",
             main.replace("{fails}", fails).replace("{check}", checked)
         );
         prints_in_both_builds(&format!("serve-union-{name}"), &source, &format!("200 /den\n{busy_answer}"))?;

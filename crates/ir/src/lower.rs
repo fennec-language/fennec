@@ -987,7 +987,7 @@ impl<'a> Lowering<'a> {
             return self.effect(value);
         }
         // A name made while fusing a stage is new, and holds what it's first given.
-        let binds_item = declares && target.span == value.span && op.is_none();
+        let binds_item = target.span == value.span && op.is_none();
         if binds_item || (name.starts_with('\0') && self.lookup(name).is_none()) {
             let ty = match self.bound.get(name) {
                 Some(ty) => ty.clone(),

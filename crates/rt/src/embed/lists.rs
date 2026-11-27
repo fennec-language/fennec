@@ -863,12 +863,6 @@ pub extern "C" fn sorted_by(list: i64, keys: i64, kind: i64) -> i64 {
         let list = u64::try_from(list).unwrap_or(0);
         let keys = u64::try_from(keys).ok().and_then(|keys| state.heap.block(keys)).unwrap_or_default();
         // Strings' keys held as headers, three words each, ordered by their text.
-        if element_in(state, keys) == Some(&Element::Text) {
-            let texts = super::text::texts(state, items(keys, 3));
-            let mut places: Vec<usize> = (0..texts.len()).collect();
-            places.sort_by(|a, b| texts.get(*a).cmp(&texts.get(*b)));
-            return in_places(state, list, &places).unwrap_or(0);
-        }
         let keys = items(keys, 1).to_vec();
         in_order(state, list, &keys, kind).unwrap_or(0)
     })

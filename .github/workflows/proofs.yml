@@ -56,6 +56,7 @@ jobs:
           persist-credentials: false
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Build fennec, its runtime libraries and the fuzzer
+        id: build
         run: |
           cargo build --release --locked -p fennec -p fennec-runtime -p fennec-fuzz -p fennec-oracle
           # With threads, and each way again with the heap audit in it, for the audit's step.
@@ -239,17 +240,46 @@ jobs:
             found
             tests.txt
           if-no-files-found: ignore
+      # Titled by what failed: a broken proof only when a program said so, and otherwise the
+      # steps that failed, so a night of failed tests doesn't read as a broken proof.
       - name: File an issue
         if: failure()
         env:
           GH_TOKEN: ${{ github.token }}
+          STEPS: ${{ toJSON(steps) }}
         run: |
+          failed=$(jq -r 'to_entries[] | select(.value.outcome == "failure") | .key' <<< "$STEPS")
+          what=()
+          while read -r step; do
+            case "$step" in
+              build) what+=("the build") ;;
+              builds) what+=("the examples, kits and kernels") ;;
+              fuzz) what+=("LLVM fuzzing") ;;
+              programs) what+=("random programs") ;;
+              oracle_share | oracle_examples) what+=("the oracle's count") ;;
+              audited) what+=("random programs under the heap audit") ;;
+              audited_replay) what+=("replayed tasks under the heap audit") ;;
+              determinism) what+=("determinism") ;;
+              audit) what+=("the heap audit") ;;
+              timing) what+=("fmt's timing") ;;
+              tests) what+=("tests") ;;
+              "") ;;
+              *) what+=("$step") ;;
+            esac
+          done <<< "$failed"
+          # The oracle's two counts are one item, said once.
+          steps=$(printf '%s\n' "${what[@]}" | awk '!seen[$0]++' | paste -sd, - | sed 's/,/, /g')
+          if grep -qs "proof broken" fuzz.txt programs.txt audited.txt audited-replay.txt tests.txt report.md; then
+            title="A proof the compiler made broke, in the nightly proofs run: ${steps:-a step} failed"
+          else
+            title="The nightly proofs run failed: ${steps:-a step that gave no outcome}"
+          fi
           {
             cat nightly.md
             echo
             echo "A program stopping with \"proof broken\" means the compiler left out a check that could fail. One printing otherwise with facts stripped means a fact handed to LLVM is wrong. One printing otherwise with another seed, thread count or load, or when replayed, isn't deterministic. A line of the heap audit's names a block whose count of owners differs from the holders found for it, or that nothing leads to any more. What fuzzing found and the tests' output are in the run's artifact."
           } > issue.md
-          gh issue create --title "A proof the compiler made broke" --body-file issue.md --label "bug" --label "priority: now" --repo "$GITHUB_REPOSITORY"
+          gh issue create --title "$title" --body-file issue.md --label "bug" --label "priority: now" --repo "$GITHUB_REPOSITORY"
 
   # Every program that uses threads, launches tasks, or shares state, and the real programs, under
   # ThreadSanitizer, as CI's job runs them: see `tsan-programs.sh`. A report fails it, and the issue

@@ -21,8 +21,31 @@ on:
       - .github/scripts/release-env.sh
       - .github/scripts/release-container.sh
       - .github/scripts/pack.sh
+      - .github/scripts/release-passed.sh
+      - .github/scripts/release-dry-run.sh
+      - .github/programs/kits/**
+      - .github/programs/told.fen
       - crates/fennec/src/aot.rs
       - crates/llvm/src/build.rs
+      # What the archives hold and how they're named: the toolchain Rust's LLVM tools, libLLVM and
+      # notices come from, the version and every dependency, the runtimes built for musl and for
+      # release builds, the launcher and the manifest it reads, and the notices beside them.
+      - rust-toolchain.toml
+      - Cargo.toml
+      - Cargo.lock
+      - crates/runtime/**
+      - crates/rt/**
+      - crates/parked/**
+      - crates/launcher/**
+      - crates/dist/**
+      - licenses/**
+      - README.md
+      - LICENSE-MIT
+      - LICENSE-APACHE
+      - RUNTIME-LIBRARY-EXCEPTION
+      # What the archive is tried with.
+      - examples/hello.*
+      - examples/parallel_loops.*
   workflow_dispatch:
   # Each night, unless a run on main's commit already passed (`release-passed.sh`).
   schedule:
@@ -34,7 +57,7 @@ permissions:
 jobs:
   # A night whose commit a release run already passed on, which is most nights main didn't move,
   # builds nothing: every job after this one waits on it. A tag, a pull request and a run by hand
-  # always build.
+  # always build, here and not only in the script, so nothing it prints skips one.
   needed:
     name: Anything to build
     runs-on: ubuntu-latest
@@ -43,7 +66,7 @@ jobs:
       actions: read
       contents: read
     outputs:
-      build: ${{ steps.passed.outputs.passed != 'true' }}
+      build: ${{ github.event_name != 'schedule' || steps.passed.outputs.passed != 'true' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -165,16 +188,24 @@ jobs:
         env:
           TARGET: ${{ matrix.platform.target }}
         run: .github/scripts/release-build.sh "$TARGET"
-      # What a user gets: the archive's own tools, with Rust's toolchain, llvm-mingw and Visual
-      # Studio out of reach and a Fennec home with nothing in it. On macOS and Linux, `cc` is still
-      # the system's, which links; on Windows, the archive's own LLD links.
+      # What a user gets: the archive itself, unpacked away from the checkout, run with Rust's
+      # toolchain, llvm-mingw and Visual Studio out of reach and a Fennec home with nothing in it,
+      # so what `pack.sh` leaves out or breaks fails here. On macOS and Linux, `cc` is still the
+      # system's, which links; on Windows, the archive's own LLD links.
       - name: Try the archive with no toolchain around
         if: matrix.copy == 'release'
         shell: bash
         run: |
           reach="$(printf '%s' "$PATH" | tr ':' '\n' | grep -viE 'cargo|rustup|mingw|visual studio' | paste -sd: -)"
-          fennec="$PWD/$PACKAGED/fennec"
           source="$PWD/examples"
+          unpacked="$RUNNER_TEMP/unpacked"
+          mkdir "$unpacked"
+          case "$ARCHIVE" in
+            # Windows' is packed by 7-Zip, so it's unpacked by it too.
+            *.zip) 7z x "$ARCHIVE" -o"$unpacked" > /dev/null ;;
+            *) tar xzf "$ARCHIVE" -C "$unpacked" ;;
+          esac
+          fennec="$unpacked/$PACKAGED/fennec"
           cd "$RUNNER_TEMP"
           try() {
             echo "--- $*" >&2
@@ -200,7 +231,8 @@ jobs:
             for program in hello_release threads_release; do
               ! grep -q 'ld-linux' "$program" || { echo "$program asks for the system's loader"; exit 1; }
             done
-            [ "$(env -i ./hello_release)" = "$(cat "$source/hello.out")" ]
+            printed=$(env -i ./hello_release)
+            [ "$printed" = "$(cat "$source/hello.out")" ]
             try "$fennec" notices hello_release | grep -q 'Rich Felker'
           fi
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
@@ -275,7 +307,9 @@ jobs:
       matrix:
         include:
           - { os: macos-latest, target: aarch64-apple-darwin }
+          - { os: macos-15-intel, target: x86_64-apple-darwin }
           - { os: ubuntu-latest, target: x86_64-unknown-linux-gnu }
+          - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-gnu }
           - { os: windows-latest, target: x86_64-pc-windows-gnullvm }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
@@ -323,6 +357,20 @@ jobs:
           merge-multiple: true
       - run: |
           differ=0
+          # Both copies made the same archives, two from each platform, so one that either didn't
+          # make isn't passed over.
+          first=$(cd first && printf '%s\n' *)
+          second=$(cd second && printf '%s\n' *)
+          if [ "$first" != "$second" ]; then
+            echo "::error::the two copies made different archives"
+            printf 'first:\n%s\nsecond:\n%s\n' "$first" "$second"
+            differ=1
+          fi
+          made=(second/*)
+          if [ "${#made[@]}" -ne 10 ]; then
+            echo "::error::${#made[@]} archives were built again, not 10"
+            differ=1
+          fi
           for again in second/*; do
             archive="${again#second/}"
             if cmp -s "first/$archive" "$again"; then

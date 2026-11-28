@@ -70,6 +70,8 @@ while read -r job result; do
   fi
   if [ "$result" = skipped ] && [ "$EVENT" = merge_group ]; then
     [ "$job" = parked-sanitizers ] && [ "$PARKED_CHANGED" != true ] && continue
+    # Postgres runs on everything but a merge group, as its `if` says.
+    [ "$job" = postgres ] && continue
   fi
   # `test` has one result for its whole matrix, so each OS's job is looked at, and so is each
   # part of the Intel Mac's.

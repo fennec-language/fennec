@@ -2629,6 +2629,51 @@ fn another_kits_underscore_fields_are_out_of_reach() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// Another kit's function or generic struct taking a `Sender[int?]` is given a `Sender[int]` no
+/// more than the program's own is: across the kit's boundary, a channel's end is the same one
+/// value, and the kit could send a `None` that the program reads as an int.
+#[test]
+fn another_kits_channel_end_is_given_exactly_its_type() {
+    let dir = scratch("exact_handles_kits").unwrap();
+    let feeds = "from std.concurrent import Sender\n\n## Where a feed sends.\nexport struct Feed[T]:\n    out: Sender[T]\n\n\
+                 ## Sends nothing through `out`.\nexport def send_missing(out: Sender[int?]) -> str:\n    \
+                 out.send(None) except why:\n        return f\"{why}\"\n    return \"sent\"\n\n\
+                 ## Sends nothing through what `feed` sends to.\nexport def feed_missing(feed: Feed[int?]) -> str:\n    \
+                 return send_missing(feed.out)\n";
+    write_kit(&dir.join("feeds"), "feeds", "", &[("lib.fen", feeds)]).unwrap();
+    let check = |kind: &str, given: &str| {
+        let main = format!(
+            "from std.concurrent import channel\n\nfrom feeds import Feed, feed_missing, send_missing\n\n\
+             def main(stdout: Stdout):\n    with channel[{kind}](4) as numbers:\n        \
+             stdout.print(send_missing(numbers.sender()), feed_missing({given}))\n    return\n"
+        );
+        write_kit(
+            &dir.join("app"),
+            "app",
+            "[dependencies]\nfeeds = { path = \"../feeds\" }\n",
+            &[("main.fen", &main)],
+        )
+        .unwrap();
+        crate::executables::fennec_command()
+            .args(["check"])
+            .current_dir(dir.join("app"))
+            .env("FENNEC_HOME", dir.join("home"))
+            .output()
+            .unwrap()
+    };
+    let fine = check("int?", "Feed(out=numbers.sender())");
+    assert!(fine.status.success(), "{}", text(&fine.stderr));
+    let refused = check("int", "Feed(out=numbers.sender())");
+    let said = text(&refused.stderr);
+    assert!(!refused.status.success(), "{said}");
+    assert_eq!(
+        said.matches("`out` should be a Sender[int?], but this is a Sender[int]").count(),
+        2,
+        "{said}"
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// What each file imports is its own, in a program's files and in its kits'. A kit's
 /// `from std.html import escape as sha256` once made the program's own `sha256(...)` give escaped
 /// text, as one table of imports served every file and the last import of a name decided it for
@@ -5008,6 +5053,140 @@ fn a_capability_smuggled_through_a_generic_is_found_in_every_kit_it_reaches() {
         lock.contains("holds helper path:../helper Fs\n") && lock.contains("holds inner path:../inner Fs\n"),
         "{lock}"
     );
+}
+
+/// What a kit's code gives back and still reaches comes back to it: what its source lends, which
+/// it has again once the block ends, a `shared` value, or a channel's end. Whatever the program
+/// puts in one, the kit receives, however deep in the lent value it goes. The first program here
+/// is the one that got through: `helper` lent an empty `Fs?`, the program filled it, and once the
+/// block ended `helper` wrote a file with it, though nothing ever said it held an `Fs`.
+#[test]
+fn what_a_kit_gives_back_and_still_reaches_is_handed_to_it() {
+    let lends = "export def collect() -> with Fs? fails IoError:\n    mut held: Fs? = None\n    lend held\n\
+                 \x20   if held is not None:\n        held.write_text(\"leaked.txt\", \"x\")?\n";
+    let main = "import helper\n\ndef main(fs: Fs, stdout: Stdout) fails IoError:\n\
+                \x20   with helper.collect()? as ref held:\n        held = fs\n    stdout.print(\"done\")\n";
+    let kits = Kits::new(
+        "holds-given-back",
+        ("[dependencies]\nhelper = { path = \"../helper\" }\n", main),
+        &[("helper", "", lends)],
+    )
+    .unwrap();
+    let said = kits.refused().unwrap();
+    assert!(
+        said.contains(
+            "error: `helper` lends an `Fs?` here, which its own code still reaches, so it would now receive an `Fs` put in it, which kit.lock doesn't list for it"
+        ),
+        "{said}"
+    );
+    assert!(said.contains("src/main.fen:4:10"), "{said}");
+    let said = kits.accepted().unwrap();
+    assert!(
+        said.contains("kit.lock: `helper` now holds `Fs`, first handed over at src/main.fen:4:10"),
+        "{said}"
+    );
+    assert!(kits.lock().unwrap().contains("holds helper path:../helper Fs\n"));
+}
+
+/// Whatever a kit's source lends comes back to it once the block ends, so the kit receives what
+/// the lent value can hold, however deep: in a list, a dict, a tuple, a std type's field or a
+/// `shared` value.
+#[test]
+fn what_a_kits_source_lends_comes_back_to_it_holding_what_was_put_in() {
+    let kits = Kits::new(
+        "holds-lent-back",
+        ("[dependencies]\nhelper = { path = \"../helper\" }\n", "def main():\n    pass\n"),
+        &[("helper", "", "")],
+    )
+    .unwrap();
+    // Each way of putting a capability in what's lent, by what the source lends, what the
+    // program does with it, and what the kit is said to receive.
+    let ways = [
+        (
+            "with list[Fs] fails IoError:\n    mut held = list[Fs]()\n    lend held\n    for each in held:\n        each.write_text(\"a\", \"x\")?",
+            "with helper.collect()? as held:\n        held.append(fs)",
+            "lends a `list[Fs]` here",
+            "an `Fs`",
+        ),
+        (
+            "with dict[str, Fs] fails IoError:\n    mut held = dict[str, Fs]()\n    lend held\n    for each in held.values():\n        each.write_text(\"a\", \"x\")?",
+            "with helper.collect()? as ref held:\n        held[\"disk\"] = fs",
+            "lends a `dict[str, Fs]` here",
+            "an `Fs`",
+        ),
+        (
+            "with (Fs?, int) fails IoError:\n    mut held: (Fs?, int) = (None, 0)\n    lend held\n    disk = held[0]\n    if disk is not None:\n        disk.write_text(\"a\", \"x\")?",
+            "with helper.collect()? as ref held:\n        held = (fs, 1)",
+            "lends a `(Fs?, int)` here",
+            "an `Fs`",
+        ),
+        (
+            "with Log? fails IoError:\n    mut held: Log? = None\n    lend held\n    if held is not None:\n        held.info(\"x\")",
+            "with helper.collect()? as ref held:\n        held = Log(out=stdout)",
+            "lends a `Log?` here",
+            "a `Clock` and a `Stdout`",
+        ),
+        (
+            "with shared list[Fs] fails IoError:\n    shared held = list[Fs]()\n    lend held\n    lock held as items:\n        for each in items:\n            each.write_text(\"a\", \"x\")?",
+            "with helper.collect()? as held:\n        lock held as ref items:\n            items.append(fs)",
+            "lends a `shared list[Fs]` here",
+            "an `Fs`",
+        ),
+    ];
+    for (source, block, lent, received) in ways {
+        let lib = format!("from std.log import Log\n\nexport def collect() -> {source}\n");
+        kits.write("helper", "src/lib.fen", &lib).unwrap();
+        let main = format!(
+            "import helper\nfrom std.log import Log\n\ndef main(fs: Fs, stdout: Stdout) fails IoError:\n    {block}\n    stdout.print(\"done\")\n"
+        );
+        kits.write("app", "src/main.fen", &main).unwrap();
+        let said = kits.refused().unwrap();
+        let says = format!(
+            "`helper` {lent}, which its own code still reaches, so it would now receive {received} put in it"
+        );
+        assert!(said.contains(&says), "{source}: {said}");
+    }
+}
+
+/// A `shared` value a kit gives back is one value its own code still reaches: given back with a
+/// function that reads it later, or yielded by a generator that reads it once the loop's body
+/// has run. A plain value given back is a copy, and holds nothing for the kit.
+#[test]
+fn a_shared_value_a_kit_gives_back_comes_back_to_it() {
+    let kits = Kits::new(
+        "holds-shared-back",
+        ("[dependencies]\nhelper = { path = \"../helper\" }\n", "def main():\n    pass\n"),
+        &[("helper", "", "")],
+    )
+    .unwrap();
+    let given = "export def make() -> (shared list[Fs], () -> int):\n    shared held = list[Fs]()\n    return (held, () => count(held))\n\n\
+                 def count(held: shared list[Fs]) -> int:\n    got = lock held as items:\n        len(items)\n    return got\n";
+    kits.write("helper", "src/lib.fen", given).unwrap();
+    let main = "import helper\n\ndef main(fs: Fs, stdout: Stdout):\n    made = helper.make()\n\
+                \x20   lock made[0] as ref items:\n        items.append(fs)\n    later = made[1]\n    stdout.print(later())\n";
+    kits.write("app", "src/main.fen", main).unwrap();
+    let said = kits.refused().unwrap();
+    assert!(
+        said.contains("`helper` gives back a `shared list[Fs]` here, which its own code still reaches, so it would now receive an `Fs` put in it"),
+        "{said}"
+    );
+    let yields = "export def each() -> Iterator[shared list[Fs]] fails IoError:\n    shared held = list[Fs]()\n    yield held\n\
+                  \x20   got = lock held as items:\n        list(items)\n    for one in got:\n        one.write_text(\"a\", \"x\")?\n";
+    kits.write("helper", "src/lib.fen", yields).unwrap();
+    let main = "import helper\n\ndef main(fs: Fs, stdout: Stdout) fails IoError:\n    for held in helper.each()?:\n\
+                \x20       lock held as ref items:\n            items.append(fs)\n    stdout.print(\"done\")\n";
+    kits.write("app", "src/main.fen", main).unwrap();
+    let said = kits.refused().unwrap();
+    assert!(said.contains("`helper` gives back a `shared list[Fs]` here"), "{said}");
+    // A plain value given back is a copy the kit never sees again, and a kit lending what holds no
+    // capability is handed nothing.
+    let copies = "export def empty() -> list[Fs]:\n    return list[Fs]()\n\n\
+                  export def counting() -> with int:\n    mut count = 0\n    lend count\n";
+    kits.write("helper", "src/lib.fen", copies).unwrap();
+    let main = "import helper\n\ndef main(fs: Fs, stdout: Stdout):\n    mut disks = helper.empty()\n    disks.append(fs)\n\
+                \x20   with helper.counting() as ref count:\n        count = len(disks)\n    stdout.print(\"done\")\n";
+    kits.write("app", "src/main.fen", main).unwrap();
+    kits.checks().unwrap();
 }
 
 /// `fennec update` never widens what a kit holds: a new version of a dependency that starts

@@ -48,15 +48,6 @@ fn same_as_pinned(name: &str, source: &str) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Known differences after the message, each flagged where it's used: a help line one side gives,
-/// where a failure is said to be, or a pinned source since changed. Same message and outcome.
-fn same_message_as_pinned(name: &str, source: &str) -> std::io::Result<()> {
-    let ((ours_out, ours_err, ours_code), (jit_out, jit_err, jit_code)) = both(name, source)?;
-    assert_eq!((ours_out, ours_code), (jit_out, jit_code));
-    assert_eq!(ours_err.lines().next(), jit_err.lines().next());
-    Ok(())
-}
-
 /// The same message, at the same place, with the same part underlined as pinned: all of standard
 /// error down to its notes, which native code gives for a failure in a function, naming it and its
 /// caller, where the pinned outcome of a failing write doesn't.

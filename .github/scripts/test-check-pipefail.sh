@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Tries `check-pipefail.sh` on a throwaway repository's workflows. Each pipe whose exit is lost has
+# Tries `check-pipefail.sh` on a throwaway repository's workflows and scripts. Each pipe whose exit is lost has
 # to be found: one that is a command of its own with no `pipefail` in force, as `fennec-fuzz run … |
 # tee` was (273), and one in a substitution anywhere but all of an assignment with `pipefail`, as
 # `[ "$(./checked | sort)" = … ]` was. Nothing else may be: a pipe the script tests itself, one
@@ -177,6 +177,50 @@ EOF
 said=$("$here/check-pipefail.sh" "$work")
 status=$?
 [ $status -eq 0 ] || fail "a pipe that needs no pipefail was found, giving $status: $said"
+
+# The scripts are read as a shell reads them: a pipe in a script with no `pipefail` is found, and
+# one in a heredoc, a quoted string over several lines or a script that's only sourced isn't.
+mkdir -p "$work/.github/scripts"
+cat > "$work/.github/scripts/bad.sh" << 'EOF'
+#!/usr/bin/env bash
+./fuzz run | tee fuzz.txt
+count=$(grep -c x file | tr -d ' ')
+EOF
+cat > "$work/.github/scripts/good.sh" << 'EOF'
+#!/usr/bin/env bash
+cat > notes.txt << 'TEXT'
+a | b
+TEXT
+ruby -e '
+  doubled = [1, 2].map { |n| n * 2 }
+  puts doubled | [3]
+'
+echo "a | b
+c | d"
+set -euo pipefail
+./fuzz run | tee fuzz.txt
+EOF
+printf './fuzz run | tee fuzz.txt\n' > "$work/.github/scripts/sourced.sh"
+chmod +x "$work/.github/scripts/bad.sh" "$work/.github/scripts/good.sh"
+said=$("$here/check-pipefail.sh" "$work")
+status=$?
+[ $status -eq 1 ] || fail "a script's pipes with no pipefail gave $status, not 1: $said"
+grep -qF ".github/scripts/bad.sh: pipes with no pipefail: ./fuzz run | tee fuzz.txt (new" <<< "$said" \
+  || fail "the script's pipe wasn't found: $said"
+grep -qF ".github/scripts/bad.sh: pipes inside an assignment with no pipefail" <<< "$said" \
+  || fail "the script's pipe in an assignment wasn't found: $said"
+[ "$(grep -c '::error::' <<< "$said")" -eq 2 ] || fail "more than the script's 2 pipes were found: $said"
+# Listed, they pass; mended while listed, the list fails until it's written again.
+"$here/check-pipefail.sh" --write-known "$work" > /dev/null || fail "writing the list of known pipes failed"
+said=$("$here/check-pipefail.sh" "$work") || fail "pipes listed as known failed it: $said"
+# Written as it'll be read, so what's in it doesn't expand here.
+# shellcheck disable=SC2016
+printf '#!/usr/bin/env bash\nset -o pipefail\n./fuzz run | tee fuzz.txt\ncount=$(grep -c x file | tr -d " ")\n' > "$work/.github/scripts/bad.sh"
+said=$("$here/check-pipefail.sh" "$work")
+status=$?
+[ $status -eq 1 ] || fail "a known pipe that's gone gave $status, not 1: $said"
+grep -qF "lists what is gone: take it out: .github/scripts/bad.sh: pipes with no pipefail" <<< "$said" \
+  || fail "the pipe that's gone wasn't said: $said"
 
 [ $failures -eq 0 ] && echo "check-pipefail.sh finds each pipe whose exit is lost, and nothing else"
 exit $failures

@@ -530,6 +530,30 @@ fn sum_needs_nothing_for_numbers_and_a_start_for_the_rest() {
     );
 }
 
+/// A number written out as the start of a sum of sized numbers takes their size, negated or not,
+/// and has to fit in it. Any other start is held to their type as it is.
+#[test]
+fn a_written_start_takes_the_size_of_the_items() {
+    let program = "small: list[i8] = [1]\nstdout.print(sum(small, start=-1), sum(small, start=1))";
+    assert_eq!(in_main(program), Vec::<String>::new());
+    let program = "
+        levels: list[u8] = [1]
+        small: list[i8] = [1]
+        speeds: list[f32] = [1.5]
+        count = 2
+        stdout.print(sum(levels, start=300), sum(small, start=-300), sum(speeds, start=1e40), sum(levels, start=count))
+    ";
+    assert_eq!(
+        in_main(program),
+        [
+            "300 doesn't fit in u8 @ 300",
+            "-300 doesn't fit in i8 @ -300",
+            "10000000000000000000000000000000000000000 is too big for an f32 @ 1e40",
+            "`sum`'s start should be a u8, but this is an int @ count",
+        ]
+    );
+}
+
 #[test]
 fn sum_finds_out_late_that_its_items_need_a_start() {
     let program = format!(

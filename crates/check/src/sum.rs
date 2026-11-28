@@ -37,13 +37,12 @@ impl FnCx<'_> {
             );
         }
         let item = self.item_type(items, *at);
-        // A number written out as the start of a sum of sized numbers takes their size.
+        // A number written out as the start of a sum of sized numbers takes their size, a negated
+        // one too, as `start=-1` for `i8`s.
         let sized_start =
             match (self.checker.settled(&item), args.iter().find(|arg| arg.name.as_deref() == Some("start")))
             {
-                (Type::Sized(_), Some(start))
-                    if matches!(start.value.kind, ExprKind::Int(_) | ExprKind::Float(_)) =>
-                {
+                (Type::Sized(_), Some(start)) if crate::expect::number_literal(&start.value) => {
                     Some((self.expr_as(&start.value, &item), start.value.span))
                 }
                 _ => None,

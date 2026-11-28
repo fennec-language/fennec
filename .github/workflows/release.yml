@@ -84,16 +84,19 @@ jobs:
   # runtime libraries built for musl, and musl's start-up files and C library. Built on Ubuntu,
   # since AlmaLinux has no C compiler for musl, and nothing here depends on the machine's glibc.
   musl:
-    name: Runtime for musl (${{ matrix.target }})
+    name: Runtime for musl (${{ matrix.platform.target }}${{ matrix.copy == 'rebuild' && ', again' || '' }})
     strategy:
       fail-fast: false
       matrix:
-        include:
+        # Built twice, as the archives are, the second time from a checkout somewhere else, and
+        # each copy of an archive packs its own: so `reproducible` holds that it's the same too.
+        copy: [release, rebuild]
+        platform:
           - { os: ubuntu-latest, target: x86_64-unknown-linux-gnu }
           - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-gnu }
     needs: needed
     if: needs.needed.outputs.build == 'true'
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ matrix.platform.os }}
     # Ubuntu's, pinned, with every package it installs pinned by its hash, so a rebuild before
     # signing has the same ones (`rebuild-release.sh`, `.github/release-debs.lock`). Nothing comes
     # from Ubuntu's archive, which drops a version once a newer one is out.
@@ -115,16 +118,18 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          path: ${{ matrix.copy == 'rebuild' && 'second-copy' || '' }}
       - name: Build it
         shell: bash
+        working-directory: ${{ matrix.copy == 'rebuild' && 'second-copy' || '.' }}
         run: |
           source .github/scripts/release-env.sh "$(uname -m)-unknown-linux-musl"
           .github/scripts/musl-runtime.sh musl
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: musl-${{ matrix.target }}
+          name: musl-${{ matrix.copy }}-${{ matrix.platform.target }}
           retention-days: 1
-          path: musl
+          path: ${{ matrix.copy == 'rebuild' && 'second-copy/musl' || 'musl' }}
 
   build:
     name: Build (${{ matrix.platform.target }}${{ matrix.copy == 'rebuild' && ', again' || '' }})
@@ -183,7 +188,7 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         if: runner.os == 'Linux'
         with:
-          name: musl-${{ matrix.platform.target }}
+          name: musl-${{ matrix.copy }}-${{ matrix.platform.target }}
           path: ${{ matrix.copy == 'rebuild' && 'second-copy/musl' || 'musl' }}
       # The same commit builds the same bytes wherever it's checked out and whenever, here and
       # in a rebuild before signing, which runs this same script (`rebuild-release.sh`).

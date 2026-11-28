@@ -48,13 +48,25 @@ fn same_as_pinned(name: &str, source: &str) -> std::io::Result<()> {
     Ok(())
 }
 
-/// A known difference: the IR gives an index being written, and a value being formatted, the span
-/// of what they're in, where the pinned outcome underlines the part that failed. Same message and
-/// outcome.
+/// Known differences after the message, each flagged where it's used: a help line one side gives,
+/// where a failure is said to be, or a pinned source since changed. Same message and outcome.
 fn same_message_as_pinned(name: &str, source: &str) -> std::io::Result<()> {
     let ((ours_out, ours_err, ours_code), (jit_out, jit_err, jit_code)) = both(name, source)?;
     assert_eq!((ours_out, ours_code), (jit_out, jit_code));
     assert_eq!(ours_err.lines().next(), jit_err.lines().next());
+    Ok(())
+}
+
+/// The same message, at the same place, with the same part underlined as pinned: all of standard
+/// error down to its notes, which native code gives for a failure in a function, naming it and its
+/// caller, where the pinned outcome of a failing write doesn't.
+fn same_place_as_pinned(name: &str, source: &str) -> std::io::Result<()> {
+    let ((ours_out, ours_err, ours_code), (jit_out, jit_err, jit_code)) = both(name, source)?;
+    assert_eq!((ours_out, ours_code), (jit_out, jit_code));
+    let place = |err: &str| -> Vec<String> {
+        err.lines().take_while(|line| !line.trim_start().starts_with("= ")).map(str::to_owned).collect()
+    };
+    assert_eq!(place(&ours_err), place(&jit_err));
     Ok(())
 }
 
@@ -293,7 +305,7 @@ fn bytes_fail_as_pinned() -> std::io::Result<()> {
         ("bytes_too_big", "bytes([1, 256])"),
         ("bytes_negative", "bytes([-1])"),
     ] {
-        same_message_as_pinned(
+        same_as_pinned(
             name,
             &format!(
                 "def main(stdout: Stdout):
@@ -951,6 +963,60 @@ True False 3 2
 True 5
 Option(value=1, label="a label long enough for a block 1") Match(text="a matched text long enough for a block", at=3) Table(rows=["one", "two long enough for a block of its own"]) Id(key="an id long enough for a block of its own") True
 4
+"#;
+
+/// A program's own types named like std's, holding only fields kept in place, print under their
+/// own names: alone, inside another struct, in a list, a dict and an f-string. Inside, each is
+/// marked apart from std's type of the same name, and printing one in place once showed the mark,
+/// `Match'(found=True)`. Types holding a block, as in the test above, print another way, which
+/// left this one unseen. It prints the same boxed.
+#[test]
+fn own_types_named_like_std_s_print_under_their_own_names() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    same_in_place_and_boxed("own_std_names", OWN_STD_NAMES, OWN_STD_NAMES_PRINT)
+}
+
+const OWN_STD_NAMES: &str = r#"# Types named like std's, each holding only numbers and bools.
+
+struct Match:
+    found: bool
+
+struct Counter:
+    count: int
+
+struct Option:
+    value: int
+
+struct Id:
+    number: int
+
+struct Duration:
+    seconds: float
+
+struct Both:
+    hit: Match
+    tally: Counter
+
+def main(stdout: Stdout):
+    stdout.print(
+        Match(found=True),
+        Counter(count=1),
+        Option(value=2),
+        Id(number=3),
+        Duration(seconds=1.5),
+    )
+    both =Both(hit=Match(found=False), tally=Counter(count=4))
+    stdout.print(both)
+    stdout.print([Match(found=True), Match(found=False)], {"one": Counter(count=5)})
+    stdout.print(f"{Id(number=6)} and {Option(value=7)}")
+"#;
+
+const OWN_STD_NAMES_PRINT: &str = r#"Match(found=True) Counter(count=1) Option(value=2) Id(number=3) Duration(seconds=1.5)
+Both(hit=Match(found=False), tally=Counter(count=4))
+[Match(found=True), Match(found=False)] {"one": Counter(count=5)}
+Id(number=6) and Option(value=7)
 "#;
 
 /// Fable's ten shapes of types that hold themselves, each made, copied, compared and printed: the
@@ -5578,7 +5644,7 @@ fn appending_to_a_field_of_a_local_lists_item_copies_only_what_is_shared() -> st
     if !ready() {
         return Ok(());
     }
-    same_message_as_pinned(
+    same_as_pinned(
         "local_item_field_appends",
         r"struct Unit:
     tags: list[int]
@@ -5807,7 +5873,7 @@ fn reading_a_string_that_isnt_ascii_finds_the_right_character() -> std::io::Resu
     if !ready() {
         return Ok(());
     }
-    same_message_as_pinned("character_places", CHARACTER_PLACES)
+    same_as_pinned("character_places", CHARACTER_PLACES)
 }
 
 /// Reading and slicing a long string in order, one accented letter in it. How long this takes
@@ -6460,6 +6526,51 @@ fn a_ref_argument_that_holds_less_is_refused_before_the_ir() -> std::io::Result<
     assert!(!built.status.success(), "it built");
     assert!(said.contains("so it could put in what this, a list[int], can't hold"), "{said}");
     assert!(!said.contains("the IR isn't sound"), "{said}");
+    Ok(())
+}
+
+/// A `shared list[int]` given where a `shared list[int?]` goes, and a channel's `Sender[int]`
+/// where a `Sender[int?]` goes, are refused by the checker, saying a generic type's arguments are
+/// the same on both sides. Before, they checked, and the build stopped later: the first with an
+/// internal error asking to be reported, the second with "`main` isn't lowered yet".
+#[test]
+fn a_shared_value_or_a_channels_end_given_a_wider_type_is_refused_before_the_ir() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let dir = folder("handles-exact")?;
+    let programs = [
+        (
+            "shared_wider",
+            "def add_missing(numbers: shared list[int?]):\n    lock numbers as ref held:\n        held.append(None)\n    \
+             return\n\ndef main(stdout: Stdout):\n    shared numbers = [1, 2]\n    add_missing(numbers)\n    \
+             lock numbers as held:\n        stdout.print(held[2] + 1)\n    return\n",
+        ),
+        (
+            "sender_wider",
+            "from std.concurrent import Sender, channel\n\ndef send_missing(out: Sender[int?]) -> str:\n    \
+             out.send(None) except why:\n        return f\"{why}\"\n    return \"sent\"\n\n\
+             def main(stdout: Stdout):\n    with channel[int](4) as numbers:\n        \
+             said = send_missing(numbers.sender())\n        got = numbers.receive() else 0\n        \
+             stdout.print(said, got + 1)\n    return\n",
+        ),
+    ];
+    for (name, source) in programs {
+        let program = dir.join(format!("{name}.fen"));
+        std::fs::write(&program, source)?;
+        let built = fennec(
+            &["build", "--llvm", &program.to_string_lossy(), "-o", &dir.join(name).to_string_lossy()],
+            &dir,
+        )?;
+        let said = String::from_utf8_lossy(&built.stderr).into_owned();
+        assert!(!built.status.success(), "{name} built");
+        assert!(
+            said.contains("a generic type's arguments have to be the same on both sides"),
+            "{name}: {said}"
+        );
+        assert!(!said.contains("internal error") && !said.contains("isn't lowered yet"), "{name}: {said}");
+    }
+    std::fs::remove_dir_all(&dir)?;
     Ok(())
 }
 
@@ -12762,6 +12873,67 @@ def main(stdout: Stdout):
     )
 }
 
+/// A source can fail and lend inside a `with` of its own, as one lending a channel's end it reads
+/// once the caller's block ends. Lowering wrote the inner `with` in inside the source itself too,
+/// where the loop a failing block runs in put the `lend` inside it, and the build stopped with an
+/// internal error. Now the source's body is written in only where it's used: the source reads
+/// what the block sent, its `except:` runs when the block fails, and a `break` in the caller's
+/// loop still lets it finish.
+#[test]
+fn a_failing_source_lends_inside_a_with_of_its_own() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    prints_in_both_builds(
+        "failing_source_lends_inside_with",
+        FAILING_SOURCE_LENDS_INSIDE_WITH,
+        "source got 1\nblock done\nsource cleaned up after a failed block\nrun 3: stopped early\nsource got 7\nrun 7: stopped early\nsource got 1\nafter 1\nsource got 2\nloop done\n",
+    )
+}
+
+const FAILING_SOURCE_LENDS_INSIDE_WITH: &str = r#"from std.concurrent import Sender, channel
+
+error Stopped:
+    Early
+
+    def message(self) -> str:
+        return "stopped early"
+
+def feed(stdout: Stdout) -> with Sender[int] fails Stopped:
+    with channel[int](4) as numbers:
+        lend numbers.sender() except:
+            stdout.print("source cleaned up after a failed block")
+        got = numbers.receive()
+        if got is not None:
+            stdout.print(f"source got {got}")
+        if got == 7:
+            fail .Early
+
+def run(stdout: Stdout, number: int) fails Stopped:
+    with feed(stdout)? as sender:
+        sender.send(number) except why:
+            stdout.print(f"{why}")
+        if number == 3:
+            fail .Early
+    stdout.print("block done")
+
+def looped(stdout: Stdout) fails Stopped:
+    for number in [1, 2, 3]:
+        with feed(stdout)? as sender:
+            sender.send(number) except why:
+                stdout.print(f"{why}")
+            if number == 2:
+                break
+        stdout.print(f"after {number}")
+    stdout.print("loop done")
+
+def main(stdout: Stdout) fails Stopped:
+    for number in [1, 3, 7]:
+        run(stdout, number) except why:
+            stdout.print(f"run {number}: {why.message()}")
+    looped(stdout)?
+"#;
+
 /// `with` sources, written in where they're used: a method one and a function one, one inside
 /// the other, with `ref` parameters, the caller's block leaving by `return` from inside a loop,
 /// by `break`, and by failing, which runs the `lend`'s `else:` and skips the cleanup below it.
@@ -13089,6 +13261,39 @@ def main(stdout: Stdout):
         point.id = point.id + 1
     stdout.print(points[0].id, points[1].id, seen[0].id, seen[1].id)
 ",
+    )
+}
+
+/// A string grown in a field, `kept.name += "!"`, of a struct held as a block, as one holding
+/// itself is, makes the struct alone first, so a copy taken before keeps the name it had (#273).
+#[test]
+fn growing_a_field_of_a_block_doesnt_show_through_a_copy() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    same_as_pinned(
+        "grown_field",
+        r#"struct Node:
+    name: str
+    items: list[int]
+    next: Node?
+
+def main(stdout: Stdout):
+    number = 7
+    mut kept = Node(
+        name=f"a name long enough to be held in a block of its own, {number}",
+        items=[1],
+        next=None,
+    )
+    copied = kept
+    kept.name += "!"
+    stdout.print(kept.name)
+    stdout.print(copied.name)
+    mut again = kept
+    seen = again
+    again.items.append(2)
+    stdout.print(again.items, seen.items)
+"#,
     )
 }
 
@@ -14491,7 +14696,7 @@ fn a_missing_key_in_a_dict_of_lists_fails_as_pinned() -> std::io::Result<()> {
     if !ready() {
         return Ok(());
     }
-    same_message_as_pinned(
+    same_as_pinned(
         "missing_list",
         "def main(stdout: Stdout):
     held = {\"a\": [1]}
@@ -14567,7 +14772,7 @@ def main(stdout: Stdout):
         stdout.print(other + 1)
 "#,
     )?;
-    same_message_as_pinned(
+    same_as_pinned(
         "missing",
         "def main(stdout: Stdout):\n    d = {1: 2}\n    stdout.print(d[1])\n    stdout.print(d[3])\n",
     )
@@ -17246,7 +17451,7 @@ def main(stdout: Stdout):
         "twice",
         "def count_up(limit: int) -> Iterator[int]:\n    mut at = 0\n    while at < limit:\n        yield at\n        at += 1\n\ndef total(numbers: Iterator[int]) -> int:\n    mut subtotal = 0\n    for n in numbers:\n        subtotal += n\n    return subtotal\n\ndef main(stdout: Stdout):\n    numbers = count_up(3)\n    for _ in range(2):\n        stdout.print(total(numbers))\n",
     )?;
-    same_message_as_pinned(
+    same_as_pinned(
         "expect",
         "error Fault:\n    reason: str\n\ndef half(n: int) -> int fails Fault:\n    if n % 2 == 1: fail Fault(\"odd\")\n    return n // 2\n\ndef main(stdout: Stdout):\n    stdout.print(half(4).expect(\"four is even\"))\n    stdout.print(half(3).expect(\"three is even\"))\n",
     )
@@ -19004,6 +19209,60 @@ def main(stdout: Stdout):
     stdout.print(gathered([["x", "."], [".", "o"]]))
 "#;
     for (name, how) in [("pieces", &["--llvm"][..]), ("pieces_release", &["--llvm", "--release"][..])] {
+        let (ours, wanted) = both_built(name, source, how)?;
+        assert_eq!(ours, wanted);
+    }
+    Ok(())
+}
+
+/// A `list[str]` given by `ref` to a function that only adds to it stays a list when the function
+/// giving it keeps none of its own lists as strings: one made by `split`, one it was given and
+/// hands on, and a field. Each such function counts for what it gives, even with nothing of its
+/// own left kept after the first round (#422).
+#[test]
+fn a_list_given_from_a_function_keeping_none_stays_a_list() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let source = r#"struct Sheet:
+    cells: list[str]
+
+def put(ref out: list[str], piece: str):
+    out.append(piece)
+
+def put_on(ref out: list[str], piece: str):
+    out.append(piece)
+
+def put_in(ref out: list[str], piece: str):
+    out.append(piece)
+
+# Its list is made by `split`, so nothing here is kept as a string.
+def split_and_put(line: str) -> list[str]:
+    mut cells = line.split(",")
+    put(ref cells, "c")
+    return cells
+
+# It only hands on the list it was given.
+def handed_on(ref out: list[str]):
+    put_on(ref out, "c")
+    put_on(ref out, "d")
+
+# It gives a field.
+def put_in_sheet(ref sheet: Sheet):
+    put_in(ref sheet.cells, "c")
+
+def main(stdout: Stdout):
+    stdout.print(split_and_put("a,b"))
+    mut given = ["a", "b"]
+    handed_on(ref given)
+    stdout.print(given)
+    mut sheet = Sheet(cells=["a"])
+    put_in_sheet(ref sheet)
+    stdout.print(sheet.cells)
+"#;
+    for (name, how) in
+        [("pieces_given", &["--llvm"][..]), ("pieces_given_release", &["--llvm", "--release"][..])]
+    {
         let (ours, wanted) = both_built(name, source, how)?;
         assert_eq!(ours, wanted);
     }
@@ -28487,11 +28746,11 @@ fn an_empty_buffer_fails_to_pop_as_pinned() -> std::io::Result<()> {
     if !ready() {
         return Ok(());
     }
-    same_message_as_pinned(
+    same_as_pinned(
         "empty_buffer",
         "def main(stdout: Stdout):\n    mut kept = Buffer[str]()\n    kept.push(\"fox\")\n    stdout.print(kept.pop())\n    stdout.print(kept.pop())\n",
     )?;
-    same_message_as_pinned(
+    same_as_pinned(
         "buffer_insert",
         "def main(stdout: Stdout):\n    mut kept = Buffer[str]()\n    kept.insert(0, \"fox\")\n    kept.insert(1, \"kit\")\n    stdout.print(kept[0], kept[1])\n    kept.insert(5, \"den\")\n    stdout.print(kept[0])\n",
     )
@@ -28762,7 +29021,7 @@ fn a_list_insert_matches_what_was_pinned() -> std::io::Result<()> {
         "list_insert",
         "def main(stdout: Stdout):\n    mut ns = [2, 4]\n    ns.insert(0, 1)\n    ns.insert(2, 3)\n    ns.insert(4, 5)\n    mut words = [\"b\"]\n    words.insert(0, \"a\")\n    words.insert(2, \"c\")\n    stdout.print(ns, words)\n",
     )?;
-    same_message_as_pinned(
+    same_as_pinned(
         "list_insert_past",
         "def main(stdout: Stdout):\n    mut ns = [1]\n    ns.insert(3, 2)\n    stdout.print(ns)\n",
     )
@@ -31994,7 +32253,7 @@ def main(stdout: Stdout):
         stdout.print(gone.name)
 "#,
     )?;
-    same_message_as_pinned(
+    same_as_pinned(
         "stale",
         "from std.collections import Table\n\ndef main(stdout: Stdout):\n    mut names = Table[str]()\n    fox = names.add(\"fox\")\n    _ = names.remove(fox)\n    stdout.print(names[fox])\n",
     )
@@ -32026,16 +32285,16 @@ def main(stdout: Stdout):
         stdout.print(name, id in theirs, id in ours, held[0] in ours)
 "#,
     )?;
-    same_message_as_pinned(
+    same_as_pinned(
         "other_table_stop",
         "from std.collections import Table\n\ndef main(stdout: Stdout):\n    mut ours = Table[str]()\n    mut theirs = Table[str]()\n    _ = ours.add(\"fox\")\n    kit = theirs.add(\"kit\")\n    stdout.print(ours[kit])\n",
     )?;
-    same_message_as_pinned(
+    same_as_pinned(
         "other_table_store",
         "from std.collections import Table\n\ndef main(stdout: Stdout):\n    mut ours = Table[str]()\n    mut theirs = Table[str]()\n    _ = ours.add(\"fox\")\n    kit = theirs.add(\"kit\")\n    ours[kit] = \"den\"\n    stdout.print(len(ours))\n",
     )?;
     // Saved, an `Id` has to be from the `Table` saved with it.
-    same_message_as_pinned(
+    same_as_pinned(
         "other_table_saved",
         r#"from std import json
 from std.collections import Id, Table
@@ -32606,7 +32865,7 @@ def main(stdout: Stdout):
 "#,
     )?;
     // std's `Random`, drawn as pinned, ending in its failure.
-    same_message_as_pinned(
+    same_as_pinned(
         "random",
         r#"from std.random import Random
 
@@ -32912,7 +33171,7 @@ fn failures_match_what_was_pinned() -> std::io::Result<()> {
         "outside",
         &format!("def f(n: int) -> int:\n    return [1, 2][n]{print_after}    stdout.print(f(2))\n"),
     )?;
-    same_message_as_pinned(
+    same_place_as_pinned(
         "before",
         &format!(
             "def f(n: int) -> int:\n    mut a = [1, 2]\n    a[n] = 3\n    return a[0]{print_after}    stdout.print(f(-3))\n"
@@ -33856,7 +34115,7 @@ fn a_missing_string_key_fails_as_pinned() -> std::io::Result<()> {
     if !ready() {
         return Ok(());
     }
-    same_message_as_pinned(
+    same_as_pinned(
         "missing_string_key",
         r#"def main(stdout: Stdout):
     counts: dict[str, int] = {"fox": 1}
@@ -36469,7 +36728,7 @@ fn a_bad_shift_fails_as_pinned() -> std::io::Result<()> {
     if !ready() {
         return Ok(());
     }
-    same_message_as_pinned(
+    same_as_pinned(
         "bad_shift",
         "def main(stdout: Stdout):
     for count in [1, 64]:
@@ -36484,7 +36743,7 @@ fn a_float_too_big_for_an_int_fails_as_pinned() -> std::io::Result<()> {
     if !ready() {
         return Ok(());
     }
-    same_message_as_pinned(
+    same_as_pinned(
         "float_too_big",
         "def main(stdout: Stdout):
     huge = 1e300
@@ -37156,6 +37415,7 @@ fn a_main_giving_back_an_error_fails_as_pinned() -> std::io::Result<()> {
     if !ready() {
         return Ok(());
     }
+    // The pinned outcome's line is of the source as it was then, `int(text)?` (#2671).
     same_message_as_pinned(
         "main_gives_back_an_error",
         r#"def number(text: str) -> int fails InvalidValue:
@@ -37185,7 +37445,7 @@ fn failing_calls_alone_in_a_function_fail_as_pinned() -> std::io::Result<()> {
         ("alone_min", "min(empty)"),
         ("alone_shift", "1 << 64"),
     ] {
-        same_message_as_pinned(
+        same_as_pinned(
             name,
             &format!(
                 "from std.math import ceil, floor
@@ -37580,7 +37840,7 @@ fn small_calls_fail_as_pinned() -> std::io::Result<()> {
     if !ready() {
         return Ok(());
     }
-    same_message_as_pinned(
+    same_as_pinned(
         "max_of_nothing",
         "def main(stdout: Stdout):
     mut none = [1]
@@ -37588,7 +37848,7 @@ fn small_calls_fail_as_pinned() -> std::io::Result<()> {
     stdout.print(max(none))
 ",
     )?;
-    same_message_as_pinned(
+    same_as_pinned(
         "pop_missing",
         "def main(stdout: Stdout):
     mut some = [1]

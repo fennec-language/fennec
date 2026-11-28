@@ -1538,7 +1538,7 @@ mod tests {
             state = state.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
             usize::try_from(state >> 33).unwrap_or(0) % n.max(1)
         };
-        body.extend((6..26).map(|id| Stmt::Pooled(super::pools::picked(id, &mut choose))));
+        body.extend((9..29).map(|id| Stmt::Pooled(super::pools::picked(id, &mut choose))));
         let mut refused = 0;
         // The oracle meets each pool alone, as some of them it refuses.
         for stmt in &body {
@@ -1589,23 +1589,95 @@ mod tests {
         }
     }
 
+    /// A crew of `fixed_crews`', its rows `[1]` and `[2]`, with nothing between its locks.
+    fn fixed_crew(
+        id: usize,
+        items: &[i64],
+        counts: &[(usize, i64)],
+        locks: Vec<Vec<super::crews::Change>>,
+        tasks: Vec<Vec<i64>>,
+    ) -> super::crews::Crew {
+        super::crews::Crew {
+            id,
+            items: items.to_vec(),
+            rows: vec![vec![1], vec![2]],
+            counts: counts.to_vec(),
+            locks,
+            gaps: Vec::new(),
+            tasks,
+            by: i64::try_from(id % 3).unwrap_or(0),
+        }
+    }
+
+    /// The crews whose tasks leave a lock's block early or fail, or crash or fail after one's block
+    /// ends, outside the locks.
+    fn fixed_crews_after_a_lock() -> Vec<super::ast::Stmt> {
+        use super::ast::Stmt;
+        use super::crews::{Arg, Change, Crew, Gap};
+        let crew = fixed_crew;
+        let gapped = |crew: Crew, gaps: Vec<Gap>| Stmt::Crewed(Crew { gaps, ..crew });
+        vec![
+            // A loop appending to a row in one lock, then a failure in the next, which puts back
+            // only that lock's changes.
+            gapped(
+                crew(
+                    6,
+                    &[3],
+                    &[(1, 2)],
+                    vec![
+                        vec![Change::Turns(2, vec![Change::AppendRow(1, Arg::Plus(1))])],
+                        vec![Change::AddTwice(Arg::Times(2)), Change::Kept(Arg::Times(2))],
+                    ],
+                    vec![vec![1, 2, 0], vec![1]],
+                ),
+                Vec::new(),
+            ),
+            // A `continue` leaving a lock that appended to a row, then a crash and a failure outside
+            // the locks, after each one's block.
+            gapped(
+                crew(
+                    7,
+                    &[0],
+                    &[(0, 3)],
+                    vec![
+                        vec![Change::AppendRow(0, Arg::Times(1)), Change::Stay(Arg::Plus(0))],
+                        vec![Change::BumpRow(-1, 0, Arg::Plus(1)), Change::AddTwice(Arg::LengthLess)],
+                    ],
+                    vec![vec![1, 3, 2], vec![-4, 2], vec![0, 4]],
+                ),
+                vec![Gap::Cut(Arg::Plus(0)), Gap::Kept(Arg::Times(2))],
+            ),
+            // A place outside a row in a lock after a loop of changes to one, and a `continue` in a
+            // loop's turn, which leaves only the turn.
+            gapped(
+                crew(
+                    8,
+                    &[5, 6],
+                    &[],
+                    vec![
+                        vec![Change::Turns(
+                            3,
+                            vec![
+                                Change::BumpRow(0, -1, Arg::Times(1)),
+                                Change::Stay(Arg::Length(1)),
+                                Change::Append(Arg::Literal(9)),
+                            ],
+                        )],
+                        vec![Change::SetCount(2, Arg::Plus(-1)), Change::BumpRow(1, 2, Arg::Literal(1))],
+                    ],
+                    vec![vec![0], vec![2, 1]],
+                ),
+                vec![Gap::Nothing, Gap::Cut(Arg::Literal(-3))],
+            ),
+        ]
+    }
+
     /// The crews `locked_crews_check_and_the_evaluator_agrees_with_the_oracle_and_the_builds` starts
     /// with, before those picked at random.
     fn fixed_crews() -> Vec<super::ast::Stmt> {
         use super::ast::Stmt;
-        use super::crews::{Arg, Change, Crew};
-        let crew =
-            |id, items: &[i64], counts: &[(usize, i64)], locks: Vec<Vec<Change>>, tasks: Vec<Vec<i64>>| {
-                Crew {
-                    id,
-                    items: items.to_vec(),
-                    rows: vec![vec![1], vec![2]],
-                    counts: counts.to_vec(),
-                    locks,
-                    tasks,
-                    by: i64::try_from(id % 3).unwrap_or(0),
-                }
-            };
+        use super::crews::{Arg, Change};
+        let crew = fixed_crew;
         vec![
             Stmt::Crewed(crew(
                 1,
@@ -1666,6 +1738,10 @@ mod tests {
     /// - a place outside the list, an overflow, and a task with nothing to crash on;
     /// - a loop appending to a row in one lock, then a crash in the next, which segfaulted as the
     ///   first lock's end took the row out again and the crash wrote it over the bag as `None`;
+    /// - a failure in a lock after a loop appending to a row in the one before;
+    /// - a `continue` leaving a lock, and a crash and a failure outside the locks, after each one's
+    ///   block, which keep every change before them;
+    /// - a place outside a row after a loop changing one, with a `continue` in a turn;
     /// - 20 crews picked at random.
     ///
     /// Run with `FENNEC_CHECK_PROOFS=1` or `FENNEC_AUDIT=1`, a false proof or a block left fails it.
@@ -1673,6 +1749,7 @@ mod tests {
     fn locked_crews_check_and_the_evaluator_agrees_with_the_oracle_and_the_builds() {
         use super::ast::{Program, Stmt};
         let mut body = fixed_crews();
+        body.extend(fixed_crews_after_a_lock());
         let mut state: u64 = 2516;
         let mut choose = |n: usize| {
             state = state.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
@@ -1680,7 +1757,7 @@ mod tests {
         };
         body.extend((6..26).map(|id| Stmt::Crewed(super::crews::picked(id, &mut choose))));
         let native = crate::llvm::can_build_threads().unwrap_or_else(|why| unreachable!("{why}"));
-        let mut crashed = 0;
+        let (mut crashed, mut turned) = (0, 0);
         for stmt in body {
             let program = Program { body: vec![stmt], threadless: false };
             let source = source::source(&program);
@@ -1693,6 +1770,7 @@ mod tests {
                 unreachable!("the evaluator isn't sure, or it failed:\n{source}")
             };
             crashed += usize::from(printed.contains("crashed"));
+            turned += usize::from(printed.contains("turned"));
             let oracle = fennec_oracle::run_source(&source, "programs.fen");
             assert_eq!(oracle.exit_code(), Some(0), "{:?}\n{source}", oracle.ended);
             assert_eq!(String::from_utf8_lossy(&oracle.stdout), printed, "{source}");
@@ -1709,7 +1787,8 @@ mod tests {
                 assert_eq!(String::from_utf8_lossy(&said), printed, "release {release}\n{source}");
             }
         }
-        assert!(crashed >= 10, "only {crashed} of 24 crews crashed");
+        assert!(crashed >= 10, "only {crashed} of 28 crews crashed");
+        assert!(turned >= 4, "only {turned} of 28 crews failed");
     }
 
     /// A `Messaged` statement of every shape, flat and not, each case sent with texts short, long,

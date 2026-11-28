@@ -203,6 +203,23 @@ check "an edit that changes nothing fails it too" 1 "$?"
 grep -q "text starts 'Unchanged.'" "$work/said"
 check "saying what the text starts with" 0 "$?"
 
+# The full gate's line lists every step, and a step this machine couldn't run, as the Linux check
+# with no VM, is said so in it: the line no longer says every step passed.
+branch_from_base summed
+# shellcheck disable=SC2016
+printf '#!/usr/bin/env bash\necho "the gate'"'"'s steps:"\necho "  passed       format"\n[ -z "${NO_VM:-}" ] && echo "  passed       the workspace and its tests compile on Linux" || echo "  unavailable  the workspace and its tests compile on Linux (not run here: there'"'"'s no docker, or none of Fennec'"'"'s own)"\necho "  passed       tests"\necho "60s  altogether"\n' > .github/scripts/gate.sh
+chmod +x .github/scripts/gate.sh
+git add .github/scripts/gate.sh
+git commit --quiet -m "a gate that sums up its steps"
+printf 'What it does.\n' > "$OPENED.body"
+GATE=.github/scripts/gate.sh OPEN_PR=7 REGATE=1 .github/scripts/open-pr.sh "Summed" "$work/body.md" > /dev/null 2> "$work/said"
+check "a full gate's line lists its steps" "0 every step of \`gate.sh\` passed: format, the workspace and its tests compile on Linux, tests." \
+  "$? $(head -n 1 "$OPENED.body" | sed 's/^.*UTC: //')"
+NO_VM=1 GATE=.github/scripts/gate.sh OPEN_PR=7 REGATE=1 .github/scripts/open-pr.sh "Summed" "$work/body.md" > /dev/null 2> "$work/said"
+check "a step that couldn't run here is said so, and the line doesn't say every step passed" \
+  "0 but for what couldn't run here: format, the workspace and its tests compile on Linux (not run here: there's no docker, or none of Fennec's own), tests." \
+  "$? $(head -n 1 "$OPENED.body" | sed 's/^.*UTC, //')"
+
 # All of it again as a gate that a regate started runs it, with `REGATE=1`, `GH=true` and an open
 # pull request's number in the environment, once.
 if [ -z "${TEST_OPEN_PR_AS_REGATE:-}" ]; then

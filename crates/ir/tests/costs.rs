@@ -1,6 +1,6 @@
 //! What may copy or allocate, found from lowered programs.
 
-use fennec_ir::{Cost, Finding, Shared, costs, lower};
+use fennec_ir::{Cost, Fate, Finding, Shared, blocks, costs, lower};
 
 fn found(source: &str) -> Result<Vec<Finding>, String> {
     let mut module = fennec_syntax::parse(source).map_err(|problem| problem.message)?;
@@ -261,4 +261,83 @@ fn a_name_for_one_field_holds_only_that_field() {
                   def f(ref world: World) -> int:\n    unit = world.units[0]\n    team = unit.team\n    \
                   _ = world.units[0].items.pop(0)\n    return len(team)\n";
     assert_eq!(copies(source).unwrap(), Vec::<String>::new());
+}
+
+/// Each block made in a program's own code, as (what makes it, its fate, whether it's a leaf).
+fn fates(source: &str) -> Vec<(String, Fate, bool)> {
+    let mut module = fennec_syntax::parse(source).expect("parses");
+    let checked = fennec_check::check_and_resolve(&mut module).expect("checks");
+    let program = lower(&module, &checked);
+    let mut found: Vec<(String, Fate, bool)> = blocks(&program)
+        .into_iter()
+        .filter(|site| !site.span.in_prelude())
+        .map(|site| (site.what, site.fate, site.leaf))
+        .collect();
+    found.sort();
+    found
+}
+
+#[test]
+fn a_list_read_and_let_go_of_stays_with_one_owner() {
+    let found = fates("def f(n: int) -> int:\n    numbers = [n, 2, 3]\n    return len(numbers)\n");
+    assert_eq!(found, [("this list".to_owned(), Fate::OneOwner, true)]);
+}
+
+#[test]
+fn a_list_given_back_is_returned_and_one_holding_texts_has_children() {
+    let found = fates("def f(name: str) -> list[str]:\n    return [name, \"b\"]\n");
+    assert_eq!(found, [("this list".to_owned(), Fate::Returned, false)]);
+}
+
+#[test]
+fn a_list_put_into_one_given_back_is_returned_with_it() {
+    let found =
+        fates("def f(n: int) -> list[list[int]]:\n    inner = [n]\n    outer = [inner]\n    return outer\n");
+    assert_eq!(
+        found,
+        [("this list".to_owned(), Fate::Returned, false), ("this list".to_owned(), Fate::Returned, true)]
+    );
+}
+
+#[test]
+fn a_list_put_into_one_let_go_of_stays_in_it() {
+    let found = fates("def f(n: int) -> int:\n    inner = [n]\n    outer = [inner]\n    return len(outer)\n");
+    assert_eq!(
+        found,
+        [
+            ("this list".to_owned(), Fate::OneOwner, false),
+            ("this list".to_owned(), Fate::InALocalValue, true)
+        ]
+    );
+}
+
+#[test]
+fn a_list_two_names_hold_at_once_is_held_twice() {
+    let found = fates(
+        "def f(n: int) -> int:\n    numbers = [n, 2, 3]\n    other = numbers\n    return len(numbers) + len(other)\n",
+    );
+    assert_eq!(found, [("this list".to_owned(), Fate::SharedByLocals, true)]);
+}
+
+#[test]
+fn a_list_passed_to_a_function_that_only_reads_it_stays() {
+    let found = fates(
+        "def count(items: list[int]) -> int:\n    return len(items)\n\ndef f(n: int) -> int:\n    numbers = [n]\n    return count(numbers)\n",
+    );
+    assert_eq!(found, [("this list".to_owned(), Fate::OneOwner, true)]);
+}
+
+#[test]
+fn a_list_grown_in_a_parameter_is_the_callers() {
+    let found = fates("def f(ref numbers: list[int]):\n    numbers.append(1)\n");
+    assert_eq!(found, [("growing it with `list.append`".to_owned(), Fate::FromTheCaller, true)]);
+}
+
+/// What's read out of a value holding the block may hold it in turn: a list read out of a dict.
+#[test]
+fn a_text_read_back_out_of_a_dict_and_given_back_is_returned() {
+    let found = fates(
+        "def f(n: int) -> list[str]:\n    mut boxes = dict[int, list[str]]()\n    line = f\"u{n}\"\n    boxes[n] = [line]\n    mut last = list[str]()\n    for user, lines in boxes.items():\n        last.append(lines[-1])\n    return last\n",
+    );
+    assert!(found.contains(&("this f-string".to_owned(), Fate::Returned, true)), "{found:?}");
 }

@@ -7,6 +7,7 @@
 //! and generics are gone. Everything here is what *may* happen: a short string fits in its
 //! header, and a list with room doesn't grow.
 
+pub(crate) mod blocks;
 mod flow;
 pub(crate) mod insts;
 mod loops;

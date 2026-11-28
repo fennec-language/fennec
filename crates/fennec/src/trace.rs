@@ -5,6 +5,10 @@
 //! isn't. Every thread's cost is counted, each place's by the kind of thread it was on: the
 //! program's own, a task, a parallel worker or a server's, since a server's cost is in its workers
 //! and its tasks rather than in `main`.
+//!
+//! With `--blocks` it says instead what the compiler can prove of the blocks each place made (see
+//! `fennec_ir::blocks`), weighted by how many it made: a measurement of what the runtime's work on
+//! each block could be left out for.
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
@@ -170,6 +174,8 @@ fn kinds(places: &[Place]) -> Vec<RanOn> {
 /// A run of a program built to trace itself.
 struct Run {
     program: fennec_kit::Program,
+    /// The program as it was lowered to be built.
+    lowered: fennec_ir::Program,
     places: Vec<Place>,
     /// What it said if it failed.
     failure: Option<String>,
@@ -199,7 +205,7 @@ fn traced_run(path: &str, work: &Path) -> Result<Run, ExitCode> {
     let failure = (!ran.status.success()).then(|| String::from_utf8_lossy(&ran.stderr).into_owned());
     let written = std::fs::read_to_string(&file).unwrap_or_default();
     let places = places_from(read_sites(&written), &sites, &fennec_ir::costs(&lowered));
-    Ok(Run { program, places, failure })
+    Ok(Run { program, lowered, places, failure })
 }
 
 /// Runs `report` on a traced run in a folder of its own, which is gone afterwards.
@@ -230,9 +236,11 @@ pub(crate) fn command(rest: &[&str]) -> ExitCode {
         [] => crate::on_big_stack(human, "."),
         ["--json"] => crate::on_big_stack(json, "."),
         ["--json", path] => crate::on_big_stack(json, path),
+        ["--blocks"] => crate::on_big_stack(blocks, "."),
+        ["--blocks", path] => crate::on_big_stack(blocks, path),
         [path] => crate::on_big_stack(human, path),
         _ => {
-            eprintln!("usage: fennec dev trace [--json] [path]");
+            eprintln!("usage: fennec dev trace [--json | --blocks] [path]");
             ExitCode::FAILURE
         }
     }
@@ -259,6 +267,127 @@ fn human(path: &str) -> ExitCode {
                 let counts = total(&run.places, |ran_on| ran_on == kind);
                 println!("  {}", ran(&counts).replacen("in a run", on(kind), 1));
             }
+        }
+    })
+}
+
+/// What's known of the blocks each place made in the run, by `fennec_ir::blocks`, weighted by how
+/// many it made: for blocks made and for blocks grown, how many came from places whose blocks have
+/// each fate, a returned one's split by its fate in its callers, and how many of them could be freed
+/// by their type. Then the places that made the most of each. A place making blocks of more than one
+/// fate counts under its worst; one where nothing is known to make a block counts as unknown.
+fn blocks(path: &str) -> ExitCode {
+    with_run(path, |run| {
+        let mut by_place: HashMap<u32, Vec<fennec_ir::BlockSite>> = HashMap::new();
+        for site in fennec_ir::blocks(&run.lowered) {
+            by_place.entry(site.span.start).or_default().push(site);
+        }
+        // A place's blocks are its own that `fennec dev copies` names, else its others.
+        for sites in by_place.values_mut() {
+            if sites.iter().any(|site| site.primary) {
+                sites.retain(|site| site.primary);
+            }
+        }
+        // An instruction that doesn't say where it is costs at the place before it, so a place
+        // with nothing known to make a block takes the next one after it that has.
+        let mut after: HashMap<u32, u32> = HashMap::new();
+        for function in &run.lowered.functions {
+            for block in &function.blocks {
+                let mut waiting: Vec<u32> = Vec::new();
+                for inst in &block.insts {
+                    let here = inst.span.start;
+                    if by_place.contains_key(&here) {
+                        for place in waiting.drain(..) {
+                            after.entry(place).or_insert(here);
+                        }
+                    } else if !waiting.contains(&here) {
+                        waiting.push(here);
+                    }
+                }
+            }
+        }
+        // What's at each place, for one where nothing is known to make a block: each instruction's
+        // kind, and the function it's in.
+        let mut kinds_at: HashMap<u32, (String, Vec<String>)> = HashMap::new();
+        for function in &run.lowered.functions {
+            for inst in function.blocks.iter().flat_map(|block| &block.insts) {
+                let debug = format!("{:?}", inst.kind);
+                let kind = debug.split([' ', '{', '(']).next().unwrap_or("").to_owned();
+                let named = match &inst.kind {
+                    fennec_ir::InstKind::Builtin { name, .. }
+                    | fennec_ir::InstKind::Call { function: name, .. } => {
+                        format!("{kind} {name}")
+                    }
+                    _ => kind,
+                };
+                let entry =
+                    kinds_at.entry(inst.span.start).or_insert_with(|| (function.name.clone(), Vec::new()));
+                if !entry.1.contains(&named) {
+                    entry.1.push(named);
+                }
+            }
+        }
+        // For each row, its blocks, those of them with nothing under them, and its places.
+        type Row = (bool, Option<fennec_ir::Fate>, Option<fennec_ir::Fate>);
+        let mut rows: BTreeMap<Row, (u64, u64, Vec<(u64, &Place, String)>)> = BTreeMap::new();
+        let mut all = (0, 0);
+        for place in run.places.iter().filter(|place| place.counts.allocations > 0) {
+            let made = place.counts.allocations;
+            let own = by_place.get(&place.site);
+            let next = || after.get(&place.site).and_then(|next| by_place.get(next));
+            let found = own.or_else(next).map_or(&[][..], Vec::as_slice);
+            let worst = found.iter().max_by_key(|site| (site.fate, site.then));
+            let grown = worst.is_some_and(|site| site.grown);
+            if grown {
+                all.1 += made;
+            } else {
+                all.0 += made;
+            }
+            let leaf = !found.is_empty() && found.iter().all(|site| site.leaf);
+            let said = worst.map_or_else(
+                || {
+                    kinds_at.get(&place.site).map_or_else(String::new, |(function, kinds)| {
+                        format!("{} in `{function}`", kinds.join(", "))
+                    })
+                },
+                |site| {
+                    let later = if own.is_none() { ", made after this place" } else { "" };
+                    format!("{} in `{}`{later}", site.what, site.function)
+                },
+            );
+            let entry = rows
+                .entry((grown, worst.map(|site| site.fate), worst.and_then(|site| site.then)))
+                .or_default();
+            entry.0 += made;
+            entry.1 += if leaf { made } else { 0 };
+            entry.2.push((made, place, said));
+        }
+        let name = |(_, fate, then): &Row| {
+            let fate = fate.map_or("not known to make one", fennec_ir::Fate::words);
+            then.map_or_else(|| fate.to_owned(), |then| format!("{fate}, then {}", then.words()))
+        };
+        for grown in [false, true] {
+            let total = if grown { all.1 } else { all.0 };
+            println!("{total} blocks {} in the run", if grown { "grown" } else { "made" });
+            println!("{:<58} {:>11} {:>7} {:>13}", "fate", "blocks", "share", "nothing under");
+            let share = |part: u64| if total == 0 { 0.0 } else { part as f64 * 100.0 / total as f64 };
+            for (row, (made, leaves, _)) in rows.iter().filter(|(row, _)| row.0 == grown) {
+                println!("{:<58} {made:>11} {:>6.1}% {leaves:>13}", name(row), share(*made));
+            }
+            println!();
+        }
+        for (row, (_, _, places)) in &mut rows {
+            places.sort_by_key(|(made, place, _)| (std::cmp::Reverse(*made), place.site));
+            println!("{}{}:", if row.0 { "grown, " } else { "" }, name(row));
+            for (made, place, said) in places.iter().take(8) {
+                let span = Span { start: place.site, end: place.site };
+                let (file, line, column, text) = run.program.sources.locate(span).unwrap_or(("?", 0, 0, ""));
+                println!("  {made:>10} {file}:{line}:{column} {}: {said}", place.on());
+                if !text.trim().is_empty() {
+                    println!("             {}", text.trim());
+                }
+            }
+            println!();
         }
     })
 }

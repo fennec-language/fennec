@@ -57,6 +57,7 @@ mod validate;
 use fennec_check::Type;
 use fennec_syntax::{BinOp, Span, UnaryOp};
 
+pub use costs::blocks::{BlockSite, Fate, blocks};
 pub use costs::{Cost, Finding, HotReach, Shared, costs, reached_from_hot};
 pub use guard::guard_shared;
 pub use lower::{MAIN_SHOWN, Options, lower, lower_some, lower_with};

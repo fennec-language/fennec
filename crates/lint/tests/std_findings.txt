@@ -17,10 +17,6 @@ collections.fen: [assert-outside-tests] `assert` is for tests
 collections.fen: [assert-outside-tests] `assert` is for tests
 collections.fen: [chained-compare] write this as `0 <= at < len(self)`
 collections.fen: [chained-compare] write this as `0 <= at < len(self)`
-collections.fen: [chained-compare] write this as `0 <= at < self.count`
-collections.fen: [chained-compare] write this as `0 <= x < self.width`
-collections.fen: [chained-compare] write this as `0 <= x < self.width`
-collections.fen: [chained-compare] write this as `0 <= y < self.height`
 collections.fen: [missing-doc] the exported method `[]=` has no doc comment
 collections.fen: [missing-doc] the exported method `[]=` has no doc comment
 collections.fen: [missing-doc] the exported method `[]=` has no doc comment

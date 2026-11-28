@@ -79,7 +79,17 @@ pub(crate) fn lower(
     };
     for item in &mut module.items {
         match item {
-            Item::Function(def) => lowering.function(def),
+            Item::Function(def) => {
+                // A function that may leave its `fails` unwritten, as `main` and a bench's may,
+                // says what it fails with when it holds a source's failure, as a test does (#2096).
+                if def.fails.is_none()
+                    && holds_with(&def.body)
+                    && let Some(fails) = test_fails.get(&(def.span.start, def.span.end))
+                {
+                    def.fails = Some(fails.clone());
+                }
+                lowering.function(def);
+            }
             Item::Struct(def) | Item::Enum(def) | Item::Error(def) => {
                 def.methods.iter_mut().for_each(|def| lowering.function(def));
             }
@@ -1693,7 +1703,7 @@ fn exits(body: &mut Vec<Stmt>, caller: &mut Caller<'_>, in_loop: bool) {
 
 /// Whether a block holds a `with` that isn't a `lock`, here or in a block inside, but not in a
 /// function written inside.
-fn holds_with(body: &[Stmt]) -> bool {
+pub(crate) fn holds_with(body: &[Stmt]) -> bool {
     body.iter().any(|each| match &each.kind {
         // A `lock` `lock_lowering` wrote in is never written in again: it waits on nothing.
         StmtKind::With { lock: false, names, .. } if !crate::lock::lowered(names) => true,

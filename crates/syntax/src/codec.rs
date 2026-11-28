@@ -58,6 +58,9 @@ pub struct Writer {
     spans_from: u32,
     /// Whether spans are left out, for a tree's hash, which a move or a reformat doesn't change.
     no_spans: bool,
+    /// Where what's written goes, for a writer that keeps only its hash: `bytes` holds a little
+    /// of it at a time, on its way in.
+    hashed: Option<fennec_blake3::Hasher>,
 }
 
 /// Bytes being read. Every read gives `None` once the bytes run out or don't make sense.
@@ -72,13 +75,43 @@ impl Writer {
     /// be read back at another, as `Reader::with_spans_at` reads it.
     #[must_use]
     pub fn with_spans_from(base: u32) -> Self {
-        Writer { bytes: Vec::new(), spans_from: base, no_spans: false }
+        Writer { bytes: Vec::new(), spans_from: base, no_spans: false, hashed: None }
     }
 
     /// A writer that leaves spans out: what's written says what a tree holds, wherever it is.
     /// It can't be read back.
     pub fn without_spans() -> Self {
-        Writer { bytes: Vec::new(), spans_from: 0, no_spans: true }
+        Writer { bytes: Vec::new(), spans_from: 0, no_spans: true, hashed: None }
+    }
+
+    /// A writer that leaves spans out, as `without_spans` does, and keeps nothing of what's
+    /// written but its hash: two trees are compared, wherever they are, without holding either's
+    /// encoding. `into_hash` gives it.
+    pub fn hashing_without_spans() -> Self {
+        Writer {
+            bytes: Vec::new(),
+            spans_from: 0,
+            no_spans: true,
+            hashed: Some(fennec_blake3::Hasher::new()),
+        }
+    }
+
+    /// The hash of everything written.
+    pub fn into_hash(self) -> fennec_blake3::Hash {
+        let mut hasher = self.hashed.unwrap_or_default();
+        hasher.update(&self.bytes);
+        hasher.finalize()
+    }
+
+    /// Writes `bytes`: kept, or, for a writer that hashes, handed on a few thousand at a time.
+    fn put(&mut self, bytes: &[u8]) {
+        self.bytes.extend_from_slice(bytes);
+        if let Some(hasher) = &mut self.hashed
+            && self.bytes.len() >= 4096
+        {
+            hasher.update(&self.bytes);
+            self.bytes.clear();
+        }
     }
 
     pub fn into_bytes(self) -> Vec<u8> {
@@ -86,11 +119,11 @@ impl Writer {
     }
 
     pub fn word(&mut self, n: u64) {
-        self.bytes.extend_from_slice(&n.to_le_bytes());
+        self.put(&n.to_le_bytes());
     }
 
     pub fn tag(&mut self, tag: u8) {
-        self.bytes.push(tag);
+        self.put(&[tag]);
     }
 }
 
@@ -200,7 +233,7 @@ impl Decode for f64 {
 
 impl Encode for u8 {
     fn encode(&self, to: &mut Writer) {
-        to.bytes.push(*self);
+        to.put(&[*self]);
     }
 }
 
@@ -243,7 +276,7 @@ impl Decode for bool {
 impl Encode for str {
     fn encode(&self, to: &mut Writer) {
         self.len().encode(to);
-        to.bytes.extend_from_slice(self.as_bytes());
+        to.put(self.as_bytes());
     }
 }
 

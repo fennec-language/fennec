@@ -142,3 +142,13 @@ crates/llvm/src/share.rs
 replace Share::keeping -> bool with true
 self.added.is_some()
 Only has a build that keeps no units call `add` anyway: with nothing kept, `add` keeps nothing and `add_places` finds no table, and the layouts note no reads, so nothing a build writes changes.
+
+crates/check/src/builtins.rs
+replace && with || in FnCx<'_>::number_conversion
+if !span.in_prelude() && !crate::lend_lowering::not_written_by_hand(span) {
+Adds only the spans from `Span::WRITTEN` up to the prelude, as the prelude is past `WRITTEN` too: lowering's own, which hold only what it writes, names, matches and loops, never `int(...)` or `float(...)`, since a copy of a program's text goes below `WRITTEN` and one of std's above the prelude. So `int(text)` is refused at the same places.
+
+crates/check/src/sum.rs
+replace match guard crate::expect::number_literal(&start.value) with true in FnCx<'_>::sum
+(Type::Sized(_), Some(start)) if crate::expect::number_literal(&start.value) => {
+`expr_as` gives the items' size only to a number written out, which the guard already lets through: any other start comes back with the type it was checked to before, at the same span, and checking it again says nothing new, so the start is held to the items' type the same way.

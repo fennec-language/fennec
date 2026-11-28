@@ -10663,6 +10663,88 @@ def main(stdout: Stdout):
     Ok(())
 }
 
+/// A stop while a generator is held partway inside a `with` runs the generator's cleanup first. What
+/// the cleanup prints ends with its newline, and the stop's trail names where its function was
+/// called from, not the generator. With a cleanup that fails too, the stop still wins (#2162).
+#[test]
+fn a_stop_holding_a_generator_runs_its_cleanup_and_names_its_caller() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    for (name, cleanup, noted) in [
+        ("stop_holding_a_generator", "", None),
+        (
+            "stop_holding_a_failing_generator",
+            "\n    fail Nope(why=\"cleanup\")",
+            Some("a generator's cleanup failed as it was let go by its last owner: Nope(why=\"cleanup\")"),
+        ),
+    ] {
+        let source = format!(
+            "error Nope:
+    why: str
+
+struct Res:
+    name: str
+
+def opened(stdout: Stdout) -> with Res fails Nope:
+    lend Res(name=\"a\") except:
+        pass
+    stdout.print(\"cleanup ran\"){cleanup}
+
+def numbers(stdout: Stdout) -> Iterator[int] fails Nope:
+    with opened(stdout)? as res:
+        yield len(res.name)
+        yield 2
+
+def run(stdout: Stdout, at: int) fails Nope:
+    made = numbers(stdout)?
+    for number in made:
+        stdout.print(number)
+        break
+    items = [1]
+    stdout.print(items[at])
+    return
+
+def main(stdout: Stdout) fails Nope:
+    run(stdout, 5)?
+    return
+"
+        );
+        let dir = folder(name)?;
+        let program = dir.join(format!("{name}.fen"));
+        std::fs::write(&program, &source)?;
+        let (program, output) = (program.to_string_lossy().into_owned(), dir.join(name));
+        let output = output.to_string_lossy().into_owned();
+        let line = source.lines().position(|line| line.contains("run(stdout, 5)?")).map_or(0, |at| at + 1);
+        let called_from = format!("{name}.fen:{line}:5");
+        for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
+            let args: Vec<&str> = ["build"]
+                .into_iter()
+                .chain(how.iter().copied())
+                .chain([program.as_str(), "-o", &output])
+                .collect();
+            let built = fennec(&args, &dir)?;
+            assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+            let ran = Command::new(&output).output_within()?;
+            let (out, err) = (String::from_utf8_lossy(&ran.stdout), String::from_utf8_lossy(&ran.stderr));
+            assert_eq!(out, "1\ncleanup ran\n", "{name} {how:?}: {err}");
+            assert!(!ran.status.success(), "{name} {how:?}");
+            assert!(err.contains("index 5 is out of range for length 1"), "{name} {how:?}: {err}");
+            assert!(
+                err.contains("= called from `main` at ")
+                    && err.contains(&called_from)
+                    && !err.contains("called from `numbers`"),
+                "{name} {how:?}: {err}"
+            );
+            if let Some(noted) = noted {
+                assert!(err.contains(noted), "{name} {how:?}: {err}");
+            }
+        }
+        std::fs::remove_dir_all(&dir)?;
+    }
+    Ok(())
+}
+
 /// A crash runs a cleanup with a `?` in it, wherever the `?` is, and stops it where one fails: a
 /// line of its own, a value kept, one deeper in a line, and a `fail` in a loop each end it, with the
 /// rest skipped, and its failure said under the crash as a note, while a `?` in a function written

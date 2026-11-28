@@ -663,8 +663,12 @@ jobs:
         run: .github/scripts/check-pipefail.sh
       - name: Finding the pipes with no pipefail, on a throwaway repository
         run: .github/scripts/test-check-pipefail.sh
+      - name: CI passed waits on every job
+        run: .github/scripts/ok-needs.sh
       - name: Floors hold each nightly step to the least it does
         run: .github/scripts/test-floor.sh
+      - name: A canary passes only when its step went red and kept what it found
+        run: .github/scripts/test-canary.sh
       - name: The landing hook and helper, on a throwaway repository
         run: .github/scripts/test-landing.sh
       - name: Opening a pull request, on a throwaway repository
@@ -848,6 +852,10 @@ jobs:
             target/release/libfennec_runtime_threads.a
       # The half's examples: every other one, in order of their names, from the first or the
       # second.
+      # A read of freed memory has to be reported under this job's options, so a job whose
+      # sanitizer isn't on fails here rather than passing having checked nothing.
+      - name: AddressSanitizer is on
+        run: .github/scripts/asan-selfcheck.sh
       - name: Run every example LLVM takes in this half
         env:
           HALF: ${{ matrix.half }}
@@ -1359,11 +1367,12 @@ jobs:
   # One status for branch protection to require, so adding jobs never means changing settings.
   # A job skipped because the change is only documentation counts as passed, and so do the two a
   # merge group can leave out, the Intel Mac's in a run without macOS, and every job but the macOS
-  # ones in a run of those alone; any other skip, failure or cancellation doesn't.
+  # ones in a run of those alone; any other skip, failure or cancellation doesn't. Every job is
+  # here but those `ok-needs.sh` names, with why.
   ok:
     name: CI passed
     if: always()
-    needs: [changes, lint, test, x86-mac, coverage, audit, deny, site, workflows, budgets, bench, worker-sanitizers, tsan-programs, server-sanitizers, lean-runtime, static, install, asan, llvm-asan, parked-sanitizers]
+    needs: [changes, lint, test, x86-mac, coverage, audit, deny, site, workflows, budgets, bench, postgres, worker-sanitizers, tsan-programs, server-sanitizers, lean-runtime, static, install, asan, llvm-asan, parked-sanitizers]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     # The run's jobs, and their checks' notes, which say when GitHub had no runner for one.

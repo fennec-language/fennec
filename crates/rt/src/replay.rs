@@ -65,14 +65,16 @@
 //!   lines are held to the recording's, and nothing may be left over. A replay of a recording
 //!   that didn't end in a deadlock, and comes to one, has diverged, and says so.
 //!
-//! The log is `FENREPL9`, the header's length as four bytes and the header, then the entries. Each
+//! The log is `FENREP10`, the header's length as four bytes and the header, then the entries. Each
 //! entry is its task's name and its call's name, each with its length as two bytes, then what it
 //! gave, with its length as four. All numbers are little-endian. A `FENREPL1` log, from before
 //! tasks were named, has no task names, and replays as `main`'s. A log from an older Fennec, which
 //! recorded less of what tasks do, replays as it did then, saying so when it has tasks: a
-//! `FENREPL8` log has no deadlock, a `FENREPL7` log has no piece of blocking work a stop cut short, a `FENREPL6` log no `parallel` ranges a stop kept from beginning, a `FENREPL5` log no task
-//! stopped while it served, a `FENREPL4` log no `parallel` ranges a
-//! failure kept from starting, and a `FENREPL3` or `FENREPL2` log no stops.
+//! `FENREPL9` log has no bursts of standard error, a `FENREPL8` log no deadlock, a `FENREPL7` log
+//! no piece of blocking work a stop cut short, a `FENREPL6` log no `parallel` ranges a stop kept
+//! from beginning, a `FENREPL5` log no task stopped while it served, a `FENREPL4` log no
+//! `parallel` ranges a failure kept from starting, and a `FENREPL3` or `FENREPL2` log no stops.
+//! `FENREP10` keeps to eight bytes.
 
 use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
@@ -86,7 +88,11 @@ use fennec_syntax::{Diagnostic, Span};
 
 use crate::value::{Instance, Value};
 
-const MAGIC: &[u8; 8] = b"FENREPL9";
+const MAGIC: &[u8; 8] = b"FENREP10";
+
+/// A log from before standard error's bursts were recorded: its replay writes a crash's report as
+/// it comes, which may not be the order its recording's came in.
+const MAGIC_BEFORE_ERRORS: &[u8; 8] = b"FENREPL9";
 
 /// A log from before deadlocks were recorded: one whose run deadlocked was cut short, without its
 /// end mark.
@@ -186,11 +192,13 @@ struct Player {
     workers: Option<usize>,
     /// Whether the recorded run had `FENNEC_PARALLEL_STRESS`.
     stressed: bool,
-    /// Whether the recording logged standard output's bursts, so a replay writes them in that
-    /// order: not one made before that was recorded, nor one of a run that printed nothing.
-    orders_output: bool,
-    /// What tasks have written that isn't due yet, each task's bytes in order, by its name.
-    held: HashMap<String, VecDeque<u8>>,
+    /// Which of standard output and standard error the recording logged the bursts of, so a
+    /// replay writes them in that order: not one made before that was recorded, nor one of a run
+    /// that wrote nothing there.
+    ordered: Ordered,
+    /// What tasks have written that isn't due yet, each task's bytes in order, by the place,
+    /// standard output or standard error, and the task's name.
+    held: HashMap<(&'static str, String), VecDeque<u8>>,
     /// Whether the log ends with the mark its run wrote as it ended, so a replay that runs out of
     /// it is the program's doing, not the log's.
     whole: bool,
@@ -203,6 +211,20 @@ struct Player {
     /// The first step a replay took past where its recording ended in a deadlock: a divergence,
     /// said when the replay comes to its deadlock or its end.
     past: Option<String>,
+}
+
+/// Which places' bursts a recording logged: standard output's, standard error's, both or neither.
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+struct Ordered {
+    output: bool,
+    errors: bool,
+}
+
+impl Ordered {
+    /// Whether `place`, `OUTPUT` or `ERRORS`, is one whose bursts were logged.
+    fn has(self, place: &str) -> bool {
+        if place == ERRORS { self.errors } else { self.output }
+    }
 }
 
 /// A task, for its entries: its name, and how many tasks it has started, to name the next one.
@@ -596,6 +618,12 @@ pub(crate) fn taken_at(place: &str, what: &str) -> Option<u64> {
 /// went out.
 const OUTPUT: &str = "out";
 
+/// The place standard error is, as `OUTPUT` is standard output's: each crash's report a task says
+/// is a burst logged there. Tasks that crash at once on several threads say theirs in whatever
+/// order they come to it, which a replay on another number of threads didn't keep: its stdout was
+/// the recording's and its reports came in another order (#2706).
+const ERRORS: &str = "err";
+
 /// Keeps a recorded burst and its entry together, so the log has the bursts in the order they
 /// went out.
 static WRITING: Mutex<()> = Mutex::new(());
@@ -613,21 +641,40 @@ static WRITING: Mutex<()> = Mutex::new(());
 /// sleeping. So the same output can come in fewer bursts than were recorded, or in more. The
 /// recorded lengths say where each burst ended, and a replay cuts what a task writes at those.
 pub(crate) fn writing(bytes: &[u8], write: impl Fn(&[u8]) -> std::io::Result<()>) -> std::io::Result<()> {
+    burst_to(OUTPUT, bytes, write)
+}
+
+/// Writes a burst of standard error with `write`, a crash's report or a line the runtime reports,
+/// as `writing` writes one of standard output: logged in a recording, and in a replay held until
+/// every burst its recording said before it has gone out.
+pub(crate) fn writing_errors(
+    bytes: &[u8],
+    write: impl Fn(&[u8]) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    burst_to(ERRORS, bytes, write)
+}
+
+/// Writes a burst to `place`, standard output or standard error, as `writing` says.
+fn burst_to(
+    place: &'static str,
+    bytes: &[u8],
+    write: impl Fn(&[u8]) -> std::io::Result<()>,
+) -> std::io::Result<()> {
     match mode() {
         Mode::Off => write(bytes),
         Mode::Record(file) => {
             let _order = WRITING.lock().unwrap_or_else(PoisonError::into_inner);
             write(bytes)?;
             let length = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
-            log(file, OUTPUT, &format!("{} write", running()), &length.to_le_bytes());
+            log(file, place, &format!("{} write", running()), &length.to_le_bytes());
             Ok(())
         }
         Mode::Replay(player) => {
             let mut player = player.lock().unwrap_or_else(PoisonError::into_inner);
-            if !player.orders_output {
+            if !player.ordered.has(place) {
                 return write(bytes);
             }
-            player.takes_output(&running(), bytes, write)
+            player.takes_output(place, &running(), bytes, write)
         }
     }
 }
@@ -648,39 +695,41 @@ pub(crate) fn kept_at_end(
 ) -> std::io::Result<Vec<u8>> {
     let Mode::Replay(player) = mode() else { return Ok(bytes) };
     let mut player = player.lock().unwrap_or_else(PoisonError::into_inner);
-    if !player.orders_output {
+    if !player.ordered.output {
         return Ok(bytes);
     }
     let task = running();
-    player.takes_output(&task, &bytes, write)?;
-    Ok(player.held.remove(&*task).map(Vec::from).unwrap_or_default())
+    player.takes_output(OUTPUT, &task, &bytes, write)?;
+    Ok(player.held.remove(&(OUTPUT, task.to_string())).map(Vec::from).unwrap_or_default())
 }
 
 impl Player {
-    /// Takes what `task` has written, and writes with `write` every recorded burst that's now
-    /// due, in the order they were recorded: each as long as it was then, from its task's bytes,
-    /// once that task has written that many.
+    /// Takes what `task` has written to `place`, and writes with `write` every burst recorded
+    /// there that's now due, in the order they were recorded: each as long as it was then, from
+    /// its task's bytes, once that task has written that many.
     fn takes_output(
         &mut self,
+        place: &'static str,
         task: &str,
         bytes: &[u8],
         write: impl Fn(&[u8]) -> std::io::Result<()>,
     ) -> std::io::Result<()> {
-        self.held.entry(task.to_owned()).or_default().extend(bytes);
+        let Player { streams, held, .. } = self;
+        held.entry((place, task.to_owned())).or_default().extend(bytes);
         loop {
-            let next = self.streams.get(OUTPUT).and_then(VecDeque::front).and_then(|(call, payload)| {
+            let next = streams.get(place).and_then(VecDeque::front).and_then(|(call, payload)| {
                 let task = call.strip_suffix(" write")?;
                 let length = <[u8; 8]>::try_from(payload.as_slice()).ok().map(u64::from_le_bytes)?;
                 Some((task.to_owned(), usize::try_from(length).ok()?))
             });
             let Some((next, length)) = next else { break };
-            let held = self.held.entry(next).or_default();
-            if held.len() < length {
+            let theirs = held.entry((place, next)).or_default();
+            if theirs.len() < length {
                 break;
             }
-            let burst: Vec<u8> = held.drain(..length).collect();
+            let burst: Vec<u8> = theirs.drain(..length).collect();
             write(&burst)?;
-            if let Some(stream) = self.streams.get_mut(OUTPUT) {
+            if let Some(stream) = streams.get_mut(place) {
                 stream.pop_front();
             }
         }
@@ -840,11 +889,11 @@ fn deadlocked_in(player: &Player, lines: &[String]) -> Result<Option<String>, St
     Ok(player.deadlock_said.clone())
 }
 
-/// The first task, by name, that has printed more than its recording did, which a replay holds
-/// back and never writes.
+/// The first task, by name, that has printed more than its recording did, on standard output or
+/// standard error, which a replay holds back and never writes.
 fn printed_more(player: &Player) -> Option<&String> {
     let mut held: Vec<&String> =
-        player.held.iter().filter(|(_, bytes)| !bytes.is_empty()).map(|(task, _)| task).collect();
+        player.held.iter().filter(|(_, bytes)| !bytes.is_empty()).map(|((_, task), _)| task).collect();
     held.sort();
     held.first().copied()
 }
@@ -934,7 +983,7 @@ impl Player {
     /// task that only used a channel is, or in what was written.
     fn has_tasks(&self) -> bool {
         self.streams.iter().any(|(name, stream)| {
-            if name.contains(':') || name == OUTPUT {
+            if name.contains(':') || name == OUTPUT || name == ERRORS {
                 stream.iter().any(|(call, _)| call.split(' ').next().is_some_and(|task| task != "0"))
             } else {
                 name != "0"
@@ -947,6 +996,7 @@ impl Player {
 fn player_of(log: &[u8]) -> Option<Player> {
     let named = [
         MAGIC,
+        MAGIC_BEFORE_ERRORS,
         MAGIC_BEFORE_DEADLOCKS,
         MAGIC_BEFORE_WORK_STOPS,
         MAGIC_BEFORE_UNBEGUN,
@@ -961,13 +1011,14 @@ fn player_of(log: &[u8]) -> Option<Player> {
         streams: HashMap::new(),
         workers: None,
         stressed: false,
-        orders_output: false,
+        ordered: Ordered::default(),
         held: HashMap::new(),
         deadlock: None,
         deadlock_said: None,
         past: None,
         whole: ![
             MAGIC,
+            MAGIC_BEFORE_ERRORS,
             MAGIC_BEFORE_DEADLOCKS,
             MAGIC_BEFORE_WORK_STOPS,
             MAGIC_BEFORE_UNBEGUN,
@@ -1008,7 +1059,8 @@ fn player_of(log: &[u8]) -> Option<Player> {
         }
         player.streams.entry(task).or_default().push_back((call, payload));
     }
-    player.orders_output = player.streams.contains_key(OUTPUT);
+    player.ordered =
+        Ordered { output: player.streams.contains_key(OUTPUT), errors: player.streams.contains_key(ERRORS) };
     Some(player)
 }
 
@@ -1057,6 +1109,7 @@ fn entries_start(log: &[u8]) -> Option<usize> {
     let magic = log.get(..MAGIC.len())?;
     if ![
         MAGIC,
+        MAGIC_BEFORE_ERRORS,
         MAGIC_BEFORE_DEADLOCKS,
         MAGIC_BEFORE_WORK_STOPS,
         MAGIC_BEFORE_UNBEGUN,

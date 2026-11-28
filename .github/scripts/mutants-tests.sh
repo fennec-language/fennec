@@ -11,7 +11,8 @@
 # - and by name, `llvm::` tests outside the sample that are the only ones to catch a mutant the
 #   sample missed (2026-11-21): a copy that mustn't see a change, a put under a lock that keeps
 #   nothing more, and an index into a big array; and a failed lock's block putting back what it
-#   changed, of every kind, an enum's and two values' at once (2026-11-22);
+#   changed, of every kind, an enum's and two values' at once (2026-11-22); a planted false
+#   proof stopping a build checking proofs, the only test of `FENNEC_PROOF_CANARY` (2026-11-28);
 # - and by name, `cli::`'s tests of what each kit holds: what's handed to a kit, what comes back to
 #   it, and `kit.lock`. They're the only tests of `fennec-check`'s `holds.rs`, a security boundary,
 #   which needs a kit beside the program and `kit.lock` to test, so without them no mutant there
@@ -52,6 +53,7 @@ end_to_end+=' | test(=llvm::a_failure_out_of_a_lock_puts_back_every_kind_of_fiel
 end_to_end+=' | test(=llvm::a_failure_out_of_a_lock_puts_back_an_enum_field)'
 end_to_end+=' | test(=llvm::a_failure_out_of_a_lock_puts_back_each_word_of_an_enum_holding_only_numbers)'
 end_to_end+=' | test(=llvm::a_crash_in_a_lock_of_two_values_puts_both_back_whatever_their_order)'
+end_to_end+=' | test(=llvm::a_planted_false_proof_stops_a_build_checking_proofs)'
 end_to_end+=' | test(=cli::a_dependency_handed_a_capability_stops_until_update_accepts_it)'
 end_to_end+=' | test(=cli::a_capability_smuggled_through_a_generic_is_found_in_every_kit_it_reaches)'
 end_to_end+=' | test(=cli::what_a_kit_gives_back_and_still_reaches_is_handed_to_it)'

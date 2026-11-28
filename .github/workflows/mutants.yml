@@ -56,10 +56,14 @@ jobs:
         with:
           tool: cargo-mutants@27.1.0,cargo-nextest@0.9.151
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - name: Diff against the base branch
-        env:
-          BASE: ${{ github.event.pull_request.base.sha }}
-        run: git diff "$BASE" -- crates > changes.diff
+      # The checkout is the pull request merged into main as main is now, so the merge's first
+      # parent is that main, and the diff from it is the pull request's change alone. The event's
+      # `base.sha` can be older: a diff from it took in what main had changed since, and mutated
+      # other pull requests' code (#2668 was charged with #2672's).
+      - name: Diff against the main it was merged into
+        run: |
+          git rev-parse -q --verify 'HEAD^2' > /dev/null || { echo "HEAD isn't the pull request merged into main"; exit 1; }
+          git diff HEAD^1 -- crates > changes.diff
       - name: Run the tests a mutant runs, unmutated, for its limit
         id: baseline
         run: echo "limit=$(.github/scripts/mutants-baseline.sh --diff changes.diff)" >> "$GITHUB_OUTPUT"

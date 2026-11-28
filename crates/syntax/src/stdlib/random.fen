@@ -32,7 +32,8 @@ export struct Random:
     ## How many numbers it has drawn so far.
     drawn = 0
 
-    ## A whole number from `low` to `high`, both included.
+    ## A whole number from `low` to `high`, both included. A `low` bigger than `high` stops the
+    ## program.
     ##
     ## ```fennec
     ## from std.random import Random
@@ -72,7 +73,7 @@ export struct Random:
     def uniform(ref self, low: float, high: float) -> float:
         return low + (high - low) * self.random()
 
-    ## One of `items`, picked at random.
+    ## One of `items`, picked at random. An empty list stops the program.
     ##
     ## ```fennec
     ## from std.random import Random

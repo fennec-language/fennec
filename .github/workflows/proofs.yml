@@ -400,7 +400,10 @@ jobs:
   miri:
     name: Runtime tests under Miri (shard ${{ matrix.shard }} of 8)
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    # A shard took about half an hour. A test past its 240 s runs again with 960 s, and one whose
+    # only undefined behavior is crossbeam-epoch's runs again under Tree Borrows, which takes about
+    # twice as long (see `miri.sh`), so there's room for both.
+    timeout-minutes: 240
     permissions:
       contents: read
       issues: write

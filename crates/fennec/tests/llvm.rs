@@ -2748,6 +2748,50 @@ fn prints_built(name: &str, source: &str, wanted: &str, checking_too: bool) -> s
     Ok(())
 }
 
+/// `FENNEC_PROOF_CANARY=bounds` plants a false proof, that every index is inside its list, so a
+/// build checking proofs stops at an index past a list's end saying the proof broke: the false
+/// proof the nightly's proof checking must go red at. Checking proofs without it, the index fails
+/// as it should.
+#[test]
+fn a_planted_false_proof_stops_a_build_checking_proofs() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let dir = folder("planted_false_proof")?;
+    let (program, output) = (dir.join("past_the_end.fen"), dir.join("past_the_end"));
+    std::fs::write(
+        &program,
+        "def item(numbers: list[int], at: int) -> int:
+    return numbers[at]
+
+def main(stdout: Stdout):
+    numbers = [10, 20, 30]
+    stdout.print(item(numbers, 0))
+    stdout.print(item(numbers, len(numbers)))
+",
+    )?;
+    for (canary, said) in [
+        (false, "error: index 3 is out of range for length 3"),
+        (true, "error: proof broken: index inside its list"),
+    ] {
+        let mut command = crate::executables::fennec_command();
+        command.args(["build", "--llvm"]).arg(&program).arg("-o").arg(&output);
+        command.env("FENNEC_HOME", &dir).env("FENNEC_CHECK_PROOFS", "1");
+        if canary {
+            command.env("FENNEC_PROOF_CANARY", "bounds");
+        }
+        let built = command.output_before(FENNEC_DEADLINE)?;
+        assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+        let ran = Command::new(&output).output_within()?;
+        let err = String::from_utf8_lossy(&ran.stderr);
+        assert_eq!(String::from_utf8_lossy(&ran.stdout), "10\n", "canary {canary}: {err}");
+        assert_eq!(ran.status.code(), Some(1), "canary {canary}: {err}");
+        assert_eq!(err.lines().next(), Some(said), "canary {canary}: {err}");
+    }
+    std::fs::remove_dir_all(&dir)?;
+    Ok(())
+}
+
 /// A value stored into another keeps what it held when a name it came from changes after: in a
 /// tuple, a dict, a list by `insert`, a closure, a struct, an optional and a comprehension.
 #[test]
@@ -11842,6 +11886,36 @@ fn json_matches_a_fields_name_by_its_bytes_whatever_its_size_and_wherever_the_te
         return Ok(());
     }
     prints_in_both_builds("json_names_by_bytes", NAMES_BY_BYTES, NAMES_BY_BYTES_PRINTED)
+}
+
+/// `text_byte` reads an inline text's bytes in each of its header's three words, loaded where a
+/// parameter is or shifted out of a local that's written: a number after 0 to 21 spaces is read
+/// wherever it starts, to the text's 23rd byte, and a quoted text ending in each word is read
+/// whole.
+#[test]
+fn json_reads_an_inline_texts_bytes_in_each_of_its_headers_words() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    prints_in_both_builds(
+        "json_inline_bytes",
+        r#"from std import json
+
+def main(stdout: Stdout):
+    mut read = 0
+    for spaces in range(22):
+        text = " " * spaces + "7"
+        number = json.loads[int](text) except ParseError(): 1000
+        read += number
+    stdout.print(read)
+    letters = "abcdefghijklmnopqrstu"
+    for size in [1, 7, 8, 15, 16, 21]:
+        quoted = "\"" + letters[0:size] + "\""
+        unquoted = json.loads[str](quoted) except ParseError(): "no"
+        stdout.print(unquoted)
+"#,
+        "154\na\nabcdefg\nabcdefgh\nabcdefghijklmno\nabcdefghijklmnop\nabcdefghijklmnopqrstu\n",
+    )
 }
 
 /// The program of [`json_matches_a_fields_name_by_its_bytes_whatever_its_size_and_wherever_the_text_ends`].
@@ -35643,8 +35717,7 @@ fn copy_with_fields_runs_their_rules() -> std::io::Result<()> {
     if !ready() {
         return Ok(());
     }
-    // Native code leaves out the pinned help line on checking every write (#2669).
-    same_message_as_pinned(
+    same_as_pinned(
         "copy_with_fields",
         r#"struct Player:
     name: str
@@ -37382,15 +37455,14 @@ def main(stdout: Stdout):
     )
 }
 
-/// An error from a set that nothing handles ends the program as pinned.
+/// An error from a set that nothing handles ends the program as one error does: said at the `fail`
+/// it started from, with the calls it passed up through.
 #[test]
 fn an_unhandled_error_of_a_set_fails_as_pinned() -> std::io::Result<()> {
     if !ready() {
         return Ok(());
     }
-    // Native code says where the failure was made and who called; the pinned outcome says `main`
-    // (#2670).
-    same_message_as_pinned(
+    same_as_pinned(
         "error_set_unhandled",
         "error NotFound:
     name: str
@@ -37417,8 +37489,7 @@ fn a_main_giving_back_an_error_fails_as_pinned() -> std::io::Result<()> {
     if !ready() {
         return Ok(());
     }
-    // The pinned outcome's line is of the source as it was then, `int(text)?` (#2671).
-    same_message_as_pinned(
+    same_as_pinned(
         "main_gives_back_an_error",
         r#"def number(text: str) -> int fails InvalidValue:
     return int.parse(text)?

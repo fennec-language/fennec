@@ -113,6 +113,7 @@ fn a_replay_of_any_older_log_with_tasks_says_so() {
     let main_alone: &[(&str, &str, &[u8])] =
         &[("0", "Clock.now", &5_i64.to_le_bytes()), ("0:c0", "0 send", &0_i64.to_le_bytes())];
     for old in [
+        MAGIC_BEFORE_ERRORS,
         MAGIC_BEFORE_DEADLOCKS,
         MAGIC_BEFORE_WORK_STOPS,
         MAGIC_BEFORE_UNBEGUN,
@@ -328,10 +329,10 @@ fn a_replay_writes_the_recorded_bursts_however_its_tasks_cut_their_output() {
     // Both of a task's bursts written as one: the first goes out, and the second waits for the
     // other task's, which was recorded between them.
     let mut at_once = player_of(&log_of(recorded)).unwrap();
-    at_once.takes_output("0", b"aaabbb", write).unwrap();
+    at_once.takes_output(OUTPUT, "0", b"aaabbb", write).unwrap();
     assert_eq!(*written.borrow(), [b"aaa".to_vec()]);
     assert!(!whole(&at_once));
-    at_once.takes_output("0.1", b"cc", write).unwrap();
+    at_once.takes_output(OUTPUT, "0.1", b"cc", write).unwrap();
     assert_eq!(*written.borrow(), [b"aaa".to_vec(), b"cc".to_vec(), b"bbb".to_vec()]);
     assert!(whole(&at_once));
 
@@ -339,17 +340,51 @@ fn a_replay_writes_the_recorded_bursts_however_its_tasks_cut_their_output() {
     written.borrow_mut().clear();
     let mut in_bytes = player_of(&log_of(recorded)).unwrap();
     for (task, byte) in [("0", b'a'), ("0.1", b'c'), ("0", b'a'), ("0", b'a'), ("0", b'b'), ("0.1", b'c')] {
-        in_bytes.takes_output(task, &[byte], write).unwrap();
+        in_bytes.takes_output(OUTPUT, task, &[byte], write).unwrap();
     }
     assert_eq!(*written.borrow(), [b"aaa".to_vec(), b"cc".to_vec()]);
-    in_bytes.takes_output("0", b"bb", write).unwrap();
+    in_bytes.takes_output(OUTPUT, "0", b"bb", write).unwrap();
     assert_eq!(*written.borrow(), [b"aaa".to_vec(), b"cc".to_vec(), b"bbb".to_vec()]);
     assert!(whole(&in_bytes));
 
     // More than was recorded is kept back, for the replay's end to say.
-    in_bytes.takes_output("0", b"x", write).unwrap();
+    in_bytes.takes_output(OUTPUT, "0", b"x", write).unwrap();
     assert_eq!(written.borrow().len(), 3);
     assert!(!whole(&in_bytes));
+}
+
+/// What a replay's tasks say on standard error comes out in the order its recording's did, apart
+/// from standard output's bursts: a task's crash report waits for the one recorded before it, and
+/// output written meanwhile goes by its own bursts (#2706).
+#[test]
+fn a_replay_says_standard_errors_bursts_in_their_recorded_order_apart_from_output() {
+    let (four, two) = (4_u64.to_le_bytes(), 2_u64.to_le_bytes());
+    let recorded: &[(&str, &str, &[u8])] =
+        &[(ERRORS, "0.1 write", &four), (OUTPUT, "0.0 write", &two), (ERRORS, "0.0 write", &four)];
+    let said = RefCell::new(Vec::new());
+    let say = |bytes: &[u8]| {
+        said.borrow_mut().push(bytes.to_vec());
+        Ok(())
+    };
+    let mut player = player_of(&log_of(recorded)).unwrap();
+    assert_eq!(player.ordered, Ordered { output: true, errors: true });
+    // Task 0.0's report comes first in the replay, and waits for 0.1's, recorded before it.
+    player.takes_output(ERRORS, "0.0", b"zero", say).unwrap();
+    assert!(said.borrow().is_empty());
+    // Its output isn't held by that: it goes by standard output's bursts.
+    player.takes_output(OUTPUT, "0.0", b"ok", say).unwrap();
+    assert_eq!(*said.borrow(), [b"ok".to_vec()]);
+    player.takes_output(ERRORS, "0.1", b"one!", say).unwrap();
+    assert_eq!(*said.borrow(), [b"ok".to_vec(), b"one!".to_vec(), b"zero".to_vec()]);
+    assert!(left_over(&player).is_none() && printed_more(&player).is_none());
+}
+
+/// A log that recorded no bursts of standard error, as one from an older Fennec, says what's
+/// said there as it comes.
+#[test]
+fn a_replay_of_a_log_with_no_errors_bursts_says_them_as_they_come() {
+    let player = player_of(&log_of(&[(OUTPUT, "0 write", &2_u64.to_le_bytes())])).unwrap();
+    assert_eq!(player.ordered, Ordered { output: true, errors: false });
 }
 
 /// A task asking for something the recording didn't do there has diverged.
@@ -478,9 +513,9 @@ fn a_replay_that_printed_more_than_its_recording_has_diverged_at_its_deadlock() 
     let three = 3_u64.to_le_bytes();
     let player = deadlocked_player("0 receive 0:c0\n\nsaid\n", &[(OUTPUT, "0 write", &three)]);
     let mut player = player.into_inner().unwrap();
-    player.takes_output("0", b"abc", |_| Ok(())).unwrap();
+    player.takes_output(OUTPUT, "0", b"abc", |_| Ok(())).unwrap();
     assert_eq!(deadlocked_in(&player, &["0 receive 0:c0".to_owned()]), Ok(Some("said\n".to_owned())));
-    player.takes_output("0", b"more", |_| Ok(())).unwrap();
+    player.takes_output(OUTPUT, "0", b"more", |_| Ok(())).unwrap();
     let why = deadlocked_in(&player, &["0 receive 0:c0".to_owned()]).unwrap_err();
     assert!(why.starts_with("this replay printed more than its recording did,"), "{why}");
 }

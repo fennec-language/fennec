@@ -147,9 +147,14 @@ fi
 # Runs test `$name` of `$target` with `$1` seconds of CPU and Miri's flags `$2`, `$flags` unless
 # given, and says what it came to.
 run_one() {
-  # shellcheck disable=SC2086
-  MIRIFLAGS=${2:-$flags} WITHIN_WALL=$(($1 * 3)) .github/scripts/within.sh "$1" \
-    cargo "+$toolchain" miri test --locked -q -p $target --features sanitize -- --exact "$name" > "$log" 2>&1
+  if [ "$target" = canary ]; then
+    MIRIFLAGS=${2:-$flags} WITHIN_WALL=$(($1 * 3)) .github/scripts/within.sh "$1" \
+      cargo "+$toolchain" miri run -q --manifest-path "$work/check/Cargo.toml" > "$log" 2>&1
+  else
+    # shellcheck disable=SC2086
+    MIRIFLAGS=${2:-$flags} WITHIN_WALL=$(($1 * 3)) .github/scripts/within.sh "$1" \
+      cargo "+$toolchain" miri test --locked -q -p $target --features sanitize -- --exact "$name" > "$log" 2>&1
+  fi
   classify $? "$1"
 }
 # Runs the test with `$1` flags, and if it's slow, once more with `slow_seconds`.
@@ -171,7 +176,10 @@ only_epochs_element_of() {
 }
 passed=0 bad=0 longer=0 slow=0 epoch=0
 : > "$work/outcomes"
-while IFS='|' read -r target name; do
+# What test `$name` of `$target` came to, run as every test is: with room if it's slow, and under
+# Tree Borrows if its only undefined behavior is crossbeam-epoch's. Kept for the report, counted,
+# and for UB or a deadlock, said with all Miri said of it.
+judge() {
   run_with_room "$flags"
   if [ "$outcome" = UB ] && only_epochs_element_of; then
     echo "UB $name: only crossbeam-epoch's element_of (crossbeam-rs/crossbeam#545), again under Tree Borrows"
@@ -191,7 +199,17 @@ while IFS='|' read -r target name; do
       ;;
   esac
   echo "$outcome $name"
+}
+while IFS='|' read -r target name; do
+  judge
 done < "$work/mine"
+# The weekly canaries plant one test more, `MIRI_CANARY`: the self-check's read of freed memory,
+# judged as the shard's tests are, Tree Borrows rerun and all, so the shard has to fail with it in
+# its report. `run_one` runs it for the target `canary`.
+if [ -n "${MIRI_CANARY:-}" ]; then
+  target=canary name="the planted read of freed memory"
+  judge
+fi
 
 {
   echo "## Miri, shard $shard"

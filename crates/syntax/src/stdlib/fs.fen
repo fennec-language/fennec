@@ -175,8 +175,8 @@ export struct File:
             if len(chunk) == 0: return
             yield chunk
 
-    ## Each line left in it, without its line break, until the end or a failure. To tell those
-    ## apart, call `read_line()` instead.
+    ## Each line left in it, without its line break, until the end. A read that fails fails the
+    ## loop, with an `IoError`.
     ##
     ## ```fennec
     ## fs.write_text("list.txt", "one\ntwo\n")?

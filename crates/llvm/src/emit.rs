@@ -1722,6 +1722,17 @@ impl Emit<'_, '_, '_> {
             inside_left.insert(at, std::mem::take(&mut self.inside_items));
             done.insert(at);
             for reserved in self.reserved_at(at) {
+                // A build tracing costs says the list is made where it's written, not where the
+                // loop that fills it starts.
+                let made = self.function.blocks.get(at).and_then(|block| {
+                    block.insts.iter().find(|inst| {
+                        matches!(&inst.kind, InstKind::MakeList { dest, .. }
+                            if dest.0 == reserved.list || Some(dest.0) == reserved.copied_from)
+                    })
+                });
+                if let Some(made) = made.cloned() {
+                    self.trace_site(&made.kind, made.span);
+                }
                 self.reserve(LocalId(reserved.list), &reserved.limit)?;
             }
             // Every loop has a jump back to its start ([`back_edges`]), which is where a task

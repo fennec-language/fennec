@@ -185,6 +185,8 @@ fn worker(name: &str, seed: &str, (first, end): (&str, &str), progress: &Path) -
                 return Err(format!("the canary planted in `{}` by FENNEC_FUZZ_CANARY", target.name));
             }
         }
+        // Past the last, so the supervisor counts every one as done.
+        progress.note(end);
         Ok(())
     }))
 }

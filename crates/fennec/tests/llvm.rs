@@ -2177,7 +2177,8 @@ fn a_test_holds_a_source_s_failure_as_a_function_does() -> std::io::Result<()> {
 /// A `main` that doesn't say what it fails with, and a bench, hold a failure leaving a `with` block
 /// as a test does: the inner generator is let go before the outer source's cleanup, which then sees
 /// it closed. Before, the cleanup was written in before the `fail`, inside the loop, and its
-/// `assert` failed (#2096).
+/// `assert` failed (#2096). A `fail` written in the held block is reported past the end of the
+/// file (#2720).
 #[test]
 fn a_main_and_a_bench_hold_a_source_s_failure_as_a_test_does() -> std::io::Result<()> {
     if !ready() {
@@ -2199,8 +2200,40 @@ fn a_main_and_a_bench_hold_a_source_s_failure_as_a_test_does() -> std::io::Resul
         assert!(said.contains("`main` failed: Oops(code=1)"), "{name}: {said}");
         assert!(!said.contains("assertion failed"), "{name}: {said}");
     }
+    // A `fail` written in a held block, here a `for ref` loop's, fails once the loop's item is
+    // written back, either way `main` is written. It's reported at a place past the end of the file,
+    // as any function holding a failure reports one. That's #2720, and its fix flips this.
+    for (name, says) in [("main_holds_a_ref_item", ""), ("main_says_and_holds_a_ref_item", " fails Oops")] {
+        let dir = folder(name)?;
+        let program = dir.join(format!("{name}.fen"));
+        let source = MAIN_HOLDS_A_REF_ITEM.replace("SAYS", says);
+        std::fs::write(&program, &source)?;
+        let ran = fennec(&["run", &program.to_string_lossy()], &dir)?;
+        std::fs::remove_dir_all(&dir)?;
+        let said =
+            format!("{}{}", String::from_utf8_lossy(&ran.stdout), String::from_utf8_lossy(&ran.stderr));
+        assert!(said.contains("cleanup sees [11, 2]"), "{name}: {said}");
+        assert!(said.contains("`main` failed: Oops(code=11)"), "{name}: {said}");
+        let past_the_end = format!("{name}.fen:{}:1", source.lines().count() + 1);
+        assert!(said.contains(&past_the_end), "{name}: {said}");
+    }
     Ok(())
 }
+
+const MAIN_HOLDS_A_REF_ITEM: &str = r#"error Oops:
+    code: int
+
+def tallied(ref numbers: list[int], stdout: Stdout) -> with int:
+    lend 1 except:
+        stdout.print(f"cleanup sees {numbers}")
+
+def main(stdout: Stdout)SAYS:
+    mut numbers = [1, 2]
+    with tallied(ref numbers, stdout) as got:
+        for ref number in numbers:
+            number += 10
+            fail Oops(code=number + got * 0)
+"#;
 
 const MAIN_AND_BENCH_HOLD_GENERATORS: &str = r#"error Oops:
     code: int

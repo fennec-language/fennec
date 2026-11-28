@@ -78,7 +78,7 @@ trap 'rm -rf "$work"' EXIT
 how_ended='.[0] // empty | "\(.databaseId) \(if (.conclusion // "") == "" then "running" else .conclusion end) \(.createdAt)"'
 # Each job of a run that didn't succeed, and the step it failed at, a line each, as in
 #
-#   failed: Soak web_backend for an hour, in main :: Run it for an hour, reading what it holds every minute
+#   failed: Soak web_backend for 180 minutes, in main :: Run it, reading what it holds every minute
 #
 # A job that ran out of time or was cancelled can have no step that failed: it's said so.
 failed_steps() {

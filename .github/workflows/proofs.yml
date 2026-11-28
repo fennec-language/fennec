@@ -13,7 +13,7 @@ name: Proofs
 # it too, with each block's owners counted again as it ends (`.github/scripts/audit.sh`), and the
 # fuzzer's random programs and its recorded and replayed tasks are built and run under it. The
 # runtime's tests run under Miri, which stops on undefined behavior in the crates under it
-# (`.github/scripts/miri.sh`). The game server and the web backend each run for an hour under
+# (`.github/scripts/miri.sh`). The game server runs for an hour and the web backend for three under
 # their own load, and what they hold has to level off (`.github/scripts/soak.sh`). A generated
 # program of 20,000, 50,000 and 100,000 lines is checked, built and tested, and each step held to its
 # time and memory, and to growing no faster than the program (`fennec-bench big-codebase`; 200,000
@@ -303,14 +303,14 @@ jobs:
           } > issue.md
           gh issue create --title "ThreadSanitizer reported in the nightly run" --body-file issue.md --label "bug" --label "priority: now" --repo "$GITHUB_REPOSITORY"
 
-  # The two real programs that serve, each run for an hour under its own scripted load, round after
-  # round in one process, once with every round in one long task and once on its own thread: what
-  # they hold has to level off after a warm-up, and a round has to finish every minute. See
-  # `soak.sh`, whose curve for each, its start, end and slope, goes in the night's report.
+  # The two real programs that serve, each run under its own scripted load, round after round in
+  # one process, once with every round in one long task and once on its own thread: what they hold
+  # has to level off after a warm-up, and a round has to finish every minute. See `soak.sh`, whose
+  # curve for each, its start, end and slope, goes in the night's report.
   soak:
-    name: Soak ${{ matrix.program }} for an hour, in ${{ matrix.in }}
+    name: Soak ${{ matrix.program }} for ${{ matrix.minutes }} minutes, in ${{ matrix.in }}
     runs-on: ubuntu-latest
-    timeout-minutes: 100
+    timeout-minutes: ${{ matrix.timeout }}
     strategy:
       fail-fast: false
       matrix:
@@ -320,13 +320,44 @@ jobs:
         # rise 10% or 8 MB: in a task its resident memory wanders within a band about 9 MB wide, as
         # its workers' allocator heaps fill and give back, and an hour has caught it rising 6 MB
         # (#2158).
+        #
+        # web_backend runs three hours, and its resident memory's slope is fitted only after two:
+        # on its own thread its memory climbs in steps for one to two hours, from 47 to about 56 MB
+        # over three hours in the VM, level from minute 112, with its live blocks level throughout.
+        # Fitted from minute 11 of an hour, that climb failed 1 night in 9 as a rise.
+        #
+        # Every minute of a run, the warm-up too, is held to a ceiling of resident memory, so a long
+        # warm-up can't hide a leak: the highest minute seen in that job over the nights of 11-20
+        # to 11-28, plus 8 MB, rounded up to a whole MB. Those highest minutes were 63.9 MB for
+        # web_backend on its own thread and 55.3 in a task, and 105.1 MB for game_server on its own
+        # thread and 91.0 in a task.
+        # The 8 MB covers what an hour hasn't seen: in the VM, web_backend rose 6 MB more after its
+        # first hour.
         include:
           - program: game_server
             rss_rise: 10
             rss_least: 8192
+            rss_warm: 10
+            minutes: 60
+            timeout: 100
           - program: web_backend
             rss_rise: 5
             rss_least: 4096
+            rss_warm: 120
+            minutes: 180
+            timeout: 220
+          - program: game_server
+            in: main
+            rss_most: 113664
+          - program: game_server
+            in: task
+            rss_most: 99328
+          - program: web_backend
+            in: main
+            rss_most: 72704
+          - program: web_backend
+            in: task
+            rss_most: 63488
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -337,13 +368,16 @@ jobs:
           cargo build --release --locked -p fennec -p fennec-runtime
           cargo build --release --locked -p fennec-runtime --features threads --target-dir target/threads
           cp target/threads/release/libfennec_runtime.a target/release/libfennec_runtime_threads.a
-      - name: Run it for an hour, reading what it holds every minute
+      - name: Run it, reading what it holds every minute
         env:
           PROGRAM: ${{ matrix.program }}
           SOAK_IN: ${{ matrix.in }}
           SOAK_RSS_RISE: ${{ matrix.rss_rise }}
           SOAK_RSS_LEAST: ${{ matrix.rss_least }}
-        run: .github/scripts/soak.sh target/release/fennec "bench/realworld/$PROGRAM.fen" soak.md 60
+          SOAK_RSS_WARM: ${{ matrix.rss_warm }}
+          SOAK_RSS_MOST: ${{ matrix.rss_most }}
+          MINUTES: ${{ matrix.minutes }}
+        run: .github/scripts/soak.sh target/release/fennec "bench/realworld/$PROGRAM.fen" soak.md "$MINUTES"
       - name: Show the curve on the run's summary page
         if: always()
         run: '[ -f soak.md ] && cat soak.md >> "$GITHUB_STEP_SUMMARY" || true'

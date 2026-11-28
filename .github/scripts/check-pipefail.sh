@@ -13,14 +13,26 @@
 # What it finds:
 # - With no `pipefail`, a pipe that's a command of its own. A pipe whose exit the script tests
 #   itself isn't: a condition of `if`, `elif`, `while` or `until`, one after `!`, and one in an
-#   `&&` or `||` list. With `pipefail` there, `cmd | grep -q` would fail when grep stops `cmd`
-#   early, so it isn't asked for.
+#   `&&` or `||` list whose last command only reads quietly, as `grep -q`, `cmp -s` or
+#   `diff --quiet`. With `pipefail` there, `cmd | grep -q` would fail when grep stops `cmd` early,
+#   so it isn't asked for. One like `cmd | tee out || status=$?` is found: `status` gets the exit
+#   of tee, and the exit of cmd is lost.
 # - A pipe inside `$( )` or backquotes, unless the substitution is all of an assignment,
 #   `name=$(a | b)`, and `pipefail` is in force: anywhere else, as `[ "$(a | b)" = x ]`,
 #   `echo "$(a | b)"`, an argument or `local name=$(a | b)`, its exit is lost even with it.
 #   `./checked | sort | sha256sum` in a test of what it printed hid a crash that way.
 # - A pipe inside `<( )` or `>( )`, whose exit is always lost.
 # A `|` inside single quotes, a `${{ }}`, a comment or a `case` pattern isn't a pipe, nor is `||`.
+#
+# It reads each executable script in .github/scripts the same way, as a shell would: a heredoc's
+# body isn't shell, and a quoted string or a `$( )` that spans lines is one line. `pipefail` is in
+# force from a `set` that turns it on. What it finds there is held to `.github/pipefail-known.txt`,
+# the scripts' pipes found when this began reading them, as `unsafe-allowed.txt` holds `unsafe`: a
+# pipe that's new fails it, and so does one listed that's gone, until the list is written again
+# with `check-pipefail.sh --write-known`. Most listed only show what's printed, which no failure
+# hides; the rest are taken off as each script is mended, and none is added.
+write=''
+[ "${1:-}" = --write-known ] && { write=yes; shift; }
 root=${1:-.}
 cd "$root" || exit 1
 # The check is Ruby's, which reads YAML and needs nothing installed on a runner.
@@ -115,6 +127,13 @@ def commands(flat)
       .split(/;|\bthen\b|\bdo\b|\belse\b|\{|\}/).map(&:strip)
 end
 
+# Whether the last command of a pipe only reads, and says what it found by its exit alone.
+def quiet_tail?(pipe)
+  last = pipe.split("|").last.to_s.strip
+  last.match?(/\A(\S*\/)?(grep|egrep|fgrep|rg|cmp|diff)\b/) &&
+    last.match?(/\s(-[A-Za-z]*[qs][A-Za-z]*|--quiet|--silent)\b/)
+end
+
 def piped?(flat)
   commands(flat).any? { |command| command.gsub("||", "").include?("|") }
 end
@@ -126,9 +145,13 @@ def lost(text, pipefail, inside = false)
   said = []
   unless pipefail || inside
     lone = commands(flat).any? do |command|
-      next false if command.include?("&&") || command.include?("||")
       next false if command.match?(/\A(if|elif|while|until)\b/) || command.start_with?("!")
-      command.include?("|")
+      # In an `&&` or `||` list a pipe is tested only when its last command reads quietly, as
+      # `cmd | grep -q x || …`, where `pipefail` would fail it when grep stops `cmd` early. One
+      # like `cmd | tee out || status=$?` takes the exit of tee, and loses the exit of cmd.
+      parts = command.split(/&&|\|\|/, -1)
+      next command.include?("|") if parts.size == 1
+      parts.any? { |part| part.include?("|") && !quiet_tail?(part) }
     end
     said << "pipes with no pipefail" if lone
   end
@@ -200,7 +223,95 @@ files.sort.each do |file|
     end
   end
 end
+# Shell source as a shell reads its commands: each quoted string, and each `$( )`, that spans lines
+# made one line, its newlines as spaces and as `;`, and the body of each heredoc left out.
+def shell_lines(source)
+  out, cur, quote, depth, heredocs = [], +"", nil, 0, []
+  source.each_line do |line|
+    if !heredocs.empty? && quote.nil? && cur.empty?
+      word, dash = heredocs.first
+      heredocs.shift if (dash ? line.strip : line.chomp) == word
+      next
+    end
+    at = 0
+    while at < line.length
+      c = line[at]
+      if quote == "\x27"
+        quote = nil if c == "\x27"
+      elsif quote == "\""
+        if c == "\\"
+          cur << line[at, 2].to_s.chomp
+          at += 2
+          next
+        end
+        quote = nil if c == "\""
+      elsif c == "#" && (at.zero? || line[at - 1].match?(/\s/))
+        cur << line[at..].chomp
+        break
+      elsif c == "\\"
+        cur << line[at, 2].to_s
+        at += 2
+        next
+      elsif c == "\x27" || c == "\""
+        quote = c
+      elsif line[at, 2] == "$("
+        depth += 1
+      elsif c == ")" && depth > 0
+        depth -= 1
+      elsif line[at, 2] == "<<" && line[at, 3] != "<<<"
+        heredoc = line[at..].match(/\A<<(-?)\s*([\x27"]?)([A-Za-z_][A-Za-z0-9_]*)\2/)
+        heredocs << [heredoc[3], heredoc[1] == "-"] if heredoc
+      end
+      cur << c unless c == "\n"
+      at += 1
+    end
+    if quote
+      cur << " "
+    elsif depth > 0
+      cur << "; "
+    else
+      out << cur
+      cur = +""
+    end
+  end
+  out << cur unless cur.empty?
+  out.join("\n")
+end
+
+known_file = ".github/pipefail-known.txt"
+scripts = Dir.glob(".github/scripts/*.sh").sort.select { |file| File.executable?(file) }
+seen = []
+scripts.each do |file|
+  pipefail = false
+  logical_lines(shell_lines(File.read(file, encoding: "UTF-8"))).each do |line|
+    text = line[:text]
+    pipefail = true if text.match?(/\A\s*set (-[a-z]+ )*-[a-z]*o pipefail\b/)
+    pipefail = false if text.match?(/\A\s*set \+o pipefail\b/)
+    lost(text, pipefail).each { |what| seen << "#{file}: #{what}: #{line[:from]}" }
+  end
+end
+if ARGV[0] == "yes"
+  File.write(known_file, "# The pipes check-pipefail.sh finds in .github/scripts whose exit is lost, as they were when it\n" \
+    "# began reading the scripts: none is to be added, and each goes as its script is mended. Written by\n" \
+    "# `check-pipefail.sh --write-known`.\n" + seen.sort.join("\n") + "\n")
+  puts "check-pipefail: wrote #{seen.size} to #{known_file}"
+  exit 0
+end
+known = File.exist?(known_file) ? File.readlines(known_file, chomp: true, encoding: "UTF-8").reject { |line| line.empty? || line.start_with?("#") } : []
+# Counted by hand: macOS keeps a Ruby too old for `tally`.
+count = ->(lines) { lines.each_with_object(Hash.new(0)) { |line, counts| counts[line] += 1 } }
+seen_count, known_count = count.(seen), count.(known)
+seen_count.each do |line, count|
+  (count - known_count.fetch(line, 0)).times { found << "#{line} (new: mend it, rather than list it)" }
+end
+gone = []
+known_count.each do |line, count|
+  (count - seen_count.fetch(line, 0)).times { gone << line }
+end
 found.each { |line| puts "::error::#{line}" }
-puts "#{files.size} workflows and actions: no pipe loses its exit" if found.empty?
-exit(found.empty? ? 0 : 1)
-'
+gone.each { |line| puts "::error::#{known_file} lists what is gone: take it out: #{line}" }
+if found.empty? && gone.empty?
+  puts "#{files.size} workflows and actions: no pipe loses its exit; #{scripts.size} scripts: none but the #{known.size} listed in #{known_file}"
+end
+exit(found.empty? && gone.empty? ? 0 : 1)
+' "$write"

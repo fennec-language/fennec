@@ -1344,6 +1344,43 @@ fn what_a_thread_kept_past_a_wait_a_replay_skips_comes_out_as_recorded() -> std:
     replays_at_one_four_and_sixteen("kept-before-a-range", KEPT_BEFORE_A_RANGE, 2, 0)
 }
 
+/// Four tasks whose launched tasks crash at once, each saying an index of its own.
+const CRASHING_AT_ONCE: &str = "from std.concurrent import Crashed
+
+# Crashes with a message of its own: an index past the end by `place`.
+def crashes(place: int):
+    items = [place]
+    _ = items[place + 10]
+
+def crashed(place: int) fails Crashed:
+    with launch(() => crashes(place=place))?:
+        pass
+
+def task(place: int, stdout: Stdout):
+    crashed(place=place) except Crashed():
+        stdout.print(\"undone\", place)
+
+def main(stdout: Stdout) fails Crashed:
+    with launch(() => task(place=0, stdout=stdout))?:
+        with launch(() => task(place=1, stdout=stdout))?:
+            with launch(() => task(place=2, stdout=stdout))?:
+                with launch(() => task(place=3, stdout=stdout))?:
+                    stdout.print(\"launched\")
+    stdout.print(\"over\")
+";
+
+/// Crashes' reports come out in a replay in the order its recording said them. Tasks crashing at
+/// once on four threads say theirs in whatever order they come to it, and a replay wrote each as
+/// it came: what it printed was the recording's, and its reports came in another order. The
+/// nightly's determinism run found it in its random programs (#2706).
+#[test]
+fn crashes_reports_come_out_in_a_replay_in_the_order_they_were_recorded() -> std::io::Result<()> {
+    if !ready() || !threads_runtime_built() {
+        return Ok(());
+    }
+    replays_at_one_four_and_sixteen("crashing-at-once", CRASHING_AT_ONCE, 2, 0)
+}
+
 /// A replay that can't follow its recording says where it first couldn't, once, and ends. Here
 /// `main` takes a lock its recording didn't. A replay of that waited out its patience, crashed, and
 /// then its connection's cleanup asked for a close where the recording read a line: the replay said

@@ -26,13 +26,18 @@ pub extern "C" fn report(text: i64) {
         u64::try_from(text).ok().and_then(|at| state.heap.block(at)).map(super::heap::block_text)
     });
     super::write_kept_output();
-    write_whole(&mut std::io::stderr().lock(), &line_of(&text.unwrap_or_default()));
+    // In the order its recording said it, in a replay, as a crash's report is.
+    let line = line_of(&text.unwrap_or_default());
+    let _ = crate::replay::writing_errors(line.as_bytes(), |bytes| {
+        write_whole(&mut std::io::stderr().lock(), bytes);
+        Ok(())
+    });
 }
 
-/// Writes `line` to `out` in one go, which holds its lock: a failure to write it is let go, as
+/// Writes `bytes` to `out` in one go, which holds its lock: a failure to write them is let go, as
 /// a crash's report would have nowhere else to say it either.
-fn write_whole(out: &mut impl std::io::Write, line: &str) {
-    let _ = out.write_all(line.as_bytes());
+fn write_whole(out: &mut impl std::io::Write, bytes: &[u8]) {
+    let _ = out.write_all(bytes);
     let _ = out.flush();
 }
 

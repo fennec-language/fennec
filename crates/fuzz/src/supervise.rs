@@ -76,8 +76,8 @@ impl fmt::Display for Failure {
     }
 }
 
-/// Where a worker notes which input it's on: a number written over itself, so it costs almost
-/// nothing and is still there if the process dies.
+/// Where a worker notes which input it's on, and how many before it it cut: two numbers
+/// written over themselves, so it costs almost nothing and is still there if the process dies.
 pub(crate) struct Progress(File);
 
 impl Progress {
@@ -85,9 +85,12 @@ impl Progress {
         File::create(path).map(Progress).map_err(|err| format!("{}: {err}", path.display()))
     }
 
-    pub(crate) fn note(&mut self, number: u64) {
+    pub(crate) fn note(&mut self, number: u64, cut: u64) {
         let _ = self.0.rewind();
-        let _ = self.0.write_all(&number.to_le_bytes());
+        let mut both = [0; 16];
+        both[..8].copy_from_slice(&number.to_le_bytes());
+        both[8..].copy_from_slice(&cut.to_le_bytes());
+        let _ = self.0.write_all(&both);
     }
 }
 
@@ -95,6 +98,12 @@ impl Progress {
 fn noted(path: &Path) -> Option<u64> {
     let bytes = std::fs::read(path).ok()?;
     Some(u64::from_le_bytes(bytes.get(..8)?.try_into().ok()?))
+}
+
+/// How many inputs before the one a worker last noted it cut, 0 if it noted none.
+fn cut_noted(path: &Path) -> u64 {
+    let Ok(bytes) = std::fs::read(path) else { return 0 };
+    bytes.get(8..16).and_then(|bytes| bytes.try_into().ok()).map_or(0, u64::from_le_bytes)
 }
 
 /// What a process's exit says about how it went, or None if it was asked to stop or succeeded.
@@ -488,6 +497,8 @@ fn tree_use(listed: &str, id: u32, tree: bool) -> Option<(u64, Duration)> {
 /// What fuzzing one target found.
 pub(crate) struct Outcome {
     pub(crate) inputs: u64,
+    /// How many of `inputs` its target cut to a bound its docs give before running them.
+    pub(crate) cut: u64,
     /// Each kind of failure once, with every input that failed that way, in order: the first is
     /// the one cut down and kept, and the rest say how widespread it is, where a list of firsts
     /// alone left a second failure of a kind unseen.
@@ -573,7 +584,7 @@ impl Run<'_> {
         crate::owned::own(&folder).map_err(|err| format!("{}: {err}", folder.display()))?;
         let progress = folder.join(self.target.name);
         let said = folder.join(format!("{}.stderr", self.target.name));
-        let mut outcome = Outcome { inputs: 0, failures: Vec::new() };
+        let mut outcome = Outcome { inputs: 0, cut: 0, failures: Vec::new() };
         let mut next = 0_u64;
         while next < inputs && deadline.is_none_or(|deadline| Instant::now() < deadline) {
             let _ = std::fs::remove_file(&progress);
@@ -587,6 +598,7 @@ impl Run<'_> {
             // only inputs before the one it last noted are done, and the one it failed on: one it
             // was stopped in at the deadline isn't counted, nor one it never got to.
             let reached = noted(&progress).unwrap_or(next);
+            outcome.cut += cut_noted(&progress);
             let Some(failure) = failure else {
                 outcome.inputs = reached;
                 break;
@@ -661,7 +673,7 @@ mod tests {
     /// standard error is kept with it, for the first few of a kind.
     #[test]
     fn every_failing_input_is_counted_under_its_kind() {
-        let mut outcome = Outcome { inputs: 0, failures: Vec::new() };
+        let mut outcome = Outcome { inputs: 0, cut: 0, failures: Vec::new() };
         let mut failing =
             vec![(Failure::Wrong, 2), (Failure::Crashed, 4), (Failure::Wrong, 5), (Failure::Wrong, 9)];
         failing.extend((20..30).map(|input| (Failure::Wrong, input)));
@@ -722,19 +734,19 @@ mod tests {
         assert_eq!(heard.from(None), 0);
         say("starting\n");
         let mut noting = Progress::create(&progress).unwrap();
-        noting.note(0);
+        noting.note(0, 0);
         assert!(heard.check(&progress, &said));
         say("0 runs\n");
         assert!(!heard.check(&progress, &said));
         say("0 is done\n");
-        noting.note(1);
+        noting.note(1, 0);
         say("1 fails\n");
         assert!(heard.check(&progress, &said));
         // Seen noted: its part starts where the file was before, which holds 0's last line.
         assert_eq!(heard.from(Some(1)), u64::try_from("starting\n0 runs\n".len()).unwrap());
         // Never seen noted, as when it fails at once: where the file was at the last check, which
         // was before 2 was noted.
-        noting.note(2);
+        noting.note(2, 0);
         say("2 fails at once\n");
         assert_eq!(
             heard.from(Some(2)),
@@ -780,7 +792,7 @@ mod tests {
     /// Only inputs a worker finished are counted: every one when it notes the end, those before the
     /// one it was stopped in at the deadline, and none when it ends having noted nothing, as a
     /// worker that dies at its start does. Counting the input it last noted, done or not, read a
-    /// worker that ran nothing as one input run.
+    /// worker that ran nothing as one input run. What it cut of them is counted from its note.
     #[cfg(unix)]
     #[test]
     fn only_inputs_a_worker_finished_are_counted() {
@@ -801,17 +813,20 @@ mod tests {
             };
             let outcome = run.until(seconds, 3).unwrap();
             assert!(outcome.failures.is_empty(), "{name}");
-            outcome.inputs
+            (outcome.inputs, outcome.cut)
         };
         let all = format!("{}{}{}{}exit 0\n", note(0), note(1), note(2), note(3));
         let stopped = format!("{}{}{}sleep 30\n", note(0), note(1), note(2));
+        // Past the last of its 3, having cut 2 of them.
+        let cutting = "printf '\\003\\000\\000\\000\\000\\000\\000\\000\\002\\000\\000\\000\\000\\000\\000\\000' > \"$6\"\nexit 0\n";
         let counts = (
             counted("all", &all, None),
             counted("stopped", &stopped, Some(1)),
             counted("nothing", "exit 0\n", None),
+            counted("cutting", cutting, None),
         );
         let _ = std::fs::remove_dir_all(&dir);
-        assert_eq!(counts, (3, 2, 0));
+        assert_eq!(counts, ((3, 0), (2, 0), (0, 0), (3, 2)));
     }
 
     #[test]

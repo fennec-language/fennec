@@ -27,10 +27,10 @@
 #   doesn't promise, like `powi`, so a test of exact bits that relies on one fails here.
 #
 # A test that spends its CPU time is slow: it runs again, once, with four times as much
-# (MIRI_SLOW_SECONDS), since Tree Borrows checks each access against the tree of borrows over it
-# and takes about twice what Stacked Borrows did, which put tests that took near the limit past
-# it. One that passes then counts as passed, and is named in the report. One still over is slow:
-# it didn't run to its end, so it counts as not run, never as passed or failed.
+# (MIRI_SLOW_SECONDS), so one near the limit, or one run again under Tree Borrows, which takes
+# about twice as long (see below), still runs to its end. One that passes then counts as passed,
+# and is named in the report. One still over is slow: it didn't run to its end, so it counts as not
+# run, never as passed or failed.
 #
 # MIRI_TOOLCHAIN names the nightly (the sanitizers' unless set), MIRI_SECONDS the CPU time each
 # test gets (240 unless set), MIRI_SLOW_SECONDS what a slow one gets the second time (four times
@@ -50,16 +50,23 @@ trap 'rm -rf "$work"' EXIT
 # Isolation off, for the tests that read files and the clock. Leaks aren't undefined behavior, and
 # a test may leave a thread waiting forever, or leak on purpose, so Miri isn't told to stop on them.
 #
-# Borrows are checked by Tree Borrows, not Stacked Borrows, Miri's default. crossbeam-epoch, under
+# Borrows are checked by Stacked Borrows, Miri's default, which is the stricter of its two models
+# and the one our own code is held to. One report of it isn't ours: crossbeam-epoch, under
 # crossbeam-deque, which the pool's workers steal work through, finds each participant from the
 # entry it holds in a list by the entry's address (`Local::element_of`), a reference to the field
 # taken as one to the struct around it. Stacked Borrows refuses that, as a tag made for the field's
-# 8 bytes used for all of it; Tree Borrows allows it, and the crossbeam maintainers hold that epoch
-# is sound under Tree Borrows and check it that way. Once idle workers looked for work longer before
-# they slept (#2401), epoch collected often enough under Miri that the pool's tests stopped there
-# every night, in a crate that isn't ours, with nothing of ours to fix.
-flags="-Zmiri-disable-isolation -Zmiri-ignore-leaks -Zmiri-tree-borrows"
+# 8 bytes used for all of it (crossbeam-rs/crossbeam#545). Tree Borrows allows it, and the crossbeam
+# maintainers hold that epoch is sound under Tree Borrows and check it that way. Once idle workers
+# looked for work longer before they slept (#2401), epoch collected often enough under Miri that
+# the pool's tests stopped there every night, with nothing of ours to fix.
+#
+# So a test whose every report of undefined behavior is that one, at `element_of`, runs again under
+# Tree Borrows, and counts as passed only if that run is clean. Its report names #545 and says it
+# was run again. Any other undefined behavior, or that one beside another, is still a failure, and
+# so is the run again if it finds any.
+flags="-Zmiri-disable-isolation -Zmiri-ignore-leaks"
 [ -n "${MIRI_SEED:-}" ] && flags="$flags -Zmiri-seed=$MIRI_SEED"
+tree_flags="$flags -Zmiri-tree-borrows"
 export MIRIFLAGS="$flags"
 miri() { cargo "+$toolchain" miri "$@"; }
 
@@ -137,21 +144,40 @@ if [ "$outcome" != UB ]; then
   cat "$log"
   exit 1
 fi
-# Runs test `$name` of `$target` with `$1` seconds of CPU, and says what it came to.
+# Runs test `$name` of `$target` with `$1` seconds of CPU and Miri's flags `$2`, `$flags` unless
+# given, and says what it came to.
 run_one() {
   # shellcheck disable=SC2086
-  WITHIN_WALL=$(($1 * 3)) .github/scripts/within.sh "$1" \
+  MIRIFLAGS=${2:-$flags} WITHIN_WALL=$(($1 * 3)) .github/scripts/within.sh "$1" \
     cargo "+$toolchain" miri test --locked -q -p $target --features sanitize -- --exact "$name" > "$log" 2>&1
   classify $? "$1"
 }
-passed=0 bad=0 longer=0 slow=0
-: > "$work/outcomes"
-while IFS='|' read -r target name; do
-  run_one "$seconds"
+# Runs the test with `$1` flags, and if it's slow, once more with `slow_seconds`.
+run_with_room() {
+  run_one "$seconds" "$1"
   if [ "$outcome" = slow ] && [ "$slow_seconds" -gt "$seconds" ]; then
     echo "slow $name: again with $slow_seconds s"
-    run_one "$slow_seconds"
+    run_one "$slow_seconds" "$1"
     [ "$outcome" = passed ] && { longer=$((longer + 1)); echo "longer|$target|$name|" >> "$work/outcomes"; }
+  fi
+}
+# Whether every report of undefined behavior in `$log` is crossbeam-epoch's at `Local::element_of`
+# (crossbeam-rs/crossbeam#545), its first frame, with at least one.
+only_epochs_element_of() {
+  local reports at_element_of
+  reports=$(grep -c 'error: Undefined Behavior' "$log")
+  at_element_of=$(grep -cE '^ *0: <crossbeam_epoch::internal::Local as crossbeam_epoch::sync::list::IsElement<crossbeam_epoch::internal::Local>>::element_of *$' "$log")
+  [ "$reports" -gt 0 ] && [ "$reports" -eq "$at_element_of" ]
+}
+passed=0 bad=0 longer=0 slow=0 epoch=0
+: > "$work/outcomes"
+while IFS='|' read -r target name; do
+  run_with_room "$flags"
+  if [ "$outcome" = UB ] && only_epochs_element_of; then
+    echo "UB $name: only crossbeam-epoch's element_of (crossbeam-rs/crossbeam#545), again under Tree Borrows"
+    run_with_room "$tree_flags"
+    [ "$outcome" = passed ] && { epoch=$((epoch + 1)); echo "epoch|$target|$name|" >> "$work/outcomes"; }
+    [ "$outcome" = passed ] || reason="under Tree Borrows, after crossbeam-epoch's element_of (crossbeam-rs/crossbeam#545) under Stacked Borrows: $reason"
   fi
   [ "$outcome" = slow ] && slow=$((slow + 1))
   echo "$outcome|$target|$name|$reason" >> "$work/outcomes"
@@ -170,13 +196,14 @@ done < "$work/mine"
 {
   echo "## Miri, shard $shard"
   echo
-  echo "$passed of $total tests passed, with \`$MIRIFLAGS\`: $longer of them with $slow_seconds s of CPU, past $seconds s. $slow slow, not run to their end."
-  for outcome in UB deadlock failed slow unsupported longer; do
+  echo "$passed of $total tests passed, with \`$flags\`: $longer of them with $slow_seconds s of CPU, past $seconds s, and $epoch of them again with \`-Zmiri-tree-borrows\`, as their only undefined behavior under Stacked Borrows was crossbeam-epoch's \`Local::element_of\` (crossbeam-rs/crossbeam#545). $slow slow, not run to their end."
+  for outcome in UB deadlock failed slow unsupported longer epoch; do
     count=$(grep -c "^$outcome|" "$work/outcomes")
     [ "$count" -eq 0 ] && continue
     echo
     case "$outcome" in
       longer) echo "### passed with $slow_seconds s: $count" ;;
+      epoch) echo "### passed under Tree Borrows, run again after crossbeam-epoch's element_of (crossbeam-rs/crossbeam#545): $count" ;;
       *) echo "### $outcome: $count" ;;
     esac
     echo

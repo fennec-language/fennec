@@ -12,6 +12,10 @@
 #   sample missed (2026-11-21): a copy that mustn't see a change, a put under a lock that keeps
 #   nothing more, and an index into a big array; and a failed lock's block putting back what it
 #   changed, of every kind, an enum's and two values' at once (2026-11-22);
+# - and by name, `cli::`'s tests of what each kit holds: what's handed to a kit, what comes back to
+#   it, and `kit.lock`. They're the only tests of `fennec-check`'s `holds.rs`, a security boundary,
+#   which needs a kit beside the program and `kit.lock` to test, so without them no mutant there
+#   was caught (2026-11-28);
 # - `fennec`'s own unit tests. For a mutant in `fennec` itself, that's its set: its other tests
 #   take 19 minutes.
 #
@@ -48,6 +52,21 @@ end_to_end+=' | test(=llvm::a_failure_out_of_a_lock_puts_back_every_kind_of_fiel
 end_to_end+=' | test(=llvm::a_failure_out_of_a_lock_puts_back_an_enum_field)'
 end_to_end+=' | test(=llvm::a_failure_out_of_a_lock_puts_back_each_word_of_an_enum_holding_only_numbers)'
 end_to_end+=' | test(=llvm::a_crash_in_a_lock_of_two_values_puts_both_back_whatever_their_order)'
+end_to_end+=' | test(=cli::a_dependency_handed_a_capability_stops_until_update_accepts_it)'
+end_to_end+=' | test(=cli::a_capability_smuggled_through_a_generic_is_found_in_every_kit_it_reaches)'
+end_to_end+=' | test(=cli::what_a_kit_gives_back_and_still_reaches_is_handed_to_it)'
+end_to_end+=' | test(=cli::what_a_kits_source_lends_comes_back_to_it_holding_what_was_put_in)'
+end_to_end+=' | test(=cli::a_shared_value_a_kit_gives_back_comes_back_to_it)'
+end_to_end+=' | test(=cli::what_a_kit_gives_back_inside_its_own_types_comes_back_to_it)'
+end_to_end+=' | test(=cli::what_a_kit_gives_back_to_another_kits_code_is_said_as_that_codes)'
+end_to_end+=' | test(=cli::a_generator_handed_to_a_kit_may_hold_anything_the_program_does)'
+end_to_end+=' | test(=cli::an_operator_on_a_kits_type_hands_it_what_is_on_the_right_there)'
+end_to_end+=' | test(=cli::a_kits_grants_belong_to_its_source_not_its_name)'
+end_to_end+=' | test(=cli::a_function_handed_to_a_dependency_holds_what_it_captures)'
+end_to_end+=' | test(=cli::what_goes_into_a_kits_value_after_its_built_is_handed_to_it)'
+end_to_end+=' | test(=cli::functions_handles_and_failures_a_kit_is_handed_count_whatever_holds_them)'
+end_to_end+=' | test(=cli::a_function_that_calls_itself_handed_to_a_kit_checks)'
+end_to_end+=' | test(=cli::update_narrows_and_only_update_accept_widens)'
 filter="(package(fennec) & (kind(lib) | $end_to_end))"
 built=fennec
 for package in "$@"; do

@@ -2,7 +2,7 @@
 //! `ignore`, and the methods of built-in values. Methods that change a value need it held in
 //! a `mut` place.
 
-use fennec_syntax::{Arg, Diagnostic, Expr, Span};
+use fennec_syntax::{Arg, Diagnostic, Expr, ExprKind, Span};
 
 use crate::function::FnCx;
 use crate::infer::Hole;
@@ -1136,7 +1136,10 @@ fn named_help(given: &str, options: &[&str], otherwise: &str) -> String {
 
 /// The parameter's type a builtin method's argument is given, for a leading-dot case or a
 /// collection written with one, which is a case of the enum that type says, as `.Broken("bulb")`
-/// is for a `list[Light]`'s `append`. Counts `position` along the positional arguments.
+/// is for a `list[Light]`'s `append`; and for an arrow function, which is a value kept, as an item
+/// a `list[() -> int fails Shut]`'s `append` keeps, and fails as that type says (#2730). A function
+/// a builtin calls, as `remove_where`'s, isn't among its parameters: it's what the method
+/// `receiving`. Counts `position` along the positional arguments.
 fn cased_param<'p>(arg: &Arg, params: &'p [Type], position: &mut usize) -> Option<&'p Type> {
     if arg.name.is_some() {
         return None;
@@ -1144,7 +1147,8 @@ fn cased_param<'p>(arg: &Arg, params: &'p [Type], position: &mut usize) -> Optio
     *position += 1;
     let cased = crate::expect::leading_dot(&arg.value) || crate::expect::written_with_cases(&arg.value);
     let sized = |param: &&Type| matches!(param, Type::Sized(_)) && crate::expect::number_literal(&arg.value);
-    params.get(*position - 1).filter(|param| cased || sized(param))
+    let arrow = matches!(arg.value.kind, ExprKind::Lambda { .. });
+    params.get(*position - 1).filter(|param| cased || arrow || sized(param))
 }
 
 #[cfg(test)]

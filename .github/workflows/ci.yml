@@ -855,8 +855,8 @@ jobs:
               release=()
               [ "$how" = release ] && release=(--release)
               if ! .github/scripts/within.sh 300 ./target/release/fennec build "${release[@]}" "$program" -o checked > /dev/null 2> built.txt; then
-                # Anything but a failed tool or link is the backend saying what it doesn't take yet.
-                grep -qE "linking failed|failed on|couldn't run|once trimmed|panicked|didn't finish" built.txt || continue
+                # Every example builds natively, as the LLVM tests hold them to, so any failure to
+                # build is one: a skip here passed a compiler that looped, crashed or refused one.
                 echo "::error::$program didn't build in $how"; cat built.txt; failed=1; continue
               fi
               if ! nm checked | grep -q __asan_report_load; then
@@ -968,9 +968,9 @@ jobs:
             # By path, as an example and a kernel can share a name.
             name=${program%.fen}
             if ! ./target/release/fennec build "$program" -o checked > /dev/null 2> built.txt; then
-              # Anything but a failed link is the backend saying what it doesn't take yet.
-              grep -qE "linking failed|Undefined symbols|undefined reference" built.txt || continue
-              echo "::error::$name didn't link"; cat built.txt; failed=1
+              # Every example and kernel builds natively, so any failure to build is one, not only
+              # a failed link.
+              echo "::error::$name didn't build"; cat built.txt; failed=1
               continue
             fi
             built=$((built + 1))

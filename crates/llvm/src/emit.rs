@@ -5141,7 +5141,8 @@ def main(stdout: Stdout):
     stdout.print(spaces(\"a b c\"))
 ";
         let mut program = lowered(source)?;
-        let spaces = program.functions.iter_mut().find(|function| function.name == "spaces").ok_or("no `spaces`")?;
+        let spaces =
+            program.functions.iter_mut().find(|function| function.name == "spaces").ok_or("no `spaces`")?;
         for inst in spaces.blocks.iter_mut().flat_map(|block| &mut block.insts) {
             if let InstKind::Call { dest, function, args } = &inst.kind
                 && function == "byte"
@@ -5155,7 +5156,11 @@ def main(stdout: Stdout):
             }
         }
         let (units, _, _) = emit(&program)?;
-        let text = units.into_iter().find(|unit| unit.function == "spaces").map(|unit| unit.text).ok_or("no text")?;
+        let text = units
+            .into_iter()
+            .find(|unit| unit.function == "spaces")
+            .map(|unit| unit.text)
+            .ok_or("no text")?;
         // A byte is read, and none from a header's word by its own way, as an inline one was.
         assert!(text.contains("byte_read"), "{text}");
         assert!(!text.contains("byte_inline"), "{text}");

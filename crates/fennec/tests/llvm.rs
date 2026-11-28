@@ -2117,7 +2117,8 @@ fn a_with_source_s_cleanup_written_in_a_test_reads_the_caller_s_names() -> std::
     // The cleanup's `assert` holds, so the test fails with what the block failed with.
     assert!(said.contains("the test failed with Bad()"), "{said}");
     assert!(said.contains("0 passed, 1 failed"), "{said}");
-    // The same block in a `main`, where the cleanup is written in before the failure.
+    // The same block in a `main` that doesn't say what it fails with, which holds the failure as
+    // the test does (#2096).
     let dir = folder("source_cleanup_in_main")?;
     let program = dir.join("source_cleanup_in_main.fen");
     std::fs::write(&program, SOURCE_CLEANUP_IN_MAIN)?;
@@ -2172,6 +2173,65 @@ fn a_test_holds_a_source_s_failure_as_a_function_does() -> std::io::Result<()> {
     }
     Ok(())
 }
+
+/// A `main` that doesn't say what it fails with, and a bench, hold a failure leaving a `with` block
+/// as a test does: the inner generator is let go before the outer source's cleanup, which then sees
+/// it closed. Before, the cleanup was written in before the `fail`, inside the loop, and its
+/// `assert` failed (#2096).
+#[test]
+fn a_main_and_a_bench_hold_a_source_s_failure_as_a_test_does() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let main = MAIN_AND_BENCH_HOLD_GENERATORS.replace("BLOCK", "def main(stdout: Stdout):");
+    let bench = MAIN_AND_BENCH_HOLD_GENERATORS
+        .replace("BLOCK", "def main(stdout: Stdout):\n    stdout.print(\"main\")\n\nbench \"held\":");
+    for (name, source, command) in
+        [("main_holds_generators", main, "run"), ("bench_holds_generators", bench, "bench")]
+    {
+        let dir = folder(name)?;
+        let program = dir.join(format!("{name}.fen"));
+        std::fs::write(&program, source)?;
+        let ran = fennec(&[command, &program.to_string_lossy()], &dir)?;
+        std::fs::remove_dir_all(&dir)?;
+        let said =
+            format!("{}{}", String::from_utf8_lossy(&ran.stdout), String::from_utf8_lossy(&ran.stderr));
+        assert!(said.contains("`main` failed: Oops(code=1)"), "{name}: {said}");
+        assert!(!said.contains("assertion failed"), "{name}: {said}");
+    }
+    Ok(())
+}
+
+const MAIN_AND_BENCH_HOLD_GENERATORS: &str = r#"error Oops:
+    code: int
+
+error Shut:
+    name: str
+
+struct Door:
+    name: str
+
+def opened(name: str, seen: shared list[str]) -> with Door:
+    door = Door(name=name)
+    lend door except:
+        lock seen as now:
+            assert len(now) == 1
+    lock seen as ref now:
+        now.append(name)
+
+def held(name: str, seen: shared list[str]) -> Iterator[int] fails Shut:
+    if name == "":
+        fail Shut(name=name)
+    with opened(name, seen) as door:
+        yield 1
+        yield len(door.name)
+
+BLOCK
+    shared seen = list[str]()
+    with opened("outer", seen) as door:
+        for step in held("inner", seen)?:
+            fail Oops(code=step + len(door.name) * 0)
+"#;
 
 const TEST_AND_BENCH_SHARE_A_NAME: &str = r#"error Oops:
     code: int

@@ -190,6 +190,44 @@ fn strings_have_their_methods() {
     assert!(failure.is_some());
 }
 
+/// A join reads only strings: a separator or an item that's another kind of block adds nothing,
+/// rather than its header's words read as a length and a count of characters. The `runtime`
+/// fuzz target joined with a list as the separator, and slicing what that made crashed
+/// (fennec#2707).
+#[test]
+fn a_join_reads_no_block_but_a_strings_as_text() {
+    let str = Rc::new(Element::Str);
+    let tables = Tables { shapes: vec![Rc::clone(&str)], elements: vec![str], ..Tables::default() };
+    start(tables, crate::Inputs::default());
+    let list = |texts: &[&str]| with(|state| super::super::lists::list_of_strings(state, 0, texts));
+    let not_a_string = list(&["a list", "of strings"]);
+    let names = list(&["archer", "médic", "knight"]);
+    let joined = strings::join(not_a_string, names);
+    assert_eq!(text_of(joined), "archermédicknight");
+    assert_eq!(text_of(strings::slice(joined, 1, i64::MAX, 0, 0)), "rchermédicknight");
+    // The second item made another kind of block: it adds nothing either.
+    let second = super::super::lists::LIST_HEADER_WORDS + 1;
+    let name = with(|state| {
+        let block = state.heap.block_mut(u64::try_from(names).ok()?)?;
+        let name = *block.get(second)?;
+        *block.get_mut(second)? = u64::try_from(not_a_string).ok()?;
+        Some(name)
+    })
+    .unwrap();
+    let separator = with(|state| heap::text_address(state, ", "));
+    let joined = strings::join(separator, names);
+    assert_eq!(text_of(joined), "archer, , knight");
+    assert_eq!(text_of(strings::slice(joined, 1, -1, 0, 0)), "rcher, , knigh");
+    // The name goes back, so the list lets go of what it holds.
+    with(|state| {
+        *state.heap.block_mut(u64::try_from(names).ok()?)?.get_mut(second)? = name;
+        Some(())
+    })
+    .unwrap();
+    let (_, failure, _) = finish();
+    assert!(failure.is_none(), "{failure:?}");
+}
+
 /// A string that's never freed, as a literal is, has its text kept apart from those of strings that
 /// can be, read once and found again after: a free has nothing to forget while only such texts
 /// are held. A string that can be freed has its text forgotten when it is.

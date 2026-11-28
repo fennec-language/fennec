@@ -691,13 +691,56 @@ fn toml(input: &[u8]) -> Result<(), String> {
     crate::llvm::read_natively("toml", text(input).as_bytes()).map(|_| ())
 }
 
-/// A regular expression against a text. The first line of the input is the pattern.
+/// How many inputs this process's targets have cut to a bound their docs give, as `regex` cuts a
+/// text to `find_all`'s.
+static CUT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// How many inputs this process has cut, each to its target's bound.
+pub(crate) fn cut() -> u64 {
+    CUT.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// The bound a target cuts inputs to, for the line saying how many it cut: only a target that
+/// can cut one has it, so a cut is never left unsaid.
+pub(crate) fn cut_for(name: &str) -> Option<&'static str> {
+    (name == "regex").then_some("the find_all bound")
+}
+
+/// The most a `find_all` the `regex` target runs may cost, as its pattern's size times its text's
+/// length squared. `std.re` says going through every match can take that long, as Rust's `regex`
+/// does, and to bound a text from outside. The slowest pattern measured for each unit, 300 `a`s as
+/// alternatives repeated, `(?:a|a|...)*b|a`, on a run of `a`s, takes 3.3 ns a unit in a release
+/// build, so at most about a second here. #2707's input cost 330 billion, and took 4 s to 6 s.
+const MOST_FIND_ALL: u128 = 300_000_000;
+
+/// The longest start of `subject`, cut at a character, that a `find_all` of `regex` goes through
+/// within `MOST_FIND_ALL`.
+fn within_find_all_bound<'s>(regex: &fennec_re::Regex, subject: &'s str) -> &'s str {
+    let size = (regex.size() as u128).max(1);
+    let most = usize::try_from((MOST_FIND_ALL / size).isqrt()).unwrap_or(usize::MAX);
+    if subject.len() <= most {
+        return subject;
+    }
+    let mut end = most;
+    while !subject.is_char_boundary(end) {
+        end -= 1;
+    }
+    subject.get(..end).unwrap_or_default()
+}
+
+/// A regular expression against a text. The first line of the input is the pattern. A text a
+/// `find_all` could take longer than `MOST_FIND_ALL` to go through is cut to its start that
+/// doesn't, and counted, so the pattern is still run.
 #[expect(clippy::unnecessary_wraps, reason = "every target has the same signature")]
 fn regex(input: &[u8]) -> Result<(), String> {
     let whole = text(input);
     let (pattern, subject) = whole.split_once('\n').unwrap_or((&whole, "aaaa bbbb é🦊 1234"));
     let Ok(regex) = fennec_re::Regex::new(pattern) else { return Ok(()) };
-    let _ = regex.find_all(subject);
+    let within = within_find_all_bound(&regex, subject);
+    if within.len() < subject.len() {
+        CUT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+    let _ = regex.find_all(within);
     Ok(())
 }
 
@@ -724,6 +767,41 @@ mod tests {
             assert_eq!(find(target.name).map(|found| found.name), Some(target.name));
         }
         assert!(find("no such target").is_none());
+    }
+
+    /// What a `find_all` of `regex` on `subject` may cost, as `std.re`'s bound puts it.
+    fn find_all_cost(regex: &fennec_re::Regex, subject: &str) -> u128 {
+        let length = subject.len() as u128;
+        regex.size() as u128 * length * length
+    }
+
+    /// #2707's input, a pattern that can match empty on 20,000 `a`s, took 6 s in a release build,
+    /// as `std.re` says `find_all` can, and got stuck in the checked one. Its text is cut to the
+    /// bound, and counted, and the pattern runs on what's left. If it runs whole again, the bound
+    /// has changed.
+    #[test]
+    fn an_input_past_the_find_all_bound_is_cut_to_it_and_counted() {
+        let kept =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("found/regex/find_all_past_its_bound");
+        let input = std::fs::read(kept).unwrap();
+        let whole = String::from_utf8(input.clone()).unwrap();
+        let (pattern, subject) = whole.split_once('\n').unwrap();
+        let regex = fennec_re::Regex::new(pattern).unwrap();
+        assert!(find_all_cost(&regex, subject) > super::MOST_FIND_ALL);
+        let within = super::within_find_all_bound(&regex, subject);
+        assert!(subject.starts_with(within) && !within.is_empty());
+        assert!(find_all_cost(&regex, within) <= super::MOST_FIND_ALL);
+        assert!(find_all_cost(&regex, subject.get(..=within.len()).unwrap()) > super::MOST_FIND_ALL);
+        let before = super::cut();
+        assert_eq!((find("regex").unwrap().run)(&input), Ok(()));
+        assert!(super::cut() > before, "its text was run whole, not cut");
+        // A text within the bound is run whole, and isn't counted.
+        assert_eq!(super::within_find_all_bound(&regex, "aaaa"), "aaaa");
+        // A cut never splits a character.
+        let foxes = "🦊".repeat(10_000);
+        assert!(super::within_find_all_bound(&regex, &foxes).chars().all(|fox| fox == '🦊'));
+        assert_eq!(super::cut_for("regex"), Some("the find_all bound"));
+        assert_eq!(super::cut_for("json"), None);
     }
 
     #[test]

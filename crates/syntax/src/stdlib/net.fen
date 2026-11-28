@@ -1,8 +1,8 @@
 ## `std.net`: the network, through the `Net` capability, which `main` names like `Fs`. Every
 ## call waits until it's done, with no `async`: a server gives each connection its own
 ## `parallel` task. `net.connect(host, port)` gives a `Connection` and `net.listen(port)` a
-## `Server`, and `server.serve(respond)` answers HTTP with a function or a `Router`. Connecting
-## gives up after 30 seconds unless `timeout=` says otherwise.
+## `Server`, and `server.serve(respond)` answers HTTP with a function. Connecting gives up after
+## 30 seconds unless `timeout=` says otherwise.
 ##
 ## `Connection`, `Server` and `UdpSocket` are `shared`: a second name for one is the same socket.
 ## Each manages its own sides, so it takes no lock. Each is lent by a `with`, `net.connect`,
@@ -287,21 +287,21 @@ export shared Server:
         _ = signals
         self._stop_on(grace)
 
-    ## Answers HTTP/1.1 with `respond`, a function or a `Router`, each connection its own task,
-    ## until the server is closed. A connection is kept open for more requests unless either side
+    ## Answers HTTP/1.1 with `respond`, each connection its own task, until the server is closed.
+    ## A `Router` is served as `server.serve((request) => router.respond(request))`. A connection is kept open for more requests unless either side
     ## says to close it. Each request, head and body, has to come whole within `timeout`, however
     ## steadily its bytes come, or the connection's closed: a client sending a byte at a time can't
     ## hold it open for longer. So a server taking big uploads over slow links gives a longer
     ## `timeout`. A request that's too big, or isn't HTTP, is answered with the 4xx status that
     ## says so, without calling `respond`. Given `until=signals`, it stops when the program's asked
     ## to, as `stop_on` says: requests being answered are finished, within `grace`, and then it
-    ## returns. A function `respond` may fail: the request it failed on is answered 500, saying
+    ## returns. `respond` may fail: the request it failed on is answered 500, saying
     ## only that the server couldn't answer it, and the connection and the server carry on. The
     ## failure goes to `log` as an error, or, with no `log`, to standard error as the runtime
     ## writes a crash's report: its method, its path and the failure's message, on one line.
     def serve[E: Worded](
         self,
-        respond: Router | (Request) -> Response fails E,
+        respond: (Request) -> Response fails E,
         timeout = 30s,
         until: Signals? = None,
         grace = 20s,
@@ -309,18 +309,8 @@ export shared Server:
     ):
         if until is not None:
             self.stop_on(until, grace=grace)
-        answer = answerer[E](respond)
         for connection in parallel(self):
-            _ = answer_all(connection, answer, timeout, log)
-
-## The function `serve` answers each request with: the one it was given, or its router's.
-def answerer[E: Worded](respond: Router | (Request) -> Response fails E) -> (
-    Request
-) -> Response fails E:
-    if respond is Router:
-        router = respond
-        return (request) => router.respond(request)
-    return respond
+            _ = answer_all(connection, respond, timeout, log)
 
 ## What a server answers a request its function failed on with, saying nothing of why: the
 ## failure's words are for the program's log, not for the client.
@@ -429,7 +419,8 @@ NOT_FOUND = Response(status=404, body="there's nothing here".encode())
 ## assert router.respond(Request(method="GET", path="/elsewhere")).status == 404
 ## ```
 ##
-## `server.serve(router)` answers each request a server gets with it.
+## `server.serve((request) => router.respond(request))` answers each request a server gets with
+## it.
 ##
 ## A route's `{name}` matches one segment of the path. `router.get(path, handler)`, and `post`,
 ## `put`, `patch` and `delete`, add a route checked where it's written: the handler takes each

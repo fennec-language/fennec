@@ -310,7 +310,7 @@ fn a_function_handed_to_a_generic_method_takes_what_it_captures_across() {
         def main(net: Net, stdout: Stdout) fails NetError:\n    kept = Kept(text=\"hi\")\n    mine = Mine(n=0)\n    \
         def item(request: Request, id: int) -> Response:\n        return Response(status=200, body=f\"{kept.text}{id}{request.path}\".encode())\n    \
         mut router = Router()\n    router.get(\"/n/{id}\", item)\n    \
-        with net.listen(0)? as server:\n        server.serve(router)\n    stdout.print(mine.n)\n";
+        with net.listen(0)? as server:\n        server.serve((request) => router.respond(request))\n    stdout.print(mine.n)\n";
     crosses(routed, &["Kept"], &["Mine"]).unwrap();
     let pooled = "from std.concurrent import Crashed, PoolError, pool\n\n\
         struct Kept:\n    level: int\n\n\

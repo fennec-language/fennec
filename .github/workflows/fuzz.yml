@@ -148,6 +148,11 @@ jobs:
             cargo build --release --locked -p fennec-fuzz
             cp target/release/fennec-fuzz fennec-fuzz
           fi
+      # A read of freed memory has to be reported, so a job whose sanitizer isn't on fails here
+      # rather than passing having checked nothing.
+      - name: AddressSanitizer is on
+        if: matrix.name == 'AddressSanitizer'
+        run: .github/scripts/asan-selfcheck.sh
       - name: Fuzz every target
         id: fuzz
         env:

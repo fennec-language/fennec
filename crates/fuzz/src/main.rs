@@ -171,9 +171,11 @@ fn worker(name: &str, seed: &str, (first, end): (&str, &str), progress: &Path) -
     let mut progress = supervise::Progress::create(progress)?;
     Ok(on_big_stack(move || {
         for number in first..end {
-            progress.note(number);
+            progress.note(number, targets::cut());
             (target.run)(&mutate::input(&corpus, target.tokens, seed, number))?;
         }
+        // Past the last, so the supervisor counts every one as done.
+        progress.note(end, targets::cut());
         Ok(())
     }))
 }
@@ -284,7 +286,10 @@ fn run(args: &[&str]) -> Result<ExitCode, String> {
         let run = supervise::Run { fennec_fuzz: &fennec_fuzz, target, seed: options.seed, stuck };
         let outcome =
             run.until(options.seconds, options.inputs).map_err(|err| format!("{}: {err}", target.name))?;
-        println!("{}: {} inputs, {} failures", target.name, outcome.inputs, outcome.failures.len());
+        let cut = targets::cut_for(target.name)
+            .map(|bound| format!(", {} cut to {bound}", outcome.cut))
+            .unwrap_or_default();
+        println!("{}: {} inputs, {} failures{cut}", target.name, outcome.inputs, outcome.failures.len());
         for failed in outcome.failures {
             found_any = true;
             println!("{} {}: {}", target.name, failed.failure, how_many(&failed.inputs, outcome.inputs));

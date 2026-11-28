@@ -28,9 +28,9 @@
 ## `borrow()` each lend one to a block, waiting up to `wait=`, `30s` unless it's set, for one to
 ## come free. Its connections are TLS unless `tls=False` says otherwise.
 ##
-## Underneath, `startup`, `password` and `terminate` give the bytes a client sends, and a `PgReader`
-## is fed the bytes a server sends and gives back each whole message, with no network of their
-## own, so the same code runs against a socket or against bytes a test wrote.
+## Inside this module, which a program doesn't call into, what a client sends is made as bytes
+## and what a server sends is read from bytes, with no network of their own, so the same code
+## runs against a socket or against bytes a test wrote.
 
 from std import base64, crypto
 from std.concurrent import Pool, Timeout, pool

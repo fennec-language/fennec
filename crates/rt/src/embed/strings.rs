@@ -424,7 +424,7 @@ fn ascii_part(state: &mut State, address: i64, from: i64, to: i64) -> Option<i64
         usize::try_from(at.clamp(0, length)).unwrap_or(0)
     };
     let from = bound(from, 0);
-    // A range that ends before it starts is empty, as `ascii_part_of` takes it.
+    // A range that ends before it starts is empty.
     let to = bound(to, length).max(from);
     let size = to - from;
     if size == 1 {
@@ -905,7 +905,9 @@ pub(super) fn ascii_part_of(
     (from, to): (usize, usize),
     chars: u64,
 ) -> Option<i64> {
-    let kept = to - from;
+    // A part that ends before it starts is no part. Only a string whose header miscounts its
+    // characters gives one, and that's a bug, but not one to read past the string for.
+    let kept = to.checked_sub(from)?;
     if kept == 0 {
         return Some(text_from_bytes(state, &[], 0));
     }
@@ -1018,9 +1020,16 @@ pub extern "C" fn join(separator: i64, list: i64) -> i64 {
     }
     super::made_with("fennec_str_join", |state| {
         let block = |address: u64| state.heap.block(address).unwrap_or_default();
-        let between = u64::try_from(separator).map_or(&[][..], block);
+        // Only a string's block is read as text, as `join_headers` reads its separator. Another
+        // block's words 2 and 3 aren't a length and a count of characters, and the joined string
+        // would count characters its bytes don't hold, which slicing it went past (fennec#2707).
+        let text = |address: u64| {
+            let found = block(address);
+            if super::heap::is_text(state, found) { found } else { &[][..] }
+        };
+        let between = u64::try_from(separator).map_or(&[][..], text);
         let items = super::lists::items(u64::try_from(list).map_or(&[][..], block), 1);
-        let parts: Vec<&[u64]> = items.iter().map(|item| block(*item)).collect();
+        let parts: Vec<&[u64]> = items.iter().map(|item| text(*item)).collect();
         let bytes = parts.iter().map(|part| lengths(part).0).sum::<usize>()
             + lengths(between).0 * parts.len().saturating_sub(1);
         // Made here rather than taken from the heap, which the parts are borrowed from.

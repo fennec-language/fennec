@@ -65,10 +65,14 @@ main_ci=0
 "$here/main-ci.sh" "$repository" || main_ci=1
 # The weekly sweep (`sweep-branches.yml`) deletes the branches nothing needs, so past 25 something
 # is keeping them, or it isn't running: a warning, not a failed night.
-branches=$(gh api --paginate "repos/$repository/branches?per_page=100" --jq 'length' 2> /dev/null \
-  | awk '{ total += $1 } END { print total + 0 }')
-if [ "$branches" -gt 25 ]; then
-  echo "warning: $repository has $branches branches, more than 25: https://github.com/$repository/branches"
+# Read by an assignment: through a pipe, a call that failed counted 0, and the warning never came.
+if pages=$(gh api --paginate "repos/$repository/branches?per_page=100" --jq 'length' 2> /dev/null); then
+  branches=$(awk '{ total += $1 } END { print total + 0 }' <<< "$pages")
+  if [ "$branches" -gt 25 ]; then
+    echo "warning: $repository has $branches branches, more than 25: https://github.com/$repository/branches"
+  fi
+else
+  echo "warning: $repository's branches couldn't be counted, so whether it has more than 25 isn't known"
 fi
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT

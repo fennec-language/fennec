@@ -5135,6 +5135,54 @@ def main(stdout: Stdout):
         Ok(())
     }
 
+    /// A loop over a text parameter's bytes loads each where the text is, in its block or in the
+    /// parameter's own header, rather than shifting it out of one of the header's words. A program
+    /// can't name `intrinsics.text_byte`, so the call to `byte` is made it once lowered.
+    #[test]
+    fn a_text_parameters_bytes_are_loaded_not_shifted_out() -> Result<(), String> {
+        let source = "\
+def byte(text: str, at: int) -> int:
+    return at
+
+def spaces(text: str) -> int:
+    mut found = 0
+    mut at = 0
+    while at < len(text):
+        if byte(text, at) == 32:
+            found += 1
+        at += 1
+    return found
+
+def main(stdout: Stdout):
+    stdout.print(spaces(\"a b c\"))
+";
+        let mut program = lowered(source)?;
+        let spaces =
+            program.functions.iter_mut().find(|function| function.name == "spaces").ok_or("no `spaces`")?;
+        for inst in spaces.blocks.iter_mut().flat_map(|block| &mut block.insts) {
+            if let InstKind::Call { dest, function, args } = &inst.kind
+                && function == "byte"
+            {
+                inst.kind = InstKind::Builtin {
+                    dest: *dest,
+                    name: "intrinsics.text_byte".to_owned(),
+                    args: args.clone(),
+                    changes: false,
+                };
+            }
+        }
+        let (units, _, _) = emit(&program)?;
+        let text = units
+            .into_iter()
+            .find(|unit| unit.function == "spaces")
+            .map(|unit| unit.text)
+            .ok_or("no text")?;
+        // A byte is read, and none from a header's word by its own way, as an inline one was.
+        assert!(text.contains("byte_read"), "{text}");
+        assert!(!text.contains("byte_inline"), "{text}");
+        Ok(())
+    }
+
     #[test]
     fn a_change_elsewhere_in_a_file_leaves_a_functions_text_alone() -> Result<(), String> {
         let later = |gap: &str| {

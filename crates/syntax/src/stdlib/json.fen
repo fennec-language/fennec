@@ -2113,7 +2113,9 @@ def explained[T: Deserializable](
     mut src = JsonReader(_source=text, _names=names, _extra=extra, _explain=True)
     return read_value[T](ref src)?
 
-## Writes `value` as JSON to `out`, any `Writer` from `std.io`, as `dumps` gives it.
+## Writes `value` as JSON to `out`, any `Writer` from `std.io`, as `dumps` gives it: on one
+## line, or with `indent=` a number, each item and field on a line of its own, that many spaces
+## deeper than what holds it.
 ##
 ## ```fennec
 ## from std import json

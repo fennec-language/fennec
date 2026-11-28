@@ -59,6 +59,13 @@ echo 'llvm: 50 inputs, 0 failures' > "$work/fuzz.txt"
 floor --fuzz fuzz-job "$work/fuzz.txt"
 [ $? -eq 1 ] || fail "a target with no line passed"
 grep -qx 'floor: fuzz-job/lexer did 0 inputs, under its floor of 1000' "$work/said" || fail "a target with no line didn't count as 0: $(cat "$work/said")"
+# A line that says how many inputs were cut to a bound still says how many ran.
+cat > "$work/fuzz.txt" << 'EOF'
+lexer: 2400000 inputs, 0 failures
+llvm: 9 inputs, 0 failures, 5 cut to the find_all bound
+EOF
+floor --fuzz fuzz-job "$work/fuzz.txt" || fail "a line with its cuts after it fell under its floor: $(cat "$work/said")"
+grep -qx 'floor: fuzz-job/llvm did 9 inputs (at least 5)' "$work/said" || fail "the line with cuts: $(cat "$work/said")"
 floor --fuzz no-such-job "$work/fuzz.txt"
 [ $? -eq 2 ] || fail "a prefix with no floors didn't exit 2"
 

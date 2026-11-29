@@ -948,6 +948,8 @@ fn int_arithmetic(op: BinOp, a: i64, b: i64, span: Span) -> Ran<Value> {
         BinOp::FloorDiv => {
             a.checked_div_euclid(b).map(|q| if b.is_negative() && a.rem_euclid(b) != 0 { q - 1 } else { q })
         }
+        // Anything `% -1` is 0, the lowest int too, as the compiled program has it (#2823).
+        BinOp::Mod if b == -1 => Some(0),
         BinOp::Mod => a.checked_rem_euclid(b).map(|r| if b.is_negative() && r != 0 { r + b } else { r }),
         BinOp::Pow => {
             let Ok(exponent) = u32::try_from(b) else {
@@ -963,6 +965,35 @@ fn int_arithmetic(op: BinOp, a: i64, b: i64, span: Span) -> Ran<Value> {
     result.map(Value::Int).ok_or_else(|| overflow(span))
 }
 
+/// `a % b` on floats as the compiled program works it: exact, with the sign of `b`, and 0.0 when
+/// nothing's left. Worked out from `a / b` it lost what's left: `1.0 % 0.1` was 0.0 (#2823).
+fn float_remainder(a: f64, b: f64) -> f64 {
+    let left = a % b;
+    if left == 0.0 {
+        0.0
+    } else if (left < 0.0) != (b < 0.0) {
+        left + b
+    } else {
+        left
+    }
+}
+
+/// `a // b` on floats as the compiled program and Python work it: from the exact remainder, so
+/// `(a // b) * b + a % b` is `a`. `(a / b).floor()` gave 10.0 for `1.0 // 0.1`, as the quotient
+/// rounds up to 10 before it's floored (#2823).
+fn float_floor_div(a: f64, b: f64) -> f64 {
+    let left = a % b;
+    let mut count = (a - left) / b;
+    if left != 0.0 && (left < 0.0) != (b < 0.0) {
+        count -= 1.0;
+    }
+    if count == 0.0 {
+        return 0.0_f64.copysign(a / b);
+    }
+    let floor = count.floor();
+    if count - floor > 0.5 { floor + 1.0 } else { floor }
+}
+
 fn float_arithmetic(op: BinOp, a: f64, b: f64, span: Span) -> Ran<Value> {
     if b == 0.0 && matches!(op, BinOp::Div | BinOp::FloorDiv | BinOp::Mod) {
         return fail("division by zero", span);
@@ -972,8 +1003,8 @@ fn float_arithmetic(op: BinOp, a: f64, b: f64, span: Span) -> Ran<Value> {
         BinOp::Sub => a - b,
         BinOp::Mul => a * b,
         BinOp::Div => a / b,
-        BinOp::FloorDiv => (a / b).floor(),
-        BinOp::Mod => a - b * (a / b).floor(),
+        BinOp::FloorDiv => float_floor_div(a, b),
+        BinOp::Mod => float_remainder(a, b),
         BinOp::Pow => builtins::float_power(a, b),
         _ => return not_here("this operator"),
     }))

@@ -92,11 +92,16 @@ fn checks_in(program: &Program, function: &Function, known: &Analysis, inst: &In
                 vec![CheckKind::Overflow]
             }
             (Some(Type::Int), BinOp::Pow) => vec![CheckKind::Overflow],
-            (Some(Type::Int), BinOp::FloorDiv | BinOp::Mod) => match rhs {
+            (Some(Type::Int), BinOp::FloorDiv) => match rhs {
                 Operand::Int(0) => vec![CheckKind::DivideByZero],
                 Operand::Int(-1) => vec![CheckKind::Overflow],
                 Operand::Int(_) => Vec::new(),
                 _ => vec![CheckKind::DivideByZero, CheckKind::Overflow],
+            },
+            // `% -1` is 0 for every int, so only a divisor of 0 is checked.
+            (Some(Type::Int), BinOp::Mod) => match rhs {
+                Operand::Int(0) | Operand::Local(_) => vec![CheckKind::DivideByZero],
+                _ => Vec::new(),
             },
             (Some(Type::Int), BinOp::Div) => match rhs {
                 Operand::Int(0) => vec![CheckKind::DivideByZero],

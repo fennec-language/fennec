@@ -132,6 +132,10 @@ thread_local! {
 /// How much one read takes at most.
 const READ_BYTES: usize = 16 * 1024;
 
+/// The most a connection ended to make room reads away of what its client sent before it closes:
+/// a request's head or two, never a client's whole upload (see `Conn::read_away_what_came`).
+const MADE_ROOM_READ: usize = 4 * READ_BYTES;
+
 /// Reads what's there, up to `limit` bytes, onto the end of `into`, through the thread's
 /// shared buffer.
 fn read_onto(stream: &mut TcpStream, into: &mut Vec<u8>, limit: usize) -> std::io::Result<usize> {
@@ -538,6 +542,7 @@ impl Conn {
         // Closed by its round, so its body's let go of before it waits out what's still coming.
         self.body_held.give_back();
         if self.made_room.load(Ordering::Relaxed) {
+            self.read_away_what_came();
             return;
         }
         let _ = locked(&self.stream).shutdown(std::net::Shutdown::Write);
@@ -559,6 +564,24 @@ impl Conn {
                         return;
                     }
                 }
+                Err(error) if error.kind() == ErrorKind::Interrupted => {}
+                Err(_) => return,
+            }
+        }
+    }
+
+    /// For a connection ended to make room, which closes at once as its file is wanted: reads away
+    /// what its client has sent that's here unread, without waiting, and no more than
+    /// `MADE_ROOM_READ`. Closed with that unread, it would be reset, which throws away what the
+    /// client hadn't read yet (#2747). A client still sending past the bound is reset, as the
+    /// file can't wait for it.
+    fn read_away_what_came(&self) {
+        let mut sink = [0_u8; READ_BYTES];
+        let mut read = 0;
+        while read < MADE_ROOM_READ {
+            match locked(&self.stream).read(&mut sink) {
+                Ok(0) => return,
+                Ok(more) => read += more,
                 Err(error) if error.kind() == ErrorKind::Interrupted => {}
                 Err(_) => return,
             }

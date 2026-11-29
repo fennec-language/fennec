@@ -770,10 +770,10 @@ def chunk_size(line: str) -> int?:
     mut size = 0
     mut digits = 0
     for at in range(text_size(line)):
-        b = text_byte(line, at)
-        if b == 59 or b == 32 or b == 9:
+        code = text_byte(line, at)
+        if code == 59 or code == 32 or code == 9:
             return size if digits > 0 and extensions_start(line, at) else None
-        digit = hex_digit(b) else return None
+        digit = hex_digit(code) else return None
         digits += 1
         size = min(size * 16 + digit, MOST_BODY + 1)
     return size if digits > 0 else None
@@ -781,16 +781,16 @@ def chunk_size(line: str) -> int?:
 ## Whether only spaces and tabs come before a `;` from `at` in `line`.
 def extensions_start(line: str, at: int) -> bool:
     for place in range(at, text_size(line)):
-        b = text_byte(line, place)
-        if b == 59: return True
-        if b != 32 and b != 9: return False
+        code = text_byte(line, place)
+        if code == 59: return True
+        if code != 32 and code != 9: return False
     return False
 
 ## The value of one hexadecimal digit's byte, or `None` for any other byte.
-def hex_digit(b: int) -> int?:
-    if 48 <= b <= 57: return b - 48
-    if 97 <= b <= 102: return b - 87
-    if 65 <= b <= 70: return b - 55
+def hex_digit(code: int) -> int?:
+    if 48 <= code <= 57: return code - 48
+    if 97 <= code <= 102: return code - 87
+    if 65 <= code <= 70: return code - 55
     return None
 
 ## The runtime's words for a line ended by a bare line feed, which it won't read.

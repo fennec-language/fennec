@@ -495,9 +495,10 @@ pub(crate) fn daemon_started(
     Ok(())
 }
 
-/// Stops every build daemon of the Fennec folder `home` when it's dropped, and waits until each has
-/// gone: at the end of the test that holds it, however the test ends, so one that fails leaves none
-/// to wait out `DAEMON_IDLE`, and none writes into the test's folder as it's removed.
+/// Stops every build daemon of the Fennec folder `home` when it's dropped, as `fennec daemon stop`
+/// does, which ends once each has gone: at the end of the test that holds it, however the test
+/// ends, so one that fails leaves none to wait out `DAEMON_IDLE`, and none writes into the test's
+/// folder as it's removed. One that doesn't stop fails the test, naming it.
 #[cfg(unix)]
 pub(crate) struct DaemonsStopped<'a> {
     pub(crate) home: &'a Path,
@@ -506,23 +507,31 @@ pub(crate) struct DaemonsStopped<'a> {
 #[cfg(unix)]
 impl Drop for DaemonsStopped<'_> {
     fn drop(&mut self) {
-        // One stopped already, or never started, leaves nothing to stop.
-        let _ = fennec_command()
+        // One stopped already, or never started, leaves nothing to stop. `fennec daemon stop` ends
+        // once each daemon has gone, its last writes into the Fennec folder made. Once, it ended
+        // as a daemon answered, a test's folder was removed while its daemon still wrote a report
+        // into it, and the removal stopped at the new file and left the folder behind, which
+        // failed CI's check for what tests leave (main's macOS run 46281156863).
+        let stopped = fennec_command()
             .args(["daemon", "stop"])
             .env("FENNEC_HOME", self.home)
             .env_remove("FENNEC_NO_DAEMON")
             .env("FENNEC_DAEMONS", daemons_of(self.home))
             .output();
-        // A daemon answers `stop` before it's gone: it still writes what builds left to write and
-        // checks the analyses they used again, which writes a report into the Fennec folder when
-        // one was wrong. So each is waited for. Once, a test's folder was removed while its daemon
-        // wrote that report, and the removal stopped at the new file and left the folder behind,
-        // which failed CI's check for what tests leave (main's macOS run 46281156863).
-        let noted = daemons_of(self.home);
-        let until = Instant::now() + Duration::from_mins(1);
-        while daemon_running(&noted) && Instant::now() < until {
-            std::thread::sleep(Duration::from_millis(20));
+        let (stopped, said) = match &stopped {
+            Ok(stopped) => (stopped.status.success(), String::from_utf8_lossy(&stopped.stderr).into_owned()),
+            Err(err) => (false, format!("`fennec daemon stop` didn't run: {err}")),
+        };
+        // A test that's failing already says this beside its own failure: a second panic while
+        // it unwinds would end every test at once.
+        if !stopped && std::thread::panicking() {
+            let _ = std::io::Write::write_fmt(
+                &mut std::io::stderr(),
+                format_args!("its build daemons didn't stop: {said}\n"),
+            );
+            return;
         }
+        assert!(stopped, "its build daemons didn't stop: {said}");
     }
 }
 

@@ -86,14 +86,30 @@ pub(crate) fn command(action: &str) -> ExitCode {
             }
             ExitCode::SUCCESS
         }
-        "stop" => {
-            match unix::ask_every(&home, &["stop"]).len() {
-                0 => println!("not running"),
-                1 => println!("stopped"),
-                stopped => println!("stopped {stopped} daemons"),
+        // It ends once each daemon has gone, not when it answers: one still writes what builds
+        // left to write and checks what they used again, which can write into the Fennec folder,
+        // so a script removing that folder right after would find it filled again.
+        "stop" => match unix::stop_every(&home) {
+            Ok(0) => {
+                println!("not running");
+                ExitCode::SUCCESS
             }
-            ExitCode::SUCCESS
-        }
+            Ok(1) => {
+                println!("stopped");
+                ExitCode::SUCCESS
+            }
+            Ok(stopped) => {
+                println!("stopped {stopped} daemons");
+                ExitCode::SUCCESS
+            }
+            Err(running) => {
+                eprintln!(
+                    "error: the build daemon didn't stop within {} of being asked: {running} still running",
+                    unix::STOP_WAIT_SAID
+                );
+                ExitCode::FAILURE
+            }
+        },
         "serve" => unix::serve(&home),
         _ => {
             eprintln!("error: `fennec daemon` takes `status` or `stop`");
@@ -411,6 +427,66 @@ mod unix {
                 Reply::Unreached | Reply::Unanswered => None,
             })
             .collect()
+    }
+
+    /// How long `fennec daemon stop` waits for each daemon to go once it's answered.
+    const STOP_WAIT: Duration = Duration::from_mins(1);
+    pub(super) const STOP_WAIT_SAID: &str = "a minute";
+
+    /// Stops every daemon of this build the user has running, and waits until each has gone: its
+    /// process, as its note among the user's daemons names it, or for one with no note, its
+    /// socket, which it takes away after its last write. Gives back how many it stopped, or the
+    /// processes still running once `STOP_WAIT` has passed.
+    pub(super) fn stop_every(home: &Path) -> Result<usize, String> {
+        let noted: HashMap<PathBuf, i32> = std::fs::read_dir(noted_daemons())
+            .map(|listing| {
+                listing
+                    .flatten()
+                    .filter_map(|entry| {
+                        let path = entry.path();
+                        let id = path
+                            .extension()
+                            .is_some_and(|extension| extension == "daemon")
+                            .then(|| path.file_stem()?.to_str()?.parse::<i32>().ok())??;
+                        let socket =
+                            std::fs::read_to_string(&path).ok()?.lines().next().map(PathBuf::from)?;
+                        Some((socket, id))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let stopped: Vec<(PathBuf, Option<i32>)> = sockets(home)
+            .into_iter()
+            .filter(|socket| matches!(send_at(socket, home, &["stop"], REPLY_WAIT), Reply::Answered(_)))
+            .map(|socket| {
+                let id = noted.get(&socket).copied();
+                (socket, id)
+            })
+            .collect();
+        let running = |(socket, id): &(PathBuf, Option<i32>)| match id {
+            Some(id) => process_running(*id),
+            None => socket.exists(),
+        };
+        let until = Instant::now() + STOP_WAIT;
+        while stopped.iter().any(running) && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let left: Vec<String> = stopped
+            .iter()
+            .filter(|daemon| running(daemon))
+            .map(|(socket, id)| {
+                id.map_or_else(|| format!("the one at {}", socket.display()), |id| format!("process {id}"))
+            })
+            .collect();
+        if left.is_empty() { Ok(stopped.len()) } else { Err(left.join(", ")) }
+    }
+
+    /// Whether the process `id` is running: one this user can't signal is running too.
+    fn process_running(id: i32) -> bool {
+        rustix::process::Pid::from_raw(id).is_some_and(|pid| match rustix::process::test_kill_process(pid) {
+            Ok(()) => true,
+            Err(err) => err != rustix::io::Errno::SRCH,
+        })
     }
 
     /// Sends a request to the daemon for this command's environment, waiting at most `wait` for
@@ -1315,6 +1391,13 @@ mod unix {
     /// There's no daemon here to answer.
     pub(super) fn ask_every(_: &Path, _: &[&str]) -> Vec<Outcome> {
         Vec::new()
+    }
+
+    pub(super) const STOP_WAIT_SAID: &str = "a minute";
+
+    /// There's no daemon here to stop.
+    pub(super) fn stop_every(_: &Path) -> Result<usize, String> {
+        Ok(0)
     }
 
     pub(super) fn ask_within(_: &Path, _: &[&str], _: std::time::Duration) -> Option<Outcome> {

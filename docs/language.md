@@ -81,6 +81,8 @@ for unit in units:
 
 `dict[str, int?]` is an error too: leave the key out, since not being in a dict already means missing. The same goes for optional keys and set items.
 
+A `match` takes every value of what it's over, or it's a compile error that says what's left: each case of an enum, an error or a union, both of a bool, and for a number, text, a tuple, an optional or a struct, a case that takes anything, as `case _:` or `case other:` does. A case with `if` might not be taken, so it covers nothing.
+
 A generator is used once. Passing it to a function that loops over it is its one use, and any use after that, on every way the code can go, is a compile error. A second use the compiler can't see, like one in a later round of a loop, stops the program instead.
 
 ```fennec fragment

@@ -21866,8 +21866,8 @@ def main(net: Net, stdout: Stdout):
 
 /// Every server's request bodies together have 256 MiB of room, so many clients each sending a big
 /// body at once can't take the program's memory (runtime exhaustion audit, 2026-11-20). Thirty
-/// clients each start a body of the most a body may be, 10 MiB: 25 fit, and the other 5 are
-/// answered 503 at once, unread. Once they've closed, the room's all back, and a request is answered.
+/// clients each start a body of the most a body may be, 10 MiB, half by its length and half in
+/// chunks: 25 fit, and the other 5 are answered 503 at once, unread. Once they've closed, the room's all back, and a request is answered.
 #[test]
 fn an_http_server_holds_no_more_than_its_room_for_bodies_at_once() -> std::io::Result<()> {
     use std::io::{ErrorKind, Read, Write};
@@ -21892,11 +21892,17 @@ def main(net: Net, stdout: Stdout):
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let mut server = Running(Command::new(&executable).stdout(std::process::Stdio::piped()).spawn()?);
     let port: u16 = server.first_line()?.trim().parse().map_err(|_| ErrorKind::InvalidData)?;
-    // Each starts the biggest body there may be, and sends a byte of it.
+    // Each starts the biggest body there may be, and sends a byte of it: by its length, or as one
+    // chunk that big, whose room is taken once its size is read.
     let mut started = Vec::new();
-    for _ in 0..30 {
+    for client in 0..30 {
         let mut stream = std::net::TcpStream::connect(("127.0.0.1", port))?;
-        stream.write_all(b"POST /up HTTP/1.1\r\nContent-Length: 10485760\r\n\r\nx")?;
+        let framed: &[u8] = if client % 2 == 0 {
+            b"POST /up HTTP/1.1\r\nContent-Length: 10485760\r\n\r\nx"
+        } else {
+            b"POST /up HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\na00000\r\nx"
+        };
+        stream.write_all(framed)?;
         stream.set_read_timeout(Some(std::time::Duration::from_millis(100)))?;
         started.push(stream);
     }
@@ -22009,7 +22015,8 @@ def main(net: Net, stdout: Stdout):
 }
 
 /// A native server gives a whole request, its head and body, one `timeout`, so a client sending a
-/// body a byte at a time is cut off once it passes rather than held for as long as it keeps sending.
+/// body a byte at a time is cut off once it passes rather than held for as long as it keeps sending:
+/// by its length, or in chunks of a byte each.
 #[test]
 fn a_native_server_cuts_off_a_request_sent_a_byte_at_a_time() -> std::io::Result<()> {
     use std::io::{ErrorKind, Read, Write};
@@ -22034,37 +22041,47 @@ def main(net: Net, stdout: Stdout):
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let mut server = Running(Command::new(&executable).stdout(std::process::Stdio::piped()).spawn()?);
     let port: u16 = server.first_line()?.trim().parse().map_err(|_| ErrorKind::InvalidData)?;
-    let mut trickle = std::net::TcpStream::connect(("127.0.0.1", port))?;
-    trickle.set_read_timeout(Some(std::time::Duration::from_millis(100)))?;
-    trickle.write_all(b"POST /slow HTTP/1.1\r\nContent-Length: 1000\r\n\r\n")?;
-    // A byte of the body each tenth of a second, each well within the timeout, for up to 20
-    // seconds: with only each read timed, each read gets its byte and this never ends.
-    let started = std::time::Instant::now();
-    let mut heard = Vec::new();
-    let mut closed = false;
-    while started.elapsed() < std::time::Duration::from_secs(20) {
-        if trickle.write_all(b"x").is_err() {
-            closed = true;
-            break;
-        }
-        let mut buffer = [0; 512];
-        match trickle.read(&mut buffer) {
-            Ok(0) => {
+    let framings: [(&[u8], &[u8]); 2] = [
+        (b"POST /slow HTTP/1.1\r\nContent-Length: 1000\r\n\r\n", b"x"),
+        (b"POST /slow HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n", b"1\r\nx\r\n"),
+    ];
+    for (head, piece) in framings {
+        let mut trickle = std::net::TcpStream::connect(("127.0.0.1", port))?;
+        trickle.set_read_timeout(Some(std::time::Duration::from_millis(100)))?;
+        trickle.write_all(head)?;
+        // A byte of the body each tenth of a second, each well within the timeout, for up to 20
+        // seconds: with only each read timed, each read gets its byte and this never ends.
+        let started = std::time::Instant::now();
+        let mut heard = Vec::new();
+        let mut closed = false;
+        while started.elapsed() < std::time::Duration::from_secs(20) {
+            if trickle.write_all(piece).is_err() {
                 closed = true;
                 break;
             }
-            Ok(read) => heard.extend_from_slice(&buffer[..read]),
-            Err(error) if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {}
-            Err(_) => {
-                closed = true;
-                break;
+            let mut buffer = [0; 512];
+            match trickle.read(&mut buffer) {
+                Ok(0) => {
+                    closed = true;
+                    break;
+                }
+                Ok(read) => heard.extend_from_slice(&buffer[..read]),
+                Err(error) if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {}
+                Err(_) => {
+                    closed = true;
+                    break;
+                }
             }
         }
+        let framed = String::from_utf8_lossy(head);
+        assert!(closed, "the server still held a request sent a byte at a time after 20 seconds: {framed}");
+        // Cut off at its timeout, with nothing said, rather than refused at once.
+        let said = String::from_utf8_lossy(&heard);
+        assert!(heard.is_empty(), "{framed}: {said}");
+        assert!(started.elapsed() >= std::time::Duration::from_millis(900), "{framed}: cut off at once");
     }
     drop(server);
     std::fs::remove_dir_all(&dir)?;
-    assert!(closed, "the server still held a request sent a byte at a time after 20 seconds");
-    assert!(!String::from_utf8_lossy(&heard).contains("200 OK"), "{}", String::from_utf8_lossy(&heard));
     Ok(())
 }
 

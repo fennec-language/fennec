@@ -6020,9 +6020,35 @@ fn run_held(dir: &Path, home: &Path, args: &[&str]) -> std::io::Result<Output> {
 /// How many runs the daemon of `home` has started from what it held.
 #[cfg(unix)]
 fn runs_held(dir: &Path, home: &Path) -> Option<u64> {
+    runs_held_said(dir, home).map(|(held, _)| held)
+}
+
+/// `runs_held`, with all `fennec daemon status` said.
+#[cfg(unix)]
+fn runs_held_said(dir: &Path, home: &Path) -> Option<(u64, String)> {
     let status = text(&with_daemon(dir, home, DAEMON_IDLE, &["daemon", "status"]).ok()?.stdout);
-    let Some((_, held)) = status.split_once("runs held: ") else { return Some(0) };
-    held.split_once(", and ")?.1.split_once(" run")?.0.parse().ok()
+    let Some((_, held)) = status.split_once("runs held: ") else { return Some((0, status)) };
+    let held = held.split_once(", and ")?.1.split_once(" run")?.0.parse().ok()?;
+    Some((held, status))
+}
+
+/// Runs the kit in `dir` until a run starts from what the daemon holds, at most `most` times, each
+/// printing `said`. If none does, it says what each run printed besides and what the daemon said
+/// after it: which process it is, how many requests it served, and what it holds.
+#[cfg(unix)]
+fn held_within(dir: &Path, home: &Path, most: u64, said: &str) {
+    let (before, mut seen) = runs_held_said(dir, home).unwrap();
+    for _ in 0..most {
+        let ran = run_held(dir, home, &[]).unwrap();
+        assert!(ran.status.success(), "{}", text(&ran.stderr));
+        assert_eq!(text(&ran.stdout), said, "{}", text(&ran.stderr));
+        let (held, status) = runs_held_said(dir, home).unwrap();
+        if held > before {
+            return;
+        }
+        seen = format!("{seen}--- a run, which printed besides:\n{}--- then:\n{status}", text(&ran.stderr));
+    }
+    panic!("none of {most} runs started from what was held. Before them:\n{seen}");
 }
 
 /// A program the daemon holds is the program of the path the run was given, which names every file
@@ -6149,22 +6175,8 @@ fn a_held_run_sees_what_an_embedded_folder_holds() {
     std::fs::create_dir_all(kit.join("site")).unwrap();
     std::fs::write(kit.join("site/app.css"), "body {}\n").unwrap();
     std::fs::write(kit.join("site/index.html"), "<p>hi</p>\n").unwrap();
-    let run = || {
-        let ran = run_held(&kit, &home, &[]).unwrap();
-        assert!(ran.status.success(), "{}", text(&ran.stderr));
-        text(&ran.stdout)
-    };
     // Runs until one starts from what's held, at most `most`, each printing `said`.
-    let held_within = |most: u64, said: &str| {
-        let before = runs_held(&kit, &home).unwrap();
-        for _ in 0..most {
-            assert_eq!(run(), said);
-            if runs_held(&kit, &home).unwrap() > before {
-                return;
-            }
-        }
-        panic!("none of {most} runs started from what was held");
-    };
+    let held_within = |most: u64, said: &str| held_within(&kit, &home, most, said);
     held_within(3, "app.css 8\nindex.html 10\n");
 
     // An editor's save: the folder's time changes, and the kit is run at once.
@@ -6214,17 +6226,7 @@ fn a_held_run_sees_a_link_in_an_embedded_folder_changed() {
     symlink("../data/v1.txt", site.join("pinned.txt")).unwrap();
     symlink("../data/a", site.join("shelf")).unwrap();
     // Runs until one starts from what's held, at most three, each printing what the site holds.
-    let held_within = |said: &str| {
-        let before = runs_held(&kit, &home).unwrap();
-        for _ in 0..3 {
-            let ran = run_held(&kit, &home, &[]).unwrap();
-            assert_eq!(text(&ran.stdout), said, "{}", text(&ran.stderr));
-            if runs_held(&kit, &home).unwrap() > before {
-                return;
-            }
-        }
-        panic!("none of 3 runs started from what was held");
-    };
+    let held_within = |said: &str| held_within(&kit, &home, 3, said);
     held_within("app.css 8\ncurrent.txt 4\npinned.txt 4\nshelf/x.txt 2\n");
     std::fs::remove_file(site.join("current.txt")).unwrap();
     symlink("../data/v2.txt", site.join("current.txt")).unwrap();

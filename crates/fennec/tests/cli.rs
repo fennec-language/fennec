@@ -6319,6 +6319,70 @@ def main(stdout: Stdout):\n    mut at = 0\n    for step in range(7):\n        at
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// A run a long while between being given its program and starting it, as on a machine that slept,
+/// still starts it (#2743). By then its own sweep is due, and the program kept for every run of it,
+/// which its link leads to, is older than a sweep's ten minutes: the sweep spared the link and took
+/// the program. The run is held there, and the kept program and the last sweep's mark made old.
+#[cfg(unix)]
+#[test]
+fn a_run_long_between_given_and_started_still_starts_its_program() {
+    let dir = scratch("daemon_start_late").unwrap();
+    let home = dir.join("home");
+    let _stopped = DaemonsStopped { home: &home };
+    let kit = dir.join("k");
+    write_kit(&kit, "k", "", &[("main.fen", "def main(stdout: Stdout):\n    stdout.print(\"hi\")\n")])
+        .unwrap();
+    for _ in 0..2 {
+        let ran = run_held(&kit, &home, &[]).unwrap();
+        assert!(ran.status.success(), "{}", text(&ran.stderr));
+    }
+    let go = dir.join("go");
+    let paused = crate::executables::fennec_command()
+        .arg("run")
+        .current_dir(&kit)
+        .env("FENNEC_HOME", &home)
+        .env("FENNEC_DAEMON_IDLE", DAEMON_IDLE)
+        .env_remove("FENNEC_NO_DAEMON")
+        .env_remove("FENNEC_NO_CACHE")
+        .env_remove("CI")
+        .env("FENNEC_DAEMONS", crate::executables::daemons_of(&home))
+        .env("FENNEC_TEST_START_WAITS", &go)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let waiting = dir.join("go.waiting");
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(120);
+    while !waiting.exists() && std::time::Instant::now() < until {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert!(waiting.exists(), "the run never got to starting its program");
+    let work = home.join("work");
+    let kept: Vec<PathBuf> = std::fs::read_dir(&work)
+        .unwrap()
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.starts_with("fennec-run-kept-"))
+        })
+        .collect();
+    let [kept] = kept.as_slice() else { panic!("not one kept program beside the runs: {kept:?}") };
+    let hours_ago = std::time::SystemTime::now() - std::time::Duration::from_hours(1);
+    std::fs::File::open(kept).unwrap().set_modified(hours_ago).unwrap();
+    let swept = work.join("fennec-swept");
+    let long_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(120);
+    std::fs::write(&swept, b"").unwrap();
+    std::fs::File::open(&swept).unwrap().set_modified(long_ago).unwrap();
+    std::fs::write(&go, b"").unwrap();
+    let ran = paused.wait_with_output().unwrap();
+    assert!(ran.status.success(), "{}", text(&ran.stderr));
+    assert_eq!(text(&ran.stdout), "hi\n");
+    with_daemon(&kit, &home, DAEMON_IDLE, &["daemon", "stop"]).unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// What other commands of the same home do while a run is between its program being built and
 /// started takes nothing from under it (#2743): a cleanup of the cache and of the work folder,
 /// another run's sweep of what old runs left, and the daemon stopping. The run is held, so its

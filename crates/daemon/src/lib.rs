@@ -212,26 +212,47 @@ pub fn sweep_now_and_then(executable: &Path) {
     sweep_old_runs(executable);
 }
 
-/// Removes what earlier runs built and started, beside `executable`, once they're old enough.
+/// Removes what earlier runs built and started, beside `executable`, once they're old enough, but
+/// never what a link that stays leads to. A run's own name is a link to a program kept for every
+/// run of it, `fennec-run-kept-` and part of its hash, and that goes only once no link left beside
+/// it leads to it. Once, a run that was ten minutes between being given its program and starting
+/// it swept the kept program its own link led to, just before it started it, and found nothing
+/// there (fennec#2743): its link was spared, as `executable`, and what it led to wasn't.
 #[cfg(unix)]
 pub fn sweep_old_runs(executable: &Path) {
     let Some(folder) = executable.parent() else { return };
     let Ok(entries) = std::fs::read_dir(folder) else { return };
+    let mut old = Vec::new();
+    let mut led_to = std::collections::HashSet::new();
     for entry in entries.flatten() {
         let path = entry.path();
         let ours = path
             .file_name()
             .and_then(|name| name.to_str())
             .is_some_and(|name| name.starts_with("fennec-run-"));
-        let old = entry
+        if !ours {
+            continue;
+        }
+        let aged = entry
             .metadata()
             .and_then(|metadata| metadata.modified())
             .ok()
             .and_then(|modified| modified.elapsed().ok())
             .is_some_and(|age| age > SWEPT_AFTER);
-        if ours && old && path != executable {
-            let _ = std::fs::remove_file(&path);
+        if aged && path != executable {
+            old.push(path);
+        } else if entry.file_type().is_ok_and(|kind| kind.is_symlink())
+            && let Some(target) =
+                std::fs::read_link(&path).ok().and_then(|target| target.file_name().map(ToOwned::to_owned))
+        {
+            led_to.insert(target);
         }
+    }
+    for path in old {
+        if path.file_name().is_some_and(|name| led_to.contains(name)) {
+            continue;
+        }
+        let _ = std::fs::remove_file(&path);
     }
 }
 
@@ -555,6 +576,41 @@ mod tests {
         std::fs::File::options().write(true).open(&marker).unwrap().set_modified(a_while_ago).unwrap();
         super::sweep_now_and_then(&work.join("fennec-run-9-z-0"));
         assert!(!second.exists() && marker.exists(), "a run a while after one that swept does");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A kept program a link that stays leads to stays: the run's own, given as `executable`, and
+    /// a younger run's. One no link that stays leads to goes.
+    #[cfg(unix)]
+    #[test]
+    fn a_kept_program_a_staying_link_leads_to_outlasts_the_sweep() {
+        let dir = fennec_temp::Temp::at(
+            std::env::temp_dir().join(format!("fennec-sweeps-kept-{}", std::process::id())),
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+        let work = dir.join("work");
+        std::fs::create_dir_all(&work).unwrap();
+        let hours_ago = std::time::SystemTime::now() - std::time::Duration::from_hours(4);
+        let kept = |name: &str| {
+            let path = work.join(name);
+            std::fs::write(&path, b"a program").unwrap();
+            std::fs::File::open(&path).unwrap().set_modified(hours_ago).unwrap();
+            path
+        };
+        let link = |name: &str, to: &std::path::Path| {
+            let path = work.join(name);
+            std::os::unix::fs::symlink(to, &path).unwrap();
+            path
+        };
+        let own = kept("fennec-run-kept-own");
+        let running = link("fennec-run-9-z-0", &own);
+        let younger = kept("fennec-run-kept-younger");
+        let _younger_link = link("fennec-run-8-y-0", &younger);
+        let alone = kept("fennec-run-kept-alone");
+        super::sweep_old_runs(&running);
+        assert!(own.exists() && running.exists(), "the run's own program went");
+        assert!(younger.exists(), "a younger run's program went");
+        assert!(!alone.exists(), "a program nothing leads to stayed");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

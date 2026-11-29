@@ -867,8 +867,8 @@ fn failing_examples_fail_the_same_way_as_executables() {
 
 /// Each program in `fixtures/failing_main` has a `main` that fails, the way no example can, since
 /// each must exit 0: by `?` from a call, failing itself, and passing a task's crash up. Each ends
-/// with 1, saying why, and prints its `.out` first. CI's AddressSanitizer job runs them too, as
-/// reporting a failing `main` read its shown text after freeing it (#2752).
+/// with 1, saying why, and prints its `.out` first. CI's `asan` job runs them under the sanitizer
+/// too, as reporting a failing `main` read its shown text after freeing it (#2752).
 #[test]
 #[cfg_attr(windows, ignore = "on Windows, `llvm.rs` builds and runs the examples")]
 fn programs_whose_main_fails_end_with_one_saying_why() {

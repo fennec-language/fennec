@@ -519,7 +519,9 @@ fn narrowed_fs<D: Databases>(
         }
         return call(Capability::Fs, method, args);
     }
-    let reason = format!("it's outside what this Fs can reach: {}", limited.listed());
+    // The folders it may reach aren't named: they're whole paths, which say where the program runs
+    // and whose it is, to whatever this `Fs` was handed to, and to a client a server tells why.
+    let reason = "it's outside what this Fs can reach".to_owned();
     Ok(crate::stdlib::fs::io_failed(&crate::stdlib::fs::Fail::permission_denied(&path, reason)))
 }
 
@@ -586,6 +588,20 @@ mod tests {
             },
             other => panic!("not a File: {other:?}"),
         }
+    }
+
+    /// A path outside the folder an `Fs` was narrowed to is refused by the path as it was given,
+    /// without naming the folder: its whole path says where the program runs, and whose it is, to
+    /// whatever was handed the `Fs` (Fable 5.2's audit of 2026-11-29, finding 3).
+    #[test]
+    fn a_narrowed_fs_refuses_a_path_outside_without_naming_its_folder() {
+        let folder = scratch("unnamed");
+        let fs = fs_in(&folder);
+        let refused = format!("{:?}", call(&fs, "read_text", &[Value::str("elsewhere.txt")]));
+        assert!(refused.contains(r#"("path", Str("elsewhere.txt"))"#), "{refused}");
+        assert!(refused.contains(r#"("reason", Str("it's outside what this Fs can reach"))"#), "{refused}");
+        assert!(!refused.contains(&absolute(&folder)), "{refused}");
+        let _ = std::fs::remove_dir_all(&folder);
     }
 
     /// Every method of an `Fs` narrowed to a folder works on what's beneath it, through the
@@ -1015,7 +1031,7 @@ mod tests {
     /// An `Fs` narrowed again, through a link inside, to a folder inside, is used by the path it was
     /// narrowed to, and goes down to the folder the link led to then. Narrowed again from there, it's
     /// still beneath the first folder. A link later found on the way, wherever it points, is refused
-    /// and named, and its messages say its folder as it was written.
+    /// and said to be a link, and its messages don't name its folder, whose path is a whole one.
     #[cfg(unix)]
     #[test]
     fn an_fs_narrowed_again_keeps_the_folder_its_links_led_to_and_refuses_a_link_found_later() {
@@ -1052,8 +1068,11 @@ mod tests {
             said.contains("PermissionDenied") && said.contains("is a link now, and this Fs follows no link"),
             "{said}"
         );
-        let outside = call(&inner, "read_text", &[Value::str(&format!("{outer}/other/note.txt"))]);
-        assert!(format!("{outside:?}").contains(&format!("`{outer}/alias/deeper`")), "{outside:?}");
+        // It names the path it was given, but not its folder, which is a whole path.
+        assert!(!said.contains(&format!("`{outer}/alias/deeper`")), "{said}");
+        // A path outside is refused by the path given, naming no folder this `Fs` reaches.
+        let outside = format!("{:?}", call(&inner, "read_text", &[Value::str("elsewhere.txt")]));
+        assert!(outside.contains("outside what this Fs can reach") && !outside.contains(&outer), "{outside}");
         let _ = std::fs::remove_dir_all(&base);
     }
 

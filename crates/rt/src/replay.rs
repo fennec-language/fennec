@@ -1091,11 +1091,22 @@ impl Entries<'_> {
 }
 
 /// Starts a log at `path` with `header`, for a run recorded into it.
+///
+/// A log holds everything the run read, its secrets and its whole environment included, in the
+/// clear, so on Unix only its owner may read or change it, whatever the umask says. A file that was
+/// there already is made so too, before anything is written into it.
 pub fn start_log(path: &Path, header: &[u8]) -> std::io::Result<()> {
     let mut log = MAGIC.to_vec();
     log.extend(u32::try_from(header.len()).unwrap_or(u32::MAX).to_le_bytes());
     log.extend(header);
-    std::fs::write(path, log)
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let mut file = options.open(path)?;
+    #[cfg(unix)]
+    file.set_permissions(std::os::unix::fs::PermissionsExt::from_mode(0o600))?;
+    file.write_all(&log)
 }
 
 /// The header of the log at `path`.

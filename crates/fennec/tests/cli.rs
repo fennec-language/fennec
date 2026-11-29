@@ -6152,21 +6152,25 @@ fn runs_held_said(dir: &Path, home: &Path) -> Option<(u64, String)> {
 
 /// Runs the kit in `dir` until a run starts from what the daemon holds, at most `most` times, each
 /// printing `said`. If none does, it says what each run printed besides and what the daemon said
-/// after it: which process it is, how many requests it served, and what it holds.
+/// after it: which process it is, how many requests it served, and what it holds. A run that
+/// fails, or prints something else, is said too.
 #[cfg(unix)]
-fn held_within(dir: &Path, home: &Path, most: u64, said: &str) {
-    let (before, mut seen) = runs_held_said(dir, home).unwrap();
+fn held_within(dir: &Path, home: &Path, most: u64, said: &str) -> Result<(), String> {
+    let status = || runs_held_said(dir, home).ok_or("`fennec daemon status` said no count of runs held");
+    let (before, mut seen) = status()?;
     for _ in 0..most {
-        let ran = run_held(dir, home, &[]).unwrap();
-        assert!(ran.status.success(), "{}", text(&ran.stderr));
-        assert_eq!(text(&ran.stdout), said, "{}", text(&ran.stderr));
-        let (held, status) = runs_held_said(dir, home).unwrap();
-        if held > before {
-            return;
+        let ran = run_held(dir, home, &[]).map_err(|err| format!("a run couldn't start: {err}"))?;
+        let (printed, besides) = (text(&ran.stdout), text(&ran.stderr));
+        if !ran.status.success() || printed != said {
+            return Err(format!("a run printed `{printed}`, not `{said}`, and besides:\n{besides}"));
         }
-        seen = format!("{seen}--- a run, which printed besides:\n{}--- then:\n{status}", text(&ran.stderr));
+        let (held, now) = status()?;
+        if held > before {
+            return Ok(());
+        }
+        seen = format!("{seen}--- a run, which printed besides:\n{besides}--- then:\n{now}");
     }
-    panic!("none of {most} runs started from what was held. Before them:\n{seen}");
+    Err(format!("none of {most} runs started from what was held. Before them:\n{seen}"))
 }
 
 /// A program the daemon holds is the program of the path the run was given, which names every file
@@ -6294,7 +6298,11 @@ fn a_held_run_sees_what_an_embedded_folder_holds() {
     std::fs::write(kit.join("site/app.css"), "body {}\n").unwrap();
     std::fs::write(kit.join("site/index.html"), "<p>hi</p>\n").unwrap();
     // Runs until one starts from what's held, at most `most`, each printing `said`.
-    let held_within = |most: u64, said: &str| held_within(&kit, &home, most, said);
+    let held_within = |most: u64, said: &str| {
+        if let Err(why) = held_within(&kit, &home, most, said) {
+            panic!("{why}");
+        }
+    };
     held_within(3, "app.css 8\nindex.html 10\n");
 
     // An editor's save: the folder's time changes, and the kit is run at once.
@@ -6344,7 +6352,11 @@ fn a_held_run_sees_a_link_in_an_embedded_folder_changed() {
     symlink("../data/v1.txt", site.join("pinned.txt")).unwrap();
     symlink("../data/a", site.join("shelf")).unwrap();
     // Runs until one starts from what's held, at most three, each printing what the site holds.
-    let held_within = |said: &str| held_within(&kit, &home, 3, said);
+    let held_within = |said: &str| {
+        if let Err(why) = held_within(&kit, &home, 3, said) {
+            panic!("{why}");
+        }
+    };
     held_within("app.css 8\ncurrent.txt 4\npinned.txt 4\nshelf/x.txt 2\n");
     std::fs::remove_file(site.join("current.txt")).unwrap();
     symlink("../data/v2.txt", site.join("current.txt")).unwrap();

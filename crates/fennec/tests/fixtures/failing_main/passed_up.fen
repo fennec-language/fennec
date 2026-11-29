@@ -1,0 +1,12 @@
+# A `main` that fails with a value a call raised, passed up by `?`: its report is let go of once,
+# where the shown text was read after it was freed (#2752).
+error Bad:
+    why: str
+
+def checked(count: int) -> int fails Bad:
+    if count > 2: fail Bad(why=f"a reason long enough to need a block of its own, for {count}")
+    return count
+
+def main(stdout: Stdout) fails Bad:
+    stdout.print("before")
+    stdout.print(checked(3)?)

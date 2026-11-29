@@ -1007,7 +1007,7 @@ impl Lowering<'_> {
 }
 
 /// Where a list's method is given an item to hold, counting the list itself.
-fn item_argument(name: &str) -> Option<usize> {
+pub(super) fn item_argument(name: &str) -> Option<usize> {
     match name {
         "list.append" => Some(1),
         "list.insert" => Some(2),

@@ -136,10 +136,9 @@ pub(crate) struct FnCx<'c> {
     pub(crate) pending_bounds: Vec<(Type, Vec<String>, Span)>,
     /// Calls to `sum` whose items weren't worked out when they were checked.
     pub(crate) pending_sums: Vec<crate::sum::SumCall>,
-    /// Names read where a generator that can fail can't go, whose types weren't worked out yet
-    /// when they were read: each name, its type, where, and whether it's an arrow's own
-    /// parameter. They're looked at again once the function's types are.
-    pub(crate) pending_generators: Vec<(String, Type, Span, bool)>,
+    /// What couldn't be told about a generator that can fail as it was checked, its type not
+    /// worked out yet, looked at again once the function's types are.
+    pub(crate) pending_generators: Vec<PendingGenerator>,
     /// Every expression's type and every declared name's, as they're found.
     exprs: Vec<(Span, Type)>,
     pub(crate) names: Vec<(Span, String, Type)>,
@@ -841,21 +840,114 @@ impl<'c> FnCx<'c> {
         if !settled.held_generator_failures().is_empty() {
             self.error(failing_generator_reached(name, &settled, span, param));
         } else if !settled.is_known() {
-            self.pending_generators.push((name.to_owned(), ty.clone(), span, param));
+            let name = name.to_owned();
+            self.pending_generators.push(PendingGenerator::Read { name, ty: ty.clone(), span, param });
         }
     }
 
-    /// The names `no_failing_generator_here` couldn't tell about as they were read, now that the
-    /// function's types are worked out. One still open is a name a nested function read from the
-    /// function around it, whose type that function works out: it's handed up to it.
+    /// What `no_failing_generator_here` and `maker_given` couldn't tell about as they were
+    /// checked, now that the function's types are worked out. One still open is a name a nested
+    /// function read from the function around it, or a value it gave, whose type that function
+    /// works out: it's handed up to it.
     fn check_pending_generators(&mut self) {
-        for (name, ty, span, param) in std::mem::take(&mut self.pending_generators) {
-            let settled = self.checker.settled(&ty);
-            if !settled.held_generator_failures().is_empty() {
-                self.error(failing_generator_reached(&name, &settled, span, param));
+        for pending in std::mem::take(&mut self.pending_generators) {
+            let ty = match &pending {
+                PendingGenerator::Read { ty, .. } | PendingGenerator::Given { ty, .. } => ty,
+            };
+            let settled = self.checker.settled(ty);
+            let refused = match &pending {
+                PendingGenerator::Read { name, span, param, .. } => {
+                    (!settled.held_generator_failures().is_empty())
+                        .then(|| failing_generator_reached(name, &settled, *span, *param))
+                }
+                PendingGenerator::Given { called, param, span, .. } => self
+                    .makes_a_failing_generator(&settled, &mut Vec::new())
+                    .then(|| crate::messages::failing_generator_maker_given(called, param, *span)),
+            };
+            if let Some(refused) = refused {
+                self.error(refused);
             } else if !settled.is_known() {
-                self.checker.generators_handed_up.push((name, ty, span, param));
+                self.checker.generators_handed_up.push(pending);
             }
+        }
+    }
+
+    /// A value given where what's called declares `param` to take a function whose result it
+    /// works out itself, as `make: () -> T` (`takes_a_maker`). That function mustn't give back a
+    /// generator that can fail: the `?` in it counts the generator's failure as the function's
+    /// own, and code that can't tell a `T` is a generator may handle that with `except`, or give
+    /// it back where nothing counts it, leaving the generator's failure nowhere to go when it's
+    /// looped over (#2149). Judged once this function's types are worked out, as a value given
+    /// before a later line settles its type may be one.
+    pub(crate) fn maker_given(&mut self, called: &str, param: &ParamType, ty: &Type, span: Span) {
+        if self.takes_a_maker(&param.ty) {
+            let (called, param) = (called.to_owned(), param.name.clone());
+            self.pending_generators.push(PendingGenerator::Given { called, param, ty: ty.clone(), span });
+        }
+    }
+
+    /// Whether a parameter of this declared type takes a function whose result is, or holds, a
+    /// type parameter: one itself, one in a list or another type, or one in a generic type's
+    /// field, as `Maker[T]` holding a `() -> T`.
+    fn takes_a_maker(&mut self, declared: &Type) -> bool {
+        match declared {
+            Type::Arrow(_, returns) => returns.has_params(),
+            Type::Named(_) | Type::Generic(..)
+                if declared.has_params() && self.checker.holds_function_value(declared, &mut Vec::new()) =>
+            {
+                true
+            }
+            other => other
+                .children()
+                .into_iter()
+                .cloned()
+                .collect::<Vec<_>>()
+                .iter()
+                .any(|child| self.takes_a_maker(child)),
+        }
+    }
+
+    /// Whether a value of this type is, or holds, a function that gives back a generator that can
+    /// fail, or a function that does: an arrow function, a function by name, a generator function
+    /// that can fail, or a generic type holding a function, given one as its type. `open` holds
+    /// the functions by name being looked into, so one giving back itself is looked into once.
+    pub(crate) fn makes_a_failing_generator(&mut self, ty: &Type, open: &mut Vec<String>) -> bool {
+        let ty = self.checker.settled(ty);
+        match &ty {
+            Type::Arrow(_, returns) => {
+                let returns = self.checker.settled(returns);
+                !returns.held_generator_failures().is_empty()
+                    || self.makes_a_failing_generator(&returns, open)
+            }
+            Type::Function(key) => {
+                if open.contains(key) {
+                    return false;
+                }
+                let Some(returns) =
+                    self.checker.signature_found(key).map(|signature| signature.returns.clone())
+                else {
+                    return false;
+                };
+                if !returns.held_generator_failures().is_empty() {
+                    return true;
+                }
+                open.push(key.clone());
+                let makes = self.makes_a_failing_generator(&returns, open);
+                open.pop();
+                makes
+            }
+            Type::Generic(_, given) if self.checker.holds_function_value(&ty, &mut Vec::new()) => {
+                given.iter().any(|given| {
+                    !given.held_generator_failures().is_empty() || self.makes_a_failing_generator(given, open)
+                })
+            }
+            other => other
+                .children()
+                .into_iter()
+                .cloned()
+                .collect::<Vec<_>>()
+                .iter()
+                .any(|child| self.makes_a_failing_generator(child, open)),
         }
     }
 
@@ -1429,6 +1521,17 @@ impl<'c> FnCx<'c> {
             }
         }
     }
+}
+
+/// What couldn't be told about a generator that can fail as it was checked, its type not worked
+/// out yet.
+pub(crate) enum PendingGenerator {
+    /// A name read where a generator that can fail can't go (`FnCx::no_failing_generator_here`):
+    /// its type, where, and whether it's an arrow's own parameter.
+    Read { name: String, ty: Type, span: Span, param: bool },
+    /// A value given to `param` of what's `called`, which works out what a function it takes
+    /// gives back (`FnCx::maker_given`).
+    Given { called: String, param: String, ty: Type, span: Span },
 }
 
 /// The refusal of a name that is or holds a generator that can fail, read where its failure can't

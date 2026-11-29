@@ -1408,14 +1408,13 @@ impl FnCx<'_> {
 
     /// `except` on a call whose value is, or holds, a generator that can fail. That generator's
     /// failure is counted only where a `?` takes it out, so `except` leaves it with nowhere to go,
-    /// unless what's called is a `def` given nothing that could have made one, which gives back
-    /// only what its caller made and counted. A generator function's call runs none of its body,
-    /// so its `except` would never run; an arrow function's `?` counted the generator as its own
-    /// failure, not this function's, and so may a function a `def` is given and calls, as
-    /// `could_make_a_failing_generator` says.
+    /// unless what's called is a plain `def`, which gives back only what its caller made and
+    /// counted: no function giving back one can be given to it (`FnCx::maker_given`). A generator
+    /// function's call runs none of its body, so its `except` would never run; an arrow
+    /// function's `?` counted the generator as its own failure, not this function's.
     fn except_on_failing_generator(&mut self, value: &Expr) {
         let written = value.span;
-        let ExprKind::Call { callee, args } = &value.kind else {
+        let ExprKind::Call { callee, .. } = &value.kind else {
             self.error(crate::messages::except_on_a_generator(written));
             return;
         };
@@ -1436,90 +1435,6 @@ impl FnCx<'_> {
         let plain_def = def.is_some_and(|entry| !crate::effects::of_body(&entry.def.body).yields);
         if !plain_def {
             self.error(crate::messages::except_on_a_generator(written));
-            return;
-        }
-        let mut given: Vec<Span> = args.iter().map(|arg| arg.value.span).collect();
-        if let ExprKind::Attr { object, .. } = &callee.kind {
-            given.push(object.span);
-        }
-        let given_a_maker = given.into_iter().any(|span| {
-            let ty = self.recorded(span).map_or(Type::Unknown, |ty| self.checker.settled(&ty));
-            self.could_make_a_failing_generator(&ty, &mut Vec::new())
-        });
-        if given_a_maker {
-            self.error(crate::messages::except_on_a_call_given_a_function(written));
-        }
-    }
-
-    /// Whether a value of this type, given to a call, could have made a generator that can fail
-    /// the call gives back: it is, or holds, a function whose result is, or holds, one, a type
-    /// parameter, a type not worked out yet, or another function that could; or an arrow function
-    /// taking a function, which could carry one out to a callback. A function that gives back
-    /// only a plain value, like an `(int) -> bool` rule, couldn't. A struct holding a function
-    /// counts, its field not looked into. A value whose own type isn't worked out yet counts as
-    /// none: the call's result, read on the same line, already holds the generator.
-    /// `open` holds the functions by name being looked into, so one giving back itself, or two
-    /// giving back each other, count rather than being looked into again.
-    fn could_make_a_failing_generator(&mut self, ty: &Type, open: &mut Vec<String>) -> bool {
-        let ty = self.checker.settled(ty);
-        let could_be = |returns: &Type| {
-            !returns.held_generator_failures().is_empty() || returns.has_params() || !returns.is_known()
-        };
-        match &ty {
-            Type::Arrow(params, returns) => {
-                let returns = self.checker.settled(returns);
-                could_be(&returns)
-                    || self.could_make_a_failing_generator(&returns, open)
-                    || params.iter().any(|param| self.holds_a_function(param))
-            }
-            Type::Function(key) => {
-                if open.contains(key) {
-                    return true;
-                }
-                let Some((generator, returns)) = self
-                    .checker
-                    .signature_found(key)
-                    .map(|signature| (signature.generator, signature.returns.clone()))
-                else {
-                    return true;
-                };
-                if generator || could_be(&returns) {
-                    return true;
-                }
-                open.push(key.clone());
-                let could = self.could_make_a_failing_generator(&returns, open);
-                open.pop();
-                could
-            }
-            Type::Named(_) | Type::Generic(..) if self.checker.holds_function_value(&ty, &mut Vec::new()) => {
-                true
-            }
-            other => other
-                .children()
-                .into_iter()
-                .cloned()
-                .collect::<Vec<_>>()
-                .iter()
-                .any(|child| self.could_make_a_failing_generator(child, open)),
-        }
-    }
-
-    /// Whether a value of this type is, or holds, a function: an arrow function, a function by
-    /// name, or a struct with a function in a field.
-    fn holds_a_function(&mut self, ty: &Type) -> bool {
-        let ty = self.checker.settled(ty);
-        match &ty {
-            Type::Arrow(..) | Type::Function(_) => true,
-            Type::Named(_) | Type::Generic(..) if self.checker.holds_function_value(&ty, &mut Vec::new()) => {
-                true
-            }
-            other => other
-                .children()
-                .into_iter()
-                .cloned()
-                .collect::<Vec<_>>()
-                .iter()
-                .any(|child| self.holds_a_function(child)),
         }
     }
 

@@ -8,7 +8,7 @@
 #   GET  /crash?n=N   overflows an int when N > 0, crashing its request
 #   GET  /stats       the shared stats, as text
 from std import sqlite
-from std.net import NetError, Request, Response
+from std.net import NetError, Request, Response, text_response
 from std.sql import SqlError
 from std.sqlite import Database
 
@@ -62,27 +62,24 @@ def round_trip(fs: Fs, dir: str, n: int, body: str) -> int fails IoError:
         file.write_text(body)?
     return len(fs.read_text(path)?)
 
-def text(status: int, said: str) -> Response:
-    return Response(status=status, headers={"content-type": "text/plain"}, body=said.encode())
-
 def respond(stats: shared Stats, db: Database, fs: Fs, dir: str, request: Request) -> Response:
     n = int.parse(request.query.get("n") else "0") except InvalidValue(): 0
     body = request.body.decode() except InvalidValue(): ""
     match request.path:
         case "/count":
-            return text(200, said=f"{hit(stats)}")
+            return text_response(f"{hit(stats)}")
         case "/note":
             count = keep_note(db, n, body) except why:
                 noted(stats, kept=False)
-                return text(500, said=f"{why}")
+                return text_response(f"{why}", status=500)
             noted(stats, kept=True)
-            return text(200, said=f"{count}")
+            return text_response(f"{count}")
         case "/file":
             length = round_trip(fs, dir, n, body) except why:
-                return text(500, said=f"{why}")
-            return text(200, said=f"{length}")
+                return text_response(f"{why}", status=500)
+            return text_response(f"{length}")
         case "/crash":
-            return text(200, said=f"{overflowed(n)}")
+            return text_response(f"{overflowed(n)}")
         case "/stats":
             return text(200, said=shown(stats))
         case _:

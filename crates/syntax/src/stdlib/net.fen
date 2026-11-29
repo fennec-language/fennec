@@ -430,6 +430,42 @@ struct RouteNode:
 ## The 404 a router answers a path no route has with, made once.
 NOT_FOUND = Response(status=404, body="there's nothing here".encode())
 
+## A response whose body is `text`, sent as UTF-8 plain text, with `status`.
+##
+## ```fennec
+## from std.net import text_response
+##
+## answer = text_response("hello")
+## assert answer.status == 200 and answer.body == "hello".encode()
+## assert answer.headers["content-type"] == "text/plain; charset=utf-8"
+## assert text_response("no such note", status=404).status == 404
+## ```
+export def text_response(text: str, status = 200) -> Response:
+    return Response(
+        status=status,
+        headers={"content-type": "text/plain; charset=utf-8"},
+        body=text.encode(),
+    )
+
+## A response whose body is `value` written as JSON, as `json.dumps` writes it, with `status`.
+##
+## ```fennec
+## from std.net import json_response
+##
+## struct Note:
+##     text: str
+##
+## answer = json_response(Note(text="hi"), status=201)
+## assert answer.status == 201 and answer.body == "{\"text\": \"hi\"}".encode()
+## assert answer.headers["content-type"] == "application/json"
+## ```
+export def json_response[T: Serializable](value: T, status = 200) -> Response:
+    return Response(
+        status=status,
+        headers={"content-type": "application/json"},
+        body=json.native_dumps(value, names=None, indent=-1).encode(),
+    )
+
 ## Sends each request to the handler of the route its method and path match:
 ##
 ## ```fennec

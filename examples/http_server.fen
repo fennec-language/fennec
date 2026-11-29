@@ -1,17 +1,17 @@
 # An HTTP server is a function that answers each request. `server.serve` runs it for every
 # request, each connection its own task. Start it with a port, like
 # `fennec run examples/http_server.fen 8080`, then visit http://localhost:8080/hello?name=fox.
-from std.net import Request, Response
+from std.net import Request, Response, text_response
 
 def respond(request: Request) -> Response:
     match request.path:
         case "/hello":
             name = request.query.get("name") else "you"
-            return Response(status=200, body=f"hello, {name}".encode())
+            return text_response(f"hello, {name}")
         case "/echo" if request.method == "POST":
             return Response(status=200, headers={"content-type": "text/plain"}, body=request.body)
         case _:
-            return Response(status=404, body="nothing here".encode())
+            return text_response("nothing here", status=404)
 
 # `respond` is a plain function, so its tests call it directly.
 test "it says hello by name":
@@ -33,7 +33,8 @@ test "a request goes through the server"(net: Net):
             assert (
                 list(client.lines()?)
                 == [
-                    "HTTP/1.1 200 OK", "content-length: 14", "connection: close", "",
+                    "HTTP/1.1 200 OK", "content-type: text/plain; charset=utf-8", "content-length: 14",
+                    "connection: close", "",
                     "hello, red fox",
                 ]
             )

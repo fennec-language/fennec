@@ -758,20 +758,24 @@ fn counted() {
     CALLS.fetch_add(1, Ordering::Relaxed);
 }
 
-/// `fennec_parallel_for(list, body, env)`: `for x in parallel(list)` and `for mut x in
-/// parallel(list)`. Gives back 0, or 1 when the body failed.
+/// `fennec_parallel_for(list, body, env)`: `for x in parallel(list)`. Gives back 0, or 1 when
+/// the body failed.
 pub extern "C" fn parallel_for(list: i64, body: Body, env: i64) -> i64 {
-    run_for(list, body, env, Weight::Light)
+    run_for(list, (body, env), Weight::Light, false)
 }
 
 /// `fennec_parallel_for_heavy`: `parallel_for`, for a body with a loop or a call in it.
 pub extern "C" fn parallel_for_heavy(list: i64, body: Body, env: i64) -> i64 {
-    run_for(list, body, env, Weight::Heavy)
+    run_for(list, (body, env), Weight::Heavy, false)
 }
 
-fn run_for(list: i64, body: Body, env: i64, weight: Weight) -> i64 {
+/// A loop over `list`, `in_place` for a `for ref`, which writes each item back where it is.
+fn run_for(list: i64, (body, env): (Body, i64), weight: Weight, in_place: bool) -> i64 {
     counted();
     let Some((length, words)) = with(|state| extent(state, list)) else { return 0 };
+    if let Some(code) = for_of_task(list, (length, words), (body, env), weight, in_place) {
+        return code;
+    }
     let run = Run::new(weight.chunk(length, words)).waiting(weight == Weight::Waiting);
     run_each(run, length, words, Leaf::For(body, env), weight)
 }
@@ -892,11 +896,64 @@ fn map_of_task(
         &run.done,
         &stop,
     );
-    if taken_back(alone(run), lent, copy) != 0 {
+    if taken_back(alone(run), lent, copy, None) != 0 {
         super::heap::free(out);
         return Some(0);
     }
     Some(out)
+}
+
+/// A loop over `parallel` a launched task makes, whose body is heavy or may wait, over two items or
+/// more: its ranges go to the task's pool, as a comprehension's do (see `map_of_task`), reading a
+/// copy of what the body captures, the list among it. A task once ran a loop's ranges itself, one
+/// after another, so two pieces where the first waits for the second never ended (#1802).
+///
+/// A `for ref` (`in_place`) writes its items into the copy's list. When the ranges have finished,
+/// the task's list and the copy's swap their items: the task's holds what the ranges wrote, as
+/// `main`'s list would, and its old items go with the copy. `parallel.own` made the list the
+/// loop's own, so nothing else reads its items meanwhile. `None` anywhere else, as `map_of_task`
+/// says, and the ranges then run here.
+fn for_of_task(
+    list: i64,
+    (length, words): (usize, usize),
+    (body, env): (Body, i64),
+    weight: Weight,
+    in_place: bool,
+) -> Option<i64> {
+    // As `map_of_task` keeps a light body here.
+    if (weight == Weight::Light && !pool::stressed()) || length < 2 || env == 0 {
+        return None;
+    }
+    let (here, stop) = pool::for_task()?;
+    let (copy, table, its_list) = with(|state| {
+        super::guarded::copied_for_task_finding(state, env.cast_unsigned(), list.cast_unsigned()).ok()
+    })?;
+    let copy = copy.cast_signed();
+    // The loop's list is always among what its body captures. Where a copy didn't find it, a `for
+    // ref`'s writes would have nowhere to come back from, so the copy goes and the ranges run here.
+    let put_back = match (in_place, its_list) {
+        (false, _) => None,
+        (true, Some(its_list)) => Some((list.cast_unsigned(), its_list)),
+        (true, None) => {
+            with(|state| {
+                state.heap.adopt_made(table.into_blocks());
+                super::heap::release(state, copy.cast_unsigned());
+            });
+            return None;
+        }
+    };
+    let lent = Arc::new(*table);
+    let run = Run::new(weight.chunk(length, words))
+        .waiting(weight == Weight::Waiting)
+        .of_task(Arc::clone(&stop), Arc::clone(&lent));
+    let run = Arc::new(run);
+    pool::install_for_task(
+        here,
+        || run.each_on_start(here.0, length, Leaf::For(body, copy)),
+        &run.done,
+        &stop,
+    );
+    Some(taken_back(alone(run), lent, copy, put_back))
 }
 
 /// A copy of the closure `env`, with all it captures, for a launched task's call to lend its
@@ -912,11 +969,18 @@ fn copied_to_lend(env: i64) -> Option<(i64, Box<super::table::Table>)> {
 
 /// Ends a launched task's call on the pool, its ranges all finished: what it lent them is the
 /// task's own now, with what they made and how they changed its owners, and the copy of what they
-/// captured is let go. Gives back what `Run::finish` does.
-fn taken_back(run: Run, lent: Arc<super::table::Table>, copy: i64) -> i64 {
+/// captured is let go. With `put_back`, a `for ref`'s list and the copy of it its ranges wrote
+/// into, the two swap their items first, so the copy takes the old ones with it. Gives back what
+/// `Run::finish` does.
+fn taken_back(run: Run, lent: Arc<super::table::Table>, copy: i64, put_back: Option<(u64, u64)>) -> i64 {
     run.lent.write().unwrap_or_else(PoisonError::into_inner).take();
     let table = sole(lent);
-    with(|state| state.heap.adopt_made(table.into_blocks()));
+    with(|state| {
+        state.heap.adopt_made(table.into_blocks());
+        if let Some((list, written)) = put_back {
+            super::lists::swap_items(state, list, written);
+        }
+    });
     let code = run.finish();
     if copy != 0 {
         with(|state| super::heap::release(state, copy.cast_unsigned()));
@@ -1015,7 +1079,7 @@ fn reduce_of_task(
     if let Some(reduced) = run.reduced.lock().unwrap_or_else(PoisonError::into_inner).take() {
         *result = reduced;
     }
-    Some(taken_back(run, lent, copy))
+    Some(taken_back(run, lent, copy, None))
 }
 
 // The `_waiting` entry points are for a body that may wait: a network call, a lock, a sleep, a
@@ -1026,7 +1090,7 @@ fn reduce_of_task(
 
 /// `fennec_parallel_for_waiting`: `parallel_for`, for a body that may wait.
 pub extern "C" fn parallel_for_waiting(list: i64, body: Body, env: i64) -> i64 {
-    run_for(list, body, env, Weight::Waiting)
+    run_for(list, (body, env), Weight::Waiting, false)
 }
 
 /// `fennec_parallel_map_waiting`: `parallel_map`, for a body that may wait.
@@ -1045,29 +1109,27 @@ pub extern "C" fn parallel_reduce_waiting(
     run_reduce(list, (body, combine, env), result, true)
 }
 
-// The `_in_place` entry points are for `for mut x in parallel(list)`, which writes each item back
+// The `_in_place` entry points are for `for ref x in parallel(list)`, which writes each item back
 // into its list where it is. The compiler makes the list the loop's alone first (`parallel.own`).
-// A plain `for` gives nothing back through what it captures, so its ranges could read a copy of
-// it, as a launched task's comprehension's do; a `for mut`'s can't, and the two are told apart by
-// which entry is called. Until the compiler calls these for `for mut`, both loops still come
-// through `fennec_parallel_for`, so neither is given a copy yet: a launched task runs a loop's
-// ranges itself, one after another, under either name (#1802).
+// A plain `for` gives nothing back through what it captures, so a launched task's ranges read a
+// copy of it, as its comprehension's do. A `for ref`'s write into the copy's list, which the
+// task's list takes the items of when they've finished (see `for_of_task`).
 
-/// `fennec_parallel_for_in_place(list, body, env)`: `for mut x in parallel(list)`. Gives back 0,
+/// `fennec_parallel_for_in_place(list, body, env)`: `for ref x in parallel(list)`. Gives back 0,
 /// or 1 when the body failed.
 pub extern "C" fn parallel_for_in_place(list: i64, body: Body, env: i64) -> i64 {
-    run_for(list, body, env, Weight::Light)
+    run_for(list, (body, env), Weight::Light, true)
 }
 
 /// `fennec_parallel_for_in_place_heavy`: `parallel_for_in_place`, for a body with a loop or a call
 /// in it.
 pub extern "C" fn parallel_for_in_place_heavy(list: i64, body: Body, env: i64) -> i64 {
-    run_for(list, body, env, Weight::Heavy)
+    run_for(list, (body, env), Weight::Heavy, true)
 }
 
 /// `fennec_parallel_for_in_place_waiting`: `parallel_for_in_place`, for a body that may wait.
 pub extern "C" fn parallel_for_in_place_waiting(list: i64, body: Body, env: i64) -> i64 {
-    run_for(list, body, env, Weight::Waiting)
+    run_for(list, (body, env), Weight::Waiting, true)
 }
 
 /// `fennec_parallel_stream_waiting`: `parallel_stream`, for a body that may wait.

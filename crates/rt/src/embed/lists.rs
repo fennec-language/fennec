@@ -340,6 +340,38 @@ fn unknown_kind(number: usize) {
     }
 }
 
+/// Two lists of one kind and length swap their items, each item's words and its owner with them:
+/// a launched task's `for ref` over `parallel` takes back what its ranges wrote into a copy of its
+/// list, and the copy, let go of next, takes the list's old items with it. Two that differ stop the
+/// program as a bug, as the ranges' writes would be lost.
+pub(super) fn swap_items(state: &mut State, list: u64, other: u64) {
+    let items = |state: &State, address: u64| {
+        let block = state.heap.block(address)?;
+        let words = element_in(state, block)?.words();
+        let length = usize::try_from(*block.get(2)?).ok()?;
+        let items = block.get(LIST_HEADER_WORDS..LIST_HEADER_WORDS + length.checked_mul(words)?)?;
+        Some((element_number(state, block)?, length, items.to_vec()))
+    };
+    let (Some(ours), Some(theirs)) = (items(state, list), items(state, other)) else {
+        super::heap::runtime_bug("a `for ref` over `parallel` lost the list it writes into");
+    };
+    if (ours.0, ours.1) != (theirs.0, theirs.1) {
+        super::heap::runtime_bug(&format!(
+            "a `for ref` over `parallel` wrote {} items of kind {} for a list of {} of kind {}",
+            theirs.1, theirs.0, ours.1, ours.0
+        ));
+    }
+    for (address, words) in [(list, theirs.2), (other, ours.2)] {
+        if let Some(items) = state
+            .heap
+            .block_mut(address)
+            .and_then(|block| block.get_mut(LIST_HEADER_WORDS..LIST_HEADER_WORDS + words.len()))
+        {
+            items.copy_from_slice(&words);
+        }
+    }
+}
+
 /// The number of the kind of item a list's block holds.
 pub(super) fn element_number(state: &State, block: &[u64]) -> Option<usize> {
     let at = shape_word(block)?.checked_sub(first_list_shape(state))?;

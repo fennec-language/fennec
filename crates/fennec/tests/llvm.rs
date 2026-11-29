@@ -22008,6 +22008,124 @@ def main(net: Net, stdout: Stdout):
     Ok(())
 }
 
+/// A server that runs out of files ends the connection whose answer has waited longest for room,
+/// as it ends one waiting for its next request (#2732). Under `ulimit -n 24`, clients ask for an
+/// answer of 8 MB, more than a socket's buffers hold, and read its first byte and no more, so
+/// each one's write waits for room for good, holding its file, until one finds no file. Past the
+/// limit, a client that reads its answer was locked out: no connection waited for a next request,
+/// so none was ended. Now the oldest such write fails as closed, its connection closes, and the
+/// new one is taken. On Linux the new connection waits in the listener's queue for that. macOS
+/// drops a connection that finds no file at once, so there one past the limit can be lost, and
+/// once a waiting client has read its connection's end, the next is taken.
+#[cfg(unix)]
+#[test]
+fn a_server_out_of_files_ends_the_write_that_waited_longest_for_room() -> std::io::Result<()> {
+    use std::io::{ErrorKind, Read, Write};
+    use std::time::Duration;
+    if !ready() || !crate::executables::threads_runtime_built() {
+        return Ok(());
+    }
+    let source = r#"from std.net import Request, Response
+
+def respond(request: Request) -> Response:
+    if request.path == "/big":
+        return Response(status=200, body=("x" * 8_000_000).encode())
+    return Response(status=200, body="ok".encode())
+
+def main(net: Net, stdout: Stdout):
+    with net.listen(0)? as server:
+        stdout.print(server.port)
+        server.serve(respond, timeout=30s)
+"#;
+    let dir = folder("http_server_out_of_files_writing")?;
+    let program = dir.join("serve.fen");
+    std::fs::write(&program, source)?;
+    let (program, executable) = (program.to_string_lossy().into_owned(), dir.join("serve"));
+    let built = fennec(&["build", "--llvm", &program, "-o", &executable.to_string_lossy()], &dir)?;
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+    let mut server = Running(
+        Command::new("sh")
+            .args(["-c", "ulimit -n 24 && exec \"$0\"", &executable.to_string_lossy()])
+            .env("FENNEC_THREADS", "1")
+            .stdout(std::process::Stdio::piped())
+            .spawn()?,
+    );
+    let port: u16 = server.first_line()?.trim().parse().map_err(|_| ErrorKind::InvalidData)?;
+    let address = std::net::SocketAddr::from(([127, 0, 0, 1], port));
+    // Clients whose answers wait for room, until one finds no file: on Linux, with every write
+    // ended in turn to take the next, none does, and all 40 are past the limit.
+    let mut waiting = Vec::new();
+    while waiting.len() < 40 {
+        let Some(stream) = asking_for_a_big_answer(address)? else { break };
+        waiting.push(stream);
+    }
+    // A client that reads its answer, past the limit, is answered once the oldest write is ended.
+    let mut heard = Vec::new();
+    for _ in 0..if cfg!(target_os = "macos") { 2 } else { 1 } {
+        let mut stream = std::net::TcpStream::connect(address)?;
+        stream.set_read_timeout(Some(Duration::from_secs(10)))?;
+        let _ = stream.write_all(b"GET /small HTTP/1.1\r\nhost: here\r\nconnection: close\r\n\r\n");
+        heard.clear();
+        let _ = stream.read_to_end(&mut heard);
+        if !heard.is_empty() {
+            break;
+        }
+        assert!(one_ended(&mut waiting), "a reading client found no file, and no write was ended for it");
+    }
+    assert_eq!(
+        String::from_utf8_lossy(&heard),
+        "HTTP/1.1 200 OK\r\ncontent-length: 2\r\nconnection: close\r\n\r\nok"
+    );
+    drop(waiting);
+    drop(server);
+    std::fs::remove_dir_all(&dir)?;
+    Ok(())
+}
+
+/// A client of `a_server_out_of_files_ends_the_write_that_waited_longest_for_room` that asks for
+/// the big answer and has read its first byte, or `None` when its connection found no file. Its
+/// small receive buffer keeps the server's write waiting.
+#[cfg(unix)]
+fn asking_for_a_big_answer(address: std::net::SocketAddr) -> std::io::Result<Option<std::net::TcpStream>> {
+    use std::io::{Read, Write};
+    let socket = socket2::Socket::new(socket2::Domain::IPV4, socket2::Type::STREAM, None)?;
+    socket.set_recv_buffer_size(4096)?;
+    socket.connect(&address.into())?;
+    let mut stream = std::net::TcpStream::from(socket);
+    stream.set_read_timeout(Some(std::time::Duration::from_secs(10)))?;
+    let mut first = [0_u8; 1];
+    let answered =
+        stream.write_all(b"GET /big HTTP/1.1\r\nhost: here\r\n\r\n").and_then(|()| stream.read(&mut first));
+    Ok(matches!(answered, Ok(1)).then_some(stream))
+}
+
+/// Whether one of `waiting`'s connections reads to its end within 10 seconds, as the one whose
+/// write the server ended does: what each has been sent is read as it comes, so the ended one's
+/// end is reached, and the others' writes only go on, to wait again.
+#[cfg(unix)]
+fn one_ended(waiting: &mut [std::net::TcpStream]) -> bool {
+    use std::io::Read;
+    let started = std::time::Instant::now();
+    let mut sent = vec![0_u8; 1 << 16];
+    while started.elapsed() < std::time::Duration::from_secs(10) {
+        for stream in &mut *waiting {
+            if stream.set_nonblocking(true).is_err() {
+                return false;
+            }
+            loop {
+                match stream.read(&mut sent) {
+                    Ok(0) => return true,
+                    Ok(_) => {}
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => break,
+                    Err(error) => return error.kind() == std::io::ErrorKind::ConnectionReset,
+                }
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    false
+}
+
 /// A native server gives a whole request, its head and body, one `timeout`, so a client sending a
 /// body a byte at a time is cut off once it passes rather than held for as long as it keeps sending.
 #[test]

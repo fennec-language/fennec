@@ -16,7 +16,8 @@
 #   - the manifest signed is the manifest this run built, byte for byte, and each archive is the
 #     manifest's, so what's uploaded is what was rebuilt and signed;
 #   - the bucket's `latest` names no newer launcher.
-# Then it uploads the archives, the manifest and its `.sig` under `launcher/v<VERSION>/`, never
+# Then it uploads the archives, a SHA256SUMS of them, which `install.sh` and `install.ps1` check what
+# they download against, the manifest and its `.sig` under `launcher/v<VERSION>/`, never
 # replacing a file there with other bytes, and `latest` last, so `fennec self update` never sees a
 # version whose files aren't all there. It reads `latest` and the manifest back from the public
 # address.
@@ -109,9 +110,20 @@ case "${1:-}" in
       refuse "the bucket's latest launcher is $live, newer than $version"
     fi
 
+    # What the installers check a launcher they download against, by each archive's name.
+    sums="$(mktemp -d)/SHA256SUMS"
+    for archive in "${archives[@]}"; do
+      if command -v sha256sum > /dev/null; then
+        hash=$(sha256sum "$archive")
+      else
+        hash=$(shasum -a 256 "$archive")
+      fi
+      printf '%s  %s\n' "${hash%% *}" "$(basename "$archive")" >> "$sums"
+    done
+
     # The version's files never change once they're up, so they're cached for good, and a file
     # already there with other bytes stops the upload.
-    for file in "${archives[@]}" "$signed/$manifest" "$signed/$manifest.sig"; do
+    for file in "${archives[@]}" "$sums" "$signed/$manifest" "$signed/$manifest.sig"; do
       r2 copyto --immutable --header-upload "Cache-Control: public, max-age=31536000, immutable" \
         "$file" "$bucket/launcher/v$version/$(basename "$file")" ||
         refuse "$(basename "$file") couldn't be uploaded, or launcher/v$version/ already holds other bytes by that name. What went up before it is in the bucket, but latest still names ${live:-nothing}"

@@ -10,7 +10,10 @@
 //!   `fennec replay` do it for a program, with what it was run with in the log's header.
 //! - **Divergence:** each entry names its call. A replay that asks for a different call than the log
 //!   has next, or for more calls than it has, or ends with entries left, stops with both named. That
-//!   catches any outside input this doesn't record yet.
+//!   catches any outside input this doesn't record yet. A capability's call is named with a hash of
+//!   what it was given, as `Fs.read_text#9c1f04e2a7b3d856`, and a replay that asks for the same call
+//!   with other arguments stops too: a program changed to read another file or variable, or to
+//!   write something else, isn't given the old answer.
 //! - **A normal run** pays one load to see that nothing's recorded.
 //!
 //! - **Tasks:** each entry is logged under the task that made the call, and a replay hands each
@@ -65,16 +68,17 @@
 //!   lines are held to the recording's, and nothing may be left over. A replay of a recording
 //!   that didn't end in a deadlock, and comes to one, has diverged, and says so.
 //!
-//! The log is `FENREP10`, the header's length as four bytes and the header, then the entries. Each
+//! The log is `FENREP11`, the header's length as four bytes and the header, then the entries. Each
 //! entry is its task's name and its call's name, each with its length as two bytes, then what it
 //! gave, with its length as four. All numbers are little-endian. A `FENREPL1` log, from before
-//! tasks were named, has no task names, and replays as `main`'s. A log from an older Fennec, which
-//! recorded less of what tasks do, replays as it did then, saying so when it has tasks: a
-//! `FENREPL9` log has no bursts of standard error, a `FENREPL8` log no deadlock, a `FENREPL7` log
+//! tasks were named, has no task names, and replays as `main`'s. A `FENREP10` log has no hashes of
+//! what calls were given, and its replay holds each call to its name alone. A log from an older
+//! Fennec, which recorded less of what tasks do, replays as it did then, saying so when it has
+//! tasks: a `FENREPL9` log has no bursts of standard error, a `FENREPL8` log no deadlock, a `FENREPL7` log
 //! no piece of blocking work a stop cut short, a `FENREPL6` log no `parallel` ranges a stop kept
 //! from beginning, a `FENREPL5` log no task stopped while it served, a `FENREPL4` log no
 //! `parallel` ranges a failure kept from starting, and a `FENREPL3` or `FENREPL2` log no stops.
-//! `FENREP10` keeps to eight bytes.
+//! `FENREP11` keeps to eight bytes.
 
 use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
@@ -88,7 +92,11 @@ use fennec_syntax::{Diagnostic, Span};
 
 use crate::value::{Instance, Value};
 
-const MAGIC: &[u8; 8] = b"FENREP10";
+const MAGIC: &[u8; 8] = b"FENREP11";
+
+/// A log from before calls were named with a hash of what they were given: its replay holds each
+/// call to its name alone.
+const MAGIC_BEFORE_ARGUMENTS: &[u8; 8] = b"FENREP10";
 
 /// A log from before standard error's bursts were recorded: its replay writes a crash's report as
 /// it comes, which may not be the order its recording's came in.
@@ -971,10 +979,16 @@ fn playing(path: &Path) -> std::io::Result<Mode> {
     Ok(Mode::Replay(Mutex::new(player)))
 }
 
+/// Whether `log` records all of what tasks do that this Fennec records: a deadlock, every stop.
+/// One from before calls were named with what they were given does.
+fn held_to_tasks(log: &[u8]) -> bool {
+    log.starts_with(MAGIC) || log.starts_with(MAGIC_BEFORE_ARGUMENTS)
+}
+
 /// Whether a replay of `log` should say an older Fennec made it: any log older than this one whose
 /// run had tasks, as one may have been stopped, or a `parallel` call's piece may have failed.
 fn made_by_an_older_fennec(log: &[u8], player: &Player) -> bool {
-    !log.starts_with(MAGIC) && player.has_tasks()
+    !held_to_tasks(log) && player.has_tasks()
 }
 
 impl Player {
@@ -996,6 +1010,7 @@ impl Player {
 fn player_of(log: &[u8]) -> Option<Player> {
     let named = [
         MAGIC,
+        MAGIC_BEFORE_ARGUMENTS,
         MAGIC_BEFORE_ERRORS,
         MAGIC_BEFORE_DEADLOCKS,
         MAGIC_BEFORE_WORK_STOPS,
@@ -1018,6 +1033,7 @@ fn player_of(log: &[u8]) -> Option<Player> {
         past: None,
         whole: ![
             MAGIC,
+            MAGIC_BEFORE_ARGUMENTS,
             MAGIC_BEFORE_ERRORS,
             MAGIC_BEFORE_DEADLOCKS,
             MAGIC_BEFORE_WORK_STOPS,
@@ -1044,7 +1060,7 @@ fn player_of(log: &[u8]) -> Option<Player> {
         }
         // Its lines, then a blank line, then its report. Only a log new enough to have one: in an
         // older one, it's an entry of `main`'s like any.
-        if task == "0" && call == DEADLOCK && log.starts_with(MAGIC) {
+        if task == "0" && call == DEADLOCK && held_to_tasks(log) {
             let entry = String::from_utf8_lossy(&payload).into_owned();
             let (lines, said) =
                 entry.split_once("\n\n").map_or((entry.as_str(), None), |(lines, said)| (lines, Some(said)));
@@ -1109,6 +1125,7 @@ fn entries_start(log: &[u8]) -> Option<usize> {
     let magic = log.get(..MAGIC.len())?;
     if ![
         MAGIC,
+        MAGIC_BEFORE_ARGUMENTS,
         MAGIC_BEFORE_ERRORS,
         MAGIC_BEFORE_DEADLOCKS,
         MAGIC_BEFORE_WORK_STOPS,
@@ -1177,7 +1194,7 @@ fn left_over(player: &Player) -> Option<(String, String)> {
     let mut left: Vec<_> = player.streams.iter().filter(|(_, stream)| !stream.is_empty()).collect();
     left.sort_by_key(|(a, _)| *a);
     let (task, stream) = left.first()?;
-    Some(((*task).clone(), stream.front()?.0.clone()))
+    Some(((*task).clone(), call_of(&stream.front()?.0).0.to_owned()))
 }
 
 /// Where a call was asked for, in what a replay says: nothing for `main`'s, and a place where
@@ -1192,13 +1209,15 @@ fn in_task(task: &str) -> String {
     }
 }
 
-/// The result of a capability's call named `call`: in a normal run what `live` gives, in a
-/// recording what it gives, logged, and in a replay the logged one, without `live` running.
+/// The result of a capability's call named `call`, which was `given` what it was: in a normal run
+/// what `live` gives, in a recording what it gives, logged, and in a replay the logged one, without
+/// `live` running.
 ///
-/// The call's name is written out only in a recording or a replay, so a normal run pays nothing for
-/// it.
+/// The call's name, and the hash of what it was given, are made only in a recording or a replay,
+/// so a normal run pays nothing for them.
 pub(crate) fn value(
     call: std::fmt::Arguments<'_>,
+    given: &[Value],
     span: Span,
     live: impl FnOnce() -> Result<Value, Diagnostic>,
 ) -> Result<Value, Diagnostic> {
@@ -1209,12 +1228,13 @@ pub(crate) fn value(
             let result = in_call(live);
             let mut payload = Vec::new();
             encode_result(&result, &mut payload);
-            log_call(file, &running(), &call.to_string(), &payload, failing);
+            log_call(file, &running(), &with_arguments(call, given), &payload, failing);
             result
         }
         Mode::Replay(player) => {
-            let call = call.to_string();
-            let payload = replayed(player, &call).map_err(|why| Diagnostic::new(why, span))?;
+            let asked = with_arguments(call, given);
+            let call = call_of(&asked).0;
+            let payload = replayed(player, &asked).map_err(|why| Diagnostic::new(why, span))?;
             let result = decode_result(&payload, span).ok_or_else(|| {
                 Diagnostic::new(format!("this replay's recording of `{call}` couldn't be read back"), span)
             })?;
@@ -1229,13 +1249,42 @@ pub(crate) fn value(
 /// program goes on as it did even where the write turns out differently.
 pub(crate) fn written(
     call: std::fmt::Arguments<'_>,
+    given: &[Value],
     span: Span,
     live: impl FnOnce() -> Result<Value, Diagnostic>,
 ) -> Result<Value, Diagnostic> {
-    let Mode::Replay(_) = mode() else { return value(call, span, live) };
+    let Mode::Replay(_) = mode() else { return value(call, given, span, live) };
     // In the call, as it was in the recording, where `value` ran it: its work isn't counted.
     let _ = in_call(live);
-    value(call, span, || unreachable!("a replay gives back what was recorded"))
+    value(call, given, span, || unreachable!("a replay gives back what was recorded"))
+}
+
+/// A call's name as a log keeps it: `call`, then `#` and a hash of what it was `given`, so a replay
+/// holds the call to its arguments as well as to its name. What a write writes is among them.
+fn with_arguments(call: std::fmt::Arguments<'_>, given: &[Value]) -> String {
+    let mut bytes = Vec::new();
+    count(given.len(), &mut bytes);
+    for value in given {
+        encode(value, &mut bytes);
+    }
+    format!("{call}#{:016x}", fnv1a(&bytes))
+}
+
+/// FNV-1a's 64-bit hash of `bytes`: written out, not Rust's own hasher, which Rust doesn't promise
+/// to keep the same, so a recording replays with the same hashes in any later Fennec.
+fn fnv1a(bytes: &[u8]) -> u64 {
+    bytes
+        .iter()
+        .fold(0xcbf2_9ce4_8422_2325, |hash, byte| (hash ^ u64::from(*byte)).wrapping_mul(0x0100_0000_01b3))
+}
+
+/// A call's name in a log and the hash of what it was given, if it has one: an older log's calls,
+/// and words like the clock's, have none.
+fn call_of(logged: &str) -> (&str, Option<&str>) {
+    match logged.rsplit_once('#') {
+        Some((call, hash)) => (call, Some(hash)),
+        None => (logged, None),
+    }
 }
 
 /// A word an outside call gives, like the clock's reading, recorded and replayed as `value` is.
@@ -1492,8 +1541,10 @@ fn entry(task: &str, call: &str, payload: &[u8]) -> Vec<u8> {
     entry
 }
 
-/// The logged result of the running task's next call, which must be `call`.
-fn replayed(player: &Mutex<Player>, call: &str) -> Result<Vec<u8>, String> {
+/// The logged result of the running task's next call, which must be `asked`: the same call, and
+/// given the same, where the log says what it was given.
+fn replayed(player: &Mutex<Player>, asked: &str) -> Result<Vec<u8>, String> {
+    let (call, hash) = call_of(asked);
     let task = running();
     let mut player = player.lock().unwrap_or_else(PoisonError::into_inner);
     let stream = player.streams.get_mut(&*task);
@@ -1507,10 +1558,20 @@ fn replayed(player: &Mutex<Player>, call: &str) -> Result<Vec<u8>, String> {
             in_task(&task)
         ));
     };
+    let (next, next_hash) = call_of(next);
     if next != call {
         return Err(format!(
             "this replay asked for `{call}`{}, where its recording asked for `{next}`, so it isn't the run \
              that was recorded: something it depends on wasn't recorded, or the program has changed",
+            in_task(&task)
+        ));
+    }
+    if let (Some(hash), Some(next_hash)) = (hash, next_hash)
+        && hash != next_hash
+    {
+        return Err(format!(
+            "this replay asked for `{call}`{} with other arguments than its recording's, so it isn't the \
+             run that was recorded: something it depends on wasn't recorded, or the program has changed",
             in_task(&task)
         ));
     }

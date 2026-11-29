@@ -2420,7 +2420,7 @@ mod tests {
     extern "C" fn connects_through_net(_env: i64, _from: i64, _to: i64, _thread: i64) -> i64 {
         let at = Span::default();
         let args = [Value::str("replayed.stalls.test"), Value::Int(80)];
-        let made = crate::replay::value(format_args!("Net._connect"), at, || {
+        let made = crate::replay::value(format_args!("Net._connect"), &args, at, || {
             crate::stdlib::net::real_net("_connect", &args, Some(LOOKUP_TIMEOUT), at)
         });
         *REPLAYED_CONNECT.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =

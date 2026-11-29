@@ -293,6 +293,7 @@ dependencies = [
  "fennec-temp",
  "mimalloc",
  "rustix",
+ "rustls",
  "socket2",
 ]
 

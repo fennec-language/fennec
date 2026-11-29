@@ -22008,6 +22008,64 @@ def main(net: Net, stdout: Stdout):
     Ok(())
 }
 
+/// A server out of files on macOS still takes new clients, by ending its longest-idle connection,
+/// as on Linux. There a connection that finds no file is dropped at once, rather than waiting in
+/// the listener's queue, so the client that found the limit is lost and the room goes to the next:
+/// under `ulimit -n 40`, 60 clients come one after another, each sending a request and keeping its
+/// connection, and of any two in a row at least one is answered, half of them in all, and the
+/// first finds its connection closed. On one worker and on four.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_server_out_of_files_on_macos_ends_its_longest_idle_connection_for_the_next() -> std::io::Result<()> {
+    use std::io::{ErrorKind, Read, Write};
+    if !ready() {
+        return Ok(());
+    }
+    let (_dir, executable) = hostile_built("hostile_out_of_files", "30s")?;
+    for threads in ["1", "4"] {
+        let mut server = Running(
+            Command::new("sh")
+                .args(["-c", "ulimit -n 40 && exec \"$0\"", &executable.to_string_lossy()])
+                .env("FENNEC_THREADS", threads)
+                .stdout(std::process::Stdio::piped())
+                .spawn()?,
+        );
+        let port: u16 = server.first_line()?.trim().parse().map_err(|_| ErrorKind::InvalidData)?;
+        let mut kept = Vec::new();
+        let mut answered = Vec::new();
+        for client in 0..60 {
+            let path = format!("/{client}");
+            let asked = || -> std::io::Result<(bool, std::net::TcpStream)> {
+                let mut stream = std::net::TcpStream::connect(("127.0.0.1", port))?;
+                stream.set_read_timeout(Some(std::time::Duration::from_secs(10)))?;
+                stream.write_all(format!("GET {path} HTTP/1.1\r\nhost: here\r\n\r\n").as_bytes())?;
+                let wanted = hostile_answer(&path);
+                let mut heard = vec![0; wanted.len()];
+                let read = stream.read_exact(&mut heard);
+                Ok((read.is_ok() && heard == wanted.as_bytes(), stream))
+            };
+            // A connection dropped as it was taken, or reset on the way, is a client lost.
+            let (heard, stream) = match asked() {
+                Ok((heard, stream)) => (heard, Some(stream)),
+                Err(_) => (false, None),
+            };
+            answered.push(heard);
+            kept.extend(stream);
+        }
+        let shown: String = answered.iter().map(|heard| if *heard { 'a' } else { '-' }).collect();
+        assert!(!shown.contains("--"), "on {threads} threads, `a` answered and `-` lost: {shown}");
+        assert!(shown.matches('a').count() >= 30, "on {threads} threads, `a` answered and `-` lost: {shown}");
+        // The first client's connection was ended to make room: it reads the end.
+        let first = kept.first_mut().ok_or(ErrorKind::NotFound)?;
+        first.set_read_timeout(Some(std::time::Duration::from_secs(10)))?;
+        let mut rest = [0_u8; 16];
+        assert_eq!(first.read(&mut rest).ok(), Some(0), "the first connection on {threads} threads");
+        drop(kept);
+        drop(server);
+    }
+    Ok(())
+}
+
 /// A native server gives a whole request, its head and body, one `timeout`, so a client sending a
 /// body a byte at a time is cut off once it passes rather than held for as long as it keeps sending.
 #[test]
@@ -22718,9 +22776,10 @@ fn a_request_line_too_long_is_a_414() -> std::io::Result<()> {
 /// The server the hostile-client tests run, built in a folder of its own: it answers each request
 /// with its path, as std.net's `serve` does with a function, giving each request `timeout`.
 fn hostile_built(name: &str, timeout: &str) -> std::io::Result<(fennec_temp::Temp, PathBuf)> {
-    assert!(crate::executables::threads_runtime_built(), "couldn't build the runtime with threads");
-    let source = format!(
-        "from std.net import Request, Response
+    hostile_built_from(
+        name,
+        &format!(
+            "from std.net import Request, Response
 
 def respond(request: Request) -> Response:
     return Response(status=200, body=request.path.encode())
@@ -22730,7 +22789,13 @@ def main(net: Net, stdout: Stdout):
         stdout.print(server.port)
         server.serve(respond, timeout={timeout})
 "
-    );
+        ),
+    )
+}
+
+/// `source`, a server that prints its port first, built in a folder of its own.
+fn hostile_built_from(name: &str, source: &str) -> std::io::Result<(fennec_temp::Temp, PathBuf)> {
+    assert!(crate::executables::threads_runtime_built(), "couldn't build the runtime with threads");
     let dir = folder(name)?;
     let program = dir.join("serve.fen");
     std::fs::write(&program, source)?;
@@ -23128,6 +23193,184 @@ fn slow_and_idle_clients_are_cut_off_and_dont_hold_up_the_next() -> std::io::Res
         assert_eq!(open, 0, "on {threads} threads, {open} still open after {:?}", started.elapsed());
         assert_eq!(String::from_utf8_lossy(&said), "", "on {threads} threads");
         still_served(port, &format!("cut-off-on-{threads}"), std::time::Duration::from_secs(3))?;
+        drop(server);
+    }
+    Ok(())
+}
+
+/// What a TLS client of the hostile-client tests' TLS server trusts: the runtime's test CA, which
+/// signed the certificate it's shown by.
+fn hostile_tls_client() -> std::io::Result<std::sync::Arc<rustls::ClientConfig>> {
+    use rustls::pki_types::CertificateDer;
+    use rustls::pki_types::pem::PemObject as _;
+    let unusable = |_| std::io::Error::from(std::io::ErrorKind::InvalidData);
+    let mut roots = rustls::RootCertStore::empty();
+    for certificate in
+        CertificateDer::pem_slice_iter(include_bytes!("../../rt/src/stdlib/testdata/tls-test-ca.pem"))
+    {
+        roots.add(certificate.map_err(|_| std::io::ErrorKind::InvalidData)?).map_err(unusable)?;
+    }
+    let provider = std::sync::Arc::new(rustls::crypto::ring::default_provider());
+    let config = rustls::ClientConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .map_err(unusable)?
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+    Ok(std::sync::Arc::new(config))
+}
+
+/// What a TLS client asking for `path`, then saying it's done, is told within 3 seconds.
+fn hostile_tls_said(
+    config: &std::sync::Arc<rustls::ClientConfig>,
+    port: u16,
+    path: &str,
+) -> std::io::Result<Vec<u8>> {
+    use std::io::{ErrorKind, Read, Write};
+    let tcp = std::net::TcpStream::connect(("127.0.0.1", port))?;
+    tcp.set_read_timeout(Some(std::time::Duration::from_secs(3)))?;
+    let name = rustls::pki_types::ServerName::try_from("localhost").map_err(|_| ErrorKind::InvalidInput)?;
+    let connection =
+        rustls::ClientConnection::new(config.clone(), name).map_err(|_| ErrorKind::InvalidData)?;
+    let mut secured = rustls::StreamOwned::new(connection, tcp);
+    secured.write_all(format!("GET {path} HTTP/1.1\r\nconnection: close\r\n\r\n").as_bytes())?;
+    secured.flush()?;
+    let mut heard = Vec::new();
+    let mut chunk = [0_u8; 256];
+    loop {
+        match secured.read(&mut chunk) {
+            Ok(0) | Err(_) => return Ok(heard),
+            Ok(read) => heard.extend_from_slice(chunk.get(..read).unwrap_or_default()),
+        }
+    }
+}
+
+/// A connection to a server with TLS that never finishes its handshake, sending nothing or part of
+/// a hello, is closed with nothing said once the server's 10 seconds for a handshake are up, and an
+/// ordinary TLS client is answered within 3 seconds meanwhile. Eight such, on one of the runtime's
+/// threads and on four.
+#[test]
+fn a_stalled_tls_handshake_is_closed_at_ten_seconds_and_doesnt_hold_up_the_next() -> std::io::Result<()> {
+    use std::io::{ErrorKind, Read, Write};
+    if !ready() {
+        return Ok(());
+    }
+    // The certificate the runtime's own TLS tests use, written into the program as text.
+    let pem = |text: &str| text.replace('\n', "\\n");
+    let chain = pem(include_str!("../../rt/src/stdlib/testdata/tls-test-chain.pem"));
+    let key = pem(include_str!("../../rt/src/stdlib/testdata/tls-test-key.pem"));
+    let source = format!(
+        "from std.crypto import Secret
+from std.net import Certificate, Request, Response
+
+def respond(request: Request) -> Response:
+    return Response(status=200, body=request.path.encode())
+
+def main(net: Net, stdout: Stdout):
+    certificate = Certificate(chain=\"{chain}\", key=Secret.of(\"{key}\"))
+    with net.listen(0, tls=certificate)? as server:
+        stdout.print(server.port)
+        server.serve(respond, timeout=30s)
+"
+    );
+    let (_dir, executable) = hostile_built_from("hostile_handshake", &source)?;
+    let config = hostile_tls_client()?;
+    // The start of a TLS hello, its record and handshake headers saying more is coming.
+    let part_of_a_hello = [0x16, 0x03, 0x01, 0x02, 0x00, 0x01, 0x00, 0x01, 0xfc, 0x03, 0x03];
+    for threads in ["1", "4"] {
+        let (server, port) = hostile_started(&executable, threads)?;
+        let started = std::time::Instant::now();
+        let mut stalled = Vec::new();
+        for at in 0..8 {
+            let mut stream = std::net::TcpStream::connect(("127.0.0.1", port))?;
+            if at % 2 == 1 {
+                stream.write_all(&part_of_a_hello)?;
+            }
+            stream.set_nonblocking(true)?;
+            stalled.push(stream);
+        }
+        let asked = std::time::Instant::now();
+        let heard = hostile_tls_said(&config, port, "/meanwhile")?;
+        let wanted = "HTTP/1.1 200 OK\r\ncontent-length: 10\r\nconnection: close\r\n\r\n/meanwhile";
+        assert_eq!(String::from_utf8_lossy(&heard), wanted, "on {threads} threads");
+        let took = asked.elapsed();
+        assert!(took < std::time::Duration::from_secs(3), "on {threads} threads, a TLS client took {took:?}");
+        let mut chunk = [0_u8; 256];
+        // When each stalled one was closed, and anything it was told.
+        let mut closed_at = vec![None; stalled.len()];
+        let mut said = Vec::new();
+        while closed_at.contains(&None) && started.elapsed() < std::time::Duration::from_secs(30) {
+            for (stream, closed) in stalled.iter_mut().zip(&mut closed_at) {
+                if closed.is_some() {
+                    continue;
+                }
+                match stream.read(&mut chunk) {
+                    Ok(0) => *closed = Some(started.elapsed()),
+                    Ok(read) => said.extend_from_slice(chunk.get(..read).unwrap_or_default()),
+                    Err(error) if error.kind() == ErrorKind::WouldBlock => {}
+                    Err(_) => *closed = Some(started.elapsed()),
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        let at_ten = std::time::Duration::from_secs(9)..std::time::Duration::from_secs(25);
+        assert!(
+            closed_at.iter().all(|closed| closed.is_some_and(|closed| at_ten.contains(&closed))),
+            "on {threads} threads, the stalled handshakes were closed at {closed_at:?}"
+        );
+        assert!(said.is_empty(), "on {threads} threads, a stalled handshake was told {said:?}");
+        drop(server);
+    }
+    Ok(())
+}
+
+/// A client still sending after the server has answered and closed, here a body far bigger than
+/// the server takes, is let go once the server's 2 seconds of reading what's still sent are up: the
+/// server reads and drops it for that long, so its answer isn't lost to a reset, and no longer.
+/// The client's writes then fail, between 1 and 6 seconds after the answer came. The server serves
+/// the next client.
+#[test]
+fn a_client_still_sending_after_the_server_closes_is_let_go_within_its_linger() -> std::io::Result<()> {
+    use std::io::{ErrorKind, Read, Write};
+    if !ready() {
+        return Ok(());
+    }
+    let (_dir, executable) = hostile_built("hostile_linger", "10s")?;
+    let wanted = hostile_refusal("413 Content Too Large", "the body is too big");
+    for threads in ["1", "4"] {
+        let (server, port) = hostile_started(&executable, threads)?;
+        let mut stream = std::net::TcpStream::connect(("127.0.0.1", port))?;
+        stream.write_all(b"POST /up HTTP/1.1\r\ncontent-length: 99999999\r\n\r\n")?;
+        stream.set_nonblocking(true)?;
+        let started = std::time::Instant::now();
+        let mut heard = Vec::new();
+        let mut answered = None;
+        let mut let_go = None;
+        // A kibibyte each twentieth of a second, steadily, so the server never finds it quiet.
+        let sent = [b'x'; 1024];
+        let mut chunk = [0_u8; 256];
+        while let_go.is_none() && started.elapsed() < std::time::Duration::from_secs(20) {
+            match stream.write(&sent) {
+                Err(error) if error.kind() != ErrorKind::WouldBlock => let_go = Some(started.elapsed()),
+                _ => {}
+            }
+            match stream.read(&mut chunk) {
+                Ok(read) => heard.extend_from_slice(chunk.get(..read).unwrap_or_default()),
+                Err(error) if error.kind() == ErrorKind::WouldBlock => {}
+                Err(_) => let_go = let_go.or(Some(started.elapsed())),
+            }
+            if answered.is_none() && heard.len() >= wanted.len() {
+                answered = Some(started.elapsed());
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        assert_eq!(String::from_utf8_lossy(&heard), wanted, "on {threads} threads");
+        let lingered = let_go.zip(answered).map(|(let_go, answered)| let_go.saturating_sub(answered));
+        let within = std::time::Duration::from_secs(1)..std::time::Duration::from_secs(6);
+        assert!(
+            lingered.is_some_and(|lingered| within.contains(&lingered)),
+            "on {threads} threads, answered at {answered:?} and let go at {let_go:?}"
+        );
+        still_served(port, &format!("lingered-on-{threads}"), std::time::Duration::from_secs(10))?;
         drop(server);
     }
     Ok(())

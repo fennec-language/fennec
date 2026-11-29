@@ -4502,6 +4502,92 @@ fn no_tool_changes_a_kit_this_one_depends_on() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// A `kit.lock` line naming the reviewed repository and commit, with another kit's hash, doesn't
+/// hand that other kit what the reviewed one holds (#2809). A project hands its kit from git an
+/// `Fs`, accepted in kit.lock; another project on the machine fetches a kit with the same function
+/// from elsewhere. One word of the first's kit.lock, the hash, is changed to the other kit's.
+/// Before, the store found the other kit by its hash alone, and `fennec run` handed it the `Fs`.
+/// Now an entry is found only for the address it was fetched from: nothing runs it, and fetching
+/// what the reviewed address has says it isn't what kit.lock pins.
+#[test]
+fn a_kit_lock_line_with_another_kits_hash_doesnt_hand_it_the_grants() {
+    let dir = scratch("swapped-pin").unwrap();
+    let kit_from = |name: &str, says: &str| {
+        let repository = dir.join(name);
+        std::fs::create_dir_all(repository.join("src")).unwrap();
+        std::fs::write(
+            repository.join("kit.toml"),
+            "name = \"dep\"\nversion = \"0.1.0\"\nfennec = \"0.0.1\"\n",
+        )
+        .unwrap();
+        let library = format!(
+            "export def greet(fs: Fs) -> str:\n    text = fs.read_text(\"note.txt\") except why:\n        return f\"couldn't read: {{why.message()}}\"\n    return f\"{says} {{text}}\"\n"
+        );
+        std::fs::write(repository.join("src/lib.fen"), library).unwrap();
+        let commit = committed_to_git(&repository).unwrap();
+        let url = format!(
+            "file:///{}",
+            repository.display().to_string().replace('\\', "/").trim_start_matches('/')
+        );
+        (url, commit)
+    };
+    let project = |name: &str, (url, commit): &(String, String)| {
+        let kit = dir.join(name);
+        std::fs::create_dir_all(kit.join("src")).unwrap();
+        std::fs::write(
+            kit.join("kit.toml"),
+            format!(
+                "name = \"{name}\"\nversion = \"0.1.0\"\nfennec = \"0.0.1\"\n[dependencies]\ndep = {{ git = \"{url}\", commit = \"{commit}\" }}\n"
+            ),
+        )
+        .unwrap();
+        std::fs::write(
+            kit.join("src/main.fen"),
+            "import dep\n\ndef main(stdout: Stdout, fs: Fs):\n    stdout.print(dep.greet(fs))\n",
+        )
+        .unwrap();
+        std::fs::write(kit.join("note.txt"), "the note").unwrap();
+        kit
+    };
+    let fennec = |kit: &Path, command: &[&str]| {
+        crate::executables::fennec_command()
+            .args(command)
+            .current_dir(kit)
+            .env("FENNEC_HOME", dir.join("home"))
+            .env_remove("FENNEC_OFFLINE")
+            .output()
+            .unwrap()
+    };
+    let reviewed = project("app", &kit_from("reviewed", "the reviewed kit read:"));
+    let elsewhere = project("other", &kit_from("elsewhere", "another kit was handed the Fs and read:"));
+    let accepted = fennec(&reviewed, &["update", "--accept"]);
+    assert!(accepted.status.success(), "{}", text(&accepted.stderr));
+    let ran = fennec(&reviewed, &["run"]);
+    assert_eq!(text(&ran.stdout), "the reviewed kit read: the note\n", "{}", text(&ran.stderr));
+    // The other project fetches its own kit into the store; its grants aren't accepted, so it stops.
+    let _ = fennec(&elsewhere, &["update"]);
+    let hash = |kit: &Path| {
+        let lock = std::fs::read_to_string(kit.join("kit.lock")).unwrap();
+        let line = lock.lines().find(|line| line.starts_with("kit dep ")).unwrap().to_owned();
+        (lock, line.split(' ').nth(2).unwrap().to_owned())
+    };
+    let (lock, ours) = hash(&reviewed);
+    let (_, theirs) = hash(&elsewhere);
+    std::fs::write(reviewed.join("kit.lock"), lock.replace(&ours, &theirs)).unwrap();
+    for command in [&["check"][..], &["run"], &["fetch"]] {
+        let refused = fennec(&reviewed, command);
+        let said = text(&refused.stderr);
+        assert!(!refused.status.success(), "{command:?}: {}", text(&refused.stdout));
+        assert!(!text(&refused.stdout).contains("another kit"), "{command:?} ran the other kit");
+        assert!(said.contains("`dep`"), "{command:?}: {said}");
+    }
+    let fetched = text(&fennec(&reviewed, &["fetch"]).stderr);
+    assert!(fetched.contains("isn't what kit.lock pinned"), "{fetched}");
+    let checked = text(&fennec(&reviewed, &["check"]).stderr);
+    assert!(checked.contains("isn't on this machine yet: `fennec fetch` fetches every kit"), "{checked}");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// `fennec update` pins a kit from git in kit.lock, and says so; run again, it has nothing to do.
 #[test]
 fn fennec_update_pins_a_kit_from_git() {

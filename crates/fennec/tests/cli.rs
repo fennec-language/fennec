@@ -381,8 +381,12 @@ fn test_says_how_to_use_it_when_its_arguments_are_wrong() {
     for args in [&["test", "--verbos"][..], &["test", "--verbos", "a.fen"], &["test", "a.fen", "b.fen"]] {
         let output = fennec(args, "").unwrap();
         assert_eq!(output.status.code(), Some(2), "{args:?}");
-        assert!(text(&output.stderr).starts_with("usage:"), "{args:?}");
+        let said = text(&output.stderr);
+        assert!(said.starts_with("error: "), "{args:?}: {said}");
+        assert!(said.contains("usage:\n  fennec test [path]"), "{args:?}: {said}");
     }
+    let said = text(&fennec(&["test", "--verbos"], "").unwrap().stderr);
+    assert!(said.contains("has no option `--verbos`: did you mean `--verbose`?"), "{said}");
 }
 
 /// Runs `fennec <command>` on a program written to a temporary file of its own.
@@ -702,11 +706,113 @@ fn notices_says_when_a_program_holds_none() {
     assert_eq!(text(&output.stdout), "program holds no third-party notices: nothing in it asks for one\n");
 }
 
+/// A command there isn't is named, with the one it most likely misspells, and where they're
+/// listed, rather than the whole usage.
 #[test]
-fn unknown_commands_show_usage() {
-    let output = fennec(&["fly"], "").unwrap();
+fn unknown_commands_are_named_with_the_nearest_one() {
+    let output = fennec(&["tset"], "").unwrap();
     assert_eq!(output.status.code(), Some(2));
-    assert!(text(&output.stderr).starts_with("usage:"));
+    assert_eq!(
+        text(&output.stderr),
+        "error: `tset` isn't a command: did you mean `test`?\n`fennec --help` lists them\n"
+    );
+    let said = text(&fennec(&["quux"], "").unwrap().stderr);
+    assert_eq!(said, "error: `quux` isn't a command\n`fennec --help` lists them\n");
+}
+
+/// `--help` after a command, or `fennec help <command>`, is that command's usage, and no failure:
+/// before, `fennec run --help` read `--help` as a file it couldn't find.
+#[test]
+fn help_asked_of_a_command_is_its_own_usage() {
+    for args in [
+        &["run", "--help"][..],
+        &["build", "-h"],
+        &["check", "--help"],
+        &["help", "test"],
+        &["new", "--help"],
+    ] {
+        let output = fennec(args, "").unwrap();
+        assert!(output.status.success(), "{args:?}");
+        let said = text(&output.stdout);
+        let name = if args[0] == "help" { args[1] } else { args[0] };
+        assert!(said.starts_with(&format!("usage:\n  fennec {name} ")), "{args:?}: {said}");
+        assert!(!said.contains("fennec lsp"), "{args:?} printed the whole usage: {said}");
+    }
+}
+
+/// An option a command doesn't have is named as one, with how the command is used, not read as a
+/// file. What follows a program's path in `fennec run` is the program's, and is left to it.
+#[test]
+fn an_option_a_command_lacks_is_named_not_read_as_a_file() {
+    for command in ["run", "build", "check", "lint", "fix", "bench", "notices", "replay"] {
+        let output = fennec(&[command, "--bogus"], "").unwrap();
+        assert_eq!(output.status.code(), Some(2), "{command}");
+        let said = text(&output.stderr);
+        assert!(
+            said.starts_with(&format!("error: `fennec {command}` has no option `--bogus`")),
+            "{command}: {said}"
+        );
+    }
+    let said = text(&fennec(&["run", "no-such-program.fen", "--bogus"], "").unwrap().stderr);
+    assert!(said.contains("couldn't read no-such-program.fen"), "{said}");
+    let said = text(&fennec(&["build", "-o"], "").unwrap().stderr);
+    assert!(said.starts_with("error: `-o` needs something after it"), "{said}");
+}
+
+/// A command with nothing it can take says what it needs in a line, then how it's used.
+#[test]
+fn a_command_missing_what_it_needs_says_what_in_a_line() {
+    for (args, wanted) in [
+        (&["new"][..], "error: `fennec new` needs a name for the kit, like `fennec new hello`"),
+        (&["cache"], "error: `fennec cache` takes `clean`"),
+        (&["daemon"], "error: `fennec daemon` takes `status` or `stop`"),
+        (&["init", "x"], "error: `fennec init` takes nothing after it"),
+    ] {
+        let output = fennec(args, "").unwrap();
+        assert_eq!(output.status.code(), Some(2), "{args:?}");
+        let said = text(&output.stderr);
+        assert!(said.starts_with(wanted), "{args:?}: {said}");
+        assert!(!said.contains("fennec lsp"), "{args:?} printed the whole usage: {said}");
+    }
+}
+
+/// A file that isn't there is said in words, with none of the system's codes.
+#[test]
+fn a_missing_file_is_said_in_words() {
+    for command in ["run", "build", "test", "check", "lint", "fix", "fmt", "notices"] {
+        let said = text(&fennec(&[command, "no-such-file.fen"], "").unwrap().stderr);
+        assert!(
+            said.contains("couldn't read no-such-file.fen: there's no such file or folder"),
+            "{command}: {said}"
+        );
+        assert!(!said.contains("os error"), "{command}: {said}");
+    }
+}
+
+/// `fmt` where there's nothing to format says so, rather than nothing at all.
+#[test]
+fn fmt_says_when_there_is_nothing_to_format() {
+    let dir = scratch("nothing-to-format").unwrap();
+    let output = fennec_in(&dir, &["fmt"], "").unwrap();
+    assert!(output.status.success());
+    assert_eq!(text(&output.stdout), "no .fen files to format in .\n");
+}
+
+/// `check` that finds nothing, and `fmt` that leaves everything formatted, each say so in a line,
+/// so neither looks like a command that didn't run.
+#[test]
+fn check_and_fmt_say_in_a_line_when_all_is_well() {
+    let dir = scratch("all-is-well").unwrap();
+    std::fs::write(dir.join("fine.fen"), "def main(stdout: Stdout):\n    stdout.print(\"hi\")\n").unwrap();
+    let checked = fennec_in(&dir, &["check", "fine.fen"], "").unwrap();
+    assert!(checked.status.success(), "{}", text(&checked.stderr));
+    assert_eq!(text(&checked.stdout), "no problems found in fine.fen\n");
+    let formatted = fennec_in(&dir, &["fmt", "fine.fen"], "").unwrap();
+    assert!(formatted.status.success(), "{}", text(&formatted.stderr));
+    assert_eq!(text(&formatted.stdout), "1 file formatted, 0 changed\n");
+    let looked = fennec_in(&dir, &["fmt", "--check", "fine.fen"], "").unwrap();
+    assert!(looked.status.success(), "{}", text(&looked.stderr));
+    assert_eq!(text(&looked.stdout), "1 file, all formatted\n");
 }
 
 /// Help asked for is the answer, on standard output, and no failure: a newcomer's first
@@ -802,7 +908,7 @@ def main(stdout: Stdout, fs: Fs):
 fn fmt_check_passes_on_the_examples() {
     let output = fennec(&["fmt", "--check", "examples"], "").unwrap();
     assert!(output.status.success(), "{}{}", text(&output.stdout), text(&output.stderr));
-    assert_eq!(text(&output.stdout), "");
+    assert!(text(&output.stdout).ends_with(" files, all formatted\n"), "{}", text(&output.stdout));
     assert!(text(&output.stderr).contains("raise.fen: it doesn't parse (2:5: Fennec doesn't have `raise`)"));
     assert!(
         text(&output.stderr).contains("tab_inside_line.fen: it doesn't parse (2:12: tabs aren't allowed)")
@@ -3182,7 +3288,7 @@ fn lint_reports_and_fix_fixes_and_hints_dont_fail() {
 /// Every command the guidance tells an agent to run has to exist.
 #[test]
 fn the_guidance_names_only_commands_there_are() {
-    let usage = text(&fennec(&["no such command"], "").unwrap().stderr);
+    let usage = text(&fennec(&["--help"], "").unwrap().stdout);
     let mut named = 0;
     for part in fennec_kit::GUIDANCE.split("`fennec ").skip(1) {
         let command = part.split([' ', '`']).next().unwrap();
@@ -6278,9 +6384,39 @@ fn run_held(dir: &Path, home: &Path, args: &[&str]) -> std::io::Result<Output> {
 /// How many runs the daemon of `home` has started from what it held.
 #[cfg(unix)]
 fn runs_held(dir: &Path, home: &Path) -> Option<u64> {
+    runs_held_said(dir, home).map(|(held, _)| held)
+}
+
+/// `runs_held`, with all `fennec daemon status` said.
+#[cfg(unix)]
+fn runs_held_said(dir: &Path, home: &Path) -> Option<(u64, String)> {
     let status = text(&with_daemon(dir, home, DAEMON_IDLE, &["daemon", "status"]).ok()?.stdout);
-    let Some((_, held)) = status.split_once("runs held: ") else { return Some(0) };
-    held.split_once(", and ")?.1.split_once(" run")?.0.parse().ok()
+    let Some((_, held)) = status.split_once("runs held: ") else { return Some((0, status)) };
+    let held = held.split_once(", and ")?.1.split_once(" run")?.0.parse().ok()?;
+    Some((held, status))
+}
+
+/// Runs the kit in `dir` until a run starts from what the daemon holds, at most `most` times, each
+/// printing `said`. If none does, it says what each run printed besides and what the daemon said
+/// after it: which process it is, how many requests it served, and what it holds. A run that
+/// fails, or prints something else, is said too.
+#[cfg(unix)]
+fn held_within(dir: &Path, home: &Path, most: u64, said: &str) -> Result<(), String> {
+    let status = || runs_held_said(dir, home).ok_or("`fennec daemon status` said no count of runs held");
+    let (before, mut seen) = status()?;
+    for _ in 0..most {
+        let ran = run_held(dir, home, &[]).map_err(|err| format!("a run couldn't start: {err}"))?;
+        let (printed, besides) = (text(&ran.stdout), text(&ran.stderr));
+        if !ran.status.success() || printed != said {
+            return Err(format!("a run printed `{printed}`, not `{said}`, and besides:\n{besides}"));
+        }
+        let (held, now) = status()?;
+        if held > before {
+            return Ok(());
+        }
+        seen = format!("{seen}--- a run, which printed besides:\n{besides}--- then:\n{now}");
+    }
+    Err(format!("none of {most} runs started from what was held. Before them:\n{seen}"))
 }
 
 /// A program the daemon holds is the program of the path the run was given, which names every file
@@ -6323,6 +6459,73 @@ def main(stdout: Stdout):\n    mut at = 0\n    for step in range(7):\n        at
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// What other commands of the same home do while a run is between its program being built and
+/// started takes nothing from under it (#2743): a cleanup of the cache and of the work folder,
+/// another run's sweep of what old runs left, and the daemon stopping. The run is held, so its
+/// program is the link every run of it shares.
+#[cfg(unix)]
+#[test]
+fn a_run_between_built_and_started_loses_nothing_to_other_commands() {
+    let dir = scratch("daemon_start_window").unwrap();
+    let home = dir.join("home");
+    let _stopped = DaemonsStopped { home: &home };
+    let kit = dir.join("k");
+    write_kit(&kit, "k", "", &[("main.fen", "def main(stdout: Stdout):\n    stdout.print(\"hi\")\n")])
+        .unwrap();
+    std::fs::write(dir.join("other.fen"), "def main(stdout: Stdout):\n    stdout.print(\"other\")\n")
+        .unwrap();
+    for _ in 0..2 {
+        let ran = run_held(&kit, &home, &[]).unwrap();
+        assert!(ran.status.success(), "{}", text(&ran.stderr));
+    }
+    let go = dir.join("go");
+    let paused = crate::executables::fennec_command()
+        .arg("run")
+        .current_dir(&kit)
+        .env("FENNEC_HOME", &home)
+        .env("FENNEC_DAEMON_IDLE", DAEMON_IDLE)
+        .env_remove("FENNEC_NO_DAEMON")
+        .env_remove("FENNEC_NO_CACHE")
+        .env_remove("CI")
+        .env("FENNEC_DAEMONS", crate::executables::daemons_of(&home))
+        .env("FENNEC_TEST_START_WAITS", &go)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let waiting = dir.join("go.waiting");
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(120);
+    while !waiting.exists() && std::time::Instant::now() < until {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert!(waiting.exists(), "the run never got to starting its program");
+    let in_home = |args: &[&str], at: &Path| {
+        let done = crate::executables::fennec_command()
+            .args(args)
+            .current_dir(at)
+            .env("FENNEC_HOME", &home)
+            .output()
+            .unwrap();
+        assert!(done.status.success(), "{args:?}: {}", text(&done.stderr));
+    };
+    // A cleanup, as any command starts once one's due.
+    in_home(&["cache", "clean"], &dir);
+    // Another run's sweep of what old runs left, which a run does once a minute at most.
+    let swept = home.join("work").join("fennec-swept");
+    if swept.exists() {
+        let long_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(120);
+        std::fs::File::open(&swept).unwrap().set_modified(long_ago).unwrap();
+    }
+    in_home(&["run", "other.fen"], &dir);
+    // The daemon going.
+    with_daemon(&dir, &home, DAEMON_IDLE, &["daemon", "stop"]).unwrap();
+    std::fs::write(&go, b"").unwrap();
+    let ran = paused.wait_with_output().unwrap();
+    assert!(ran.status.success(), "{}", text(&ran.stderr));
+    assert_eq!(text(&ran.stdout), "hi\n");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// A kit that embeds a folder is held, and what's held goes when what's in the folder changes:
 /// a file in it saved as an editor saves it, by a new file renamed over it, and run at once, and
 /// then a file added to it. Each run shows what the folder holds, and the runs after a change are
@@ -6340,21 +6543,11 @@ fn a_held_run_sees_what_an_embedded_folder_holds() {
     std::fs::create_dir_all(kit.join("site")).unwrap();
     std::fs::write(kit.join("site/app.css"), "body {}\n").unwrap();
     std::fs::write(kit.join("site/index.html"), "<p>hi</p>\n").unwrap();
-    let run = || {
-        let ran = run_held(&kit, &home, &[]).unwrap();
-        assert!(ran.status.success(), "{}", text(&ran.stderr));
-        text(&ran.stdout)
-    };
     // Runs until one starts from what's held, at most `most`, each printing `said`.
     let held_within = |most: u64, said: &str| {
-        let before = runs_held(&kit, &home).unwrap();
-        for _ in 0..most {
-            assert_eq!(run(), said);
-            if runs_held(&kit, &home).unwrap() > before {
-                return;
-            }
+        if let Err(why) = held_within(&kit, &home, most, said) {
+            panic!("{why}");
         }
-        panic!("none of {most} runs started from what was held");
     };
     held_within(3, "app.css 8\nindex.html 10\n");
 
@@ -6406,15 +6599,9 @@ fn a_held_run_sees_a_link_in_an_embedded_folder_changed() {
     symlink("../data/a", site.join("shelf")).unwrap();
     // Runs until one starts from what's held, at most three, each printing what the site holds.
     let held_within = |said: &str| {
-        let before = runs_held(&kit, &home).unwrap();
-        for _ in 0..3 {
-            let ran = run_held(&kit, &home, &[]).unwrap();
-            assert_eq!(text(&ran.stdout), said, "{}", text(&ran.stderr));
-            if runs_held(&kit, &home).unwrap() > before {
-                return;
-            }
+        if let Err(why) = held_within(&kit, &home, 3, said) {
+            panic!("{why}");
         }
-        panic!("none of 3 runs started from what was held");
     };
     held_within("app.css 8\ncurrent.txt 4\npinned.txt 4\nshelf/x.txt 2\n");
     std::fs::remove_file(site.join("current.txt")).unwrap();

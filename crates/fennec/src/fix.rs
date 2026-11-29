@@ -151,7 +151,7 @@ fn migrate_forms(path: &str) -> ExitCode {
 fn migrate_syntax(path: &str) -> ExitCode {
     let mut files = Vec::new();
     if let Err(err) = crate::fmt::collect(Path::new(path), true, &mut files) {
-        eprintln!("error: couldn't read {path}: {err}");
+        eprintln!("error: couldn't read {path}: {}", fennec_kit::io_said(&err));
         return ExitCode::FAILURE;
     }
     for file in files {

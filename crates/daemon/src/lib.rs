@@ -266,9 +266,17 @@ const PER_TERMINAL: [&str; 15] = [
 #[cfg(unix)]
 pub const ALLOCATOR: &str = "MIMALLOC_";
 
-/// A short hash of this process's environment but for what's only a terminal's: a daemon builds in
-/// the environment it was started in, which `cc`, the linker and every setting read, so a command
-/// whose environment differs has a daemon of its own.
+/// What LLVM's profiling runtime sets in a process measured for coverage, as the process starts,
+/// for itself. It's never in the environment a command is started with. So a launcher measured
+/// for coverage, which sees it, named a socket no daemon was listening on, and handed the run to
+/// the toolchain: every Coverage run from 2026-11-25 hung in the test waiting for it to ask.
+#[cfg(unix)]
+const SET_BY_ITSELF: &str = "__LLVM_PROFILE_RT_INIT_ONCE";
+
+/// A short hash of this process's environment but for what's only a terminal's, the allocator's,
+/// and what a process sets for itself: a daemon builds in the environment it was started in, which
+/// `cc`, the linker and every setting read, so a command whose environment differs has a daemon of
+/// its own.
 #[cfg(unix)]
 #[must_use]
 pub fn environment() -> String {
@@ -282,6 +290,7 @@ pub fn environment_of(variables: impl Iterator<Item = (std::ffi::OsString, std::
     let mut variables: Vec<(std::ffi::OsString, std::ffi::OsString)> = variables
         .filter(|(name, _)| !PER_TERMINAL.iter().any(|terminal| name == terminal))
         .filter(|(name, _)| !name.as_bytes().starts_with(ALLOCATOR.as_bytes()))
+        .filter(|(name, _)| name != SET_BY_ITSELF)
         .collect();
     variables.sort();
     let mut text = Vec::new();
@@ -558,8 +567,9 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// The environment's hash leaves out what differs from terminal to terminal and the
-    /// allocator's settings, which the daemon is started with one of, and nothing else.
+    /// The environment's hash leaves out what differs from terminal to terminal, the allocator's
+    /// settings, which the daemon is started with one of, and what the profiling runtime sets in a
+    /// process measured for coverage, and nothing else.
     #[cfg(unix)]
     #[test]
     fn the_environment_hash_leaves_out_terminals_and_the_allocator() {
@@ -570,6 +580,8 @@ mod tests {
         let terminal =
             of(&[("PATH", "/usr/bin"), ("PWD", "/x"), ("CC", "cc"), ("MIMALLOC_PURGE_DELAY", "0")]);
         assert_eq!(base, terminal);
+        let profile = "__LLVM_PROFILE_RT_INIT_ONCE";
+        assert_eq!(base, of(&[("PATH", "/usr/bin"), (profile, profile), ("CC", "cc")]));
         assert_ne!(base, of(&[("PATH", "/opt/bin"), ("CC", "cc")]));
         assert_ne!(base, of(&[("PATH", "/usr/bin"), ("CC", "cc"), ("LD", "ld")]));
     }

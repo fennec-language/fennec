@@ -1,0 +1,12 @@
+# A `main` passing up a task's crash, with no `parallel` in the program.
+from std.concurrent import Crashed
+
+def crashes(place: str, stdout: Stdout):
+    limits = [1, 2, 3]
+    stdout.print(place, "before")
+    stdout.print(place, limits[len(place) + 40])
+
+def main(stdout: Stdout) fails Crashed:
+    with launch(() => crashes("task", stdout=stdout))?:
+        pass
+    stdout.print("done")

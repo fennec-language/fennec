@@ -388,15 +388,23 @@ impl Emit<'_, '_, '_> {
         span: Span,
     ) -> Result<(), String> {
         let start = self.literal("`main` failed: ");
-        // What the error shows as, its `message()`, which is the program's, and let go of after the
-        // stop as the IR would have: a header's block, or one made for an inline header.
-        let mut shown_block = None;
+        // What the error shows as, its `message()`, which is the program's: let go of after the stop
+        // by taking it out of its local, which leaves the local empty for whichever way out of
+        // `main` lets go of its locals (#2577, #2752), and a block made for an inline header with it.
+        let (mut shown_local, mut made_block) = (None, None);
         let text = if let Some(shown) = shown {
+            if let Operand::Local(local) = shown {
+                shown_local = Some(*local);
+            }
             let (shown, kind) = self.operand(shown)?;
-            let shown = if kind == Kind::Str && self.headers() { self.text_block(&shown).0 } else { shown };
-            let text = self.joined(&start, &shown, false);
-            shown_block = Some(shown);
-            text
+            if kind == Kind::Str && self.headers() {
+                let (block, owned) = self.text_block(&shown);
+                let text = self.joined(&start, &block, false);
+                made_block = Some((block, owned));
+                text
+            } else {
+                self.joined(&start, &shown, false)
+            }
         } else {
             let (value, kind) = self.operand(error)?;
             let shown = self.shown_text(&value, &kind)?;
@@ -421,15 +429,20 @@ impl Emit<'_, '_, '_> {
         if traced.is_some() {
             self.declare("declare void @fennec_notes_traced(i64) nounwind");
         }
+        let mut dropped = Ok(());
         self.stop_letting_go(&text, span, |emit| {
             if let Some(traced) = &traced {
                 emit.line(traced);
             }
             emit.release_quietly(&text);
-            if let Some(shown) = &shown_block {
-                emit.release_quietly(shown);
+            if let Some((block, owned)) = &made_block {
+                emit.let_go_text_block(block, owned);
+            }
+            if let Some(local) = shown_local {
+                dropped = emit.drop_local(local);
             }
         });
+        dropped?;
         let after = self.label("stopped");
         self.start_block(&after);
         Ok(())

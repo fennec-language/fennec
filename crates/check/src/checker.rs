@@ -896,7 +896,7 @@ impl Checker {
         self.check_dels();
         crate::stdlib::formats::formats_at_calls(&mut self);
         self.settle_typed();
-        crate::probe::nested_optionals(&self);
+        crate::probe::nested_optionals(&mut self);
         // The library's check goes on past what's found, so each rule's findings are listed.
         if self.in_library() || self.diagnostics.is_empty() {
             self.unknowns_left();

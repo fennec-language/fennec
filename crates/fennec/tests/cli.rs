@@ -815,6 +815,31 @@ fn check_and_fmt_say_in_a_line_when_all_is_well() {
     assert_eq!(text(&looked.stdout), "1 file, all formatted\n");
 }
 
+/// `FENNEC_PROBE_NESTED_OPTIONAL` names a file the check adds a line to for each place a `T??`
+/// forms, here a generic's `T?` given an `int?`, and the check finds what it would without it.
+#[test]
+fn check_with_the_probe_writes_where_an_optional_of_an_optional_forms() {
+    let dir = scratch("nested-optional-probe").unwrap();
+    let program = "def first[T](items: list[T]) -> T?:\n    if len(items) == 0:\n        return None\n    \
+                   return items[0]\n\ndef main(stdout: Stdout):\n    values: list[int?] = [1, None]\n    \
+                   stdout.print(first(values))\n";
+    std::fs::write(dir.join("nested.fen"), program).unwrap();
+    let lines = dir.join("probe.tsv");
+    let checked = crate::executables::fennec_command()
+        .args(["check", "nested.fen"])
+        .current_dir(&dir)
+        .env("FENNEC_NO_CACHE", "1")
+        .env("FENNEC_PROBE_NESTED_OPTIONAL", &lines)
+        .output()
+        .unwrap();
+    assert!(checked.status.success(), "{}", text(&checked.stderr));
+    assert_eq!(text(&checked.stdout), "no problems found in nested.fen\n");
+    let found = std::fs::read_to_string(&lines).unwrap();
+    let fields: Vec<Vec<&str>> = found.lines().map(|line| line.split('\t').collect()).collect();
+    let shapes: Vec<&[&str]> = fields.iter().map(|line| line.get(..6).unwrap_or_default()).collect();
+    assert_eq!(shapes, [["T??", "program", "main", "call first()", "-", "int??"]], "{found}");
+}
+
 /// Help asked for is the answer, on standard output, and no failure: a newcomer's first
 /// `fennec --help` shouldn't read as a mistake to a script or an editor.
 #[test]

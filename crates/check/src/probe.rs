@@ -16,7 +16,7 @@ const PROBE: &str = "FENNEC_PROBE_NESTED_OPTIONAL";
 
 /// Adds each place a `T??` forms to the probe's file, one line each, tab-separated: `T??`, `std` or `program`, the
 /// function's key, what forms it, the type of what it's read from or called on, and the type.
-pub(crate) fn nested_optionals(checker: &Checker) {
+pub(crate) fn nested_optionals(checker: &mut Checker) {
     let Some(file) = std::env::var_os(PROBE) else { return };
     let mut lines = Vec::new();
     for (key, body) in &checker.typed {
@@ -26,16 +26,16 @@ pub(crate) fn nested_optionals(checker: &Checker) {
         fennec_syntax::read::in_function(&entry.def, &mut |expr| {
             shapes.entry((expr.span.start, expr.span.end)).or_insert(expr);
         });
-        let nested: Vec<(u32, u32)> =
-            body.exprs.iter().filter(|(_, ty)| holds_nested(ty)).map(|(span, _)| *span).collect();
-        for span in &nested {
-            let inside = nested.iter().any(|other| other != span && span.0 <= other.0 && other.1 <= span.1);
+        let nested: Vec<(&(u32, u32), &Type)> =
+            body.exprs.iter().filter(|(_, ty)| holds_nested(ty)).collect();
+        for &(span, ty) in &nested {
+            let inside =
+                nested.iter().any(|(other, _)| *other != span && span.0 <= other.0 && other.1 <= span.1);
             let Some(expr) = shapes.get(span) else { continue };
             if inside || matches!(expr.kind, ExprKind::Name(_)) {
                 continue;
             }
             let (shape, from) = shape(expr, &body.exprs);
-            let ty = &body.exprs[span];
             lines.push(format!("T??\t{origin}\t{key}\t{shape}\t{from}\t{ty}\t{}..{}", span.0, span.1));
         }
         let Some(found) = checker.signature_found(key) else { continue };
@@ -53,14 +53,15 @@ pub(crate) fn nested_optionals(checker: &Checker) {
     }
     let text: String = lines.into_iter().map(|line| line + "\n").collect();
     // One write of every line, so checks running at once add whole lines. A probe that can't
-    // write says so and the check goes on.
+    // write fails the check, so a measure can't come back empty for that.
     let written = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
         .open(&file)
         .and_then(|mut out| std::io::Write::write_all(&mut out, text.as_bytes()));
     if let Err(problem) = written {
-        eprintln!("{PROBE}: couldn't write to {}: {problem}", file.to_string_lossy());
+        let message = format!("{PROBE}: couldn't write to {}: {problem}", file.to_string_lossy());
+        checker.diagnostics.push(fennec_syntax::Diagnostic::new(message, fennec_syntax::Span::default()));
     }
 }
 

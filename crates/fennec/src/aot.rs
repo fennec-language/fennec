@@ -1456,9 +1456,22 @@ fn linker(objects: &[PathBuf], runtime: &Path, output: &Path, tls: bool) -> Comm
         .args(if tls { TLS_LIBRARIES } else { &[] })
         // `FENNEC_SANITIZE` links in its sanitizer's runtime.
         .args(fennec_llvm::sanitize_flag())
+        .args(sanitizer_link_flags())
         .arg("-o")
         .arg(output);
     command
+}
+
+/// What a link under `AddressSanitizer` adds on Linux. GNU ld keeps every section a `__start_` or
+/// `__stop_` symbol names, and the sanitizer finds the globals it watches through such a section,
+/// so once the runtime library was built with it, every global the library has stayed in every
+/// program, and all they lead to: TLS in a program that makes no requests. With `start-stop-gc` it
+/// keeps only what's used, as it does with no sanitizer, and for each global kept, the sanitizer's
+/// note of it.
+#[cfg(not(windows))]
+fn sanitizer_link_flags() -> &'static [&'static str] {
+    let address = fennec_llvm::sanitize_flag().is_some_and(|flag| flag == "-fsanitize=address");
+    if cfg!(target_os = "linux") && address { &["-Wl,-z,start-stop-gc"] } else { &[] }
 }
 
 /// Whether a build links its program on its own, with musl's C library in it: on Linux, when the

@@ -20604,6 +20604,7 @@ fn peak_memory_with(
             .args(args)
             .current_dir(dir)
             .env("FENNEC_HOME", dir)
+            .envs(measured_asan_options())
             .envs(set.iter().copied())
             .output_within()?;
         return Ok((ran, None));
@@ -20614,6 +20615,7 @@ fn peak_memory_with(
         .args(args)
         .current_dir(dir)
         .env("FENNEC_HOME", dir)
+        .envs(measured_asan_options())
         .envs(set.iter().copied())
         .output_within()?;
     let said = String::from_utf8_lossy(&ran.stderr);
@@ -20626,6 +20628,45 @@ fn peak_memory_with(
         kilobytes.trim().parse::<u64>().ok().map(|kilobytes| kilobytes * 1024)
     });
     Ok((ran, peak))
+}
+
+/// What a run whose memory is measured has for `ASAN_OPTIONS` under `AddressSanitizer`, which only
+/// CI's sanitizer jobs run: the job's own, with no quarantine. The sanitizer keeps each block freed,
+/// up to 256 MB of them, to catch a read of one, so once the runtime gave the blocks its table frees
+/// back for it to watch, a bound on what the program holds measured the quarantine instead. These
+/// runs still catch an overflow, and every other run a read of a freed block.
+fn measured_asan_options() -> Option<(&'static str, String)> {
+    if std::env::var_os("FENNEC_SANITIZE").is_none_or(|kind| kind != "address") {
+        return None;
+    }
+    let options = std::env::var("ASAN_OPTIONS").unwrap_or_default();
+    let none_kept = "quarantine_size_mb=0";
+    Some((
+        "ASAN_OPTIONS",
+        if options.is_empty() { none_kept.to_owned() } else { format!("{options}:{none_kept}") },
+    ))
+}
+
+/// What a program said on standard error, without `AddressSanitizer`'s own warning that it was told
+/// of a jump off a stack it takes for too big to be one, which it gives as a program stops from a
+/// deep stack. Only that warning's three lines go: anything else it says is kept.
+fn without_asan_stack_warning(said: &str) -> String {
+    let mut kept = String::with_capacity(said.len());
+    let mut lines = said.lines().peekable();
+    while let Some(line) = lines.next() {
+        if line.starts_with("==")
+            && line.contains("WARNING: ASan is ignoring requested __asan_handle_no_return")
+        {
+            lines.next_if(|next| *next == "False positive error reports may follow");
+            lines.next_if(|next| {
+                next.starts_with("For details see https://github.com/google/sanitizers/issues/189")
+            });
+            continue;
+        }
+        kept.push_str(line);
+        kept.push('\n');
+    }
+    kept
 }
 
 /// One task writes 64 MB, synced, while three others only answer, all on one thread. Each disk
@@ -25075,6 +25116,8 @@ def main(net: Net, stdout: Stdout) fails NetError:
     let mut server = Running(
         Command::new(&executable)
             .env("FENNEC_THREADS", "2")
+            // What it holds is measured.
+            .envs(measured_asan_options())
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::null())
             .spawn()?,
@@ -34500,7 +34543,8 @@ fn a_key_nested_too_deep_to_hash_stops_the_program_saying_so() -> std::io::Resul
         )?;
         assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
         let ran = Command::new(&executable).env("FENNEC_THREADS", "4").output_within()?;
-        let (printed, said) = (String::from_utf8_lossy(&ran.stdout), String::from_utf8_lossy(&ran.stderr));
+        let printed = String::from_utf8_lossy(&ran.stdout);
+        let said = without_asan_stack_warning(&String::from_utf8_lossy(&ran.stderr));
         let case = format!("{depth} deep, in a task: {in_task}");
         if depth == "20_000" {
             assert!(ran.status.success(), "{case}: {said}");

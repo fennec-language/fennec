@@ -979,10 +979,17 @@ jobs:
   # sanitizer to watch, rather than kept for reuse where it can't see it, and the runtime's own
   # reads are checked too. Without it, compiled code reading a table block after it was freed
   # read the kept block, and passed (fennec#2752).
+  #
+  # In two halves, each with every other LLVM test: in one job, with the runtimes instrumented, the
+  # tests took 29 minutes of its 40.
   llvm-asan:
-    name: LLVM tests under AddressSanitizer
+    name: LLVM tests under AddressSanitizer (${{ matrix.half }} of 2)
     needs: changes
     if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.platforms != 'macos' && needs.changes.outputs.covered != 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        half: [1, 2]
     runs-on: ubuntu-latest
     timeout-minutes: 40
     env:
@@ -1020,7 +1027,23 @@ jobs:
             nm "$library" > symbols.txt 2> /dev/null || true
             grep -q __asan_report_load symbols.txt || { echo "::error::$library has no AddressSanitizer checks"; exit 1; }
           done
-      - run: cargo test --locked -p fennec --test fennec 'llvm::'
+      # The half's tests: every other one of the LLVM tests, in the order they're listed, from the
+      # first or the second.
+      - name: Run this half of the LLVM tests
+        env:
+          HALF: ${{ matrix.half }}
+        run: |
+          cargo test --locked -p fennec --test fennec -- --list 'llvm::' > listed.txt
+          half=()
+          at=0
+          while read -r line; do
+            case "$line" in *': test') ;; *) continue ;; esac
+            at=$((at + 1))
+            if [ $((at % 2)) = $((HALF % 2)) ]; then half+=("${line%: test}"); fi
+          done < listed.txt
+          [ "${#half[@]}" -gt 0 ] || { echo "::error::no LLVM tests listed for this half"; cat listed.txt; exit 1; }
+          echo "${#half[@]} of the $at LLVM tests"
+          cargo test --locked -p fennec --test fennec -- --exact "${half[@]}"
 
   # Every example and kernel builds natively, links against the runtime, and prints what it
   # should, on one thread and on several.

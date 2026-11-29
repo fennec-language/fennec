@@ -53,6 +53,7 @@ impl Within for Command {
 
     fn output_limited(&mut self, cpu: Duration, wall: Duration) -> std::io::Result<Output> {
         let counted = counted_for_what_it_leaves(self);
+        let cpu = program_cpu(counted.is_some(), cpu);
         let child = cpu_limited(self, cpu)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -65,6 +66,7 @@ impl Within for Command {
 
     fn output_given(&mut self, input: &[u8], cpu: Duration) -> std::io::Result<Output> {
         let counted = counted_for_what_it_leaves(self);
+        let cpu = program_cpu(counted.is_some(), cpu);
         let mut limited = cpu_limited(self, cpu);
         let mut child =
             limited.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
@@ -75,6 +77,19 @@ impl Within for Command {
         let mut output = finished_before(child, Limits { cpu, wall: WALL_DEADLINE.max(cpu) })?;
         left_nothing(counted, &mut output);
         Ok(output)
+    }
+}
+
+/// The CPU time a program a test built gets, `cpu`, or under `AddressSanitizer`, which only CI's
+/// sanitizer jobs run, twice that: the sanitizer checks every read and write the program and its
+/// runtime make, which by its own account takes about twice as long. Once the runtime was checked
+/// too, a program whose work took most of a minute ran out of it. The compiler and the tools it
+/// runs aren't built with the sanitizer, and keep theirs.
+fn program_cpu(program: bool, cpu: Duration) -> Duration {
+    if program && std::env::var_os("FENNEC_SANITIZE").is_some_and(|kind| kind == "address") {
+        cpu * 2
+    } else {
+        cpu
     }
 }
 

@@ -131,6 +131,7 @@ pub(crate) fn check_function(
     };
     loops.loops_in(&def.body, checker.typed.get(key));
     loops.local_refs_in(&def.body, checker.typed.get(key));
+    loops.ref_cases_in(&def.body, checker.typed.get(key));
     loops.arguments_changing_their_call(&def.body, checker.typed.get(key));
     loops.generators_in(&def.body, checker.typed.get(key));
     loops.problems
@@ -181,7 +182,11 @@ impl Loops<'_, '_> {
                 let shown = place_text(held);
                 let mut refs = Vec::new();
                 refs_in(alive, &mut refs);
-                for (changed, span) in self.changes_in(alive, body) {
+                // Giving the name it's in a new value changes the place too: the `ref` would
+                // write into the new value (fennec#2828).
+                let mut changes = self.changes_in(alive, body);
+                given_new_values(alive, &mut changes);
+                for (changed, span) in changes {
                     if !changed.overlaps(&named) {
                         continue;
                     }
@@ -211,6 +216,37 @@ impl Loops<'_, '_> {
                         }
                     }
                 });
+            }
+        }
+    }
+
+    /// Reports each change, inside a `ref` case, to what its `match` is over, made another way
+    /// than through the case's names, as a `for ref` body's is (fennec#2828). The case is put
+    /// back where it matched as its body ends, so the change would be lost, or the place gone.
+    fn ref_cases_in(&mut self, stmts: &[Stmt], body: Option<&Body>) {
+        for stmt in stmts {
+            if let StmtKind::Expr(Expr { kind: ExprKind::Match { subject, arms }, .. }) = &stmt.kind
+                && let Some(matched) = place(subject)
+            {
+                for arm in arms.iter().filter(|arm| arm.pattern.holds_ref()) {
+                    let mut changes = self.changes_in(&arm.body, body);
+                    given_new_values(&arm.body, &mut changes);
+                    let shown = place_text(subject);
+                    for (_, span) in changes.iter().filter(|(changed, _)| changed.overlaps(&matched)) {
+                        let message = format!(
+                            "you can't change `{}` while a `ref` case changes `{shown}`",
+                            matched.root
+                        );
+                        self.problems.push(
+                            Diagnostic::new(message, *span)
+                                .with_help("change it through the case's names, or after the `match`"),
+                        );
+                    }
+                }
+            }
+            let inner = blocks(stmt).into_iter().chain(exprs(stmt).into_iter().flat_map(arm_bodies));
+            for block in inner.collect::<Vec<_>>() {
+                self.ref_cases_in(block, body);
             }
         }
     }
@@ -820,6 +856,42 @@ fn mentions(stmt: &Stmt, name: &str) -> bool {
         found |= matches!(&expr.kind, ExprKind::Name(named) if named == name);
     });
     found
+}
+
+/// The statements of each `match` arm written in an expression.
+fn arm_bodies(expr: &Expr) -> Vec<&[Stmt]> {
+    let mut found = Vec::new();
+    if let ExprKind::Match { arms, .. } = &expr.kind {
+        found.extend(arms.iter().map(|arm| arm.body.as_slice()));
+    }
+    for inner in crate::effects::children(expr) {
+        found.extend(arm_bodies(inner));
+    }
+    found
+}
+
+/// Each name some statements give a new value, as `count = 2` or `count += 1` does, as a place
+/// of the whole name, with where. A nested function's own statements are its own.
+fn given_new_values(stmts: &[Stmt], found: &mut Vec<(Place, Span)>) {
+    for stmt in stmts {
+        if let StmtKind::Assign { target, .. } = &stmt.kind
+            && stmt.kind.local_ref().is_none()
+        {
+            let targets = match &target.kind {
+                ExprKind::Tuple(items) => items.iter().collect(),
+                _ => vec![target],
+            };
+            for target in targets {
+                if let ExprKind::Name(name) = &target.kind {
+                    found.push((Place { root: name.clone(), steps: Vec::new() }, target.span));
+                }
+            }
+        }
+        let inner = blocks(stmt).into_iter().chain(exprs(stmt).into_iter().flat_map(arm_bodies));
+        for block in inner.collect::<Vec<_>>() {
+            given_new_values(block, found);
+        }
+    }
 }
 
 /// Each `ref name = place` in some statements, with the span of its place.

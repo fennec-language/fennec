@@ -545,6 +545,7 @@ impl Conn {
             self.read_away_what_came();
             return;
         }
+        self.say_closing();
         let _ = locked(&self.stream).shutdown(std::net::Shutdown::Write);
         let until = Until::after(Some(LINGER));
         let mut sink = [0_u8; READ_BYTES];
@@ -570,6 +571,16 @@ impl Conn {
         }
     }
 
+    /// With TLS, tells the client the connection's closing (close_notify), waiting for room for it
+    /// for `LINGER_QUIET` at most: a client that reads to the end then sees the end as meant, not
+    /// as cut short. A client that's stopped reading doesn't hold the close for longer.
+    fn say_closing(&self) {
+        let said = locked(&self.tls).as_mut().map(|session| session.say_closing()).is_some();
+        if said {
+            let _ = self.write_securely(&[], Until::after(Some(LINGER_QUIET)));
+        }
+    }
+
     /// For a connection ended to make room, which closes at once as its file is wanted: reads away
     /// what its client has sent that's here unread, without waiting, and no more than
     /// `MADE_ROOM_READ`. Closed with that unread, it would be reset, which throws away what the
@@ -592,6 +603,11 @@ impl Conn {
     /// closing it: lingering there would read, and throw away, what its round is reading. Its round
     /// then reads the end, and its client is told nothing more is coming.
     pub fn end(&self) {
+        // Said with what room the socket has now: it can't wait for more here, on another worker.
+        if let Some(session) = locked(&self.tls).as_mut() {
+            session.say_closing();
+            let _ = session.write_some(&mut *locked(&self.stream), &[]);
+        }
         let _ = locked(&self.stream).shutdown(std::net::Shutdown::Both);
         self.body_held.give_back();
     }

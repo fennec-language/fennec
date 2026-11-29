@@ -62,9 +62,9 @@ native() {
 
 # The install box for this system: each command of its terminal, as HTML has them.
 if [ -n "$windows" ]; then
-  system=Windows prompt='&gt;' installer=install.ps1
+  system=Windows prompt='&gt;' shown='>' installer=install.ps1
 else
-  system='macOS · Linux' prompt='\$' installer=install.sh
+  system='macOS · Linux' prompt='\$' shown='$' installer=install.sh
 fi
 box=$(awk -v cap="<span>$system</span>" 'index($0, cap) { inside = 1 } inside { print } inside && /<\/pre>/ { exit }' \
   "$repo/site/src/pages/index.astro")
@@ -77,7 +77,7 @@ case "$install" in
   *) fail "the $system install box's first command doesn't fetch https://fennec-lang.dev/$installer: $install" ;;
 esac
 echo "The front page's install box for $system, followed:"
-while IFS= read -r command; do echo "  $prompt $command"; done <<< "$commands"
+while IFS= read -r command; do echo "  $shown $command"; done <<< "$commands"
 
 # The release, laid out as the bucket is, and its toolchain installed in a home with nothing else.
 person="$work/person"

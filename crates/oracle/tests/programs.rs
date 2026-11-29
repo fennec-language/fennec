@@ -3859,7 +3859,7 @@ fn printing_saving_and_loading_pass_over_underscore_fields() {
             stdout.print(vault, f'{vault}', json.dumps(vault))
             back = json.loads[Vault](json.dumps(vault))?
             stdout.print(back.opens(1234), [Kind.Plain(), Kind.Shown(size=2)])
-            forged = json.loads[Vault]('{\"label\": \"v\", \"_code\": 1}') except why:
+            forged = json.loads[Vault]('{\\\"label\\\": \\\"v\\\", \\\"_code\\\": 1}') except why:
                 stdout.print(why)
                 return
             stdout.print(forged.opens(1))

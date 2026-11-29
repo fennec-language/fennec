@@ -13631,6 +13631,67 @@ def main(stdout: Stdout):
     )
 }
 
+/// A tuple's part is a place, as a struct's field is: changed by index, through a field, a list's
+/// item or another tuple, in a `for ref` over `parallel`, and a part's own list changed, each
+/// reaching only its own copy. A comprehension goes where a list of optionals goes too. Each
+/// was a program that checked and didn't build: "it changes an item of something that has none",
+/// and "it gives list[list[int]] where list[list[int]?] goes" (#2755).
+const TUPLE_PARTS_CHANGED: &str = r#"struct Box:
+    pair: (list[int], int)
+
+def shown(rows: list[list[int]?]) -> str:
+    return f"{rows}"
+
+def main(stdout: Stdout):
+    base = [1, 2, 3]
+    mut pair = (base, 1)
+    pair[0][0] = 9
+    pair[1] = 5
+    pair[0].append(4)
+    stdout.print(pair, base)
+    mut deep = ((base, 2), 3)
+    deep[0][0][1] = 8
+    deep[0][1] += 1
+    stdout.print(deep, base)
+    mut box = Box(pair=(base, 1))
+    box.pair[0][2] = 7
+    box.pair[1] = 6
+    stdout.print(box.pair, base)
+    mut rows = [(base, at) for at in range(2)]
+    rows[1][0][0] = 9
+    rows[0][1] = 4
+    stdout.print(rows, base)
+    mut named = (base, "a string long enough to need a block of its own")
+    named[1] = "short"
+    named[0][0] = 3
+    stdout.print(named, base)
+    mut pairs = [(base, at) for at in range(3)]
+    for ref each in parallel(pairs):
+        each[0][0] = 6
+        each[1] += 10
+    stdout.print(pairs, base)
+    stdout.print(shown([base for at in range(2)]), base)
+"#;
+
+#[test]
+fn a_tuple_s_part_changes_in_place_as_a_field_does() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    prints_built_checking_proofs_too(
+        "tuple_parts",
+        TUPLE_PARTS_CHANGED,
+        r#"([9, 2, 3, 4], 5) [1, 2, 3]
+(([1, 8, 3], 3), 3) [1, 2, 3]
+([1, 2, 7], 6) [1, 2, 3]
+[([1, 2, 3], 4), ([9, 2, 3], 1)] [1, 2, 3]
+([3, 2, 3], "short") [1, 2, 3]
+[([6, 2, 3], 10), ([6, 2, 3], 11), ([6, 2, 3], 12)] [1, 2, 3]
+[[1, 2, 3], [1, 2, 3]] [1, 2, 3]
+"#,
+    )
+}
+
 /// Values whose types write their own text, printed inside others, in every place they can be.
 const OWN_TEXT_INSIDE: &str = "\
 struct Tag:

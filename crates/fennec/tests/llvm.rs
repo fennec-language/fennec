@@ -23268,22 +23268,33 @@ fn a_client_that_never_reads_is_cut_off_and_doesnt_hold_up_the_next() -> std::io
         let (server, port) = hostile_started(&executable, threads)?;
         let started = std::time::Instant::now();
         let mut held = Vec::new();
+        // DIAG: each client's writes that went through, its last write's result and when.
+        let mut seen: Vec<(usize, String, std::time::Duration)> = Vec::new();
         for _ in 0..24 {
             let stream = std::net::TcpStream::connect(("127.0.0.1", port))?;
             stream.set_nonblocking(true)?;
             held.push((true, stream));
+            seen.push((0, String::new(), std::time::Duration::ZERO));
         }
         let mut open = held.len();
         let mut checked = false;
         while open > 0 && started.elapsed() < std::time::Duration::from_secs(30) {
             open = 0;
-            for (sending, stream) in &mut held {
+            for (at, (sending, stream)) in held.iter_mut().enumerate() {
                 if !*sending {
                     continue;
                 }
                 // Sending until it backs up, never reading: a closed connection shows as a failed
                 // write once the server's reset comes back, or as its end, read past the answers.
-                let closed = match stream.write(asked.as_bytes()) {
+                let wrote = stream.write(asked.as_bytes());
+                if let Some(seen) = seen.get_mut(at) {
+                    if let Ok(count) = &wrote {
+                        seen.0 += count;
+                    }
+                    seen.1 = format!("{wrote:?}");
+                    seen.2 = started.elapsed();
+                }
+                let closed = match wrote {
                     Ok(_) => false,
                     Err(error) => error.kind() != ErrorKind::WouldBlock,
                 };
@@ -23304,21 +23315,44 @@ fn a_client_that_never_reads_is_cut_off_and_doesnt_hold_up_the_next() -> std::io
             std::thread::sleep(std::time::Duration::from_millis(100));
         }
         // A connection the server closed with answers still unread can also show only as its end.
-        for (sending, stream) in &mut held {
+        let mut stuck = String::new();
+        for (at, (sending, stream)) in held.iter_mut().enumerate() {
             if *sending {
                 stream.set_nonblocking(false)?;
                 stream.set_read_timeout(Some(std::time::Duration::from_secs(1)))?;
                 let mut rest = Vec::new();
-                if stream.read_to_end(&mut rest).is_ok() {
+                let read = stream.read_to_end(&mut rest);
+                if read.is_ok() {
                     *sending = false;
                     open -= 1;
+                } else {
+                    let local = stream.local_addr().map(|address| address.port()).unwrap_or(0);
+                    stuck.push_str(&format!(
+                        "client {at} from port {local}: wrote {:?}, last write {} at {:?}, then read {} bytes and {read:?}\n",
+                        seen.get(at).map(|seen| seen.0),
+                        seen.get(at).map(|seen| seen.1.clone()).unwrap_or_default(),
+                        seen.get(at).map(|seen| seen.2),
+                        rest.len()
+                    ));
                 }
             }
+        }
+        if open > 0 {
+            let listing = if cfg!(windows) {
+                Command::new("netstat").args(["-ano", "-p", "TCP"]).output()
+            } else {
+                Command::new("netstat").args(["-an"]).output()
+            };
+            let listing = listing
+                .map(|output| String::from_utf8_lossy(&output.stdout).into_owned())
+                .unwrap_or_default();
+            let ours: Vec<&str> = listing.lines().filter(|line| line.contains(&format!(":{port}"))).collect();
+            stuck.push_str(&format!("netstat for port {port}:\n{}\n", ours.join("\n")));
         }
         assert_eq!(
             open,
             0,
-            "on {threads} threads, {open} never-reading clients still open after {:?}",
+            "on {threads} threads, {open} never-reading clients still open after {:?}\n{stuck}",
             started.elapsed()
         );
         still_served(port, &format!("never-read-cut-off-on-{threads}"), std::time::Duration::from_secs(3))?;

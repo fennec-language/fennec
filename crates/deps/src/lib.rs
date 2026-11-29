@@ -63,6 +63,52 @@ pub(crate) fn same_but_for_case<'p>(paths: impl Iterator<Item = &'p str>) -> Opt
     None
 }
 
+/// A file beside a fetch's scratch folder, `work`, locked for as long as the fetch goes on.
+fn held_while_fetching(work: &Path) -> Result<std::fs::File, String> {
+    let at = work.with_extension("held");
+    if let Some(folder) = at.parent() {
+        std::fs::create_dir_all(folder)
+            .map_err(|err| format!("couldn't make {}: {err}", folder.display()))?;
+    }
+    let file = std::fs::File::create(&at).map_err(|err| format!("couldn't make {}: {err}", at.display()))?;
+    file.lock().map_err(|err| format!("couldn't hold {}: {err}", at.display()))?;
+    Ok(file)
+}
+
+/// How old a fetch's scratch folder with nothing held beside it is before it's taken as left over:
+/// one from a `fennec` before fetches were held.
+const LEFT_SINCE: std::time::Duration = std::time::Duration::from_hours(24);
+
+/// Takes away what fetches that were stopped left in `works`: a folder whose fetch nothing holds
+/// any longer, since the process that held it ended.
+fn sweep(works: &Path) {
+    let Ok(entries) = std::fs::read_dir(works) else { return };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let named = path.file_name().and_then(|name| name.to_str()).unwrap_or_default();
+        if !named.starts_with("fetch-") {
+            continue;
+        }
+        if path.extension().is_some_and(|extension| extension == "held") {
+            let Ok(file) = std::fs::File::open(&path) else { continue };
+            if file.try_lock().is_ok() {
+                let _ = std::fs::remove_dir_all(path.with_extension(""));
+                let _ = std::fs::remove_file(&path);
+            }
+        } else if path.is_dir() && !path.with_extension("held").exists() {
+            let old = entry
+                .metadata()
+                .and_then(|about| about.modified())
+                .ok()
+                .and_then(|modified| modified.elapsed().ok())
+                .is_some_and(|age| age > LEFT_SINCE);
+            if old {
+                let _ = std::fs::remove_dir_all(&path);
+            }
+        }
+    }
+}
+
 /// A dependency, and where its files are on this machine.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Found {
@@ -86,6 +132,8 @@ pub struct Kits {
     local_git_chains: bool,
     /// How many bytes a kit fetched from git may come to: `MOST_BYTES`, but for tests.
     most_bytes: u64,
+    /// How long a fetch may go with nothing coming: `STALL`, but for tests.
+    stall: std::time::Duration,
     /// Whether this is for loading a program, which never fetches: only `fennec fetch` and
     /// `fennec update` reach the network. See `for_loading`.
     loading: bool,
@@ -104,6 +152,10 @@ enum Kept {
 /// How many bytes a kit's files fetched from git may come to, all told: far more than any kit's
 /// source, and little enough that reading them can't take the machine's memory.
 pub const MOST_BYTES: u64 = 256 << 20;
+
+/// How long a fetch may go with nothing coming before it's stopped: long enough for a slow host
+/// to find a commit, and short enough that a host that never answers doesn't hold a command.
+pub const STALL: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// Finds a kit from git, by its name, address, commit and folder: its pin and its folder in the
 /// store.
@@ -129,6 +181,7 @@ impl Kits {
             offline,
             local_git_chains: false,
             most_bytes: MOST_BYTES,
+            stall: STALL,
             loading: false,
         }
     }
@@ -185,6 +238,14 @@ impl Kits {
     #[must_use]
     pub fn with_most_bytes(mut self, most: u64) -> Self {
         self.most_bytes = most;
+        self
+    }
+
+    /// This store, stopping a fetch that has had nothing for `stall`, for tests that can't wait
+    /// `STALL`. Like `with_local_git_chains`, it's a call, which `fennec` never makes.
+    #[must_use]
+    pub fn with_stall(mut self, stall: std::time::Duration) -> Self {
+        self.stall = stall;
         self
     }
 
@@ -351,10 +412,19 @@ impl Kits {
                 "`{name}` from {place} isn't on this machine yet, and fetching is off (`--offline` or FENNEC_OFFLINE)"
             ));
         }
+        let works = self.home.join("work");
+        sweep(&works);
         let count = FETCHES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let work = self.home.join("work").join(format!("fetch-{}-{count}", std::process::id()));
-        git::fetch(url, commit, folder, &work, self.most_bytes)
-            .map_err(|err| format!("couldn't fetch `{name}`: {err}"))
+        let work = works.join(format!("fetch-{}-{count}", std::process::id()));
+        // Held while the fetch goes on, and let go of when this process ends however it ends, so a
+        // later fetch can tell that this one's folder is left over and take it away.
+        let held = held_while_fetching(&work)?;
+        let bounds = git::Bounds { most: self.most_bytes, stall: self.stall };
+        let fetched = git::fetch(url, commit, folder, &work, bounds)
+            .map_err(|err| format!("couldn't fetch `{name}`: {err}"));
+        drop(held);
+        let _ = std::fs::remove_file(work.with_extension("held"));
+        fetched
     }
 
     /// Keeps a kit's files in the store, written whole and renamed into place, giving back its
@@ -365,6 +435,9 @@ impl Kits {
             Kept::Whole => return Ok(at),
             Kept::Changed => self.take_out(hash)?,
             Kept::Absent => {}
+        }
+        if let Some(path) = files.keys().find(|path| !path.is_ascii()) {
+            return Err(format!("a kit's files are named in ASCII, and {path} isn't"));
         }
         if let Some((one, other)) = same_but_for_case(files.keys().map(String::as_str)) {
             return Err(format!("a kit can't have both {one} and {other}, which differ only by case"));

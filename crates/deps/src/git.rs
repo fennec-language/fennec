@@ -5,28 +5,44 @@
 //! out, so no filter, hook or attribute of the repository ever runs. Only `kit.toml` and what's
 //! under `src` are taken, and a link or a submodule there is refused.
 //!
-//! What's taken is bounded before any of it is read: git says each file's size, and a kit whose
+//! What's taken is bounded while it's fetched. First comes the commit and its folders, with no
+//! file's bytes, from a host that allows it, as GitHub and GitLab do. Then only the files of
+//! `kit.toml` and `src` come. A fetch is stopped once it has taken more than a kit may, or when
+//! nothing has come for a minute. So a repository with 20 GB beside `src`, or a host that never
+//! answers, can't take the machine's disk or hold a command forever.
+//!
+//! What's read is bounded before any of it is read: git says each file's size, and a kit whose
 //! files come to more than the store takes is refused, so a dependency with a file of 20 GB can't
-//! take the machine's memory. Two files whose names differ only by case are refused too: git holds
-//! both, but a Mac or Windows keeps one, so the same pin would build different code there.
+//! take the machine's memory. A name that a Mac or Windows would keep as another is refused too:
+//! two that differ only by case, or one outside ASCII, which a Mac may keep spelled another way.
+//! git holds them as they are, so the same pin would build different code there.
 
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 use crate::Files;
 
+/// How much a fetch may take, and for how long.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Bounds {
+    /// How many bytes a kit's files may come to, and what a fetch may hold before they're counted.
+    pub most: u64,
+    /// How long a fetch may go with nothing more coming.
+    pub stall: Duration,
+}
+
 /// The files of the kit at `folder` in the repository at `url`, as of `commit`. `work` is a
 /// scratch folder of the caller's, which this removes when it's done.
-/// `most` is how many bytes its files may come to.
 pub(crate) fn fetch(
     url: &str,
     commit: &str,
     folder: Option<&str>,
     work: &Path,
-    most: u64,
+    bounds: Bounds,
 ) -> Result<Files, String> {
-    let fetched = fetch_into(url, commit, folder, work, most);
+    let fetched = fetch_into(url, commit, folder, work, bounds);
     let _ = std::fs::remove_dir_all(work);
     fetched
 }
@@ -36,8 +52,9 @@ fn fetch_into(
     commit: &str,
     folder: Option<&str>,
     work: &Path,
-    most: u64,
+    bounds: Bounds,
 ) -> Result<Files, String> {
+    let most = bounds.most;
     // Paths as `git` takes them, which on Windows isn't the verbatim form `canonicalize` gives.
     let work = crate::plain(work);
     let plain_url = crate::plain_text(url);
@@ -47,28 +64,36 @@ fn fetch_into(
         .map_err(|err| format!("couldn't make {}: {err}", work.display()))?;
     let git = Git { repository: repository.clone(), hooks: work.join("no-hooks") };
     git.run_bare(&["init", "--quiet", "--bare", "--template="], &repository)?;
+    // The commit and its folders, with no file's bytes: those of `kit.toml` and `src` are asked
+    // for once they're known. A host that doesn't allow that sends them all, which `most` bounds.
     // Most hosts let a client ask for one commit by its hash. One that doesn't, like a plain
     // folder, gives its branches and tags, among which the commit should be.
-    if git.run(&["fetch", "--quiet", "--no-tags", "--depth", "1", "--", url, commit]).is_err() {
-        git.run(&[
-            "fetch",
-            "--quiet",
-            "--no-tags",
-            "--",
-            url,
-            "+refs/heads/*:refs/fetched/heads/*",
-            "+refs/tags/*:refs/fetched/tags/*",
-        ])
-        .map_err(|err| format!("couldn't fetch {url}: {err}"))?;
+    let by_hash = ["fetch", "--quiet", "--no-tags", "--filter=blob:none", "--depth", "1", "--", url, commit];
+    match git.fetch_bounded(&by_hash, None, url, bounds) {
+        Ok(()) => {}
+        Err(Stopped::Failed(_)) => {
+            let among_branches = [
+                "fetch",
+                "--quiet",
+                "--no-tags",
+                "--filter=blob:none",
+                "--",
+                url,
+                "+refs/heads/*:refs/fetched/heads/*",
+                "+refs/tags/*:refs/fetched/tags/*",
+            ];
+            git.fetch_bounded(&among_branches, None, url, bounds)
+                .map_err(|stopped| format!("couldn't fetch {url}: {}", stopped.said()))?;
+        }
+        Err(stopped) => return Err(stopped.said()),
     }
     if git.run(&["cat-file", "-e", &format!("{commit}^{{commit}}")]).is_err() {
         return Err(format!("{url} has no commit {commit}"));
     }
     let prefix = folder.map(|folder| format!("{folder}/")).unwrap_or_default();
-    // With `-l`, each file's size, so none is read before what they come to is known.
-    let listing = git.run(&["ls-tree", "-r", "-l", "-z", "--full-tree", commit])?;
+    // Without `-l`: a file's size is in its bytes, which may not be here yet.
+    let listing = git.run(&["ls-tree", "-r", "-z", "--full-tree", commit])?;
     let mut wanted = Vec::new();
-    let mut total: u64 = 0;
     for item in listing.split(|byte| *byte == 0).filter(|item| !item.is_empty()) {
         let item = String::from_utf8_lossy(item);
         let Some((about, path)) = item.split_once('\t') else { continue };
@@ -77,20 +102,11 @@ fn fetch_into(
             continue;
         }
         let mut words = about.split_whitespace();
-        let (Some(mode), Some(kind), Some(object), Some(size)) =
-            (words.next(), words.next(), words.next(), words.next())
-        else {
+        let (Some(mode), Some(kind), Some(object)) = (words.next(), words.next(), words.next()) else {
             return Err(format!("git listed `{item}`, which isn't a file"));
         };
         match (mode, kind) {
             ("100644" | "100755", "blob") => {
-                let size: u64 = size.parse().map_err(|_| format!("git listed `{item}` with no size"))?;
-                total = total.saturating_add(size);
-                if total > most {
-                    return Err(format!(
-                        "{url} at {commit} has more under `src` than a kit may, {most} bytes, so none of it is read"
-                    ));
-                }
                 wanted.push((inside.to_owned(), object.to_owned()));
             }
             ("120000", _) => {
@@ -103,12 +119,55 @@ fn fetch_into(
         let at = folder.map_or_else(|| "at its top".to_owned(), |folder| format!("in `{folder}`"));
         return Err(format!("{url} at {commit} has no kit.toml {at}, so there's no kit there"));
     }
+    if let Some(path) = wanted.iter().map(|(path, _)| path).find(|path| !path.is_ascii()) {
+        return Err(format!(
+            "{url} has a file named {path}: a kit's files are named in ASCII, since a Mac may keep a name outside it spelled another way, so the kit would build differently there"
+        ));
+    }
     if let Some((one, other)) = crate::same_but_for_case(wanted.iter().map(|(path, _)| path.as_str())) {
         return Err(format!(
             "{url} has both {one} and {other}, which differ only by case: a Mac or Windows keeps one of them, so the kit would build differently there"
         ));
     }
     let objects: Vec<&str> = wanted.iter().map(|(_, object)| object.as_str()).collect();
+    // The files' bytes a host that allows it didn't send with the folders.
+    let missing: String = git
+        .sizes(&objects)?
+        .iter()
+        .zip(&objects)
+        .filter(|(size, _)| size.is_none())
+        .flat_map(|(_, object)| [*object, "\n"])
+        .collect();
+    if !missing.is_empty() {
+        let files = [
+            "-c",
+            "fetch.negotiationAlgorithm=noop",
+            "fetch",
+            "--quiet",
+            "--no-tags",
+            "--no-write-fetch-head",
+            "--recurse-submodules=no",
+            "--filter=blob:none",
+            "--stdin",
+            "--",
+            url,
+        ];
+        let held = size_of(&repository);
+        let bounds = Bounds { most: most.saturating_add(held), ..bounds };
+        git.fetch_bounded(&files, Some(missing), url, bounds)
+            .map_err(|stopped| format!("couldn't fetch {url}'s files: {}", stopped.said()))?;
+    }
+    // Each file's size, so none is read before what they come to is known.
+    let mut total: u64 = 0;
+    for (size, (path, _)) in git.sizes(&objects)?.into_iter().zip(&wanted) {
+        let size = size.ok_or_else(|| format!("{url} didn't send {path}"))?;
+        total = total.saturating_add(size);
+        if total > most {
+            return Err(format!(
+                "{url} at {commit} has more under `src` than a kit may, {most} bytes, so none of it is read"
+            ));
+        }
+    }
     let contents = git.read_objects(&objects)?;
     Ok(wanted.into_iter().map(|(path, _)| path).zip(contents).collect())
 }
@@ -132,6 +191,8 @@ impl Git {
             .args(["-c", "protocol.allow=never", "-c", "protocol.https.allow=always"])
             .args(["-c", "protocol.ssh.allow=always", "-c", "protocol.file.allow=always"])
             .env("GIT_TERMINAL_PROMPT", "0")
+            // A file's bytes are fetched only when asked for, under the bounds of `fetch_bounded`.
+            .env("GIT_NO_LAZY_FETCH", "1")
             .stdin(Stdio::null());
         command
     }
@@ -146,6 +207,108 @@ impl Git {
         let mut command = self.command();
         command.arg("--git-dir").arg(&self.repository).args(args);
         finished(&mut command, args)
+    }
+
+    /// Runs `git fetch` with `args`, given `input`, and stops it once this repository holds more
+    /// than `bounds.most` bytes or has grown by nothing for `bounds.stall`.
+    fn fetch_bounded(
+        &self,
+        args: &[&str],
+        input: Option<String>,
+        url: &str,
+        bounds: Bounds,
+    ) -> Result<(), Stopped> {
+        let mut command = self.command();
+        command
+            .arg("--git-dir")
+            .arg(&self.repository)
+            // What comes is kept as one pack, a file growing as it comes, so it's measured cheaply.
+            .args(["-c", "transfer.unpackLimit=1", "-c", "fetch.unpackLimit=1"])
+            // So a host that stops sending mid-way stops git's helper too, as well as git.
+            .args(["-c", "http.lowSpeedLimit=1", "-c"])
+            .arg(format!("http.lowSpeedTime={}", bounds.stall.as_secs().max(1)))
+            .args(args)
+            .stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() })
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped());
+        let mut child = command
+            .spawn()
+            .map_err(|err| Stopped::Failed(format!("couldn't run git, which fetching a kit needs: {err}")))?;
+        if let (Some(input), Some(mut stdin)) = (input, child.stdin.take()) {
+            // Left to finish on its own: a git that's stopped closes the pipe.
+            std::thread::spawn(move || stdin.write_all(input.as_bytes()));
+        }
+        // Read on a thread of its own, which isn't waited for once git is stopped: a helper of
+        // git's that hasn't ended yet holds the pipe.
+        let (said_to, said) = std::sync::mpsc::channel();
+        if let Some(mut stderr) = child.stderr.take() {
+            std::thread::spawn(move || {
+                let mut text = Vec::new();
+                let _ = stderr.read_to_end(&mut text);
+                let _ = said_to.send(text);
+            });
+        }
+        let mut held = 0;
+        let mut grew = Instant::now();
+        let stopped = loop {
+            match child.try_wait() {
+                Ok(Some(status)) => break Ok(status),
+                Ok(None) => {}
+                Err(err) => break Err(Stopped::Failed(err.to_string())),
+            }
+            let now = size_of(&self.repository);
+            if now > bounds.most {
+                break Err(too_much(url, bounds));
+            }
+            if now > held {
+                held = now;
+                grew = Instant::now();
+            } else if grew.elapsed() > bounds.stall {
+                break Err(Stopped::Bounded(format!(
+                    "{url} sent nothing for {} s, so the fetch was stopped",
+                    bounds.stall.as_secs_f64()
+                )));
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        match stopped {
+            // One that ended between two looks is held to the same bound.
+            Ok(status) if status.success() && size_of(&self.repository) > bounds.most => {
+                Err(too_much(url, bounds))
+            }
+            Ok(status) if status.success() => Ok(()),
+            Ok(_) => {
+                let text = said.recv().unwrap_or_default();
+                Err(Stopped::Failed(format!("`git fetch` failed: {}", String::from_utf8_lossy(&text).trim())))
+            }
+            Err(stopped) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                Err(stopped)
+            }
+        }
+    }
+
+    /// Each object's size, in the order asked, or None for one that isn't here.
+    fn sizes(&self, objects: &[&str]) -> Result<Vec<Option<u64>>, String> {
+        let asked: String = objects.iter().flat_map(|object| [*object, "\n"]).collect();
+        let mut command = self.command();
+        command.arg("--git-dir").arg(&self.repository).args(["cat-file", "--batch-check"]);
+        let answer = given(&mut command, asked, "cat-file")?;
+        let answer = String::from_utf8_lossy(&answer);
+        let mut sizes = Vec::with_capacity(objects.len());
+        let mut lines = answer.lines();
+        for object in objects {
+            let line = lines.next().ok_or("git's answer ended early")?;
+            sizes.push(match line.split(' ').collect::<Vec<_>>().as_slice() {
+                [had, "blob", size] if had == object => {
+                    Some(size.parse().map_err(|_| format!("git said `{line}`"))?)
+                }
+                [had, "missing"] if had == object => None,
+                _ => return Err(format!("git said `{line}` for {object}")),
+            });
+        }
+        Ok(sizes)
     }
 
     /// Each object's bytes, in the order asked, through one `git cat-file --batch`.
@@ -192,6 +355,66 @@ impl Git {
         }
         Ok(contents)
     }
+}
+
+/// Why a fetch was stopped: git failed, or it was stopped at a bound.
+enum Stopped {
+    Failed(String),
+    Bounded(String),
+}
+
+impl Stopped {
+    fn said(self) -> String {
+        match self {
+            Stopped::Failed(said) | Stopped::Bounded(said) => said,
+        }
+    }
+}
+
+fn too_much(url: &str, bounds: Bounds) -> Stopped {
+    Stopped::Bounded(format!(
+        "{url} sent more than a kit may take, {} bytes, before its files could be counted: its host may not let a fetch take only `kit.toml` and `src`",
+        bounds.most
+    ))
+}
+
+/// What `command` writes given `input`, which is written from a thread of its own, so its answer
+/// never fills the pipe while it waits.
+fn given(command: &mut Command, input: String, what: &str) -> Result<Vec<u8>, String> {
+    let mut child = command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|err| format!("couldn't run git: {err}"))?;
+    let mut stdin = child.stdin.take().ok_or("git took no input")?;
+    let writer = std::thread::spawn(move || stdin.write_all(input.as_bytes()));
+    let mut output = Vec::new();
+    child
+        .stdout
+        .take()
+        .ok_or("git gave no output")?
+        .read_to_end(&mut output)
+        .map_err(|err| err.to_string())?;
+    let status = child.wait().map_err(|err| err.to_string())?;
+    let wrote = writer.join().map_err(|_| "writing to git failed")?;
+    if !status.success() || wrote.is_err() {
+        return Err(format!("`git {what}` failed"));
+    }
+    Ok(output)
+}
+
+/// How many bytes the files under `folder` come to.
+fn size_of(folder: &Path) -> u64 {
+    let Ok(entries) = std::fs::read_dir(folder) else { return 0 };
+    entries
+        .flatten()
+        .map(|entry| match entry.file_type() {
+            Ok(kind) if kind.is_dir() => size_of(&entry.path()),
+            Ok(kind) if kind.is_file() => entry.metadata().map_or(0, |about| about.len()),
+            _ => 0,
+        })
+        .sum()
 }
 
 fn finished(command: &mut Command, args: &[&str]) -> Result<Vec<u8>, String> {

@@ -281,7 +281,7 @@ def client(net: Net, port: int, number: int) -> Visit:
 # what each client saw.
 def run_load(net: Net, server: Server, router: Router) -> list[Visit] fails Crashed:
     port = server.port
-    with launch(() => server.serve(router))?:
+    with launch(() => server.serve((request) => router.respond(request)))?:
         visits = [client(net, port=port, number=number) for number in parallel(range(CLIENTS))]
         server.close()
         return visits

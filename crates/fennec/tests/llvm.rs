@@ -21865,9 +21865,13 @@ def main(net: Net, stdout: Stdout):
 }
 
 /// Every server's request bodies together have 256 MiB of room, so many clients each sending a big
-/// body at once can't take the program's memory (runtime exhaustion audit, 2026-11-20). Thirty
-/// clients each start a body of the most a body may be, 10 MiB, half by its length and half in
-/// chunks: 25 fit, and the other 5 are answered 503 at once, unread. Once they've closed, the room's all back, and a request is answered.
+/// body at once can't take the program's memory (runtime exhaustion audit, 2026-11-20), and the
+/// room counts what clients have sent, not what their heads say (HTTP audit, 2026-11-29). Forty
+/// clients each send only a head naming the biggest body there may be, 10 MiB, 400 MiB in all, and
+/// a request with a body is still answered: before, 26 such heads had every body answered 503 for
+/// as long as the server's `timeout`. Then thirty clients each send all but the last byte of a body
+/// that big, half by its length and half as one chunk: some are answered 503, and the rest wait.
+/// Once they've closed, the room's all back, and a request is answered.
 #[test]
 fn an_http_server_holds_no_more_than_its_room_for_bodies_at_once() -> std::io::Result<()> {
     use std::io::{ErrorKind, Read, Write};
@@ -21892,24 +21896,43 @@ def main(net: Net, stdout: Stdout):
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let mut server = Running(Command::new(&executable).stdout(std::process::Stdio::piped()).spawn()?);
     let port: u16 = server.first_line()?.trim().parse().map_err(|_| ErrorKind::InvalidData)?;
-    // Each starts the biggest body there may be, and sends a byte of it: by its length, or as one
-    // chunk that big, whose room is taken once its size is read.
+    let small = |port: u16| -> std::io::Result<String> {
+        let mut stream = std::net::TcpStream::connect(("127.0.0.1", port))?;
+        stream.set_read_timeout(Some(crate::executables::WALL_DEADLINE))?;
+        stream.write_all(b"POST /up HTTP/1.1\r\nContent-Length: 3\r\nconnection: close\r\n\r\nabc")?;
+        let mut heard = Vec::new();
+        let _ = stream.read_to_end(&mut heard);
+        Ok(String::from_utf8_lossy(&heard).into_owned())
+    };
+    let mut heads = Vec::new();
+    for _ in 0..40 {
+        let mut stream = std::net::TcpStream::connect(("127.0.0.1", port))?;
+        stream.write_all(b"POST /up HTTP/1.1\r\nContent-Length: 10485760\r\n\r\n")?;
+        heads.push(stream);
+    }
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    let beside_heads = small(port)?;
+    drop(heads);
+    // Each sends all of the biggest body there may be but its last byte, one after another.
+    let rest = vec![b'x'; 10_485_759];
     let mut started = Vec::new();
     for client in 0..30 {
         let mut stream = std::net::TcpStream::connect(("127.0.0.1", port))?;
+        stream.set_write_timeout(Some(std::time::Duration::from_secs(10)))?;
         let framed: &[u8] = if client % 2 == 0 {
-            b"POST /up HTTP/1.1\r\nContent-Length: 10485760\r\n\r\nx"
+            b"POST /up HTTP/1.1\r\nContent-Length: 10485760\r\n\r\n"
         } else {
-            b"POST /up HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\na00000\r\nx"
+            b"POST /up HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\na00000\r\n"
         };
-        stream.write_all(framed)?;
+        // One that's refused may be closed before it's sent it all.
+        let _ = stream.write_all(framed).and_then(|()| stream.write_all(&rest));
         stream.set_read_timeout(Some(std::time::Duration::from_millis(100)))?;
         started.push(stream);
     }
-    // Those refused are answered at once; the rest wait for the rest of their bodies.
+    // Those refused have been answered by now; the rest wait for their last bytes.
     let mut refused = vec![String::new(); started.len()];
-    let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
-    while refused.iter().filter(|said| !said.is_empty()).count() < 5 && std::time::Instant::now() < until {
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    while std::time::Instant::now() < until {
         for (stream, said) in started.iter_mut().zip(refused.iter_mut()) {
             let mut heard = [0_u8; 512];
             match stream.read(&mut heard) {
@@ -21927,21 +21950,17 @@ def main(net: Net, stdout: Stdout):
     drop(started);
     // The room's back once they've gone.
     std::thread::sleep(std::time::Duration::from_millis(500));
-    let mut after = std::net::TcpStream::connect(("127.0.0.1", port))?;
-    after.set_read_timeout(Some(crate::executables::WALL_DEADLINE))?;
-    after.write_all(b"POST /up HTTP/1.1\r\nContent-Length: 3\r\nconnection: close\r\n\r\nabc")?;
-    let mut heard = Vec::new();
-    let _ = after.read_to_end(&mut heard);
+    let after = small(port)?;
     drop(server);
     std::fs::remove_dir_all(&dir)?;
+    let got = "HTTP/1.1 200 OK\r\ncontent-length: 5\r\nconnection: close\r\n\r\ngot 3";
+    assert_eq!(beside_heads, got);
     let busy = "HTTP/1.1 503 Service Unavailable\r\ncontent-length: 67\r\nconnection: close\r\n\r\n\
                 the server is reading as many bodies as it holds at once: try again";
-    assert_eq!(answered.len(), 5, "{answered:?}");
+    // At most 25 of the biggest fit, and those sent one after another fill it nearly in turn.
+    assert!((5..=10).contains(&answered.len()), "{answered:?}");
     assert!(answered.iter().all(|said| said.as_str() == busy), "{answered:?}");
-    assert_eq!(
-        String::from_utf8_lossy(&heard),
-        "HTTP/1.1 200 OK\r\ncontent-length: 5\r\nconnection: close\r\n\r\ngot 3"
-    );
+    assert_eq!(after, got);
     Ok(())
 }
 

@@ -11,9 +11,8 @@ A switch is for something permanent: an option a user or CI sets, or the way `fe
 - `FENNEC_OFFLINE`: never fetch anything. The launcher passes it on to the toolchain.
 - `FENNEC_TRUST`: folders, listed as `PATH` lists them, whose kits are trusted whoever owns them, as a project mounted into a container is the host user's. A folder anyone can write to still isn't. Without it, a kit is taken only through folders this user or the system owns.
 - `FENNEC_DIST`: the mirror the launcher fetches releases from.
-- `FENNEC_LAUNCHER_DIST`: the mirror `fennec self update` fetches launcher releases from.
-- `FENNEC_VERSION`: which release `install.sh` installs.
-- `FENNEC_DOWNLOAD`: where `install.sh` downloads from.
+- `FENNEC_LAUNCHER_DIST`: the mirror `fennec self update` fetches launcher releases from, and `install.sh` and `install.ps1` install the launcher from.
+- `FENNEC_LAUNCHER_VERSION`: which launcher release `install.sh` and `install.ps1` install, rather than the newest.
 - `FENNEC_LINKED_AS`: the name the launcher runs a linked build as, which it tells that build when it hands it `fennec new`. Set to `dev`, the new kit asks for `dev` rather than the build's version, of which there's no release to run.
 - `FENNEC_STATIC`: `0` links a built program against the system's libc in place of musl.
 - `FENNEC_THREADS`: how many workers a program's pool has; the number of cores by default. At most 256: asking for more makes 256 and says so on standard error, once. A pool the system won't give the program, as when it has run out of open files, is said once too, and `parallel` then runs its ranges one after another. A worker past the first that the system won't start stops the program, saying how many started and to ask for no more than that.

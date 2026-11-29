@@ -399,8 +399,9 @@ fn folder_prefix(folder: Option<&Path>) -> String {
 
 fn read_manifest(root: &Path, shown_root: &str) -> Result<Manifest, Problems> {
     let shown = format!("{shown_root}kit.toml");
-    let text = std::fs::read_to_string(root.join("kit.toml"))
-        .map_err(|err| Problems::unplaced(format!("error: couldn't read {shown}: {err}\n")))?;
+    let text = std::fs::read_to_string(root.join("kit.toml")).map_err(|err| {
+        Problems::unplaced(format!("error: couldn't read {shown}: {}\n", crate::io_said(&err)))
+    })?;
     fennec_deps::manifest::parse(&text, 0).map_err(|diagnostics| {
         let mut sources = Sources::new();
         sources.add(shown, text);
@@ -745,7 +746,9 @@ impl<'a> Loader<'a> {
                                     .unwrap_or_else(|| format!("it would be the file {shown}")),
                             ),
                         ),
-                        None => self.unplaced.push(format!("error: couldn't read {shown}: {err}\n")),
+                        None => self
+                            .unplaced
+                            .push(format!("error: couldn't read {shown}: {}\n", crate::io_said(&err))),
                     }
                     return;
                 }

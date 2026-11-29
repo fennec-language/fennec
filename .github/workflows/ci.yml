@@ -906,6 +906,38 @@ jobs:
           echo "$built builds ran under AddressSanitizer"
           .github/scripts/floor.sh ci-asan/builds "$built" || failed=1
           exit "$failed"
+      # Programs whose `main` fails, which no example is, since each must exit 0: each ends with 1,
+      # prints its `.out`, and touches no memory it doesn't own as its failure is reported (#2752).
+      - name: Run every program whose main fails
+        if: matrix.half == 1
+        run: |
+          failed=0
+          ran=0
+          for program in crates/fennec/tests/fixtures/failing_main/*.fen; do
+            for how in dev release; do
+              release=()
+              [ "$how" = release ] && release=(--release)
+              if ! .github/scripts/within.sh 300 ./target/release/fennec build "${release[@]}" "$program" -o checked > /dev/null 2> built.txt; then
+                echo "::error::$program didn't build in $how"; cat built.txt; failed=1; continue
+              fi
+              if ! nm checked | grep -q __asan_report_load; then
+                echo "::error::$program built in $how without AddressSanitizer"; failed=1; continue
+              fi
+              ran=$((ran + 1))
+              status=0
+              .github/scripts/within.sh 120 ./checked > printed.txt 2> said.txt || status=$?
+              if grep -q AddressSanitizer said.txt; then
+                echo "::error::$program built in $how touched memory it doesn't own"; cat said.txt; failed=1
+              elif [ "$status" -ne 1 ]; then
+                echo "::error::$program built in $how ended with $status, not 1"; cat said.txt; failed=1
+              elif ! cmp -s printed.txt "${program%.fen}.out"; then
+                echo "::error::$program built in $how printed something different"; cat said.txt; failed=1
+              fi
+            done
+          done
+          [ "$ran" -gt 0 ] || { echo "::error::no program whose main fails ran"; failed=1; }
+          echo "$ran builds whose main fails ran under AddressSanitizer"
+          exit "$failed"
       - name: Fuzz programs built through LLVM
         if: matrix.half == 1
         run: |

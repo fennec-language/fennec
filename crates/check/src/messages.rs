@@ -368,3 +368,22 @@ pub(crate) fn shared_case(owners: &[String], case: &str, span: Span) -> Diagnost
     let help = format!("write which: {}", written.join(" or "));
     Diagnostic::new(message, span).with_help(help)
 }
+
+/// `with value as name:` where `value` isn't a source: it lends nothing for a block, so `name`
+/// would only be a copy, and a change to it, as `with total as ref running: running += 10`,
+/// would change nothing.
+pub(crate) fn with_takes_a_source((name, value): (&str, &fennec_syntax::Expr), ty: &Type) -> Diagnostic {
+    let help = match &value.kind {
+        fennec_syntax::ExprKind::Name(given) => format!(
+            "to change `{given}`, change it where it is, as `{given} += 1`, or give it another name for several changes with `ref {name} = {given}`"
+        ),
+        _ => format!(
+            "to change it, change it where it is, or give it another name for several changes with `ref {name} = ...`"
+        ),
+    };
+    Diagnostic::new(
+        format!("a `with` takes a source, which lends something for a block, but this is {}", a(ty)),
+        value.span,
+    )
+    .with_help(help)
+}

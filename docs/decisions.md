@@ -814,6 +814,9 @@ There are no moves. A resource that has to live a long time, like a pooled datab
 
 **The value after `with` must be a plain value.** An error from opening it is dealt with first: `with fs.open(path)? as file:`.
 
+**A `with` takes only a source (2026-11-29).** Given anything else, as `with total as ref running: running += 10`, it's a compile error that shows a plain change and `ref running = total`. A source that can fail, `launch(...)` with no `?`, lends through its result. Built.
+*Why:* The form compiled and changed nothing: the name was a copy of the value, so `total` was left as it was, a silent wrong answer, though `language.md` says there's no scoped `with` of a place. Found by Fable 5.2's coherence audit (#2817).
+
 **`with` lends you something for the length of a block, and it can't escape.** What a `with` gives can't be returned, stored outside the block or put in a `shared`. A second name for it inside the block is fine, and a struct holding something borrowed is borrowed too, so wrappers work. Built for sources a program writes.
 *Why:* A file, socket or transaction then closes exactly once, at a line you can see, and nobody can use it after.
 

@@ -4502,6 +4502,66 @@ fn no_tool_changes_a_kit_this_one_depends_on() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// Only `fennec fetch` and `fennec update` reach the host a kit is pinned at. Each other command,
+/// for a kit `kit.lock` pins that this machine hasn't got, opens no connection, and the ones that
+/// load the kit say which kit is missing and to run `fennec fetch`.
+#[test]
+fn only_fetch_and_update_reach_the_host_a_missing_kit_is_pinned_at() {
+    use crate::executables::Within as _;
+    let dir = scratch("reach").unwrap();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let url = format!("https://{}/studio/dep.git", listener.local_addr().unwrap());
+    let commit = "ab".repeat(20);
+    let kit = dir.join("game");
+    std::fs::create_dir_all(kit.join("src")).unwrap();
+    std::fs::write(
+        kit.join("kit.toml"),
+        format!(
+            "name = \"game\"\nversion = \"0.1.0\"\nfennec = \"0.0.1\"\n[dependencies]\ndep = {{ git = \"{url}\", commit = \"{commit}\" }}\n"
+        ),
+    )
+    .unwrap();
+    std::fs::write(kit.join("kit.lock"), format!("kit dep {} {url} {commit}\n", "cd".repeat(32))).unwrap();
+    std::fs::write(
+        kit.join("src/main.fen"),
+        "import dep\n\ndef main(stdout: Stdout):\n    stdout.print(dep.fall())\n",
+    )
+    .unwrap();
+    let loading: &[&[&str]] = &[&["check"], &["run", "--no-test"], &["test"], &["build"]];
+    let not_loading: &[&[&str]] = &[&["lint"], &["fmt", "--check"]];
+    for &command in loading.iter().chain(not_loading) {
+        let output = crate::executables::fennec_command()
+            .args(command)
+            .current_dir(&kit)
+            .env("FENNEC_HOME", dir.join("home"))
+            .env_remove("FENNEC_OFFLINE")
+            .output_limited(std::time::Duration::from_secs(30), std::time::Duration::from_secs(30))
+            .unwrap();
+        let mut connections = 0;
+        while listener.accept().is_ok() {
+            connections += 1;
+        }
+        assert_eq!(
+            connections,
+            0,
+            "`fennec {}` reached the host: {}",
+            command.join(" "),
+            text(&output.stderr)
+        );
+        if loading.contains(&command) {
+            assert!(!output.status.success(), "`fennec {}` passed", command.join(" "));
+            let said = text(&output.stderr);
+            assert!(
+                said.contains("`dep`")
+                    && said.contains("isn't on this machine yet: `fennec fetch` fetches every kit"),
+                "`fennec {}`: {said}",
+                command.join(" ")
+            );
+        }
+    }
+}
+
 /// `fennec update` pins a kit from git in kit.lock, and says so; run again, it has nothing to do.
 #[test]
 fn fennec_update_pins_a_kit_from_git() {

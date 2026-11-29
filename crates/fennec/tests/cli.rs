@@ -7348,12 +7348,13 @@ fn tests_built_with_a_kept_analysis_found_wrong_run_again() {
 
 /// A kept analysis found wrong breaks a proof in a build that checks them: `picked`'s range, kept
 /// for 2 and planted for -2, stops its test at "a parameter is in the range every call gives it"
-/// rather than reading outside the list.
+/// rather than reading outside the list. Once the daemons are stopped, none is left running to
+/// write the report of what it found wrong into the test's folder as it's removed, as one once did.
 #[cfg(unix)]
 #[test]
 fn a_kept_analysis_found_wrong_breaks_a_proof_in_a_build_checking_them() {
     let (_folder, kit, home) = small_kit("kept-analysis-wrong-proofs").unwrap();
-    let _stopped = DaemonsStopped { home: &home };
+    let stopped = DaemonsStopped { home: &home };
     let manifest =
         format!("name = \"demo\"\nversion = \"0.1.0\"\nfennec = \"{}\"\n", env!("CARGO_PKG_VERSION"));
     std::fs::write(kit.join("kit.toml"), manifest).unwrap();
@@ -7363,6 +7364,11 @@ fn a_kept_analysis_found_wrong_breaks_a_proof_in_a_build_checking_them() {
     assert_eq!(code, Some(1), "{printed}{said}");
     let broken = "proof broken: a parameter is in the range every call gives it";
     assert!(printed.contains(broken) || said.contains(broken), "{printed}{said}");
+    drop(stopped);
+    assert!(
+        !crate::executables::daemon_running(&crate::executables::daemons_of(&home)),
+        "a daemon was still running once they were stopped"
+    );
 }
 
 /// Two builds of one kit at once through the daemon queue, so neither's output takes in the

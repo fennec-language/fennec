@@ -6049,6 +6049,36 @@ fn a_none_put_in_an_optional_of_an_optional_is_held_apart() {
     );
 }
 
+/// An `int?` the checker can see is `None` is held in a generic's `T?` of an `int?` as the
+/// `None` inside, as one from a lookup is, and as native code holds both (#2830).
+#[test]
+fn an_optional_known_to_be_none_is_held_apart_where_an_optional_of_it_goes() {
+    prints(
+        r#"
+        struct Kept[T]:
+            item: T?
+
+        def held[T](items: list[T], item: T) -> T?:
+            if len(items) > 5:
+                return None
+            return item
+
+        def main(stdout: Stdout):
+            ages = {"ada": 36}
+            known: int? = None
+            looked = ages.get("zz")
+            stdout.print(Kept[int?](item=known).item is None, Kept[int?](item=looked).item is None)
+            stdout.print(Kept[int?](item=None).item is None)
+            numbers: list[int?] = [1, 2]
+            stdout.print(held(numbers, item=known) is None, held(numbers, item=looked) is None)
+            mut kept = Kept[int?](item=4)
+            kept.item = known
+            stdout.print(kept.item is None)
+        "#,
+        "False False\nTrue\nFalse False\nFalse\n",
+    );
+}
+
 /// An optional `shared` value that's there is equal to the cell it holds and never to one that's
 /// missing, either way round.
 #[test]

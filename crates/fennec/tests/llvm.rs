@@ -8171,6 +8171,46 @@ def main(stdout: Stdout):
 const NESTED_OPTIONAL_LOCALS_PRINTS: &str =
     "False True\nFalse True\nFalse True\nFalse False\nFalse False\nFalse False\n";
 
+/// An `int?` the checker can see is `None`, given where a generic's `T?` of an `int?` goes, is
+/// the `None` inside, as one from a lookup is (#2830): it was read as the word `None`, which there
+/// is the outer one, so `.item is None` said True for it and False for the lookup's.
+#[test]
+fn an_optional_known_to_be_none_keeps_its_level_where_an_optional_of_it_goes() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    prints_in_both_builds("optional_known_none", OPTIONAL_KNOWN_NONE, OPTIONAL_KNOWN_NONE_PRINTS)
+}
+
+const OPTIONAL_KNOWN_NONE: &str = r#"struct Kept[T]:
+    item: T?
+
+## The item it's given, as an optional, or nothing for a long list.
+def held[T](items: list[T], item: T) -> T?:
+    if len(items) > 5:
+        return None
+    return item
+
+def main(stdout: Stdout):
+    ages = {"ada": 36}
+    known: int? = None
+    looked = ages.get("zz")
+    stdout.print(Kept[int?](item=known).item is None, Kept[int?](item=looked).item is None)
+    stdout.print(Kept[int?](item=None).item is None)
+    numbers: list[int?] = [1, 2]
+    stdout.print(held(numbers, item=known) is None, held(numbers, item=looked) is None)
+    mut kept = Kept[int?](item=4)
+    kept.item = known
+    stdout.print(kept.item is None)
+    pairs: list[Kept[int?]] = [Kept[int?](item=known)]
+    stdout.print(pairs[0].item is None)
+    seen: list[int?] = [known, looked]
+    stdout.print(known, known is None, seen, f"{known}")
+"#;
+
+const OPTIONAL_KNOWN_NONE_PRINTS: &str =
+    "False False\nTrue\nFalse False\nFalse\nFalse\nNone True [None, None] None\n";
+
 const NONE_EVERY_WAY: &str = r#"# Optionals that are `None` going every way a value goes to another task: a channel, a task's
 # captures, `parallel`'s items and what it gives back, and a lock, for `str?`, `list[int]?` and
 # `dict[str, int]?`, each inside a tuple, and where one can be, alone.

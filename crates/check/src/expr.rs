@@ -39,7 +39,17 @@ impl FnCx<'_> {
         {
             self.source_outside_with(expr, &ty);
         }
-        self.record(expr.span, &ty);
+        // An optional known to hold nothing here is recorded as the optional it is, so where an
+        // optional of it goes, as `Kept[int?](item=known)`, it's the nothing inside: the word
+        // `None` there is the outer one (#2830).
+        let recorded = match ty {
+            Type::None => self
+                .declared_place(expr)
+                .map(|declared| self.checker.settled(&declared))
+                .filter(|declared| matches!(declared, Type::Optional(_))),
+            _ => None,
+        };
+        self.record(expr.span, recorded.as_ref().unwrap_or(&ty));
         ty
     }
 

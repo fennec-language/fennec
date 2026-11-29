@@ -647,7 +647,7 @@ impl FnCx<'_> {
     /// Checks an argument's type fits its parameter.
     /// What a place passed with `ref` was declared to hold: a name's declared type, and a field's
     /// or an item's of that, however what's in it is narrowed where it's passed.
-    fn declared_place(&mut self, place: &Expr) -> Option<Type> {
+    pub(crate) fn declared_place(&mut self, place: &Expr) -> Option<Type> {
         match &place.kind {
             ExprKind::Name(name) => self.declared_type(name),
             // A field of a struct with type parameters is what they're given as, which its

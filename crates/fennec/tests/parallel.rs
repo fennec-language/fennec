@@ -143,16 +143,6 @@ def main(clock: Clock, stdout: Stdout):
 
 #[test]
 fn a_for_ref_over_parallel_changes_only_its_own_items() -> std::io::Result<()> {
-    if !ready() {
-        return Ok(());
-    }
-    let dir = fennec_temp::Temp::at(
-        std::env::temp_dir().join(format!("fennec-parallel-apart-{}", std::process::id())),
-    );
-    std::fs::create_dir_all(&dir)?;
-    let program = dir.join("apart.fen");
-    std::fs::write(&program, ITEMS_HELD_ELSEWHERE)?;
-    let source = program.to_string_lossy().into_owned();
     let word = "word 2 long enough to need a block of its own";
     let wanted = format!(
         "[[70, 2, 3], [70, 2, 3], [70, 2, 3], [70, 2, 3]] [1, 2, 3] [1, 2, 3]\n\
@@ -160,14 +150,239 @@ fn a_for_ref_over_parallel_changes_only_its_own_items() -> std::io::Result<()> {
          [\"{word}\", \"{word}\", \"more\"] [\"{word}\", \"short\"]\n\
          [[72, 2, 3], [72, 2, 3], [72, 2, 3]] [1, 2, 3]\n"
     );
+    changed_apart("apart", ITEMS_HELD_ELSEWHERE, &wanted)
+}
+
+/// Every way a list, a dict, a set or a struct is read out of something that holds it, then
+/// changed: an optional's value, a case's field, a struct's field, a dict's value, a list's item,
+/// a `ref` item, a constant's item, a slice's items, a popped item, a dict's `get`, a closure's
+/// result, a generator's item, and a `for ref` over `parallel` of lists of lists, dicts, structs,
+/// strings and sets. Each change reaches only what it changes, as the
+/// emitter checks that a list read out of anything has one owner before it's changed in place
+/// (#2753).
+const READ_THEN_CHANGED: &str = r#"enum Held:
+    Full(items: list[int])
+    Empty
+
+struct Box:
+    items: list[int]
+
+struct Unit:
+    tags: list[int]
+    count: int
+
+ROWS = [[1, 2], [3, 4]]
+
+def twice(base: list[int]) -> Iterator[list[int]]:
+    yield base
+    yield base
+
+def applied(pick: (list[list[int]]) -> list[int], rows: list[list[int]]) -> list[int]:
+    mut got = pick(rows)
+    got[2] = 5
+    return got
+
+def bump(ref items: list[int]):
+    items[0] = 9
+
+def narrowed(stdout: Stdout):
+    base = [1, 2, 3]
+    mut maybe: list[int]? = base
+    if maybe is not None:
+        maybe[0] = 9
+    stdout.print("narrowed", maybe, base)
+
+def cased(stdout: Stdout):
+    base = [1, 2, 3]
+    held = Held.Full(items=base)
+    match held:
+        case .Full(items):
+            mut mine = items
+            mine[0] = 9
+            stdout.print("cased", mine)
+        case .Empty:
+            pass
+    stdout.print("cased", base)
+
+def fields(stdout: Stdout):
+    base = [1, 2, 3]
+    mut box = Box(items=base)
+    box.items[0] = 9
+    other = Box(items=base)
+    stdout.print("fields", box.items, base, other.items)
+
+def dict_values(stdout: Stdout):
+    base = [1, 2, 3]
+    mut table = {"a": base}
+    table["a"][0] = 9
+    table["a"].append(4)
+    stdout.print("dict values", table, base)
+
+def nested(stdout: Stdout):
+    base = [1, 2, 3]
+    mut rows = [base, base]
+    rows[0][0] = 9
+    rows[1].append(4)
+    stdout.print("nested", rows, base)
+
+def ref_item(stdout: Stdout):
+    base = [1, 2, 3]
+    mut rows = [base, base]
+    bump(ref rows[0])
+    stdout.print("ref item", rows, base)
+
+def constant(stdout: Stdout):
+    mut mine = ROWS[0]
+    mine[0] = 9
+    stdout.print("constant", mine, ROWS)
+
+def sliced(stdout: Stdout):
+    base = [1, 2, 3]
+    rows = [base, base, base]
+    mut part = rows[0:2]
+    part[0][0] = 9
+    part[1].append(4)
+    stdout.print("sliced", part, rows, base)
+
+def parallel_nested(stdout: Stdout):
+    base = [1, 2, 3]
+    mut grid = [[base, base] for at in range(3)]
+    for ref row in parallel(grid):
+        row[0][0] = 9
+        row[1].append(4)
+    stdout.print("parallel nested", grid, base)
+
+def parallel_dicts(stdout: Stdout):
+    base = {"a": 1}
+    mut tables = [base for at in range(3)]
+    for ref table in parallel(tables):
+        table["a"] = 9
+        table["b"] = 2
+    stdout.print("parallel dicts", tables, base)
+
+def parallel_structs(stdout: Stdout):
+    base = [1, 2, 3]
+    unit = Unit(tags=base, count=1)
+    mut units = [unit for at in range(3)]
+    for ref each in parallel(units):
+        each.tags.append(4)
+        each.count += 1
+    stdout.print("parallel structs", [each.tags for each in units], [each.count for each in units])
+    stdout.print("parallel structs", unit.tags, unit.count, base)
+
+def parallel_strings(stdout: Stdout):
+    base = "a string long enough to need a block of its own"
+    mut words = [base for at in range(3)]
+    for ref word in parallel(words):
+        word += "!"
+    stdout.print("parallel strings", words[0], base)
+
+def parallel_sets(stdout: Stdout):
+    base = {1, 2}
+    mut groups = [base for at in range(3)]
+    for ref group in parallel(groups):
+        group.add(3)
+    stdout.print("parallel sets", groups, base)
+
+def popped(stdout: Stdout):
+    base = [1, 2, 3]
+    mut rows = [base, base]
+    mut last = rows.pop() else [0]
+    last[0] = 9
+    stdout.print("popped", last, rows, base)
+
+def got_from_a_dict(stdout: Stdout):
+    base = [1, 2, 3]
+    table = {"a": base}
+    mut got = table.get("a") else [0]
+    got[1] = 8
+    stdout.print("got", got, table, base)
+
+def closure_result(stdout: Stdout):
+    base = [1, 2, 3]
+    rows = [base, base]
+    picked = applied((held) => held[0], rows)
+    stdout.print("closure", picked, rows, base)
+
+def yielded(stdout: Stdout):
+    base = [1, 2, 3]
+    for row in twice(base):
+        mut each = row
+        each[0] = 6
+        stdout.print("yielded", each)
+    stdout.print("yielded", base)
+
+def main(stdout: Stdout):
+    narrowed(stdout)
+    cased(stdout)
+    fields(stdout)
+    dict_values(stdout)
+    nested(stdout)
+    ref_item(stdout)
+    constant(stdout)
+    sliced(stdout)
+    parallel_nested(stdout)
+    parallel_dicts(stdout)
+    parallel_structs(stdout)
+    parallel_strings(stdout)
+    parallel_sets(stdout)
+    popped(stdout)
+    got_from_a_dict(stdout)
+    closure_result(stdout)
+    yielded(stdout)
+"#;
+
+#[test]
+fn whatever_a_list_is_read_out_of_keeps_its_own_when_it_changes() -> std::io::Result<()> {
+    changed_apart(
+        "read_then_changed",
+        READ_THEN_CHANGED,
+        r#"narrowed [9, 2, 3] [1, 2, 3]
+cased [9, 2, 3]
+cased [1, 2, 3]
+fields [9, 2, 3] [1, 2, 3] [1, 2, 3]
+dict values {"a": [9, 2, 3, 4]} [1, 2, 3]
+nested [[9, 2, 3], [1, 2, 3, 4]] [1, 2, 3]
+ref item [[9, 2, 3], [1, 2, 3]] [1, 2, 3]
+constant [9, 2] [[1, 2], [3, 4]]
+sliced [[9, 2, 3], [1, 2, 3, 4]] [[1, 2, 3], [1, 2, 3], [1, 2, 3]] [1, 2, 3]
+parallel nested [[[9, 2, 3], [1, 2, 3, 4]], [[9, 2, 3], [1, 2, 3, 4]], [[9, 2, 3], [1, 2, 3, 4]]] [1, 2, 3]
+parallel dicts [{"a": 9, "b": 2}, {"a": 9, "b": 2}, {"a": 9, "b": 2}] {"a": 1}
+parallel structs [[1, 2, 3, 4], [1, 2, 3, 4], [1, 2, 3, 4]] [2, 2, 2]
+parallel structs [1, 2, 3] 1 [1, 2, 3]
+parallel strings a string long enough to need a block of its own! a string long enough to need a block of its own
+parallel sets [{1, 2, 3}, {1, 2, 3}, {1, 2, 3}] {1, 2}
+popped [9, 2, 3] [[1, 2, 3]] [1, 2, 3]
+got [1, 8, 3] {"a": [1, 2, 3]} [1, 2, 3]
+closure [1, 2, 5] [[1, 2, 3], [1, 2, 3]] [1, 2, 3]
+yielded [6, 2, 3]
+yielded [6, 2, 3]
+yielded [1, 2, 3]
+"#,
+    )
+}
+
+/// Builds `source` in dev and `--release`, and runs each at 1 and 4 threads and stressed: each must
+/// print `wanted`.
+fn changed_apart(name: &str, source: &str, wanted: &str) -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let dir = fennec_temp::Temp::at(
+        std::env::temp_dir().join(format!("fennec-parallel-{name}-{}", std::process::id())),
+    );
+    std::fs::create_dir_all(&dir)?;
+    let program = dir.join(format!("{name}.fen"));
+    std::fs::write(&program, source)?;
+    let source = program.to_string_lossy().into_owned();
     for how in ["dev", "release"] {
-        let executable = dir.join(format!("apart-{how}"));
+        let executable = dir.join(format!("{name}-{how}"));
         let out = executable.to_string_lossy().into_owned();
         let release = if how == "release" { vec!["--release"] } else { Vec::new() };
         let args: Vec<&str> =
             ["build", "--llvm"].into_iter().chain(release).chain([source.as_str(), "-o", &out]).collect();
         let built = fennec(&args, &dir)?;
-        assert!(built.status.success(), "{how}: {}", String::from_utf8_lossy(&built.stderr));
+        assert!(built.status.success(), "{name} {how}: {}", String::from_utf8_lossy(&built.stderr));
         for (threads, stress) in [("1", false), ("4", false), ("4", true)] {
             let mut run = Command::new(&executable);
             run.env("FENNEC_THREADS", threads);
@@ -176,12 +391,9 @@ fn a_for_ref_over_parallel_changes_only_its_own_items() -> std::io::Result<()> {
             }
             let ran = run.output_within()?;
             let said = String::from_utf8_lossy(&ran.stderr);
-            assert!(ran.status.success(), "{how} at {threads} threads, stressed {stress}: {said}");
-            assert_eq!(
-                String::from_utf8_lossy(&ran.stdout),
-                wanted,
-                "{how} at {threads} threads, stressed {stress}"
-            );
+            assert!(ran.status.success(), "{name} {how} at {threads} threads, stressed {stress}: {said}");
+            let printed = String::from_utf8_lossy(&ran.stdout);
+            assert_eq!(printed, wanted, "{name} {how} at {threads} threads, stressed {stress}");
         }
     }
     std::fs::remove_dir_all(&dir)

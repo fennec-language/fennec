@@ -3973,10 +3973,10 @@ impl Emit<'_, '_, '_> {
         Ok(())
     }
 
-    /// A list read out of a field or an item gets its one check here, as a copy does: the item a
-    /// `parallel` range reads into a `for ref` loop's name is still held by its list, and by any
-    /// other name holding the same list, so changing it in place would change them too (#2753).
-    /// One that only borrows never changes.
+    /// A list read out of something that may hold it too gets its one check here, as a copy or a
+    /// call's result does (`reads_held`): the item a `parallel` range reads into a `for ref` loop's
+    /// name is still held by its list, and by any other name holding the same list, so changing it
+    /// in place would change them too (#2753). One that only borrows never changes.
     fn alone_from_read(&mut self, dest: LocalId) {
         if !self.known.is_borrowed(dest) {
             self.alone_from_here(dest);
@@ -4008,6 +4008,14 @@ impl Emit<'_, '_, '_> {
         if let Some(done) = self.place_inst(inst, span) {
             return done;
         }
+        self.inst_of_kind(inst, span, block)?;
+        if let Some(dest) = reads_held(inst) {
+            self.alone_from_read(dest);
+        }
+        Ok(())
+    }
+
+    fn inst_of_kind(&mut self, inst: &InstKind, span: Span, block: usize) -> Result<(), String> {
         match inst {
             // A union is laid out as an enum with a case for each member, named for it.
             InstKind::MakeMember { dest, value, member } => {
@@ -4115,11 +4123,7 @@ impl Emit<'_, '_, '_> {
             }
             InstKind::IsError { dest, value, type_name } => self.is_case(*dest, value, type_name),
             InstKind::AsError { dest, value } => self.as_error(*dest, value),
-            InstKind::GetField { dest, object, field } => {
-                self.get_field(*dest, object, field)?;
-                self.alone_from_read(*dest);
-                Ok(())
-            }
+            InstKind::GetField { dest, object, field } => self.get_field(*dest, object, field),
             InstKind::SetField { object, path, value } => self.set_field(*object, path, value),
             InstKind::MakeTuple { dest, items } => self.make(*dest, items),
             // A pair a walk over a map's items never made: its parts are read from the entry. The
@@ -4153,11 +4157,7 @@ impl Emit<'_, '_, '_> {
             InstKind::GetTupleItem { dest, value, at } => self.get_field(*dest, value, &format!("_{at}")),
             InstKind::MakeList { dest, items } => self.make_list(*dest, items, block),
             InstKind::ConstantList { dest, items } => self.constant_list(*dest, items, block),
-            InstKind::GetIndex { dest, object, index } => {
-                self.get_index(*dest, object, index, span)?;
-                self.alone_from_read(*dest);
-                Ok(())
-            }
+            InstKind::GetIndex { dest, object, index } => self.get_index(*dest, object, index, span),
             InstKind::SetIndex { object, path, index, value } => {
                 self.set_index(*object, path, index, value, span)
             }
@@ -6357,6 +6357,30 @@ pub(crate) fn is_test(name: &str) -> bool {
 
 /// Whether a function is one `fennec test` makes for an attempt of a property test's shrinking,
 /// named `test:`, the test's number and `_attempt`.
+/// The local an instruction reads a value into out of something that may hold that value too,
+/// and which gets no check of its own that a list it holds has one owner: an item, a field, a
+/// case's field, a union's member, what a result holds, a tuple's part, and what a closure or a
+/// generator gives back (#2753). A copy, a call's result, an optional's value and a constant are
+/// checked where they're given (`copy`, `call`), and a list made here has one owner. Left out:
+/// a builtin's result, which is new or copied into a name before it changes, and at a lock's
+/// edges is the same local handed back to itself, where a check would copy the list across the
+/// lock's counts; and a generator's own local read back out of its slot after a `yield`, which
+/// only the generator holds, since a copy of a generator shares its block.
+fn reads_held(inst: &InstKind) -> Option<LocalId> {
+    match inst {
+        InstKind::GetField { dest, .. }
+        | InstKind::GetIndex { dest, .. }
+        | InstKind::GetCaseField { dest, .. }
+        | InstKind::GetMember { dest, .. }
+        | InstKind::GetOk { dest, .. }
+        | InstKind::GetErr { dest, .. }
+        | InstKind::GetTupleItem { dest, .. }
+        | InstKind::Resume { dest, .. } => Some(*dest),
+        InstKind::CallClosure { dest, .. } => *dest,
+        _ => None,
+    }
+}
+
 fn is_attempt(name: &str) -> bool {
     name.strip_prefix("test:")
         .and_then(|rest| rest.strip_suffix("_attempt"))

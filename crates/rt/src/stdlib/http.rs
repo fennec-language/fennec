@@ -351,7 +351,7 @@ trait Secure: Read + Write + Send {
         false
     }
 
-    /// Tells the server the connection's closing (TLS's close_notify), with what room the socket
+    /// Tells the server the connection's closing (TLS's `close_notify`), with what room the socket
     /// has for it now: it's closed anyway, so it never waits.
     fn say_closing(&mut self) {}
 }
@@ -837,7 +837,7 @@ pub(crate) mod tls {
         }
     }
 
-    /// Tells the other side of `connection` it's closing (close_notify), and sends what that
+    /// Tells the other side of `connection` it's closing (`close_notify`), and sends what that
     /// leaves to send through `socket`, as far as the socket takes it: a client that reads to the
     /// end then sees the end as meant, not as cut short. It stops where the socket has no more
     /// room, or fails.

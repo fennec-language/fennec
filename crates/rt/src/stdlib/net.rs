@@ -149,7 +149,7 @@ pub(crate) trait SecureStream: BufRead + Write + Send {
     /// Whether it holds bytes read from the socket that haven't been read from it yet.
     fn holds_unread(&self) -> bool;
 
-    /// Tells the other side it's closing (TLS's close_notify), and sends that as far as the
+    /// Tells the other side it's closing (TLS's `close_notify`), and sends that as far as the
     /// socket takes it: on a socket that blocks, by its write timeout.
     fn say_closing(&mut self);
 }
@@ -183,7 +183,7 @@ pub(crate) trait ServerSession: Send {
     fn write_some(&mut self, socket: &mut dyn Transport, data: &[u8]) -> std::io::Result<usize>;
     /// Whether it has something to send before anything else can happen.
     fn wants_write(&self) -> bool;
-    /// Has it tell the other side it's closing (TLS's close_notify), which then wants to be sent.
+    /// Has it tell the other side it's closing (TLS's `close_notify`), which then wants to be sent.
     fn say_closing(&mut self);
 }
 
@@ -3115,7 +3115,7 @@ fn close(handle: i64) {
     }
 }
 
-/// Tells the other side of a TLS connection that's closing so (close_notify), so one that reads
+/// Tells the other side of a TLS connection that's closing so (`close_notify`), so one that reads
 /// to the end sees the end as meant, not as cut short. A socket that doesn't block sends it if
 /// there's room now; one that blocks waits for room for `LINGER_QUIET` at most, as a client
 /// that's stopped reading would otherwise hold the close. A connection whose reader is busy, read
@@ -4429,7 +4429,7 @@ pub(crate) mod tests {
         /// A server on a port of its own, with the tests' certificate for `localhost`, that takes
         /// one connection, reads lines until `ping` or a head's blank line, answers with `answer`,
         /// and reads on until the client's gone. What its thread gives back is whether the client
-        /// said it was closing first (close_notify): without it, the end reads as cut short.
+        /// said it was closing first (`close_notify`): without it, the end reads as cut short.
         /// Connections to its port trust the tests' authority while the third thing it gives lives.
         pub(crate) fn hearing_the_close(
             answer: &'static [u8],
@@ -4530,7 +4530,7 @@ pub(crate) mod tests {
         }
 
         /// `net.listen(port, tls=...)` and `server.accept()`: the connection it gives reads and
-        /// writes through TLS, and closed, it tells the client so first (close_notify).
+        /// writes through TLS, and closed, it tells the client so first (`close_notify`).
         #[test]
         fn a_server_listening_with_a_certificate_accepts_over_tls_and_says_when_it_closes() {
             use std::io::Read as _;
@@ -4704,7 +4704,7 @@ pub(crate) mod tests {
             assert_eq!(server.join().unwrap().unwrap(), "ping\n");
         }
 
-        /// A TLS connection closed here tells the other side so first (close_notify), so the end
+        /// A TLS connection closed here tells the other side so first (`close_notify`), so the end
         /// doesn't read as cut short there.
         #[test]
         fn a_tls_connection_closed_here_says_so_first() {

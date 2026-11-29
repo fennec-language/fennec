@@ -571,7 +571,7 @@ impl Conn {
         }
     }
 
-    /// With TLS, tells the client the connection's closing (close_notify), waiting for room for it
+    /// With TLS, tells the client the connection's closing (`close_notify`), waiting for room for it
     /// for `LINGER_QUIET` at most: a client that reads to the end then sees the end as meant, not
     /// as cut short. A client that's stopped reading doesn't hold the close for longer.
     fn say_closing(&self) {

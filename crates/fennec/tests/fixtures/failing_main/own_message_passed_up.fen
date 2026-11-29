@@ -1,0 +1,14 @@
+# A `main` passing up an error whose own `message()` is a long string it holds.
+error Bad:
+    why: str
+
+    def message(self) -> str:
+        return self.why
+
+def checked(count: int) -> int fails Bad:
+    if count > 2: fail Bad(why=f"a reason long enough to need a block of its own, for {count}")
+    return count
+
+def main(stdout: Stdout) fails Bad:
+    stdout.print("before")
+    stdout.print(checked(3)?)

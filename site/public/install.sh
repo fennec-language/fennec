@@ -1,17 +1,18 @@
 #!/bin/sh
 # Installs Fennec: curl -fsSL https://fennec-lang.dev/install.sh | sh
 #
-# It fetches the newest release for this machine, or the one FENNEC_VERSION names (like v0.1.0),
-# checks it against the release's SHA256SUMS, and unpacks it into ~/.fennec/toolchains/VERSION.
-# ~/.fennec/bin/fennec then runs that version. Nothing outside ~/.fennec is changed: it says what
-# to add to PATH instead of editing a shell's profile.
+# It installs the launcher, `fennec`, into ~/.fennec/bin: the newest launcher release, or the one
+# FENNEC_LAUNCHER_VERSION names (like 0.1.0), checked against the release's SHA256SUMS. Then the
+# launcher installs the newest Fennec, which it checks is signed by the release keys, unless one is
+# installed already. From then on `fennec` runs the version each kit's kit.toml pins, and installs
+# one the first time a kit asks for it. Nothing outside ~/.fennec is changed: it says what to add
+# to PATH instead of editing a shell's profile.
 #
-# FENNEC_HOME puts it somewhere other than ~/.fennec. FENNEC_DOWNLOAD is where releases are
-# fetched from, for a mirror or a test.
+# FENNEC_HOME puts it somewhere other than ~/.fennec. FENNEC_LAUNCHER_DIST is where launcher
+# releases are fetched from, as `fennec self update` reads it, for a mirror or a test.
 set -eu
 
-repository=fennec-language/fennec
-download=${FENNEC_DOWNLOAD:-https://github.com/$repository/releases/download}
+dist=${FENNEC_LAUNCHER_DIST:-https://dl.fennec-lang.dev/launcher}
 home=${FENNEC_HOME:-$HOME/.fennec}
 
 say() { printf 'fennec: %s\n' "$*" >&2; }
@@ -38,19 +39,18 @@ esac
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
-version=${FENNEC_VERSION:-}
+version=${FENNEC_LAUNCHER_VERSION:-}
 if [ -z "$version" ]; then
-  # Releases are marked as pre-releases for now, which GitHub's "latest" leaves out, so this asks
-  # for the newest of all.
-  fetch "https://api.github.com/repos/$repository/releases?per_page=1" "$work/releases.json"
-  version=$(sed -n 's/^ *"tag_name": *"\([^"]*\)".*/\1/p' "$work/releases.json" | head -n 1)
-  [ -n "$version" ] || fail "couldn't find a Fennec release; set FENNEC_VERSION to the one you want"
+  fetch "$dist/latest" "$work/latest" || fail "couldn't find the newest launcher at $dist/latest"
+  version=$(tr -d '[:space:]' < "$work/latest")
+  [ -n "$version" ] || fail "$dist/latest names no launcher; set FENNEC_LAUNCHER_VERSION to the one you want"
 fi
+version=${version#v}
 
-archive="fennec-$version-$target.tar.gz"
-say "downloading Fennec $version for $target"
-fetch "$download/$version/$archive" "$work/$archive" || fail "there's no Fennec $version for $target"
-fetch "$download/$version/SHA256SUMS" "$work/SHA256SUMS" || fail "Fennec $version has no SHA256SUMS to check it against"
+archive="fennec-launcher-v$version-$target.tar.gz"
+say "downloading the Fennec launcher $version for $target"
+fetch "$dist/v$version/$archive" "$work/$archive" || fail "there's no launcher $version for $target"
+fetch "$dist/v$version/SHA256SUMS" "$work/SHA256SUMS" || fail "launcher $version has no SHA256SUMS to check it against"
 
 expected=$(awk -v name="$archive" '$2 == name || $2 == "*" name { print $1 }' "$work/SHA256SUMS")
 [ -n "$expected" ] || fail "$archive isn't in the release's SHA256SUMS"
@@ -62,24 +62,36 @@ fi
 [ "$actual" = "$expected" ] || fail "$archive doesn't match its checksum, so it wasn't installed"
 
 tar -xzf "$work/$archive" -C "$work"
-toolchain="$home/toolchains/$version"
-rm -rf "$toolchain"
+unpacked="$work/fennec-launcher-v$version-$target"
+for program in fennec fennec-setup fennec-fetch; do
+  [ -f "$unpacked/$program" ] || fail "$archive has no $program in it"
+done
 # Its user's alone, as fennec makes it: what's kept there is run. One that's another user's, or
 # that anyone can write to, may hold what isn't this user's, so it's refused, as fennec refuses it.
 if [ -e "$home" ]; then
   [ -n "$(find "$home" -prune -user "$(id -u)")" ] || fail "$home is another user's: set FENNEC_HOME to a folder of your own"
   [ -z "$(find "$home" -prune -perm -0002)" ] || fail "$home can be written by anyone, so what's in it may not be yours: \`chmod -R go-w $home\` fixes it, or remove it"
 fi
-(umask 077 && mkdir -p "$home/toolchains" "$home/bin")
-chmod go-rwx "$home" "$home/toolchains"
-mv "$work/fennec-$version-$target" "$toolchain"
+(umask 077 && mkdir -p "$home/bin")
+chmod go-rwx "$home"
+# Each put in place by a rename, so a `fennec` running now goes on as it was.
+for program in fennec fennec-setup fennec-fetch; do
+  mv "$unpacked/$program" "$home/bin/.$program.new"
+  chmod 755 "$home/bin/.$program.new"
+  mv -f "$home/bin/.$program.new" "$home/bin/$program"
+done
+say "installed the Fennec launcher $version in $home/bin"
 
-# Not a link: `fennec` finds its runtime libraries and LLVM's tools beside itself, and on macOS
-# it can see a link's path instead of the file's.
-printf '#!/bin/sh\nexec "%s/fennec" "$@"\n' "$toolchain" > "$home/bin/fennec"
-chmod +x "$home/bin/fennec"
+# The launcher alone can't start a kit: it runs a version of Fennec, and none is installed yet.
+if [ -n "$(find "$home/toolchains" -mindepth 1 -maxdepth 1 2> /dev/null | head -n 1)" ]; then
+  say "Fennec is installed already: \`fennec toolchain install --latest\` adds the newest"
+else
+  say "installing the newest Fennec"
+  FENNEC_HOME="$home" "$home/bin/fennec" toolchain install --latest > "$work/installed" ||
+    fail "the launcher is installed, but it couldn't install Fennec: \`fennec toolchain install --latest\` tries again"
+  say "installed Fennec $(cat "$work/installed")"
+fi
 
-say "installed Fennec $version in $toolchain"
 case ":$PATH:" in
   *":$home/bin:"*) ;;
   *) say "add it to PATH, in your shell's profile: export PATH=\"$home/bin:\$PATH\"" ;;

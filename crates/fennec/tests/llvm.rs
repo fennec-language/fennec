@@ -22324,7 +22324,9 @@ def main(net: Net, stdout: Stdout):
           POST /echo HTTP/1.1\r\nContent-Length: 3\r\n\r\nden\
           GET /missing HTTP/1.1\r\nConnection: close\r\n\r\n",
     );
-    let chunked = exchange(b"POST /echo HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nden\r\n0\r\n\r\n");
+    let chunked = exchange(
+        b"POST /echo HTTP/1.1\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n3\r\nden\r\n0\r\n\r\n",
+    );
     let not_http = exchange(b"HELLO THERE\r\n\r\n");
     let too_big = exchange(b"POST /echo HTTP/1.1\r\nContent-Length: 99999999\r\n\r\n");
     let many = format!("GET / HTTP/1.1\r\n{}\r\n", "X-A: b\r\n".repeat(101));
@@ -22337,7 +22339,10 @@ def main(net: Net, stdout: Stdout):
          HTTP/1.1 201 Created\r\nx-method: POST\r\ncontent-length: 3\r\n\r\nden\
          HTTP/1.1 404 Not Found\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
     );
-    assert!(chunked?.starts_with("HTTP/1.1 501 Not Implemented\r\n"));
+    assert_eq!(
+        chunked?,
+        "HTTP/1.1 201 Created\r\nx-method: POST\r\ncontent-length: 3\r\nconnection: close\r\n\r\nden"
+    );
     assert!(not_http?.starts_with("HTTP/1.1 400 Bad Request\r\n"));
     assert!(too_big?.starts_with("HTTP/1.1 413 Content Too Large\r\n"));
     assert!(many_headers?.starts_with("HTTP/1.1 431 Request Header Fields Too Large\r\n"));
@@ -22972,32 +22977,36 @@ fn a_client_that_isnt_http_is_refused_and_the_next_is_served() -> std::io::Resul
     hostile_cases("hostile_not_http", &cases)
 }
 
-/// A body framed any way but one plain `content-length` is refused, and the server reads nothing
-/// after the head, so a request hidden in the body is never answered: a chunked body is a 501, its
-/// chunks well made or not, `chunked` in any case; another coding, both framings, either header
-/// twice, or a length that isn't plain digits that fit is a 400. The server serves the next client
-/// after each.
+/// A body is read by one plain `content-length` or by `chunked` alone, in any case, and a request
+/// hidden in its chunks is never answered. A chunk size that isn't hexadecimal, both framings,
+/// either header twice, or a length that isn't plain digits that fit is a 400, and a coding before
+/// `chunked` the server doesn't undo is a 501; the server reads nothing after the head of any of
+/// those. The server serves the next client after each.
 #[test]
 fn a_body_framed_any_other_way_is_refused_and_the_next_is_served() -> std::io::Result<()> {
     if !ready() {
         return Ok(());
     }
-    let chunked = hostile_refusal("501 Not Implemented", "chunked bodies aren't taken yet");
+    let framed = hostile_answer("/framed");
     let not_a_number = hostile_refusal("400 Bad Request", "the content length isn't a number");
     let post = |head: &str, body: &str| format!("POST /framed HTTP/1.1\r\n{head}\r\n{body}").into_bytes();
     let cases = [
-        ("chunked", post("transfer-encoding: chunked\r\n", "3\r\nden\r\n0\r\n\r\n"), chunked.clone()),
-        ("bad-chunk-size", post("transfer-encoding: chunked\r\n", "zz\r\nden\r\n0\r\n\r\n"), chunked.clone()),
+        ("chunked", post("transfer-encoding: chunked\r\n", "3\r\nden\r\n0\r\n\r\n"), framed.clone()),
+        (
+            "bad-chunk-size",
+            post("transfer-encoding: chunked\r\n", "zz\r\nden\r\n0\r\n\r\n"),
+            hostile_refusal("400 Bad Request", "a chunk's size isn't hexadecimal"),
+        ),
         (
             "request-in-chunks",
-            post("transfer-encoding: chunked\r\n", "0\r\n\r\nGET /smuggled HTTP/1.1\r\n\r\n"),
-            chunked.clone(),
+            post("transfer-encoding: chunked\r\n", "1a\r\nGET /smuggled HTTP/1.1\r\n\r\n\r\n0\r\n\r\n"),
+            framed.clone(),
         ),
-        ("capital-chunked", post("transfer-encoding: Chunked\r\n", "0\r\n\r\n"), chunked),
+        ("capital-chunked", post("transfer-encoding: Chunked\r\n", "0\r\n\r\n"), framed),
         (
             "another-coding",
             post("transfer-encoding: gzip, chunked\r\n", "0\r\n\r\n"),
-            hostile_refusal("400 Bad Request", "the only transfer-encoding taken is `chunked`"),
+            hostile_refusal("501 Not Implemented", "the only transfer-encoding taken is `chunked`"),
         ),
         (
             "both-framings",

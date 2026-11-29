@@ -927,7 +927,7 @@ fn workers_take_turns_at_shared_values_holding_blocks() -> std::io::Result<()> {
 
 /// A `shared` value written while another is read, under one lock, given a list the other holds
 /// (#2815). It's a copy in the written value's own table, and what's appended to it there is its
-/// own, both ways round. Native code once counted the read value's list in place, as the thread's
+/// own, both ways round: the list read is as it was. Native code once counted the read value's list in place, as the thread's
 /// own, in a table other threads were reading, and nothing gave the count back: a list and its
 /// string were left in that table every turn, about 4,000 of them in `shared_blocks`. Every
 /// program a test runs fails if it leaves any.
@@ -946,16 +946,18 @@ def main(stdout: Stdout):
         lock second as ref theirs:
             theirs.notes = [note]
         lock first, second as ref held, looked:
+            read = len(looked.notes)
             held.notes = looked.notes
             held.notes.append("added")
-            if len(looked.notes) != 1 or held.notes[0] != looked.notes[0]:
+            if len(looked.notes) != read or len(held.notes) != read + 1 or held.notes[0] != looked.notes[0]:
                 stdout.print("first was given the wrong list")
         lock first as ref theirs:
             theirs.notes = [note]
         lock second, first as ref held, looked:
+            read = len(looked.notes)
             held.notes = looked.notes
             held.notes.append("added")
-            if len(looked.notes) != 1 or held.notes[0] != looked.notes[0]:
+            if len(looked.notes) != read or len(held.notes) != read + 1 or held.notes[0] != looked.notes[0]:
                 stdout.print("second was given the wrong list")
     lock first, second as read_first, read_second:
         for notes in [read_first.notes, read_second.notes]:

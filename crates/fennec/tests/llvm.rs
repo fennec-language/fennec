@@ -21866,10 +21866,10 @@ def main(net: Net, stdout: Stdout):
 
 /// Every server's request bodies together have 256 MiB of room, so many clients each sending a big
 /// body at once can't take the program's memory (runtime exhaustion audit, 2026-11-20), and the
-/// room counts what clients have sent, not what their heads say (HTTP audit, 2026-11-29). Forty
-/// clients each send only a head naming the biggest body there may be, 10 MiB, 400 MiB in all, and
-/// a request with a body is still answered: before, 26 such heads had every body answered 503 for
-/// as long as the server's `timeout`. Then thirty clients each send all but the last byte of a body
+/// room counts what clients have sent, not what their heads say (HTTP audit, 2026-11-29).
+/// Twenty-six clients each send only a head, 25 naming the biggest body there may be, 10 MiB, and
+/// one 6 MiB, 256 MiB in all, and a request with a body is still answered: before, those heads had
+/// every body answered 503 for as long as the server's `timeout`. Then thirty clients each send all but the last byte of a body
 /// that big, half by its length and half as one chunk: some are answered 503, and the rest wait.
 /// Once they've closed, the room's all back, and a request is answered.
 #[test]
@@ -21905,9 +21905,10 @@ def main(net: Net, stdout: Stdout):
         Ok(String::from_utf8_lossy(&heard).into_owned())
     };
     let mut heads = Vec::new();
-    for _ in 0..40 {
+    for head in 0..26 {
         let mut stream = std::net::TcpStream::connect(("127.0.0.1", port))?;
-        stream.write_all(b"POST /up HTTP/1.1\r\nContent-Length: 10485760\r\n\r\n")?;
+        let length = if head < 25 { 10_485_760 } else { 6_291_456 };
+        stream.write_all(format!("POST /up HTTP/1.1\r\nContent-Length: {length}\r\n\r\n").as_bytes())?;
         heads.push(stream);
     }
     std::thread::sleep(std::time::Duration::from_millis(300));

@@ -543,6 +543,7 @@ impl FnCx<'_> {
             }
             let ty = self.arg_as(arg, &receives, found.map(|(_, param)| &param.ty));
             self.direct_read = outer;
+            let ty = self.declared_where_a_type_goes(ty, &arg.value, found.map(|(_, param)| &param.ty));
             self.handle_passed(&arg.value, &ty);
             if arg.is_mut
                 && let Some(callee) = self.calling.last().filter(|callee| !callee.is_empty()).cloned()
@@ -595,6 +596,20 @@ impl FnCx<'_> {
         if !left_out.is_empty() {
             self.checker.defaults.insert((span.start, span.end), left_out);
         }
+    }
+
+    /// A name known to hold nothing, given where a type parameter goes, gives it the optional
+    /// it's declared as: `kept(known)`, with `known: int? = None`, is `kept` given an `int?`, as
+    /// it is for a `None` from a lookup, so an optional of it never collapses (#2830).
+    fn declared_where_a_type_goes(&mut self, ty: Type, given: &Expr, param: Option<&Type>) -> Type {
+        let open = param.is_some_and(|param| !self.checker.settled(param).is_known());
+        if ty != Type::None || !open {
+            return ty;
+        }
+        self.declared_place(given)
+            .map(|declared| self.checker.settled(&declared))
+            .filter(|declared| matches!(declared, Type::Optional(_)))
+            .unwrap_or(ty)
     }
 
     fn check_mut_arg(&mut self, function: &str, param: &ParamType, arg: &Arg, params: &[ParamType]) {

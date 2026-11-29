@@ -6063,6 +6063,12 @@ fn an_optional_known_to_be_none_is_held_apart_where_an_optional_of_it_goes() {
                 return None
             return item
 
+        def kept[T](item: T) -> T?:
+            return item
+
+        def made[T](item: T) -> Kept[T]:
+            return Kept[T](item=item)
+
         def main(stdout: Stdout):
             ages = {"ada": 36}
             known: int? = None
@@ -6071,11 +6077,12 @@ fn an_optional_known_to_be_none_is_held_apart_where_an_optional_of_it_goes() {
             stdout.print(Kept[int?](item=None).item is None)
             numbers: list[int?] = [1, 2]
             stdout.print(held(numbers, item=known) is None, held(numbers, item=looked) is None)
+            stdout.print(kept(known) is None, kept(looked) is None, made(known).item is None)
             mut kept = Kept[int?](item=4)
             kept.item = known
             stdout.print(kept.item is None)
         "#,
-        "False False\nTrue\nFalse False\nFalse\n",
+        "False False\nTrue\nFalse False\nFalse False False\nFalse\n",
     );
 }
 

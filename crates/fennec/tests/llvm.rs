@@ -8171,9 +8171,10 @@ def main(stdout: Stdout):
 const NESTED_OPTIONAL_LOCALS_PRINTS: &str =
     "False True\nFalse True\nFalse True\nFalse False\nFalse False\nFalse False\n";
 
-/// An `int?` the checker can see is `None`, given where a generic's `T?` of an `int?` goes, is
-/// the `None` inside, as one from a lookup is (#2830): it was read as the word `None`, which there
-/// is the outer one, so `.item is None` said True for it and False for the lookup's.
+/// An `int?` the checker can see is `None`, given where a generic's `T?` of an `int?` goes, or
+/// to a generic as its `T`, is the `None` inside, as one from a lookup is (#2830): it was read as
+/// the word `None`, which there is the outer one, so `.item is None` said True for it and False
+/// for the lookup's, and `kept(known)` took `T` as nothing and didn't build.
 #[test]
 fn an_optional_known_to_be_none_keeps_its_level_where_an_optional_of_it_goes() -> std::io::Result<()> {
     if !ready() {
@@ -8191,6 +8192,12 @@ def held[T](items: list[T], item: T) -> T?:
         return None
     return item
 
+def kept[T](item: T) -> T?:
+    return item
+
+def made[T](item: T) -> Kept[T]:
+    return Kept[T](item=item)
+
 def main(stdout: Stdout):
     ages = {"ada": 36}
     known: int? = None
@@ -8199,6 +8206,7 @@ def main(stdout: Stdout):
     stdout.print(Kept[int?](item=None).item is None)
     numbers: list[int?] = [1, 2]
     stdout.print(held(numbers, item=known) is None, held(numbers, item=looked) is None)
+    stdout.print(kept(known) is None, kept(looked) is None, made(known).item is None)
     mut kept = Kept[int?](item=4)
     kept.item = known
     stdout.print(kept.item is None)
@@ -8209,7 +8217,7 @@ def main(stdout: Stdout):
 "#;
 
 const OPTIONAL_KNOWN_NONE_PRINTS: &str =
-    "False False\nTrue\nFalse False\nFalse\nFalse\nNone True [None, None] None\n";
+    "False False\nTrue\nFalse False\nFalse False False\nFalse\nFalse\nNone True [None, None] None\n";
 
 const NONE_EVERY_WAY: &str = r#"# Optionals that are `None` going every way a value goes to another task: a channel, a task's
 # captures, `parallel`'s items and what it gives back, and a lock, for `str?`, `list[int]?` and

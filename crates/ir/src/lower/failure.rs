@@ -82,6 +82,11 @@ impl Lowering<'_> {
         if from == Type::None && matches!(to, Type::Optional(_)) {
             return Ok(Operand::None);
         }
+        // An optional the checker knows holds nothing, where only nothing goes, as in `[known]`
+        // with `known: int? = None`: its read is typed as the optional it is (#2830).
+        if *to == Type::None && matches!(from, Type::Optional(_)) {
+            return Ok(Operand::None);
+        }
         if fits(to, &from) {
             return Ok(value);
         }

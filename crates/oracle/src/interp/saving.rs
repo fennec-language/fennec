@@ -642,7 +642,7 @@ impl Interp {
         src: &Place,
         span: Span,
     ) -> Run<Value> {
-        let made = self.made_unruled(name, case, given)?;
+        let made = self.made_unruled(name, case, given, None)?;
         if let Value::Instance(instance) = &made
             && let Some(broken) = self.broken_rule(instance)?
         {

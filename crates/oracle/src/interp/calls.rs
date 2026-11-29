@@ -968,15 +968,24 @@ impl Interp {
         given: Vec<ArgVal>,
         span: Span,
     ) -> Run<Value> {
-        let instance = match self.made_unruled(ty, case, given)? {
+        let made_as = self.static_type(span);
+        let instance = match self.made_unruled(ty, case, given, made_as.as_ref())? {
             Value::Instance(instance) => instance.into_inner(),
             other => return Ok(other),
         };
         self.ruled(instance, span)
     }
 
-    /// A value made as [`construct`] makes it, before its `where` rules are looked at.
-    pub(crate) fn made_unruled(&mut self, ty: &str, case: Option<&str>, given: Vec<ArgVal>) -> Run<Value> {
+    /// A value made as [`construct`] makes it, before its `where` rules are looked at. `made_as`
+    /// is the type the checker has for what's made, which says what a generic type's parameters
+    /// stand for.
+    pub(crate) fn made_unruled(
+        &mut self,
+        ty: &str,
+        case: Option<&str>,
+        given: Vec<ArgVal>,
+        made_as: Option<&Type>,
+    ) -> Run<Value> {
         if ty == "IoError" && self.is_std_type(ty) {
             return self.io_case(case, given);
         }
@@ -989,6 +998,14 @@ impl Interp {
                 None => return unsupported(format!("the case `{ty}.{case}`")),
             },
             None => &declared.def.fields,
+        };
+        // What each of a generic type's parameters stands for, as `int?` for the `T` of a
+        // `Holder[int?]`.
+        let bound: Vec<(&str, &Type)> = match made_as {
+            Some(Type::Generic(_, args)) => {
+                declared.def.generics.iter().map(|generic| generic.name.as_str()).zip(args).collect()
+            }
+            _ => Vec::new(),
         };
         let positional: Vec<usize> = (0..fields.len())
             .filter(|at| case.is_some() || fields.get(*at).is_some_and(|field| !field.name.starts_with('_')))
@@ -1008,9 +1025,10 @@ impl Interp {
             };
             let wanted = at.and_then(|at| fields.get(at)).and_then(|field| field.ty.as_ref());
             let value = self.arg_as_value(arg)?;
-            // A field written as a `T??` holds a `T?`'s `None` in a `Some`. A type parameter's
-            // levels aren't counted, as what it stands for isn't known here.
-            let value = super::typed::held_in(value, given, wanted.map_or(0, super::typed::levels_spelled));
+            // A field written as a `T?` holds a `None` of what `T` stands for, when that's an
+            // optional, in a `Some`: a `T??` never collapses into a `T?`.
+            let wanted = wanted.map_or(0, |written| super::typed::levels_bound(written, &bound));
+            let value = super::typed::held_in(value, given, wanted);
             match at.and_then(|at| values.get_mut(at)) {
                 Some(slot) => *slot = Some(value),
                 None => return unsupported("a value no field takes"),

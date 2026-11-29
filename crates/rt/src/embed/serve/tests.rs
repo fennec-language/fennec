@@ -1263,6 +1263,20 @@ fn a_line_longer_than_the_most_a_line_may_hold_fails() {
     assert!(matches!(&read, Err(Failure::Other(why)) if why.contains("longer than")), "{read:?}");
 }
 
+/// A line read with a request head's room is refused once it's past that room, holding no more
+/// than the room and one read: before, the head's line reader held up to a mebibyte of a line with
+/// no end in sight before the head's 16,384 bytes refused it, so a hundred such connections held
+/// 112 MB.
+#[test]
+fn a_line_past_the_room_its_given_is_refused_holding_little_of_it() {
+    let conn = conn_sent(vec![b'x'; 1 << 20]);
+    let room = 16_384 + 2;
+    let read = conn.read_line_within(Some(Duration::from_secs(10)), true, room);
+    assert!(matches!(&read, Err(Failure::Other(why)) if why.contains("longer than")), "{read:?}");
+    let held = super::locked(&conn.ahead).len();
+    assert!(held <= room + super::READ_BYTES, "held {held} bytes of the line");
+}
+
 /// Asked for lines ended `\r\n`, a line ended by a bare `\n` fails, as HTTP has to refuse one.
 #[test]
 fn a_line_with_no_carriage_return_fails_when_one_is_asked_for() {

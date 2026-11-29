@@ -265,6 +265,7 @@ impl Conn {
     /// Takes a connection, registering it with this thread's poll when this is an I/O worker.
     pub fn new(mut stream: TcpStream) -> Conn {
         crate::stdlib::net::bound_send_buffer(&stream);
+        OPEN.fetch_add(1, Ordering::Relaxed);
         let token = Token(NEXT_TOKEN.get());
         NEXT_TOKEN.set(token.0.wrapping_add(1) % CONNECTIONS);
         let home = REGISTRY.with_borrow(|registry| {
@@ -370,7 +371,18 @@ impl Conn {
                 Err(error) if error.kind() == ErrorKind::WouldBlock => {
                     let interest =
                         if session.wants_write() { Interest::WRITABLE } else { Interest::READABLE };
-                    self.wait(interest, until, "read")?;
+                    // Nothing of a request has come yet, so a handshake waiting on its client is
+                    // idle, as a read waiting for a next request is: running out of files ends the
+                    // longest such wait, and a server's drain ends it. Otherwise a crowd of silent
+                    // connections on a TLS port held their files for the whole of their timeout.
+                    PARKS_IDLE.set(Some(Idle::Reading));
+                    let waited = self.wait(interest, until, "read");
+                    // A wait that blocked its thread, rather than parking, didn't take it.
+                    PARKS_IDLE.set(None);
+                    if self.ended_idle() || self.draining() {
+                        return Err(Failure::Closed);
+                    }
+                    waited?;
                 }
                 Err(error) if error.kind() == ErrorKind::Interrupted => {}
                 Err(error) => return Err(Failure::of(&error)),
@@ -472,7 +484,19 @@ impl Conn {
 
     /// `read_line`, which with `crlf` fails on a line ended by a bare `\n`.
     pub fn read_line_crlf(&self, timeout: Option<Duration>, crlf: bool) -> Result<Option<Vec<u8>>, Failure> {
-        let most = crate::stdlib::net::MOST_LINE_BYTES;
+        self.read_line_within(timeout, crlf, crate::stdlib::net::MOST_LINE_BYTES)
+    }
+
+    /// `read_line_crlf`, failing as too long once the line, with its ending, is past `most` bytes or
+    /// `MOST_LINE_BYTES`, whichever is fewer: a request's head reads each line with what's left of
+    /// its room, so a line with no end is refused there, not held to a mebibyte first.
+    pub fn read_line_within(
+        &self,
+        timeout: Option<Duration>,
+        crlf: bool,
+        most: usize,
+    ) -> Result<Option<Vec<u8>>, Failure> {
+        let most = most.min(crate::stdlib::net::MOST_LINE_BYTES);
         let until = self.read_until(timeout);
         // Where in what's held the newline hasn't been looked for yet, so each byte is looked at
         // once however slowly the line comes: unless another reader has taken some since, when
@@ -738,6 +762,7 @@ impl Conn {
 
 impl Drop for Conn {
     fn drop(&mut self) {
+        OPEN.fetch_sub(1, Ordering::Relaxed);
         if let Some(home) = &self.home {
             let _ = home.deregister(self.stream.get_mut().unwrap_or_else(PoisonError::into_inner));
         }
@@ -794,6 +819,29 @@ pub(in crate::embed) const ROUND_BROKE: i64 = 3;
 /// Numbers servers apart, for their listeners' tokens and their tasks.
 static NEXT_SERVER: AtomicU64 = AtomicU64::new(0);
 
+/// How many served connections are open now, in every server.
+static OPEN: AtomicUsize = AtomicUsize::new(0);
+
+/// The fewest files a server keeps for its tasks, below the most the process may open: a handler
+/// opening a file, a database or a connection of its own has these, however many clients hold
+/// connections.
+const FILES_KEPT: usize = 16;
+
+/// How many connections the program's servers may hold before each new one makes room, from the
+/// most files the process may open, read as a server starts: all but an eighth of them, and at
+/// least `FILES_KEPT`, kept for the servers' tasks. `None` where there's no such limit, or on
+/// Windows, whose sockets don't count against one.
+fn most_connections() -> Option<usize> {
+    #[cfg(unix)]
+    {
+        let soft = rustix::process::getrlimit(rustix::process::Resource::Nofile).current?;
+        let soft = usize::try_from(soft).ok()?;
+        Some(soft.saturating_sub((soft / 8).max(FILES_KEPT)))
+    }
+    #[cfg(not(unix))]
+    None
+}
+
 /// One server, shared by every worker serving it.
 struct Server {
     id: u64,
@@ -819,6 +867,8 @@ struct Server {
     /// how long its rounds then have to finish.
     stop: Option<Duration>,
     draining: Arc<AtomicBool>,
+    /// How many connections may be open before a new one makes room (`most_connections`).
+    most_connections: Option<usize>,
 }
 
 /// A recorded round, replayed: what it runs with the handle of its connection.
@@ -1654,6 +1704,7 @@ impl Io {
         let workers = self.pool.threads().max(1);
         loop {
             let Some(here) = self.servers.get(&id) else { return };
+            let room = here.server.most_connections;
             let stream = match here.listener.as_ref().map(TcpListener::accept) {
                 Some(Ok((stream, _))) => stream,
                 Some(Err(error)) => match accept_failed(&error) {
@@ -1678,6 +1729,14 @@ impl Io {
                 },
                 None => return,
             };
+            // Near the most files the process may open, the new connection makes room first, as
+            // one that found no file does, so the server's tasks keep files of their own: else
+            // idle clients took every file a handler would open. With nothing idle it's taken
+            // anyway, and a handler's open can then fail for want of a file.
+            if room.is_some_and(|most| OPEN.load(Ordering::Relaxed) >= most) && !self.end_longest_idle() {
+                self.end_idle_elsewhere();
+            }
+            let Some(here) = self.servers.get(&id) else { return };
             // Its label is taken here, where connections are accepted one after another, so they're
             // numbered in the order they came, not the order the workers handed them start them.
             let label = crate::stdlib::net::next_label(0);
@@ -2561,6 +2620,7 @@ pub(super) fn serve(
         tls,
         stop,
         draining,
+        most_connections: most_connections(),
     });
     // The worker that accepts joins last, so every other worker has joined before it hands one
     // a connection: each worker takes what it's given in turn.
@@ -2680,6 +2740,7 @@ pub(super) fn serve_replayed(
         tls: None,
         stop: None,
         draining: Arc::new(AtomicBool::new(false)),
+        most_connections: None,
     });
     for at in 0..workers {
         let joining = Arc::clone(&server);

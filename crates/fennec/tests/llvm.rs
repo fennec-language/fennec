@@ -22008,6 +22008,151 @@ def main(net: Net, stdout: Stdout):
     Ok(())
 }
 
+/// On a TLS port, a connection waiting in its handshake is waiting on its client, so it's ended to
+/// make room as one waiting for its next request is. Under `ulimit -n 32` a server keeps 16 files
+/// for its handlers, so it holds 16 connections before a new one makes room. 16 clients connect and
+/// say nothing, then another comes every fifth of a second, and one of the first 16 is ended within
+/// 5 seconds. Only the first 16 are watched: one that came later may be dropped for want of a file,
+/// which ends it whatever the server does with handshakes. Before, a handshake's wait was never
+/// ended, so they held their files for the handshake's whole
+/// 10 seconds, and a new client waited 9 seconds on TLS where it waited none on a plain port
+/// (Fable 5.2's HTTP audit, finding 3).
+#[cfg(unix)]
+#[test]
+fn a_tls_handshake_waiting_on_its_client_is_ended_to_make_room() -> std::io::Result<()> {
+    use std::io::ErrorKind;
+    use std::time::Duration;
+    if !ready() || !crate::executables::threads_runtime_built() {
+        return Ok(());
+    }
+    let source = r#"from std.crypto import Secret
+from std.net import Certificate, Request, Response
+
+def respond(request: Request) -> Response:
+    return Response(status=200, body="ok".encode())
+
+def main(net: Net, fs: Fs, stdout: Stdout):
+    chain = fs.read_text("chain.pem")?
+    key = Secret.of(fs.read_text("key.pem")?)
+    with net.listen(0, tls=Certificate(chain=chain, key=key))? as server:
+        stdout.print(server.port)
+        server.serve(respond, timeout=30s)
+"#;
+    let dir = folder("http_server_tls_handshake_room")?;
+    let program = dir.join("serve.fen");
+    std::fs::write(&program, source)?;
+    let testdata = Path::new(env!("CARGO_MANIFEST_DIR")).join("../rt/src/stdlib/testdata");
+    std::fs::copy(testdata.join("tls-test-chain.pem"), dir.join("chain.pem"))?;
+    std::fs::copy(testdata.join("tls-test-key.pem"), dir.join("key.pem"))?;
+    let (program, executable) = (program.to_string_lossy().into_owned(), dir.join("serve"));
+    let built = fennec(&["build", "--llvm", &program, "-o", &executable.to_string_lossy()], &dir)?;
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+    let mut server = Running(
+        Command::new("sh")
+            .args(["-c", "ulimit -n 32 && exec \"$0\"", &executable.to_string_lossy()])
+            .current_dir(&dir)
+            .env("FENNEC_THREADS", "1")
+            .stdout(std::process::Stdio::piped())
+            .spawn()?,
+    );
+    let port: u16 = server.first_line()?.trim().parse().map_err(|_| ErrorKind::InvalidData)?;
+    let mut silent: Vec<std::net::TcpStream> =
+        (0..16).filter_map(|_| std::net::TcpStream::connect(("127.0.0.1", port)).ok()).collect();
+    let started = std::time::Instant::now();
+    let mut later = Vec::new();
+    let mut ended = false;
+    while !ended && started.elapsed() < Duration::from_secs(5) {
+        later.extend(std::net::TcpStream::connect(("127.0.0.1", port)).ok());
+        ended = one_ended(&mut silent, Duration::from_millis(200));
+    }
+    assert!(
+        ended,
+        "none of {} silent connections was ended to make room for {} more within {:?}",
+        silent.len(),
+        later.len(),
+        started.elapsed()
+    );
+    drop((silent, later));
+    drop(server);
+    std::fs::remove_dir_all(&dir)?;
+    Ok(())
+}
+
+/// A server keeps files for its handlers: near the most the process may open, a new connection
+/// first ends the one that's waited longest for its next request. Under `ulimit -n 64`, 80 clients
+/// each send a request, read its answer and stay. Then a request whose handler reads a file is
+/// answered 200, four times. Before, only a connection that found no file made room, for itself, so
+/// each handler's open found none and its request was answered 500, "too many open files" (Fable
+/// 5.2's HTTP audit, finding 2).
+#[cfg(unix)]
+#[test]
+fn a_server_keeps_files_for_its_handlers_however_many_clients_wait() -> std::io::Result<()> {
+    use std::io::{ErrorKind, Read, Write};
+    use std::time::Duration;
+    if !ready() || !crate::executables::threads_runtime_built() {
+        return Ok(());
+    }
+    let source = r#"from std.net import Request, Response
+
+def respond(request: Request, fs: Fs) -> Response:
+    if request.path == "/file":
+        text = fs.read_text("kept.txt") except why:
+            return Response(status=500, body=f"{why}".encode())
+        return Response(status=200, body=text.encode())
+    return Response(status=200, body="ok".encode())
+
+def main(net: Net, fs: Fs, stdout: Stdout):
+    with net.listen(0)? as server:
+        stdout.print(server.port)
+        server.serve((request) => respond(request, fs), timeout=30s)
+"#;
+    let dir = folder("http_server_keeps_files")?;
+    let program = dir.join("serve.fen");
+    std::fs::write(&program, source)?;
+    std::fs::write(dir.join("kept.txt"), "the file's text")?;
+    let (program, executable) = (program.to_string_lossy().into_owned(), dir.join("serve"));
+    let built = fennec(&["build", "--llvm", &program, "-o", &executable.to_string_lossy()], &dir)?;
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+    let mut server = Running(
+        Command::new("sh")
+            .args(["-c", "ulimit -n 64 && exec \"$0\"", &executable.to_string_lossy()])
+            .current_dir(&dir)
+            .env("FENNEC_THREADS", "1")
+            .stdout(std::process::Stdio::piped())
+            .spawn()?,
+    );
+    let port: u16 = server.first_line()?.trim().parse().map_err(|_| ErrorKind::InvalidData)?;
+    // Clients that each ask once and stay, as keep-alive clients do.
+    let mut idle = Vec::new();
+    for _ in 0..80 {
+        let Ok(mut stream) = std::net::TcpStream::connect(("127.0.0.1", port)) else { continue };
+        stream.set_read_timeout(Some(Duration::from_secs(10)))?;
+        let mut answer = [0_u8; 256];
+        if stream.write_all(b"GET / HTTP/1.1\r\nhost: here\r\n\r\n").is_ok()
+            && stream.read(&mut answer).is_ok()
+        {
+            idle.push(stream);
+        }
+    }
+    for asked in 0..4 {
+        let mut stream = std::net::TcpStream::connect(("127.0.0.1", port))?;
+        stream.set_read_timeout(Some(Duration::from_secs(10)))?;
+        stream.write_all(b"GET /file HTTP/1.1\r\nhost: here\r\nconnection: close\r\n\r\n")?;
+        let mut heard = Vec::new();
+        let _ = stream.read_to_end(&mut heard);
+        let heard = String::from_utf8_lossy(&heard);
+        assert!(
+            heard.starts_with("HTTP/1.1 200 OK") && heard.ends_with("the file's text"),
+            "request {asked} for the file, with {} clients waiting, heard {heard:?}",
+            idle.len()
+        );
+    }
+    drop(idle);
+    drop(server);
+    std::fs::remove_dir_all(&dir)?;
+    Ok(())
+}
+
 /// A server that runs out of files ends the connection whose answer has waited longest for room,
 /// as it ends one waiting for its next request (#2732). Under `ulimit -n 24`, clients ask for an
 /// answer of 8 MB, more than a socket's buffers hold, and read its first byte and no more, so
@@ -22070,7 +22215,10 @@ def main(net: Net, stdout: Stdout):
         if !heard.is_empty() {
             break;
         }
-        assert!(one_ended(&mut waiting), "a reading client found no file, and no write was ended for it");
+        assert!(
+            one_ended(&mut waiting, Duration::from_secs(10)),
+            "a reading client found no file, and no write was ended for it"
+        );
     }
     assert_eq!(
         String::from_utf8_lossy(&heard),
@@ -22099,15 +22247,15 @@ fn asking_for_a_big_answer(address: std::net::SocketAddr) -> std::io::Result<Opt
     Ok(matches!(answered, Ok(1)).then_some(stream))
 }
 
-/// Whether one of `waiting`'s connections reads to its end within 10 seconds, as the one whose
-/// write the server ended does: what each has been sent is read as it comes, so the ended one's
-/// end is reached, and the others' writes only go on, to wait again.
+/// Whether one of `waiting`'s connections reads to its end within `within`, as the one the server
+/// ended does: what each has been sent is read as it comes, so the ended one's end is reached, and
+/// the others' writes only go on, to wait again.
 #[cfg(unix)]
-fn one_ended(waiting: &mut [std::net::TcpStream]) -> bool {
+fn one_ended(waiting: &mut [std::net::TcpStream], within: std::time::Duration) -> bool {
     use std::io::Read;
     let started = std::time::Instant::now();
     let mut sent = vec![0_u8; 1 << 16];
-    while started.elapsed() < std::time::Duration::from_secs(10) {
+    while started.elapsed() < within {
         for stream in &mut *waiting {
             if stream.set_nonblocking(true).is_err() {
                 return false;

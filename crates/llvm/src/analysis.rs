@@ -2068,6 +2068,7 @@ fn write_range(
 fn find_slice_keys(function: &Function, in_entries: InEntries<'_>, known: &mut Analysis) {
     let insts: Vec<&InstKind> =
         function.blocks.iter().flat_map(|block| &block.insts).map(|inst| &inst.kind).collect();
+    let moved = moved_out(function, known);
     let steady = |operand: &Operand, known: &Analysis| match operand {
         Operand::Local(local) => known.stays_as_given(*local),
         Operand::Int(_) => true,
@@ -2088,6 +2089,7 @@ fn find_slice_keys(function: &Function, in_entries: InEntries<'_>, known: &mut A
         let Operand::Local(text) = object else { continue };
         if function.locals.get(text.0).map(|local| &local.ty) != Some(&Type::Str)
             || known.writes.get(slice.0) != Some(&1)
+            || moved.contains(&text.0)
             || !steady(object, known)
             || !start.iter().chain(end).all(|at| steady(at, known))
         {
@@ -2144,6 +2146,7 @@ fn find_slice_keys(function: &Function, in_entries: InEntries<'_>, known: &mut A
 fn find_slice_ranges(function: &Function, known: &mut Analysis) {
     let insts: Vec<&InstKind> =
         function.blocks.iter().flat_map(|block| &block.insts).map(|inst| &inst.kind).collect();
+    let moved = moved_out(function, known);
     let steady = |operand: &Operand, known: &Analysis| match operand {
         Operand::Local(local) => known.stays_as_given(*local),
         Operand::Int(_) => true,
@@ -2154,6 +2157,7 @@ fn find_slice_ranges(function: &Function, known: &mut Analysis) {
         let Operand::Local(text) = object else { continue };
         if known.unmade.contains(&slice.0)
             || function.locals.get(text.0).map(|local| &local.ty) != Some(&Type::Str)
+            || moved.contains(&text.0)
             || known.writes.get(slice.0) != Some(&1)
             || !steady(object, known)
             || !start.iter().chain(end).all(|at| steady(at, known))
@@ -4759,6 +4763,7 @@ fn to_read_comes_back(to_read: &HashSet<usize>, before: &HashMap<usize, Vec<usiz
 /// to take apart right away: neither it nor the pairs are made. A pair's count is where its
 /// index points in the list, and its item is the list's there, as nothing here changes the list.
 fn find_unmade_enumerates(function: &Function, known: &mut Analysis) {
+    let moved = moved_out(function, known);
     let insts: Vec<(usize, usize, &InstKind)> = function
         .blocks
         .iter()
@@ -4788,7 +4793,11 @@ fn find_unmade_enumerates(function: &Function, known: &mut Analysis) {
                 steady = !function.mut_params.contains(&held.0);
                 break;
             }
-            if known.is_taken(held) || known.alias(held).is_some() || changed_here(held) {
+            if known.is_taken(held)
+                || known.alias(held).is_some()
+                || changed_here(held)
+                || moved.contains(&held.0)
+            {
                 break;
             }
             if let Some(lender) = known.lender(held) {
@@ -4809,7 +4818,12 @@ fn find_unmade_enumerates(function: &Function, known: &mut Analysis) {
         // owner of its own for the walk, which makes such a change copy it.
         let holds_it = !known.is_borrowed(*list) && !known.is_taken(*list) && known.alias(*list).is_none();
         let steady = steady || (walks && holds_it);
-        if !(name == "enumerate" || walks) || of_text || !steady || known.writes.get(made.0) != Some(&1) {
+        if !(name == "enumerate" || walks)
+            || of_text
+            || !steady
+            || moved.contains(&list.0)
+            || known.writes.get(made.0) != Some(&1)
+        {
             continue;
         }
         // The result and the copies of it, each written once.
@@ -4977,6 +4991,39 @@ fn find_last_copies(function: &Function, known: &mut Analysis) {
     }
 }
 
+/// The locals a last copy, a last read of a result or a last `Make` moves out of, leaving the slot
+/// empty. Nothing may read one where it lies after that, as an unmade slice, `enumerate` or dict
+/// walk would: those read their source when they're used, not when they're asked for, which
+/// `find_last_copies` doesn't see, and they found the slot empty and stopped the program (#2777).
+fn moved_out(function: &Function, known: &Analysis) -> HashSet<usize> {
+    let mut moved = HashSet::new();
+    for (at, block) in function.blocks.iter().enumerate() {
+        for (index, inst) in block.insts.iter().enumerate() {
+            match &inst.kind {
+                InstKind::Copy { value: Operand::Local(from), .. } if known.is_last_copy(at, index) => {
+                    moved.insert(from.0);
+                }
+                InstKind::GetOk { value: Operand::Local(from), .. }
+                | InstKind::GetErr { value: Operand::Local(from), .. }
+                    if known.last_reads.contains(&(at, index)) =>
+                {
+                    moved.insert(from.0);
+                }
+                InstKind::Make { fields, .. } => {
+                    for field in fields {
+                        if let Operand::Local(from) = field
+                            && known.is_last_made((at, index), *from)
+                        {
+                            moved.insert(from.0);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    moved
+}
 /// Whether anything a function does itself can fail. Calling something counts, since a call is
 /// where the stack is checked.
 pub(crate) fn is_socket_method(name: &str) -> bool {

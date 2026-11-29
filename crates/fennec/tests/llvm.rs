@@ -48,15 +48,6 @@ fn same_as_pinned(name: &str, source: &str) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Known differences after the message, each flagged where it's used: a help line one side gives,
-/// where a failure is said to be, or a pinned source since changed. Same message and outcome.
-fn same_message_as_pinned(name: &str, source: &str) -> std::io::Result<()> {
-    let ((ours_out, ours_err, ours_code), (jit_out, jit_err, jit_code)) = both(name, source)?;
-    assert_eq!((ours_out, ours_code), (jit_out, jit_code));
-    assert_eq!(ours_err.lines().next(), jit_err.lines().next());
-    Ok(())
-}
-
 /// The same message, at the same place, with the same part underlined as pinned: all of standard
 /// error down to its notes, which native code gives for a failure in a function, naming it and its
 /// caller, where the pinned outcome of a failing write doesn't.
@@ -2117,7 +2108,8 @@ fn a_with_source_s_cleanup_written_in_a_test_reads_the_caller_s_names() -> std::
     // The cleanup's `assert` holds, so the test fails with what the block failed with.
     assert!(said.contains("the test failed with Bad()"), "{said}");
     assert!(said.contains("0 passed, 1 failed"), "{said}");
-    // The same block in a `main`, where the cleanup is written in before the failure.
+    // The same block in a `main` that doesn't say what it fails with, which holds the failure as
+    // the test does (#2096).
     let dir = folder("source_cleanup_in_main")?;
     let program = dir.join("source_cleanup_in_main.fen");
     std::fs::write(&program, SOURCE_CLEANUP_IN_MAIN)?;
@@ -2172,6 +2164,98 @@ fn a_test_holds_a_source_s_failure_as_a_function_does() -> std::io::Result<()> {
     }
     Ok(())
 }
+
+/// A `main` that doesn't say what it fails with, and a bench, hold a failure leaving a `with` block
+/// as a test does: the inner generator is let go before the outer source's cleanup, which then sees
+/// it closed. Before, the cleanup was written in before the `fail`, inside the loop, and its
+/// `assert` failed (#2096). A `fail` written in the held block is reported past the end of the
+/// file (#2720).
+#[test]
+fn a_main_and_a_bench_hold_a_source_s_failure_as_a_test_does() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let main = MAIN_AND_BENCH_HOLD_GENERATORS.replace("BLOCK", "def main(stdout: Stdout):");
+    let bench = MAIN_AND_BENCH_HOLD_GENERATORS
+        .replace("BLOCK", "def main(stdout: Stdout):\n    stdout.print(\"main\")\n\nbench \"held\":");
+    for (name, source, command) in
+        [("main_holds_generators", main, "run"), ("bench_holds_generators", bench, "bench")]
+    {
+        let dir = folder(name)?;
+        let program = dir.join(format!("{name}.fen"));
+        std::fs::write(&program, source)?;
+        let ran = fennec(&[command, &program.to_string_lossy()], &dir)?;
+        std::fs::remove_dir_all(&dir)?;
+        let said =
+            format!("{}{}", String::from_utf8_lossy(&ran.stdout), String::from_utf8_lossy(&ran.stderr));
+        assert!(said.contains("`main` failed: Oops(code=1)"), "{name}: {said}");
+        assert!(!said.contains("assertion failed"), "{name}: {said}");
+    }
+    // A `fail` written in a held block, here a `for ref` loop's, fails once the loop's item is
+    // written back, either way `main` is written. It's reported at a place past the end of the file,
+    // as any function holding a failure reports one. That's #2720, and its fix flips this.
+    for (name, says) in [("main_holds_a_ref_item", ""), ("main_says_and_holds_a_ref_item", " fails Oops")] {
+        let dir = folder(name)?;
+        let program = dir.join(format!("{name}.fen"));
+        let source = MAIN_HOLDS_A_REF_ITEM.replace("SAYS", says);
+        std::fs::write(&program, &source)?;
+        let ran = fennec(&["run", &program.to_string_lossy()], &dir)?;
+        std::fs::remove_dir_all(&dir)?;
+        let said =
+            format!("{}{}", String::from_utf8_lossy(&ran.stdout), String::from_utf8_lossy(&ran.stderr));
+        assert!(said.contains("cleanup sees [11, 2]"), "{name}: {said}");
+        assert!(said.contains("`main` failed: Oops(code=11)"), "{name}: {said}");
+        let past_the_end = format!("{name}.fen:{}:1", source.lines().count() + 1);
+        assert!(said.contains(&past_the_end), "{name}: {said}");
+    }
+    Ok(())
+}
+
+const MAIN_HOLDS_A_REF_ITEM: &str = r#"error Oops:
+    code: int
+
+def tallied(ref numbers: list[int], stdout: Stdout) -> with int:
+    lend 1 except:
+        stdout.print(f"cleanup sees {numbers}")
+
+def main(stdout: Stdout)SAYS:
+    mut numbers = [1, 2]
+    with tallied(ref numbers, stdout) as got:
+        for ref number in numbers:
+            number += 10
+            fail Oops(code=number + got * 0)
+"#;
+
+const MAIN_AND_BENCH_HOLD_GENERATORS: &str = r#"error Oops:
+    code: int
+
+error Shut:
+    name: str
+
+struct Door:
+    name: str
+
+def opened(name: str, seen: shared list[str]) -> with Door:
+    door = Door(name=name)
+    lend door except:
+        lock seen as now:
+            assert len(now) == 1
+    lock seen as ref now:
+        now.append(name)
+
+def held(name: str, seen: shared list[str]) -> Iterator[int] fails Shut:
+    if name == "":
+        fail Shut(name=name)
+    with opened(name, seen) as door:
+        yield 1
+        yield len(door.name)
+
+BLOCK
+    shared seen = list[str]()
+    with opened("outer", seen) as door:
+        for step in held("inner", seen)?:
+            fail Oops(code=step + len(door.name) * 0)
+"#;
 
 const TEST_AND_BENCH_SHARE_A_NAME: &str = r#"error Oops:
     code: int
@@ -2743,6 +2827,50 @@ fn prints_built(name: &str, source: &str, wanted: &str, checking_too: bool) -> s
             "{how:?}, checking proofs {checking}: {}",
             String::from_utf8_lossy(&ran.stderr)
         );
+    }
+    std::fs::remove_dir_all(&dir)?;
+    Ok(())
+}
+
+/// `FENNEC_PROOF_CANARY=bounds` plants a false proof, that every index is inside its list, so a
+/// build checking proofs stops at an index past a list's end saying the proof broke: the false
+/// proof the nightly's proof checking must go red at. Checking proofs without it, the index fails
+/// as it should.
+#[test]
+fn a_planted_false_proof_stops_a_build_checking_proofs() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let dir = folder("planted_false_proof")?;
+    let (program, output) = (dir.join("past_the_end.fen"), dir.join("past_the_end"));
+    std::fs::write(
+        &program,
+        "def item(numbers: list[int], at: int) -> int:
+    return numbers[at]
+
+def main(stdout: Stdout):
+    numbers = [10, 20, 30]
+    stdout.print(item(numbers, 0))
+    stdout.print(item(numbers, len(numbers)))
+",
+    )?;
+    for (canary, said) in [
+        (false, "error: index 3 is out of range for length 3"),
+        (true, "error: proof broken: index inside its list"),
+    ] {
+        let mut command = crate::executables::fennec_command();
+        command.args(["build", "--llvm"]).arg(&program).arg("-o").arg(&output);
+        command.env("FENNEC_HOME", &dir).env("FENNEC_CHECK_PROOFS", "1");
+        if canary {
+            command.env("FENNEC_PROOF_CANARY", "bounds");
+        }
+        let built = command.output_before(FENNEC_DEADLINE)?;
+        assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+        let ran = Command::new(&output).output_within()?;
+        let err = String::from_utf8_lossy(&ran.stderr);
+        assert_eq!(String::from_utf8_lossy(&ran.stdout), "10\n", "canary {canary}: {err}");
+        assert_eq!(ran.status.code(), Some(1), "canary {canary}: {err}");
+        assert_eq!(err.lines().next(), Some(said), "canary {canary}: {err}");
     }
     std::fs::remove_dir_all(&dir)?;
     Ok(())
@@ -22199,6 +22327,83 @@ def main(net: Net, stdout: Stdout):
     Ok(())
 }
 
+/// A handler that fails, given to `serve` with no `Log`, has its request answered 500 and its
+/// failure written to standard error as one line, as the runtime writes a crash's report. The same
+/// connection then serves its next request, and the server takes the next connection. The path,
+/// decoded, holds a line break and a terminal's escape, written escaped, and a path as long as a
+/// client likes makes a line of at most about a thousand characters, ending in `…`. Nothing of
+/// the failure is in the answer.
+#[test]
+fn a_failed_handler_is_answered_500_and_reported_on_standard_error() -> std::io::Result<()> {
+    use std::io::{Read, Write};
+    if !ready() {
+        return Ok(());
+    }
+    let source = r#"from std.net import Request, Response
+
+error Refused:
+    Said(words: str)
+
+def respond(request: Request) -> Response fails Refused:
+    if request.path.startswith("/fail"):
+        fail .Said(words="the secret")
+    return Response(status=200, body=f"hello {request.path}".encode())
+
+def main(net: Net, stdout: Stdout):
+    with net.listen(0)? as server:
+        stdout.print(server.port)
+        server.serve(respond, timeout=10s)
+"#;
+    let dir = folder("http_server_failed")?;
+    let program = dir.join("serve.fen");
+    std::fs::write(&program, source)?;
+    let (program, executable) = (program.to_string_lossy().into_owned(), dir.join("serve"));
+    let built = fennec(&["build", "--llvm", &program, "-o", &executable.to_string_lossy()], &dir)?;
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+    let reported = dir.join("stderr");
+    let mut server = Running(
+        Command::new(&executable)
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::fs::File::create(&reported)?)
+            .spawn()?,
+    );
+    let port: u16 = server.first_line()?.trim().parse().map_err(|_| std::io::ErrorKind::InvalidData)?;
+    let exchange = |asked: &[u8]| -> std::io::Result<String> {
+        let mut stream = std::net::TcpStream::connect(("127.0.0.1", port))?;
+        stream.set_read_timeout(Some(crate::executables::WALL_DEADLINE))?;
+        stream.write_all(asked)?;
+        let mut heard = String::new();
+        stream.read_to_string(&mut heard)?;
+        Ok(heard)
+    };
+    let kept = exchange(
+        b"GET /fail%0d%0aINFO%20forged%1b[31m HTTP/1.1\r\nHost: x\r\n\r\n\
+          GET /den HTTP/1.1\r\nConnection: close\r\n\r\n",
+    );
+    let long =
+        exchange(format!("GET /fail{} HTTP/1.1\r\nConnection: close\r\n\r\n", "a".repeat(3000)).as_bytes());
+    let after = exchange(b"GET /burrow HTTP/1.1\r\nConnection: close\r\n\r\n");
+    drop(server);
+    let said = std::fs::read_to_string(&reported)?;
+    std::fs::remove_dir_all(&dir)?;
+    let failed = "HTTP/1.1 500 Internal Server Error\r\ncontent-length: 39\r\n";
+    assert_eq!(
+        kept?,
+        format!(
+            "{failed}\r\nthe server couldn't answer this request\
+             HTTP/1.1 200 OK\r\ncontent-length: 10\r\nconnection: close\r\n\r\nhello /den"
+        )
+    );
+    assert_eq!(long?, format!("{failed}connection: close\r\n\r\nthe server couldn't answer this request"));
+    assert_eq!(after?, "HTTP/1.1 200 OK\r\ncontent-length: 13\r\nconnection: close\r\n\r\nhello /burrow");
+    let lines: Vec<&str> = said.lines().collect();
+    assert_eq!(lines.len(), 2, "{said}");
+    assert_eq!(lines[0], r#"GET /fail\r\nINFO forged\u{1b}[31m failed: Refused.Said(words="the secret")"#);
+    assert!(lines[1].starts_with("GET /failaaaa") && lines[1].ends_with('…'), "{said}");
+    assert!(lines[1].chars().count() <= 1_001, "{said}");
+    Ok(())
+}
+
 /// The server's answers reach a client that's still sending when it's refused, and a blank line
 /// between requests is passed over, as HTTP/1.1 says a server should (RFC 9112, 2.2), rather than
 /// closing. A refused request's answer, here a 413 while the body is still coming, isn't lost to a
@@ -23274,6 +23479,63 @@ fn a_server_served_from_a_task_can_be_stopped_from_inside_the_program() -> std::
     std::fs::remove_dir_all(&dir)
 }
 
+/// `serve` answers a request its handler failed on with a 500 that says only that the server
+/// couldn't answer it, and carries on: the next request is answered as before, and `serve` returns
+/// once the server is closed. The failure is an error in the server's log, on one line: the
+/// request's path, decoded, has a line break in it, which the log writes escaped, so a client
+/// can't forge an entry. Built for a heap audit and run under it on 1, 4 and 16 threads, it ends
+/// with what it should have printed, nothing live and nothing said.
+#[test]
+fn a_server_answers_a_failed_handler_with_a_500_and_logs_it() -> std::io::Result<()> {
+    if !ready() || !crate::executables::audited_runtimes_built() {
+        return Ok(());
+    }
+    let dir = folder("server-failed-handler")?;
+    let shape = "http_server_answers_a_failure_500";
+    let program = dir.join(format!("{shape}.fen"));
+    std::fs::copy(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures").join(format!("{shape}.fen")),
+        &program,
+    )?;
+    let executable = dir.join(shape);
+    let built = crate::executables::fennec_command()
+        .args(["build", "--llvm"])
+        .arg(&program)
+        .arg("-o")
+        .arg(&executable)
+        .env("FENNEC_HOME", &dir)
+        .env("FENNEC_AUDIT", "1")
+        .env("FENNEC_NO_DAEMON", "1")
+        .env_remove("FENNEC_THREADS_RUNTIME")
+        .output_before(FENNEC_DEADLINE)?;
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+    let wanted = [
+        "200 hello /den",
+        "500 the server couldn't answer this request",
+        r#"ERROR GET /fail\r\nINFO forged failed: Refused.Said(words="den")"#,
+        "serve returned",
+        "stopped",
+    ];
+    for threads in ["1", "4", "16"] {
+        let how = format!("on {threads} threads");
+        let ended = Command::new(&executable)
+            .env("FENNEC_AUDIT", "1")
+            .env("FENNEC_COUNTS", "1")
+            .env("FENNEC_THREADS", threads)
+            .env_remove("FENNEC_AUDIT_SELFTEST")
+            .output_limited(crate::executables::PROGRAM_DEADLINE, std::time::Duration::from_secs(120))?;
+        let (printed, said) =
+            (String::from_utf8_lossy(&ended.stdout), String::from_utf8_lossy(&ended.stderr));
+        assert_eq!(ended.status.code(), Some(0), "{how}: {printed}{said}");
+        let mut lines: Vec<&str> = printed.lines().collect();
+        lines.sort_unstable();
+        assert_eq!(lines, wanted, "{how}: {said}");
+        assert!(said.contains(" live 0"), "{how}: {said}");
+        assert!(!said.contains("heap audit"), "{how}: {said}");
+    }
+    std::fs::remove_dir_all(&dir)
+}
+
 /// A server's blocking work isn't starved by clients waiting on that same server. Clients in
 /// `parallel` rounds `net.post` to a server served from a task, whose handler writes to SQLite on
 /// a blocking thread. When each client's exchange held a blocking thread while it waited for its
@@ -24080,7 +24342,7 @@ def main(net: Net, stdout: Stdout) fails NetError:
     router.handle("GET /ping", (request, found) => Response(status=200, body="pong".encode()))
     with net.listen(0)? as server:
         stdout.print(server.port)
-        server.serve(router)
+        server.serve((request) => router.respond(request))
 "#
     );
     for (name, source) in [("by-name", by_name), ("routed", routed)] {
@@ -37445,8 +37707,7 @@ fn a_main_giving_back_an_error_fails_as_pinned() -> std::io::Result<()> {
     if !ready() {
         return Ok(());
     }
-    // The pinned outcome's line is of the source as it was then, `int(text)?` (#2671).
-    same_message_as_pinned(
+    same_as_pinned(
         "main_gives_back_an_error",
         r#"def number(text: str) -> int fails InvalidValue:
     return int.parse(text)?

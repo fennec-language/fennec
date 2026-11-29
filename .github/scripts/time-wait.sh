@@ -21,14 +21,19 @@ limit=$1
 shift
 every=2
 
-# The local and foreign address of each loopback connection in TIME_WAIT, one a line.
+# The local and foreign address of each loopback connection in TIME_WAIT, one a line, or a failure.
+# Through a pipe, an `ss` or `netstat` that failed was lost: it counted no port, and the check
+# passed having seen nothing.
 waiting() {
+  local table
   if command -v ss > /dev/null 2>&1; then
     # Linux: with a state asked for, the local and peer addresses are the third and fourth columns.
-    ss -Htan state time-wait 2> /dev/null | awk '$3 ~ /^(127\.|\[::1\])/ {print $3, $4}'
+    table=$(ss -Htan state time-wait 2> "$work/said") || return 1
+    awk '$3 ~ /^(127\.|\[::1\])/ {print $3, $4}' <<< "$table"
   else
     # macOS: the fourth and fifth columns, each with its port after the last dot.
-    netstat -an -p tcp 2> /dev/null | awk '$6 == "TIME_WAIT" && $4 ~ /^127\./ {print $4, $5}'
+    table=$(netstat -an -p tcp 2> "$work/said") || return 1
+    awk '$6 == "TIME_WAIT" && $4 ~ /^127\./ {print $4, $5}' <<< "$table"
   fi
 }
 
@@ -57,9 +62,11 @@ who() {
   echo "${args##*/}, started by ${parent##*/}"
 }
 
-# How many distinct local ports those hold.
+# How many distinct local ports those hold, or a failure.
 held() {
-  waiting | awk '{n = split($1, at, /[.:]/); print at[n]}' | sort -u | wc -l | tr -d ' '
+  local ports
+  ports=$(waiting) || return 1
+  awk 'NF { n = split($1, at, /[.:]/); if (!(at[n] in seen)) { seen[at[n]] = 1; count++ } } END { print count + 0 }' <<< "$ports"
 }
 
 case "$(uname -s)" in
@@ -77,7 +84,11 @@ echo 0 > "$work/peak"
     listening | while read -r port pid; do
       grep -q "^$port $pid " "$work/listeners" || echo "$port $pid $(who "$pid")" >> "$work/listeners"
     done
-    now=$(held)
+    # One look that can't be had ends the looking, and the run then fails, saying so.
+    if ! now=$(held); then
+      echo "the connections waiting out their close couldn't be read: $(cat "$work/said")" > "$work/blind"
+      exit 1
+    fi
     if [ "$now" -gt "$peak" ]; then
       peak=$now
       echo "$peak" > "$work/peak"
@@ -94,6 +105,10 @@ wait "$sampler" 2> /dev/null
 peak=$(cat "$work/peak")
 if [ "$status" -ne 0 ]; then
   exit "$status"
+fi
+if [ -f "$work/blind" ]; then
+  echo "::error::time-wait: $(cat "$work/blind"), so how many ports were held isn't known" >&2
+  exit 1
 fi
 if [ "$peak" -gt "$limit" ]; then
   echo "::error::at one point $peak local ports were held by loopback connections waiting out their close, more than $limit: some test's clients close first, each holding a port of its own. The ports most were waiting on then, with how many, and what listened on each:" >&2

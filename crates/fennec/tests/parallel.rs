@@ -240,6 +240,40 @@ fn a_sum_whose_items_count_loops_of_their_own_adds_every_item_natively() -> std:
     Ok(())
 }
 
+/// A float sum over `parallel`, as such or through a list comprehension over it, adds its ranges'
+/// partials in the runtime's own fixed tree, never in `math.fixed_sum`'s order, which a sum of
+/// a list takes. The two orders round these amounts apart, so each sum over `parallel` prints
+/// other bits than the same sum of the list, and the same bits on one thread as on four.
+const FLOAT_TREE: &str = "\
+def main(stdout: Stdout):
+    amounts = [float(at % 7) * 0.1 + (1e15 if at % 1000 == 0 else 0.0) for at in range(20_000)]
+    stdout.print(sum(parallel(amounts)), sum(amounts))
+    stdout.print(sum([amount * 1.5 for amount in parallel(amounts)]), sum([amount * 1.5 for amount in amounts]))
+";
+
+#[test]
+fn a_float_sum_over_parallel_adds_in_the_runtimes_tree() -> std::io::Result<()> {
+    if !ready() || !threads_runtime_built() {
+        return Ok(());
+    }
+    let dir = fennec_temp::Temp::at(
+        std::env::temp_dir().join(format!("fennec-parallel-float-tree-{}", std::process::id())),
+    );
+    std::fs::create_dir_all(&dir)?;
+    let executable = build_on_threads(&dir, FLOAT_TREE, "float_tree")?;
+    let one = Command::new(&executable).env("FENNEC_THREADS", "1").output_within()?;
+    let four = Command::new(&executable).env("FENNEC_THREADS", "4").output_within()?;
+    std::fs::remove_dir_all(&dir)?;
+    for ran in [&one, &four] {
+        assert!(ran.status.success(), "{}", String::from_utf8_lossy(&ran.stderr));
+        assert_eq!(
+            String::from_utf8_lossy(&ran.stdout),
+            "2.0000000000002588e+16 2.0000000000005572e+16\n3.0000000000002612e+16 3.00000000000082e+16\n"
+        );
+    }
+    Ok(())
+}
+
 #[test]
 fn ranges_run_on_the_runtime_s_workers_each_with_its_own_stack_limit_and_failure_flag() -> std::io::Result<()>
 {

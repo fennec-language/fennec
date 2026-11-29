@@ -7,8 +7,9 @@
 # It runs only in Fennec's own Linux VM, the colima profile `fennec` and its Docker context
 # `colima-fennec` (or another context in FENNEC_DOCKER_CONTEXT), never in whatever Docker's
 # default is: on this Mac that's another project's VM, which Fennec doesn't use. docs/landing.md
-# says how to make it. Where it isn't there, won't start, or its disk is full, the step says the
-# Linux check is unavailable and the gate goes on: CI's Linux jobs still check.
+# says how to make it. Where it isn't there, won't start, or its disk is full, it says the Linux
+# check is unavailable and why, and exits 75: the gate goes on, CI's Linux jobs still check, and
+# the gate's summary and the pull request's gated line both say it didn't run here.
 #
 # - The VM is started when a check needs it, without making it Docker's context, and stopped
 #   after 30 minutes with no check and no container running, so its memory isn't held around the
@@ -31,7 +32,8 @@ lock="${TMPDIR:-/tmp}/fennec-linux-check.lock"
 used="${TMPDIR:-/tmp}/fennec-linux-check.used"
 unavailable() {
   echo "warning: the Linux check is unavailable: $*; the gate goes on without it, and CI's Linux jobs still check" >&2
-  exit 0
+  echo "unavailable: $*"
+  exit 75
 }
 # The lock first, held by `flock` on a file of this user's, kept open across the `exec`, for as
 # long as this script, run again under it, takes.

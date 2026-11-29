@@ -87,8 +87,13 @@ if [ "$gate" = .github/scripts/gate.sh ]; then
   # on what main is known to fail, which is said.
   steps=$(sed -n '/^the gate.s steps:$/,/altogether$/p' "$said" \
     | awk '/^  [a-z]/ { status = $1; sub(/^  [a-z]+ +/, ""); print (status == "known" ? $0 " (past main'"'"'s known failures)" : $0) }' \
-    | paste -sd ',' - | sed 's/,/, /g')
-  how="**Gated in full** $gated: every step of \`gate.sh\` passed: ${steps:-its summary was not found}."
+    | awk 'NR > 1 { printf ", " } { printf "%s", $0 } END { print "" }')
+  # A step this machine couldn't run, as the Linux check with no VM, is said: CI's jobs check it.
+  if grep -q '^  unavailable ' <(sed -n '/^the gate.s steps:$/,/altogether$/p' "$said"); then
+    how="**Gated in full** $gated, but for what couldn't run here: ${steps:-its summary was not found}."
+  else
+    how="**Gated in full** $gated: every step of \`gate.sh\` passed: ${steps:-its summary was not found}."
+  fi
 else
   how="**SHORT gate** $gated: only \`$gate\` ran, not \`.github/scripts/gate.sh\` and its steps. Don't merge on it."
   echo "open-pr: SHORT gate: only $gate ran" >&2

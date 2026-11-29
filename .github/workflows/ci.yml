@@ -667,6 +667,8 @@ jobs:
         run: .github/scripts/ok-needs.sh
       - name: Floors hold each nightly step to the least it does
         run: .github/scripts/test-floor.sh
+      - name: A canary passes only when its step went red and kept what it found
+        run: .github/scripts/test-canary.sh
       - name: The landing hook and helper, on a throwaway repository
         run: .github/scripts/test-landing.sh
       - name: Opening a pull request, on a throwaway repository
@@ -703,6 +705,18 @@ jobs:
         run: |
           .github/scripts/known-failures.sh
           .github/scripts/test-known-failures.sh
+      # The gate's watchdog, which stops a test program over its limits. Its test was written for the
+      # Mac, where the gate runs, and passes here too, but nothing ran it.
+      - name: The gate's watchdog stopping what runs too long or holds too much, and nothing else
+        run: .github/scripts/test-gate-watch.sh
+      # So a test of a script isn't written and then never run, as test-gate-watch.sh wasn't.
+      - name: Every test of a script runs in a workflow
+        run: |
+          missing=0
+          for test in .github/scripts/test-*.sh; do
+            grep -rqF "$test" .github/workflows || { echo "::error::$test runs in no workflow: add it to one"; missing=1; }
+          done
+          exit "$missing"
       # The installer runs as `sh` on machines Fennec has never seen, so it keeps to POSIX sh.
       - name: shellcheck the installer
         run: shellcheck --shell=sh site/public/install.sh
@@ -850,6 +864,10 @@ jobs:
             target/release/libfennec_runtime_threads.a
       # The half's examples: every other one, in order of their names, from the first or the
       # second.
+      # A read of freed memory has to be reported under this job's options, so a job whose
+      # sanitizer isn't on fails here rather than passing having checked nothing.
+      - name: AddressSanitizer is on
+        run: .github/scripts/asan-selfcheck.sh
       - name: Run every example LLVM takes in this half
         env:
           HALF: ${{ matrix.half }}
@@ -864,8 +882,8 @@ jobs:
               release=()
               [ "$how" = release ] && release=(--release)
               if ! .github/scripts/within.sh 300 ./target/release/fennec build "${release[@]}" "$program" -o checked > /dev/null 2> built.txt; then
-                # Anything but a failed tool or link is the backend saying what it doesn't take yet.
-                grep -qE "linking failed|failed on|couldn't run|once trimmed|panicked|didn't finish" built.txt || continue
+                # Every example builds natively, as the LLVM tests hold them to, so any failure to
+                # build is one: a skip here passed a compiler that looped, crashed or refused one.
                 echo "::error::$program didn't build in $how"; cat built.txt; failed=1; continue
               fi
               if ! nm checked | grep -q __asan_report_load; then
@@ -979,9 +997,9 @@ jobs:
             # By path, as an example and a kernel can share a name.
             name=${program%.fen}
             if ! ./target/release/fennec build "$program" -o checked > /dev/null 2> built.txt; then
-              # Anything but a failed link is the backend saying what it doesn't take yet.
-              grep -qE "linking failed|Undefined symbols|undefined reference" built.txt || continue
-              echo "::error::$name didn't link"; cat built.txt; failed=1
+              # Every example and kernel builds natively, so any failure to build is one, not only
+              # a failed link.
+              echo "::error::$name didn't build"; cat built.txt; failed=1
               continue
             fi
             built=$((built + 1))

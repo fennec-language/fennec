@@ -942,7 +942,12 @@ fn report_failure() {
         write_kept_output();
         // Where it happened, as `main`'s failure and a range's say it (#2045).
         let said = aot::rendered_here(&failure).unwrap_or_else(|| format!("error: {}\n", failure.message));
-        let _ = std::io::stderr().write_all(said.as_bytes());
+        // In the order its recording said it, in a replay, among other tasks' reports (#2706).
+        let _ = crate::replay::writing_errors(said.as_bytes(), |bytes| {
+            let mut stderr = std::io::stderr().lock();
+            stderr.write_all(bytes)?;
+            stderr.flush()
+        });
     }
 }
 

@@ -434,6 +434,7 @@ impl FnCx<'_> {
             self.ignore_args(args);
             return Type::Unknown;
         }
+        let declared = signature.params.clone();
         let (signature, chosen, given) = self.instantiate(key, &signature, None, types, span);
         if !chosen.is_empty() {
             let (names, types) = given.into_iter().unzip();
@@ -456,9 +457,27 @@ impl FnCx<'_> {
         self.calling.push(key.to_owned());
         self.bind_args(name, &signature.params, args, span);
         self.calling.pop();
+        self.makers_given(name, &declared, args);
         self.check_bounds(chosen, span);
         self.note_source(key, &signature.returns, false, span);
         signature.returns
+    }
+
+    /// Each argument given to a parameter declared to take a function whose result what's called
+    /// works out (`FnCx::maker_given`), matched to its parameter as `bind_args` matches them.
+    fn makers_given(&mut self, called: &str, declared: &[ParamType], args: &[Arg]) {
+        let mut next = 0;
+        for arg in args {
+            let at = if let Some(name) = &arg.name {
+                declared.iter().position(|param| &param.name == name)
+            } else {
+                next += 1;
+                Some(next - 1)
+            };
+            let Some(param) = at.and_then(|at| declared.get(at)) else { continue };
+            let ty = self.recorded(arg.value.span).unwrap_or(Type::Unknown);
+            self.maker_given(called, param, &ty, arg.value.span);
+        }
     }
 
     /// Whether calling `method` on a value of type `ty` changes it: a built-in method that does, or
@@ -693,6 +712,11 @@ impl FnCx<'_> {
         let Some(signature) = self.method_signature(receiver, key) else { return Type::Unknown };
         if let Some(param) = signature.params.get(1) {
             self.check_arg(param, arg, span);
+        }
+        let declared = self.checker.declared_params(key);
+        let operator = key.rsplit('.').next().unwrap_or(key).to_owned();
+        for (param, given) in declared.iter().zip([receiver, arg]) {
+            self.maker_given(&operator, param, given, span);
         }
         signature.returns
     }
@@ -1352,6 +1376,15 @@ impl FnCx<'_> {
         self.calling.push(key.to_owned());
         self.bind_args(method, params, args, span);
         self.calling.pop();
+        let declared = self.checker.declared_params(key);
+        let (receiver_param, declared) = match declared.split_first() {
+            Some((first, rest)) if takes_self => (Some(first.clone()), rest.to_vec()),
+            _ => (None, declared),
+        };
+        if let Some(receiver_param) = receiver_param {
+            self.maker_given(method, &receiver_param, receiver, object.span);
+        }
+        self.makers_given(method, &declared, args);
         self.note_source(key, &signature.returns, takes_self, span);
         signature.returns
     }

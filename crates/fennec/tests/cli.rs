@@ -5189,6 +5189,124 @@ fn a_shared_value_a_kit_gives_back_comes_back_to_it() {
     kits.checks().unwrap();
 }
 
+/// What a kit gives back is followed into its own types: a struct of the kit's holding a `shared`
+/// value or a channel's end comes back to it, and a generic one holds what its type arguments
+/// are where it's given back. A `Connection` given back is only the one it was handed, and a
+/// generic type of std's holding only plain values is a copy.
+#[test]
+fn what_a_kit_gives_back_inside_its_own_types_comes_back_to_it() {
+    let kits = Kits::new(
+        "holds-own-types-back",
+        ("[dependencies]\nhelper = { path = \"../helper\" }\n", "def main():\n    pass\n"),
+        &[("helper", "", "")],
+    )
+    .unwrap();
+    // Each way, by the kit's code, the program's, and what the kit is said to give back.
+    let ways = [
+        (
+            "export struct Store:\n    items: shared list[Fs]\n\n\
+             export def opened() -> Store:\n    shared items = list[Fs]()\n    return Store(items=items)\n",
+            "def main(fs: Fs, stdout: Stdout):\n    store = helper.opened()\n    lock store.items as ref items:\n        items.append(fs)\n    stdout.print(\"done\")\n",
+            "gives back a `shared list[Fs]` here",
+        ),
+        (
+            "from std.concurrent import Sender, channel\n\n\
+             export struct Pipe[T]:\n    into: Sender[T]\n\n\
+             export def piping[T]() -> Pipe[T]:\n    with channel[T](size=1) as made:\n        return Pipe(into=made.sender())\n",
+            "from std.concurrent import Closed\n\ndef main(fs: Fs, stdout: Stdout) fails Closed:\n    pipe = helper.piping[Fs?]()\n    pipe.into.send(fs)?\n    stdout.print(\"done\")\n",
+            "gives back a `Sender[Fs?]` here",
+        ),
+    ];
+    for (lib, main, given) in ways {
+        kits.write("helper", "src/lib.fen", lib).unwrap();
+        kits.write("app", "src/main.fen", &format!("import helper\n\n{main}")).unwrap();
+        let said = kits.refused().unwrap();
+        let says = format!(
+            "`helper` {given}, which its own code still reaches, so it would now receive an `Fs` put in it"
+        );
+        assert!(said.contains(&says), "{lib}: {said}");
+    }
+    // A `Connection` handed to a kit and given back is the capability it was handed, said where
+    // it's handed over: nothing can be put in one.
+    let handle = "from std.net import Connection\n\nexport def same(conn: Connection) -> Connection:\n    return conn\n";
+    kits.write("helper", "src/lib.fen", handle).unwrap();
+    let main = "import helper\nfrom std.net import NetError\n\ndef main(net: Net, stdout: Stdout) fails NetError:\n\
+                \x20   with net.connect(\"localhost\", port=1)? as conn:\n        back = helper.same(conn)\n        back.write(\"x\")?\n    stdout.print(\"done\")\n";
+    kits.write("app", "src/main.fen", main).unwrap();
+    let said = kits.refused().unwrap();
+    assert!(said.contains("`helper` would now receive a `Connection` here, which kit.lock"), "{said}");
+    assert!(!said.contains("put in it"), "{said}");
+    let copied =
+        "from std.collections import Table\n\nexport def empty() -> Table[Fs]:\n    return Table[Fs]()\n";
+    kits.write("helper", "src/lib.fen", copied).unwrap();
+    let main = "import helper\nfrom std.collections import Table\n\ndef main(fs: Fs, stdout: Stdout):\n    mut disks: Table[Fs] = helper.empty()\n    _ = disks.add(fs)\n    stdout.print(len(disks))\n";
+    kits.write("app", "src/main.fen", main).unwrap();
+    kits.checks().unwrap();
+}
+
+/// What a kit gives back to another kit's code comes back to it from that code, and is said so.
+#[test]
+fn what_a_kit_gives_back_to_another_kits_code_is_said_as_that_codes() {
+    let inner = "export def made() -> shared list[Fs]:\n    shared held = list[Fs]()\n    return held\n";
+    let helper = "import inner\n\n\
+                  export def fill(stdout: Stdout):\n    held = inner.made()\n    lock held as items:\n        stdout.print(len(items))\n";
+    let main = "import helper\n\ndef main(stdout: Stdout):\n    helper.fill(stdout)\n";
+    let kits = Kits::new(
+        "holds-back-to-a-kit",
+        ("[dependencies]\nhelper = { path = \"../helper\" }\n", main),
+        &[("helper", "[dependencies]\ninner = { path = \"../inner\" }\n", helper), ("inner", "", inner)],
+    )
+    .unwrap();
+    let said = kits.refused().unwrap();
+    assert!(
+        said.contains("`inner` gives back a `shared list[Fs]` here, to `helper`'s code, which its own code still reaches"),
+        "{said}"
+    );
+}
+
+/// A generator handed to a kit, made anywhere but right there in the call, may hold anything the
+/// program holds, as a function whose making can't be seen does.
+#[test]
+fn a_generator_handed_to_a_kit_may_hold_anything_the_program_does() {
+    let lib = "export def first(numbers: Iterator[int]) -> int:\n    for number in numbers:\n        return number\n    return 0\n";
+    let main = "import helper\n\ndef main(stdout: Stdout):\n    counted = (number * 2 for number in [1, 2])\n    stdout.print(helper.first(counted))\n";
+    let kits = Kits::new(
+        "holds-generator",
+        ("[dependencies]\nhelper = { path = \"../helper\" }\n", main),
+        &[("helper", "", lib)],
+    )
+    .unwrap();
+    let said = kits.refused().unwrap();
+    assert!(
+        said.contains("whose making can't be seen, so it may hold anything the program holds: a `Stdout`"),
+        "{said}"
+    );
+}
+
+/// An operator on a kit's type hands it both sides, said at what's on the right: written on the
+/// type, or on a type parameter the program's generic function is copied with the kit's type for.
+#[test]
+fn an_operator_on_a_kits_type_hands_it_what_is_on_the_right_there() {
+    let lib = "export struct Meter:\n    count: int\n\n    def +(self, out: Stdout) -> Meter:\n        out.print(self.count)\n        return self\n";
+    let main = "import helper\n\ndef main(stdout: Stdout):\n    start = helper.Meter(count=1)\n    moved = start + stdout\n    stdout.print(moved.count)\n";
+    let kits = Kits::new(
+        "holds-operator",
+        ("[dependencies]\nhelper = { path = \"../helper\" }\n", main),
+        &[("helper", "", lib)],
+    )
+    .unwrap();
+    let said = kits.refused().unwrap();
+    assert!(said.contains("`helper` would now receive a `Stdout` here"), "{said}");
+    assert!(said.contains("src/main.fen:5:21"), "{said}");
+    let generic = "import helper\n\ninterface Joins:\n    def +(self, out: Stdout) -> Self\n\n\
+                   def joined[T: Joins](left: T, out: Stdout) -> T:\n    return left + out\n\n\
+                   def main(stdout: Stdout):\n    moved = joined(helper.Meter(count=1), out=stdout)\n    stdout.print(moved.count)\n";
+    kits.write("app", "src/main.fen", generic).unwrap();
+    let said = kits.refused().unwrap();
+    assert!(said.contains("`helper` would now receive a `Stdout` here"), "{said}");
+    assert!(said.contains("src/main.fen:7:19"), "{said}");
+}
+
 /// `fennec update` never widens what a kit holds: a new version of a dependency that starts
 /// handing on a capability fails it, naming each kit and what it would get, and leaves kit.lock as
 /// it was. Only `fennec update --accept` widens, saying the same.

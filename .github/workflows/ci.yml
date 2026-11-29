@@ -705,6 +705,18 @@ jobs:
         run: |
           .github/scripts/known-failures.sh
           .github/scripts/test-known-failures.sh
+      # The gate's watchdog, which stops a test program over its limits. Its test was written for the
+      # Mac, where the gate runs, and passes here too, but nothing ran it.
+      - name: The gate's watchdog stopping what runs too long or holds too much, and nothing else
+        run: .github/scripts/test-gate-watch.sh
+      # So a test of a script isn't written and then never run, as test-gate-watch.sh wasn't.
+      - name: Every test of a script runs in a workflow
+        run: |
+          missing=0
+          for test in .github/scripts/test-*.sh; do
+            grep -rqF "$test" .github/workflows || { echo "::error::$test runs in no workflow: add it to one"; missing=1; }
+          done
+          exit "$missing"
       # The installer runs as `sh` on machines Fennec has never seen, so it keeps to POSIX sh.
       - name: shellcheck the installer
         run: shellcheck --shell=sh site/public/install.sh

@@ -64,6 +64,7 @@ mod pattern;
 mod place;
 mod plain;
 mod privacy;
+mod probe;
 mod program;
 mod protocols;
 mod reach;

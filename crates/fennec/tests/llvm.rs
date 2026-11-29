@@ -3330,6 +3330,41 @@ fn what_a_mut_argument_changes_is_read_again() -> std::io::Result<()> {
     same_as_expected_in_both_builds("given_mut", GIVEN_MUT)
 }
 
+/// What a value is still read as after a change it doesn't see: a list given to `list(...)` or
+/// through a function value, which may give it back or keep it, and a text, a slice's end or an
+/// item's key given by `ref` to a call. "Nothing writes this local again" was read as "it's
+/// unchanged and has no other owner", which printed the other owner changed too, a slice of what
+/// the text became, and an item put back under the old key with a block left live (#2776). Each
+/// prints what the reference evaluator prints, in a dev build, a release one and one checking
+/// proofs, with nothing left.
+#[test]
+fn what_another_owner_or_a_ref_call_changes_is_seen_after() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    for (name, source, wanted) in [
+        (
+            "another_owner",
+            include_str!("fixtures/changed_after/another_owner.fen"),
+            include_str!("fixtures/changed_after/another_owner.out"),
+        ),
+        (
+            "slice_s_text_given_by_ref",
+            include_str!("fixtures/changed_after/slice_s_text_given_by_ref.fen"),
+            include_str!("fixtures/changed_after/slice_s_text_given_by_ref.out"),
+        ),
+        (
+            "put_back_key_given_by_ref",
+            include_str!("fixtures/changed_after/put_back_key_given_by_ref.fen"),
+            include_str!("fixtures/changed_after/put_back_key_given_by_ref.out"),
+        ),
+    ] {
+        prints_built_checking_proofs_too(name, source, wanted)?;
+        assert!(counts_of(name, source)?.ends_with(" live 0"), "{name}");
+    }
+    Ok(())
+}
+
 #[test]
 fn what_a_mut_argument_changes_fails_as_it_should() -> std::io::Result<()> {
     if !ready() {

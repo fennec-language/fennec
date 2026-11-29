@@ -1,0 +1,51 @@
+# A slice read where it lies, as a dict's key, a lookup, by `split` and by `find`, with its text
+# or its end given by `ref` to a call in between: the slice reads what it was made from (#2776).
+def cut(ref text: str):
+    text = "x"
+
+def moved(ref at: int):
+    at = 60
+
+def keyed(stdout: Stdout):
+    mut seen = dict[str, int]()
+    mut text = f"needle in the haystack, and {len(seen)} more words to make it long enough"
+    key = text[0:22]
+    cut(ref text)
+    seen[key] = 7
+    stdout.print(seen, text)
+
+def looked_up(stdout: Stdout):
+    mut seen = dict[str, int]()
+    seen["needle in the haystack"] = 7
+    mut text = f"needle in the haystack, and {len(seen)} more words to make it long enough"
+    key = text[0:22]
+    cut(ref text)
+    stdout.print(seen.get(key) else 0, text)
+
+def split_up(stdout: Stdout):
+    mut text = f"one two three four five six seven eight nine ten, said {1} time"
+    part = text[4:28]
+    cut(ref text)
+    stdout.print(part.split(" "), text)
+
+def found(stdout: Stdout):
+    mut text = f"one two three four five six seven eight nine ten, said {1} time"
+    part = text[4:28]
+    cut(ref text)
+    stdout.print(part.find("five"), text)
+
+def ended(stdout: Stdout):
+    mut seen = dict[str, int]()
+    text = f"needle in the haystack, and {len(seen)} more words to make it long enough"
+    mut end = 6
+    key = text[0:end]
+    moved(ref end)
+    seen[key] = 7
+    stdout.print(seen)
+
+def main(stdout: Stdout):
+    keyed(stdout)
+    looked_up(stdout)
+    split_up(stdout)
+    found(stdout)
+    ended(stdout)

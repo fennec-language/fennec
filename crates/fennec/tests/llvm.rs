@@ -35843,6 +35843,39 @@ def main(stdout: Stdout):
     )
 }
 
+/// A generic function given only a `None` for its type parameter has its copy made with it
+/// standing for nothing, as the checker has it: `same(None)` and `count([None, None])` passed
+/// `fennec check` and didn't build, as a `None` never settled a type parameter, since one given
+/// where a `T?` goes says nothing of `T` (#2842). That one still says nothing: `or_else(None,
+/// otherwise=5)` takes `T` from the `5`.
+#[test]
+fn a_generic_given_only_none_for_its_type_builds_natively() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    prints_in_both_builds("generic_given_none", GENERIC_GIVEN_NONE, GENERIC_GIVEN_NONE_PRINTS)
+}
+
+const GENERIC_GIVEN_NONE: &str = r#"def same[T](item: T) -> T:
+    return item
+
+def kept[T](item: T) -> T?:
+    return item
+
+def count[T](items: list[T]) -> int:
+    return len(items)
+
+def or_else[T](item: T?, otherwise: T) -> T:
+    return item else otherwise
+
+def main(stdout: Stdout):
+    held: int? = same(None)
+    stdout.print(same(None), held, kept(None) is None, count([None, None]))
+    stdout.print(or_else(None, otherwise=5) + 1, or_else(None, otherwise="five"))
+"#;
+
+const GENERIC_GIVEN_NONE_PRINTS: &str = "None None True 2\n6 five\n";
+
 /// A generic function holding a `Buffer[T]` or an `array[T, N]`, or giving one back, has its copy
 /// made with `T` filled in. It kept `T` in them, so the copy wasn't lowered and the program didn't
 /// build, though `fennec check` passed and the reference evaluator ran it (#1897).

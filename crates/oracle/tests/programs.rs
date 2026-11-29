@@ -6048,6 +6048,33 @@ fn a_none_put_in_an_optional_of_an_optional_is_held_apart() {
     );
 }
 
+/// A generic function given only a `None` for its type parameter runs with it standing for
+/// nothing, as native code builds it (#2842).
+#[test]
+fn a_generic_given_only_none_for_its_type_runs() {
+    prints(
+        r#"
+        def same[T](item: T) -> T:
+            return item
+
+        def kept[T](item: T) -> T?:
+            return item
+
+        def count[T](items: list[T]) -> int:
+            return len(items)
+
+        def or_else[T](item: T?, otherwise: T) -> T:
+            return item else otherwise
+
+        def main(stdout: Stdout):
+            held: int? = same(None)
+            stdout.print(same(None), held, kept(None) is None, count([None, None]))
+            stdout.print(or_else(None, otherwise=5) + 1, or_else(None, otherwise="five"))
+        "#,
+        "None None True 2\n6 five\n",
+    );
+}
+
 /// An optional `shared` value that's there is equal to the cell it holds and never to one that's
 /// missing, either way round.
 #[test]

@@ -143,6 +143,17 @@ test "ok is the 200s, and json reads the body or says what's wrong"():
     assert Response(status=200, body="[1,".encode()).json[list[int]]() fails ParseError()
     assert Response(status=200, body="{}".encode()).json[list[int]]() fails ParseError()
 
+test "a request's text and json read its body, or say it isn't UTF-8"():
+    assert Request(method="POST", path="/", body="[1, 2]".encode()).json[list[int]]()? == [1, 2]
+    cut = Request(method="POST", path="/", body="[1,".encode())
+    assert cut.json[list[int]]() fails ParseError()
+    # a client can send any bytes, and these aren't text
+    sent = Request(method="POST", path="/", body=bytes([104, 105, 255]))
+    said = sent.text() except why:
+        why.message
+    assert said == "the body isn't UTF-8 text"
+    assert sent.json[list[int]]() fails ParseError()
+
 test "a connection is a Writer and a Reader, from std.io"(net: Net):
     with net.listen(0)? as server:
         with net.connect("localhost", server.port)? as client:

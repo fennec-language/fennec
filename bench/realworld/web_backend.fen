@@ -108,7 +108,7 @@ def problem(status: int, error: str) -> Response:
     return answer(status, text=json.dumps(Problem(error=error)))
 
 def sign_up(app: App, entropy: Entropy, request: Request) -> Response fails SqlError:
-    wanted = json.loads[Credentials](request.text()) except why:
+    wanted = request.json[Credentials]() except why:
         return problem(400, error=why.message)
     if not good_name(wanted.name):
         return problem(400, error="a name is 3 to 20 lowercase letters and digits")
@@ -122,7 +122,7 @@ def sign_up(app: App, entropy: Entropy, request: Request) -> Response fails SqlE
     return answer(201, text=json.dumps(Account(name=wanted.name)))
 
 def sign_in(app: App, clock: Clock, request: Request) -> Response fails SqlError:
-    given = json.loads[Credentials](request.text()) except why:
+    given = request.json[Credentials]() except why:
         return problem(400, error=why.message)
     found = app.db.query[Stored](t"select salt, hash from users where name = {given.name}")?
     # A name nobody has takes as long to refuse as a wrong password.
@@ -134,7 +134,7 @@ def sign_in(app: App, clock: Clock, request: Request) -> Response fails SqlError
     return answer(200, text=json.dumps(Signed(token=token)))
 
 def add_note(app: App, owner: str, request: Request) -> Response fails SqlError:
-    note = json.loads[Note](request.text()) except why:
+    note = request.json[Note]() except why:
         return problem(400, error=why.message)
     if note.title == "": return problem(400, error="a note needs a title")
     _ = app.db.execute(

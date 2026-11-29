@@ -6,7 +6,8 @@ from std.net import NetError, Request, Response
 ## Answers with the request's method, path, query, `x` header and body, each told apart.
 def echo(request: Request) -> Response:
     x = request.headers.get("x") else "-"
-    said = f"{request.method} {request.path} {request.query} {x} {request.text()}"
+    body = request.text() except ParseError(): "<not UTF-8>"
+    said = f"{request.method} {request.path} {request.query} {x} {body}"
     return Response(status=200, body=said.encode())
 
 ## Answers with a header whose value would start a header of its own.

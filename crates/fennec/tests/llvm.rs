@@ -22833,6 +22833,424 @@ fn a_request_line_too_long_is_a_414() -> std::io::Result<()> {
     Ok(())
 }
 
+/// The server the hostile-client tests run, built in a folder of its own: it answers each request
+/// with its path, as std.net's `serve` does with a function, giving each request `timeout`.
+fn hostile_built(name: &str, timeout: &str) -> std::io::Result<(fennec_temp::Temp, PathBuf)> {
+    assert!(crate::executables::threads_runtime_built(), "couldn't build the runtime with threads");
+    let source = format!(
+        "from std.net import Request, Response
+
+def respond(request: Request) -> Response:
+    return Response(status=200, body=request.path.encode())
+
+def main(net: Net, stdout: Stdout):
+    with net.listen(0)? as server:
+        stdout.print(server.port)
+        server.serve(respond, timeout={timeout})
+"
+    );
+    let dir = folder(name)?;
+    let program = dir.join("serve.fen");
+    std::fs::write(&program, source)?;
+    let executable = dir.join("serve");
+    let built =
+        fennec(&["build", "--llvm", &program.to_string_lossy(), "-o", &executable.to_string_lossy()], &dir)?;
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+    Ok((dir, executable))
+}
+
+/// `executable`, a server `hostile_built` built, started on `threads` of the runtime's threads,
+/// and the port it listens on.
+fn hostile_started(executable: &Path, threads: &str) -> std::io::Result<(Running, u16)> {
+    let mut server = Running(
+        Command::new(executable)
+            .env("FENNEC_THREADS", threads)
+            .stdout(std::process::Stdio::piped())
+            .spawn()?,
+    );
+    let port = server.first_line()?.trim().parse().map_err(|_| std::io::ErrorKind::InvalidData)?;
+    Ok((server, port))
+}
+
+/// What the server on `port` says to `asked`, sent whole with the sending side then closed, until
+/// it closes. A reset after what was said shows as `[reset]`.
+fn hostile_said(port: u16, asked: &[u8]) -> std::io::Result<String> {
+    use std::io::{Read, Write};
+    let mut stream = std::net::TcpStream::connect(("127.0.0.1", port))?;
+    stream.set_read_timeout(Some(crate::executables::WALL_DEADLINE))?;
+    let _ = stream.write_all(asked);
+    let _ = stream.shutdown(std::net::Shutdown::Write);
+    let mut heard = Vec::new();
+    let reset = stream.read_to_end(&mut heard).is_err();
+    Ok(format!("{}{}", String::from_utf8_lossy(&heard), if reset { "[reset]" } else { "" }))
+}
+
+/// That the server on `port` answers an ordinary client, whose path ends with `after`, within
+/// `within`. Each hostile client is followed by one, so one that took the server down or held it
+/// up fails where it did.
+fn still_served(port: u16, after: &str, within: std::time::Duration) -> std::io::Result<()> {
+    use std::io::{Read, Write};
+    let started = std::time::Instant::now();
+    let mut stream = std::net::TcpStream::connect(("127.0.0.1", port))?;
+    stream.set_read_timeout(Some(within))?;
+    let path = format!("/after-{after}");
+    stream.write_all(format!("GET {path} HTTP/1.1\r\nconnection: close\r\n\r\n").as_bytes())?;
+    let mut heard = Vec::new();
+    let read = stream.read_to_end(&mut heard);
+    let heard = String::from_utf8_lossy(&heard);
+    assert!(read.is_ok(), "after {after}, an ordinary client heard {heard:?}, then {read:?}");
+    assert_eq!(
+        heard,
+        format!("HTTP/1.1 200 OK\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{path}", path.len()),
+        "after {after}"
+    );
+    assert!(started.elapsed() < within, "after {after}, an ordinary client waited {:?}", started.elapsed());
+    Ok(())
+}
+
+/// What the server answers a request it refuses with: `status`, its line's words too, saying why.
+fn hostile_refusal(status: &str, why: &str) -> String {
+    format!("HTTP/1.1 {status}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{why}", why.len())
+}
+
+/// What the server answers a request for `path` it's then left to close.
+fn hostile_answer(path: &str) -> String {
+    format!("HTTP/1.1 200 OK\r\ncontent-length: {}\r\n\r\n{path}", path.len())
+}
+
+/// Sends each of `cases`, a name, what a client sends and what the server has to say to it, to a
+/// server built as `name` with a 10 second timeout, on one of the runtime's threads and on four,
+/// and after each has an ordinary client answered within 10 seconds.
+fn hostile_cases(name: &str, cases: &[(&str, Vec<u8>, String)]) -> std::io::Result<()> {
+    let (_dir, executable) = hostile_built(name, "10s")?;
+    for threads in ["1", "4"] {
+        let (server, port) = hostile_started(&executable, threads)?;
+        for (case, asked, wanted) in cases {
+            let said = hostile_said(port, asked)?;
+            assert_eq!(&said, wanted, "{case}, on {threads} threads");
+            still_served(port, case, std::time::Duration::from_secs(10))?;
+        }
+        drop(server);
+    }
+    Ok(())
+}
+
+/// A request past each of std.net's limits on a server is refused with the status saying which,
+/// and one at each limit is answered, and the server serves the next client either way. The limits
+/// are `MOST_HEADERS` header lines, `MOST_HEADER_BYTES` bytes of lines in a head, their line
+/// endings not counted, `MOST_BODY` bytes of body, and `MOST_BLANK_LINES` blank lines before a
+/// request line, past which the connection is closed with nothing said. A request line longer than
+/// a whole head may be is a 414.
+#[test]
+fn a_client_past_a_servers_limits_is_refused_and_the_next_is_served() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let headers =
+        |count: usize| format!("GET /headers HTTP/1.1\r\n{}\r\n", "x-a: b\r\n".repeat(count)).into_bytes();
+    // A head of `size` bytes of lines: its request line and one header whose value fills the rest.
+    let head_of = |size: usize| {
+        let line = "GET /head-bytes HTTP/1.1";
+        let value = "v".repeat(size - line.len() - "x-a: ".len());
+        format!("{line}\r\nx-a: {value}\r\n\r\n").into_bytes()
+    };
+    let body_of = |size: usize| {
+        let mut asked = format!("POST /body HTTP/1.1\r\ncontent-length: {size}\r\n\r\n").into_bytes();
+        asked.resize(asked.len() + size, b'x');
+        asked
+    };
+    let too_big_head = hostile_refusal("431 Request Header Fields Too Large", "the headers are too big");
+    let cases = [
+        ("most-headers", headers(100), hostile_answer("/headers")),
+        ("too-many-headers", headers(101), too_big_head.clone()),
+        ("most-head-bytes", head_of(16384), hostile_answer("/head-bytes")),
+        ("too-many-head-bytes", head_of(16385), too_big_head),
+        ("most-body", body_of(10_485_760), hostile_answer("/body")),
+        (
+            "too-big-body",
+            b"POST /body HTTP/1.1\r\ncontent-length: 10485761\r\n\r\n".to_vec(),
+            hostile_refusal("413 Content Too Large", "the body is too big"),
+        ),
+        (
+            "too-long-request-line",
+            format!("GET /{} HTTP/1.1\r\n\r\n", "a".repeat(20_000)).into_bytes(),
+            hostile_refusal("414 URI Too Long", "the request line is too long"),
+        ),
+        (
+            "most-blank-lines",
+            format!("{}GET /blank HTTP/1.1\r\n\r\n", "\r\n".repeat(8)).into_bytes(),
+            hostile_answer("/blank"),
+        ),
+        (
+            "too-many-blank-lines",
+            format!("{}GET /blank HTTP/1.1\r\n\r\n", "\r\n".repeat(9)).into_bytes(),
+            String::new(),
+        ),
+    ];
+    hostile_cases("hostile_limits", &cases)
+}
+
+/// A client that stops sending partway, closing its side, is answered for what it sent: a whole
+/// request, then the close; a head with no end, or a body shorter than its length, is a 400; and
+/// nothing at all is closed with nothing said. A client that sends two thousand requests and hangs
+/// up without reading any answer, so the server's writes find the connection reset, doesn't take
+/// the server down. The server serves the next client after each.
+#[test]
+fn a_client_that_stops_partway_is_answered_and_the_next_is_served() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let unended = hostile_refusal("400 Bad Request", "the headers didn't end");
+    let cases = [
+        ("whole-request", b"GET /whole HTTP/1.1\r\n\r\n".to_vec(), hostile_answer("/whole")),
+        ("part-of-a-head", b"GET /part HTTP/1.1\r\nhost: here\r\n".to_vec(), unended.clone()),
+        ("only-a-request-line", b"GET /line HTTP/1.1\r\n".to_vec(), unended.clone()),
+        ("part-of-a-request-line", b"GET /li".to_vec(), unended),
+        (
+            "short-body",
+            b"POST /short HTTP/1.1\r\ncontent-length: 10\r\n\r\nabc".to_vec(),
+            hostile_refusal("400 Bad Request", "the body ended early"),
+        ),
+        ("nothing", Vec::new(), String::new()),
+    ];
+    hostile_cases("hostile_partway", &cases)?;
+    let (_dir, executable) = hostile_built("hostile_hung_up", "10s")?;
+    for threads in ["1", "4"] {
+        let (server, port) = hostile_started(&executable, threads)?;
+        for round in 0..5 {
+            let mut stream = std::net::TcpStream::connect(("127.0.0.1", port))?;
+            std::io::Write::write_all(&mut stream, "GET /unread HTTP/1.1\r\n\r\n".repeat(2000).as_bytes())?;
+            drop(stream);
+            still_served(port, &format!("hung-up-{round}"), std::time::Duration::from_secs(10))?;
+        }
+        drop(server);
+    }
+    Ok(())
+}
+
+/// What isn't an HTTP/1.1 request is refused with a 400 saying why, and the server serves the next
+/// client after each: a TLS hello sent to a plain server, bytes of every value, a path holding an
+/// escaped NUL, lines ended by bare line feeds, HTTP/2's version and its preface, a header with no
+/// colon or a space before it, a header folded onto a second line, and a target that isn't ASCII.
+#[test]
+fn a_client_that_isnt_http_is_refused_and_the_next_is_served() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let every_byte: Vec<u8> = (0..=255_u8).cycle().take(4096).collect();
+    let mut tls_hello = vec![0x16, 0x03, 0x01, 0x00, 0xc4, 0x01, 0x00, 0x00, 0xc0, 0x03, 0x03];
+    tls_hello.extend(every_byte.iter().take(512));
+    let bare = hostile_refusal("400 Bad Request", "a line ended without a carriage return");
+    let not_a_line = hostile_refusal("400 Bad Request", "that isn't an HTTP/1.1 request line");
+    let cases = [
+        ("tls-hello", tls_hello, bare.clone()),
+        ("every-byte", every_byte.clone(), bare.clone()),
+        ("bare-line-feeds", b"GET / HTTP/1.1\n\n".to_vec(), bare),
+        (
+            "escaped-nul",
+            b"GET /a%00b HTTP/1.1\r\n\r\n".to_vec(),
+            hostile_refusal("400 Bad Request", "the path holds a NUL byte"),
+        ),
+        ("http-2-version", b"GET / HTTP/2.0\r\n\r\n".to_vec(), not_a_line.clone()),
+        ("http-2-preface", b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n".to_vec(), not_a_line.clone()),
+        ("not-ascii-target", "GET /caf\u{e9} HTTP/1.1\r\n\r\n".as_bytes().to_vec(), not_a_line),
+        (
+            "header-without-colon",
+            b"GET / HTTP/1.1\r\nno colon here\r\n\r\n".to_vec(),
+            hostile_refusal("400 Bad Request", "a header has no `:`"),
+        ),
+        (
+            "space-before-colon",
+            b"GET / HTTP/1.1\r\nx-a : b\r\n\r\n".to_vec(),
+            hostile_refusal("400 Bad Request", "a header's name isn't one"),
+        ),
+        (
+            "folded-header",
+            b"GET / HTTP/1.1\r\nx-a: b\r\n c\r\n\r\n".to_vec(),
+            hostile_refusal("400 Bad Request", "a header has a character it can't have"),
+        ),
+    ];
+    hostile_cases("hostile_not_http", &cases)
+}
+
+/// A body framed any way but one plain `content-length` is refused, and the server reads nothing
+/// after the head, so a request hidden in the body is never answered: a chunked body is a 501, its
+/// chunks well made or not, `chunked` in any case; another coding, both framings, either header
+/// twice, or a length that isn't plain digits that fit is a 400. The server serves the next client
+/// after each.
+#[test]
+fn a_body_framed_any_other_way_is_refused_and_the_next_is_served() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let chunked = hostile_refusal("501 Not Implemented", "chunked bodies aren't taken yet");
+    let not_a_number = hostile_refusal("400 Bad Request", "the content length isn't a number");
+    let post = |head: &str, body: &str| format!("POST /framed HTTP/1.1\r\n{head}\r\n{body}").into_bytes();
+    let cases = [
+        ("chunked", post("transfer-encoding: chunked\r\n", "3\r\nden\r\n0\r\n\r\n"), chunked.clone()),
+        ("bad-chunk-size", post("transfer-encoding: chunked\r\n", "zz\r\nden\r\n0\r\n\r\n"), chunked.clone()),
+        (
+            "request-in-chunks",
+            post("transfer-encoding: chunked\r\n", "0\r\n\r\nGET /smuggled HTTP/1.1\r\n\r\n"),
+            chunked.clone(),
+        ),
+        ("capital-chunked", post("transfer-encoding: Chunked\r\n", "0\r\n\r\n"), chunked),
+        (
+            "another-coding",
+            post("transfer-encoding: gzip, chunked\r\n", "0\r\n\r\n"),
+            hostile_refusal("400 Bad Request", "the only transfer-encoding taken is `chunked`"),
+        ),
+        (
+            "both-framings",
+            post("transfer-encoding: chunked\r\ncontent-length: 3\r\n", "den"),
+            hostile_refusal("400 Bad Request", "there's both a transfer-encoding and a content-length"),
+        ),
+        (
+            "coding-twice",
+            post("transfer-encoding: chunked\r\ntransfer-encoding: chunked\r\n", "0\r\n\r\n"),
+            hostile_refusal("400 Bad Request", "there's more than one `transfer-encoding` header"),
+        ),
+        (
+            "length-twice",
+            post("content-length: 3\r\ncontent-length: 3\r\n", "den"),
+            hostile_refusal("400 Bad Request", "there's more than one `content-length` header"),
+        ),
+        ("length-with-plus", post("content-length: +3\r\n", "den"), not_a_number.clone()),
+        ("length-list", post("content-length: 3, 3\r\n", "den"), not_a_number.clone()),
+        (
+            "length-too-big-for-an-int",
+            post("content-length: 99999999999999999999999\r\n", "den"),
+            not_a_number,
+        ),
+    ];
+    hostile_cases("hostile_framing", &cases)
+}
+
+/// Twenty thousand requests sent on one connection without waiting for an answer are each answered,
+/// in the order sent, while the client is still sending, and the server serves the next client.
+#[test]
+fn a_flood_of_pipelined_requests_is_answered_in_order_and_the_next_is_served() -> std::io::Result<()> {
+    use std::io::{Read, Write};
+    if !ready() {
+        return Ok(());
+    }
+    let count = 20_000;
+    let mut asked = (0..count).fold(String::new(), |mut asked, at| {
+        let _ = write!(asked, "GET /{at} HTTP/1.1\r\n\r\n");
+        asked
+    });
+    asked.push_str("GET /last HTTP/1.1\r\nconnection: close\r\n\r\n");
+    let mut wanted: String = (0..count).map(|at| hostile_answer(&format!("/{at}"))).collect();
+    wanted.push_str("HTTP/1.1 200 OK\r\ncontent-length: 5\r\nconnection: close\r\n\r\n/last");
+    let (_dir, executable) = hostile_built("hostile_flood", "10s")?;
+    for threads in ["1", "4"] {
+        let (server, port) = hostile_started(&executable, threads)?;
+        let mut stream = std::net::TcpStream::connect(("127.0.0.1", port))?;
+        stream.set_read_timeout(Some(crate::executables::WALL_DEADLINE))?;
+        let mut sending = stream.try_clone()?;
+        let sent = asked.clone();
+        // Sent from a thread of its own while this one reads, as the answers would fill what the
+        // connection holds before the requests are all sent.
+        let sender = std::thread::spawn(move || sending.write_all(sent.as_bytes()));
+        let mut heard = Vec::new();
+        let read = stream.read_to_end(&mut heard);
+        let sent = sender.join().map_err(|_| std::io::ErrorKind::Other)?;
+        assert!(read.is_ok() && sent.is_ok(), "on {threads} threads: {read:?}, {sent:?}");
+        assert!(
+            String::from_utf8_lossy(&heard) == wanted,
+            "on {threads} threads, {} bytes heard",
+            heard.len()
+        );
+        still_served(port, "flood", std::time::Duration::from_secs(10))?;
+        drop(server);
+    }
+    Ok(())
+}
+
+/// Clients that hold connections without finishing a request don't hold up anyone else, and each
+/// is cut off once its time is up: 24 sending a head a byte at a time, 24 sending a body a byte at
+/// a time, and 24 kept alive between requests. While they're held, an ordinary client is answered
+/// within 3 seconds, half the server's 6 second timeout, and a kept-alive one's second request is
+/// answered. Each is then closed, with nothing more said, within 30 seconds.
+#[test]
+fn slow_and_idle_clients_are_cut_off_and_dont_hold_up_the_next() -> std::io::Result<()> {
+    use std::io::{ErrorKind, Read, Write};
+    if !ready() {
+        return Ok(());
+    }
+    let (_dir, executable) = hostile_built("hostile_held", "6s")?;
+    let connect = |port: u16, asked: &[u8]| -> std::io::Result<std::net::TcpStream> {
+        let mut stream = std::net::TcpStream::connect(("127.0.0.1", port))?;
+        stream.set_read_timeout(Some(std::time::Duration::from_secs(10)))?;
+        stream.write_all(asked)?;
+        Ok(stream)
+    };
+    // The answer to a kept-alive client's request, read whole.
+    let answered = |stream: &mut std::net::TcpStream, path: &str| -> std::io::Result<()> {
+        let wanted = hostile_answer(path);
+        let mut heard = vec![0; wanted.len()];
+        stream.read_exact(&mut heard)?;
+        assert_eq!(String::from_utf8_lossy(&heard), wanted);
+        Ok(())
+    };
+    for threads in ["1", "4"] {
+        let (server, port) = hostile_started(&executable, threads)?;
+        let started = std::time::Instant::now();
+        let mut idle = Vec::new();
+        let mut slow = Vec::new();
+        for _ in 0..24 {
+            let mut kept = connect(port, b"GET /idle HTTP/1.1\r\n\r\n")?;
+            answered(&mut kept, "/idle")?;
+            idle.push(kept);
+            slow.push(connect(port, b"GET /slow-head HTTP/1.1\r\nx-a: ")?);
+            slow.push(connect(port, b"POST /slow-body HTTP/1.1\r\ncontent-length: 1000\r\n\r\n")?);
+        }
+        still_served(port, &format!("held-on-{threads}"), std::time::Duration::from_secs(3))?;
+        for kept in &mut idle {
+            kept.write_all(b"GET /again HTTP/1.1\r\n\r\n")?;
+            answered(kept, "/again")?;
+        }
+        let mut held: Vec<(bool, std::net::TcpStream)> = idle
+            .into_iter()
+            .map(|kept| (false, kept))
+            .chain(slow.into_iter().map(|kept| (true, kept)))
+            .collect();
+        for (_, stream) in &held {
+            stream.set_nonblocking(true)?;
+        }
+        // A byte from each slow client each tenth of a second, and a look at what each was told,
+        // until every one is closed.
+        let mut said = Vec::new();
+        let mut open = held.len();
+        while open > 0 && started.elapsed() < std::time::Duration::from_secs(30) {
+            open = 0;
+            for (sending, stream) in &mut held {
+                let mut closed = *sending
+                    && stream.write_all(b"x").is_err_and(|error| error.kind() != ErrorKind::WouldBlock);
+                let mut buffer = [0; 256];
+                match stream.read(&mut buffer) {
+                    Ok(0) => closed = true,
+                    Ok(read) => said.extend_from_slice(buffer.get(..read).unwrap_or_default()),
+                    Err(error) if error.kind() == ErrorKind::WouldBlock => {}
+                    Err(_) => closed = true,
+                }
+                if closed {
+                    let _ = stream.shutdown(std::net::Shutdown::Both);
+                    *sending = false;
+                } else {
+                    open += 1;
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        assert_eq!(open, 0, "on {threads} threads, {open} still open after {:?}", started.elapsed());
+        assert_eq!(String::from_utf8_lossy(&said), "", "on {threads} threads");
+        still_served(port, &format!("cut-off-on-{threads}"), std::time::Duration::from_secs(3))?;
+        drop(server);
+    }
+    Ok(())
+}
+
 /// A failure leaving `lock ... as ref`, by `fail` or `?`, puts back everything the block changed,
 /// as a crash does: one value, or all those locked together, and on `parallel`'s threads too. What
 /// the failure says keeps what the block saw. A local changed in the block keeps its change, and

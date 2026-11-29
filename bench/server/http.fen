@@ -34,7 +34,7 @@ def user(found: Captured) -> Response:
     )
 
 def placed(request: Request) -> Response:
-    wanted = json.loads[Order](request.text()) except ParseError():
+    wanted = request.json[Order]() except ParseError():
         return Response(status=400, body="that isn't an order".encode())
     return answer(
         201,

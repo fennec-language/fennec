@@ -23303,6 +23303,94 @@ fn slow_and_idle_clients_are_cut_off_and_dont_hold_up_the_next() -> std::io::Res
     Ok(())
 }
 
+/// A client that sends requests and never reads the answers is cut off once an answer has waited
+/// the server's timeout to be taken, as a slow head is, rather than held for as long as it stays.
+/// 24 such clients, each sending until what it sent backs up, are closed within 30 seconds of a
+/// 6 second timeout, and an ordinary client is answered while they're held and after. An answer
+/// waits only once the server's send buffer is full, which on Windows is fixed at 4 MB
+/// (`bound_send_buffer`), so each client sends as fast as the server takes it, with answers of
+/// 8 KB: sending 16 KB each tenth of a second, a client there took 26 seconds to fill it.
+#[test]
+fn a_client_that_never_reads_is_cut_off_and_doesnt_hold_up_the_next() -> std::io::Result<()> {
+    use std::io::{ErrorKind, Read, Write};
+    if !ready() {
+        return Ok(());
+    }
+    let (_dir, executable) = hostile_built("hostile_never_reads", "6s")?;
+    // Requests with long paths, so their answers fill what the connection holds quickly.
+    let asked = format!("GET /{} HTTP/1.1\r\n\r\n", "r".repeat(8000)).repeat(2);
+    for threads in ["1", "4"] {
+        let (server, port) = hostile_started(&executable, threads)?;
+        let started = std::time::Instant::now();
+        let mut held = Vec::new();
+        for _ in 0..24 {
+            let stream = std::net::TcpStream::connect(("127.0.0.1", port))?;
+            stream.set_nonblocking(true)?;
+            held.push((true, stream));
+        }
+        let mut open = held.len();
+        let mut checked = false;
+        while open > 0 && started.elapsed() < std::time::Duration::from_secs(30) {
+            open = 0;
+            for (sending, stream) in &mut held {
+                if !*sending {
+                    continue;
+                }
+                // Sending until it backs up, never reading, up to a megabyte a turn so each client
+                // gets its turns: a closed connection shows as a failed write once the server's
+                // reset comes back, or as its end, read past the answers.
+                let mut sent = 0;
+                let mut wrote = stream.write(asked.as_bytes());
+                while let Ok(count) = wrote
+                    && sent < 1 << 20
+                {
+                    sent += count;
+                    wrote = stream.write(asked.as_bytes());
+                }
+                let closed = match wrote {
+                    Ok(_) => false,
+                    Err(error) => error.kind() != ErrorKind::WouldBlock,
+                };
+                if closed {
+                    *sending = false;
+                } else {
+                    open += 1;
+                }
+            }
+            if !checked && started.elapsed() > std::time::Duration::from_secs(1) {
+                still_served(
+                    port,
+                    &format!("never-read-held-on-{threads}"),
+                    std::time::Duration::from_secs(3),
+                )?;
+                checked = true;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        // A connection the server closed with answers still unread can also show only as its end.
+        for (sending, stream) in &mut held {
+            if *sending {
+                stream.set_nonblocking(false)?;
+                stream.set_read_timeout(Some(std::time::Duration::from_secs(1)))?;
+                let mut rest = Vec::new();
+                if stream.read_to_end(&mut rest).is_ok() {
+                    *sending = false;
+                    open -= 1;
+                }
+            }
+        }
+        assert_eq!(
+            open,
+            0,
+            "on {threads} threads, {open} never-reading clients still open after {:?}",
+            started.elapsed()
+        );
+        still_served(port, &format!("never-read-cut-off-on-{threads}"), std::time::Duration::from_secs(3))?;
+        drop(server);
+    }
+    Ok(())
+}
+
 /// A failure leaving `lock ... as ref`, by `fail` or `?`, puts back everything the block changed,
 /// as a crash does: one value, or all those locked together, and on `parallel`'s threads too. What
 /// the failure says keeps what the block saw. A local changed in the block keeps its change, and

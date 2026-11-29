@@ -108,6 +108,85 @@ fn a_for_mut_over_parallel_and_its_kin_run_as_parallel_calls_natively() -> std::
     Ok(())
 }
 
+/// Items that other names hold too, each changed by a `for ref` over `parallel`: a light body, one
+/// that waits, strings, and a list in a struct's field. Each item is made its own before it
+/// changes, as the same loop without `parallel` makes it, so `base`, `kept` and `held` keep their
+/// values. The range read each item without seeing it had other owners, changed the block they
+/// all held, and appended to it once for each of them (#2753).
+const ITEMS_HELD_ELSEWHERE: &str = r#"struct Unit:
+    tags: list[int]
+
+def main(clock: Clock, stdout: Stdout):
+    base = [1, 2, 3]
+    mut rows = [base for at in range(4)]
+    kept = rows[1]
+    for ref row in parallel(rows):
+        row[0] = 70
+    stdout.print(rows, base, kept)
+    mut waited = [base for at in range(4)]
+    for ref row in parallel(waited):
+        clock.sleep(1ms)
+        row[0] = 71
+        row.append(4)
+    stdout.print(waited, base)
+    mut words = [[f"word {at} long enough to need a block of its own", "short"] for at in range(4)]
+    held = words[2]
+    for ref pair in parallel(words):
+        pair[1] = pair[0]
+        pair.append("more")
+    stdout.print(words[2], held)
+    mut units = [Unit(tags=base) for at in range(3)]
+    for ref unit in parallel(units):
+        unit.tags[0] = 72
+    stdout.print([unit.tags for unit in units], base)
+"#;
+
+#[test]
+fn a_for_ref_over_parallel_changes_only_its_own_items() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let dir = fennec_temp::Temp::at(
+        std::env::temp_dir().join(format!("fennec-parallel-apart-{}", std::process::id())),
+    );
+    std::fs::create_dir_all(&dir)?;
+    let program = dir.join("apart.fen");
+    std::fs::write(&program, ITEMS_HELD_ELSEWHERE)?;
+    let source = program.to_string_lossy().into_owned();
+    let word = "word 2 long enough to need a block of its own";
+    let wanted = format!(
+        "[[70, 2, 3], [70, 2, 3], [70, 2, 3], [70, 2, 3]] [1, 2, 3] [1, 2, 3]\n\
+         [[71, 2, 3, 4], [71, 2, 3, 4], [71, 2, 3, 4], [71, 2, 3, 4]] [1, 2, 3]\n\
+         [\"{word}\", \"{word}\", \"more\"] [\"{word}\", \"short\"]\n\
+         [[72, 2, 3], [72, 2, 3], [72, 2, 3]] [1, 2, 3]\n"
+    );
+    for how in ["dev", "release"] {
+        let executable = dir.join(format!("apart-{how}"));
+        let out = executable.to_string_lossy().into_owned();
+        let release = if how == "release" { vec!["--release"] } else { Vec::new() };
+        let args: Vec<&str> =
+            ["build", "--llvm"].into_iter().chain(release).chain([source.as_str(), "-o", &out]).collect();
+        let built = fennec(&args, &dir)?;
+        assert!(built.status.success(), "{how}: {}", String::from_utf8_lossy(&built.stderr));
+        for (threads, stress) in [("1", false), ("4", false), ("4", true)] {
+            let mut run = Command::new(&executable);
+            run.env("FENNEC_THREADS", threads);
+            if stress {
+                run.env("FENNEC_PARALLEL_STRESS", "1");
+            }
+            let ran = run.output_within()?;
+            let said = String::from_utf8_lossy(&ran.stderr);
+            assert!(ran.status.success(), "{how} at {threads} threads, stressed {stress}: {said}");
+            assert_eq!(
+                String::from_utf8_lossy(&ran.stdout),
+                wanted,
+                "{how} at {threads} threads, stressed {stress}"
+            );
+        }
+    }
+    std::fs::remove_dir_all(&dir)
+}
+
 /// A sum whose range fails partway, with enough items to be split into several ranges: the
 /// program stops there, printing nothing more.
 const FAILING: &str = "\

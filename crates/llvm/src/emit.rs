@@ -3973,6 +3973,16 @@ impl Emit<'_, '_, '_> {
         Ok(())
     }
 
+    /// A list read out of a field or an item gets its one check here, as a copy does: the item a
+    /// `parallel` range reads into a `for ref` loop's name is still held by its list, and by any
+    /// other name holding the same list, so changing it in place would change them too (#2753).
+    /// One that only borrows never changes.
+    fn alone_from_read(&mut self, dest: LocalId) {
+        if !self.known.is_borrowed(dest) {
+            self.alone_from_here(dest);
+        }
+    }
+
     /// A list that came from somewhere else gets its one check here.
     fn alone_from_here(&mut self, dest: LocalId) {
         if self.kinds.get(dest.0).is_some_and(|kind| matches!(kind, Kind::List(_)))
@@ -4105,7 +4115,11 @@ impl Emit<'_, '_, '_> {
             }
             InstKind::IsError { dest, value, type_name } => self.is_case(*dest, value, type_name),
             InstKind::AsError { dest, value } => self.as_error(*dest, value),
-            InstKind::GetField { dest, object, field } => self.get_field(*dest, object, field),
+            InstKind::GetField { dest, object, field } => {
+                self.get_field(*dest, object, field)?;
+                self.alone_from_read(*dest);
+                Ok(())
+            }
             InstKind::SetField { object, path, value } => self.set_field(*object, path, value),
             InstKind::MakeTuple { dest, items } => self.make(*dest, items),
             // A pair a walk over a map's items never made: its parts are read from the entry. The
@@ -4139,7 +4153,11 @@ impl Emit<'_, '_, '_> {
             InstKind::GetTupleItem { dest, value, at } => self.get_field(*dest, value, &format!("_{at}")),
             InstKind::MakeList { dest, items } => self.make_list(*dest, items, block),
             InstKind::ConstantList { dest, items } => self.constant_list(*dest, items, block),
-            InstKind::GetIndex { dest, object, index } => self.get_index(*dest, object, index, span),
+            InstKind::GetIndex { dest, object, index } => {
+                self.get_index(*dest, object, index, span)?;
+                self.alone_from_read(*dest);
+                Ok(())
+            }
             InstKind::SetIndex { object, path, index, value } => {
                 self.set_index(*object, path, index, value, span)
             }

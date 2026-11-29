@@ -8560,6 +8560,22 @@ fn a_float_remainder_is_exact() -> std::io::Result<()> {
     )
 }
 
+/// `//` on floats agrees with that `%`, as Python's do: the floor of the true quotient, so
+/// `1.0 // 0.1` is 9.0, not the 10.0 that flooring `1.0 / 0.1` gave. And anything `% -1` is 0,
+/// the lowest int too, which stopped the program as past the top. Each as the program runs and as
+/// a constant worked out while compiling, in dev and release (#2823).
+#[test]
+fn a_float_floor_division_agrees_with_its_remainder() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    prints_in_both_builds(
+        "floor_division",
+        include_str!("fixtures/floor_division.fen"),
+        include_str!("fixtures/floor_division.out"),
+    )
+}
+
 /// `<<` drops the bits shifted past a size's top, as on `int` and `u64`: what's left is that size,
 /// unsigned or with the sign of its top bit.
 #[test]

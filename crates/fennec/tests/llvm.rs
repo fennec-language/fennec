@@ -11128,6 +11128,17 @@ fn prints_with_nothing_left(
     wanted: &str,
     threads: &[&str],
 ) -> std::io::Result<()> {
+    prints_with_nothing_left_within(dir, program, wanted, threads, crate::executables::PROGRAM_DEADLINE)
+}
+
+/// [`prints_with_nothing_left`], each run with `cpu` of CPU time.
+fn prints_with_nothing_left_within(
+    dir: &Path,
+    program: &Path,
+    wanted: &str,
+    threads: &[&str],
+    cpu: std::time::Duration,
+) -> std::io::Result<()> {
     let output = program.with_extension("");
     let (program, output) = (program.to_string_lossy().into_owned(), output.to_string_lossy().into_owned());
     for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
@@ -11142,7 +11153,7 @@ fn prints_with_nothing_left(
             let ran = Command::new(&output)
                 .env("FENNEC_THREADS", count)
                 .env("FENNEC_COUNTS", "1")
-                .output_within()?;
+                .output_before(cpu)?;
             let said = (String::from_utf8_lossy(&ran.stdout), String::from_utf8_lossy(&ran.stderr));
             assert_eq!(said.0, wanted, "{how:?} on {count} threads: {}", said.1);
             assert!(said.1.contains(" live 0"), "{how:?} on {count} threads left blocks live: {}", said.1);
@@ -34516,7 +34527,13 @@ fn a_value_millions_deep_is_compared_written_and_sent() -> std::io::Result<()> {
                   in a task: True False 20888916 True True\n\
                   3000000 True False 64888916 True True 3000000\n\
                   in a task: True False 64888916 True True\n";
-    prints_with_nothing_left(&dir, &program, wanted, &["4"])
+    // Under AddressSanitizer, which only CI's sanitizer jobs run, five minutes of CPU time: the
+    // sanitizer checks every read and write of the program and its runtime, and on CI's runner
+    // this program took 74 seconds by itself, and past 120 among the other tests. Without the
+    // sanitizer it runs within the minute a program gets, which every other job holds it to.
+    let asan = std::env::var_os("FENNEC_SANITIZE").is_some_and(|kind| kind == "address");
+    let cpu = if asan { std::time::Duration::from_mins(5) } else { crate::executables::PROGRAM_DEADLINE };
+    prints_with_nothing_left_within(&dir, &program, wanted, &["4"], cpu)
 }
 
 /// A dict's key that holds blocks is hashed by what it holds, which the runtime reads into a tree

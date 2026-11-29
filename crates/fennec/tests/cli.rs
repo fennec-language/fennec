@@ -381,8 +381,12 @@ fn test_says_how_to_use_it_when_its_arguments_are_wrong() {
     for args in [&["test", "--verbos"][..], &["test", "--verbos", "a.fen"], &["test", "a.fen", "b.fen"]] {
         let output = fennec(args, "").unwrap();
         assert_eq!(output.status.code(), Some(2), "{args:?}");
-        assert!(text(&output.stderr).starts_with("usage:"), "{args:?}");
+        let said = text(&output.stderr);
+        assert!(said.starts_with("error: "), "{args:?}: {said}");
+        assert!(said.contains("usage:\n  fennec test [path]"), "{args:?}: {said}");
     }
+    let said = text(&fennec(&["test", "--verbos"], "").unwrap().stderr);
+    assert!(said.contains("has no option `--verbos`: did you mean `--verbose`?"), "{said}");
 }
 
 /// Runs `fennec <command>` on a program written to a temporary file of its own.
@@ -702,11 +706,113 @@ fn notices_says_when_a_program_holds_none() {
     assert_eq!(text(&output.stdout), "program holds no third-party notices: nothing in it asks for one\n");
 }
 
+/// A command there isn't is named, with the one it most likely misspells, and where they're
+/// listed, rather than the whole usage.
 #[test]
-fn unknown_commands_show_usage() {
-    let output = fennec(&["fly"], "").unwrap();
+fn unknown_commands_are_named_with_the_nearest_one() {
+    let output = fennec(&["tset"], "").unwrap();
     assert_eq!(output.status.code(), Some(2));
-    assert!(text(&output.stderr).starts_with("usage:"));
+    assert_eq!(
+        text(&output.stderr),
+        "error: `tset` isn't a command: did you mean `test`?\n`fennec --help` lists them\n"
+    );
+    let said = text(&fennec(&["quux"], "").unwrap().stderr);
+    assert_eq!(said, "error: `quux` isn't a command\n`fennec --help` lists them\n");
+}
+
+/// `--help` after a command, or `fennec help <command>`, is that command's usage, and no failure:
+/// before, `fennec run --help` read `--help` as a file it couldn't find.
+#[test]
+fn help_asked_of_a_command_is_its_own_usage() {
+    for args in [
+        &["run", "--help"][..],
+        &["build", "-h"],
+        &["check", "--help"],
+        &["help", "test"],
+        &["new", "--help"],
+    ] {
+        let output = fennec(args, "").unwrap();
+        assert!(output.status.success(), "{args:?}");
+        let said = text(&output.stdout);
+        let name = if args[0] == "help" { args[1] } else { args[0] };
+        assert!(said.starts_with(&format!("usage:\n  fennec {name} ")), "{args:?}: {said}");
+        assert!(!said.contains("fennec lsp"), "{args:?} printed the whole usage: {said}");
+    }
+}
+
+/// An option a command doesn't have is named as one, with how the command is used, not read as a
+/// file. What follows a program's path in `fennec run` is the program's, and is left to it.
+#[test]
+fn an_option_a_command_lacks_is_named_not_read_as_a_file() {
+    for command in ["run", "build", "check", "lint", "fix", "bench", "notices", "replay"] {
+        let output = fennec(&[command, "--bogus"], "").unwrap();
+        assert_eq!(output.status.code(), Some(2), "{command}");
+        let said = text(&output.stderr);
+        assert!(
+            said.starts_with(&format!("error: `fennec {command}` has no option `--bogus`")),
+            "{command}: {said}"
+        );
+    }
+    let said = text(&fennec(&["run", "no-such-program.fen", "--bogus"], "").unwrap().stderr);
+    assert!(said.contains("couldn't read no-such-program.fen"), "{said}");
+    let said = text(&fennec(&["build", "-o"], "").unwrap().stderr);
+    assert!(said.starts_with("error: `-o` needs something after it"), "{said}");
+}
+
+/// A command with nothing it can take says what it needs in a line, then how it's used.
+#[test]
+fn a_command_missing_what_it_needs_says_what_in_a_line() {
+    for (args, wanted) in [
+        (&["new"][..], "error: `fennec new` needs a name for the kit, like `fennec new hello`"),
+        (&["cache"], "error: `fennec cache` takes `clean`"),
+        (&["daemon"], "error: `fennec daemon` takes `status` or `stop`"),
+        (&["init", "x"], "error: `fennec init` takes nothing after it"),
+    ] {
+        let output = fennec(args, "").unwrap();
+        assert_eq!(output.status.code(), Some(2), "{args:?}");
+        let said = text(&output.stderr);
+        assert!(said.starts_with(wanted), "{args:?}: {said}");
+        assert!(!said.contains("fennec lsp"), "{args:?} printed the whole usage: {said}");
+    }
+}
+
+/// A file that isn't there is said in words, with none of the system's codes.
+#[test]
+fn a_missing_file_is_said_in_words() {
+    for command in ["run", "build", "test", "check", "lint", "fix", "fmt", "notices"] {
+        let said = text(&fennec(&[command, "no-such-file.fen"], "").unwrap().stderr);
+        assert!(
+            said.contains("couldn't read no-such-file.fen: there's no such file or folder"),
+            "{command}: {said}"
+        );
+        assert!(!said.contains("os error"), "{command}: {said}");
+    }
+}
+
+/// `fmt` where there's nothing to format says so, rather than nothing at all.
+#[test]
+fn fmt_says_when_there_is_nothing_to_format() {
+    let dir = scratch("nothing-to-format").unwrap();
+    let output = fennec_in(&dir, &["fmt"], "").unwrap();
+    assert!(output.status.success());
+    assert_eq!(text(&output.stdout), "no .fen files to format in .\n");
+}
+
+/// `check` that finds nothing, and `fmt` that leaves everything formatted, each say so in a line,
+/// so neither looks like a command that didn't run.
+#[test]
+fn check_and_fmt_say_in_a_line_when_all_is_well() {
+    let dir = scratch("all-is-well").unwrap();
+    std::fs::write(dir.join("fine.fen"), "def main(stdout: Stdout):\n    stdout.print(\"hi\")\n").unwrap();
+    let checked = fennec_in(&dir, &["check", "fine.fen"], "").unwrap();
+    assert!(checked.status.success(), "{}", text(&checked.stderr));
+    assert_eq!(text(&checked.stdout), "no problems found in fine.fen\n");
+    let formatted = fennec_in(&dir, &["fmt", "fine.fen"], "").unwrap();
+    assert!(formatted.status.success(), "{}", text(&formatted.stderr));
+    assert_eq!(text(&formatted.stdout), "1 file formatted, 0 changed\n");
+    let looked = fennec_in(&dir, &["fmt", "--check", "fine.fen"], "").unwrap();
+    assert!(looked.status.success(), "{}", text(&looked.stderr));
+    assert_eq!(text(&looked.stdout), "1 file, all formatted\n");
 }
 
 /// Help asked for is the answer, on standard output, and no failure: a newcomer's first
@@ -802,7 +908,7 @@ def main(stdout: Stdout, fs: Fs):
 fn fmt_check_passes_on_the_examples() {
     let output = fennec(&["fmt", "--check", "examples"], "").unwrap();
     assert!(output.status.success(), "{}{}", text(&output.stdout), text(&output.stderr));
-    assert_eq!(text(&output.stdout), "");
+    assert!(text(&output.stdout).ends_with(" files, all formatted\n"), "{}", text(&output.stdout));
     assert!(text(&output.stderr).contains("raise.fen: it doesn't parse (2:5: Fennec doesn't have `raise`)"));
     assert!(
         text(&output.stderr).contains("tab_inside_line.fen: it doesn't parse (2:12: tabs aren't allowed)")
@@ -3182,7 +3288,7 @@ fn lint_reports_and_fix_fixes_and_hints_dont_fail() {
 /// Every command the guidance tells an agent to run has to exist.
 #[test]
 fn the_guidance_names_only_commands_there_are() {
-    let usage = text(&fennec(&["no such command"], "").unwrap().stderr);
+    let usage = text(&fennec(&["--help"], "").unwrap().stdout);
     let mut named = 0;
     for part in fennec_kit::GUIDANCE.split("`fennec ").skip(1) {
         let command = part.split([' ', '`']).next().unwrap();

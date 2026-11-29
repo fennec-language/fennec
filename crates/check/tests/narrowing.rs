@@ -582,6 +582,23 @@ fn a_list_written_where_a_list_of_optionals_goes_is_one() {
     assert!(problems(program)[0].contains("numbers[0]"), "{:?}", problems(program));
 }
 
+/// A list declared to hold optionals holds them when it's given a comprehension making plain
+/// items: it can still be given `None`, by `append` or by setting an item, and an item read
+/// from it might be `None`. The same holds for a list declared optional itself.
+#[test]
+fn a_comprehension_given_where_optionals_go_keeps_the_declared_items() {
+    let program = "
+        def f(base: list[int]) -> int:
+            mut rows: list[list[int]?] = [base for at in range(3)]
+            rows.append(None)
+            rows[0] = None
+            mut maybe: list[int?]? = [at for at in range(2)]
+            maybe.append(None)
+            return rows[1].len()
+    ";
+    assert_eq!(problems(program), ["this might be None @ rows[1]"]);
+}
+
 /// An optional of an optional, `int??`, is written as two `?` and stays apart from `int?` (#2413):
 /// `else` takes off one of them, and an `int?` given where one goes is the one inside.
 #[test]

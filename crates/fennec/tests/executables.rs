@@ -495,8 +495,9 @@ pub(crate) fn daemon_started(
     Ok(())
 }
 
-/// Stops every build daemon of the Fennec folder `home` when it's dropped: at the end of the test
-/// that holds it, however the test ends, so one that fails leaves none to wait out `DAEMON_IDLE`.
+/// Stops every build daemon of the Fennec folder `home` when it's dropped, and waits until each has
+/// gone: at the end of the test that holds it, however the test ends, so one that fails leaves none
+/// to wait out `DAEMON_IDLE`, and none writes into the test's folder as it's removed.
 #[cfg(unix)]
 pub(crate) struct DaemonsStopped<'a> {
     pub(crate) home: &'a Path,
@@ -512,7 +513,39 @@ impl Drop for DaemonsStopped<'_> {
             .env_remove("FENNEC_NO_DAEMON")
             .env("FENNEC_DAEMONS", daemons_of(self.home))
             .output();
+        // A daemon answers `stop` before it's gone: it still writes what builds left to write and
+        // checks the analyses they used again, which writes a report into the Fennec folder when
+        // one was wrong. So each is waited for. Once, a test's folder was removed while its daemon
+        // wrote that report, and the removal stopped at the new file and left the folder behind,
+        // which failed CI's check for what tests leave (main's macOS run 46281156863).
+        let noted = daemons_of(self.home);
+        let until = Instant::now() + Duration::from_mins(1);
+        while daemon_running(&noted) && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(20));
+        }
     }
+}
+
+/// Whether a daemon noted in `noted` is running: each notes itself as `<process id>.daemon`.
+#[cfg(unix)]
+pub(crate) fn daemon_running(noted: &Path) -> bool {
+    let Ok(listing) = fs::read_dir(noted) else { return false };
+    listing.flatten().any(|entry| {
+        let path = entry.path();
+        let id = path
+            .extension()
+            .is_some_and(|extension| extension == "daemon")
+            .then(|| {
+                path.file_stem().and_then(|stem| stem.to_str()).and_then(|stem| stem.parse::<i32>().ok())
+            })
+            .flatten();
+        id.and_then(rustix::process::Pid::from_raw).is_some_and(
+            |pid| match rustix::process::test_kill_process(pid) {
+                Ok(()) => true,
+                Err(err) => err != rustix::io::Errno::SRCH,
+            },
+        )
+    })
 }
 
 /// Cargo, to build a runtime library from inside a test as it's built outside one. `cargo test`

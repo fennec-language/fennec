@@ -51,4 +51,5 @@ def routes() -> Router:
 def main(net: Net, signals: Signals, stdout: Stdout):
     with net.listen(0)? as server:
         stdout.print(server.port)
-        server.serve(routes(), until=signals)
+        router = routes()
+        server.serve((request) => router.respond(request), until=signals)

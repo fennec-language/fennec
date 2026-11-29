@@ -30,12 +30,14 @@ set -euo pipefail
 here="$(cd "$(dirname "$0")/../.." && pwd)"
 if [ "${1:-}" = --diff ]; then
   # A package is a folder under `crates/` with a `Cargo.toml`, named by its `name =`.
+  # Read whole first: from `< <( )`, a diff that couldn't be read was lost, and gave no packages.
+  folders=$(sed -n 's#^+++ b/crates/\([^/]*\)/.*#\1#p' "$2" | sort -u)
   packages=()
   while read -r folder; do
     manifest="$here/crates/$folder/Cargo.toml"
     [ -f "$manifest" ] || continue
     packages+=("$(sed -n 's/^name = "\(.*\)"$/\1/p' "$manifest" | head -n 1)")
-  done < <(sed -n 's#^+++ b/crates/\([^/]*\)/.*#\1#p' "$2" | sort -u)
+  done <<< "$folders"
   set -- ${packages[@]+"${packages[@]}"}
 fi
 end_to_end='test(/^(newcomers|syntax_errors|hints|executables)::/)'

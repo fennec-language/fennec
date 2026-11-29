@@ -6065,6 +6065,73 @@ def main(stdout: Stdout):\n    mut at = 0\n    for step in range(7):\n        at
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// What other commands of the same home do while a run is between its program being built and
+/// started takes nothing from under it (#2743): a cleanup of the cache and of the work folder,
+/// another run's sweep of what old runs left, and the daemon stopping. The run is held, so its
+/// program is the link every run of it shares.
+#[cfg(unix)]
+#[test]
+fn a_run_between_built_and_started_loses_nothing_to_other_commands() {
+    let dir = scratch("daemon_start_window").unwrap();
+    let home = dir.join("home");
+    let _stopped = DaemonsStopped { home: &home };
+    let kit = dir.join("k");
+    write_kit(&kit, "k", "", &[("main.fen", "def main(stdout: Stdout):\n    stdout.print(\"hi\")\n")])
+        .unwrap();
+    std::fs::write(dir.join("other.fen"), "def main(stdout: Stdout):\n    stdout.print(\"other\")\n")
+        .unwrap();
+    for _ in 0..2 {
+        let ran = run_held(&kit, &home, &[]).unwrap();
+        assert!(ran.status.success(), "{}", text(&ran.stderr));
+    }
+    let go = dir.join("go");
+    let paused = crate::executables::fennec_command()
+        .arg("run")
+        .current_dir(&kit)
+        .env("FENNEC_HOME", &home)
+        .env("FENNEC_DAEMON_IDLE", DAEMON_IDLE)
+        .env_remove("FENNEC_NO_DAEMON")
+        .env_remove("FENNEC_NO_CACHE")
+        .env_remove("CI")
+        .env("FENNEC_DAEMONS", crate::executables::daemons_of(&home))
+        .env("FENNEC_TEST_START_WAITS", &go)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let waiting = dir.join("go.waiting");
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(120);
+    while !waiting.exists() && std::time::Instant::now() < until {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert!(waiting.exists(), "the run never got to starting its program");
+    let in_home = |args: &[&str], at: &Path| {
+        let done = crate::executables::fennec_command()
+            .args(args)
+            .current_dir(at)
+            .env("FENNEC_HOME", &home)
+            .output()
+            .unwrap();
+        assert!(done.status.success(), "{args:?}: {}", text(&done.stderr));
+    };
+    // A cleanup, as any command starts once one's due.
+    in_home(&["cache", "clean"], &dir);
+    // Another run's sweep of what old runs left, which a run does once a minute at most.
+    let swept = home.join("work").join("fennec-swept");
+    if swept.exists() {
+        let long_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(120);
+        std::fs::File::open(&swept).unwrap().set_modified(long_ago).unwrap();
+    }
+    in_home(&["run", "other.fen"], &dir);
+    // The daemon going.
+    with_daemon(&dir, &home, DAEMON_IDLE, &["daemon", "stop"]).unwrap();
+    std::fs::write(&go, b"").unwrap();
+    let ran = paused.wait_with_output().unwrap();
+    assert!(ran.status.success(), "{}", text(&ran.stderr));
+    assert_eq!(text(&ran.stdout), "hi\n");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// A kit that embeds a folder is held, and what's held goes when what's in the folder changes:
 /// a file in it saved as an editor saves it, by a new file renamed over it, and run at once, and
 /// then a file added to it. Each run shows what the folder holds, and the runs after a change are

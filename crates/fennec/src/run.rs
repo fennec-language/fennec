@@ -214,6 +214,8 @@ fn started(
     arguments: &[String],
     logged: Option<&Logged>,
 ) -> Result<ExitCode, String> {
+    #[cfg(debug_assertions)]
+    pause_before_start();
     let mut command = std::process::Command::new(executable);
     // `args.program` is the program it ran, not where it was built to for this run.
     #[cfg(unix)]
@@ -238,8 +240,10 @@ fn started(
         let _ = std::io::stdout().flush();
         let _ = std::io::stderr().flush();
         let failed = command.exec();
+        // Looked at before it's let go of: what was there is what says why.
+        let why = not_started(executable, &failed);
         let _ = std::fs::remove_file(executable);
-        return Err(format!("the program it built didn't start: {failed}"));
+        return Err(why);
     }
     // On Windows the program shares the console, so Ctrl-C reaches it as it reaches this.
     // This lets it go by, so it waits for the program to stop, and its exit code is the
@@ -247,9 +251,65 @@ fn started(
     #[cfg(windows)]
     let _ = ctrlc::set_handler(|| {});
     let ran = command.status();
+    let why = ran.as_ref().err().map(|err| not_started(executable, err));
     let _ = std::fs::remove_file(executable);
+    if let Some(why) = why {
+        return Err(why);
+    }
     let status = ran.map_err(|err| format!("the program it built didn't start: {err}"))?;
     Ok(exit_code_of(status))
+}
+
+/// Why the program built at `executable` didn't start, from what's there once it hasn't, which is
+/// all a failure that reads as "no such file" leaves to go on (#2743):
+/// - the path, made whole, and whether it was given relative, which the program's start could have
+///   read from another folder than the check that it was built did;
+/// - what's at it now: nothing, a run's link and whether what it points to is there, or the file
+///   itself. A file that's still there wasn't taken: what failed is something it needs to start;
+/// - which Fennec home the run was in, whose work folder other commands sweep, the user's daemon
+///   and other builds of Fennec included.
+fn not_started(executable: &std::path::Path, failed: &std::io::Error) -> String {
+    let whole = std::path::absolute(executable).unwrap_or_else(|_| executable.to_path_buf());
+    let relative = if executable.is_relative() { ", given as a relative path" } else { "" };
+    let there = match std::fs::symlink_metadata(executable) {
+        Err(_) => "nothing is there now".to_owned(),
+        Ok(found) if found.file_type().is_symlink() => {
+            let to = std::fs::read_link(executable)
+                .map_or_else(|_| "somewhere that can't be read".to_owned(), |to| to.display().to_string());
+            if std::fs::metadata(executable).is_ok() {
+                format!(
+                    "it's a link to {to}, which is there now, so neither was taken: something the program needs to start isn't"
+                )
+            } else {
+                format!("it's a link to {to}, which isn't there now")
+            }
+        }
+        Ok(_) => "the file is there now, so it wasn't taken: something it needs to start isn't".to_owned(),
+    };
+    let home = fennec_build::fennec_home()
+        .map_or_else(|| "no Fennec home".to_owned(), |home| format!("the Fennec home {}", home.display()));
+    format!(
+        "the program it built didn't start: {failed}: {}{relative}; {there}; the run was in {home}",
+        whole.display()
+    )
+}
+
+/// For a test, and only in a build with debug assertions, which a release isn't:
+/// `FENNEC_TEST_START_WAITS` names a file, and a run whose program is built writes that file's name
+/// with `.waiting` after it, then waits until the file is there, at most a minute, before it starts
+/// the program. A test runs in between what might take the program from under it (#2743).
+#[cfg(debug_assertions)]
+fn pause_before_start() {
+    let Some(file) = std::env::var_os("FENNEC_TEST_START_WAITS").map(std::path::PathBuf::from) else {
+        return;
+    };
+    let mut waiting = file.clone().into_os_string();
+    waiting.push(".waiting");
+    let _ = std::fs::write(&waiting, b"");
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while !file.exists() && std::time::Instant::now() < until {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
 }
 
 /// The exit code `fennec run` passes on for the program it waited for: the program's own, when
@@ -568,6 +628,37 @@ mod tests {
         std::fs::File::open(&old).unwrap().set_modified(hours_ago).unwrap();
         fennec_daemon::sweep_old_runs(&work.join("fennec-run-3-c-0"));
         assert!(!old.exists() && second.exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A program that didn't start says what was there once it hadn't: nothing, a run's link to
+    /// what's gone, or a file that's there, which wasn't taken (#2743).
+    #[test]
+    fn a_program_that_didnt_start_says_what_was_there() {
+        let dir = fennec_temp::Temp::at(
+            std::env::temp_dir().join(format!("fennec-not-started-{}", std::process::id())),
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let failed = std::io::Error::from(std::io::ErrorKind::NotFound);
+        let gone = dir.join("fennec-run-1-a-0");
+        let said = super::not_started(&gone, &failed);
+        assert!(
+            said.contains(&format!(": {}; nothing is there now; the run was in ", gone.display())),
+            "{said}"
+        );
+        let link = dir.join("fennec-run-2-b-0");
+        std::os::unix::fs::symlink(dir.join("fennec-run-kept-x"), &link).unwrap();
+        let said = super::not_started(&link, &failed);
+        assert!(
+            said.contains("it's a link to ") && said.contains("fennec-run-kept-x, which isn't there now"),
+            "{said}"
+        );
+        std::fs::write(dir.join("fennec-run-kept-x"), b"a program").unwrap();
+        let said = super::not_started(&link, &failed);
+        assert!(said.contains("which is there now, so neither was taken"), "{said}");
+        let said = super::not_started(std::path::Path::new("fennec-run-3-c-0"), &failed);
+        assert!(said.contains(", given as a relative path; "), "{said}");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

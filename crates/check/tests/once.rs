@@ -88,6 +88,8 @@ fn a_generator_that_can_fail_is_looped_over_in_the_function_that_got_it() {
         // list: neither gives back a generator, or a function that could make one.
         "error Bad:\n    why: str\n\ndef is_positive(at: int) -> bool:\n    return at > 0\n\ndef checked[T](value: T, rule: (int) -> bool) -> T fails Bad:\n    if not rule(3):\n        fail Bad(why=\"no\")\n    return value\n\ndef f(stdout: Stdout) fails Shut:\n    kept = checked(first(\"a\")?, rule=is_positive) except why:\n        stdout.print(why)\n        return\n    stdout.print(sum(kept))\n",
         "error Bad:\n    why: str\n\ndef counted[T](value: T, rule: () -> list[int] fails Shut) -> T fails Bad | Shut:\n    if len(rule()?) == 0:\n        fail Bad(why=\"none\")\n    return value\n\ndef f(stdout: Stdout) fails Shut:\n    kept = counted(first(\"a\")?, rule=() => list(first(\"b\")?)) except why:\n        stdout.print(why)\n        return\n    stdout.print(sum(kept))\n",
+        // An arrow taking a function: nothing it's handed or gives back can be a generator.
+        "error Bad:\n    why: str\n\ndef stepped[T](value: T, rule: ((int) -> int) -> bool) -> T fails Bad:\n    if not rule((at) => at + 1):\n        fail Bad(why=\"no\")\n    return value\n\ndef f(stdout: Stdout) fails Shut:\n    kept = stepped(first(\"a\")?, rule=(step) => step(1) > 0) except why:\n        stdout.print(why)\n        return\n    stdout.print(sum(kept))\n",
         // A generator kept for later over held ones, which fails as they do, looped over here.
         "def f(stdout: Stdout) fails Shut:\n    held = [first(\"a\")?]\n    later = (sum(gen) for gen in held)\n    stdout.print(sum(later))\n",
         // A generator looping over one, which fails as it does.
@@ -237,71 +239,97 @@ fn a_generator_that_can_fail_held_or_got_with_except_can_t_reach_a_loop_that_did
     }
 }
 
-/// `except` on a `def`'s call that gives back a generator that can fail, given a function that
-/// could have made it, is refused: its failure was counted, if at all, where that function's `?`
-/// is, not here (#2117, #2118).
+/// A function giving back a generator that can fail can't be given where what's called works out
+/// what it gives back, as `make: () -> T`: code there can't tell a `T` is a generator, so it may
+/// handle the failure that function's `?` counted, or keep the generator where nothing counts it,
+/// and the generator's failure would have nowhere to go when it's looped over (#2117, #2118,
+/// #2149).
 #[test]
-fn except_on_a_call_given_a_function_that_could_make_one_is_refused() {
-    for (rest, said) in [
-        // `except` on a `def`'s call given a function, which may make one: an arrow, or a
-        // function by name.
+fn a_function_giving_back_a_failing_generator_can_t_go_where_its_result_is_worked_out() {
+    for (rest, (param, called, at)) in [
+        // Given an arrow or a function by name that makes one, where its result is worked out.
         (
             "def run_it[T, E](run: () -> T fails E) -> T fails E:\n    return run()?\n\ndef f(stdout: Stdout):\n    kept = run_it(() => first(\"a\")?) except why:\n        stdout.print(why)\n        return\n    stdout.print(sum(kept))\n",
-            "this gives back a generator that can fail, which a function it was given may have made, and `except` on it leaves that generator's failure nowhere to go @ run_it(() => first(\"a\")?)",
+            ("run", "run_it", "() => first(\"a\")?"),
         ),
         (
             "def call_with[T, E](make: (str) -> T fails E, name: str) -> T fails E:\n    return make(name)?\n\ndef f(stdout: Stdout):\n    kept = call_with(first, \"a\") except why:\n        stdout.print(why)\n        return\n    stdout.print(sum(kept))\n",
-            "this gives back a generator that can fail, which a function it was given may have made, and `except` on it leaves that generator's failure nowhere to go @ call_with(first, \"a\")",
+            ("make", "call_with", "first"),
         ),
         // An arrow giving back a function that makes one, one in a list, or one in a list given
         // whole or held in a struct's field (#2118's review).
         (
             "def call_got[T, E](get: () -> (str) -> T fails E) -> T fails E:\n    make = get()\n    return make(\"a\")?\n\ndef f(stdout: Stdout):\n    kept = call_got(() => first) except why:\n        stdout.print(why)\n        return\n    stdout.print(sum(kept))\n",
-            "this gives back a generator that can fail, which a function it was given may have made, and `except` on it leaves that generator's failure nowhere to go @ call_got(() => first)",
+            ("get", "call_got", "() => first"),
         ),
         (
             "def call_twice[T, E](get: () -> () -> T fails E) -> T fails E:\n    make = get()\n    return make()?\n\ndef f(stdout: Stdout):\n    kept = call_twice(() => () => first(\"a\")?) except why:\n        stdout.print(why)\n        return\n    stdout.print(sum(kept))\n",
-            "this gives back a generator that can fail, which a function it was given may have made, and `except` on it leaves that generator's failure nowhere to go @ call_twice(() => () => first(\"a\")?)",
+            ("get", "call_twice", "() => () => first(\"a\")?"),
         ),
         (
             "def first_of[T, E](get: () -> list[(str) -> T fails E]) -> T fails E:\n    makers = get()\n    make = makers[0]\n    return make(\"a\")?\n\ndef f(stdout: Stdout):\n    kept = first_of(() => [first]) except why:\n        stdout.print(why)\n        return\n    stdout.print(sum(kept))\n",
-            "this gives back a generator that can fail, which a function it was given may have made, and `except` on it leaves that generator's failure nowhere to go @ first_of(() => [first])",
+            ("get", "first_of", "() => [first]"),
         ),
         (
             "def run_first[T, E](makers: list[() -> T fails E]) -> T fails E:\n    make = makers[0]\n    return make()?\n\ndef f(stdout: Stdout):\n    kept = run_first([() => first(\"a\")?]) except why:\n        stdout.print(why)\n        return\n    stdout.print(sum(kept))\n",
-            "this gives back a generator that can fail, which a function it was given may have made, and `except` on it leaves that generator's failure nowhere to go @ run_first([() => first(\"a\")?])",
+            ("makers", "run_first", "[() => first(\"a\")?]"),
         ),
         (
             "struct Maker[T]:\n    make: () -> T fails Shut\n\ndef made[T](maker: Maker[T]) -> T fails Shut:\n    make = maker.make\n    return make()?\n\ndef f(stdout: Stdout):\n    kept = made(Maker(make=() => first(\"a\")?)) except why:\n        stdout.print(why)\n        return\n    stdout.print(sum(kept))\n",
-            "this gives back a generator that can fail, which a function it was given may have made, and `except` on it leaves that generator's failure nowhere to go @ made(Maker(make=() => first(\"a\")?))",
+            ("maker", "made", "Maker(make=() => first(\"a\")?)"),
         ),
         // One held in a struct an arrow gives back.
         (
             "struct Box[T]:\n    item: T\n\ndef boxed_got[T, E](get: () -> Box[(str) -> T fails E]) -> T fails E:\n    box = get()\n    make = box.item\n    return make(\"a\")?\n\ndef f(stdout: Stdout):\n    kept = boxed_got(() => Box(item=first)) except why:\n        stdout.print(why)\n        return\n    stdout.print(sum(kept))\n",
-            "this gives back a generator that can fail, which a function it was given may have made, and `except` on it leaves that generator's failure nowhere to go @ boxed_got(() => Box(item=first))",
+            ("get", "boxed_got", "() => Box(item=first)"),
         ),
-        // An arrow taking a function, which could hand one out to it: counted, whatever it gives
-        // back.
+        // #2149's first shape: a generic `def` handling its maker's failure itself, which no `except`
+        // outside it sees, and a `ref` list it fills.
         (
-            "error Bad:\n    why: str\n\ndef stepped[T](value: T, rule: ((int) -> int) -> bool) -> T fails Bad:\n    if not rule((at) => at + 1):\n        fail Bad(why=\"no\")\n    return value\n\ndef f(stdout: Stdout) fails Shut:\n    kept = stepped(first(\"a\")?, rule=(step) => step(1) > 0) except why:\n        stdout.print(why)\n        return\n    stdout.print(sum(kept))\n",
-            "this gives back a generator that can fail, which a function it was given may have made, and `except` on it leaves that generator's failure nowhere to go @ stepped(first(\"a\")?, rule=(step) => step(1) > 0)",
+            "def quiet[T](make: () -> T fails Shut, stdout: Stdout) -> T?:\n    got = make() except why:\n        stdout.print(why)\n        return None\n    return got\n\ndef f(stdout: Stdout):\n    kept = quiet(() => first(\"a\")?, stdout)\n    if kept is not None:\n        stdout.print(sum(kept))\n",
+            ("make", "quiet", "() => first(\"a\")?"),
+        ),
+        (
+            "def fill[T](ref items: list[T], make: () -> T fails Shut) fails Shut:\n    items.append(make()?)\n\ndef f(stdout: Stdout):\n    mut held = []\n    fill(ref held, () => first(\"a\")?) except why:\n        stdout.print(why)\n        return\n    for kept in held:\n        stdout.print(sum(kept))\n",
+            ("make", "fill", "() => first(\"a\")?"),
+        ),
+        // A method on a generic type holding one, which it calls and handles itself.
+        (
+            "struct Maker[T]:\n    make: () -> T fails Shut\n\n    def run(self) -> T?:\n        make = self.make\n        got = make() except Shut(): None\n        return got\n\ndef f(stdout: Stdout):\n    maker = Maker(make=() => first(\"a\")?)\n    kept = maker.run()\n    if kept is not None:\n        stdout.print(sum(kept))\n",
+            ("self", "run", "maker"),
+        ),
+        // Given with `?` too: nothing outside can tell what the code inside does with it.
+        (
+            "def run_it[T, E](run: () -> T fails E) -> T fails E:\n    return run()?\n\ndef f(stdout: Stdout) fails Shut:\n    kept = run_it(() => first(\"a\")?)?\n    stdout.print(sum(kept))\n",
+            ("run", "run_it", "() => first(\"a\")?"),
         ),
     ] {
+        let said = format!(
+            "`{param}` can't hold a function that gives back a generator that can fail: `{called}` works out what that function gives back, so it can't tell the generator's failure is still to come @ {at}"
+        );
         assert_eq!(with_failing(rest), [said], "{rest}");
     }
 }
 
-/// A function giving back itself, given to a `def` whose call's `except` is looked at, is looked
-/// into once rather than without end (#2118's review). Seen again, it counts as one that could
-/// have made the generator, so the `except` is refused beside the program's own two errors.
+/// #2149's second shape: what's given isn't worked out until a later line, so it's judged once
+/// the function's types are. The arrow appended is also said, as the empty list's first use made
+/// its items arrows that can't fail.
+#[test]
+fn a_function_giving_back_a_failing_generator_is_judged_once_worked_out() {
+    let rest = "def run_first[T](makers: list[() -> T fails Shut]) -> T fails Shut:\n    make = makers[0]\n    return make()?\n\ndef f(stdout: Stdout):\n    mut makers = []\n    for round in range(2):\n        if round == 1:\n            kept = run_first(makers) except why:\n                stdout.print(why)\n                return\n            stdout.print(sum(kept))\n        makers.append(() => first(\"a\")?)\n";
+    let said = [
+        "`makers` can't hold a function that gives back a generator that can fail: `run_first` works out what that function gives back, so it can't tell the generator's failure is still to come @ makers",
+        "this arrow function can fail, but where it's passed takes one that can't @ first(\"a\")?",
+    ];
+    assert_eq!(with_failing(rest), said, "{rest}");
+}
+
+/// A function giving back itself, given to a `def`, is looked into once rather than without end
+/// (#2118's review): it gives back no generator, so only the program's own two errors are said.
 #[test]
 fn a_function_giving_back_itself_is_looked_into_once() {
-    let rest = "error Bad:\n    why: str\n\ndef me():\n    return me\n\ndef checked[T](value: T, rule: () -> int) -> T fails Bad:\n    return value\n\ndef f(stdout: Stdout) fails Shut:\n    kept = checked(first(\"a\")?, me) except why:\n        stdout.print(why)\n        return\n    stdout.print(sum(kept))\n";
-    let said = [
-        "`me` gives back a function, so its return type has to be written @ def me()",
-        "this gives back a generator that can fail, which a function it was given may have made, and `except` on it leaves that generator's failure nowhere to go @ checked(first(\"a\")?, me)",
-        "`rule` should be a () -> int, but this is a function @ me",
-    ];
+    let rest = "error Bad:\n    why: str\n\ndef me():\n    return me\n\ndef checked[T, U](value: T, rule: () -> U) -> T fails Bad:\n    return value\n\ndef f(stdout: Stdout) fails Shut:\n    kept = checked(first(\"a\")?, me) except why:\n        stdout.print(why)\n        return\n    stdout.print(sum(kept))\n";
+    let said = ["`me` gives back a function, so its return type has to be written @ def me()"];
     assert_eq!(with_failing(rest), said, "{rest}");
 }
 

@@ -29,8 +29,9 @@
 # force from a `set` that turns it on. What it finds there is held to `.github/pipefail-known.txt`,
 # the scripts' pipes found when this began reading them, as `unsafe-allowed.txt` holds `unsafe`: a
 # pipe that's new fails it, and so does one listed that's gone, until the list is written again
-# with `check-pipefail.sh --write-known`. Most listed only show what's printed, which no failure
-# hides; the rest are taken off as each script is mended, and none is added.
+# with `check-pipefail.sh --write-known`, which keeps what each line says after it. Each listed says
+# there, after a tab and `# `, why its lost exit hides no failure, and one that doesn't fails: a
+# pipe that would hide one is mended, not listed.
 write=''
 [ "${1:-}" = --write-known ] && { write=yes; shift; }
 root=${1:-.}
@@ -290,14 +291,22 @@ scripts.each do |file|
     lost(text, pipefail).each { |what| seen << "#{file}: #{what}: #{line[:from]}" }
   end
 end
+# Each line is a pipe as found, then a tab, `# ` and why its lost exit hides no failure.
+reason_mark = "\t# "
+listed = File.exist?(known_file) ? File.readlines(known_file, chomp: true, encoding: "UTF-8").reject { |line| line.empty? || line.start_with?("#") } : []
+listed = listed.map { |line| pipe, why = line.split(reason_mark, 2); [pipe, why.to_s.strip] }
+reasons = {}
+listed.each { |pipe, why| reasons[pipe] ||= why unless why.empty? }
 if ARGV[0] == "yes"
-  File.write(known_file, "# The pipes check-pipefail.sh finds in .github/scripts whose exit is lost, as they were when it\n" \
-    "# began reading the scripts: none is to be added, and each goes as its script is mended. Written by\n" \
-    "# `check-pipefail.sh --write-known`.\n" + seen.sort.join("\n") + "\n")
+  File.write(known_file, "# The pipes check-pipefail.sh finds in .github/scripts whose exit is lost, each with why that\n" \
+    "# hides no failure, after a tab and `# `. A pipe that would hide one is mended, not listed. Written\n" \
+    "# by `check-pipefail.sh --write-known`, which keeps each reason.\n" +
+    seen.sort.map { |pipe| reasons[pipe] ? "#{pipe}#{reason_mark}#{reasons[pipe]}" : pipe }.join("\n") + "\n")
   puts "check-pipefail: wrote #{seen.size} to #{known_file}"
   exit 0
 end
-known = File.exist?(known_file) ? File.readlines(known_file, chomp: true, encoding: "UTF-8").reject { |line| line.empty? || line.start_with?("#") } : []
+known = listed.map(&:first)
+listed.each { |pipe, why| found << "#{known_file} says no reason its exit can be lost, after a tab and `# `: #{pipe}" if why.empty? }
 # Counted by hand: macOS keeps a Ruby too old for `tally`.
 count = ->(lines) { lines.each_with_object(Hash.new(0)) { |line, counts| counts[line] += 1 } }
 seen_count, known_count = count.(seen), count.(known)

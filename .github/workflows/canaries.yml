@@ -16,6 +16,9 @@ name: Canaries
 # - ThreadSanitizer: `.github/canaries/race.c`, two threads with no lock, run by `tsan-programs.sh`;
 # - Miri: the self-check's read of freed memory, as one test more of a shard;
 # - the soak: `.github/canaries/soak-dies.fen`, whose rounds stop the program;
+# - proofs: `FENNEC_PROOF_CANARY=bounds`, a false proof that every index is inside its list, with
+#   `.github/canaries/past-the-end.fen`, which reads past its list's end, checked by
+#   `nightly-proofs.sh` with a dev compiler, as a release one ignores the switch;
 # - AddressSanitizer: the fuzz finding again, with the fuzzer built as fuzz.yml's ASan job builds
 #   it, and `.github/canaries/use-after-free.c`, which every ASan job also runs first
 #   (`asan-selfcheck.sh`) to show its sanitizer is on.
@@ -280,9 +283,40 @@ jobs:
           retention-days: 7
           path: soak.md
 
+  proofs:
+    name: A false proof goes red when proofs are checked
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      # Dev, since a release compiler ignores `FENNEC_PROOF_CANARY`.
+      - name: Build fennec and its runtime, dev
+        run: cargo build --locked -p fennec -p fennec-runtime
+      # The night's proof checks, on the planted program alone, with every index claimed inside
+      # its list.
+      - name: Check proofs on a program reading past its list's end, with a false proof planted
+        env:
+          FENNEC_CHECK_PROOFS: "1"
+          FENNEC_PROOF_CANARY: bounds
+          PROOFS_CANARY: .github/canaries/past-the-end.fen
+          NIGHTLY_ONLY: .github/canaries/past-the-end.fen
+        run: |
+          .github/scripts/canary.sh "proofs" "proof broken: index inside its list" proofs.md -- \
+            .github/scripts/nightly-proofs.sh target/debug/fennec proofs.md
+      - name: Keep the report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: canary-proofs
+          retention-days: 7
+          path: proofs.md
+
   verdict:
     name: Every canary went red and kept what it found
-    needs: [fuzz, asan, audit, tsan, miri, soak]
+    needs: [fuzz, asan, audit, tsan, miri, soak, proofs]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -308,7 +342,7 @@ jobs:
           bad=$(jq -r 'to_entries[] | select(.value.result != "success") | .key' <<< "$RESULTS")
           kept=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" --paginate --jq '.artifacts[].name')
           for name in canary-fuzz-lexer canary-fuzz-json-rules canary-fuzz-programs canary-fuzz-replay \
-            canary-asan canary-audit canary-tsan canary-miri canary-soak; do
+            canary-asan canary-audit canary-tsan canary-miri canary-soak canary-proofs; do
             grep -qx "$name" <<< "$kept" || { echo "- $name: no artifact was kept" | tee -a verdict.md; bad="$bad $name"; }
           done
           cat verdict.md >> "$GITHUB_STEP_SUMMARY"

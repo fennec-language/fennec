@@ -1132,7 +1132,7 @@ mod tests {
             };
             for def in functions.into_iter().filter(|def| bounded(def)) {
                 if file == "net" {
-                    net.insert(def.name.as_str());
+                    net.insert(def.name.clone());
                 } else {
                     taking.insert(file);
                 }
@@ -1142,7 +1142,8 @@ mod tests {
         let missing: Vec<&&str> = taking.iter().filter(|file| !saving.contains(**file)).collect();
         assert!(taking.contains("postgres"), "the modules found were {taking:?}");
         assert_eq!(missing, Vec::<&&str>::new(), "these take a type to save or load, so they turn saving on");
-        let listed: std::collections::BTreeSet<&str> = super::NET_SAVING.into_iter().collect();
+        let listed: std::collections::BTreeSet<String> =
+            super::NET_SAVING.into_iter().map(String::from).collect();
         assert_eq!(net, listed, "`std.net`'s functions taking a type to save or load are `NET_SAVING`");
     }
 }

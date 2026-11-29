@@ -158,6 +158,19 @@ pub fn one_stream() -> bool {
     (out.dev(), out.ino()) == (err.dev(), err.ino())
 }
 
+/// Whether `path` is named, as `own_temp_in` names it, for a process that's running: one this
+/// user can't signal is running too.
+#[cfg(unix)]
+fn named_for_a_running_process(path: &Path) -> bool {
+    let Some(name) = path.file_name().and_then(|name| name.to_str()) else { return false };
+    let Some(id) = name.rsplit('-').nth(2).and_then(|id| id.parse::<i32>().ok()) else { return false };
+    let Some(pid) = rustix::process::Pid::from_raw(id) else { return false };
+    match rustix::process::test_kill_process(pid) {
+        Ok(()) => true,
+        Err(err) => err != rustix::io::Errno::SRCH,
+    }
+}
+
 /// A path in `work`, Fennec's folder for scratch work, for a command's own: `fennec-<what>-` and
 /// the process's id, when it asked, and a count, so nothing else can have it. The folder is shared
 /// by every command, and one killed before it tidied up can leave a tool it started still writing
@@ -218,6 +231,12 @@ pub fn sweep_now_and_then(executable: &Path) {
 /// it leads to it. Once, a run that was ten minutes between being given its program and starting
 /// it swept the kept program its own link led to, just before it started it, and found nothing
 /// there (fennec#2743): its link was spared, as `executable`, and what it led to wasn't.
+///
+/// A run's link is named for the process that made it, which becomes the program as it starts,
+/// so while that process runs its link stays, however old, and so does what it leads to. A program
+/// that has run for hours finds its file where it was, as `/proc/self/exe` and a debugger do. One
+/// whose number another process has since been given stays until that one ends, or the daemon's
+/// sweep of the work folder, which asks when each started, takes it.
 #[cfg(unix)]
 pub fn sweep_old_runs(executable: &Path) {
     let Some(folder) = executable.parent() else { return };
@@ -239,7 +258,7 @@ pub fn sweep_old_runs(executable: &Path) {
             .ok()
             .and_then(|modified| modified.elapsed().ok())
             .is_some_and(|age| age > SWEPT_AFTER);
-        if aged && path != executable {
+        if aged && path != executable && !named_for_a_running_process(&path) {
             old.push(path);
         } else if entry.file_type().is_ok_and(|kind| kind.is_symlink())
             && let Some(target) =
@@ -564,10 +583,14 @@ mod tests {
             std::fs::File::open(&path).unwrap().set_modified(hours_ago).unwrap();
             path
         };
-        let first = old("fennec-run-1-a-0");
+        // Named for a process that's ended, as an old run's is.
+        let mut ended = std::process::Command::new("true").spawn().unwrap();
+        let gone = ended.id();
+        ended.wait().unwrap();
+        let first = old(&format!("fennec-run-{gone}-a-0"));
         super::sweep_now_and_then(&work.join("fennec-run-9-z-0"));
         assert!(!first.exists(), "the first run sweeps");
-        let second = old("fennec-run-2-b-0");
+        let second = old(&format!("fennec-run-{gone}-b-0"));
         super::sweep_now_and_then(&work.join("fennec-run-9-z-0"));
         assert!(second.exists(), "a run just after one that swept doesn't");
         let marker = work.join(super::LAST_SWEPT);
@@ -581,6 +604,35 @@ mod tests {
 
     /// A kept program a link that stays leads to stays: the run's own, given as `executable`, and
     /// a younger run's. One no link that stays leads to goes.
+    /// What a run named for a process that's running stays, however old: a program that's been
+    /// running for hours. Named for one that's gone, it goes once it's old.
+    #[cfg(unix)]
+    #[test]
+    fn a_running_programs_file_outlasts_the_sweep() {
+        let dir = fennec_temp::Temp::at(
+            std::env::temp_dir().join(format!("fennec-sweeps-live-{}", std::process::id())),
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+        let work = dir.join("work");
+        std::fs::create_dir_all(&work).unwrap();
+        let hours_ago = std::time::SystemTime::now() - std::time::Duration::from_hours(4);
+        let old = |id: u32| {
+            let path = work.join(format!("fennec-run-{id}-a-0"));
+            std::fs::write(&path, b"a program").unwrap();
+            std::fs::File::open(&path).unwrap().set_modified(hours_ago).unwrap();
+            path
+        };
+        let mut ended = std::process::Command::new("true").spawn().unwrap();
+        let gone = ended.id();
+        ended.wait().unwrap();
+        let running = old(std::process::id());
+        let ended = old(gone);
+        super::sweep_old_runs(&work.join("fennec-run-9-z-0"));
+        assert!(running.exists(), "a running program's file went");
+        assert!(!ended.exists(), "an ended one's stayed");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     #[cfg(unix)]
     #[test]
     fn a_kept_program_a_staying_link_leads_to_outlasts_the_sweep() {

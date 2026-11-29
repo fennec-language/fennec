@@ -6383,6 +6383,97 @@ fn a_run_long_between_given_and_started_still_starts_its_program() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// A program that runs for hours keeps its file where it was (#2743): while its process runs, its
+/// link stays, however old, and so does the program kept for every run of it that the link leads
+/// to, through another run's sweep of what old runs left and a cleanup of the work folder. So a
+/// program that looks itself up, as `/proc/self/exe` or a debugger does, finds itself. Here the
+/// program waits on its input while its link and kept program are made two hours old, and the
+/// last sweep's mark too.
+#[cfg(unix)]
+#[test]
+fn a_running_program_keeps_its_file_however_long_it_runs() {
+    let dir = scratch("daemon_long_run").unwrap();
+    let home = dir.join("home");
+    let _stopped = DaemonsStopped { home: &home };
+    let kit = dir.join("k");
+    let waits = "def main(stdout: Stdout, stdin: Stdin):\n    stdout.print(\"started\")\n    \
+                 lines = stdin.lines()\n    stdout.print(len(lines), \"lines\")\n";
+    write_kit(&kit, "k", "", &[("main.fen", waits)]).unwrap();
+    std::fs::write(dir.join("other.fen"), "def main(stdout: Stdout):\n    stdout.print(\"other\")\n")
+        .unwrap();
+    // Run before, so the program is kept, and the run's own name is a link to it.
+    for _ in 0..2 {
+        let ran = run_held(&kit, &home, &[]).unwrap();
+        assert!(ran.status.success(), "{}", text(&ran.stderr));
+    }
+    let mut running = crate::executables::fennec_command()
+        .arg("run")
+        .current_dir(&kit)
+        .env("FENNEC_HOME", &home)
+        .env("FENNEC_DAEMON_IDLE", DAEMON_IDLE)
+        .env_remove("FENNEC_NO_DAEMON")
+        .env_remove("FENNEC_NO_CACHE")
+        .env_remove("CI")
+        .env("FENNEC_DAEMONS", crate::executables::daemons_of(&home))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut said = std::io::BufReader::new(running.stdout.take().unwrap());
+    let mut first = String::new();
+    std::io::BufRead::read_line(&mut said, &mut first).unwrap();
+    assert_eq!(first, "started\n", "the program didn't start");
+    // Its link, named for its process, which it became, and the kept program it leads to.
+    let work = home.join("work");
+    let link = std::fs::read_dir(&work)
+        .unwrap()
+        .flatten()
+        .map(|entry| entry.path())
+        .find(|path| {
+            path.file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.starts_with(&format!("fennec-run-{}-", running.id())))
+        })
+        .expect("the running program's link");
+    let kept = work.join(std::fs::read_link(&link).unwrap().file_name().unwrap());
+    let two_hours_ago = std::time::SystemTime::now() - std::time::Duration::from_hours(2);
+    let since = two_hours_ago.duration_since(std::time::UNIX_EPOCH).unwrap();
+    let at = rustix::fs::Timespec {
+        tv_sec: i64::try_from(since.as_secs()).unwrap(),
+        tv_nsec: i64::from(since.subsec_nanos()),
+    };
+    let old = rustix::fs::Timestamps { last_access: at, last_modification: at };
+    rustix::fs::utimensat(rustix::fs::CWD, &link, &old, rustix::fs::AtFlags::SYMLINK_NOFOLLOW).unwrap();
+    std::fs::File::open(&kept).unwrap().set_modified(two_hours_ago).unwrap();
+    let swept = work.join("fennec-swept");
+    std::fs::write(&swept, b"").unwrap();
+    std::fs::File::open(&swept).unwrap().set_modified(two_hours_ago).unwrap();
+    let in_home = |args: &[&str]| {
+        let done = crate::executables::fennec_command()
+            .args(args)
+            .current_dir(&dir)
+            .env("FENNEC_HOME", &home)
+            .output()
+            .unwrap();
+        assert!(done.status.success(), "{args:?}: {}", text(&done.stderr));
+    };
+    // Another run's sweep of what old runs left, and a cleanup of the work folder.
+    in_home(&["run", "other.fen"]);
+    in_home(&["cache", "clean"]);
+    assert!(link.is_symlink(), "a running program's link went");
+    assert!(kept.is_file(), "the program a running program's link leads to went");
+    running.stdin.as_mut().unwrap().write_all(b"one\n").unwrap();
+    drop(running.stdin.take());
+    let ended = running.wait_with_output().unwrap();
+    let mut rest = String::new();
+    std::io::Read::read_to_string(&mut said, &mut rest).unwrap();
+    assert!(ended.status.success(), "{}", text(&ended.stderr));
+    assert_eq!(rest, "1 lines\n");
+    with_daemon(&kit, &home, DAEMON_IDLE, &["daemon", "stop"]).unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// What other commands of the same home do while a run is between its program being built and
 /// started takes nothing from under it (#2743): a cleanup of the cache and of the work folder,
 /// another run's sweep of what old runs left, and the daemon stopping. The run is held, so its

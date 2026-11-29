@@ -1245,7 +1245,9 @@ def main(stdout: Stdout):
     copied = holder
     lock copied.audit as ref lines:
         lines.append("written through a copy")
-    same = holder == copied
+    # A struct holding a `shared` value isn't compared whole: what it holds there is read under
+    # its lock. Its own fields are.
+    same = holder.label == copied.label
     lock holder.audit as lines:
         stdout.print(len(lines), lines[0], same)
     talker = Talker(out=stdout, word="a word long enough for a block of its own", tags={})
@@ -1355,7 +1357,7 @@ def main(stdout: Stdout, fs: Fs):
     by_label = {holder.label: holder for holder in holders}
     write(holders[1], "through the list")
     write(by_label["a label long enough for a block 2"], "through the dict")
-    stdout.print(size(holders[0]), holders[2] == by_label["a label long enough for a block 2"], len(by_label))
+    stdout.print(size(holders[0]), holders[2].label == by_label["a label long enough for a block 2"].label, len(by_label))
     # In a message, and in a capture.
     with channel[Holder](size=2) as box:
         box.sender().send(holders[0]) except Closed():

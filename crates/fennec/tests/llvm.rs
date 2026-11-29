@@ -23176,7 +23176,11 @@ fn a_client_that_never_reads_is_cut_off_and_doesnt_hold_up_the_next() -> std::io
                 }
             }
             if !checked && started.elapsed() > std::time::Duration::from_secs(1) {
-                still_served(port, &format!("never-read-held-on-{threads}"), std::time::Duration::from_secs(3))?;
+                still_served(
+                    port,
+                    &format!("never-read-held-on-{threads}"),
+                    std::time::Duration::from_secs(3),
+                )?;
                 checked = true;
             }
             std::thread::sleep(std::time::Duration::from_millis(100));
@@ -23193,7 +23197,12 @@ fn a_client_that_never_reads_is_cut_off_and_doesnt_hold_up_the_next() -> std::io
                 }
             }
         }
-        assert_eq!(open, 0, "on {threads} threads, {open} never-reading clients still open after {:?}", started.elapsed());
+        assert_eq!(
+            open,
+            0,
+            "on {threads} threads, {open} never-reading clients still open after {:?}",
+            started.elapsed()
+        );
         still_served(port, &format!("never-read-cut-off-on-{threads}"), std::time::Duration::from_secs(3))?;
         drop(server);
     }

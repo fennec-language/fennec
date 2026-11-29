@@ -274,6 +274,25 @@ fn len_calls_the_values_own_len() {
     );
 }
 
+/// A local can't take a builtin's name either, and the refusal says what the name is and a name
+/// to take in its place, for what such a local likely holds.
+#[test]
+fn a_local_named_after_a_builtin_is_told_a_name_to_take() {
+    let program = "def main(stdout: Stdout):\n    sum = 1\n    max = 2\n    len = 3\n    min = 4\n    \
+                   range = 5\n    str = \"a\"\n    stdout.print(sum + max + len + min + range, str)\n";
+    assert_eq!(
+        problems_as_written(program),
+        [
+            "`sum` is a built-in function, so a local can't take its name: try `total` @ sum",
+            "`max` is a built-in function, so a local can't take its name: try `largest` @ max",
+            "`len` is a built-in function, so a local can't take its name: try `count` @ len",
+            "`min` is a built-in function, so a local can't take its name: try `smallest` @ min",
+            "`range` is a built-in function, so a local can't take its name: try `span` @ range",
+            "`str` is a built-in type, so a local can't take its name: try `text` @ str",
+        ]
+    );
+}
+
 /// A top-level function, type or constant can't take a builtin's name, as a local can't: a
 /// `def len` would hide the language's `len` everywhere it's seen, a dependency's code included.
 /// A method or a field may, as `len(x)` calls `x.len()`.

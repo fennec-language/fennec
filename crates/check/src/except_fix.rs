@@ -842,15 +842,46 @@ pub(crate) fn old_forms(module: &Module, checked: &crate::Checked) -> Vec<Diagno
     found.extend(nested_matches(module));
     for (span, name, _) in checked.types.functions.values().flat_map(crate::Body::names) {
         if RESERVED.contains(&name) && by_hand(span) {
+            let (what, instead) = local_instead_of(name);
             found.push(
-                Diagnostic::new(format!("`{name}` is a builtin's name, which a local can't take"), span)
-                    .with_help("name it for what it holds, as `count` or `items`"),
+                Diagnostic::new(
+                    format!("`{name}` is {what}, so a local can't take its name: try `{instead}`"),
+                    span,
+                )
+                .with_help(format!("name it for what it holds, so `{name}` stays the language's")),
             );
         }
     }
     found.sort_by_key(|diagnostic| (diagnostic.span.start, diagnostic.span.end));
     found.dedup_by_key(|diagnostic| (diagnostic.span.start, diagnostic.span.end));
     found
+}
+
+/// What a reserved name is, and a name a local could take in its place, for what it would
+/// likely hold: `total` for `sum`, `text` for `str`.
+fn local_instead_of(name: &str) -> (&'static str, &'static str) {
+    const FUNCTION: &str = "a built-in function";
+    const TYPE: &str = "a built-in type";
+    match name {
+        "len" => (FUNCTION, "count"),
+        "abs" => (FUNCTION, "size"),
+        "sum" => (FUNCTION, "total"),
+        "sorted" => (FUNCTION, "in_order"),
+        "min" => (FUNCTION, "smallest"),
+        "max" => (FUNCTION, "largest"),
+        "range" => (FUNCTION, "span"),
+        "enumerate" => (FUNCTION, "numbered"),
+        "zip" => (FUNCTION, "pairs"),
+        "int" | "i8" | "i16" | "i32" | "i64" | "u8" | "u16" | "u32" | "u64" => (TYPE, "number"),
+        "float" | "f32" | "f64" => (TYPE, "amount"),
+        "bool" => (TYPE, "flag"),
+        "str" => (TYPE, "text"),
+        "bytes" => (TYPE, "data"),
+        "list" | "array" => (TYPE, "items"),
+        "dict" => (TYPE, "table"),
+        "set" => (TYPE, "seen"),
+        _ => ("a word `except` uses", "choice"),
+    }
 }
 
 /// Each top-level function, type or constant a program names after a builtin, as `def len` or

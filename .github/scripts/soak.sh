@@ -43,6 +43,15 @@
 # allocate, so its resident memory wanders within a band about 9 MB wide, 74 to 83 MB, for hours,
 # with nothing live rising (#2158). An hour's window has caught it rising as much as 6 MB, which
 # three hours later came back down.
+#
+# Resident memory has a warm-up of its own, SOAK_RSS_WARM minutes, SOAK_WARM unless set, and its
+# slope is fitted only after that. web_backend's memory climbs in steps of 2 to 4 MB for one to two
+# hours and then holds: over three hours on its own thread, from 47 to about 56 MB by minute 112
+# and level after, with its live blocks level the whole time. A slope from minute 11 saw that climb
+# as a leak. Each job sets its warm-up before it runs, from earlier runs: it's never found from
+# where a run levels off. A long warm-up mustn't hide a leak, so every minute of the run, the
+# warm-up too, is also held to a ceiling: SOAK_RSS_MOST KB of resident memory, from each program's
+# highest minute seen on CI plus a margin, which the nightly sets for every program.
 set -u
 fennec=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
 program=$2
@@ -52,6 +61,11 @@ warm=${SOAK_WARM:-10}
 rise=${SOAK_RISE:-10}
 rss_rise=${SOAK_RSS_RISE:-5}
 rss_least=${SOAK_RSS_LEAST:-4096}
+rss_warm=${SOAK_RSS_WARM:-$warm}
+rss_most=${SOAK_RSS_MOST:-}
+case "$rss_warm$rss_most" in
+  *[!0-9]*) echo "soak: SOAK_RSS_WARM and SOAK_RSS_MOST are whole numbers, not $rss_warm and $rss_most" >&2; exit 1 ;;
+esac
 where=${SOAK_IN:-task}
 waiting=${SOAK_WAITING:-}
 name=$(basename "$program" .fen)
@@ -135,10 +149,10 @@ done
 kill "$pid" 2> /dev/null
 wait "$pid" 2> /dev/null
 
-# A line fitted through the samples after the warm-up, by least squares: where it starts and ends
-# over that window, and how much it rises a minute.
+# A line fitted through one column of the samples after a warm-up of so many minutes, by least
+# squares: where it starts and ends over that window, and how much it rises a minute.
 fit() {
-  awk -v column="$1" -v warm="$warm" 'NR > 1 && $1 > warm {
+  awk -v column="$1" -v warm="$2" 'NR > 1 && $1 > warm {
       n++; x += $1; y += $column; xx += $1 * $1; xy += $1 * $column; first = first == "" ? $1 : first; last = $1
     }
     END {
@@ -192,9 +206,11 @@ failed=0
     what=${what%:*}
     least=${what##*:}
     what=${what%:*}
-    read -r start end slope <<< "$(fit "${what##*:}")"
+    column=${what##*:}
+    after=$([ "$column" = 2 ] && echo "$rss_warm" || echo "$warm")
+    read -r start end slope <<< "$(fit "$column" "$after")"
     if [ "$start" = none ]; then
-      echo "- ${what%:*}: too few samples after the $warm-minute warm-up to fit"
+      echo "- ${what%:*}: too few samples after the $after-minute warm-up to fit"
       failed=1
       continue
     fi
@@ -202,9 +218,21 @@ failed=0
     # more than the least that counts.
     over=$(awk -v s="$start" -v e="$end" -v r="$percent" -v l="$least" 'BEGIN { b = s * r / 100; if (b < l) b = l; print (e - s > b) ? 1 : 0 }')
     verdict=$([ "$over" -eq 1 ] && echo "rising past its budget, $percent% or $least" || echo "level")
-    echo "- ${what%:*}: $start at minute $((warm + 1)), $end at the end, $slope a minute: $verdict"
+    echo "- ${what%:*}: $start at minute $((after + 1)), $end at the end, $slope a minute: $verdict"
     [ "$over" -eq 1 ] && failed=1
   done
+  # Every minute's floor of resident memory, from the first, warm-up and all, under the ceiling.
+  if [ -n "$rss_most" ]; then
+    read -r most at <<< "$(awk 'NR > 1 && $2 > most { most = $2; at = $1 } END { print most + 0, at + 0 }' "$work/samples")"
+    if [ "$most" -gt "$rss_most" ]; then
+      echo "- resident memory's highest minute, KB: $most at minute $at, past its ceiling of $rss_most"
+      failed=1
+    else
+      echo "- resident memory's highest minute, KB: $most at minute $at, under its ceiling of $rss_most"
+    fi
+  else
+    echo "- resident memory has no ceiling set (SOAK_RSS_MOST), so only its slope after the warm-up was judged"
+  fi
   echo
   echo "Each minute's lowest reading, resident memory in KB, live blocks, the lines it had printed, the most a task's list held, the words of freed blocks kept for reuse, and the pages of the tables of blocks:"
   echo

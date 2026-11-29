@@ -142,7 +142,15 @@ untouched "a missing archive was refused"
 release 1.0.0
 upload upload 1.0.0 "$work/built" "$work/signed" || fail "a signed release wasn't uploaded: $(cat "$work/said")"
 [ "$(tail -n 1 "$work/wrote")" = launcher/latest ] || fail "latest didn't go up last: $(paste -s -d ' ' - < "$work/wrote")"
-[ "$(wc -l < "$work/wrote" | tr -d ' ')" = 5 ] || fail "it didn't upload two archives, the manifest, its .sig and latest: $(paste -s -d ' ' - < "$work/wrote")"
+uploads=$(wc -l < "$work/wrote")
+[ "${uploads// /}" = 6 ] || fail "it didn't upload two archives, their SHA256SUMS, the manifest, its .sig and latest: $(paste -s -d ' ' - < "$work/wrote")"
+# What the installers check an archive against: each archive's SHA-256, by its name.
+for archive in "$work"/built/fennec-launcher-v1.0.0-*; do
+  name=$(basename "$archive")
+  wanted=$(shasum -a 256 "$archive")
+  wanted=${wanted%% *}
+  grep -qx "$wanted  $name" "$work/bucket/launcher/v1.0.0/SHA256SUMS" || fail "SHA256SUMS doesn't give $name its hash: $(cat "$work/bucket/launcher/v1.0.0/SHA256SUMS")"
+done
 [ "$(cat "$work/bucket/launcher/latest")" = 1.0.0 ] || fail "latest isn't 1.0.0"
 for file in fennec-launcher-v1.0.0-aarch64-apple-darwin.tar.gz fennec-launcher-v1.0.0.manifest fennec-launcher-v1.0.0.manifest.sig; do
   cmp -s "$work/bucket/launcher/v1.0.0/$file" "$( [ -f "$work/built/$file" ] && echo "$work/built/$file" || echo "$work/signed/$file")" || fail "$file in the bucket isn't what was signed"

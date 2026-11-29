@@ -81,9 +81,9 @@ def respond(stats: shared Stats, db: Database, fs: Fs, dir: str, request: Reques
         case "/crash":
             return text_response(f"{overflowed(n)}")
         case "/stats":
-            return text(200, said=shown(stats))
+            return text_response(shown(stats))
         case _:
-            return text(404, said="nothing here")
+            return text_response("nothing here", status=404)
 
 def main(net: Net, fs: Fs, args: Args, stdout: Stdout) fails NetError | SqlError | IoError:
     dir = args[0] if len(args) > 0 else "soak-data"

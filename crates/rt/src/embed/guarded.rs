@@ -45,6 +45,16 @@ pub const HANDLE_OWNER: u64 = 0xFFFE;
 /// would count a lent block in place, as its own, while another thread did the same.
 pub const LENT_OWNER: u64 = 0xFFFC;
 
+/// The number a thread goes by while it holds a lock to write and another to read, which no block
+/// carries. The table it reads and the one it writes hold blocks of the same owner,
+/// [`GUARDED_OWNER`], so by that number native code counted a block of the table being read in
+/// place, as its own. Other threads may be reading that table, and nothing released the count, as
+/// what's kept past a read lock is copied out: a value given a list it read kept its original in
+/// the other value's table for good (#2815). By this number every count goes to the runtime, which
+/// counts a block of a table it writes in place and leaves one of a table it reads alone, as a
+/// read lock's own counts are.
+pub const READING_WHILE_WRITING_OWNER: u64 = 0xFFFB;
+
 /// Where a `shared` value's table is.
 enum Held {
     /// With nobody holding it. Boxed, so taking it moves a pointer.

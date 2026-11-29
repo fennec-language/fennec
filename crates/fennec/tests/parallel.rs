@@ -925,6 +925,60 @@ fn workers_take_turns_at_shared_values_holding_blocks() -> std::io::Result<()> {
     Ok(())
 }
 
+/// A `shared` value written while another is read, under one lock, given a list the other holds
+/// (#2815). It's a copy in the written value's own table, and what's appended to it there is its
+/// own, both ways round. Native code once counted the read value's list in place, as the thread's
+/// own, in a table other threads were reading, and nothing gave the count back: a list and its
+/// string were left in that table every turn, about 4,000 of them in `shared_blocks`. Every
+/// program a test runs fails if it leaves any.
+const GIVEN_WHAT_WAS_READ: &str = r#"struct Purse:
+    notes = list[str]()
+
+struct Unit:
+    x: int
+
+def main(stdout: Stdout):
+    shared first = Purse()
+    shared second = Purse()
+    mut units = [Unit(x=n) for n in range(400)]
+    for ref unit in parallel(units):
+        note = f"note {unit.x}, long enough to need a block of its own"
+        lock second as ref theirs:
+            theirs.notes = [note]
+        lock first, second as ref held, looked:
+            held.notes = looked.notes
+            held.notes.append("added")
+            if len(looked.notes) != 1 or held.notes[0] != looked.notes[0]:
+                stdout.print("first was given the wrong list")
+        lock first as ref theirs:
+            theirs.notes = [note]
+        lock second, first as ref held, looked:
+            held.notes = looked.notes
+            held.notes.append("added")
+            if len(looked.notes) != 1 or held.notes[0] != looked.notes[0]:
+                stdout.print("second was given the wrong list")
+    lock first, second as read_first, read_second:
+        for notes in [read_first.notes, read_second.notes]:
+            if len(notes) == 0 or len(notes[0]) < 40:
+                stdout.print("a list didn't read back whole")
+    stdout.print("done")
+"#;
+
+#[test]
+fn a_value_written_while_another_is_read_is_given_its_own_copy_of_what_it_reads() -> std::io::Result<()> {
+    if !ready() || !threads_runtime_built() {
+        return Ok(());
+    }
+    let dir = fennec_temp::Temp::at(
+        std::env::temp_dir().join(format!("fennec-parallel-given-what-was-read-{}", std::process::id())),
+    );
+    std::fs::create_dir_all(&dir)?;
+    let built = build_on_threads(&dir, GIVEN_WHAT_WAS_READ, "given_what_was_read")?;
+    matches_on_workers(&built, "given_what_was_read", Some(0), "done\n")?;
+    std::fs::remove_dir_all(&dir)?;
+    Ok(())
+}
+
 /// What `embed` gives lives for the whole run, so every task gets all of it, not just the first.
 #[test]
 fn every_task_reads_what_was_embedded() -> std::io::Result<()> {

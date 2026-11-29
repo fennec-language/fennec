@@ -1396,6 +1396,7 @@ mod unix {
     pub(super) const STOP_WAIT_SAID: &str = "a minute";
 
     /// There's no daemon here to stop.
+    #[expect(clippy::unnecessary_wraps, reason = "the same signature as Unix's, where a daemon can outlast the wait")]
     pub(super) fn stop_every(_: &Path) -> Result<usize, String> {
         Ok(0)
     }

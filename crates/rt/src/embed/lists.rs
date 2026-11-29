@@ -362,13 +362,15 @@ pub(super) fn swap_items(state: &mut State, list: u64, other: u64) {
         ));
     }
     for (address, words) in [(list, theirs.2), (other, ours.2)] {
-        if let Some(items) = state
+        let Some(items) = state
             .heap
             .block_mut(address)
             .and_then(|block| block.get_mut(LIST_HEADER_WORDS..LIST_HEADER_WORDS + words.len()))
-        {
-            items.copy_from_slice(&words);
-        }
+        else {
+            // Half a swap would leave each item in two lists with one owner.
+            super::heap::runtime_bug("a `for ref` over `parallel` couldn't write back into its list");
+        };
+        items.copy_from_slice(&words);
     }
 }
 

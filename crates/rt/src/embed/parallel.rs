@@ -903,10 +903,10 @@ fn map_of_task(
     Some(out)
 }
 
-/// A loop over `parallel` a launched task makes, whose body is heavy or may wait, over two items or
-/// more: its ranges go to the task's pool, as a comprehension's do (see `map_of_task`), reading a
-/// copy of what the body captures, the list among it. A task once ran a loop's ranges itself, one
-/// after another, so two pieces where the first waits for the second never ended (#1802).
+/// A loop over `parallel` a launched task makes, whose body may wait, over two items or more: its
+/// ranges go to the task's pool, as a comprehension's do (see `map_of_task`), reading a copy of what
+/// the body captures, the list among it. A task once ran a loop's ranges itself, one after another,
+/// so two pieces where the first waits for the second never ended (#1802).
 ///
 /// A `for ref` (`in_place`) writes its items into the copy's list. When the ranges have finished,
 /// the task's list and the copy's swap their items: the task's holds what the ranges wrote, as
@@ -920,8 +920,9 @@ fn for_of_task(
     weight: Weight,
     in_place: bool,
 ) -> Option<i64> {
-    // As `map_of_task` keeps a light body here.
-    if (weight == Weight::Light && !pool::stressed()) || length < 2 || env == 0 {
+    // A body that can't wait can't wait for another piece, so it runs here, as it always has: but
+    // not under `FENNEC_PARALLEL_STRESS`, which sends every call to the pool, a task's too.
+    if (weight != Weight::Waiting && !pool::stressed()) || length < 2 || env == 0 {
         return None;
     }
     let (here, stop) = pool::for_task()?;

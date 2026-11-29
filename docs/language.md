@@ -127,6 +127,8 @@ uppercased = [copy(person, name=person.name.upper()) for person in people]
 
 `copy(x, field=...)` makes a changed copy and re-runs `where` rules. `fennec fix` rewrites the old name, `replace`, to `copy`. A plain `=` covers everything else, and the compiler skips the real copy when nobody can tell. A plain parameter can't change, so passing something huge costs nothing.
 
+A nested `def`, like an arrow function, holds its own copy of each name around it that it reads, as the name is where the function is written. So a change to a name it reads, after it in the block it's written in, is a compile error, which says to pass the name to it as a parameter or write the function after the change. One written in a loop is written again on each turn, with what the names hold then, and one handed on holds what it read, as any value does.
+
 ## Where rules
 
 ```fennec fragment

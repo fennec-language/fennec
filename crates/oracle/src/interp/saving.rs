@@ -272,7 +272,7 @@ impl Interp {
                 _ => &[],
             };
             let types = self.own_bound(def, name, args)?;
-            return Ok(Some(Target::Def { def, parent: None, receiver: None, types }));
+            return Ok(Some(Target::Def { def, parent: None, receiver: None, types, captured: Vec::new() }));
         }
         Ok(Some(Target::Deserialize(ty)))
     }

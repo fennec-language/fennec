@@ -2735,6 +2735,52 @@ fn another_kits_underscore_fields_are_out_of_reach() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// What the language writes for a type reaches its `_` fields no more than a program depending on
+/// its kit may: printing it, `fields(T)`, saving it and loading it pass them over, so a program
+/// can't read another kit's private field or forge a value with one set by loading text that
+/// holds it (fennec#2829).
+#[test]
+fn another_kits_underscore_fields_arent_printed_saved_or_loaded() {
+    if !crate::llvm::ready() {
+        return;
+    }
+    let dir = scratch("underscore_saved").unwrap();
+    let tokens = "## A token.\nexport struct Token:\n    ## Whose it is.\n    owner: str\n    _checked = False\n\n\
+                  ## A checked token for `owner`.\nexport def issue(owner: str) -> Token:\n    \
+                  return Token(owner=owner, _checked=True)\n\n## Whether `token` was checked.\n\
+                  export def admin(token: Token) -> bool:\n    return token._checked\n";
+    write_kit(&dir.join("tokens"), "tokens", "", &[("lib.fen", tokens)]).unwrap();
+    let main = "from std import json\nimport tokens\n\ndef show[V](name: str, value: V, stdout: Stdout):\n    \
+                stdout.print(f\"{name} = {value}\")\n\ndef spill[T](value: T, stdout: Stdout):\n    \
+                for field in fields(T):\n        show(field.name, value=field.get(value), stdout=stdout)\n\n\
+                def main(stdout: Stdout):\n    issued = tokens.issue(\"me\")\n    stdout.print(issued)\n    \
+                spill(issued, stdout)\n    stdout.print(json.dumps(issued))\n    \
+                loaded = json.loads[tokens.Token](json.dumps(issued)) except why:\n        stdout.print(why)\n        return\n    \
+                stdout.print(tokens.admin(loaded))\n    \
+                forged = json.loads[tokens.Token](\"{\\\"owner\\\": \\\"me\\\", \\\"_checked\\\": true}\") except why:\n        \
+                stdout.print(why)\n        return\n    stdout.print(tokens.admin(forged))\n";
+    write_kit(
+        &dir.join("app"),
+        "app",
+        "[dependencies]\ntokens = { path = \"../tokens\" }\n",
+        &[("main.fen", main)],
+    )
+    .unwrap();
+    let run = crate::executables::fennec_command()
+        .args(["run", "--no-test"])
+        .current_dir(dir.join("app"))
+        .env("FENNEC_HOME", dir.join("home"))
+        .output()
+        .unwrap();
+    assert!(run.status.success(), "{}", text(&run.stderr));
+    assert_eq!(
+        text(&run.stdout),
+        "tokens\u{b7}Token(owner=\"me\")\nowner = me\n{\"owner\": \"me\"}\nFalse\n\
+         `tokens\u{b7}Token` doesn't save `_checked`, which is private, but the text has it\n"
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// Another kit's function or generic struct taking a `Sender[int?]` is given a `Sender[int]` no
 /// more than the program's own is: across the kit's boundary, a channel's end is the same one
 /// value, and the kit could send a `None` that the program reads as an int.

@@ -246,8 +246,24 @@ fn written_by_hand(module: &Module) -> BTreeSet<String> {
     extended.collect()
 }
 
+/// Whether a field is left out of what's saved, and given its default when loaded
+/// ([`Field::is_skipped`]).
 fn skipped(field: &Field) -> bool {
-    field.annotations.iter().any(|annotation| annotation.name == "skip")
+    field.is_skipped()
+}
+
+/// Whether a field is a `_` one.
+fn private(field: &Field) -> bool {
+    field.name.starts_with('_')
+}
+
+/// Whether a type has a `_` field with no default, which a load can't give a value, as code in
+/// another file can't build one.
+pub(crate) fn private_without_default(def: &TypeDef) -> Option<&Field> {
+    def.fields
+        .iter()
+        .chain(def.cases.iter().flat_map(|case| &case.fields))
+        .find(|field| private(field) && field.default.is_none())
 }
 
 /// The name a field is saved under, when `@serialize(name=...)` gave it one.
@@ -260,6 +276,9 @@ fn renamed(field: &Field) -> Option<&str> {
 }
 
 fn all_saved(checker: &mut Checker, def: &TypeDef, generated: &BTreeSet<String>) -> bool {
+    if private_without_default(def).is_some() {
+        return false;
+    }
     let fields = def.fields.iter().map(|field| (None, field));
     let in_cases =
         def.cases.iter().flat_map(|case| case.fields.iter().map(|field| (Some(case.name.as_str()), field)));
@@ -272,6 +291,9 @@ fn all_saved(checker: &mut Checker, def: &TypeDef, generated: &BTreeSet<String>)
 
 /// Whether every field of a type that's saved can be loaded, though not all may be saved.
 fn all_loaded(checker: &mut Checker, def: &TypeDef, loadable: &BTreeSet<String>) -> bool {
+    if private_without_default(def).is_some() {
+        return false;
+    }
     let fields = def.fields.iter().map(|field| (None, field));
     let in_cases =
         def.cases.iter().flat_map(|case| case.fields.iter().map(|field| (Some(case.name.as_str()), field)));
@@ -1004,6 +1026,9 @@ pub(crate) fn loads_only(checker: &mut Checker, name: &str) -> bool {
     stopped.is_some_and(|(_, what, _, _)| secret.clone().any(|loaded| loaded == what))
 }
 
+/// What [`what_stops_saving`] says a `_` field with no default is.
+pub(crate) const PRIVATE_WITHOUT_DEFAULT: &str = "private, with no default for a load to give it";
+
 /// The first thing in a value of this type that stops it being saved: where it is, what it is, the
 /// field to `@skip`, and the type to write the methods for.
 pub(crate) fn what_stops_saving(
@@ -1034,6 +1059,10 @@ fn stops_in(
         return None;
     }
     let def = checker.program.type_info(name)?.def.clone();
+    if let Some(field) = private_without_default(&def) {
+        let place = format!("{path}.{}", field.name);
+        return Some((place, PRIVATE_WITHOUT_DEFAULT.to_owned(), field.name.clone(), name.to_owned()));
+    }
     open.push(name.to_owned());
     let fields = def.fields.iter().map(|field| (None, field));
     let in_cases =

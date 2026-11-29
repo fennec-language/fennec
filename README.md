@@ -54,10 +54,16 @@ def main(stdout: Stdout):
 
 ## Try it
 
-Once a release is out, this installs the newest one for macOS or Linux into `~/.fennec`, checked against the release's checksums. `FENNEC_VERSION=v0.1.0` in front of `sh` picks a version.
+Once a release is out, this installs the launcher, `fennec`, into `~/.fennec/bin`, checked against the release's checksums, and then the newest Fennec through it, which the launcher checks is signed by the release keys. From then on `fennec` runs the version each kit pins, and installs one the first time a kit asks for it. On macOS or Linux:
 
 ```bash
 curl -fsSL https://fennec-lang.dev/install.sh | sh
+```
+
+On Windows, in PowerShell:
+
+```powershell
+irm https://fennec-lang.dev/install.ps1 | iex
 ```
 
 Until then, install it from a checkout of this repository. It needs three things first:
@@ -66,7 +72,7 @@ Until then, install it from a checkout of this repository. It needs three things
 - Rust, through [rustup](https://rustup.rs), which installs the version this repository pins by itself;
 - a C compiler, for the runtime's C parts: `sudo apt install build-essential` on Debian or Ubuntu, `sudo dnf install gcc` on Fedora, or `xcode-select --install` on macOS.
 
-On Windows, work in WSL, or build in the checkout with Rust's gnullvm toolchain and llvm-mingw as [CONTRIBUTING.md](CONTRIBUTING.md) says: `install.sh` is for macOS and Linux.
+On Windows, build in the checkout with Rust's gnullvm toolchain and llvm-mingw as [CONTRIBUTING.md](CONTRIBUTING.md) says.
 
 This builds `fennec` for release with every runtime library it links programs with, from the same source, and LLVM's tools, as the toolchain `dev` in `~/.fennec/toolchains`. It installs the launcher as the `fennec` in `~/.fennec/bin`, which runs `dev` outside a kit and in the kits `fennec new` makes. Run it again after pulling:
 

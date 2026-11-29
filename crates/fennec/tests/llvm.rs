@@ -21591,12 +21591,15 @@ fn hashing_a_password_in_a_task_parks_it() -> std::io::Result<()> {
         .output_before(FENNEC_DEADLINE)?;
     assert!(built.status.success(), "{shape}: {}", String::from_utf8_lossy(&built.stderr));
     for threads in ["1", "4", "16"] {
+        // Hashing a password is costly by design, and under the sanitizer the runtime's hashing is
+        // checked too: on CI's runner one run of the three used all of a minute's CPU time, in one
+        // CI run of three.
         let ended = Command::new(&executable)
             .env("FENNEC_AUDIT", "1")
             .env("FENNEC_COUNTS", "1")
             .env("FENNEC_THREADS", threads)
             .env_remove("FENNEC_AUDIT_SELFTEST")
-            .output_limited(crate::executables::PROGRAM_DEADLINE, std::time::Duration::from_secs(120))?;
+            .output_limited(cpu_with_the_sanitizers_cost(), std::time::Duration::from_secs(120))?;
         let (printed, said) =
             (String::from_utf8_lossy(&ended.stdout), String::from_utf8_lossy(&ended.stderr));
         assert_eq!(ended.status.code(), Some(0), "on {threads} threads: {printed}{said}");
@@ -34615,13 +34618,20 @@ fn a_value_millions_deep_is_compared_written_and_sent() -> std::io::Result<()> {
                   in a task: True False 20888916 True True\n\
                   3000000 True False 64888916 True True 3000000\n\
                   in a task: True False 64888916 True True\n";
-    // Under AddressSanitizer, which only CI's sanitizer jobs run, five minutes of CPU time: the
-    // sanitizer checks every read and write of the program and its runtime, and on CI's runner
-    // this program took 74 seconds by itself, and past 120 among the other tests. Without the
-    // sanitizer it runs within the minute a program gets, which every other job holds it to.
-    let asan = std::env::var_os("FENNEC_SANITIZE").is_some_and(|kind| kind == "address");
-    let cpu = if asan { std::time::Duration::from_mins(5) } else { crate::executables::PROGRAM_DEADLINE };
-    prints_with_nothing_left_within(&dir, &program, wanted, &["4"], cpu)
+    // On CI's runner, under the sanitizer, this program took 74 seconds of CPU time by itself,
+    // and past 120 among the other tests.
+    prints_with_nothing_left_within(&dir, &program, wanted, &["4"], cpu_with_the_sanitizers_cost())
+}
+
+/// The CPU time a program gets that was measured to need more under `AddressSanitizer`: five
+/// minutes there, which only CI's sanitizer jobs run, as the sanitizer checks every read and write
+/// of the program and its runtime. Everywhere else it's the minute every program gets.
+fn cpu_with_the_sanitizers_cost() -> std::time::Duration {
+    if std::env::var_os("FENNEC_SANITIZE").is_some_and(|kind| kind == "address") {
+        std::time::Duration::from_mins(5)
+    } else {
+        crate::executables::PROGRAM_DEADLINE
+    }
 }
 
 /// A dict's key that holds blocks is hashed by what it holds, which the runtime reads into a tree

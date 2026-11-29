@@ -648,6 +648,42 @@ def read_body(connection: Connection, written: str, timeout: Duration) -> BodyRe
     if len(body) < length: return .Refused(status=400, reason="the body ended early")
     return .Read(body=body)
 
+## A request's body, framed by its `content-length`, `written`, or by its `transfer-encoding`,
+## `coding`, as a request of HTTP `version` may frame it. Both, or a coding that isn't plainly
+## `chunked`, is where two servers in a row disagree on where the body ends: one goes by the
+## length and one by the chunks, and a request hides in what's left. HTTP/1.0 has no
+## transfer-encoding, so one there is framing gone wrong (RFC 9112, 6.1).
+def framed_body(
+    connection: Connection,
+    version: str,
+    written: str?,
+    coding: str?,
+    timeout: Duration,
+) -> BodyRead fails NetError:
+    if coding is None:
+        if written is None: return .Read(body=bytes([]))
+        return read_body(connection, written, timeout)?
+    if written is not None:
+        return .Refused(status=400, reason="there's both a transfer-encoding and a content-length")
+    if version != "HTTP/1.1":
+        return .Refused(status=400, reason="an HTTP/1.0 request has no transfer-encoding")
+    match coded(coding):
+        case .Chunked:
+            pass
+        case .Unknown:
+            return .Refused(status=501, reason="the only transfer-encoding taken is `chunked`")
+        case .Unframed:
+            return .Refused(status=400, reason="a request's transfer-encoding ends with `chunked`")
+    read = read_chunked(connection, timeout) except error:
+        match error:
+            case .Other(reason=reason):
+                if reason == BARE_LINE_FEED:
+                    return .Refused(status=400, reason="a line ended without a carriage return")
+            case _:
+                pass
+        fail error
+    return read
+
 ## How a request's body is framed by its `transfer-encoding`: in chunks, by a coding as well that
 ## the server doesn't undo, or with no end it could find, as when `chunked` isn't last.
 enum Coding:
@@ -851,41 +887,17 @@ def read_request(
                 pass
         headers[name] = value
     mut body = bytes([])
-    if coding is not None:
-        # Both, or a coding that isn't plainly `chunked`, is where two servers in a row disagree on
-        # where the body ends: one goes by the length and one by the chunks, and a request hides
-        # in what's left. HTTP/1.0 has no transfer-encoding, so one there is framing gone wrong
-        # (RFC 9112, 6.1).
-        if sent_length is not None:
-            return .Bad(status=400, reason="there's both a transfer-encoding and a content-length")
-        if start_line.version != "HTTP/1.1":
-            return .Bad(status=400, reason="an HTTP/1.0 request has no transfer-encoding")
-        match coded(coding):
-            case .Chunked:
-                pass
-            case .Unknown:
-                return .Bad(status=501, reason="the only transfer-encoding taken is `chunked`")
-            case .Unframed:
-                return .Bad(status=400, reason="a request's transfer-encoding ends with `chunked`")
-        read = read_chunked(connection, timeout) except error:
-            match error:
-                case .Other(reason=reason):
-                    if reason == BARE_LINE_FEED:
-                        return .Bad(status=400, reason="a line ended without a carriage return")
-                case _:
-                    pass
-            fail error
-        match read:
-            case .Read(chunks):
-                body = chunks
-            case .Refused(status, reason):
-                return .Bad(status=status, reason=reason)
-    if sent_length is not None:
-        match read_body(connection, sent_length, timeout)?:
-            case .Read(read):
-                body = read
-            case .Refused(status, reason):
-                return .Bad(status=status, reason=reason)
+    match framed_body(
+        connection,
+        start_line.version,
+        written=sent_length,
+        coding=coding,
+        timeout=timeout,
+    )?:
+        case .Read(read):
+            body = read
+        case .Refused(status, reason):
+            return .Bad(status=status, reason=reason)
     if host is not None:
         headers["host"] = host
     keep = asked != "close" if start_line.version == "HTTP/1.1" else asked == "keep-alive"

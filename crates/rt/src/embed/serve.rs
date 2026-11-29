@@ -825,6 +825,7 @@ static OPEN: AtomicUsize = AtomicUsize::new(0);
 /// The fewest files a server keeps for its tasks, below the most the process may open: a handler
 /// opening a file, a database or a connection of its own has these, however many clients hold
 /// connections.
+#[cfg(unix)]
 const FILES_KEPT: usize = 16;
 
 /// How many connections the program's servers may hold before each new one makes room, from the

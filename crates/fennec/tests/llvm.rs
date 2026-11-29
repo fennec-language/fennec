@@ -11119,6 +11119,97 @@ def main(stdout: Stdout):
     prints_with_nothing_left(&dir, &program, "refused 0\nrefused 20\nrefused 40\ndone\n", &["1", "8"])
 }
 
+/// What a struct or a closure holds is let go of when it's freed under a write lock, wherever what
+/// it holds is: in the thread's own table, behind the lock's, or in another value's locked with it
+/// (#2768). Each loop gives a name anew under a write lock, 200 times. A chain of boxed nodes, read
+/// out of a `shared` value into a local. A closure holding what it read. And two values locked
+/// together, each given a new chain. Before, the freed struct's planned walk looked only in the
+/// current table, and each turn left its blocks for good: 600 in the first, 200 in the second, and
+/// 1,200 in the third, in the second value's table, where the run's count didn't look either.
+#[test]
+fn what_a_struct_freed_under_a_write_lock_holds_is_let_go_of_wherever_it_is() -> std::io::Result<()> {
+    if !ready() || !crate::executables::threads_runtime_built() {
+        return Ok(());
+    }
+    let dir = folder("freed_under_a_write_lock")?;
+    let program = dir.join("freed_under_a_write_lock.fen");
+    std::fs::write(
+        &program,
+        r#"from std.concurrent import Crashed
+
+struct Node:
+    name: str
+    next: Node?
+
+struct Holder:
+    chain: Node
+    count: int
+
+struct Room:
+    name: str
+    seen: list[str]
+
+def told(stdout: Stdout):
+    stdout.print("a task ran")
+
+def chain(label: str, turn: int) -> Node:
+    first = f"{label} {turn}, a first node long enough to need a block"
+    second = f"{label} {turn}, a second node long enough to need a block"
+    return Node(name=first, next=Node(name=second, next=None))
+
+def main(stdout: Stdout) fails Crashed:
+    with launch(() => told(stdout))?:
+        pass
+    shared holder = Holder(chain=chain("in", turn=0), count=0)
+    mut mine = chain("mine", turn=0)
+    mut read = 0
+    for turn in range(200):
+        lock holder as ref current:
+            mine = current.chain
+            current.count += 1
+        read += len(mine.name)
+    shared room = Room(name="a room, long enough to need a block", seen=["one string long enough to need a block"])
+    own = ["a string of main's own, long enough to need a block"]
+    mut names = () => own
+    for turn in range(200):
+        lock room as ref here:
+            kept = here.seen
+            names = () => kept
+            here.name = f"turn {turn}, long enough to need a block of its own"
+        read += len(names())
+    shared first = Holder(chain=chain("first", turn=0), count=0)
+    shared second = Holder(chain=chain("second", turn=0), count=0)
+    for turn in range(200):
+        lock first, second as ref one, ref two:
+            one.chain = chain("first", turn=turn)
+            two.chain = chain("second", turn=turn)
+            one.count += 1
+    lock first, second as one, two:
+        stdout.print(read, one.count, len(one.chain.name), len(two.chain.name))
+"#,
+    )?;
+    let wanted = "a task ran\n9400 200 51 52\n";
+    // Under a heap audit too, which reads what a `shared` value's table holds as it goes.
+    if crate::executables::audited_runtimes_built() {
+        let executable = dir.join("audited");
+        let built = crate::executables::fennec_command()
+            .args(["build", "--llvm"])
+            .arg(&program)
+            .arg("-o")
+            .arg(&executable)
+            .env("FENNEC_HOME", &dir)
+            .env("FENNEC_AUDIT", "1")
+            .env("FENNEC_NO_DAEMON", "1")
+            .output_before(FENNEC_DEADLINE)?;
+        assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+        let audited = Command::new(&executable).env("FENNEC_AUDIT", "1").output_within()?;
+        let said = String::from_utf8_lossy(&audited.stderr);
+        assert_eq!(audited.status.code(), Some(0), "under a heap audit: {said}");
+        assert_eq!(String::from_utf8_lossy(&audited.stdout), wanted, "under a heap audit");
+    }
+    prints_with_nothing_left(&dir, &program, wanted, &["1", "4"])
+}
+
 /// Builds `program` in both builds and runs it at each count of `threads` under `FENNEC_COUNTS`:
 /// it prints `wanted`, and has no block left live at the end, so nothing it holds was let go of
 /// too soon or kept too long.

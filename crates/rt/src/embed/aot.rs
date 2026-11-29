@@ -476,7 +476,41 @@ fn report_counts(counts: &heap::Counts, live: usize) {
         strays => format!("{said} stray_frees {strays}"),
     };
     // The runtime's own blocks, and native code's, which its table doesn't hold.
-    let _ = writeln!(std::io::stderr(), "{said} live {}", live + native_left() + left_on_workers());
+    let live = live + native_left() + left_on_workers() + left_in_tables();
+    let _ = writeln!(std::io::stderr(), "{said} live {live}");
+}
+
+/// The blocks `shared` values' tables were left holding, unreached, when they went, in a run that
+/// counts or audits. A table goes whole, so without this a block left in one would end a run with
+/// `live 0`, however many there were (#2768).
+static LEFT_IN_TABLES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// How many blocks `shared` values' tables were left holding when they went.
+fn left_in_tables() -> usize {
+    LEFT_IN_TABLES.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// The `shared` value at `cell` went, its table holding `left`, blocks nothing in it reached: each
+/// is counted for `live`, and under a heap audit said, and the run ends with the audit's exit code.
+pub(super) fn left_in_a_table(cell: u64, left: &[u64]) {
+    if left.is_empty() {
+        return;
+    }
+    LEFT_IN_TABLES.fetch_add(left.len(), std::sync::atomic::Ordering::Relaxed);
+    #[cfg(feature = "audit")]
+    if std::env::var_os("FENNEC_AUDIT").is_some() {
+        let mut said = format!(
+            "heap audit: the `shared` value at {cell:#x} went with {} blocks in its table that nothing in it held\n",
+            left.len()
+        );
+        for address in left.iter().take(20) {
+            let _ = writeln!(said, "  a block at {address:#x}");
+        }
+        let _ = std::io::stderr().write_all(said.as_bytes());
+        AUDIT_FAILED.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+    #[cfg(not(feature = "audit"))]
+    let _ = cell;
 }
 
 /// The line `report_counts` writes, given how many `parallel` calls native code made and how many

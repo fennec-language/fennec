@@ -11210,6 +11210,80 @@ def main(stdout: Stdout) fails Crashed:
     prints_with_nothing_left(&dir, &program, wanted, &["1", "4"])
 }
 
+/// A crash under a write lock lets go of what the lock's block made, and keeps everything the value
+/// still holds once its changes are put back (#2768). The block makes a list and puts it inside a
+/// list the value held before the lock, beside the lists that were there, and crashes. Then two
+/// values locked together, the block handing a new list from one to the other, and crashing. After
+/// each crash, every list each value held before reads back whole. Before, each crash under a lock
+/// left what its block had made in the value's table for as long as the value lived.
+#[test]
+fn a_crash_under_a_lock_lets_go_of_what_its_block_made_and_keeps_what_the_value_holds() -> std::io::Result<()>
+{
+    if !ready() || !crate::executables::threads_runtime_built() {
+        return Ok(());
+    }
+    let dir = folder("crash_under_a_lock_lets_go")?;
+    let program = dir.join("crash_under_a_lock_lets_go.fen");
+    std::fs::write(
+        &program,
+        r#"from std.concurrent import Crashed
+
+struct Shelf:
+    rows: list[list[str]]
+    name: str
+
+def row(label: str, n: int) -> list[str]:
+    return [f"{label} {n}, long enough to need a block of its own", f"{label} {n}, its second"]
+
+## A new row put among the rows the shelf held before the lock, then a crash.
+def crash_after_adding(shelf: shared Shelf, n: int):
+    lock shelf as ref held:
+        made = row("made under the lock", n)
+        held.rows.append(made)
+        held.name = f"renamed under the lock {n}, long enough to need a block"
+        at = [0]
+        held.rows[0] = row("never kept", at[n])
+
+## A new row made in one shelf's block handed to the other, then a crash.
+def crash_after_handing(one: shared Shelf, two: shared Shelf, n: int):
+    lock one, two as ref first, ref second:
+        made = row("handed across", n)
+        second.rows.append(made)
+        first.rows.append(second.rows[0])
+        at = [0]
+        first.name = second.name + f"{at[n]}"
+
+def crashed(one: shared Shelf, two: shared Shelf, n: int, both: bool) fails Crashed:
+    if both:
+        with launch(() => crash_after_handing(one, two=two, n=n)) as task:
+            pass
+    else:
+        with launch(() => crash_after_adding(one, n=n)) as task:
+            pass
+
+def shown(shelf: shared Shelf) -> str:
+    lock shelf as held:
+        return f"{len(held.rows)} {held.rows[0][0]} {held.rows[len(held.rows) - 1][1]} {held.name}"
+
+def main(stdout: Stdout):
+    shared one = Shelf(rows=[row("first", 0), row("first", 1)], name="the first shelf, long enough to need a block")
+    shared two = Shelf(rows=[row("second", 0)], name="the second shelf, long enough to need a block")
+    before = (shown(one), shown(two))
+    mut crashes = 0
+    for n in range(1, 41):
+        crashed(one, two=two, n=n, both=n % 2 == 0) except Crashed():
+            crashes += 1
+    stdout.print(crashes, (shown(one), shown(two)) == before)
+    stdout.print(shown(one))
+    stdout.print(shown(two))
+"#,
+    )?;
+    let wanted = "40 True\n2 first 0, long enough to need a block of its own first 1, its second the first shelf, \
+                  long enough to need a block\n1 second 0, long enough to need a block of its own second 0, its \
+                  second the second shelf, long enough to need a block\n";
+    prints_with_nothing_left(&dir, &program, wanted, &["1", "4"])
+}
+
 /// Builds `program` in both builds and runs it at each count of `threads` under `FENNEC_COUNTS`:
 /// it prints `wanted`, and has no block left live at the end, so nothing it holds was let go of
 /// too soon or kept too long.

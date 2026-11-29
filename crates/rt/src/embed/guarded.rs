@@ -76,6 +76,9 @@ static TABLES: LazyLock<Mutex<Slots>> = LazyLock::new(|| Mutex::new(Slots::defau
 static GONE: AtomicU64 = AtomicU64::new(0);
 
 thread_local! {
+    /// The `shared` values whose write lock this thread is leaving by a crash: what's in their table
+    /// that nothing in it reaches is let go of as the table goes back.
+    static SWEPT: RefCell<Vec<u64>> = const { RefCell::new(Vec::new()) };
     /// The tables this thread has asked for, so each lock doesn't wait on every other thread's to find
     /// its table, as of how many values had gone.
     static KNOWN: RefCell<(u64, Slots)> = RefCell::new((0, Slots::default()));
@@ -500,8 +503,15 @@ pub extern "C" fn shared_leave(cell: i64, write: i64) -> i64 {
         if write != 0 {
             // The table leaves this thread only for its slot: with none, it stays, and what it holds
             // with it, rather than going with nowhere to be put back.
+            let swept = SWEPT.with_borrow_mut(|swept| {
+                let at = swept.iter().position(|cell| *cell == address);
+                at.map(|at| swept.swap_remove(at)).is_some()
+            });
             let left = with_slot(address, |slot| {
-                let table = state.heap.leave_table();
+                let mut table = state.heap.leave_table();
+                if swept {
+                    sweep(state, &mut table, address);
+                }
                 *slot.held.write().unwrap_or_else(PoisonError::into_inner) = Held::Free(table);
             });
             left.ok_or_else(|| gone_while_held(address))?;
@@ -662,7 +672,7 @@ pub(super) fn free_table(state: &mut State, cell: u64) {
         Held::Taken => return,
     };
     if state.heap.counting() || std::env::var_os("FENNEC_AUDIT").is_some() {
-        super::aot::left_in_a_table(cell, &unreached(state, &table, cell));
+        super::aot::left_in_a_table(cell, &unreached(state, &table, vec![cell]));
     }
     let mut handles = Vec::new();
     for block in table.into_blocks() {
@@ -679,25 +689,62 @@ pub(super) fn free_table(state: &mut State, cell: u64) {
     }
 }
 
-/// The blocks in a `shared` value's table that nothing reaches from its own block at `cell`: each
-/// one a block the value no longer holds that was never freed. The table goes whole, so without
-/// this, what it was left holding would go unseen, by the run's counts and its heap audit alike,
-/// however much it grew while the value lived (#2768).
-fn unreached(state: &State, table: &Table, cell: u64) -> Vec<u64> {
+/// Has the write lock of the `shared` value at `cell` let go, as it's left, of what's in its table
+/// that nothing in it reaches: the lock's being left by a crash.
+pub(super) fn sweep_on_leave(cell: u64) {
+    SWEPT.with_borrow_mut(|swept| swept.push(cell));
+}
+
+/// Lets go of each block in the table of the `shared` value at `cell` that nothing in it reaches,
+/// with a count of each handle such a block holds. A crash under the value's write lock leaves what
+/// the lock's block made, and its frames held, in the table, where nothing else would ever free it:
+/// a server whose handler crashed under a lock grew by that each time (#2768).
+fn sweep(state: &mut State, table: &mut Table, cell: u64) {
+    // What a block in another table this thread holds reaches is kept too, however it came to be
+    // held there: the walk mustn't free what's still held.
+    let mut roots = vec![cell];
+    for held in state.heap.tables_held() {
+        for block in held.all() {
+            let mut children = Vec::new();
+            super::heap::children_into(state, block, &mut children);
+            roots.extend(
+                children
+                    .into_iter()
+                    .filter(|child| usize::try_from(*child).is_ok_and(|at| table.get(at).is_some())),
+            );
+        }
+    }
+    let mut handles = Vec::new();
+    for address in unreached(state, table, roots) {
+        let Some(block) = usize::try_from(address).ok().and_then(|at| table.remove(at)) else { continue };
+        let mut places = Vec::new();
+        if super::heap::child_places(state, &block, &mut places).is_ok() {
+            handles.extend(
+                places.iter().filter_map(|place| block.get(*place).copied()).filter(|held| is_handle(*held)),
+            );
+        }
+        state.heap.recycle(block);
+    }
+    for handle in handles {
+        release_handle(state, handle);
+    }
+}
+
+/// The blocks in a `shared` value's table that nothing reaches from `roots`: its own block, and
+/// for a sweep what other tables hold of it. Each is a block the value no longer holds that was
+/// never freed. The table goes whole, so without this, what it was left holding would go unseen, by
+/// the run's counts and its heap audit alike, however much it grew while the value lived (#2768).
+fn unreached(state: &State, table: &Table, roots: Vec<u64>) -> Vec<u64> {
     let mut reached = std::collections::HashSet::new();
-    let mut walk = vec![cell];
-    let mut places = Vec::new();
+    let mut walk = roots;
+    // What freeing a block lets go of, as the heap audit reads it: strings a struct holds in its
+    // header words too, which a copy's places leave out.
     while let Some(address) = walk.pop() {
         if !reached.insert(address) {
             continue;
         }
         let Some(block) = usize::try_from(address).ok().and_then(|at| table.get(at)) else { continue };
-        places.clear();
-        if super::heap::child_places(state, block, &mut places).is_ok() {
-            walk.extend(
-                places.iter().filter_map(|place| block.get(*place).copied()).filter(|held| *held != 0),
-            );
-        }
+        super::heap::children_into(state, block, &mut walk);
     }
     table
         .all()

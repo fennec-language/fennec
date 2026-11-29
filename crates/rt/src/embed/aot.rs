@@ -475,14 +475,21 @@ fn report_counts(counts: &heap::Counts, live: usize) {
         0 => said,
         strays => format!("{said} stray_frees {strays}"),
     };
+    // What `shared` values' tables were left holding, said apart from `live` until the two leaks
+    // still known in them are fixed (#2815, #2816): every test fails on it all the same, but the
+    // tests of those two, held to what they leave now.
+    let said = match left_in_tables() {
+        0 => said,
+        left => format!("{said} left_in_tables {left}"),
+    };
     // The runtime's own blocks, and native code's, which its table doesn't hold.
-    let live = live + native_left() + left_on_workers() + left_in_tables();
+    let live = live + native_left() + left_on_workers();
     let _ = writeln!(std::io::stderr(), "{said} live {live}");
 }
 
 /// The blocks `shared` values' tables were left holding, unreached, when they went, in a run that
-/// counts or audits. A table goes whole, so without this a block left in one would end a run with
-/// `live 0`, however many there were (#2768).
+/// counts or audits. A table goes whole, so without this a block left in one went unseen, however
+/// many there were (#2768). Said as `left_in_tables` on the counts line.
 static LEFT_IN_TABLES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 /// How many blocks `shared` values' tables were left holding when they went.
@@ -491,7 +498,7 @@ fn left_in_tables() -> usize {
 }
 
 /// The `shared` value at `cell` went, its table holding `left`, blocks nothing in it reached: each
-/// is counted for `live`, and under a heap audit said, and the run ends with the audit's exit code.
+/// is counted as `left_in_tables`, and under a heap audit said, and the run ends with the audit's exit code.
 pub(super) fn left_in_a_table(cell: u64, left: &[u64]) {
     if left.is_empty() {
         return;

@@ -989,7 +989,9 @@ jobs:
       NIGHTLY: nightly-2026-10-15
       FENNEC_EXPECT_LLVM: 1
       FENNEC_SANITIZE: address
-      ASAN_OPTIONS: detect_leaks=0:exitcode=86
+      # Each report in a file of its own there, not on the program's standard error, so it fails
+      # the job whatever the test that ran the program checks (`asan-reports.sh`).
+      ASAN_OPTIONS: detect_leaks=0:exitcode=86:log_path=/tmp/fennec-asan/report
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1020,7 +1022,42 @@ jobs:
             nm "$library" > symbols.txt 2> /dev/null || true
             grep -q __asan_report_load symbols.txt || { echo "::error::$library has no AddressSanitizer checks"; exit 1; }
           done
-      - run: cargo test --locked -p fennec --test fennec 'llvm::'
+      # A planted read of freed memory, run under the job's options, has to leave its report in
+      # their folder, so a job whose sanitizer isn't on, or whose reports go elsewhere, fails here.
+      - name: AddressSanitizer writes its reports to files
+        id: reports
+        run: .github/scripts/asan-reports.sh start
+      - name: The LLVM tests
+        if: ${{ !cancelled() && steps.reports.outcome == 'success' }}
+        run: cargo test --locked -p fennec --test fennec 'llvm::'
+      # The tests outside `llvm::` whose programs are meant to fail: the error examples, each held
+      # to its `.err`, failing and crashing `test`s, replays that can't follow their recording,
+      # ranges and workers that fail, and runs that stop. Some only check that a program failed,
+      # and `fennec test` counts a test the sanitizer stopped as one that failed, so the files
+      # are what show a report there.
+      - name: The tests whose programs fail, outside the LLVM tests
+        if: ${{ !cancelled() && steps.reports.outcome == 'success' }}
+        run: |
+          set -o pipefail
+          status=0
+          cargo test --locked -p fennec --test fennec -- \
+            executables:: replay:: parallel:: unchanged_tests:: reached_runs:: projects:: \
+            cli::run_exits_with_1_when_the_program_fails \
+            cli::main_gives_back_its_exit_code_on_every_engine \
+            cli::what_a_built_program_wrote_before_it_ended_is_there_after_it \
+            cli::run_stops_runaway_recursion_with_an_error \
+            cli::a_run_whose_program_a_signal_ends_says_so \
+            cli::a_failing_cleanup_is_a_note_on_the_blocks_failure \
+            cli::a_failure_names_the_folder_and_quotes_the_text_its_run_was_given \
+            cli::test_fails_when_a_test_fails \
+            cli::test_shrinks_and_replays_property_failures \
+            cli::an_assert_that_something_fails_says_what_really_happened \
+            cli::a_bench_only_runs_for_fennec_bench | tee failing.txt || status=$?
+          .github/scripts/floor.sh --tests ci-asan-failing/tests failing.txt || status=1
+          exit "$status"
+      - name: No program was stopped by AddressSanitizer
+        if: ${{ !cancelled() && steps.reports.outcome == 'success' }}
+        run: .github/scripts/asan-reports.sh check
 
   # Every example and kernel builds natively, links against the runtime, and prints what it
   # should, on one thread and on several.

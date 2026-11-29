@@ -85,3 +85,4 @@ ci-workers/runs                     51      runs            # 204 (the floor was
 ci-tsan/runs                        60      runs            # 231 (the floor tsan-programs.sh had)
 ci-tsan-programs/programs           4       inputs          # 17 to 20
 ci-server-tsan                      1       tests           # provisional: not counted before
+ci-asan-failing/tests               140     tests           # provisional: 175 on the Mac

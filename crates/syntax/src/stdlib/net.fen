@@ -604,13 +604,7 @@ def answer_all[E: Worded](
                 # A server draining answers this request, then closes. It's asked once the handler
                 # is done, so the answer in flight when the drain starts says it closes.
                 still = keep and not connection.draining()
-                write_response(
-                    connection,
-                    answer,
-                    still,
-                    request.method == "HEAD",
-                    timeout,
-                )?
+                write_response(connection, answer, still, request.method == "HEAD", timeout)?
                 if not still:
                     connection.close()
                     return

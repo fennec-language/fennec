@@ -19985,8 +19985,9 @@ def main(stdout: Stdout, clock: Clock):
 }
 
 /// A server built on the runtime `threads` names, `"1"` with threads and `"0"` without, serving
-/// HTTP until the program's asked to stop, with 2 seconds' grace. Gives it running, the port it
-/// listens on, and what it prints after.
+/// HTTP until the program's asked to stop, with 2 seconds' grace. It answers with the request's
+/// path, `/slow` after a second's work. Gives it running, the port it listens on, and what it
+/// prints after.
 #[cfg(unix)]
 fn stopping_server(
     threads: &str,
@@ -20001,13 +20002,14 @@ fn stopping_server(
         &program,
         "from std.net import Request, Response
 
-def respond(request: Request) -> Response:
+def respond(request: Request, clock: Clock) -> Response:
+    if request.path == \"/slow\": clock.sleep(1s)
     return Response(status=200, body=request.path.encode())
 
-def main(net: Net, signals: Signals, stdout: Stdout):
+def main(net: Net, signals: Signals, clock: Clock, stdout: Stdout):
     with net.listen(0)? as server:
         stdout.print(server.port)
-        server.serve(respond, timeout=60s, until=signals, grace=2s)
+        server.serve((request) => respond(request, clock), timeout=60s, until=signals, grace=2s)
     stdout.print(\"stopped\")
 ",
     )?;
@@ -20149,6 +20151,35 @@ fn a_server_serving_until_signals_drains_when_asked() -> std::io::Result<()> {
     let mut cut = Vec::new();
     let _ = stuck.read_to_end(&mut cut);
     assert!(cut.is_empty(), "{}", String::from_utf8_lossy(&cut));
+    stopped_cleanly(server, printed)?;
+    std::fs::remove_dir_all(&dir)?;
+    Ok(())
+}
+
+/// The answer to a request whose handler is at work when the server's asked to stop says the
+/// connection closes, as it then does (HTTP audit, 2026-11-29). Before, whether to keep it was
+/// settled before the handler ran: the answer said nothing of closing, and the connection closed
+/// under a client told it could ask again.
+#[cfg(unix)]
+#[test]
+fn a_server_asked_to_stop_mid_answer_says_it_closes() -> std::io::Result<()> {
+    use std::io::{Read, Write};
+    if !ready() {
+        return Ok(());
+    }
+    let (dir, server, port, printed) = stopping_server("1", "server_until_mid_answer")?;
+    let mut working = connected(port)?;
+    working.write_all(b"GET /slow HTTP/1.1\r\n\r\n")?;
+    serving(&dir.join("live"), 1);
+    // Well into the handler's second of work.
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    terminate(&server)?;
+    let mut answered = Vec::new();
+    working.read_to_end(&mut answered)?;
+    assert_eq!(
+        String::from_utf8_lossy(&answered),
+        "HTTP/1.1 200 OK\r\ncontent-length: 5\r\nconnection: close\r\n\r\n/slow"
+    );
     stopped_cleanly(server, printed)?;
     std::fs::remove_dir_all(&dir)?;
     Ok(())

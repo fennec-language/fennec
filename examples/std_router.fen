@@ -90,7 +90,8 @@ test "a server answers through its router"(net: Net):
         with net.connect("localhost", server.port)? as client:
             client.write("GET /notes/42 HTTP/1.1\r\n\r\n")?
             client.write("PATCH /notes/42 HTTP/1.1\r\nconnection: close\r\n\r\n")?
-            server.serve(made())
+            router = made()
+            server.serve((request) => router.respond(request))
             answers = "\n".join(list(client.lines()?))
             assert "note 42HTTP/1.1 405" in answers
             assert "allow: DELETE, GET" in answers

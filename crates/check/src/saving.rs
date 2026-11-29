@@ -204,9 +204,13 @@ pub(crate) fn uses_saving(module: &Module) -> bool {
     // Read where they are: copying a module of 200,000 lines to walk it cost more than the walk.
     fennec_syntax::read::exprs(module, &mut |expr| {
         named |= match &expr.kind {
-            ExprKind::Name(name) => SAVING_NAMES.contains(&name.as_str()),
-            // `response.json[T]()` reads what an HTTP call gave back as a `T`.
-            ExprKind::Attr { name, .. } => SAVING_NAMES.contains(&name.as_str()) || name == "json",
+            // `json_response(value)` writes a handler's answer as JSON.
+            ExprKind::Name(name) => SAVING_NAMES.contains(&name.as_str()) || name == "json_response",
+            // `response.json[T]()` reads what an HTTP call gave back as a `T`, and
+            // `net.json_response(value)` is the answer written as JSON.
+            ExprKind::Attr { name, .. } => {
+                SAVING_NAMES.contains(&name.as_str()) || name == "json" || name == "json_response"
+            }
             // `net.post(url, json=value)` writes the value as JSON.
             ExprKind::Call { args, .. } => args.iter().any(|arg| arg.name.as_deref() == Some("json")),
             _ => false,
@@ -1102,7 +1106,8 @@ mod tests {
     /// Each standard library module with a function or method a program hands a type to save or
     /// load, as `json.loads[Entry]` or a Postgres transaction's `query[Entry]`, is one that turns
     /// saving on, or a program importing only it can't load a plain struct: a Postgres query
-    /// couldn't. `std.net`'s `response.json[T]()` turns it on by its name instead.
+    /// couldn't. `std.net`'s `response.json[T]()` and `json_response(value)` turn it on by their
+    /// names instead.
     #[test]
     fn saving_modules_are_those_taking_a_type() {
         let mut taking = std::collections::BTreeSet::new();
@@ -1124,7 +1129,7 @@ mod tests {
                 })
             };
             for def in functions.into_iter().filter(|def| bounded(def)) {
-                if !(file == "net" && def.name == "json") {
+                if !(file == "net" && (def.name == "json" || def.name == "json_response")) {
                     taking.insert(file);
                 }
             }

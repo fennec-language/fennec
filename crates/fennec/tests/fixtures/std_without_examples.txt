@@ -227,7 +227,6 @@ net: NetError
 net: NetError.message
 net: Packet
 net: Request
-net: Request.text
 net: Response
 net: Response.json
 net: Response.not_found

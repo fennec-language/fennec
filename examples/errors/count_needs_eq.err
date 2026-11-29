@@ -1,4 +1,4 @@
-error: `count` needs `T` to fit `Eq`, but here `T` is a () -> int
+error: `count` needs `T` to fit `Eq`, but here `T` is a () -> int function
  --> examples/errors/count_needs_eq.fen:3:18
   |
 3 |     stdout.print(steps.count(steps[0]))

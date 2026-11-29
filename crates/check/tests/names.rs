@@ -375,7 +375,7 @@ fn a_generic_types_extension_names_its_parameters_and_bounds_make_it_conditional
             "`Point` isn't generic, so its extension takes no type parameters @ extend Point[T]",
             "`Enemy` isn't an interface @ Enemy",
             "can't use `+` on a bool and an int @ Box(item=1).holds(1) + 1",
-            "`holds` needs `T` to fit `Eq`, but here `T` is a () -> int @ Box(item=() => 1).holds(() => 2)",
+            "`holds` needs `T` to fit `Eq`, but here `T` is a () -> int function @ Box(item=() => 1).holds(() => 2)",
             "can't use `+` on an int and a str @ [1, 2].count(2) + \"a\"",
             "this might be None @ [1].index(1)",
         ]

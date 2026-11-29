@@ -1313,6 +1313,12 @@ impl Checker {
         Some(self.program.resolve_in(entry.def.fails.as_ref()?, &generics).unwrap_or(Type::Unknown))
     }
 
+    /// What a function says it gives back, as written, without checking it or noting a caller:
+    /// `Unknown` when it writes nothing.
+    pub(crate) fn written_returns(&self, key: &str) -> Type {
+        self.written_return(key)
+    }
+
     /// A function's parameters as written, without checking it or noting a caller: the same
     /// whether its check is done or not.
     pub(crate) fn declared_params(&self, key: &str) -> Vec<ParamType> {

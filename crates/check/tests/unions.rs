@@ -73,7 +73,7 @@ fn a_union_has_a_method_every_member_has() {
 
 /// A `match` case naming a member narrows the subject to it inside the case, as `is` does: a
 /// method only that member has, or a field of its own, reads there.
-/// A union with a function member, as a server's `Router | (Request) -> Response`: a named
+/// A union with a function member, as `Table | (int) -> str`: a named
 /// function or an arrow goes where it's wanted, an arrow takes its parameters' types from the one
 /// function member, and `case _:` after the other members' cases, or `is` ruling them out, leaves
 /// the function to call. With another member left, it can't be called, and a function that
@@ -103,7 +103,10 @@ fn a_union_with_a_function_member_takes_a_function_and_calls_it_once_narrowed() 
 #[test]
 fn an_arrow_where_a_union_of_two_function_types_goes_names_both() {
     let one = "type Two = (int) -> str | (str) -> str\n\ndef main(stdout: Stdout):\n    held: Two = 5\n    stdout.print(held(1))\n";
-    assert_eq!(problems(one), ["`held` should be a (int) -> str | (str) -> str, but this is an int @ 5"]);
+    assert_eq!(
+        problems(one),
+        ["`held` should be a (int) -> str | (str) -> str function, but this is an int @ 5"]
+    );
     let names = "type Shown = (int) -> str\ntype Measured = (str) -> str\ntype Two = Shown | Measured\n\n\
         def keep(answer: Two) -> Two:\n    return answer\n\n";
     let said = "this arrow could be either `(int) -> str` or `(str) -> str`, so what its parameters are can't be told";

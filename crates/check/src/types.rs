@@ -260,7 +260,7 @@ impl Type {
     }
 
     /// The function type an arrow written where this goes takes its parameters' types from: this,
-    /// or a union's one function member, as `(Request) -> Response` in `Router | (Request) -> Response`.
+    /// or a union's one function member, as `(int) -> str` in `Table | (int) -> str`.
     pub(crate) fn arrow_member(&self) -> Option<Type> {
         match self {
             Type::Arrow(..) => Some(self.clone()),
@@ -654,9 +654,13 @@ impl fmt::Display for Type {
                 let params: Vec<String> = params.iter().map(ToString::to_string).collect();
                 match ret.as_ref() {
                     // A function type that can fail reads as it's written, `() -> int fails Broken`.
-                    Type::Result(value, error) => {
+                    // One whose failure isn't worked out, as a `fails E` not yet given, or that
+                    // fails with nothing, reads with no `fails`: "fails value" or "fails nothing"
+                    // would read as a type named so.
+                    Type::Result(value, error) if says_a_failure(error) => {
                         write!(f, "({}) -> {value} fails {error}", params.join(", "))
                     }
+                    Type::Result(value, _) => write!(f, "({}) -> {value}", params.join(", ")),
                     _ => write!(f, "({}) -> {ret}", params.join(", ")),
                 }
             }
@@ -682,19 +686,26 @@ impl fmt::Display for Type {
 }
 
 /// A union's members in the order they're shown, a function type after the rest: what a function
-/// type gives back runs on to the end, so `(Request) -> Response | Router` would read back as a
-/// function giving back `Response | Router`.
+/// type gives back runs on to the end, so `(int) -> str | Table` would read back as a function
+/// giving back `str | Table`.
 fn last_arrows(members: &[Type]) -> Vec<&Type> {
     let (arrows, rest): (Vec<&Type>, Vec<&Type>) =
         members.iter().partition(|member| matches!(member, Type::Arrow(..)));
     rest.into_iter().chain(arrows).collect()
 }
 
-/// "a list" or "an int": the type's short name with the right article.
+/// Whether a function type's failure is one to show after `fails`: worked out, and some error.
+fn says_a_failure(error: &Type) -> bool {
+    error.is_known() && !matches!(error, Type::Errors(names) if names.is_empty())
+}
+
+/// "a list" or "an int": the type's short name with the right article. A function type reads as
+/// one, "a (Request) -> Response function", so it isn't taken for what it gives back.
 pub(crate) fn a(ty: &Type) -> String {
     match ty {
         Type::Unit => "nothing".to_owned(),
         Type::None => "None".to_owned(),
+        Type::Arrow(..) => format!("a {ty} function"),
         other => article(&other.to_string()),
     }
 }

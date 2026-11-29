@@ -351,8 +351,8 @@ fn function_types_let_arrow_functions_be_passed_to_your_own_functions() {
     assert_eq!(
         problems(program),
         [
-            "`f` should be a (int) -> int, but this is a (int) -> str @ n => \"text\"",
-            "`f` should be a (int, int) -> int, but this is a (int) -> int @ a => a",
+            "`f` should be a (int) -> int function, but this is a (int) -> str function @ n => \"text\"",
+            "`f` should be a (int, int) -> int function, but this is a (int) -> int function @ a => a",
         ]
     );
 }

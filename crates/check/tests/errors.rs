@@ -623,8 +623,8 @@ fn a_function_that_cant_fail_goes_where_one_that_fails_does() {
         problems(&refused),
         [
             "this can't fail, so `except` has nothing to handle @ run_it(() => 7)",
-            "`make` should be a () -> int fails Broken, but this is a function @ other",
-            "`make` should be a () -> int fails Broken, but this is a function @ words",
+            "`make` should be a () -> int fails Broken function, but this is a function @ other",
+            "`make` should be a () -> int fails Broken function, but this is a function @ words",
         ]
     );
     // Only where it's copied: a list of them changed through `ref` could be given one that fails.

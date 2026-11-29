@@ -362,6 +362,34 @@ fn values_held_in_names_can_be_called() {
     );
 }
 
+/// A value whose type has a method that fits, given where a function goes, is refused for its
+/// type, and the help says to pass an arrow calling the method. The function type reads as one,
+/// with no `fails` while what it fails with is still to be worked out.
+#[test]
+fn a_value_given_where_a_function_goes_is_told_to_pass_its_method() {
+    let types = "struct Ask:\n    path: str\n\nstruct Reply:\n    body: str\n\nstruct Router:\n    prefix: str\n\n    def respond(self, ask: Ask) -> Reply:\n        return Reply(body=self.prefix + ask.path)\n\ndef answer_one[E](respond: (Ask) -> Reply fails E) -> str:\n    got = respond(Ask(path=\"/\")) except why:\n        return f\"failed: {why}\"\n    return got.body\n\n";
+    let named = format!(
+        "{types}def main(stdout: Stdout):\n    router = Router(prefix=\"site\")\n    stdout.print(answer_one(router))\n"
+    );
+    assert_eq!(
+        problems(&named),
+        ["`respond` should be a (Ask) -> Reply function, but this is a Router @ router"]
+    );
+    assert_eq!(helps(&named), ["pass an arrow calling it, as `(ask) => router.respond(ask)`"]);
+    // Built where it's given, it's named for its type.
+    let built =
+        format!("{types}def main(stdout: Stdout):\n    stdout.print(answer_one(Router(prefix=\"site\")))\n");
+    assert_eq!(helps(&built), ["pass an arrow calling it, as `(ask) => router.respond(ask)`"]);
+    // The arrow the help writes checks.
+    let fixed = format!(
+        "{types}def main(stdout: Stdout):\n    router = Router(prefix=\"site\")\n    stdout.print(answer_one((ask) => router.respond(ask)))\n"
+    );
+    assert_eq!(problems(&fixed), Vec::<String>::new());
+    // A type with no method that fits gets no help.
+    let none = format!("{types}def main(stdout: Stdout):\n    stdout.print(answer_one(Ask(path=\"/\")))\n");
+    assert_eq!(helps(&none), [""]);
+}
+
 #[test]
 fn a_named_function_goes_where_its_function_type_is_written() {
     let program = "
@@ -387,8 +415,8 @@ fn a_named_function_goes_where_its_function_type_is_written() {
     assert_eq!(
         problems(program),
         [
-            "`f` should be a (int) -> int, but this is a function @ add",
-            "`touch` should be a (int) -> nothing, but this is a function @ bump",
+            "`f` should be a (int) -> int function, but this is a function @ add",
+            "`touch` should be a (int) -> nothing function, but this is a function @ bump",
         ]
     );
 }

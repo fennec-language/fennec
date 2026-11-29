@@ -570,7 +570,7 @@ impl FnCx<'_> {
                 *slot = true;
             }
             self.check_mut_arg(function, param, arg, params);
-            self.check_arg(param, &ty, arg.value.span);
+            self.check_arg_given(param, &ty, &arg.value);
             if param.is_mut && arg.is_mut {
                 // What it was declared to hold, however it's narrowed here: the checker takes back
                 // what it knows of it after the call (`narrow_after_ref`).
@@ -696,6 +696,70 @@ impl FnCx<'_> {
             a(&expected)
         );
         self.error(Diagnostic::new(message, span).with_help(help));
+    }
+
+    /// `check_arg` for an argument written at `value`. A value of a type with a method that
+    /// fits, given where a function goes, says how to pass the method: as an arrow calling it.
+    fn check_arg_given(&mut self, param: &ParamType, actual: &Type, value: &Expr) {
+        if self.checker.fits(&param.ty, actual) {
+            return;
+        }
+        let expected = self.checker.settled(&param.ty);
+        let mut said = mismatch(&format!("`{}`", param.name), &expected, actual, value.span);
+        if let Some(arrow) = self.method_as_arrow(&expected, actual, value) {
+            said = said.with_help(format!("pass an arrow calling it, as `{arrow}`"));
+        }
+        self.error(said);
+    }
+
+    /// An arrow calling a method of `given`'s type that takes what the function type `wanted` does
+    /// and gives back what it does, as `(request) => router.respond(request)` for a `Router` where
+    /// a `(Request) -> Response` goes. Read from the methods as they're written, so nothing is
+    /// worked out by looking: only what's said in a help line.
+    fn method_as_arrow(&mut self, wanted: &Type, given: &Type, value: &Expr) -> Option<String> {
+        let Some(Type::Arrow(takes, gives)) = wanted.arrow_member() else { return None };
+        let given = self.checker.settled(given);
+        let Type::Named(owner) = &given else { return None };
+        let gives = match self.checker.settled(&gives) {
+            Type::Result(value, _) => *value,
+            other => other,
+        };
+        let prefix = format!("{owner}.");
+        let methods: Vec<String> = self
+            .checker
+            .program
+            .functions
+            .range(prefix.clone()..)
+            .map(|(key, _)| key.clone())
+            .take_while(|key| key.starts_with(&prefix))
+            .collect();
+        let receiver = match &value.kind {
+            ExprKind::Name(name) => name.clone(),
+            _ => snake_case(fennec_syntax::rename::shown_type_name(owner)),
+        };
+        for key in methods {
+            let params = self.checker.declared_params(&key);
+            let Some((first, rest)) = params.split_first() else { continue };
+            let method = key.strip_prefix(&prefix).unwrap_or(&key);
+            if first.name != "self" || rest.len() != takes.len() || method.contains('.') {
+                continue;
+            }
+            let same_params = rest.iter().zip(&takes).all(|(param, wanted)| {
+                let wanted = self.checker.settled(wanted);
+                !wanted.is_known() || param.ty == wanted
+            });
+            let returns = match self.checker.written_returns(&key) {
+                Type::Result(value, _) => *value,
+                other => other,
+            };
+            let same_returns = !returns.is_known() || !gives.is_known() || returns == gives;
+            if same_params && same_returns {
+                let names: Vec<&str> = rest.iter().map(|param| param.name.as_str()).collect();
+                let names = names.join(", ");
+                return Some(format!("({names}) => {receiver}.{method}({names})"));
+            }
+        }
+        None
     }
 
     pub(crate) fn check_arg(&mut self, param: &ParamType, actual: &Type, span: Span) {
@@ -1958,4 +2022,17 @@ fn sends(ty: &Type, method: &str) -> bool {
 /// Whether a method is one the language gives every error that doesn't write its own.
 pub(crate) fn is_errors_own(method: &str) -> bool {
     matches!(method, "message" | "notes" | "add_note" | "with_note")
+}
+
+/// A type's name as a value of it would be named, `router` for `Router` and `job_queue` for
+/// `JobQueue`.
+fn snake_case(name: &str) -> String {
+    let mut named = String::new();
+    for (at, letter) in name.chars().enumerate() {
+        if letter.is_uppercase() && at > 0 {
+            named.push('_');
+        }
+        named.extend(letter.to_lowercase());
+    }
+    named
 }

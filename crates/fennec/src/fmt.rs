@@ -20,11 +20,16 @@ pub(crate) fn fmt(args: &[&str]) -> ExitCode {
         paths.push(kit.as_deref().and_then(Path::to_str).unwrap_or("."));
     }
     let mut files = Vec::new();
-    for path in paths {
+    for path in &paths {
         if let Err(err) = collect(Path::new(path), true, &mut files) {
-            eprintln!("error: couldn't read {path}: {err}");
+            eprintln!("error: couldn't read {path}: {}", fennec_kit::io_said(&err));
             return ExitCode::FAILURE;
         }
+    }
+    // Said, so a folder with nothing in it to format doesn't look like one that's all formatted.
+    if files.is_empty() {
+        println!("no .fen files to format in {}", paths.join(", "));
+        return ExitCode::SUCCESS;
     }
     let mut unformatted = 0;
     let mut failed = false;
@@ -33,6 +38,13 @@ pub(crate) fn fmt(args: &[&str]) -> ExitCode {
             Ok(changed) => unformatted += usize::from(changed),
             Err(()) => failed = true,
         }
+    }
+    // One line when all is well, so a run that changed nothing doesn't look like one that didn't run.
+    let files_said = if files.len() == 1 { "1 file".to_owned() } else { format!("{} files", files.len()) };
+    if !failed && !check {
+        println!("{files_said} formatted, {unformatted} changed");
+    } else if !failed && unformatted == 0 {
+        println!("{files_said}, all formatted");
     }
     if check && unformatted > 0 {
         let (files, them) = if unformatted == 1 { ("file isn't", "it") } else { ("files aren't", "them") };
@@ -81,8 +93,8 @@ pub(crate) fn collect(path: &Path, named: bool, files: &mut Vec<PathBuf>) -> std
 /// listed, not rewritten. A file with a syntax error is skipped with a note.
 fn format_file(path: &Path, check: bool) -> Result<bool, ()> {
     let shown = path.strip_prefix(".").unwrap_or(path).display();
-    let source =
-        std::fs::read_to_string(path).map_err(|err| eprintln!("error: couldn't read {shown}: {err}"))?;
+    let source = std::fs::read_to_string(path)
+        .map_err(|err| eprintln!("error: couldn't read {shown}: {}", fennec_kit::io_said(&err)))?;
     let formatted = match fennec_fmt::format(&source) {
         Ok(formatted) => formatted,
         Err(fennec_fmt::Error::Syntax(diagnostic)) => {

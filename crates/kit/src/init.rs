@@ -39,7 +39,7 @@ pub fn init(dir: &Path) -> Result<Initialized, String> {
                 .map_err(|_| format!("{} isn't text, so it was left alone", agents.display()))?,
         ),
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => None,
-        Err(err) => return Err(format!("couldn't read {}: {err}", agents.display())),
+        Err(err) => return Err(format!("couldn't read {}: {}", agents.display(), crate::io_said(&err))),
     };
     let updated = with_guidance(current.as_deref()).map_err(|why| format!("{}: {why}", agents.display()))?;
     let kit = if is_new(dir)? { Some(new_kit(dir)?) } else { None };
@@ -58,7 +58,8 @@ pub fn init(dir: &Path) -> Result<Initialized, String> {
 /// Whether a folder has nothing in it to be careful of. Hidden files, like `.git`, and
 /// `AGENTS.md` don't count, so `git init` first is fine.
 fn is_new(dir: &Path) -> Result<bool, String> {
-    let entries = std::fs::read_dir(dir).map_err(|err| format!("couldn't read {}: {err}", dir.display()))?;
+    let entries = std::fs::read_dir(dir)
+        .map_err(|err| format!("couldn't read {}: {}", dir.display(), crate::io_said(&err)))?;
     Ok(entries.flatten().all(|entry| {
         let name = entry.file_name();
         let name = name.to_string_lossy();
@@ -68,8 +69,8 @@ fn is_new(dir: &Path) -> Result<bool, String> {
 
 /// Makes a kit in `dir`, named after the folder.
 fn new_kit(dir: &Path) -> Result<String, String> {
-    let absolute =
-        std::fs::canonicalize(dir).map_err(|err| format!("couldn't read {}: {err}", dir.display()))?;
+    let absolute = std::fs::canonicalize(dir)
+        .map_err(|err| format!("couldn't read {}: {}", dir.display(), crate::io_said(&err)))?;
     let folder = absolute.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
     let name = kit_name(&folder).ok_or_else(|| {
         format!(

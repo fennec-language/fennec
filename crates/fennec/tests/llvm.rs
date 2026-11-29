@@ -11128,17 +11128,6 @@ fn prints_with_nothing_left(
     wanted: &str,
     threads: &[&str],
 ) -> std::io::Result<()> {
-    prints_with_nothing_left_given(dir, program, wanted, threads, None)
-}
-
-/// [`prints_with_nothing_left`], with `set` in each run's environment.
-fn prints_with_nothing_left_given(
-    dir: &Path,
-    program: &Path,
-    wanted: &str,
-    threads: &[&str],
-    set: Option<(&str, String)>,
-) -> std::io::Result<()> {
     let output = program.with_extension("");
     let (program, output) = (program.to_string_lossy().into_owned(), output.to_string_lossy().into_owned());
     for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
@@ -11153,7 +11142,6 @@ fn prints_with_nothing_left_given(
             let ran = Command::new(&output)
                 .env("FENNEC_THREADS", count)
                 .env("FENNEC_COUNTS", "1")
-                .envs(set.clone())
                 .output_within()?;
             let said = (String::from_utf8_lossy(&ran.stdout), String::from_utf8_lossy(&ran.stderr));
             assert_eq!(said.0, wanted, "{how:?} on {count} threads: {}", said.1);
@@ -34528,24 +34516,7 @@ fn a_value_millions_deep_is_compared_written_and_sent() -> std::io::Result<()> {
                   in a task: True False 20888916 True True\n\
                   3000000 True False 64888916 True True 3000000\n\
                   in a task: True False 64888916 True True\n";
-    prints_with_nothing_left_given(&dir, &program, wanted, &["4"], deep_asan_options())
-}
-
-/// What a run of millions of calls deep has for `ASAN_OPTIONS` under AddressSanitizer, which only
-/// CI's sanitizer jobs run: the job's own, with no frames kept to catch a use after a return. On
-/// Linux the sanitizer gives every call's frame a place of its own off the stack by default, and
-/// with the runtime checked too, three million levels in a task used all the CPU time a program
-/// gets, and twice that, without printing another line. Every other run still catches it.
-fn deep_asan_options() -> Option<(&'static str, String)> {
-    if std::env::var_os("FENNEC_SANITIZE").is_none_or(|kind| kind != "address") {
-        return None;
-    }
-    let options = std::env::var("ASAN_OPTIONS").unwrap_or_default();
-    let none_kept = "detect_stack_use_after_return=0";
-    Some((
-        "ASAN_OPTIONS",
-        if options.is_empty() { none_kept.to_owned() } else { format!("{options}:{none_kept}") },
-    ))
+    prints_with_nothing_left(&dir, &program, wanted, &["4"])
 }
 
 /// A dict's key that holds blocks is hashed by what it holds, which the runtime reads into a tree

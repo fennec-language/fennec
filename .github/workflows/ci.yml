@@ -941,8 +941,12 @@ jobs:
   # The LLVM tests with every program they build instrumented by AddressSanitizer, so touching
   # memory a program doesn't own stops its test. Native blocks, the ones generated code makes
   # and frees itself outside the runtime's table, go through the system's allocator here, which
-  # the sanitizer watches, so one used after it's freed, or freed twice, is caught. The runtime
-  # library isn't instrumented here, since the tests build their own; the `asan` job covers it.
+  # the sanitizer watches, so one used after it's freed, or freed twice, is caught. So do the
+  # blocks of the runtime's table: each runtime library the tests link is built with ASan and
+  # `sanitize`, as the `asan` job's is, so a block the table frees is given back for the
+  # sanitizer to watch, rather than kept for reuse where it can't see it, and the runtime's own
+  # reads are checked too. Without it, compiled code reading a table block after it was freed
+  # read the kept block, and passed (fennec#2752).
   llvm-asan:
     name: LLVM tests under AddressSanitizer
     needs: changes
@@ -950,6 +954,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 40
     env:
+      NIGHTLY: nightly-2026-10-15
       FENNEC_EXPECT_LLVM: 1
       FENNEC_SANITIZE: address
       ASAN_OPTIONS: detect_leaks=0:exitcode=86
@@ -957,17 +962,31 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - name: Build the runtime libraries
+      - name: Install the nightly compiler AddressSanitizer needs
         run: |
-          cargo build --locked -p fennec-runtime
-          # With the two audited ones, which tests of a program built for an audit link, so none
-          # builds them in the middle of the run (see the test job).
-          for features in threads audit threads,audit; do
-            dir="target/${features//,/-}"
-            name="fennec_runtime_${features//,/_}"
-            cargo build --locked -p fennec-runtime --features "$features" --target-dir "$dir"
-            cp "$dir/debug/libfennec_runtime.a" "target/debug/lib$name.a"
+          rustup toolchain install "$NIGHTLY" --profile minimal --component rust-src
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Build the tests
+        run: cargo test --locked -p fennec --test fennec --no-run
+      # Each runtime library beside the tests' `fennec`, built with ASan and `sanitize`: the plain
+      # one, the one with threads, and the two audited ones, which tests of a program built for an
+      # audit link. A library from this source is kept by the tests rather than built again
+      # (`runtime_built` in the tests), so these are the ones every test links.
+      - name: Build the runtime libraries with AddressSanitizer
+        run: |
+          for features in sanitize threads,sanitize audit,sanitize threads,audit,sanitize; do
+            dir="target/asan-${features//,/-}"
+            name=fennec_runtime
+            [ "$features" = sanitize ] || name="fennec_runtime_${features%,sanitize}"
+            name=${name//,/_}
+            RUSTFLAGS=-Zsanitizer=address cargo "+$NIGHTLY" build --locked -p fennec-runtime \
+              --features "$features" -Zbuild-std --target x86_64-unknown-linux-gnu --target-dir "$dir"
+            cp "$dir/x86_64-unknown-linux-gnu/debug/libfennec_runtime.a" "target/debug/lib$name.a"
+          done
+          # Each has the sanitizer's checks in it, so none is the plain library linked unchecked.
+          for library in target/debug/libfennec_runtime*.a; do
+            nm "$library" > symbols.txt 2> /dev/null || true
+            grep -q __asan_report_load symbols.txt || { echo "::error::$library has no AddressSanitizer checks"; exit 1; }
           done
       - run: cargo test --locked -p fennec --test fennec 'llvm::'
 

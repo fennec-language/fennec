@@ -821,6 +821,29 @@ fn a_slice_read_by_one_call_is_read_where_it_is() -> std::io::Result<()> {
     )
 }
 
+/// What's read where it lies only when it's used, a slice, an `enumerate` and a dict's walk,
+/// keeps what it reads when that's then copied for the last time or put in a struct: the copy
+/// moved it out and left an empty slot, which the slice, the loop or the walk read later, and the
+/// program stopped reading address 0x10 (#2777). It prints what the reference evaluator prints, in
+/// a dev build, a release one and one checking proofs, with nothing left.
+#[test]
+fn what_s_read_where_it_lies_isn_t_moved_out_before_it_s_read() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let (name, source) = (
+        "moved_before_an_unmade_read",
+        include_str!("fixtures/changed_after/moved_before_an_unmade_read.fen"),
+    );
+    prints_built_checking_proofs_too(
+        name,
+        source,
+        include_str!("fixtures/changed_after/moved_before_an_unmade_read.out"),
+    )?;
+    assert!(counts_of(name, source)?.ends_with(" live 0"), "{name}");
+    Ok(())
+}
+
 /// A slice of a text used as a dict's key is found and added with no string made for it only in a
 /// dict of one-word values. Which dicts hold their values in their entries is the layouts' to say:
 /// a tuple is held in an entry as a struct is, and a dict of tuples took the one-word way, which

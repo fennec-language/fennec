@@ -2,6 +2,21 @@ from std.intrinsics import id_at, id_key, id_of_key, id_tag, table_of_slots, tab
 
 ## A double-ended queue: adding or removing at either end is quick however long it gets.
 ## For breadth-first searches, event queues and undo histories.
+##
+## ```fennec
+## from std.collections import Deque
+##
+## mut queue = Deque[str]()
+## queue.append("b")
+## queue.append("c")
+## queue.appendleft("a")
+## stdout.print(queue)
+## stdout.print(queue.popleft(), queue.pop())
+## ```
+## ```output
+## Deque(["a", "b", "c"])
+## a c
+## ```
 export struct Deque[T]:
     ## The items sit in a ring that starts at `head`. Slots outside it hold stale items.
     slots = list[T]()
@@ -9,30 +24,101 @@ export struct Deque[T]:
     count = 0
 
     ## A deque holding `items`, first to last.
+    ##
+    ## ```fennec
+    ## from std.collections import Deque
+    ##
+    ## queue = Deque.of([1, 2, 3])
+    ## stdout.print(queue.first(), queue.last(), len(queue))
+    ## ```
+    ## ```output
+    ## 1 3 3
+    ## ```
     def of(items: list[T]) -> Deque[T]:
         return Deque(slots=items, count=len(items))
 
+    ## How many items it holds.
+    ##
+    ## ```fennec
+    ## from std.collections import Deque
+    ##
+    ## mut queue = Deque.of([1, 2, 3])
+    ## _ = queue.pop()
+    ## stdout.print(len(queue))
+    ## ```
+    ## ```output
+    ## 2
+    ## ```
     def len(self) -> int:
         return self.count
 
     ## The item at a position, counting from the front, which `for ref` changes where it is.
+    ##
+    ## ```fennec
+    ## from std.collections import Deque
+    ##
+    ## mut queue = Deque.of([1, 2, 3])
+    ## stdout.print(queue[0], queue[2])
+    ## for ref item in queue:
+    ##     item *= 10
+    ## stdout.print(queue)
+    ## ```
+    ## ```output
+    ## 1 3
+    ## Deque([10, 20, 30])
+    ## ```
     def [](ref self, at: int) -> T:
         assert 0 <= at and at < self.count
         return self.slots[(self.head + at) % len(self.slots)]
 
     ## Prints its items: `Deque([1, 2])`.
+    ##
+    ## ```fennec
+    ## from std.collections import Deque
+    ##
+    ## queue = Deque.of(["a", "b"])
+    ## stdout.print(queue)
+    ## stdout.print(f"waiting: {queue}")
+    ## ```
+    ## ```output
+    ## Deque(["a", "b"])
+    ## waiting: Deque(["a", "b"])
+    ## ```
     def str(self, ref out: StrWriter):
         out.write("Deque(")
         out.value(list(self))
         out.write(")")
 
     ## Adds an item at the back.
+    ##
+    ## ```fennec
+    ## from std.collections import Deque
+    ##
+    ## mut queue = Deque[int]()
+    ## queue.append(1)
+    ## queue.append(2)
+    ## stdout.print(queue)
+    ## ```
+    ## ```output
+    ## Deque([1, 2])
+    ## ```
     def append(ref self, item: T):
         self._make_room(item)
         self.slots[(self.head + self.count) % len(self.slots)] = item
         self.count += 1
 
     ## Adds an item at the front.
+    ##
+    ## ```fennec
+    ## from std.collections import Deque
+    ##
+    ## mut queue = Deque.of([2, 3])
+    ## queue.appendleft(1)
+    ## stdout.print(queue)
+    ## ```
+    ## ```output
+    ## Deque([1, 2, 3])
+    ## ```
     def appendleft(ref self, item: T):
         self._make_room(item)
         self.head = (self.head - 1) % len(self.slots)
@@ -40,12 +126,32 @@ export struct Deque[T]:
         self.count += 1
 
     ## Removes the item at the back and gives it back, or None when the deque is empty.
+    ##
+    ## ```fennec
+    ## from std.collections import Deque
+    ##
+    ## mut queue = Deque.of([1, 2])
+    ## stdout.print(queue.pop(), queue.pop(), queue.pop())
+    ## ```
+    ## ```output
+    ## 2 1 None
+    ## ```
     def pop(ref self) -> T?:
         if self.count == 0: return None
         self.count -= 1
         return self.slots[(self.head + self.count) % len(self.slots)]
 
     ## Removes the item at the front and gives it back, or None when the deque is empty.
+    ##
+    ## ```fennec
+    ## from std.collections import Deque
+    ##
+    ## mut queue = Deque.of([1, 2])
+    ## stdout.print(queue.popleft(), queue.popleft(), queue.popleft())
+    ## ```
+    ## ```output
+    ## 1 2 None
+    ## ```
     def popleft(ref self) -> T?:
         if self.count == 0: return None
         item = self.slots[self.head]
@@ -54,24 +160,87 @@ export struct Deque[T]:
         return item
 
     ## The item at the front, or None when the deque is empty.
+    ##
+    ## ```fennec
+    ## from std.collections import Deque
+    ##
+    ## queue = Deque.of(["a", "b"])
+    ## stdout.print(queue.first())
+    ## stdout.print(Deque[str]().first())
+    ## ```
+    ## ```output
+    ## a
+    ## None
+    ## ```
     def first(self) -> T?:
         if self.count == 0: return None
         return self.slots[self.head]
 
     ## The item at the back, or None when the deque is empty.
+    ##
+    ## ```fennec
+    ## from std.collections import Deque
+    ##
+    ## queue = Deque.of(["a", "b"])
+    ## stdout.print(queue.last())
+    ## stdout.print(Deque[str]().last())
+    ## ```
+    ## ```output
+    ## b
+    ## None
+    ## ```
     def last(self) -> T?:
         if self.count == 0: return None
         return self.slots[(self.head + self.count - 1) % len(self.slots)]
 
+    ## Takes out every item.
+    ##
+    ## ```fennec
+    ## from std.collections import Deque
+    ##
+    ## mut queue = Deque.of([1, 2, 3])
+    ## queue.clear()
+    ## stdout.print(len(queue), queue)
+    ## ```
+    ## ```output
+    ## 0 Deque([])
+    ## ```
     def clear(ref self):
         self.slots = []
         self.head = 0
         self.count = 0
 
     ## The items, front to back.
+    ##
+    ## ```fennec
+    ## from std.collections import Deque
+    ##
+    ## mut queue = Deque.of([2, 3])
+    ## queue.appendleft(1)
+    ## stdout.print(queue.items())
+    ## ```
+    ## ```output
+    ## [1, 2, 3]
+    ## ```
     def items(self) -> list[T]:
         return [self.slots[(self.head + at) % len(self.slots)] for at in range(self.count)]
 
+    ## The items, front to back, as `for item in deque` walks them.
+    ##
+    ## ```fennec
+    ## from std.collections import Deque
+    ##
+    ## queue = Deque.of([1, 2, 3])
+    ## for item in queue:
+    ##     stdout.print(item)
+    ## stdout.print([item * 2 for item in queue])
+    ## ```
+    ## ```output
+    ## 1
+    ## 2
+    ## 3
+    ## [2, 4, 6]
+    ## ```
     def iter(self) -> Iterator[T]:
         for at in range(self.count):
             yield self.slots[(self.head + at) % len(self.slots)]
@@ -90,32 +259,113 @@ export struct Deque[T]:
 ## order, whatever room each has spare.
 extend Deque[T: Eq]:
     ## `item in deque`, looking from the front.
+    ##
+    ## ```fennec
+    ## from std.collections import Deque
+    ##
+    ## queue = Deque.of(["a", "b"])
+    ## stdout.print("b" in queue, "z" in queue)
+    ## ```
+    ## ```output
+    ## True False
+    ## ```
     def in(self, item: T) -> bool:
         for at in range(self.count):
             if self.slots[(self.head + at) % len(self.slots)] == item: return True
         return False
 
+    ## Whether both hold equal items in the same order.
+    ##
+    ## ```fennec
+    ## from std.collections import Deque
+    ##
+    ## mut built = Deque[int]()
+    ## built.append(2)
+    ## built.appendleft(1)
+    ## stdout.print(built == Deque.of([1, 2]))
+    ## built.append(3)
+    ## stdout.print(built == Deque.of([1, 2]))
+    ## ```
+    ## ```output
+    ## True
+    ## False
+    ## ```
     def ==(self, other: Deque[T]) -> bool:
         return self.items() == other.items()
 
 ## A binary min-heap: `pop` gives back the smallest item. Items are compared with `<`, so
 ## they can be numbers, strings, tuples, or structs with `def <`. For the largest first,
 ## push negated numbers, or use a `PriorityQueue` with negated priorities.
+##
+## ```fennec
+## from std.collections import Heap
+##
+## mut heap = Heap[int]()
+## heap.push(5)
+## heap.push(1)
+## heap.push(3)
+## stdout.print(heap.pop(), heap.pop(), heap.pop(), heap.pop())
+## ```
+## ```output
+## 1 3 5 None
+## ```
 export struct Heap[T: Ordered]:
     items = list[T]()
 
     ## A heap holding `items`.
+    ##
+    ## ```fennec
+    ## from std.collections import Heap
+    ##
+    ## mut heap = Heap.of(["pear", "apple", "fig"])
+    ## stdout.print(heap.pop(), heap.pop(), heap.pop())
+    ## ```
+    ## ```output
+    ## apple fig pear
+    ## ```
     def of(items: list[T]) -> Heap[T]:
         mut heap = Heap(items=items)
         for at in range(len(items) // 2 - 1, -1, -1):
             heap._sift_down(at)
         return heap
 
+    ## How many items it holds.
+    ##
+    ## ```fennec
+    ## from std.collections import Heap
+    ##
+    ## mut heap = Heap.of([3, 1, 2])
+    ## _ = heap.pop()
+    ## stdout.print(len(heap))
+    ## ```
+    ## ```output
+    ## 2
+    ## ```
     def len(self) -> int:
         return len(self.items)
 
     ## Adds `item`. Bigger parents move down into the hole it leaves, and it's written once,
     ## where it stops.
+    ##
+    ## ```fennec
+    ## from std.collections import Heap
+    ##
+    ## struct Job:
+    ##     name: str
+    ##     due: int
+    ##
+    ##     def <(self, other: Job) -> bool:
+    ##         return self.due < other.due
+    ##
+    ## mut jobs = Heap[Job]()
+    ## jobs.push(Job(name="report", due=5))
+    ## jobs.push(Job(name="backup", due=2))
+    ## mut names = list[str]()
+    ## while True:
+    ##     job = jobs.pop() else break
+    ##     names.append(job.name)
+    ## assert names == ["backup", "report"]
+    ## ```
     def push(ref self, item: T):
         self.items.append(item)
         mut at = len(self.items) - 1
@@ -127,6 +377,16 @@ export struct Heap[T: Ordered]:
         self.items[at] = item
 
     ## Removes the smallest item and gives it back, or None when the heap is empty.
+    ##
+    ## ```fennec
+    ## from std.collections import Heap
+    ##
+    ## mut heap = Heap.of([(2, "b"), (1, "z"), (1, "a")])
+    ## stdout.print(heap.pop(), heap.pop(), heap.pop(), heap.pop())
+    ## ```
+    ## ```output
+    ## (1, "a") (1, "z") (2, "b") None
+    ## ```
     def pop(ref self) -> T?:
         last = self.items.pop() else return None
         end = len(self.items)
@@ -155,10 +415,32 @@ export struct Heap[T: Ordered]:
         return smallest
 
     ## The smallest item, or None when the heap is empty.
+    ##
+    ## ```fennec
+    ## from std.collections import Heap
+    ##
+    ## heap = Heap.of([3, 1, 2])
+    ## stdout.print(heap.peek(), len(heap))
+    ## ```
+    ## ```output
+    ## 1 3
+    ## ```
     def peek(self) -> T?:
         if len(self.items) == 0: return None
         return self.items[0]
 
+    ## Takes out every item.
+    ##
+    ## ```fennec
+    ## from std.collections import Heap
+    ##
+    ## mut heap = Heap.of([3, 1, 2])
+    ## heap.clear()
+    ## stdout.print(len(heap), heap.peek())
+    ## ```
+    ## ```output
+    ## 0 None
+    ## ```
     def clear(ref self):
         self.items = []
 
@@ -182,6 +464,19 @@ export struct Heap[T: Ordered]:
 
 ## A queue where items come out lowest priority first, and items with the same priority
 ## come out in the order they went in. For highest first, negate the priorities.
+##
+## ```fennec
+## from std.collections import PriorityQueue
+##
+## mut tasks = PriorityQueue[str, int]()
+## tasks.push("write", priority=2)
+## tasks.push("plan", priority=1)
+## tasks.push("edit", priority=2)
+## stdout.print(tasks.pop(), tasks.pop(), tasks.pop(), tasks.pop())
+## ```
+## ```output
+## plan write edit None
+## ```
 export struct PriorityQueue[T, P: Ordered]:
     ## Each item's priority and the order it was pushed in, smallest first. Items wait in
     ## `waiting` by that order, so they needn't have an order themselves.
@@ -189,9 +484,35 @@ export struct PriorityQueue[T, P: Ordered]:
     waiting = dict[int, T]()
     pushed = 0
 
+    ## How many items are waiting.
+    ##
+    ## ```fennec
+    ## from std.collections import PriorityQueue
+    ##
+    ## mut tasks = PriorityQueue[str, int]()
+    ## tasks.push("plan", priority=1)
+    ## tasks.push("write", priority=1)
+    ## stdout.print(len(tasks))
+    ## ```
+    ## ```output
+    ## 2
+    ## ```
     def len(self) -> int:
         return len(self.heap)
 
+    ## Adds `item` with its `priority`.
+    ##
+    ## ```fennec
+    ## from std.collections import PriorityQueue
+    ##
+    ## mut cells = PriorityQueue[(int, int), int]()
+    ## cells.push((3, 4), priority=7)
+    ## cells.push((0, 1), priority=1)
+    ## stdout.print(cells.peek())
+    ## ```
+    ## ```output
+    ## (0, 1)
+    ## ```
     def push(ref self, item: T, priority: P):
         self.heap.push((priority, self.pushed))
         self.waiting[self.pushed] = item
@@ -199,6 +520,18 @@ export struct PriorityQueue[T, P: Ordered]:
 
     ## Removes the item with the lowest priority and gives it back, or None when the queue
     ## is empty.
+    ##
+    ## ```fennec
+    ## from std.collections import PriorityQueue
+    ##
+    ## mut alerts = PriorityQueue[str, int]()
+    ## alerts.push("low", priority=-1)
+    ## alerts.push("high", priority=-9)
+    ## stdout.print(alerts.pop(), alerts.pop(), alerts.pop())
+    ## ```
+    ## ```output
+    ## high low None
+    ## ```
     def pop(ref self) -> T?:
         entry = self.heap.pop()
         if entry is None: return None
@@ -206,6 +539,18 @@ export struct PriorityQueue[T, P: Ordered]:
         return self.waiting.pop(order)
 
     ## The item with the lowest priority, or None when the queue is empty.
+    ##
+    ## ```fennec
+    ## from std.collections import PriorityQueue
+    ##
+    ## mut routes = PriorityQueue[str, float]()
+    ## routes.push("slow", priority=9.5)
+    ## routes.push("fast", priority=0.5)
+    ## stdout.print(routes.peek(), len(routes))
+    ## ```
+    ## ```output
+    ## fast 2
+    ## ```
     def peek(self) -> T?:
         entry = self.heap.peek()
         if entry is None: return None
@@ -213,51 +558,172 @@ export struct PriorityQueue[T, P: Ordered]:
         return self.waiting[order]
 
 ## Counts how many times each item appears. Items keep the order they were first counted in.
+##
+## ```fennec
+## from std.collections import Counter
+##
+## words = Counter.of("the cat and the hat".split(" "))
+## stdout.print(words["the"], words["dog"])
+## stdout.print(words.most_common(2))
+## ```
+## ```output
+## 2 0
+## [("the", 2), ("cat", 1)]
+## ```
 export struct Counter[T: Hashable]:
     counts = dict[T, int]()
 
     ## A counter of `items`.
+    ##
+    ## ```fennec
+    ## from std.collections import Counter
+    ##
+    ## rolls = Counter.of([6, 1, 6])
+    ## stdout.print(rolls)
+    ## ```
+    ## ```output
+    ## Counter({6: 2, 1: 1})
+    ## ```
     def of(items: list[T]) -> Counter[T]:
         mut counter = Counter()
         counter.update(items)
         return counter
 
     ## How many different items it has counted.
+    ##
+    ## ```fennec
+    ## from std.collections import Counter
+    ##
+    ## letters = Counter.of(["b", "a", "b"])
+    ## stdout.print(len(letters))
+    ## ```
+    ## ```output
+    ## 2
+    ## ```
     def len(self) -> int:
         return len(self.counts)
 
     ## Prints its items: `Counter({"x": 2})`.
+    ##
+    ## ```fennec
+    ## from std.collections import Counter
+    ##
+    ## stdout.print(Counter.of(["x", "x"]))
+    ## ```
+    ## ```output
+    ## Counter({"x": 2})
+    ## ```
     def str(self, ref out: StrWriter):
         out.write("Counter(")
         out.value(self.counts)
         out.write(")")
 
     ## Counts one more `item`.
+    ##
+    ## ```fennec
+    ## from std.collections import Counter
+    ##
+    ## mut seen = Counter[int]()
+    ## seen.add(7)
+    ## seen.add(7)
+    ## seen.add(9)
+    ## stdout.print(seen)
+    ## ```
+    ## ```output
+    ## Counter({7: 2, 9: 1})
+    ## ```
     def add(ref self, item: T):
         self.counts[item] = (self.counts.get(item) else 0) + 1
 
     ## Counts each of `items`.
+    ##
+    ## ```fennec
+    ## from std.collections import Counter
+    ##
+    ## mut letters = Counter.of(["a"])
+    ## letters.update(["a", "b"])
+    ## stdout.print(letters)
+    ## ```
+    ## ```output
+    ## Counter({"a": 2, "b": 1})
+    ## ```
     def update(ref self, items: list[T]):
         for item in items:
             self.add(item)
 
     ## How many times `item` was counted: 0 if never.
+    ##
+    ## ```fennec
+    ## from std.collections import Counter
+    ##
+    ## letters = Counter.of(["a", "b", "a"])
+    ## stdout.print(letters["a"], letters["z"])
+    ## ```
+    ## ```output
+    ## 2 0
+    ## ```
     def [](self, item: T) -> int:
         return self.counts.get(item) else 0
 
     ## `item in counter`: whether `item` was counted at all.
+    ##
+    ## ```fennec
+    ## from std.collections import Counter
+    ##
+    ## letters = Counter.of(["a", "b"])
+    ## stdout.print("a" in letters, "z" in letters)
+    ## ```
+    ## ```output
+    ## True False
+    ## ```
     def in(self, item: T) -> bool:
         return item in self.counts
 
+    ## Sets how many times `item` was counted.
+    ##
+    ## ```fennec
+    ## from std.collections import Counter
+    ##
+    ## mut stock = Counter[str]()
+    ## stock["nails"] = 40
+    ## stock.add("nails")
+    ## stdout.print(stock["nails"])
+    ## ```
+    ## ```output
+    ## 41
+    ## ```
     def []=(ref self, item: T, count: int):
         self.counts[item] = count
 
     ## How many items were counted in all.
+    ##
+    ## ```fennec
+    ## from std.collections import Counter
+    ##
+    ## letters = Counter.of(["b", "a", "b"])
+    ## stdout.print(letters.total())
+    ## ```
+    ## ```output
+    ## 3
+    ## ```
     def total(self) -> int:
         return sum(self.counts.values())
 
     ## The `n` most common items and their counts, most common first. Ties keep the order
-    ## the items were first counted in.
+    ## the items were first counted in. A negative `n` counts from the end, as a slice does, so
+    ## `most_common(-1)` leaves out the least common one.
+    ##
+    ## ```fennec
+    ## from std.collections import Counter
+    ##
+    ## votes = Counter.of(["red", "blue", "red", "green", "blue", "red"])
+    ## stdout.print(votes.most_common(2))
+    ## stdout.print(votes.most_common(1))
+    ## ```
+    ## ```output
+    ## [("red", 3), ("blue", 2)]
+    ## [("red", 3)]
+    ## ```
     def most_common(self, n: int) -> list[(T, int)]:
         pairs = self.counts.items()
         counts = self.counts.values()
@@ -265,9 +731,32 @@ export struct Counter[T: Hashable]:
         return [pairs[at] for at in ranked[:n]]
 
     ## Each item and its count, in the order they were first counted.
+    ##
+    ## ```fennec
+    ## from std.collections import Counter
+    ##
+    ## letters = Counter.of(["b", "a", "b"])
+    ## stdout.print(letters.items())
+    ## ```
+    ## ```output
+    ## [("b", 2), ("a", 1)]
+    ## ```
     def items(self) -> list[(T, int)]:
         return self.counts.items()
 
+    ## The items, in the order they were first counted.
+    ##
+    ## ```fennec
+    ## from std.collections import Counter
+    ##
+    ## letters = Counter.of(["b", "a", "b"])
+    ## for letter in letters:
+    ##     stdout.print(letter, letters[letter])
+    ## ```
+    ## ```output
+    ## b 2
+    ## a 1
+    ## ```
     def iter(self) -> Iterator[T]:
         for item in self.counts:
             yield item
@@ -278,12 +767,38 @@ export struct Counter[T: Hashable]:
 ## the layout written by hand as compressed sparse rows. Lists are added whole at the end
 ## and read back by position. They can't grow in the middle, which is the price of being
 ## dense.
+##
+## ```fennec
+## from std.collections import Packed
+##
+## mut faces = Packed[int]()
+## faces.append([0, 1, 2])
+## faces.append([2, 3])
+## stdout.print(len(faces), faces.item_count())
+## for corner in faces[1]:
+##     stdout.print(corner)
+## ```
+## ```output
+## 2 5
+## 2
+## 3
+## ```
 export struct Packed[T]:
     _items = list[T]()
     ## Where each list starts in `_items`, and one more for where the last one ends.
     _starts: list[int] = [0]
 
     ## A packed copy of `lists`.
+    ##
+    ## ```fennec
+    ## from std.collections import Packed
+    ##
+    ## groups = Packed.of([["a"], ["b", "c"]])
+    ## stdout.print(groups, len(groups))
+    ## ```
+    ## ```output
+    ## Packed([["a"], ["b", "c"]]) 2
+    ## ```
     def of(lists: list[list[T]]) -> Packed[T]:
         mut packed = Packed()
         for items in lists:
@@ -291,41 +806,131 @@ export struct Packed[T]:
         return packed
 
     ## How many lists it holds.
+    ##
+    ## ```fennec
+    ## from std.collections import Packed
+    ##
+    ## groups = Packed.of([[1, 2], [3], []])
+    ## stdout.print(len(groups))
+    ## ```
+    ## ```output
+    ## 3
+    ## ```
     def len(self) -> int:
         return len(self._starts) - 1
 
     ## Prints its items: `Packed([[1, 2], [3]])`.
+    ##
+    ## ```fennec
+    ## from std.collections import Packed
+    ##
+    ## stdout.print(Packed.of([[1, 2], [3]]))
+    ## ```
+    ## ```output
+    ## Packed([[1, 2], [3]])
+    ## ```
     def str(self, ref out: StrWriter):
         out.write("Packed(")
         out.value(list(self))
         out.write(")")
 
     ## The items of the list at `at`, read in place, with no copy: `for x in packed[at]:`.
-    ## `list(packed[at])` makes a copy. One past the end stops the program, like a list.
+    ## `list(packed[at])` makes a copy. A position past the end stops the program when the list is
+    ## read, since nothing runs until then.
+    ##
+    ## ```fennec
+    ## from std.collections import Packed
+    ##
+    ## groups = Packed.of([[1, 2], [3]])
+    ## stdout.print(list(groups[0]), list(groups[1]))
+    ## stdout.print(sum(item for item in groups[0]))
+    ## ```
+    ## ```output
+    ## [1, 2] [3]
+    ## 3
+    ## ```
     def [](self, at: int) -> Iterator[T]:
         assert 0 <= at and at < len(self)
         for spot in range(self._starts[at], self._starts[at + 1]):
             yield self._items[spot]
 
     ## How many items the list at `at` holds, without reading them.
+    ##
+    ## ```fennec
+    ## from std.collections import Packed
+    ##
+    ## groups = Packed.of([[1, 2], [3], []])
+    ## stdout.print(groups.len_of(0), groups.len_of(2))
+    ## ```
+    ## ```output
+    ## 2 0
+    ## ```
     def len_of(self, at: int) -> int:
         assert 0 <= at and at < len(self)
         return self._starts[at + 1] - self._starts[at]
 
     ## How many items all the lists hold together.
+    ##
+    ## ```fennec
+    ## from std.collections import Packed
+    ##
+    ## groups = Packed.of([[1, 2], [3], []])
+    ## stdout.print(groups.item_count())
+    ## ```
+    ## ```output
+    ## 3
+    ## ```
     def item_count(self) -> int:
         return len(self._items)
 
     ## Adds `items` as a new list at the end.
+    ##
+    ## ```fennec
+    ## from std.collections import Packed
+    ##
+    ## mut groups = Packed[str]()
+    ## groups.append(["a", "b"])
+    ## groups.append([])
+    ## stdout.print(groups)
+    ## ```
+    ## ```output
+    ## Packed([["a", "b"], []])
+    ## ```
     def append(ref self, items: list[T]):
         self._items.extend(items)
         self._starts.append(len(self._items))
 
     ## Starts a new, empty list at the end, for `push` to add to.
+    ##
+    ## ```fennec
+    ## from std.collections import Packed
+    ##
+    ## mut rows = Packed[int]()
+    ## for row in range(3):
+    ##     rows.start_list()
+    ##     for item in range(row):
+    ##         rows.push(item)
+    ## stdout.print(rows)
+    ## ```
+    ## ```output
+    ## Packed([[], [0], [0, 1]])
+    ## ```
     def start_list(ref self):
         self._starts.append(len(self._items))
 
     ## Adds `item` to the end of the last list. With no list yet, it starts one.
+    ##
+    ## ```fennec
+    ## from std.collections import Packed
+    ##
+    ## mut groups = Packed[int]()
+    ## groups.push(1)
+    ## groups.push(2)
+    ## stdout.print(groups)
+    ## ```
+    ## ```output
+    ## Packed([[1, 2]])
+    ## ```
     def push(ref self, item: T):
         if len(self) == 0:
             self.start_list()
@@ -333,18 +938,70 @@ export struct Packed[T]:
         self._starts[-1] = len(self._items)
 
     ## Every item of every list, in order, as one list.
+    ##
+    ## ```fennec
+    ## from std.collections import Packed
+    ##
+    ## groups = Packed.of([[1, 2], [3]])
+    ## stdout.print(groups.items())
+    ## ```
+    ## ```output
+    ## [1, 2, 3]
+    ## ```
     def items(self) -> list[T]:
         return self._items
 
     ## The lists, as a `list[list[T]]`.
+    ##
+    ## ```fennec
+    ## from std.collections import Packed
+    ##
+    ## mut groups = Packed[int]()
+    ## groups.push(1)
+    ## groups.push(2)
+    ## groups.start_list()
+    ## groups.push(3)
+    ## stdout.print(groups.lists())
+    ## ```
+    ## ```output
+    ## [[1, 2], [3]]
+    ## ```
     def lists(self) -> list[list[T]]:
         return [list(self[at]) for at in range(len(self))]
 
+    ## Each list in turn, as a copy.
+    ##
+    ## ```fennec
+    ## from std.collections import Packed
+    ##
+    ## groups = Packed.of([[1, 2], [3]])
+    ## for group in groups:
+    ##     stdout.print(group)
+    ## ```
+    ## ```output
+    ## [1, 2]
+    ## [3]
+    ## ```
     def iter(self) -> Iterator[list[T]]:
         for at in range(len(self)):
             yield list(self[at])
 
 ## Moving a node under itself or one of its descendants.
+##
+## ```fennec
+## from std.collections import Tree, TreeCycle
+##
+## mut tree = Tree[str]()
+## top = tree.add("top")
+## leaf = tree.add("leaf", parent=top)
+## tree.move(top, parent=leaf) except TreeCycle():
+##     stdout.print("top can't go under its own leaf")
+## stdout.print(len(tree.roots()))
+## ```
+## ```output
+## top can't go under its own leaf
+## 1
+## ```
 export error TreeCycle:
     message: str
 
@@ -361,6 +1018,19 @@ export error TreeCycle:
 
 ## A node of a `Tree`: its value and its links. `tree[id]` gives the value, so programs only
 ## name this type to write the type of an ID: `type NodeId = Id[TreeNode[Node]]`.
+##
+## ```fennec
+## from std.collections import Id, Tree, TreeNode
+##
+## def depth(tree: Tree[str], id: Id[TreeNode[str]]) -> int:
+##     return len(tree.ancestors(id))
+##
+## mut tree = Tree[str]()
+## home = tree.add("home")
+## docs = tree.add("docs", parent=home)
+## assert depth(tree, id=home) == 0
+## assert depth(tree, id=docs) == 1
+## ```
 export struct TreeNode[T]:
     value: T
     parent: Id[TreeNode[T]]? = None
@@ -369,15 +1039,53 @@ export struct TreeNode[T]:
 ## Values with parents and children, kept in sync. Nodes are reached by the IDs `add` gives
 ## back, so a tree holds no references, and copying one gives an independent tree. An ID of
 ## a removed node stops the program, like an index out of range.
+##
+## ```fennec
+## from std.collections import Tree
+##
+## mut files = Tree[str]()
+## home = files.add("home")
+## docs = files.add("docs", parent=home)
+## _ = files.add("notes.txt", parent=docs)
+## _ = files.add("music", parent=home)
+## stdout.print([files[id] for id in files.descendants(home)])
+## ```
+## ```output
+## ["docs", "notes.txt", "music"]
+## ```
 export struct Tree[T]:
     _nodes: Table[TreeNode[T]] = Table[TreeNode[T]]()
     _roots = list[Id[TreeNode[T]]]()
 
     ## How many nodes the tree has.
+    ##
+    ## ```fennec
+    ## from std.collections import Tree
+    ##
+    ## mut tree = Tree[str]()
+    ## top = tree.add("top")
+    ## _ = tree.add("leaf", parent=top)
+    ## stdout.print(len(tree))
+    ## ```
+    ## ```output
+    ## 2
+    ## ```
     def len(self) -> int:
         return len(self._nodes)
 
     ## Adds a node as the last child of `parent`, or as a root when it has none.
+    ##
+    ## ```fennec
+    ## from std.collections import Tree
+    ##
+    ## mut tree = Tree[str]()
+    ## top = tree.add("top")
+    ## leaf = tree.add("leaf", parent=top)
+    ## stdout.print(len(tree), tree.parent(leaf) == top, tree.parent(top))
+    ## ```
+    ## ```output
+    ## 2 True None
+    ## ```
     def add(ref self, value: T, parent: Id[TreeNode[T]]? = None) -> Id[TreeNode[T]]:
         id = self._nodes.add(TreeNode(value=value, parent=parent))
         if parent is None:
@@ -386,23 +1094,87 @@ export struct Tree[T]:
             self._nodes[parent].children.append(id)
         return id
 
+    ## A node's value.
+    ##
+    ## ```fennec
+    ## from std.collections import Tree
+    ##
+    ## mut tree = Tree[str]()
+    ## top = tree.add("top")
+    ## stdout.print(tree[top])
+    ## ```
+    ## ```output
+    ## top
+    ## ```
     def [](self, id: Id[TreeNode[T]]) -> T:
         return self._nodes[id].value
 
+    ## Changes a node's value.
+    ##
+    ## ```fennec
+    ## from std.collections import Tree
+    ##
+    ## mut tree = Tree[int]()
+    ## top = tree.add(1)
+    ## tree[top] = 5
+    ## tree[top] += 1
+    ## stdout.print(tree[top])
+    ## ```
+    ## ```output
+    ## 6
+    ## ```
     def []=(ref self, id: Id[TreeNode[T]], value: T):
         self._nodes[id].value = value
 
     ## The value of a node, or None when it's been removed.
+    ##
+    ## ```fennec
+    ## from std.collections import Tree
+    ##
+    ## mut tree = Tree[str]()
+    ## top = tree.add("top")
+    ## leaf = tree.add("leaf", parent=top)
+    ## tree.remove(leaf)
+    ## stdout.print(tree.get(top), tree.get(leaf))
+    ## ```
+    ## ```output
+    ## top None
+    ## ```
     def get(self, id: Id[TreeNode[T]]) -> T?:
         node = self._nodes.get(id)
         if node is None: return None
         return node.value
 
     ## The node's parent, or None for a root.
+    ##
+    ## ```fennec
+    ## from std.collections import Tree
+    ##
+    ## mut tree = Tree[str]()
+    ## top = tree.add("top")
+    ## leaf = tree.add("leaf", parent=top)
+    ## stdout.print(tree.parent(leaf) == top, tree.parent(top))
+    ## ```
+    ## ```output
+    ## True None
+    ## ```
     def parent(self, id: Id[TreeNode[T]]) -> Id[TreeNode[T]]?:
         return self._nodes[id].parent
 
     ## The node `levels` above this one, or None when the tree isn't that deep here.
+    ##
+    ## ```fennec
+    ## from std.collections import Tree
+    ##
+    ## mut tree = Tree[str]()
+    ## top = tree.add("top")
+    ## mid = tree.add("mid", parent=top)
+    ## leaf = tree.add("leaf", parent=mid)
+    ## stdout.print(tree.up(leaf, levels=2) == top, tree.up(leaf, levels=3))
+    ## ```
+    ## ```output
+    ## True None
+    ## ```
     def up(self, id: Id[TreeNode[T]], levels: int) -> Id[TreeNode[T]]?:
         mut at = id
         for _ in range(levels):
@@ -412,14 +1184,52 @@ export struct Tree[T]:
         return at
 
     ## The node's children, in the order they were added.
+    ##
+    ## ```fennec
+    ## from std.collections import Tree
+    ##
+    ## mut tree = Tree[str]()
+    ## top = tree.add("top")
+    ## _ = tree.add("left", parent=top)
+    ## _ = tree.add("right", parent=top)
+    ## stdout.print([tree[id] for id in tree.children(top)])
+    ## ```
+    ## ```output
+    ## ["left", "right"]
+    ## ```
     def children(self, id: Id[TreeNode[T]]) -> list[Id[TreeNode[T]]]:
         return self._nodes[id].children
 
     ## The nodes with no parent, in the order they became roots.
+    ##
+    ## ```fennec
+    ## from std.collections import Tree
+    ##
+    ## mut tree = Tree[str]()
+    ## _ = tree.add("first")
+    ## _ = tree.add("second")
+    ## stdout.print([tree[id] for id in tree.roots()])
+    ## ```
+    ## ```output
+    ## ["first", "second"]
+    ## ```
     def roots(self) -> list[Id[TreeNode[T]]]:
         return self._roots
 
     ## The nodes above this one, nearest first.
+    ##
+    ## ```fennec
+    ## from std.collections import Tree
+    ##
+    ## mut tree = Tree[str]()
+    ## top = tree.add("top")
+    ## mid = tree.add("mid", parent=top)
+    ## leaf = tree.add("leaf", parent=mid)
+    ## stdout.print([tree[id] for id in tree.ancestors(leaf)])
+    ## ```
+    ## ```output
+    ## ["mid", "top"]
+    ## ```
     def ancestors(self, id: Id[TreeNode[T]]) -> list[Id[TreeNode[T]]]:
         mut found = []
         mut above = self._nodes[id].parent
@@ -430,6 +1240,20 @@ export struct Tree[T]:
 
     ## The nodes below this one, depth first: each node before its children, and children in
     ## order.
+    ##
+    ## ```fennec
+    ## from std.collections import Tree
+    ##
+    ## mut tree = Tree[int]()
+    ## one = tree.add(1)
+    ## two = tree.add(2, parent=one)
+    ## _ = tree.add(4, parent=one)
+    ## _ = tree.add(3, parent=two)
+    ## stdout.print([tree[id] for id in tree.descendants(one)])
+    ## ```
+    ## ```output
+    ## [2, 3, 4]
+    ## ```
     def descendants(self, id: Id[TreeNode[T]]) -> list[Id[TreeNode[T]]]:
         mut found = []
         mut waiting = reversed(self._nodes[id].children)
@@ -441,6 +1265,24 @@ export struct Tree[T]:
         return found
 
     ## Moves a node, with everything below it, to be the last child of `parent`.
+    ##
+    ## ```fennec
+    ## from std.collections import Tree
+    ##
+    ## mut tree = Tree[str]()
+    ## top = tree.add("top")
+    ## left = tree.add("left", parent=top)
+    ## right = tree.add("right", parent=top)
+    ## tree.move(right, parent=left) except why:
+    ##     stdout.print(why)
+    ## stdout.print([tree[id] for id in tree.descendants(top)])
+    ## tree.move(top, parent=right) except why:
+    ##     stdout.print(why)
+    ## ```
+    ## ```output
+    ## ["left", "right"]
+    ## a node can't move under itself or its descendants
+    ## ```
     def move(ref self, id: Id[TreeNode[T]], parent: Id[TreeNode[T]]) fails TreeCycle:
         if id == parent or id in self.ancestors(parent):
             fail TreeCycle(message="a node can't move under itself or its descendants")
@@ -449,12 +1291,40 @@ export struct Tree[T]:
         self._nodes[parent].children.append(id)
 
     ## Makes a node a root, with everything below it staying below it.
+    ##
+    ## ```fennec
+    ## from std.collections import Tree
+    ##
+    ## mut tree = Tree[str]()
+    ## top = tree.add("top")
+    ## branch = tree.add("branch", parent=top)
+    ## _ = tree.add("leaf", parent=branch)
+    ## tree.make_root(branch)
+    ## stdout.print([tree[id] for id in tree.roots()], tree.children(top))
+    ## ```
+    ## ```output
+    ## ["top", "branch"] []
+    ## ```
     def make_root(ref self, id: Id[TreeNode[T]]):
         self._unlink(id)
         self._nodes[id].parent = None
         self._roots.append(id)
 
     ## Removes a node and everything below it.
+    ##
+    ## ```fennec
+    ## from std.collections import Tree
+    ##
+    ## mut tree = Tree[str]()
+    ## top = tree.add("top")
+    ## branch = tree.add("branch", parent=top)
+    ## _ = tree.add("leaf", parent=branch)
+    ## tree.remove(branch)
+    ## stdout.print(len(tree), tree.children(top))
+    ## ```
+    ## ```output
+    ## 1 []
+    ## ```
     def remove(ref self, id: Id[TreeNode[T]]):
         doomed = self.descendants(id)
         self._unlink(id)
@@ -482,6 +1352,21 @@ struct SortedNode[K, V]:
 ## take time that grows with the log of the size, and walking the keys gives them in order.
 ## Keys are compared with `<`. Its nodes live in a list, reached by position, so the map is
 ## a plain value: copying one gives an independent map.
+##
+## ```fennec
+## from std.collections import SortedMap
+##
+## mut scores = SortedMap[str, int]()
+## scores["mia"] = 7
+## scores["ana"] = 9
+## scores["bo"] = 4
+## stdout.print(scores.keys())
+## stdout.print(scores.first(), scores.floor("c"))
+## ```
+## ```output
+## ["ana", "bo", "mia"]
+## ("ana", 9) ("bo", 4)
+## ```
 export struct SortedMap[K: Ordered, V]:
     _nodes = list[SortedNode[K, V]]()
     _root = -1
@@ -490,42 +1375,127 @@ export struct SortedMap[K: Ordered, V]:
     _free = list[int]()
 
     ## A map of `items`, each a key and its value. A key given twice keeps its last value.
+    ##
+    ## ```fennec
+    ## from std.collections import SortedMap
+    ##
+    ## ages = SortedMap.of([("bo", 28), ("ana", 31), ("bo", 29)])
+    ## stdout.print(ages)
+    ## ```
+    ## ```output
+    ## SortedMap({"ana": 31, "bo": 29})
+    ## ```
     def of(items: list[(K, V)]) -> SortedMap[K, V]:
         mut found = SortedMap()
         for key, value in items:
             found[key] = value
         return found
 
+    ## How many keys it holds.
+    ##
+    ## ```fennec
+    ## from std.collections import SortedMap
+    ##
+    ## ages = SortedMap.of([("bo", 28), ("ana", 31)])
+    ## stdout.print(len(ages))
+    ## ```
+    ## ```output
+    ## 2
+    ## ```
     def len(self) -> int:
         return self._count
 
     ## Prints its items: `SortedMap({1: "a", 2: "b"})`.
+    ##
+    ## ```fennec
+    ## from std.collections import SortedMap
+    ##
+    ## stdout.print(SortedMap.of([(2, "b"), (1, "a")]))
+    ## ```
+    ## ```output
+    ## SortedMap({1: "a", 2: "b"})
+    ## ```
     def str(self, ref out: StrWriter):
         out.write("SortedMap(")
         out.value({key: value for key, value in self.items()})
         out.write(")")
 
     ## The value of `key`, or None when it has none.
+    ##
+    ## ```fennec
+    ## from std.collections import SortedMap
+    ##
+    ## ages = SortedMap.of([("ana", 31)])
+    ## stdout.print(ages.get("ana"), ages.get("zed"))
+    ## ```
+    ## ```output
+    ## 31 None
+    ## ```
     def get(self, key: K) -> V?:
         node, i = self._slot(key)
         if node < 0: return None
         return self._nodes[node].values[i]
 
     ## `key in map`: whether `key` has a value.
+    ##
+    ## ```fennec
+    ## from std.collections import SortedMap
+    ##
+    ## ages = SortedMap.of([("ana", 31)])
+    ## stdout.print("ana" in ages, "zed" in ages)
+    ## ```
+    ## ```output
+    ## True False
+    ## ```
     def in(self, key: K) -> bool:
         node, _ = self._slot(key)
         return node >= 0
 
     ## The value of `key`. A key with no value stops the program, like a dict.
+    ##
+    ## ```fennec
+    ## from std.collections import SortedMap
+    ##
+    ## ages = SortedMap.of([("ana", 31), ("bo", 28)])
+    ## stdout.print(ages["bo"])
+    ## ```
+    ## ```output
+    ## 28
+    ## ```
     def [](self, key: K) -> V:
         node, i = self._slot(key)
         assert node >= 0
         return self._nodes[node].values[i]
 
+    ## Sets `key`'s value, as `set` does.
+    ##
+    ## ```fennec
+    ## from std.collections import SortedMap
+    ##
+    ## mut ages = SortedMap[str, int]()
+    ## ages["ana"] = 30
+    ## ages["ana"] += 1
+    ## stdout.print(ages)
+    ## ```
+    ## ```output
+    ## SortedMap({"ana": 31})
+    ## ```
     def []=(ref self, key: K, value: V):
         self.set(key, value)
 
     ## Gives `key` the value `value`, replacing any it had.
+    ##
+    ## ```fennec
+    ## from std.collections import SortedMap
+    ##
+    ## mut ages = SortedMap[str, int]()
+    ## ages.set("ana", 31)
+    ## ages.set("ana", 32)
+    ## stdout.print(ages)
+    ## ```
+    ## ```output
+    ## SortedMap({"ana": 32})
+    ## ```
     def set(ref self, key: K, value: V):
         if self._root < 0:
             self._root = self._new_node(SortedNode(keys=[key], values=[value]))
@@ -559,6 +1529,18 @@ export struct SortedMap[K: Ordered, V]:
             at = self._nodes[at].children[next]
 
     ## Removes `key` and gives back its value, or None when it had none.
+    ##
+    ## ```fennec
+    ## from std.collections import SortedMap
+    ##
+    ## mut ages = SortedMap.of([("ana", 31), ("bo", 28)])
+    ## stdout.print(ages.remove("ana"), ages.remove("ana"))
+    ## stdout.print(ages)
+    ## ```
+    ## ```output
+    ## 31 None
+    ## SortedMap({"bo": 28})
+    ## ```
     def remove(ref self, key: K) -> V?:
         if key not in self: return None
         mut taken: list[V] = []
@@ -604,16 +1586,46 @@ export struct SortedMap[K: Ordered, V]:
         return taken[0]
 
     ## The smallest key and its value, or None when the map is empty.
+    ##
+    ## ```fennec
+    ## from std.collections import SortedMap
+    ##
+    ## ages = SortedMap.of([("bo", 28), ("ana", 31)])
+    ## stdout.print(ages.first(), SortedMap[str, int]().first())
+    ## ```
+    ## ```output
+    ## ("ana", 31) None
+    ## ```
     def first(self) -> (K, V)?:
         if self._root < 0: return None
         return self._first_of(self._root)
 
     ## The largest key and its value, or None when the map is empty.
+    ##
+    ## ```fennec
+    ## from std.collections import SortedMap
+    ##
+    ## ages = SortedMap.of([("bo", 28), ("ana", 31)])
+    ## stdout.print(ages.last(), SortedMap[str, int]().last())
+    ## ```
+    ## ```output
+    ## ("bo", 28) None
+    ## ```
     def last(self) -> (K, V)?:
         if self._root < 0: return None
         return self._last_of(self._root)
 
     ## The largest key that's at most `key`, and its value, or None when there's none.
+    ##
+    ## ```fennec
+    ## from std.collections import SortedMap
+    ##
+    ## temps = SortedMap.of([(6, "cold"), (12, "mild"), (18, "warm")])
+    ## stdout.print(temps.floor(13), temps.floor(18), temps.floor(5))
+    ## ```
+    ## ```output
+    ## (12, "mild") (18, "warm") None
+    ## ```
     def floor(self, key: K) -> (K, V)?:
         mut best: list[(K, V)] = []
         mut at = self._root
@@ -629,6 +1641,16 @@ export struct SortedMap[K: Ordered, V]:
         return best[0]
 
     ## The smallest key that's at least `key`, and its value, or None when there's none.
+    ##
+    ## ```fennec
+    ## from std.collections import SortedMap
+    ##
+    ## temps = SortedMap.of([(6, "cold"), (12, "mild"), (18, "warm")])
+    ## stdout.print(temps.ceiling(13), temps.ceiling(12), temps.ceiling(19))
+    ## ```
+    ## ```output
+    ## (18, "warm") (12, "mild") None
+    ## ```
     def ceiling(self, key: K) -> (K, V)?:
         mut best: list[(K, V)] = []
         mut at = self._root
@@ -644,6 +1666,16 @@ export struct SortedMap[K: Ordered, V]:
         return best[0]
 
     ## Each key and its value, from the smallest key.
+    ##
+    ## ```fennec
+    ## from std.collections import SortedMap
+    ##
+    ## ages = SortedMap.of([("bo", 28), ("ana", 31)])
+    ## stdout.print(ages.items())
+    ## ```
+    ## ```output
+    ## [("ana", 31), ("bo", 28)]
+    ## ```
     def items(self) -> list[(K, V)]:
         mut found = []
         if self._root >= 0:
@@ -651,20 +1683,64 @@ export struct SortedMap[K: Ordered, V]:
         return found
 
     ## The keys and values from `low` up to, but not including, `high`, in order.
+    ##
+    ## ```fennec
+    ## from std.collections import SortedMap
+    ##
+    ## temps = SortedMap.of([(6, "cold"), (12, "mild"), (18, "warm"), (24, "hot")])
+    ## stdout.print(temps.between(12, high=24))
+    ## ```
+    ## ```output
+    ## [(12, "mild"), (18, "warm")]
+    ## ```
     def between(self, low: K, high: K) -> list[(K, V)]:
         mut found = []
         if self._root >= 0:
             self._walk_between(self._root, low, high, ref found)
         return found
 
+    ## The keys, smallest first.
+    ##
+    ## ```fennec
+    ## from std.collections import SortedMap
+    ##
+    ## ages = SortedMap.of([("bo", 28), ("ana", 31)])
+    ## stdout.print(ages.keys())
+    ## ```
+    ## ```output
+    ## ["ana", "bo"]
+    ## ```
     def keys(self) -> list[K]:
         return [key for key, _ in self.items()]
 
+    ## The values, in the order of their keys.
+    ##
+    ## ```fennec
+    ## from std.collections import SortedMap
+    ##
+    ## ages = SortedMap.of([("bo", 28), ("ana", 31)])
+    ## stdout.print(ages.values())
+    ## ```
+    ## ```output
+    ## [31, 28]
+    ## ```
     def values(self) -> list[V]:
         return [value for _, value in self.items()]
 
     ## The keys from the smallest, walking down the tree with a trail of where each node on
     ## the way got to.
+    ##
+    ## ```fennec
+    ## from std.collections import SortedMap
+    ##
+    ## ages = SortedMap.of([("bo", 28), ("ana", 31)])
+    ## for name in ages:
+    ##     stdout.print(name, ages[name])
+    ## ```
+    ## ```output
+    ## ana 31
+    ## bo 28
+    ## ```
     def iter(self) -> Iterator[K]:
         mut trail: list[(int, int)] = []
         self._descend(self._root, ref trail)
@@ -682,6 +1758,18 @@ export struct SortedMap[K: Ordered, V]:
             yield node.keys[spot]
             self._descend(node.children[spot + 1], ref trail)
 
+    ## Takes out every key.
+    ##
+    ## ```fennec
+    ## from std.collections import SortedMap
+    ##
+    ## mut ages = SortedMap.of([("ana", 31)])
+    ## ages.clear()
+    ## stdout.print(len(ages), ages)
+    ## ```
+    ## ```output
+    ## 0 SortedMap({})
+    ## ```
     def clear(ref self):
         self._nodes = []
         self._root = -1
@@ -853,52 +1941,176 @@ export struct SortedMap[K: Ordered, V]:
 ## Sorted maps of values that can be compared are equal when they hold equal keys with equal
 ## values, however their trees are shaped.
 extend SortedMap[K: Ordered, V: Eq]:
+    ## Whether both hold equal keys with equal values.
+    ##
+    ## ```fennec
+    ## from std.collections import SortedMap
+    ##
+    ## mut built = SortedMap[int, str]()
+    ## built[2] = "b"
+    ## built[1] = "a"
+    ## stdout.print(built == SortedMap.of([(1, "a"), (2, "b")]))
+    ## built[3] = "c"
+    ## stdout.print(built == SortedMap.of([(1, "a"), (2, "b")]))
+    ## ```
+    ## ```output
+    ## True
+    ## False
+    ## ```
     def ==(self, other: SortedMap[K, V]) -> bool:
         return len(self) == len(other) and self.items() == other.items()
 
 ## Items kept in order, each once: a `SortedMap` with no values, so finding, adding and
 ## removing an item take time that grows with the log of the size. Items are compared with
 ## `<`, and copying a set gives an independent set.
+##
+## ```fennec
+## from std.collections import SortedSet
+##
+## mut seen = SortedSet[int]()
+## for number in [5, 1, 3, 1]:
+##     seen.add(number)
+## stdout.print(seen, seen.first(), seen.ceiling(2))
+## ```
+## ```output
+## SortedSet([1, 3, 5]) 1 3
+## ```
 export struct SortedSet[T: Ordered]:
     _items: SortedMap[T, bool] = SortedMap[T, bool]()
 
     ## Equal when they hold the same items.
+    ##
+    ## ```fennec
+    ## from std.collections import SortedSet
+    ##
+    ## stdout.print(SortedSet.of([2, 1]) == SortedSet.of([1, 2, 2]))
+    ## stdout.print(SortedSet.of([1]) == SortedSet.of([1, 2]))
+    ## ```
+    ## ```output
+    ## True
+    ## False
+    ## ```
     def ==(self, other: SortedSet[T]) -> bool:
         return self._items == other._items
 
     ## A set of `items`.
+    ##
+    ## ```fennec
+    ## from std.collections import SortedSet
+    ##
+    ## stdout.print(SortedSet.of([3, 1, 2, 3]))
+    ## ```
+    ## ```output
+    ## SortedSet([1, 2, 3])
+    ## ```
     def of(items: list[T]) -> SortedSet[T]:
         mut found = SortedSet()
         for item in items:
             found.add(item)
         return found
 
+    ## How many items it holds.
+    ##
+    ## ```fennec
+    ## from std.collections import SortedSet
+    ##
+    ## stdout.print(len(SortedSet.of([2, 1, 2])))
+    ## ```
+    ## ```output
+    ## 2
+    ## ```
     def len(self) -> int:
         return len(self._items)
 
     ## Prints its items: `SortedSet([1, 3])`.
+    ##
+    ## ```fennec
+    ## from std.collections import SortedSet
+    ##
+    ## stdout.print(SortedSet.of([3, 1]))
+    ## ```
+    ## ```output
+    ## SortedSet([1, 3])
+    ## ```
     def str(self, ref out: StrWriter):
         out.write("SortedSet(")
         out.value(list(self))
         out.write(")")
 
+    ## Adds `item`, unless it's there already.
+    ##
+    ## ```fennec
+    ## from std.collections import SortedSet
+    ##
+    ## mut names = SortedSet[str]()
+    ## names.add("bo")
+    ## names.add("ana")
+    ## names.add("bo")
+    ## stdout.print(names)
+    ## ```
+    ## ```output
+    ## SortedSet(["ana", "bo"])
+    ## ```
     def add(ref self, item: T):
         self._items[item] = True
 
     ## Removes `item` if it's there.
+    ##
+    ## ```fennec
+    ## from std.collections import SortedSet
+    ##
+    ## mut names = SortedSet.of(["ana", "bo"])
+    ## names.discard("ana")
+    ## names.discard("zed")
+    ## stdout.print(names)
+    ## ```
+    ## ```output
+    ## SortedSet(["bo"])
+    ## ```
     def discard(ref self, item: T):
         _ = self._items.remove(item)
 
     ## Takes out `item` and gives it back, or `None` when it isn't there, as a set's `remove` does.
+    ##
+    ## ```fennec
+    ## from std.collections import SortedSet
+    ##
+    ## mut names = SortedSet.of(["ana", "bo"])
+    ## stdout.print(names.remove("ana"), names.remove("ana"))
+    ## stdout.print(names)
+    ## ```
+    ## ```output
+    ## ana None
+    ## SortedSet(["bo"])
+    ## ```
     def remove(ref self, item: T) -> T?:
         if self._items.remove(item) is None: return None
         return item
 
     ## `item in set`.
+    ##
+    ## ```fennec
+    ## from std.collections import SortedSet
+    ##
+    ## primes = SortedSet.of([2, 3, 5])
+    ## stdout.print(3 in primes, 4 in primes)
+    ## ```
+    ## ```output
+    ## True False
+    ## ```
     def in(self, item: T) -> bool:
         return item in self._items
 
     ## The smallest item, or None when the set is empty.
+    ##
+    ## ```fennec
+    ## from std.collections import SortedSet
+    ##
+    ## stdout.print(SortedSet.of([3, 1, 2]).first(), SortedSet[int]().first())
+    ## ```
+    ## ```output
+    ## 1 None
+    ## ```
     def first(self) -> T?:
         found = self._items.first()
         if found is None: return None
@@ -906,6 +2118,15 @@ export struct SortedSet[T: Ordered]:
         return item
 
     ## The largest item, or None when the set is empty.
+    ##
+    ## ```fennec
+    ## from std.collections import SortedSet
+    ##
+    ## stdout.print(SortedSet.of([3, 1, 2]).last(), SortedSet[int]().last())
+    ## ```
+    ## ```output
+    ## 3 None
+    ## ```
     def last(self) -> T?:
         found = self._items.last()
         if found is None: return None
@@ -913,6 +2134,16 @@ export struct SortedSet[T: Ordered]:
         return item
 
     ## The largest item that's at most `item`, or None when there's none.
+    ##
+    ## ```fennec
+    ## from std.collections import SortedSet
+    ##
+    ## primes = SortedSet.of([2, 3, 5, 7, 11])
+    ## stdout.print(primes.floor(6), primes.floor(2), primes.floor(1))
+    ## ```
+    ## ```output
+    ## 5 2 None
+    ## ```
     def floor(self, item: T) -> T?:
         found = self._items.floor(item)
         if found is None: return None
@@ -920,6 +2151,16 @@ export struct SortedSet[T: Ordered]:
         return near
 
     ## The smallest item that's at least `item`, or None when there's none.
+    ##
+    ## ```fennec
+    ## from std.collections import SortedSet
+    ##
+    ## primes = SortedSet.of([2, 3, 5, 7, 11])
+    ## stdout.print(primes.ceiling(6), primes.ceiling(7), primes.ceiling(12))
+    ## ```
+    ## ```output
+    ## 7 7 None
+    ## ```
     def ceiling(self, item: T) -> T?:
         found = self._items.ceiling(item)
         if found is None: return None
@@ -927,21 +2168,75 @@ export struct SortedSet[T: Ordered]:
         return near
 
     ## The items from `low` up to, but not including, `high`, in order.
+    ##
+    ## ```fennec
+    ## from std.collections import SortedSet
+    ##
+    ## primes = SortedSet.of([2, 3, 5, 7, 11])
+    ## stdout.print(primes.between(3, high=11))
+    ## ```
+    ## ```output
+    ## [3, 5, 7]
+    ## ```
     def between(self, low: T, high: T) -> list[T]:
         return [item for item, _ in self._items.between(low, high)]
 
     ## The items, smallest first.
+    ##
+    ## ```fennec
+    ## from std.collections import SortedSet
+    ##
+    ## stdout.print(SortedSet.of([3, 1, 2]).items())
+    ## ```
+    ## ```output
+    ## [1, 2, 3]
+    ## ```
     def items(self) -> list[T]:
         return self._items.keys()
 
+    ## The items, smallest first.
+    ##
+    ## ```fennec
+    ## from std.collections import SortedSet
+    ##
+    ## for name in SortedSet.of(["bo", "ana"]):
+    ##     stdout.print(name)
+    ## ```
+    ## ```output
+    ## ana
+    ## bo
+    ## ```
     def iter(self) -> Iterator[T]:
         for item in self._items:
             yield item
 
+    ## Takes out every item.
+    ##
+    ## ```fennec
+    ## from std.collections import SortedSet
+    ##
+    ## mut names = SortedSet.of(["ana", "bo"])
+    ## names.clear()
+    ## stdout.print(len(names), names)
+    ## ```
+    ## ```output
+    ## 0 SortedSet([])
+    ## ```
     def clear(ref self):
         self._items.clear()
 
     ## The items in either set.
+    ##
+    ## ```fennec
+    ## from std.collections import SortedSet
+    ##
+    ## evens = SortedSet.of([2, 4, 6])
+    ## small = SortedSet.of([1, 2, 3, 4])
+    ## stdout.print(evens.union(small))
+    ## ```
+    ## ```output
+    ## SortedSet([1, 2, 3, 4, 6])
+    ## ```
     def union(self, other: SortedSet[T]) -> SortedSet[T]:
         mut found = self
         for item in other.items():
@@ -949,14 +2244,46 @@ export struct SortedSet[T: Ordered]:
         return found
 
     ## The items in both sets.
+    ##
+    ## ```fennec
+    ## from std.collections import SortedSet
+    ##
+    ## evens = SortedSet.of([2, 4, 6])
+    ## small = SortedSet.of([1, 2, 3, 4])
+    ## stdout.print(evens.intersection(small))
+    ## ```
+    ## ```output
+    ## SortedSet([2, 4])
+    ## ```
     def intersection(self, other: SortedSet[T]) -> SortedSet[T]:
         return SortedSet.of([item for item in self.items() if item in other])
 
     ## The items of this set that aren't in `other`.
+    ##
+    ## ```fennec
+    ## from std.collections import SortedSet
+    ##
+    ## evens = SortedSet.of([2, 4, 6])
+    ## small = SortedSet.of([1, 2, 3, 4])
+    ## stdout.print(evens.difference(small))
+    ## ```
+    ## ```output
+    ## SortedSet([6])
+    ## ```
     def difference(self, other: SortedSet[T]) -> SortedSet[T]:
         return SortedSet.of([item for item in self.items() if item not in other])
 
     ## Whether every item is in `other`.
+    ##
+    ## ```fennec
+    ## from std.collections import SortedSet
+    ##
+    ## small = SortedSet.of([1, 2, 3, 4])
+    ## stdout.print(SortedSet.of([2, 4]).is_subset(small), SortedSet.of([2, 9]).is_subset(small))
+    ## ```
+    ## ```output
+    ## True False
+    ## ```
     def is_subset(self, other: SortedSet[T]) -> bool:
         return all(item in other for item in self.items())
 
@@ -964,17 +2291,53 @@ export struct SortedSet[T: Ordered]:
 ## images. A cell is reached by its column and row, `grid[(x, y)]`, from `(0, 0)` at the top
 ## left. A position outside the grid stops the program, like an index out of range; `get`
 ## gives None for one instead. The cells are stored row by row in one list.
+##
+## ```fennec
+## from std.collections import Grid
+##
+## mut board = Grid.filled(3, height=2, value=".")
+## board[(1, 0)] = "x"
+## board[(2, 1)] = "o"
+## stdout.print(board)
+## stdout.print(board.neighbors((0, 0)))
+## ```
+## ```output
+## Grid([[".", "x", "."], [".", ".", "o"]])
+## [(1, 0), (0, 1)]
+## ```
 export struct Grid[T]:
     width: int
     height: int
     _cells = list[T]()
 
     ## A grid with every cell set to `value`.
+    ##
+    ## ```fennec
+    ## from std.collections import Grid
+    ##
+    ## sea = Grid.filled(3, height=2, value="~")
+    ## stdout.print(sea.width, sea.height)
+    ## stdout.print(sea)
+    ## ```
+    ## ```output
+    ## 3 2
+    ## Grid([["~", "~", "~"], ["~", "~", "~"]])
+    ## ```
     def filled(width: int, height: int, value: T) -> Grid[T]:
         assert width >= 0 and height >= 0
         return Grid(width=width, height=height, _cells=[value for _ in range(width * height)])
 
     ## A grid of `rows`, which all have to be the same length.
+    ##
+    ## ```fennec
+    ## from std.collections import Grid
+    ##
+    ## board = Grid.of([[1, 2, 3], [4, 5, 6]])
+    ## stdout.print(board.width, board.height, board[(2, 1)])
+    ## ```
+    ## ```output
+    ## 3 2 6
+    ## ```
     def of(rows: list[list[T]]) -> Grid[T]:
         width = len(rows[0]) if len(rows) > 0 else 0
         mut cells = []
@@ -984,42 +2347,140 @@ export struct Grid[T]:
         return Grid(width=width, height=len(rows), _cells=cells)
 
     ## How many cells it has.
+    ##
+    ## ```fennec
+    ## from std.collections import Grid
+    ##
+    ## stdout.print(len(Grid.filled(4, height=3, value=0)))
+    ## ```
+    ## ```output
+    ## 12
+    ## ```
     def len(self) -> int:
         return self.width * self.height
 
-    ## The cell at a position, row by row, which `for ref` changes where it is.
+    ## The cell at a place counted row by row, which is how `for ref` changes each cell where it
+    ## is. A program reads a cell by its column and row, as `board[(x, y)]`.
+    ##
+    ## ```fennec
+    ## from std.collections import Grid
+    ##
+    ## mut board = Grid.of([[1, 2], [3, 4]])
+    ## for ref cell in board:
+    ##     cell *= 10
+    ## stdout.print(board)
+    ## ```
+    ## ```output
+    ## Grid([[10, 20], [30, 40]])
+    ## ```
     def [](ref self, at: int) -> T:
         return self._cells[at]
 
     ## Prints its items: `Grid([[1, 2], [3, 4]])`.
+    ##
+    ## ```fennec
+    ## from std.collections import Grid
+    ##
+    ## stdout.print(Grid.of([[1, 2], [3, 4]]))
+    ## ```
+    ## ```output
+    ## Grid([[1, 2], [3, 4]])
+    ## ```
     def str(self, ref out: StrWriter):
         out.write("Grid(")
         out.value(self.rows())
         out.write(")")
 
     ## Whether `(x, y)` is a cell of the grid.
+    ##
+    ## ```fennec
+    ## from std.collections import Grid
+    ##
+    ## board = Grid.of([[1, 2], [3, 4]])
+    ## stdout.print(board.contains((1, 1)), board.contains((2, 0)), board.contains((0, -1)))
+    ## ```
+    ## ```output
+    ## True False False
+    ## ```
     def contains(self, at: (int, int)) -> bool:
         x, y = at
         return 0 <= x and x < self.width and 0 <= y and y < self.height
 
+    ## The cell at column `x` and row `y`.
+    ##
+    ## ```fennec
+    ## from std.collections import Grid
+    ##
+    ## board = Grid.of([[1, 2], [3, 4]])
+    ## stdout.print(board[(1, 0)], board[(0, 1)])
+    ## ```
+    ## ```output
+    ## 2 3
+    ## ```
     def [](self, at: (int, int)) -> T:
         return self._cells[self._spot(at)]
 
+    ## Sets the cell at column `x` and row `y`.
+    ##
+    ## ```fennec
+    ## from std.collections import Grid
+    ##
+    ## mut board = Grid.filled(2, height=2, value=0)
+    ## board[(1, 1)] = 5
+    ## board[(1, 1)] += 1
+    ## stdout.print(board)
+    ## ```
+    ## ```output
+    ## Grid([[0, 0], [0, 6]])
+    ## ```
     def []=(ref self, at: (int, int), value: T):
         spot = self._spot(at)
         self._cells[spot] = value
 
     ## The cell at `(x, y)`, or None when that's outside the grid.
+    ##
+    ## ```fennec
+    ## from std.collections import Grid
+    ##
+    ## board = Grid.of([[1, 2], [3, 4]])
+    ## stdout.print(board.get((1, 1)), board.get((5, 5)))
+    ## ```
+    ## ```output
+    ## 4 None
+    ## ```
     def get(self, at: (int, int)) -> T?:
         if not self.contains(at): return None
         return self[at]
 
     ## Sets every cell to `value`.
+    ##
+    ## ```fennec
+    ## from std.collections import Grid
+    ##
+    ## mut board = Grid.of([[1, 2], [3, 4]])
+    ## board.fill(0)
+    ## stdout.print(board)
+    ## ```
+    ## ```output
+    ## Grid([[0, 0], [0, 0]])
+    ## ```
     def fill(ref self, value: T):
         self._cells = [value for _ in range(len(self))]
 
     ## The cells that share an edge with `(x, y)`, up, right, down and left, leaving out
     ## any outside the grid.
+    ##
+    ## ```fennec
+    ## from std.collections import Grid
+    ##
+    ## board = Grid.filled(3, height=3, value=0)
+    ## stdout.print(board.neighbors((1, 1)))
+    ## stdout.print(board.neighbors((0, 0)))
+    ## ```
+    ## ```output
+    ## [(1, 0), (2, 1), (1, 2), (0, 1)]
+    ## [(1, 0), (0, 1)]
+    ## ```
     def neighbors(self, at: (int, int)) -> list[(int, int)]:
         x, y = at
         return [
@@ -1028,6 +2489,18 @@ export struct Grid[T]:
 
     ## The cells that share an edge or a corner with `(x, y)`, clockwise from the top left,
     ## leaving out any outside the grid.
+    ##
+    ## ```fennec
+    ## from std.collections import Grid
+    ##
+    ## board = Grid.filled(3, height=3, value=0)
+    ## stdout.print(board.neighbors8((0, 0)))
+    ## stdout.print(len(board.neighbors8((1, 1))))
+    ## ```
+    ## ```output
+    ## [(1, 0), (1, 1), (0, 1)]
+    ## 8
+    ## ```
     def neighbors8(self, at: (int, int)) -> list[(int, int)]:
         x, y = at
         around = [
@@ -1043,24 +2516,73 @@ export struct Grid[T]:
         return [near for near in around if self.contains(near)]
 
     ## Every position, row by row from the top left.
+    ##
+    ## ```fennec
+    ## from std.collections import Grid
+    ##
+    ## stdout.print(Grid.filled(2, height=2, value=0).positions())
+    ## ```
+    ## ```output
+    ## [(0, 0), (1, 0), (0, 1), (1, 1)]
+    ## ```
     def positions(self) -> list[(int, int)]:
         return [(at % self.width, at // self.width) for at in range(len(self))]
 
     ## The cells of row `y`, from the left.
+    ##
+    ## ```fennec
+    ## from std.collections import Grid
+    ##
+    ## board = Grid.of([[1, 2], [3, 4]])
+    ## stdout.print(board.row(1))
+    ## ```
+    ## ```output
+    ## [3, 4]
+    ## ```
     def row(self, y: int) -> list[T]:
         assert 0 <= y and y < self.height
         return self._cells[y * self.width:(y + 1) * self.width]
 
     ## The cells of column `x`, from the top.
+    ##
+    ## ```fennec
+    ## from std.collections import Grid
+    ##
+    ## board = Grid.of([[1, 2], [3, 4]])
+    ## stdout.print(board.column(1))
+    ## ```
+    ## ```output
+    ## [2, 4]
+    ## ```
     def column(self, x: int) -> list[T]:
         assert 0 <= x and x < self.width
         return [self._cells[y * self.width + x] for y in range(self.height)]
 
     ## The rows, from the top.
+    ##
+    ## ```fennec
+    ## from std.collections import Grid
+    ##
+    ## board = Grid.filled(2, height=2, value=7)
+    ## stdout.print(board.rows())
+    ## ```
+    ## ```output
+    ## [[7, 7], [7, 7]]
+    ## ```
     def rows(self) -> list[list[T]]:
         return [self.row(y) for y in range(self.height)]
 
     ## Every cell, row by row from the top left.
+    ##
+    ## ```fennec
+    ## from std.collections import Grid
+    ##
+    ## board = Grid.of([[1, 2], [3, 4]])
+    ## stdout.print([cell for cell in board])
+    ## ```
+    ## ```output
+    ## [1, 2, 3, 4]
+    ## ```
     def iter(self) -> Iterator[T]:
         for cell in self._cells:
             yield cell
@@ -1070,9 +2592,6 @@ export struct Grid[T]:
         x, y = at
         return y * self.width + x
 
-## The collections save in their natural shape, so what's written doesn't change when how they're
-## stored does: a `SortedMap` as an object, or as `[key, value]` pairs when its keys aren't text
-## or ints, a `SortedSet` or a `Deque` as an array, and a `Grid` as an array of rows.
 ## A node `shortest_path` has reached, and what it cost to: the cheapest comes out of its heap
 ## first.
 struct Reached:
@@ -1083,6 +2602,19 @@ struct Reached:
         return self.cost < other.cost
 
 ## An edge of a `Graph`: the node it starts at, the node it ends at, and its value.
+##
+## ```fennec
+## from std.collections import Edge, Graph
+##
+## def label(towns: Graph[str, int], edge: Edge[str, int]) -> str:
+##     return f"{towns[edge.from_id]} to {towns[edge.to_id]}: {edge.value} miles"
+##
+## mut towns = Graph[str, int]()
+## ely = towns.add_node("Ely")
+## york = towns.add_node("York")
+## towns.add_edge(ely, to_id=york, edge=120)
+## assert [label(towns, edge=edge) for edge in towns.edges_from(ely)] == ["Ely to York: 120 miles"]
+## ```
 export struct Edge[N, E]:
     ## The node it starts at.
     from_id: Id[N]
@@ -1096,6 +2628,23 @@ export struct Edge[N, E]:
 ## node's edges out and in are linked through flat lists by its place, so adding one never
 ## searches and walking them never allocates. An ID from another graph stops the program, like
 ## an index out of range.
+##
+## ```fennec
+## from std.collections import Graph
+##
+## mut roads = Graph[str, float]()
+## home = roads.add_node("home")
+## shop = roads.add_node("shop")
+## park = roads.add_node("park")
+## roads.add_edge(home, to_id=shop, edge=4.0)
+## roads.add_edge(home, to_id=park, edge=1.0)
+## roads.add_edge(park, to_id=shop, edge=2.0)
+## path = roads.shortest_path(home, to_id=shop, cost=(km) => km) else []
+## stdout.print([roads[id] for id in path])
+## ```
+## ```output
+## ["home", "park", "shop"]
+## ```
 export struct Graph[N, E]:
     _nodes: Table[N] = Table[N]()
     _ids = list[Id[N]]()
@@ -1113,14 +2662,52 @@ export struct Graph[N, E]:
     _last_in = list[int]()
 
     ## How many nodes it has.
+    ##
+    ## ```fennec
+    ## from std.collections import Graph
+    ##
+    ## mut towns = Graph[str, int]()
+    ## _ = towns.add_node("Ely")
+    ## _ = towns.add_node("York")
+    ## stdout.print(len(towns))
+    ## ```
+    ## ```output
+    ## 2
+    ## ```
     def len(self) -> int:
         return len(self._ids)
 
     ## How many edges it has.
+    ##
+    ## ```fennec
+    ## from std.collections import Graph
+    ##
+    ## mut towns = Graph[str, int]()
+    ## ely = towns.add_node("Ely")
+    ## york = towns.add_node("York")
+    ## towns.add_edge(ely, to_id=york, edge=120)
+    ## towns.add_edge(york, to_id=ely, edge=125)
+    ## stdout.print(towns.edge_count())
+    ## ```
+    ## ```output
+    ## 2
+    ## ```
     def edge_count(self) -> int:
         return len(self._starts)
 
     ## Adds a node with no edges, giving back its ID.
+    ##
+    ## ```fennec
+    ## from std.collections import Graph
+    ##
+    ## mut towns = Graph[str, int]()
+    ## ely = towns.add_node("Ely")
+    ## york = towns.add_node("York")
+    ## stdout.print(len(towns), towns[ely], towns[york])
+    ## ```
+    ## ```output
+    ## 2 Ely York
+    ## ```
     def add_node(ref self, node: N) -> Id[N]:
         id = self._nodes.add(node)
         self._ids.append(id)
@@ -1130,18 +2717,70 @@ export struct Graph[N, E]:
         self._last_in.append(-1)
         return id
 
+    ## The node an ID names.
+    ##
+    ## ```fennec
+    ## from std.collections import Graph
+    ##
+    ## mut towns = Graph[str, int]()
+    ## first = towns.add_node("Ely")
+    ## stdout.print(towns[first])
+    ## ```
+    ## ```output
+    ## Ely
+    ## ```
     def [](self, id: Id[N]) -> N:
         return self._nodes[id]
 
+    ## Replaces the node an ID names.
+    ##
+    ## ```fennec
+    ## from std.collections import Graph
+    ##
+    ## mut towns = Graph[str, int]()
+    ## first = towns.add_node("ely")
+    ## towns[first] = "Ely"
+    ## stdout.print(towns[first])
+    ## ```
+    ## ```output
+    ## Ely
+    ## ```
     def []=(ref self, id: Id[N], node: N):
         self._nodes[id] = node
 
     ## Every node's ID, in the order they were added.
+    ##
+    ## ```fennec
+    ## from std.collections import Graph
+    ##
+    ## mut towns = Graph[str, int]()
+    ## _ = towns.add_node("Ely")
+    ## _ = towns.add_node("York")
+    ## stdout.print([towns[id] for id in towns.nodes()])
+    ## ```
+    ## ```output
+    ## ["Ely", "York"]
+    ## ```
     def nodes(self) -> list[Id[N]]:
         return self._ids
 
     ## Adds an edge from one node to another, holding `edge`. Two nodes can have several edges
     ## between them, and a node can have one to itself.
+    ##
+    ## ```fennec
+    ## from std.collections import Graph
+    ##
+    ## mut towns = Graph[str, str]()
+    ## ely = towns.add_node("Ely")
+    ## york = towns.add_node("York")
+    ## towns.add_edge(ely, to_id=york, edge="road")
+    ## towns.add_edge(ely, to_id=york, edge="rail")
+    ## towns.add_edge(ely, to_id=ely, edge="ring road")
+    ## stdout.print(towns.edge_count(), [edge.value for edge in towns.edges_from(ely)])
+    ## ```
+    ## ```output
+    ## 3 ["road", "rail", "ring road"]
+    ## ```
     def add_edge(ref self, from_id: Id[N], to_id: Id[N], edge: E):
         start = self._place(from_id)
         end = self._place(to_id)
@@ -1163,6 +2802,23 @@ export struct Graph[N, E]:
         self._last_in[end] = at
 
     ## The edges starting at a node, in the order they were added.
+    ##
+    ## ```fennec
+    ## from std.collections import Graph
+    ##
+    ## mut towns = Graph[str, int]()
+    ## ely = towns.add_node("Ely")
+    ## york = towns.add_node("York")
+    ## bath = towns.add_node("Bath")
+    ## towns.add_edge(ely, to_id=york, edge=120)
+    ## towns.add_edge(ely, to_id=bath, edge=150)
+    ## for edge in towns.edges_from(ely):
+    ##     stdout.print(towns[edge.from_id], "to", towns[edge.to_id], edge.value)
+    ## ```
+    ## ```output
+    ## Ely to York 120
+    ## Ely to Bath 150
+    ## ```
     def edges_from(self, id: Id[N]) -> list[Edge[N, E]]:
         mut found = list[Edge[N, E]]()
         mut at = self._first_out[self._place(id)]
@@ -1172,6 +2828,21 @@ export struct Graph[N, E]:
         return found
 
     ## The edges ending at a node, in the order they were added.
+    ##
+    ## ```fennec
+    ## from std.collections import Graph
+    ##
+    ## mut towns = Graph[str, int]()
+    ## ely = towns.add_node("Ely")
+    ## york = towns.add_node("York")
+    ## bath = towns.add_node("Bath")
+    ## towns.add_edge(ely, to_id=bath, edge=150)
+    ## towns.add_edge(york, to_id=bath, edge=220)
+    ## stdout.print([towns[edge.from_id] for edge in towns.edges_to(bath)])
+    ## ```
+    ## ```output
+    ## ["Ely", "York"]
+    ## ```
     def edges_to(self, id: Id[N]) -> list[Edge[N, E]]:
         mut found = list[Edge[N, E]]()
         mut at = self._first_in[self._place(id)]
@@ -1183,6 +2854,25 @@ export struct Graph[N, E]:
     ## Every node, each before every node its edges lead to, or None when edges go round in a
     ## cycle and there's no such order. Nodes with no edges in come first, in the order they were
     ## added, then each node as soon as everything before it is in.
+    ##
+    ## ```fennec
+    ## from std.collections import Graph
+    ##
+    ## mut steps = Graph[str, bool]()
+    ## bake = steps.add_node("bake")
+    ## mix = steps.add_node("mix")
+    ## shop = steps.add_node("shop")
+    ## steps.add_edge(shop, to_id=mix, edge=True)
+    ## steps.add_edge(mix, to_id=bake, edge=True)
+    ## order = steps.topological_order() else []
+    ## stdout.print([steps[id] for id in order])
+    ## steps.add_edge(bake, to_id=shop, edge=True)
+    ## stdout.print(steps.topological_order())
+    ## ```
+    ## ```output
+    ## ["shop", "mix", "bake"]
+    ## None
+    ## ```
     def topological_order(self) -> list[Id[N]]?:
         count = len(self._ids)
         mut waiting = [0 for _ in range(count)]
@@ -1209,6 +2899,25 @@ export struct Graph[N, E]:
     ## The cheapest way from one node to another, by `cost` of each edge, as the nodes along it,
     ## both ends included, or None when no edges lead there. Costs can't be below zero: a
     ## negative one stops the program.
+    ##
+    ## ```fennec
+    ## from std.collections import Graph
+    ##
+    ## mut towns = Graph[str, int]()
+    ## ely = towns.add_node("Ely")
+    ## york = towns.add_node("York")
+    ## bath = towns.add_node("Bath")
+    ## towns.add_edge(ely, to_id=york, edge=120)
+    ## towns.add_edge(york, to_id=bath, edge=220)
+    ## towns.add_edge(ely, to_id=bath, edge=400)
+    ## way = towns.shortest_path(ely, to_id=bath, cost=(miles) => float(miles)) else []
+    ## stdout.print([towns[id] for id in way])
+    ## stdout.print(towns.shortest_path(bath, to_id=ely, cost=(miles) => float(miles)))
+    ## ```
+    ## ```output
+    ## ["Ely", "York", "Bath"]
+    ## None
+    ## ```
     def shortest_path(self, from_id: Id[N], to_id: Id[N], cost: (E) -> float) -> list[Id[N]]?:
         start = self._place(from_id)
         end = self._place(to_id)
@@ -1259,45 +2968,170 @@ export struct Graph[N, E]:
         assert id in self._nodes
         return id_key(id) >> 32
 
+## The collections save in their natural shape, so what's written doesn't change when how they're
+## stored does: a `SortedMap` as an object, or as `[key, value]` pairs when its keys aren't text
+## or ints, a `SortedSet` or a `Deque` as an array, and a `Grid` as an array of rows.
 extend SortedMap[K: Ordered & Serializable, V: Serializable]:
+    ## Saves it as an object, or as `[key, value]` pairs when its keys aren't text or ints.
+    ##
+    ## ```fennec
+    ## from std import json
+    ## from std.collections import SortedMap
+    ##
+    ## stdout.print(json.dumps(SortedMap.of([("bo", 28), ("ana", 31)])))
+    ## stdout.print(json.dumps(SortedMap.of([(2.5, "b"), (1.5, "a")])))
+    ## ```
+    ## ```output
+    ## {"ana": 31, "bo": 28}
+    ## [[1.5, "a"], [2.5, "b"]]
+    ## ```
     def serialize(self, ref out: Serializer):
         out.map(self.items())
 
 extend SortedMap[K: Ordered & Deserializable, V: Deserializable]:
+    ## Loads one from an object, or from `[key, value]` pairs.
+    ##
+    ## ```fennec
+    ## from std import json
+    ## from std.collections import SortedMap
+    ##
+    ## ages = json.loads[SortedMap[str, int]]("{\"bo\": 28, \"ana\": 31}")?
+    ## stdout.print(ages.keys())
+    ## ```
+    ## ```output
+    ## ["ana", "bo"]
+    ## ```
     def deserialize(ref src: Deserializer) -> SortedMap[K, V] fails ParseError:
         return SortedMap.of(src.map[K, V]()?)
 
 extend SortedSet[T: Ordered & Serializable]:
+    ## Saves it as an array of its items, smallest first.
+    ##
+    ## ```fennec
+    ## from std import json
+    ## from std.collections import SortedSet
+    ##
+    ## stdout.print(json.dumps(SortedSet.of([3, 1, 2])))
+    ## ```
+    ## ```output
+    ## [1, 2, 3]
+    ## ```
     def serialize(self, ref out: Serializer):
         out.sequence(self.items())
 
 extend SortedSet[T: Ordered & Deserializable]:
+    ## Loads one from an array of items, in any order.
+    ##
+    ## ```fennec
+    ## from std import json
+    ## from std.collections import SortedSet
+    ##
+    ## names = json.loads[SortedSet[str]]("[\"bo\", \"ana\", \"bo\"]")?
+    ## stdout.print(names)
+    ## ```
+    ## ```output
+    ## SortedSet(["ana", "bo"])
+    ## ```
     def deserialize(ref src: Deserializer) -> SortedSet[T] fails ParseError:
         return SortedSet.of(src.sequence[T]()?)
 
 extend Deque[T: Serializable]:
+    ## Saves it as an array of its items, front to back.
+    ##
+    ## ```fennec
+    ## from std import json
+    ## from std.collections import Deque
+    ##
+    ## mut queue = Deque.of([2, 3])
+    ## queue.appendleft(1)
+    ## stdout.print(json.dumps(queue))
+    ## ```
+    ## ```output
+    ## [1, 2, 3]
+    ## ```
     def serialize(self, ref out: Serializer):
         out.sequence(self.items())
 
 extend Deque[T: Deserializable]:
+    ## Loads one from an array of items, the front first.
+    ##
+    ## ```fennec
+    ## from std import json
+    ## from std.collections import Deque
+    ##
+    ## queue = json.loads[Deque[int]]("[1, 2, 3]")?
+    ## stdout.print(queue, queue.first())
+    ## ```
+    ## ```output
+    ## Deque([1, 2, 3]) 1
+    ## ```
     def deserialize(ref src: Deserializer) -> Deque[T] fails ParseError:
         return Deque.of(src.sequence[T]()?)
 
 ## A `Packed` saves as its lists, one list of items each.
 extend Packed[T: Serializable]:
+    ## Saves it as a list of its lists.
+    ##
+    ## ```fennec
+    ## from std import json
+    ## from std.collections import Packed
+    ##
+    ## stdout.print(json.dumps(Packed.of([[1, 2], [3]])))
+    ## ```
+    ## ```output
+    ## [[1, 2], [3]]
+    ## ```
     def serialize(self, ref out: Serializer):
         out.sequence(self.lists())
 
 extend Packed[T: Deserializable]:
+    ## Loads one from a list of lists.
+    ##
+    ## ```fennec
+    ## from std import json
+    ## from std.collections import Packed
+    ##
+    ## groups = json.loads[Packed[int]]("[[1, 2], [3]]")?
+    ## stdout.print(groups.len_of(0), groups.items())
+    ## ```
+    ## ```output
+    ## 2 [1, 2, 3]
+    ## ```
     def deserialize(ref src: Deserializer) -> Packed[T] fails ParseError:
         return Packed.of(src.sequence[list[T]]()?)
 
 extend Grid[T: Serializable]:
+    ## Saves it as an array of rows.
+    ##
+    ## ```fennec
+    ## from std import json
+    ## from std.collections import Grid
+    ##
+    ## stdout.print(json.dumps(Grid.of([[1, 2], [3, 4]])))
+    ## ```
+    ## ```output
+    ## [[1, 2], [3, 4]]
+    ## ```
     def serialize(self, ref out: Serializer):
         out.sequence(self.rows())
 
 extend Grid[T: Deserializable]:
     ## Rows that aren't all as long as the first fail, saying which.
+    ##
+    ## ```fennec
+    ## from std import json
+    ## from std.collections import Grid
+    ##
+    ## for text in ["[[1, 2], [3, 4]]", "[[1, 2], [3]]"]:
+    ##     board = json.loads[Grid[int]](text) except why:
+    ##         stdout.print(why)
+    ##         continue
+    ##     stdout.print(board.width, board[(0, 1)])
+    ## ```
+    ## ```output
+    ## 2 3
+    ## `[1]` has 1 cell, but the first row has 2
+    ## ```
     def deserialize(ref src: Deserializer) -> Grid[T] fails ParseError:
         rows = src.sequence[list[T]]()?
         if len(rows) > 0:
@@ -1314,9 +3148,43 @@ extend Grid[T: Deserializable]:
 ## list. Loading makes a new `Table`, so every `Id` loaded with it finds its item there. One that
 ## finds nothing can't be saved, unless it's optional, and then it's saved as missing.
 extend Id[T]:
+    ## Saves it as where its item is in its `Table`.
+    ##
+    ## ```fennec
+    ## from std import json
+    ## from std.collections import Id, Table
+    ##
+    ## struct Team:
+    ##     players: Table[str]
+    ##     captain: Id[str]
+    ##
+    ## mut players = Table[str]()
+    ## _ = players.add("ana")
+    ## captain = players.add("bo")
+    ## stdout.print(json.dumps(Team(players=players, captain=captain)))
+    ## ```
+    ## ```output
+    ## {"players": ["ana", "bo"], "captain": 1}
+    ## ```
     def serialize(self, ref out: Serializer):
         out.id(type_name[T](), id_key(self), id_tag(self))
 
+    ## Loads one, naming the item at that place in the `Table` loaded with it.
+    ##
+    ## ```fennec
+    ## from std import json
+    ## from std.collections import Id, Table
+    ##
+    ## struct Squad:
+    ##     players: Table[str]
+    ##     captain: Id[str]
+    ##
+    ## squad = json.loads[Squad]("{\"players\": [\"ana\", \"bo\"], \"captain\": 1}")?
+    ## stdout.print(squad.players[squad.captain])
+    ## ```
+    ## ```output
+    ## bo
+    ## ```
     def deserialize(ref src: Deserializer) -> Id[T] fails ParseError:
         kind = type_name[T]()
         if src.exact():
@@ -1336,12 +3204,41 @@ extend Table[T]:
     ## Puts `value` at `id` and gives `True` when `id` is live, or gives `False` and changes
     ## nothing when it's gone: for an `Id` that may be stale, where `table[id] = value` would stop
     ## the program.
+    ##
+    ## ```fennec
+    ## from std.collections import Table
+    ##
+    ## mut players = Table[str]()
+    ## ana = players.add("ana")
+    ## bo = players.add("bo")
+    ## _ = players.remove(bo)
+    ## stdout.print(players.update(ana, "Ana"), players.update(bo, "Bo"))
+    ## stdout.print(players.values())
+    ## ```
+    ## ```output
+    ## True False
+    ## ["Ana"]
+    ## ```
     def update(ref self, id: Id[T], value: T) -> bool:
         if self.get(id) is None: return False
         self[id] = value
         return True
 
 extend Table[T: Serializable]:
+    ## Saves it as a list of its items, in order.
+    ##
+    ## ```fennec
+    ## from std import json
+    ## from std.collections import Table
+    ##
+    ## mut players = Table[str]()
+    ## _ = players.add("ana")
+    ## _ = players.add("bo")
+    ## stdout.print(json.dumps(players))
+    ## ```
+    ## ```output
+    ## ["ana", "bo"]
+    ## ```
     def serialize(self, ref out: Serializer):
         if out.exact():
             out.slots(type_name[T](), table_slot_tags(self), table_slots(self), self.values())
@@ -1354,6 +3251,18 @@ extend Table[T: Serializable]:
         out.table(type_name[T](), ids, items)
 
 extend Table[T: Deserializable]:
+    ## Loads one from a list of items.
+    ##
+    ## ```fennec
+    ## from std import json
+    ## from std.collections import Table
+    ##
+    ## players = json.loads[Table[str]]("[\"ana\", \"bo\"]")?
+    ## stdout.print(len(players), players.values())
+    ## ```
+    ## ```output
+    ## 2 ["ana", "bo"]
+    ## ```
     def deserialize(ref src: Deserializer) -> Table[T] fails ParseError:
         kind = type_name[T]()
         if src.exact():

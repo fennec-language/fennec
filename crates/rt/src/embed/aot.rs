@@ -478,8 +478,63 @@ fn report_counts(counts: &heap::Counts, live: usize) {
         0 => said,
         strays => format!("{said} stray_frees {strays}"),
     };
+    // What `shared` values' tables were left holding, said apart from `live` until the two leaks
+    // still known in them are fixed (#2815, #2816): every test fails on it all the same, but the
+    // tests of those two, held to what they leave now.
+    let said = match left_in_tables() {
+        0 => said,
+        left => format!("{said} left_in_tables {left}"),
+    };
     // The runtime's own blocks, and native code's, which its table doesn't hold.
-    let _ = writeln!(std::io::stderr(), "{said} live {}", live + native_left() + left_on_workers());
+    let live = live + native_left() + left_on_workers();
+    let _ = writeln!(std::io::stderr(), "{said} live {live}");
+}
+
+/// The blocks `shared` values' tables were left holding, unreached, when they went, in a run that
+/// counts or audits. A table goes whole, so without this a block left in one went unseen, however
+/// many there were (#2768). Said as `left_in_tables` on the counts line.
+static LEFT_IN_TABLES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// How many blocks `shared` values' tables were left holding when they went.
+fn left_in_tables() -> usize {
+    LEFT_IN_TABLES.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// The `shared` value at `cell` went, its table holding `left`, blocks nothing in it reached: each
+/// is counted as `left_in_tables`, and under a heap audit said, and the run ends with the audit's exit code.
+pub(super) fn left_in_a_table(cell: u64, left: &[u64]) {
+    if left.is_empty() {
+        return;
+    }
+    LEFT_IN_TABLES.fetch_add(left.len(), std::sync::atomic::Ordering::Relaxed);
+    #[cfg(feature = "audit")]
+    if auditing() {
+        let mut said = format!(
+            "heap audit: the `shared` value at {cell:#x} went with {} blocks in its table that nothing in it held\n",
+            left.len()
+        );
+        for address in left.iter().take(20) {
+            let _ = writeln!(said, "  a block at {address:#x}");
+        }
+        let _ = std::io::stderr().write_all(said.as_bytes());
+        AUDIT_FAILED.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+    #[cfg(not(feature = "audit"))]
+    let _ = cell;
+}
+
+/// Whether this run is under `FENNEC_AUDIT`, read from the environment once: every `shared`
+/// value's free asks, and reading it each time cost a third more instructions to free them.
+#[cfg(feature = "audit")]
+pub(super) fn auditing() -> bool {
+    static AUDITING: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *AUDITING.get_or_init(|| std::env::var_os("FENNEC_AUDIT").is_some())
+}
+
+/// A runtime built without the heap audit audits nothing, whatever `FENNEC_AUDIT` says.
+#[cfg(not(feature = "audit"))]
+pub(super) const fn auditing() -> bool {
+    false
 }
 
 /// The line `report_counts` writes, given how many `parallel` calls native code made and how many

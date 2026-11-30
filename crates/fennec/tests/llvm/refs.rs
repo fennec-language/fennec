@@ -919,9 +919,11 @@ fn what_a_mut_argument_changes_is_read_again() -> std::io::Result<()> {
 /// through a function value, which may give it back or keep it, and a text, a slice's end or an
 /// item's key given by `ref` to a call. "Nothing writes this local again" was read as "it's
 /// unchanged and has no other owner", which printed the other owner changed too, a slice of what
-/// the text became, and an item put back under the old key with a block left live (#2776). Each
-/// prints what the reference evaluator prints, in a dev build, a release one and one checking
-/// proofs, with nothing left.
+/// the text became, and an item put back under the old key with a block left live (#2776). A
+/// `ref` parameter written once in the function had been taken as holding one value, though it
+/// arrives holding the caller's: a slice of it then read what it became (#2886). Each prints what
+/// the reference evaluator prints, in a dev build, a release one and one checking proofs, with
+/// nothing left.
 #[test]
 fn what_another_owner_or_a_ref_call_changes_is_seen_after() -> std::io::Result<()> {
     if !ready() {
@@ -942,6 +944,11 @@ fn what_another_owner_or_a_ref_call_changes_is_seen_after() -> std::io::Result<(
             "put_back_key_given_by_ref",
             include_str!("../fixtures/changed_after/put_back_key_given_by_ref.fen"),
             include_str!("../fixtures/changed_after/put_back_key_given_by_ref.out"),
+        ),
+        (
+            "slice_of_a_ref_parameter_written",
+            include_str!("../fixtures/changed_after/slice_of_a_ref_parameter_written.fen"),
+            include_str!("../fixtures/changed_after/slice_of_a_ref_parameter_written.out"),
         ),
     ] {
         prints_built_checking_proofs_too(name, source, wanted)?;

@@ -349,7 +349,7 @@ impl Interp {
             Value::List(items) | Value::Tuple(items) | Value::Set(items) => items.len(),
             Value::Dict(pairs) => pairs.len(),
             Value::Table(table) => table.len(),
-            Value::Cap(Cap::Args) => 0,
+            Value::Cap(Cap::Args(given)) => given.len(),
             Value::Instance(instance) => match self.program.method(&instance.ty, "len") {
                 Some(def) => {
                     let receiver = super::calls::Receiver::Value(Value::Instance(instance));

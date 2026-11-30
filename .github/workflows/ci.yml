@@ -375,7 +375,7 @@ jobs:
 
           # The oracle (crates/oracle) runs each example a second way, from its source. One it runs
           # has to print what the example's `.out` says and end with 0. One it doesn't model, which
-          # it says by ending with 3, has to be listed, with why, in crates/oracle's never.txt,
+          # it says in the file `--not-modeled` names, has to be listed, with why, in crates/oracle's never.txt,
           # excluded.txt or gaps.txt, and one listed there that it runs has to come off: no
           # example goes uncompared without saying so (#2826). A difference fails the job unless
           # main is known to have it, as `oracle:<path>`, which only warns.
@@ -385,14 +385,18 @@ jobs:
           differed=0
           for program in examples/*.fen; do
             status=0
-            .github/scripts/within.sh 120 ./target/debug/fennec-oracle run "$program" < /dev/null > "$printed" 2> "$said" || status=$?
+            # Exit code 3 alone doesn't say a program wasn't modeled, as its `main` may return 3:
+            # only this file, which a program can't write, says that.
+            rm -f "$RUNNER_TEMP/not-modeled.txt"
+            .github/scripts/within.sh 120 ./target/debug/fennec-oracle run --not-modeled "$RUNNER_TEMP/not-modeled.txt" "$program" \
+              < /dev/null > "$printed" 2> "$said" || status=$?
             if grep -qxF "$program" <<< "$unmodelled"; then
-              [ "$status" = 3 ] && continue
+              [ -f "$RUNNER_TEMP/not-modeled.txt" ] && continue
               echo "::error::the oracle ran $program, which crates/oracle lists as one it doesn't model: take it off the list"
               differed=1
               continue
             fi
-            if [ "$status" = 3 ]; then
+            if [ -f "$RUNNER_TEMP/not-modeled.txt" ]; then
               cat "$said"
               echo "::error::the oracle doesn't model what $program uses: model it, or list it, with why, in crates/oracle/gaps.txt"
               differed=1

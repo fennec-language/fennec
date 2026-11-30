@@ -10,12 +10,15 @@ use std::time::{Duration, Instant};
 use fennec_oracle::{Ended, Outcome, Workdir, report};
 
 const USAGE: &str = "usage:
-  fennec-oracle run <program.fen> [ARG...]           run it the oracle's way, given ARGs and standard input
+  fennec-oracle run [--not-modeled FILE] <program.fen> [ARG...]
+                                                     run it the oracle's way, given ARGs and standard input
   fennec-oracle compare <program.fen> [--fennec PATH]  hold the compiled program, debug and release, to the oracle
   fennec-oracle coverage [examples dir]              run the oracle over the examples, and say what it covers
 
 exit codes: run gives the program's own; compare gives 0 when they agree and 1 when they differ;
-3 means the oracle doesn't model something the program uses";
+3 means the oracle doesn't model something the program uses. A program's `main` can return 3 too,
+so `run --not-modeled FILE` also writes why to FILE, which mustn't be there yet, and only then: a
+program can't write it, as the oracle never writes the disk for one";
 
 /// How much a step of a compare may take before it's stopped.
 ///
@@ -45,7 +48,8 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
     match words.as_slice() {
-        ["run", path, given @ ..] => run(path, given),
+        ["run", "--not-modeled", file, path, given @ ..] => run(path, given, Some(file)),
+        ["run", path, given @ ..] => run(path, given, None),
         ["compare", path] => compare(path, None),
         ["compare", path, "--fennec", fennec] | ["compare", "--fennec", fennec, path] => {
             compare(path, Some(fennec))
@@ -73,8 +77,20 @@ fn say_err(text: &str) {
 /// Runs the program at `path` given `args`, and what this was given on standard input, read
 /// whole first. Standard input that's a terminal gives it nothing, as the oracle isn't
 /// interactive: the program reads none.
-fn run(path: &str, args: &[&str]) -> ExitCode {
+///
+/// Given `not_modeled`, a run the oracle can't finish writes why to that file as well as ending
+/// with 3. Exit code 3 alone can't say it, as a program's `main` may return 3, nor can a line of
+/// standard error, which the program writes to as well. The program can't write the file: what it
+/// writes is held in memory. The file mustn't be there before, so one left from another run
+/// can't say it either.
+fn run(path: &str, args: &[&str], not_modeled: Option<&str>) -> ExitCode {
     use std::io::{IsTerminal as _, Read as _};
+    if let Some(file) = not_modeled
+        && std::fs::symlink_metadata(file).is_ok()
+    {
+        say_err(&format!("{file} is there already: remove it, so only this run can write it"));
+        return ExitCode::from(2);
+    }
     let mut stdin = Vec::new();
     let input = std::io::stdin();
     if !input.is_terminal()
@@ -97,6 +113,12 @@ fn run(path: &str, args: &[&str]) -> ExitCode {
         }
         Ended::Unsupported(why) => {
             say_err(&format!("unsupported: {why}"));
+            if let Some(file) = not_modeled
+                && let Err(err) = std::fs::write(file, format!("{why}\n"))
+            {
+                say_err(&format!("couldn't write {file}: {err}"));
+                return ExitCode::from(2);
+            }
             ExitCode::from(UNSUPPORTED)
         }
     }
@@ -230,6 +252,13 @@ fn judged(
             "{which}: standard output differs (- compiled, + oracle)\n{}",
             report::diff(&theirs, &ours)
         ));
+        same = false;
+    }
+    if let Ended::Stopped(said) = &outcome.ended
+        && compiled.code == Some(1)
+        && let Err(why) = report::same_stop(said, &String::from_utf8_lossy(&compiled.stderr))
+    {
+        say(&format!("{which}: {why}\n"));
         same = false;
     }
     if compiled.code != Some(i32::from(code)) {

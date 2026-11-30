@@ -308,10 +308,14 @@ examples() {
       fi
     done
   done
-  # The oracle (crates/oracle) runs each example a second way, from its source. One it runs has
-  # to print what the example's `.out` says and end with 0; one it doesn't model, which it says
-  # by ending with 3, is skipped. A difference is named `oracle:<path>`.
+  # The oracle (crates/oracle) runs each example a second way, from its source, as CI does. One it
+  # runs has to print what the example's `.out` says and end with 0. One it doesn't model, which
+  # it says in the file `--not-modeled` names, has to be listed, with why, in crates/oracle's
+  # never.txt, excluded.txt or gaps.txt, and one listed there that it runs has to come off. A
+  # difference is named `oracle:<path>`.
   cargo build --locked --quiet -p fennec-oracle || return 1
+  unmodelled=$(sed -n 's/^\([^#][^ |]*\) |.*/examples\/\1/p' \
+    crates/oracle/never.txt crates/oracle/excluded.txt crates/oracle/gaps.txt)
   for program in examples/*.fen; do
     if ! oracle_agrees "$program" "${program%.fen}.out"; then
       echo "oracle:$program" >> "$names"
@@ -333,12 +337,24 @@ examples() {
 }
 
 # Whether the oracle, run on the program `$1`, agrees with the output `$2` it should print: it
-# prints that and ends with 0, or it doesn't model the program and ends with 3.
+# prints that and ends with 0, or it doesn't model the program, which `$unmodelled` lists. Exit
+# code 3 alone doesn't say a program wasn't modeled, as its `main` may return 3: only the file
+# `--not-modeled` names, which a program can't write, says that.
 oracle_agrees() {
-  local status=0 printed="$logs/oracle.txt"
-  .github/scripts/within.sh 120 ./target/debug/fennec-oracle run "$1" > "$printed" 2> "$logs/oracle-said.txt" \
-    || status=$?
-  [ "$status" -eq 3 ] && return 0
+  local status=0 printed="$logs/oracle.txt" unmodeled="$logs/oracle-not-modeled.txt"
+  /bin/rm -f "$unmodeled"
+  .github/scripts/within.sh 120 ./target/debug/fennec-oracle run --not-modeled "$unmodeled" "$1" \
+    < /dev/null > "$printed" 2> "$logs/oracle-said.txt" || status=$?
+  if grep -qxF "$1" <<< "$unmodelled"; then
+    [ -f "$unmodeled" ] && return 0
+    echo "the oracle ran $1, which crates/oracle lists as one it doesn't model: take it off the list" >&2
+    return 1
+  fi
+  if [ -f "$unmodeled" ]; then
+    cat "$logs/oracle-said.txt" >&2
+    echo "the oracle doesn't model what $1 uses: model it, or list it, with why, in crates/oracle/gaps.txt" >&2
+    return 1
+  fi
   if [ "$status" -ne 0 ]; then
     echo "the oracle ran $1 and it ended with $status:" >&2
     cat "$logs/oracle-said.txt" >&2

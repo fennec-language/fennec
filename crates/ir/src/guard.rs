@@ -166,7 +166,9 @@ fn builtin(name: &str, dest: Option<LocalId>, local: LocalId, span: fennec_synta
 }
 
 /// Writes in what crosses one region's edges.
-fn guard(function: &mut Function, region: &Region, edge: &Edge) {
+/// Writes in what crosses `region`'s edges, and gives back where it wrote each run of
+/// instructions: a block, the place in it, and how many.
+fn guard(function: &mut Function, region: &Region, edge: &Edge) -> Vec<(usize, usize, usize)> {
     let span = function
         .blocks
         .get(region.block)
@@ -219,9 +221,38 @@ fn guard(function: &mut Function, region: &Region, edge: &Edge) {
     }
     places.push((region.block, region.at + 1, entering));
     places.sort_by_key(|(block, place, _)| std::cmp::Reverse((*block, *place)));
-    for (block, place, insts) in places {
-        if let Some(block) = function.blocks.get_mut(block) {
+    let mut written = Vec::new();
+    for (at, place, insts) in places {
+        if let Some(block) = function.blocks.get_mut(at) {
+            written.push((at, place, insts.len()));
             block.insts.splice(place..place, insts);
+        }
+    }
+    written
+}
+
+impl Region {
+    /// Moves the places this region knows along by what was written in before them: `count`
+    /// instructions at `place` in `block`. A lock inside another's region, as the read lock taken
+    /// around a builtin is, has its edges written in first, and the outer region's end is past
+    /// them: without this, its last instructions would count as outside the lock.
+    fn moved(&mut self, (block, place, count): (usize, usize, usize)) {
+        let along = |at: &mut usize| {
+            if *at >= place {
+                *at += count;
+            }
+        };
+        if self.block == block {
+            along(&mut self.at);
+        }
+        if let Some((from, to)) = self.ranges.get_mut(&block) {
+            along(from);
+            along(to);
+        }
+        for (exit_block, exit) in &mut self.exits {
+            if *exit_block == block {
+                along(exit);
+            }
         }
     }
 }
@@ -299,11 +330,100 @@ pub fn guard_shared(program: &mut Program) {
                 regions.extend(region_at(function, (block, at), &plain));
             }
         }
-        // The latest place first, so earlier regions' places stay right.
-        regions.sort_by_key(|region| std::cmp::Reverse((region.block, region.at)));
-        for region in regions {
+        // The latest place first. What's written in for one moves along the places of those still
+        // to write that come after it, as the end of a region the first is inside.
+        regions.sort_by_key(|region| (region.block, region.at));
+        while let Some(region) = regions.pop() {
             let edge = edge_of(function, &region, (&handles, &mut_params));
-            guard(function, &region, &edge);
+            for written in guard(function, &region, &edge) {
+                for other in &mut regions {
+                    other.moved(written);
+                }
+            }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use fennec_check::Type;
+    use fennec_syntax::Span;
+
+    use crate::{Block, Function, Inst, InstKind, Local, LocalId, Operand, Program, StructDef, Terminator};
+
+    fn inst(kind: InstKind) -> Inst {
+        Inst { kind, span: Span::default() }
+    }
+
+    fn local(name: &str, ty: Type) -> Local {
+        Local { name: Some(name.to_owned()), ty, copied: false }
+    }
+
+    /// A lock inside another's region, as the read lock lowering takes around a builtin that
+    /// reads a `shared` value, has what crosses its edges written in first. The outer lock's
+    /// edge is still past every instruction of its block: here the store of `name`, its last,
+    /// comes before what's given back as it ends (finding 1 of the 2026-11-29 concurrency audit: it came after, and the
+    /// store wrote what the lock had let go of).
+    #[test]
+    fn a_lock_inside_another_leaves_the_outer_ones_end_where_it_was() {
+        let (hub, room, name, shown) = (LocalId(0), LocalId(1), LocalId(2), LocalId(3));
+        let shared = |name: &str, field: &str| StructDef {
+            name: name.to_owned(),
+            fields: vec![(field.to_owned(), Type::Str)],
+            shared: true,
+        };
+        let function = Function {
+            name: "joined".to_owned(),
+            params: 3,
+            mut_params: Vec::new(),
+            returns: Type::Unit,
+            locals: vec![
+                local("hub", Type::Named("Hub".to_owned())),
+                local("room", Type::Named("Room".to_owned())),
+                local("name", Type::Str),
+                local("shown", Type::Str),
+            ],
+            blocks: vec![Block {
+                insts: vec![
+                    inst(InstKind::Lock { handle: Operand::Local(hub), write: true }),
+                    inst(InstKind::Lock { handle: Operand::Local(room), write: false }),
+                    inst(InstKind::Builtin {
+                        dest: Some(shown),
+                        name: "str".to_owned(),
+                        args: vec![Operand::Local(room)],
+                        changes: false,
+                    }),
+                    inst(InstKind::Unlock { handle: Operand::Local(room) }),
+                    inst(InstKind::SetField {
+                        object: hub,
+                        path: vec!["last".to_owned()],
+                        value: Operand::Local(name),
+                    }),
+                    inst(InstKind::Unlock { handle: Operand::Local(hub) }),
+                ],
+                end: Terminator::Return(None),
+            }],
+            counts: Vec::new(),
+            places: Vec::new(),
+        };
+        let mut program = Program {
+            structs: vec![shared("Hub", "last"), shared("Room", "name")],
+            functions: vec![function],
+            ..Program::default()
+        };
+        super::guard_shared(&mut program);
+        let insts = &program.functions[0].blocks[0].insts;
+        let at = |wanted: &dyn Fn(&InstKind) -> bool| insts.iter().position(|inst| wanted(&inst.kind));
+        let stored = at(&|kind| matches!(kind, InstKind::SetField { .. })).unwrap();
+        let ends = at(&|kind| matches!(kind, InstKind::Unlock { handle } if *handle == Operand::Local(hub)))
+            .unwrap();
+        let between: Vec<&InstKind> = insts[stored + 1..ends].iter().map(|inst| &inst.kind).collect();
+        assert!(
+            !between.is_empty()
+                && between.iter().all(
+                    |kind| matches!(kind, InstKind::Builtin { name, .. } if name.starts_with("shared."))
+                ),
+            "what the outer lock gives back as it ends comes after its last store: {insts:#?}"
+        );
     }
 }

@@ -753,7 +753,7 @@ def main(stdout: Stdout):
 - A `shared` value is made in a function, usually `main`, and passed to whoever needs it, like a capability. There's no top-level shared state, so a function's signature says what shared state it touches.
 - Any way out of a `lock` block releases it. Leaving with `return`, `break` or `continue` keeps the changes made so far. A `fail` or `?` leaving `lock ... as ref` rolls them back, as a crash does, so a write lock either finishes or has no effect.
 - A crash inside `lock x as ref s:` rolls back: every value the block changed is put back before the lock is released, so nobody ever sees a half-change. There's nothing to write, and a lock is never left poisoned.
-- Two values locked at once go in one statement, `lock source, target as ref payer, ref payee:`, and a `lock` inside another is refused for now.
+- Two values locked at once go in one statement, `lock source, target as ref payer, ref payee:`, and a `lock` inside another is a compile error, however many calls down it's taken.
 - A `shared` value never holds one of its own type and never forms a cycle, so a tree uses a `Table` and `Id`s. Its memory is freed when the last holder lets go, with no cleanup code.
 - Lock order is checked across the whole program, so a deadlock between locks can't compile. Waiting inside a lock, on a channel, the network or `clock.sleep`, is a compile error, however many calls down the wait is.
 

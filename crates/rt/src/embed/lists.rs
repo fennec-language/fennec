@@ -107,7 +107,7 @@ fn marked_grow(
         // where it is now.
         let at = element_number(state, block)?;
         let old = state.heap.take_out(address)?;
-        let mut grown = build(state, at, stride, items(&old, stride), grown_room(count, more));
+        let mut grown = build(state, at, stride, (items(&old, stride), count), grown_room(count, more));
         state.heap.recycle(old);
         *grown.first_mut()? = marked;
         let moved = u64::try_from(state.heap.insert(grown)).ok()?;
@@ -244,10 +244,12 @@ pub(super) fn shorten_to(state: &mut State, address: u64, length: usize) {
     let Some(block) = state.heap.block(address) else { return };
     let Some(element) = element_of(state, block) else { return };
     let stride = element.words();
-    let dropped = items(block, stride).get(length * stride..).unwrap_or_default().to_vec();
-    if dropped.is_empty() && items(block, stride).len() == length * stride {
+    // As long already, by its count: items of no words drop no words, and a list of them shortened
+    // by its words alone never was, so appends a failed lock made stayed (#2911).
+    if count_of(block) == length {
         return;
     }
+    let dropped = items(block, stride).get(length * stride..).unwrap_or_default().to_vec();
     if let Some(block) = state.heap.block_mut(address) {
         let start = LIST_HEADER_WORDS + length * stride;
         block.get_mut(start..start + dropped.len()).unwrap_or_default().fill(0);
@@ -456,9 +458,16 @@ fn release_items(state: &mut State, element: &Element, words: &[u64]) {
     each_held_block(state, element, words, release);
 }
 
-/// A block owned once holding `items` words of items, with room for at least `room`.
-fn build(state: &mut State, at: usize, stride: usize, items: &[u64], room: usize) -> Box<[u64]> {
-    let count = items.len() / stride.max(1);
+/// A block owned once holding `count` items laid out as the words `items`, with room for at least
+/// `room`. The count is given, not worked out from the words: an item of no words, as a struct
+/// with no fields, takes none, so any number of them are no words at all (#2911).
+fn build(
+    state: &mut State,
+    at: usize,
+    stride: usize,
+    (items, count): (&[u64], usize),
+    room: usize,
+) -> Box<[u64]> {
     let room = room.max(count).max(MIN_ROOM);
     // The header and the items are written here, and only the room after them is zeroed.
     let mut block = state.heap.fresh_written(
@@ -480,8 +489,13 @@ fn build(state: &mut State, at: usize, stride: usize, items: &[u64], room: usize
 
 /// The words of a list block's items in use.
 pub(super) fn items(block: &[u64], stride: usize) -> &[u64] {
-    let count = block.get(2).and_then(|n| usize::try_from(*n).ok()).unwrap_or(0);
-    block.get(LIST_HEADER_WORDS..LIST_HEADER_WORDS + count * stride).unwrap_or_default()
+    block.get(LIST_HEADER_WORDS..LIST_HEADER_WORDS + count_of(block) * stride).unwrap_or_default()
+}
+
+/// How many items a list block holds, from its own count: never its items' words over their
+/// stride, which for items of no words is nothing over nothing (#2911).
+pub(super) fn count_of(block: &[u64]) -> usize {
+    block.get(2).and_then(|n| usize::try_from(*n).ok()).unwrap_or(0)
 }
 
 /// A new list owned once of `count` items of a kind, all zero, for native code to fill.
@@ -490,7 +504,7 @@ pub extern "C" fn new(element: i64, count: i64) -> i64 {
         let Some((at, stride)) = item_words(state, element) else { return 0 };
         let count = usize::try_from(count).unwrap_or(0);
         // A fresh block is already zero, so only the header is written.
-        let mut block = build(state, at, stride, &[], count);
+        let mut block = build(state, at, stride, (&[], 0), count);
         if let Some(length) = block.get_mut(2) {
             *length = u64::try_from(count).unwrap_or(0);
         }
@@ -506,7 +520,7 @@ pub extern "C" fn constant(element: i64, count: i64) -> i64 {
     super::made_with("fennec_list_constant", |state| {
         let Some((at, stride)) = item_words(state, element) else { return 0 };
         let count = usize::try_from(count).unwrap_or(0);
-        let mut block = build(state, at, stride, &[], count);
+        let mut block = build(state, at, stride, (&[], 0), count);
         if let Some(length) = block.get_mut(2) {
             *length = u64::try_from(count).unwrap_or(0);
         }
@@ -525,7 +539,7 @@ pub extern "C" fn with_room(element: i64, room: i64) -> i64 {
     super::made_with("fennec_list_with_room", |state| {
         let Some((at, stride)) = item_words(state, element) else { return 0 };
         let room = usize::try_from(room).unwrap_or(0);
-        let block = build(state, at, stride, &[], room);
+        let block = build(state, at, stride, (&[], 0), room);
         state.heap.insert(block)
     })
 }
@@ -584,13 +598,13 @@ fn grow_to(state: &mut State, list: i64, more: usize, least: usize) -> Option<i6
             state.heap.copied(kept.len());
         }
         retain_items(state, &element, &kept);
-        let grown = build(state, at, stride, &kept, wanted);
+        let grown = build(state, at, stride, (&kept, count), wanted);
         release(state, address);
         u64::try_from(state.heap.insert(grown)).ok()?
     } else if wanted > room {
         // Its own block: taken out first, its items move straight across with no copy on the way.
         let old = state.heap.take_out(address)?;
-        let grown = build(state, at, stride, items(&old, stride), wanted);
+        let grown = build(state, at, stride, (items(&old, stride), count), wanted);
         state.heap.recycle(old);
         u64::try_from(state.heap.insert(grown)).ok()?
     } else {
@@ -671,7 +685,7 @@ fn in_places(state: &mut State, list: u64, places: &[usize]) -> Option<i64> {
         words.extend_from_slice(old.get(place * stride..(place + 1) * stride)?);
     }
     retain_items(state, &element, &words);
-    let block = build(state, at, stride, &words, 0);
+    let block = build(state, at, stride, (&words, places.len()), 0);
     Some(state.heap.insert(block))
 }
 
@@ -689,7 +703,7 @@ fn sorted_ints(state: &mut State, list: u64, kind: i64) -> Option<i64> {
         usize::try_from(shape_word(block)?.checked_sub(state.tables.str_shape + 1 + super::dicts::SHAPES)?)
             .ok()?;
     let numbers = items(block, 1).to_vec();
-    let mut block = build(state, at, 1, &numbers, 0);
+    let mut block = build(state, at, 1, (&numbers, numbers.len()), 0);
     block
         .get_mut(LIST_HEADER_WORDS..LIST_HEADER_WORDS + numbers.len())?
         .sort_unstable_by_key(|word| sort_word(*word, kind));
@@ -743,7 +757,7 @@ fn sorted_texts(state: &mut State, list: u64) -> Option<i64> {
         .copied()
         .collect();
     retain_items(state, &element, &words);
-    let block = build(state, at, 3, &words, 0);
+    let block = build(state, at, 3, (&words, words.len() / 3), 0);
     Some(state.heap.insert(block))
 }
 
@@ -771,7 +785,7 @@ fn text_order(state: &State, headers: &[u64]) -> Vec<usize> {
 /// A new list owned once holding these words, one an item, of a kind of item by its number.
 pub(super) fn list_of_words(state: &mut State, element: i64, words: &[u64]) -> i64 {
     let Some((at, _)) = self::element(state, element) else { return 0 };
-    let block = build(state, at, 1, words, 0);
+    let block = build(state, at, 1, (words, words.len()), 0);
     state.heap.insert(block)
 }
 
@@ -780,7 +794,7 @@ pub(super) fn list_of_strings(state: &mut State, element: i64, strings: &[&str])
     if self::element(state, element).is_some_and(|(_, element)| *element == Element::Text) {
         let words: Vec<u64> = strings.iter().flat_map(|text| super::text::header(state, text)).collect();
         let Some((at, _)) = self::element(state, element) else { return 0 };
-        let block = build(state, at, 3, &words, 0);
+        let block = build(state, at, 3, (&words, words.len() / 3), 0);
         return state.heap.insert(block);
     }
     let words: Vec<u64> =
@@ -860,14 +874,15 @@ fn copied_for_sorting(state: &mut State, list: i64) -> Option<(u64, usize, usize
     let element = element_of(state, block)?;
     let first = state.tables.str_shape + 1 + super::dicts::SHAPES;
     let at = usize::try_from(shape_word(block)?.checked_sub(first)?).ok()?;
-    let stride = element.words().max(1);
+    // Counted by the block: items of no words, as structs with no fields, are still items (#2911).
+    let (stride, count) = (element.words(), count_of(block));
     let words = items(block, stride).to_vec();
     retain_items(state, &element, &words);
-    let block = build(state, at, stride, &words, 0);
+    let block = build(state, at, stride, (&words, count), 0);
     let copy = state.heap.insert(block);
     let copy = u64::try_from(copy).ok()?;
     let start = state.heap.block(copy)?.get(LIST_HEADER_WORDS..)?.as_ptr().addr();
-    Some((copy, start, stride, words.len() / stride))
+    Some((copy, start, stride, count))
 }
 
 /// A new list owned once of a list's items in the order of their keys, a list as long as it, by
@@ -1000,9 +1015,8 @@ pub extern "C" fn reverse(list: i64) {
 /// Where a list's items start, how many words apart they are, and how many there are.
 fn item_places(state: &State, list: i64) -> Option<(usize, usize, usize)> {
     let block = state.heap.block(u64::try_from(list).ok()?)?;
-    let stride = element_in(state, block)?.words().max(1);
-    let words = items(block, stride);
-    Some((words.as_ptr().addr(), stride, words.len() / stride))
+    let stride = element_in(state, block)?.words();
+    Some((items(block, stride).as_ptr().addr(), stride, count_of(block)))
 }
 
 /// Puts the items of a list only its caller holds in the order of `places`, where they lie. What
@@ -1096,14 +1110,15 @@ pub extern "C" fn from_value(value: i64, element: i64, start: i64, end: i64) -> 
         }
         let value = state.expanded(state.raw(value));
         let (at, element) = self::element(state, element).ok_or_else(|| wrong(&value))?;
-        // Items that are or hold blocks are written by the runtime, which makes those blocks.
-        if owns_items(&element) || !super::heap::packable(&element) {
+        // Items that are or hold blocks are written by the runtime, which makes those blocks, and
+        // so are items of no words, which aren't packed.
+        if owns_items(&element) || !super::heap::packable(&element) || element.words() == 0 {
             let Value::List(items) = value.clone().unpacked() else { return Err(wrong(&value)) };
             let mut words = Vec::with_capacity(items.len() * element.words());
             for item in items.iter() {
                 write(state, &element, item, &mut words).ok_or_else(|| wrong(&value))?;
             }
-            let block = build(state, at, element.words(), &words, 0);
+            let block = build(state, at, element.words(), (&words, items.len()), 0);
             return Ok(state.heap.insert(block));
         }
         let packed = match &value {
@@ -1111,7 +1126,8 @@ pub extern "C" fn from_value(value: i64, element: i64, start: i64, end: i64) -> 
             Value::List(items) => Rc::new(Packed::pack(&element, items).ok_or_else(|| wrong(&value))?),
             _ => return Err(wrong(&value)),
         };
-        let block = build(state, at, packed.stride, &packed.words, 0);
+        let count = packed.words.len() / packed.stride;
+        let block = build(state, at, packed.stride, (&packed.words, count), 0);
         Ok(state.heap.insert(block))
     })
 }
@@ -1169,6 +1185,17 @@ fn close_up(state: &mut State, address: u64, at: usize) -> Option<()> {
     let block = state.heap.block(address)?;
     let element = element_of(state, block)?;
     let stride = element.words();
+    if stride == 0 {
+        // Items of no words, as structs with no fields, all start at the header's end, and hold
+        // nothing to let go of: one is taken by the count alone. Asking where in an item a place
+        // of no words falls failed, so none was taken, and a failed lock's insert stayed (#2911).
+        let length = state.heap.block_mut(address)?.get_mut(2)?;
+        if at != LIST_HEADER_WORDS {
+            return None;
+        }
+        *length = length.checked_sub(1)?;
+        return Some(());
+    }
     let end = LIST_HEADER_WORDS + items(block, stride).len();
     if at.checked_sub(LIST_HEADER_WORDS)?.checked_rem(stride)? != 0 || at.checked_add(stride)? > end {
         return None;
@@ -1328,9 +1355,8 @@ pub extern "C" fn truncate(list: i64, length: i64) -> i64 {
         let kept = usize::try_from(length).unwrap_or(0);
         let Some(block) = state.heap.block(at) else { return address };
         let Some(element) = element_of(state, block) else { return address };
-        let stride = element.words().max(1);
-        let count = items(block, stride).len() / stride;
-        if kept >= count {
+        let stride = element.words();
+        if kept >= count_of(block) {
             return address;
         }
         let dropped = items(block, stride).get(kept * stride..).unwrap_or_default().to_vec();
@@ -1354,15 +1380,16 @@ pub extern "C" fn extend(list: i64, other: i64) -> i64 {
             return list;
         };
         let Some(element) = element_of(state, more) else { return list };
-        let stride = element.words().max(1);
+        // Counted by the blocks: items of no words are still items (#2911).
+        let stride = element.words();
         let added = items(more, stride).to_vec();
-        let count =
-            state.heap.block(u64::try_from(list).unwrap_or(0)).map_or(0, |block| items(block, stride).len());
-        let more = added.len() / stride;
+        let more = count_of(more);
+        let used =
+            state.heap.block(u64::try_from(list).unwrap_or(0)).map_or(0, |block| count_of(block) * stride);
         let grown = marked_append(state, list, more).or_else(|| grow_in(state, list, more)).unwrap_or(list);
         if let Some(block) = u64::try_from(grown).ok().and_then(|at| state.heap.block_mut(at))
             && let Some(slots) =
-                block.get_mut(LIST_HEADER_WORDS + count..LIST_HEADER_WORDS + count + added.len())
+                block.get_mut(LIST_HEADER_WORDS + used..LIST_HEADER_WORDS + used + added.len())
         {
             slots.copy_from_slice(&added);
         }
@@ -1398,8 +1425,8 @@ pub extern "C" fn slice(list: i64, from: i64, to: i64) -> i64 {
             return 0;
         };
         let stride = element.words();
-        let words = items(block, stride);
-        let length = i64::try_from(words.len() / stride.max(1)).unwrap_or(0);
+        // Counted by the block: items of no words are still items (#2911).
+        let length = i64::try_from(count_of(block)).unwrap_or(0);
         let place = |at: i64, missing: i64| {
             if at == i64::MIN {
                 return missing;
@@ -1409,19 +1436,20 @@ pub extern "C" fn slice(list: i64, from: i64, to: i64) -> i64 {
         let (begin, stop) = (place(from, 0), place(to, length));
         let offset = |at: i64| usize::try_from(at).unwrap_or(0) * stride;
         let kept = offset(begin)..offset(stop.max(begin));
+        let taken = usize::try_from(stop.max(begin) - begin).unwrap_or(0);
         // The new block is made first and the items copied into it from the list's own block,
         // with nothing made to hold them on the way.
-        let mut block =
-            build(state, usize::try_from(number).unwrap_or(0), stride, &[], kept.len() / stride.max(1));
+        let mut block = build(state, usize::try_from(number).unwrap_or(0), stride, (&[], 0), taken);
         let Some(source) = state.heap.block(address) else { return 0 };
-        let from = items(source, stride).get(kept.clone()).unwrap_or_default();
+        let found = items(source, stride).get(kept.clone());
+        let from = found.unwrap_or_default();
         let Some(into) = block.get_mut(LIST_HEADER_WORDS..LIST_HEADER_WORDS + from.len()) else { return 0 };
         into.copy_from_slice(from);
         // The count and the owners are of what was copied: were the list's block ever shorter than
         // the range asked for, the slice would count items it never had.
         let copied = from.len();
         if let Some(count) = block.get_mut(2) {
-            *count = u64::try_from(copied / stride.max(1)).unwrap_or(0);
+            *count = u64::try_from(if found.is_some() { taken } else { 0 }).unwrap_or(0);
         }
         retain_items(
             state,
@@ -1558,23 +1586,31 @@ fn added_number(tables: &super::Tables, element: &Element) -> usize {
 pub(super) fn write_list(state: &mut State, element: &Rc<Element>, value: &Value) -> Option<i64> {
     let at = number_of_element(state, element);
     let mut words = Vec::new();
-    match value {
-        Value::Packed(packed) if packed.element == *element => words.extend_from_slice(&packed.words),
+    let count = match value {
+        Value::Packed(packed) if packed.element == *element => {
+            words.extend_from_slice(&packed.words);
+            packed.words.len() / packed.stride
+        }
         Value::List(items) => {
             for item in items.iter() {
                 write(state, element, item, &mut words)?;
             }
+            items.len()
         }
         _ => return None,
-    }
-    let block = build(state, at, element.words(), &words, 0);
+    };
+    let block = build(state, at, element.words(), (&words, count), 0);
     Some(state.heap.insert(block))
 }
 
-/// A new list block owned once of items already laid out as words, of a kind of item.
-pub(super) fn list_of_items(state: &mut State, element: &Rc<Element>, words: &[u64]) -> i64 {
+/// A new list block owned once of `count` items already laid out as words, of a kind of item.
+pub(super) fn list_of_items(
+    state: &mut State,
+    element: &Rc<Element>,
+    (words, count): (&[u64], usize),
+) -> i64 {
     let at = number_of_element(state, element);
-    let block = build(state, at, element.words(), words, 0);
+    let block = build(state, at, element.words(), (words, count), 0);
     state.heap.insert(block)
 }
 
@@ -1605,7 +1641,7 @@ pub(super) fn list_of_texts(state: &mut State, items: &[u64]) -> i64 {
     // A header's three words, or a block's address: what `Element::Text` and `Element::Str` take,
     // written out, as asking either cost a call each time.
     let stride = if headers { 3 } else { 1 };
-    let block = build(state, at, stride, items, 0);
+    let block = build(state, at, stride, (items, items.len() / stride), 0);
     state.heap.insert(block)
 }
 

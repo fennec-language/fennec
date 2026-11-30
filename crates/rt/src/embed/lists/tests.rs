@@ -261,6 +261,64 @@ fn a_list_of_items_with_no_fields_holds_one_and_equals_only_one_as_long() {
     finish();
 }
 
+/// A list of items with no words is counted by its own count, never by its items' words over
+/// their stride, which is none over none: a list made from a value, a slice, an extend, a
+/// truncate and a sorted copy each hold as many as they should, and a list put back after a
+/// lock's appends and insert is as long as it was. Each held none, or kept what a failed lock
+/// added (#2911).
+#[test]
+fn a_list_of_items_with_no_fields_is_counted_by_its_block() {
+    extern "C" fn alike(_: i64, _: i64) -> i64 {
+        0
+    }
+    let empty = Rc::new(Element::Struct { name: Rc::from("Empty"), fields: Vec::new() });
+    let tables = Tables { shapes: vec![Rc::new(Element::Str)], elements: vec![empty], ..Tables::default() };
+    start(tables, crate::Inputs::default());
+    let before = live();
+    let count = |list: i64| with(|state| Some(super::count_of(state.heap.block(u64::try_from(list).ok()?)?)));
+    let address = |list: i64| u64::try_from(list).unwrap();
+    let item = Value::Instance(Rc::new(Instance {
+        type_name: Rc::from("Empty"),
+        case: None,
+        fields: Vec::new(),
+        is_error: false,
+        cause: None,
+        notes: None,
+    }));
+    let value = with(|state| Some(state.push(Value::list(vec![item; 4])))).unwrap();
+    let made = super::from_value(value, 0, 0, 0);
+    assert_eq!(count(made), Some(4));
+    let five = super::new(0, 5);
+    let (middle, last_two, none) =
+        (super::slice(five, 1, 4), super::slice(five, -2, i64::MIN), super::slice(five, 4, 1));
+    assert_eq!((count(middle), count(last_two), count(none)), (Some(3), Some(2), Some(0)));
+    let grown = super::extend(middle, five);
+    assert_eq!(count(grown), Some(8));
+    let cut = super::truncate(grown, 6);
+    assert_eq!(count(cut), Some(6));
+    let sorted = super::sorted_with(cut, alike);
+    assert_eq!(count(sorted), Some(6));
+    // As a crash puts a list back: shortened to before two appends, an insert taken out again,
+    // and an item taken out where native code says it starts, the header's end.
+    with(|state| {
+        super::shorten_to(state, address(cut), 4);
+        Some(())
+    });
+    assert_eq!(count(cut), Some(4));
+    with(|state| {
+        super::take_out(state, address(cut), 1);
+        Some(())
+    });
+    assert_eq!(count(cut), Some(3));
+    super::remove_at(cut, cut + 8 * i64::try_from(super::LIST_HEADER_WORDS).unwrap());
+    assert_eq!(count(cut), Some(2));
+    for list in [made, five, last_two, none, cut, sorted] {
+        heap::free(list);
+    }
+    assert_eq!(live(), before);
+    finish();
+}
+
 /// The bases where `pow` has special cases, and some where it hasn't.
 const BASES: [f64; 22] = [
     0.0,

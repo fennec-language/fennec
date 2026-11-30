@@ -387,6 +387,24 @@ fn a_crash_in_a_lock_of_two_values_puts_both_back_whatever_their_order() -> std:
     )
 }
 
+/// A list of structs with no fields, changed under `lock ... as ref` by an append, an extend, an
+/// insert, pops, a clear, a new list, 40 appends and several at once, then the block fails, or its
+/// task crashes: the list is as long as it was, 3, and then pops to 2. Its items take no words, and
+/// putting it back measured it by its words, so an append, an extend and an insert stayed: 4, 6 and
+/// 7 items where it had 3, and more each turn (#2911). It prints
+/// what the reference evaluator prints. CI's workers jobs run it at 1, 4 and 8 threads.
+#[test]
+fn a_list_of_structs_with_no_fields_is_put_back_by_a_failure_and_a_crash() -> std::io::Result<()> {
+    if !ready() || !crate::executables::threads_runtime_built() {
+        return Ok(());
+    }
+    prints_built_checking_proofs_too(
+        "wordless_lock_undo",
+        include_str!("../fixtures/workers/wordless_lock_undo.fen"),
+        include_str!("../fixtures/workers/wordless_lock_undo.out"),
+    )
+}
+
 /// Appends written straight in a lock's body, to a list in a dict's value and in a list's item, 300
 /// under one lock and one under each of 300: the dict's lists are changed where they are, taken
 /// out through the lock's handle and saved by its log first. Each of those 600 appends copied its

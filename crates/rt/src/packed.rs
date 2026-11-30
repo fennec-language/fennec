@@ -123,8 +123,13 @@ pub(crate) struct Packed {
 }
 
 impl Packed {
-    /// A list's items packed, if every one is the kind of item expected.
+    /// A list's items packed, if every one is the kind of item expected. Items of no words, as
+    /// structs with no fields, aren't: packed, they'd be no words, which says nothing of how many
+    /// there are (#2911).
     pub(crate) fn pack(element: &Rc<Element>, items: &[Value]) -> Option<Packed> {
+        if element.words() == 0 {
+            return None;
+        }
         let mut words = Vec::with_capacity(items.len() * element.words());
         for item in items {
             pack_item(element, item, &mut words)?;

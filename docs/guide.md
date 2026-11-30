@@ -1,6 +1,6 @@
 # Building a program in Fennec
 
-A practical guide to writing a real program today, using a small version of Hoard, a source control tool, as the example. Every sample here compiles and passes its tests on main, and a test checks it: the samples that are files of Hoard are put together as the kit, checked and tested. Anything that doesn't compile yet is marked **planned**, with what to write until it lands. `docs/language.md` is the full language on one page.
+A practical guide to writing a real program today, using a small version of Hoard, a source control tool, as the example. Every sample here compiles and passes its tests on main, and a test checks it: the samples that are files of Hoard are put together as the kit, checked and tested. Anything that doesn't compile yet is marked **planned**, with what to write until it lands. `docs/language.md` is the full language on one page. The standard library's types, functions and methods, each with an example, are on [the API pages](https://fennec-lang.dev/std/), written from std's own source.
 
 ## Start a kit
 

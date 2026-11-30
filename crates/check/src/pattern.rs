@@ -927,8 +927,9 @@ impl FnCx<'_> {
         if !subject.is_known() || self.takes_every_case(subject, arms) {
             return;
         }
-        // A struct's or an error's case whose fields all match anything takes every value of it.
-        let is_struct = matches!(subject, Type::Named(_) | Type::Generic(..));
+        // A struct's or an error's case whose fields all match anything takes every value of it,
+        // and so does one naming a type parameter, as `except E():` does.
+        let is_struct = matches!(subject, Type::Named(_) | Type::Generic(..) | Type::Param(_));
         let whole_struct =
             arms.iter().filter(|arm| arm.guard.is_none()).flat_map(|arm| alternatives(&arm.pattern)).any(
                 |pattern| matches!(pattern, Pattern::Variant { args, .. } if args.iter().all(always_matches)),

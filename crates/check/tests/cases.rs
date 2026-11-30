@@ -129,4 +129,7 @@ fn a_match_on_a_bool_a_number_or_text_takes_every_value() {
     assert_eq!(refused("value", "int", &format!("{}{}", arm("0"), arm("_"))), none);
     assert_eq!(refused("value", "(int, int)", &arm("(low, high)")), none);
     assert_eq!(refused("value", "int?", &format!("{}{}", arm("None"), arm("other"))), none);
+    // A failure of a type parameter's type, taken whole.
+    let generic = "def ran[T, E](make: () -> T fails E) -> str:\n    _ = make() except E():\n        return \"failed\"\n    return \"made\"\n";
+    assert_eq!(problems(generic), none);
 }

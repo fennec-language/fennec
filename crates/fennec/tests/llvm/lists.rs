@@ -6,7 +6,8 @@ use crate::executables::{FENNEC_DEADLINE, Within};
 
 use super::common::{
     both_built, both_built_unpinned, count, counts_of, folder, printed_and_counts, printed_by,
-    prints_in_both_builds, ready, same_as_expected_in_both_builds, same_as_pinned,
+    prints_built_checking_proofs_too, prints_in_both_builds, ready, same_as_expected_in_both_builds,
+    same_as_pinned,
 };
 
 /// A slice read by one `split` or `find` is read where it is, as a range of its string, with no
@@ -24,6 +25,29 @@ fn a_slice_read_by_one_call_is_read_where_it_is() -> std::io::Result<()> {
         include_str!("../fixtures/slice_ranges.fen"),
         include_str!("../fixtures/slice_ranges.out"),
     )
+}
+
+/// What's read where it lies only when it's used, a slice, an `enumerate` and a dict's walk,
+/// keeps what it reads when that's then copied for the last time or put in a struct: the copy
+/// moved it out and left an empty slot, which the slice, the loop or the walk read later, and the
+/// program stopped reading address 0x10 (#2777). It prints what the reference evaluator prints, in
+/// a dev build, a release one and one checking proofs, with nothing left.
+#[test]
+fn what_s_read_where_it_lies_isn_t_moved_out_before_it_s_read() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let (name, source) = (
+        "moved_before_an_unmade_read",
+        include_str!("../fixtures/changed_after/moved_before_an_unmade_read.fen"),
+    );
+    prints_built_checking_proofs_too(
+        name,
+        source,
+        include_str!("../fixtures/changed_after/moved_before_an_unmade_read.out"),
+    )?;
+    assert!(counts_of(name, source)?.ends_with(" live 0"), "{name}");
+    Ok(())
 }
 
 #[test]
@@ -763,6 +787,29 @@ def main(stdout: Stdout):
     stdout.print(list(Countdown(start=0)), str(Deque.of([1, 2, 3])), str(SortedSet.of([3, 1, 2])))
 ",
     )
+}
+
+/// A loop over a list read out of a variable's field, a field two deep, a list's item or a dict's
+/// value, with the variable given anew in the loop, walks the list it was given to the end. The
+/// list was borrowed from the variable, and the copy the loop walks stood for it without an owner,
+/// so giving the variable anew let go of the list while the loop still read it: a read of freed
+/// memory, which a plain runtime's table hid, and in two of these a segmentation fault (#2763). It
+/// prints what the reference evaluator prints, in a dev build, a release one and one checking
+/// proofs, with nothing left; CI's sanitizer job runs it against the instrumented runtime too.
+#[test]
+fn a_loop_walks_the_list_it_was_given_when_its_variable_is_given_anew() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let (name, source) =
+        ("loop_over_a_place_given_anew", include_str!("../fixtures/loop_over_a_place_given_anew.fen"));
+    prints_built_checking_proofs_too(
+        name,
+        source,
+        include_str!("../fixtures/loop_over_a_place_given_anew.out"),
+    )?;
+    assert!(counts_of(name, source)?.ends_with(" live 0"), "{name}");
+    Ok(())
 }
 
 #[test]

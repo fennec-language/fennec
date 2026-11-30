@@ -525,16 +525,18 @@ jobs:
   coverage:
     name: Coverage
     needs: changes
-    # A measurement rather than a check, and the slowest job: its tests take 13 to 25 minutes
-    # instrumented, as fast or slow as the runner is. So it runs in the scheduled run every four
-    # hours, and by hand, rather than holding up every push to main. A limit too short cuts each
-    # run off before its cache is saved, so the next starts cold and is cut off sooner still.
+    # A measurement rather than a check, and the slowest job. So it runs in the scheduled run every
+    # four hours, and by hand, rather than holding up every push to main. A limit too short cuts
+    # each run off before its cache is saved, so the next starts cold and is cut off sooner still.
+    # Its step took 29 to 54 minutes until 2026-11-25, as fast or slow as the runner was, and 62 on
+    # 2026-11-29 (run 46322231894): since #2572 the fuzzer's tests build the programs they write,
+    # where before they built nothing. So the step has 80 minutes, and the job 90.
     if: >-
       needs.changes.outputs.docs_only != 'true'
       && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
       && needs.changes.outputs.platforms != 'macos'
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -545,10 +547,29 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       # `tee` would hide a failing test without `pipefail`, which `shell: bash` turns on. The
       # tests that mostly link programs, rather than run the compiler, are the test jobs' to run.
+      #
+      # A step that runs out of time fails, red, where a job that does is cancelled, grey, saying
+      # nothing: so this step's limit is under the job's, and the step after it says where it was,
+      # from what the tests printed and, for which binary, what Cargo said.
       - name: Measure coverage
         shell: bash
+        timeout-minutes: 80
         run: |
-          cargo llvm-cov --locked --summary-only -- --skip llvm:: --skip executables:: --skip parallel:: --skip replay:: --skip live:: | tee coverage.txt
+          cargo llvm-cov --locked --summary-only -- --skip llvm:: --skip executables:: --skip parallel:: --skip replay:: --skip live:: \
+            2> >(tee coverage-said.txt >&2) | tee coverage.txt
+      - name: Say where coverage stopped
+        if: failure()
+        shell: bash
+        run: |
+          {
+            echo '## Coverage stopped short'
+            echo 'In the last test binary it started, with what had run a minute or more and what failed:'
+            echo '```'
+            grep -E 'Running.*(unittests|tests/)' coverage-said.txt | tail -n 1 || true
+            grep -E 'has been running for over 60 seconds|^test .* FAILED$|panicked at' coverage.txt | tail -n 20 || true
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          exit 1
       - name: Show coverage on the run's summary page
         run: |
           {

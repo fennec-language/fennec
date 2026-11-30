@@ -1392,4 +1392,39 @@ mod declared {
         }
         assert!(wrong.is_empty(), "declarations that aren't what the checker has:\n{}", wrong.join("\n"));
     }
+
+    /// Each module function std declares the engines provide, for its signature and its doc, is
+    /// one the checker has by its full name, as `json.loads`: it takes as many arguments by
+    /// position as the declaration has parameters with no default, and the rest by name.
+    #[test]
+    fn each_engine_function_std_declares_is_the_checkers() {
+        let declared = fennec_syntax::engine_declarations().unwrap();
+        let functions: Vec<&EngineDeclaration> =
+            declared.iter().filter(|declaration| declaration.owner.is_none()).collect();
+        assert!(functions.len() >= 36, "only {} engine functions are declared", functions.len());
+        let mut wrong = Vec::new();
+        for declaration in functions {
+            let name = format!("{}.{}", declaration.file, declaration.def.name);
+            let Some((_, found)) = crate::stdlib::function(&name) else {
+                wrong.push(format!("{name}: the checker has no such function"));
+                continue;
+            };
+            let params = &declaration.def.params;
+            let plain = params.iter().filter(|param| param.default.is_none()).count();
+            let mut named: Vec<&str> = params
+                .iter()
+                .filter(|param| param.default.is_some())
+                .map(|param| param.name.as_str())
+                .collect();
+            let mut wanted = found.named.to_vec();
+            named.sort_unstable();
+            wanted.sort_unstable();
+            if found.arity != (plain, plain) {
+                wrong.push(format!("{name}: it takes {:?} arguments by position, not {plain}", found.arity));
+            } else if named != wanted {
+                wrong.push(format!("{name}: its named arguments should be {wanted:?}, each with a default"));
+            }
+        }
+        assert!(wrong.is_empty(), "declarations that aren't what the checker has:\n{}", wrong.join("\n"));
+    }
 }

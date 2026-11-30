@@ -1,6 +1,7 @@
 //! A tuple saves and loads as an array of its items, as in Python's `json.dumps`, when every item
-//! can be saved. Once a program that saves checks, each tuple type its code holds gets a function
-//! to save it and one to load it, written in Fennec as a program could write them:
+//! can be saved, and a union as its member, tagged with the member's name, as it is in a field.
+//! Once a program that saves checks, each tuple type and each union type its code holds gets a
+//! function to save it and one to load it, written in Fennec as a program could write them:
 //!
 //! ```fennec
 //! def fennec_tuple_serialize__of_int_and_str_end_[S: Serializer](held: (int, str), ref out: S):
@@ -10,8 +11,10 @@
 //!     out.end_items()
 //! ```
 //!
-//! Their names start `fennec_tuple_`. Lowering calls them for `serialize` and
-//! `deserialize` on a tuple, which generic code like `JsonWriter.item[T]` makes once `T` is one.
+//! Their names start `fennec_tuple_`, or `fennec_union_` for a union's. Lowering calls them for
+//! `serialize` and `deserialize` on a tuple or a union, which generic code like
+//! `JsonWriter.item[T]` makes once `T` is one: a union given to `json.dumps` whole, or in a list,
+//! is saved tagged as one in a field is, so what's saved loads back (#2326).
 
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
@@ -20,13 +23,14 @@ use fennec_syntax::{FnDef, Item, Module};
 
 use crate::types::Type;
 
-/// The function written for a tuple type's `serialize` or `deserialize`, by `method`: the type is
+/// The function written for a tuple or union type's `serialize` or `deserialize`, by `method`: the type is
 /// in its name with each of its marks spelled out, since a function's key keeps brackets for its
 /// type arguments. It's a name a program could write but wouldn't, as `fennec_test_` names are,
 /// since a program's cached image is kept as source, which a name no program can write wouldn't
 /// read back from.
-pub fn tuple_function(method: &str, tuple: &Type) -> String {
-    let mut name = format!("fennec_tuple_{method}_");
+pub fn saving_function(method: &str, tuple: &Type) -> String {
+    let kind = if matches!(tuple, Type::Union(_)) { "union" } else { "tuple" };
+    let mut name = format!("fennec_{kind}_{method}_");
     // A program's own type checked under another name is named as it's written.
     for c in fennec_syntax::rename::shown_key(&tuple.to_string()).chars() {
         match c {
@@ -45,12 +49,12 @@ pub fn tuple_function(method: &str, tuple: &Type) -> String {
     name
 }
 
-/// Writes in the functions that save and load each tuple type reached from what the program saves,
+/// Writes in the functions that save and load each tuple and union type reached from what the program saves,
 /// and says whether it wrote any, for the program to be checked again. `saved` is every type the
 /// check asked whether it saves or loads.
 pub(crate) fn lower(module: &mut Module, saved: &BTreeSet<Type>) -> bool {
     if !crate::saving::uses_saving(module)
-        || !saved.iter().any(|ty| ty.type_name().is_some() || holds_tuple(ty))
+        || !saved.iter().any(|ty| ty.type_name().is_some() || holds_tuple(ty) || holds_a_union(ty))
     {
         return false;
     }
@@ -65,8 +69,12 @@ pub(crate) fn lower(module: &mut Module, saved: &BTreeSet<Type>) -> bool {
     // yet.
     let generated = crate::saving::generated_types(&mut checker, module);
     tuples.retain(|tuple| {
+        // A union saves when each member does and is told apart by its name.
+        if matches!(tuple, Type::Union(_)) {
+            return crate::saving::saved(&checker, tuple, &generated);
+        }
         let Type::Tuple(items) = tuple else { return false };
-        // A union is saved through a type made for it, which an item can't be changed to yet.
+        // A union in a tuple isn't saved, as one in a set isn't (see `saving::saved`).
         !items.iter().any(crate::saving::holds_union)
             && items
                 .iter()
@@ -85,11 +93,13 @@ pub(crate) fn lower(module: &mut Module, saved: &BTreeSet<Type>) -> bool {
         .collect();
     let mut made = Vec::new();
     for tuple in &tuples {
-        let (save, load) = (tuple_function("serialize", tuple), tuple_function("deserialize", tuple));
+        let (save, load) = (saving_function("serialize", tuple), saving_function("deserialize", tuple));
         if written.contains(&save) {
             continue;
         }
-        let Some((mut saving, mut loading)) = functions_for(tuple) else { continue };
+        let made_for =
+            if matches!(tuple, Type::Union(_)) { union_functions(tuple) } else { functions_for(tuple) };
+        let Some((mut saving, mut loading)) = made_for else { continue };
         saving.name = save;
         loading.name = load;
         made.push(saving);
@@ -107,7 +117,12 @@ fn holds_tuple(ty: &Type) -> bool {
     matches!(ty, Type::Tuple(_)) || ty.children().iter().any(|child| holds_tuple(child))
 }
 
-/// Notes each tuple type in `ty` and in what it holds: its items, a collection's, a type's type
+/// Whether a type holds a union anywhere in it.
+fn holds_a_union(ty: &Type) -> bool {
+    matches!(ty, Type::Union(_)) || ty.children().iter().any(|child| holds_a_union(child))
+}
+
+/// Notes each tuple and union type in `ty` and in what it holds: its items, a collection's, a type's type
 /// arguments, and the fields of a type of the program's own, once each.
 fn reach(
     checker: &mut crate::checker::Checker,
@@ -123,6 +138,9 @@ fn reach(
         && items.len() > 1
         && written_plainly(ty)
     {
+        tuples.insert(ty.clone());
+    }
+    if matches!(ty, Type::Union(_)) && written_plainly(ty) {
         tuples.insert(ty.clone());
     }
     let Some(name) = ty.type_name().map(str::to_owned) else { return };
@@ -213,6 +231,66 @@ fn functions_for(tuple: &Type) -> Option<(FnDef, FnDef)> {
     Some((saving, loading))
 }
 
+/// What stands where a union's type goes, where each member's does, and each member's name as
+/// it's saved.
+const UNION: &str = "Union__slot";
+
+fn member_slot(at: usize) -> String {
+    format!("Member{at}__slot")
+}
+
+fn label_slot(at: usize) -> String {
+    format!("Label{at}__slot")
+}
+
+/// The two functions for a union type, saving and loading it as its member, by the member's
+/// type's name as the program writes it and where it is among the members, as a union in a field
+/// is saved (see `saving::Unions::wrapper`).
+fn union_functions(union: &Type) -> Option<(FnDef, FnDef)> {
+    let Type::Union(members) = union else { return None };
+    let mut saving = format!("def union_save__[S: Serializer](held: {UNION}, ref out: S):\n");
+    let listed: Vec<String> = (0..members.len()).map(|at| format!("\"{}\"", label_slot(at))).collect();
+    let mut loading = format!(
+        "def union_load__[D: Deserializer](ref src: D) -> {UNION} fails ParseError:\n    at = src.member([{}])?\n",
+        listed.join(", ")
+    );
+    let mut slots = vec![(UNION.to_owned(), union.clone())];
+    let mut labels = Vec::with_capacity(members.len());
+    for (at, member) in members.iter().enumerate() {
+        let (slot, label) = (member_slot(at), label_slot(at));
+        // Each test on its own, so each sees every member.
+        let _ = writeln!(
+            saving,
+            "    if held is {slot}:\n        out.member(\"{label}\", {at})\n        out.value(held)"
+        );
+        let read = format!("value{at} = src.value[{slot}]()?\n    src.end_member()?\n    return value{at}");
+        if at + 1 < members.len() {
+            let read = read.replace("\n    ", "\n        ");
+            let _ = writeln!(loading, "    if at == {at}:\n        {read}");
+        } else {
+            let _ = writeln!(loading, "    {read}");
+        }
+        slots.push((slot, member.clone()));
+        // Each member is saved under its name as the program writes it.
+        labels.push((label, fennec_syntax::rename::shown_key(&member.source()?)));
+    }
+    saving.push_str("    out.end_member()\n\n");
+    let parsed = fennec_syntax::parse_prelude(&(saving + &loading)).ok()?;
+    let slots: Vec<(&str, Type)> = slots.iter().map(|(slot, ty)| (slot.as_str(), ty.clone())).collect();
+    let mut functions = parsed.items.into_iter().filter_map(|item| match item {
+        Item::Function(def) => Some(def),
+        _ => None,
+    });
+    let (mut saving, mut loading) = (functions.next()?, functions.next()?);
+    for def in [&mut saving, &mut loading] {
+        crate::slots::fill(def, &slots)?;
+        for (slot, shown) in &labels {
+            crate::slots::fill_text(def, slot, shown);
+        }
+    }
+    Some((saving, loading))
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeSet;
@@ -233,7 +311,11 @@ mod tests {
             .items
             .iter()
             .filter_map(|item| match item {
-                Item::Function(def) if def.name.starts_with("fennec_tuple_") => Some(def.name.clone()),
+                Item::Function(def)
+                    if def.name.starts_with("fennec_tuple_") || def.name.starts_with("fennec_union_") =>
+                {
+                    Some(def.name.clone())
+                }
                 _ => None,
             })
             .collect()
@@ -247,12 +329,29 @@ mod tests {
         let source = "from std import json\n\nstruct Point:\n    x: int\n\nstruct Printer:\n    out: Stdout\n\n\
             def main(stdout: Stdout):\n    stdout.print(json.dumps([(Point(x=1), 2)]))\n";
         let tuple = Type::Tuple(vec![Type::named("Point"), Type::Int]);
-        let made = [super::tuple_function("serialize", &tuple), super::tuple_function("deserialize", &tuple)];
+        let made =
+            [super::saving_function("serialize", &tuple), super::saving_function("deserialize", &tuple)];
         let saved = Type::list(tuple);
         assert_eq!(written(source, &saved, false), made);
         assert_eq!(written(source, &saved, true), made);
         let unsaved = Type::list(Type::Tuple(vec![Type::named("Printer"), Type::Int]));
         assert_eq!(written(source, &unsaved, false), Vec::<String>::new());
         assert_eq!(written(source, &unsaved, true), Vec::<String>::new());
+    }
+
+    /// A union given whole or in a list gets a pair of its own, which saves it tagged as one in a
+    /// field is, and one with a member that isn't told apart by its name gets none (#2326).
+    #[test]
+    fn a_union_saved_whole_gets_a_pair_of_its_own() {
+        let source = "from std import json\n\nstruct Circle:\n    radius: float\n\nstruct Square:\n    side: float\n\n\
+            def main(stdout: Stdout):\n    stdout.print(json.dumps(Circle(radius=1.0)))\n";
+        let union = Type::Union(vec![Type::named("Circle"), Type::named("Square")]);
+        let made =
+            [super::saving_function("serialize", &union), super::saving_function("deserialize", &union)];
+        assert!(made[0].starts_with("fennec_union_serialize_"), "{}", made[0]);
+        assert_eq!(written(source, &Type::list(union.clone()), false), made);
+        assert_eq!(written(source, &union, true), made);
+        let untold = Type::Union(vec![Type::named("Circle"), Type::list(Type::Int)]);
+        assert_eq!(written(source, &untold, true), Vec::<String>::new());
     }
 }

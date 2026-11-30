@@ -183,6 +183,18 @@ fn a_long_assert_with_fails_breaks_in_its_brackets() {
     );
 }
 
+/// A long field constraint wraps what follows its `where` in parentheses, as an `if`'s condition
+/// is wrapped. Not the default and its `where` together, which don't parse in parentheses: the
+/// formatter once wrapped them so and then refused the file (fennec#2687).
+#[test]
+fn a_long_field_constraint_wraps_after_its_where() {
+    let name = "h".repeat(80);
+    check(
+        &format!("struct Player:\n    health = -1 where {name} >= 0\n"),
+        &format!("struct Player:\n    health = -1 where (\n        {name} >= 0\n    )\n"),
+    );
+}
+
 #[test]
 fn long_operator_parameters_get_a_trailing_comma() {
     check(

@@ -1,0 +1,30 @@
+# A generator that can fail, named in the function that got it and built on there: filtered
+# by a generator kept for later and numbered by `enumerate`, or paired by `zip` with another,
+# as a loop goes over it. Where it fails partway, the loop stops, and the function passes the
+# failure up.
+
+error Bad:
+    Odd(at: int)
+
+## Each number below `count`, failing at the first odd one past `limit`.
+def made(count: int, limit: int) -> Iterator[int] fails Bad:
+    for n in range(count):
+        if n > limit and n % 2 == 1: fail .Odd(at=n)
+        yield n
+
+## The numbers below six, doubled and numbered, then paired with more, while none fails.
+def shown(stdout: Stdout, limit: int) fails Bad:
+    numbers = made(6, limit=limit)?
+    doubled = (n * 2 for n in numbers if n != 2)
+    for at, double in enumerate(doubled):
+        stdout.print(at, double)
+    others = made(6, limit=limit)?
+    more = made(4, limit=limit)?
+    for other, again in zip(others, more):
+        stdout.print("paired", other, again)
+
+def main(stdout: Stdout):
+    shown(stdout, limit=9) except .Odd(at):
+        stdout.print("failed at", at)
+    shown(stdout, limit=1) except .Odd(at):
+        stdout.print("failed at", at)

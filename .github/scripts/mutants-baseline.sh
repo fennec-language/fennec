@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # mutants-baseline.sh PACKAGE... | --diff FILE: runs the tests a mutant in these packages runs
 # (`mutants-tests.sh`) on the code as it is, which have to pass, and prints a mutant's limit in
-# seconds: five times what they took, and at least a minute. The build isn't counted.
+# seconds, five times what they took and at least a minute, then the seconds they took, as
+# `mutants-fits.sh` reckons with. The build isn't counted.
 #
 # cargo-mutants' own baseline runs only the mutated package's tests, so its limit leaves out the
 # end-to-end set. On 2026-11-20 that made fennec-rt's 40 seconds, and 92 of its 94 mutants timed
@@ -20,4 +21,4 @@ start=$(date +%s)
 cargo nextest run "${chosen[@]}" -E "$filter" >&2
 took=$(($(date +%s) - start))
 limit=$((5 * took))
-echo $((limit > 60 ? limit : 60))
+echo "$((limit > 60 ? limit : 60)) $took"

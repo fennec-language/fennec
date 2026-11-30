@@ -8,6 +8,97 @@
 ## `Vec3` of doubles, and `DMat4` the `Mat4`.
 from std import math
 
+## The square root of `number`, an `int` or a `float`. An `f32` gives an `f32`, worked out in
+## `f32`. A negative number stops the program.
+##
+## ```fennec
+## from std import math
+##
+## assert math.sqrt(9.0) == 3.0
+## ```
+@intrinsic
+export def sqrt(number: float) -> float
+
+## The largest `int` at or below `number`.
+##
+## ```fennec
+## from std import math
+##
+## assert math.floor(-1.5) == -2
+## ```
+@intrinsic
+export def floor(number: float) -> int
+
+## The smallest `int` at or above `number`.
+##
+## ```fennec
+## from std import math
+##
+## assert math.ceil(1.2) == 2
+## ```
+@intrinsic
+export def ceil(number: float) -> int
+
+## The sine of an angle in radians. An `f32` gives an `f32`.
+##
+## ```fennec
+## from std import math
+##
+## assert math.sin(0.0) == 0.0
+## ```
+@intrinsic
+export def sin(radians: float) -> float
+
+## The cosine of an angle in radians. An `f32` gives an `f32`.
+##
+## ```fennec
+## from std import math
+##
+## assert math.cos(0.0) == 1.0
+## ```
+@intrinsic
+export def cos(radians: float) -> float
+
+## The tangent of an angle in radians.
+##
+## ```fennec
+## from std import math
+##
+## assert math.tan(0.0) == 0.0
+## ```
+@intrinsic
+export def tan(radians: float) -> float
+
+## The angle in radians, from 0 to `PI`, whose cosine is `cosine`. An `f32` gives an `f32`.
+##
+## ```fennec
+## from std import math
+##
+## assert math.acos(1.0) == 0.0
+## ```
+@intrinsic
+export def acos(cosine: float) -> float
+
+## e to the power `power`.
+##
+## ```fennec
+## from std import math
+##
+## assert math.exp(0.0) == 1.0
+## ```
+@intrinsic
+export def exp(power: float) -> float
+
+## The natural logarithm of `number`: the power e is raised to, to make it.
+##
+## ```fennec
+## from std import math
+##
+## assert math.log(1.0) == 0.0
+## ```
+@intrinsic
+export def log(number: float) -> float
+
 ## Infinity, bigger than every other float: `-INFINITY` is smaller than all of them.
 export INFINITY = 1e309
 

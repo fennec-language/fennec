@@ -884,6 +884,44 @@ fn a_generator_and_its_reader_take_turns() {
     );
 }
 
+/// A generator is used once: a second use the checker can't see, in a later round of a loop,
+/// stops the program where it's written, as compiled code's does (`docs/language.md`, "A
+/// generator is used once"; Fable's oracle audit, finding 3). Before, it went on as an empty one.
+#[test]
+fn a_generator_used_a_second_time_stops_the_program_where_it_is_written() {
+    let twice = |reads: &str| {
+        let program = format!(
+            "
+            def evens(limit: int) -> Iterator[int]:
+                for n in range(limit):
+                    if n % 2 == 0:
+                        yield n
+
+            def main(stdout: Stdout):
+                made = evens(6)
+                found = (n for n in [1, 2, 3, 4] if n % 2 == 0)
+                for round_number in range(2):
+                    {reads}
+            "
+        );
+        let (printed, ended) = ran(&program);
+        let Ended::Stopped(said) = ended else { panic!("{reads}: {ended:?}") };
+        (printed, said)
+    };
+    let (printed, said) = twice("stdout.print(sum(found) + round_number)");
+    assert_eq!(printed, "6\n");
+    assert!(said.starts_with("error: this generator has already been used\n  --> test.fen:10:26"), "{said}");
+    let (printed, said) = twice("stdout.print(list(made))");
+    assert_eq!(printed, "[0, 2, 4]\n");
+    assert!(said.starts_with("error: this generator has already been used\n  --> test.fen:10:27"), "{said}");
+    let (printed, said) = twice("for at, n in enumerate(made): stdout.print(at, n)");
+    assert_eq!(printed, "0 0\n1 2\n2 4\n");
+    assert!(said.starts_with("error: this generator has already been used\n  --> test.fen:10:32"), "{said}");
+    let (printed, said) = twice("for n in made: stdout.print(n)");
+    assert_eq!(printed, "0\n2\n4\n");
+    assert!(said.starts_with("error: this generator has already been used\n  --> test.fen:10:18"), "{said}");
+}
+
 /// A loop's generator wraps what it fails with in the loop's `? from Wrap(...)` as it passes up,
 /// and one made right inside `enumerate` or `zip` is the loop's too, let go as the loop is: the
 /// oracle prints what the compiled program prints since #2041.

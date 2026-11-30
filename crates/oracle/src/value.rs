@@ -151,6 +151,9 @@ pub(crate) struct Stream {
     pub(crate) source: Arc<Mutex<Source>>,
     /// The type it prints as, like `Iterator[int]`, when that's known.
     pub(crate) shown: Option<String>,
+    /// Whether something has started going over it: a generator is used once, and a second use
+    /// stops the program, as in compiled code (`docs/language.md`, "A generator is used once").
+    pub(crate) used: Arc<AtomicBool>,
 }
 
 impl Value {

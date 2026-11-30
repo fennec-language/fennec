@@ -4797,6 +4797,34 @@ pub(crate) mod tests {
             assert!(server.join().unwrap(), "the server heard the request end with no close_notify");
         }
 
+        /// An https request isn't followed to plain http, so a 307 doesn't send a POST's body on in
+        /// clear (TLS audit, 2026-11-30). The plain server is never connected to, and the failure
+        /// names both addresses.
+        #[test]
+        fn a_redirect_from_https_to_http_is_refused() {
+            http::use_tls();
+            let plain = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+            let plain_port = plain.local_addr().unwrap().port();
+            let moved = format!(
+                "HTTP/1.1 307 Temporary Redirect\r\nLocation: http://127.0.0.1:{plain_port}/next\r\n\
+                 Content-Length: 0\r\n\r\n"
+            );
+            let (port, server, _trusting) = hearing_the_close(moved.leak().as_bytes());
+            let url = format!("https://localhost:{port}/up");
+            let asked = http::asked("POST", &url, b"hello".to_vec(), Duration::from_secs(10));
+            let Err(Failure::Tls(reason)) = &asked else { panic!("the redirect wasn't refused: {asked:?}") };
+            assert_eq!(
+                reason,
+                &format!(
+                    "`https://localhost:{port}/up` redirects to `http://127.0.0.1:{plain_port}/next`, \
+                     which isn't https, so it isn't followed"
+                )
+            );
+            let _ = server.join();
+            plain.set_nonblocking(true).unwrap();
+            assert_eq!(plain.accept().err().map(|error| error.kind()), Some(std::io::ErrorKind::WouldBlock));
+        }
+
         /// The certificate is for `localhost`, so a connection that asked for anything else fails:
         /// checking can't be left out, whatever the host.
         #[test]

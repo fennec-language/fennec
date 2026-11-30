@@ -458,6 +458,32 @@ fn main_is_given_capabilities_and_nothing_else() {
     assert_eq!(problems(elsewhere), Vec::<String>::new());
 }
 
+/// A program's `main` gives back nothing or an `int`, its exit code. Anything else, as `-> str`,
+/// passed `fennec check` and stopped in the backend, which had nothing to give it to (#2819).
+#[test]
+fn main_gives_back_an_exit_code_or_nothing() {
+    for fine in [
+        "def main(stdout: Stdout):\n    stdout.print(1)\n",
+        "def main(stdout: Stdout) -> int:\n    stdout.print(1)\n    return 3\n",
+    ] {
+        assert_eq!(problems(fine), Vec::<String>::new(), "{fine}");
+    }
+    for (written, value, kind) in
+        [("str", "\"done\"", "a str"), ("bool", "True", "a bool"), ("int?", "None", "an int?")]
+    {
+        let program =
+            format!("def main(stdout: Stdout) -> {written}:\n    stdout.print(1)\n    return {value}\n");
+        let said =
+            format!("`main` gives back an `int`, the program's exit code, or nothing, but this is {kind}");
+        assert_eq!(problems(&program), [format!("{said} @ {written}")], "{program}");
+        assert_eq!(
+            helps(&program),
+            ["give back the exit code as an `int`, or print what it has and give back nothing"],
+            "{program}"
+        );
+    }
+}
+
 #[test]
 fn a_test_receives_capabilities_by_type() {
     let fine = "

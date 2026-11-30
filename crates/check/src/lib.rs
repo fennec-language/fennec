@@ -90,8 +90,9 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use fennec_syntax::{Diagnostic, Expr, ExprKind, Item, Module, Span};
 
+pub use builtins::reserved_name;
 pub use except_fix::{
-    add_reserved_rename_fixes, migration_fixes, reserved_name, std_migration_fixes, syntax_migration_fixes,
+    add_reserved_rename_fixes, migration_fixes, std_migration_fixes, syntax_migration_fixes,
 };
 pub use messages::missing_method;
 pub use named::add_pattern_fixes;

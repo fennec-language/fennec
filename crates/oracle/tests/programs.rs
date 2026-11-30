@@ -88,6 +88,52 @@ fn a_ref_reaches_its_place_though_a_loop_names_something_the_same() {
     );
 }
 
+/// A nested `def` copies the names it reads when it's written, as an arrow function does, so it
+/// runs after its call is over, and reads a name changed after it as it was (Fable's oracle
+/// audit, finding 7). Before, the oracle read the names of the call it was written in as they
+/// were when it ran, and refused one returned or kept past its loop's turn.
+#[test]
+fn a_nested_def_reads_the_names_around_it_as_they_were_when_written() {
+    prints(
+        "
+        struct Box[T]:
+            item: T
+
+            def doubled(self) -> list[T]:
+                def twice() -> list[T]:
+                    return [self.item, self.item]
+                return twice()
+
+        def adder(amount: int) -> (int) -> int:
+            def add(n: int) -> int:
+                return n + amount
+            return add
+
+        def countdown(n: int) -> list[int]:
+            def down(at: int) -> list[int]:
+                if at == 0:
+                    return [0]
+                return [at] + down(at - 1)
+            return down(n)
+
+        def main(stdout: Stdout):
+            stdout.print(adder(2)(5))
+            mut last = adder(0)
+            for turn in range(3):
+                def shown(n: int) -> int:
+                    return n + turn * 10
+                last = shown
+            stdout.print(last(1))
+            mut total = 1
+            def read() -> int:
+                return total
+            total = 2
+            stdout.print(read(), countdown(3), Box[str](item='x').doubled())
+        ",
+        "7\n21\n1 [3, 2, 1, 0] [\"x\", \"x\"]\n",
+    );
+}
+
 /// What a method is called on is read before its arguments, left to right, as
 /// `docs/decisions.md` says, and a closure before its own: an argument that changes it, like
 /// `tally.show(tally.grow())`, leaves the call made on it as it was. What it prints is what the

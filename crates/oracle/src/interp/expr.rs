@@ -707,6 +707,22 @@ impl Interp {
         Ok(captured)
     }
 
+    /// Copies of the names the statements `body` read that are bound here, leaving out `own`.
+    pub(crate) fn captured_by(&self, body: &[Stmt], own: &[String]) -> Run<Vec<(String, Value)>> {
+        let mut names = BTreeSet::new();
+        names_in_stmts(body, &mut names);
+        let mut captured = Vec::new();
+        for name in names {
+            if own.contains(&name) {
+                continue;
+            }
+            if let Some(value) = self.lookup(&name, Span::default())? {
+                captured.push((name, value));
+            }
+        }
+        Ok(captured)
+    }
+
     // Comprehensions.
 
     fn comprehension(
@@ -1433,7 +1449,17 @@ fn names_in_stmts(body: &[Stmt], names: &mut BTreeSet<String>) {
                 names_in_expr(value, names);
                 names_in_stmts(body, names);
             }
-            _ => {}
+            StmtKind::Assert(expr) => names_in_expr(expr, names),
+            StmtKind::Lend { value, otherwise, .. } => {
+                names_in_expr(value, names);
+                names_in_stmts(otherwise, names);
+            }
+            StmtKind::Def(def) => names_in_stmts(&def.body, names),
+            StmtKind::OnFailure { cleanup, body, .. } => {
+                names_in_stmts(cleanup, names);
+                names_in_stmts(body, names);
+            }
+            StmtKind::Return(None) | StmtKind::Break | StmtKind::Continue | StmtKind::Pass => {}
         }
     }
 }

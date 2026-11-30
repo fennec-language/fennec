@@ -63,6 +63,13 @@ pub(crate) enum Target {
         body: &'static Expr,
         captured: Vec<(String, Value)>,
     },
+    /// A nested `def`, with the names it read when it was written.
+    Nested {
+        def: &'static FnDef,
+        captured: Vec<(String, Value)>,
+        owner: Option<String>,
+        types: Bound,
+    },
     Construct {
         ty: String,
         case: Option<String>,
@@ -533,8 +540,8 @@ impl Interp {
                     None => unsupported(format!("calling `{name}`")),
                 },
                 Func::Builtin(name) => Ok(Target::Builtin(name)),
-                Func::Nested { def, frame } => {
-                    Ok(Target::Def { def, parent: Some(frame), receiver: None, types: Bound::new() })
+                Func::Nested { def, captured, owner, types } => {
+                    Ok(Target::Nested { def, captured: captured.into_inner(), owner, types })
                 }
                 Func::Lambda { params, body, captured } => {
                     Ok(Target::Lambda { params, body, captured: captured.into_inner() })
@@ -725,6 +732,9 @@ impl Interp {
             Target::Def { def, parent, receiver, types } => {
                 self.call_def_bound((def, types), parent, receiver, given, expr.span)
             }
+            Target::Nested { def, captured, owner, types } => {
+                self.call_nested(def, (captured, owner, types), given, expr.span)
+            }
             Target::Deserialize(ty) => {
                 let [ArgVal::Ref(_, src)] = given.as_slice() else {
                     return unsupported("`deserialize` given something other than `ref` to a `Deserializer`");
@@ -755,6 +765,46 @@ impl Interp {
         let target = self.func_target(func.clone())?;
         let given = values.into_iter().map(|value| ArgVal::Value(None, value)).collect();
         self.invoke(target, given, expr)
+    }
+
+    /// A nested `def` written here: its function, with copies of the names it reads that are
+    /// bound here, leaving out its parameters and its own name, which it reads as itself.
+    pub(crate) fn nested(&self, def: &'static FnDef) -> Run<Func> {
+        let mut own: Vec<String> = def.params.iter().map(|param| param.name.clone()).collect();
+        own.push(def.name.clone());
+        let captured = self.captured_by(&def.body, &own)?;
+        let frame = self.frame()?;
+        let (owner, types) = (frame.owner.clone(), frame.types.clone());
+        Ok(Func::Nested { def, captured: Held::new(captured), owner, types })
+    }
+
+    /// Calls a nested `def` with the names it copied when it was written, and its own name, as a
+    /// frame of their own around its call's.
+    pub(crate) fn call_nested(
+        &mut self,
+        def: &'static FnDef,
+        (captured, owner, types): (Vec<(String, Value)>, Option<String>, Bound),
+        given: Vec<ArgVal>,
+        span: Span,
+    ) -> Run<Value> {
+        let itself = Func::Nested {
+            def,
+            captured: Held::new(captured.clone()),
+            owner: owner.clone(),
+            types: types.clone(),
+        };
+        let mut vars: Vec<(String, Binding)> =
+            captured.into_iter().map(|(name, value)| (name, Binding::Value(value))).collect();
+        vars.push((def.name.clone(), Binding::Value(Value::Func(Box::new(itself)))));
+        let previous = self.push_frame(vars, None)?;
+        if let Ok(frame) = self.frame_mut() {
+            frame.owner = owner;
+            frame.types = types;
+        }
+        let parent = self.frame_id();
+        let called = self.call_def_bound((def, Bound::new()), Some(parent), None, given, span);
+        self.pop_frame(previous);
+        called
     }
 
     pub(crate) fn call_lambda(

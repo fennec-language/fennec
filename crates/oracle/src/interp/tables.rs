@@ -158,6 +158,9 @@ impl Interp {
                 self.call_def_bound((def, types), parent, receiver, given, span)
             }
             Target::Lambda { params, body, captured } => self.call_lambda(&params, body, captured, given),
+            Target::Nested { def, captured, owner, types } => {
+                self.call_nested(def, (captured, owner, types), given, span)
+            }
             _ => unsupported("passing a builtin to a Table method"),
         }
     }

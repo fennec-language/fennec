@@ -286,7 +286,8 @@ pub(crate) enum Binding {
 pub(crate) struct Frame {
     pub(crate) id: u64,
     pub(crate) vars: Vec<(String, Binding)>,
-    /// The frame of the call a nested function was written in, whose names it reads.
+    /// The frame holding the names a nested function copied when it was written, which its call
+    /// reads.
     pub(crate) parent: Option<u64>,
     /// The type whose method this call runs, which `Self` names.
     pub(crate) owner: Option<String>,
@@ -918,8 +919,7 @@ impl Interp {
             }
             StmtKind::With { value, names, body, lock: false } => self.with(value, names, body),
             StmtKind::Def(def) => {
-                let frame = self.frame_id();
-                let func = crate::value::Func::Nested { def, frame };
+                let func = self.nested(def)?;
                 self.bind(&def.name, Value::Func(Box::new(func)))
             }
             StmtKind::Lend { value, otherwise, .. } => self.lend(value, otherwise),

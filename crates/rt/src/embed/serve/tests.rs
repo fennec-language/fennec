@@ -1145,10 +1145,11 @@ mod tls {
 
     static ROUNDS: AtomicUsize = AtomicUsize::new(0);
 
-    /// Answers each line it's sent with the same line, and closes as a program's round does.
-    fn echo() -> Handler {
-        Arc::new(|conn: Conn| {
-            ROUNDS.fetch_add(1, Ordering::SeqCst);
+    /// Answers each line it's sent with the same line, and closes as a program's round does, counting
+    /// its rounds in `rounds`: each test its own, as they run side by side.
+    fn echo(rounds: &'static AtomicUsize) -> Handler {
+        Arc::new(move |conn: Conn| {
+            rounds.fetch_add(1, Ordering::SeqCst);
             while let Ok(Some(mut line)) = conn.read_line(Some(Duration::from_secs(10))) {
                 line.push(b'\n');
                 if conn.write(&line).is_err() {
@@ -1206,7 +1207,7 @@ mod tls {
             listening,
             pool,
             None,
-            &echo(),
+            &echo(&ROUNDS),
             (started, None, Listened { tls: Some(tls), stop: None, draining: Arc::default() }),
         );
         if let Ok(Err(panic)) = ran.recv() {
@@ -1214,6 +1215,8 @@ mod tls {
         }
         assert_eq!(served.connections, 2);
     }
+
+    static ENDED_ROUNDS: AtomicUsize = AtomicUsize::new(0);
 
     /// A TLS connection ended to make room, waiting on its client for a next line, tells its client
     /// it's closing (`close_notify`) before its file goes: read to the end, the connection ends as
@@ -1273,7 +1276,7 @@ mod tls {
             listening,
             pool,
             None,
-            &echo(),
+            &echo(&ENDED_ROUNDS),
             (started, None, Listened { tls: Some(tls), stop: None, draining: Arc::default() }),
         );
         if let Ok(Err(panic)) = ran.recv() {

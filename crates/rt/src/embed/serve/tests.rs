@@ -1121,6 +1121,7 @@ mod tls {
     use rustls::pki_types::pem::PemObject as _;
     use rustls::{ClientConfig, ClientConnection, RootCertStore, StreamOwned};
 
+    use super::super::Io;
     use super::{Conn, Handler, Listened, Served, Stopper, listener, serve};
     use crate::stdlib::http::tls::server;
 
@@ -1212,6 +1213,73 @@ mod tls {
             std::panic::resume_unwind(panic);
         }
         assert_eq!(served.connections, 2);
+    }
+
+    /// A TLS connection ended to make room, waiting on its client for a next line, tells its client
+    /// it's closing (`close_notify`) before its file goes: read to the end, the connection ends as
+    /// meant, not cut short. Ended so it closes at once, so it's said with what room the socket has.
+    #[test]
+    fn a_tls_connection_ended_to_make_room_says_it_closes() {
+        let (listening, address) = listener();
+        let (sent, ran) = std::sync::mpsc::channel();
+        let pool = crate::embed::parallel::with_setup(1, &(Arc::new(|| {}) as Arc<dyn Fn() + Send + Sync>));
+        let started = move |stopper: Stopper| {
+            std::thread::spawn(move || {
+                // The pool isn't looked at after a panic, only the panic sent on.
+                let went = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    let tcp = std::net::TcpStream::connect(address).unwrap();
+                    tcp.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+                    let name = ServerName::try_from("localhost").unwrap();
+                    let connection = ClientConnection::new(client(), name).unwrap();
+                    let mut stream = BufReader::new(StreamOwned::new(connection, tcp));
+                    stream.get_mut().write_all(b"one\n").unwrap();
+                    stream.get_mut().flush().unwrap();
+                    let mut back = String::new();
+                    stream.read_line(&mut back).unwrap();
+                    assert_eq!(back, "one\n");
+                    // Its round now waits for a next line, which makes it idle once it's parked:
+                    // asked until there's one to end.
+                    let started = std::time::Instant::now();
+                    loop {
+                        let (told, ended) = std::sync::mpsc::channel();
+                        pool.run_on(
+                            0,
+                            Box::new(move |io: &mut Io| {
+                                let _ = told.send(io.end_longest_idle());
+                            }),
+                        );
+                        if ended.recv().unwrap() {
+                            break;
+                        }
+                        assert!(
+                            started.elapsed() < Duration::from_secs(10),
+                            "the connection never waited idle"
+                        );
+                        std::thread::sleep(Duration::from_millis(10));
+                    }
+                    let mut rest = Vec::new();
+                    let ended = std::io::Read::read_to_end(&mut stream, &mut rest);
+                    assert!(
+                        ended.is_ok(),
+                        "the close of a connection ended to make room read as cut short: {ended:?}"
+                    );
+                }));
+                stopper.stop();
+                let _ = sent.send(went);
+            });
+        };
+        let Ok(tls) = server(CHAIN, KEY) else { panic!("the certificate didn't load") };
+        let served: Served = serve(
+            listening,
+            pool,
+            None,
+            &echo(),
+            (started, None, Listened { tls: Some(tls), stop: None, draining: Arc::default() }),
+        );
+        if let Ok(Err(panic)) = ran.recv() {
+            std::panic::resume_unwind(panic);
+        }
+        assert_eq!(served.connections, 1);
     }
 
     #[test]

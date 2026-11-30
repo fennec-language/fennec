@@ -566,6 +566,8 @@ impl Conn {
         // Closed by its round, so its body's let go of before it waits out what's still coming.
         self.body_held.give_back();
         if self.made_room.load(Ordering::Relaxed) {
+            // Its file is wanted at once, so it's said with what room the socket has now.
+            self.say_closing_now();
             self.read_away_what_came();
             return;
         }
@@ -605,6 +607,15 @@ impl Conn {
         }
     }
 
+    /// `say_closing`, sent with what room the socket has now, without waiting for more: for a
+    /// connection that closes at once, ended to make room or from another worker.
+    fn say_closing_now(&self) {
+        if let Some(session) = locked(&self.tls).as_mut() {
+            session.say_closing();
+            let _ = session.write_some(&mut *locked(&self.stream), &[]);
+        }
+    }
+
     /// For a connection ended to make room, which closes at once as its file is wanted: reads away
     /// what its client has sent that's here unread, without waiting, and no more than
     /// `MADE_ROOM_READ`. Closed with that unread, it would be reset, which throws away what the
@@ -628,10 +639,7 @@ impl Conn {
     /// then reads the end, and its client is told nothing more is coming.
     pub fn end(&self) {
         // Said with what room the socket has now: it can't wait for more here, on another worker.
-        if let Some(session) = locked(&self.tls).as_mut() {
-            session.say_closing();
-            let _ = session.write_some(&mut *locked(&self.stream), &[]);
-        }
+        self.say_closing_now();
         let _ = locked(&self.stream).shutdown(std::net::Shutdown::Both);
         self.body_held.give_back();
     }

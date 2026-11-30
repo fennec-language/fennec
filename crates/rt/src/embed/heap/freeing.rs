@@ -655,9 +655,8 @@ fn release_planned(
     pending: &mut Vec<u64>,
     taken: &mut Vec<Box<[u64]>>,
 ) -> bool {
-    let Heap { plans, blocks, lent, lent_owners, behind, .. } = heap;
-    let direct = !crate::embed::threads::counted_elsewhere();
-    let freeing = &mut Freeing { pending, taken, direct, behind };
+    let Heap { plans, blocks, lent, lent_owners, .. } = heap;
+    let freeing = &mut Freeing { pending, taken, direct: !crate::embed::threads::counted_elsewhere() };
     let shape = shape_word(block).and_then(|shape| usize::try_from(shape).ok());
     let fields = block.get(HEADER_WORDS..).unwrap_or_default();
     let words = match shape.and_then(|shape| plans.get(shape)) {
@@ -695,10 +694,6 @@ struct Freeing<'f> {
     /// Whether no block can be counted by another thread, so one with no owner left is this
     /// thread's to take out at once.
     direct: bool,
-    /// The tables behind the current one while this thread holds write locks: its own, and those of
-    /// the values it locked before the current one. A block there is this thread's too, as
-    /// `Heap::block_mut` finds it for `release_child`.
-    behind: &'f mut Vec<(Box<crate::embed::table::Table>, u64)>,
 }
 
 /// Gives up the owner a block holds of what's in its words and of the strings' blocks in its
@@ -759,22 +754,6 @@ fn release_planned_child(
             Released::Missing => {}
         }
     } else if let Some(block) = blocks.get_mut(at) {
-        if super::uncounted(block) {
-            return;
-        }
-        if let Some(count) = block.first_mut() {
-            *count = count.saturating_sub(1);
-            if *count == 0 {
-                freeing.pending.push(child);
-            }
-        }
-        return;
-    }
-    // A struct freed behind a write lock: what it holds may be in the thread's own table, or another
-    // locked value's, behind the current one. Missed, its child kept its count for good (#2768).
-    if !freeing.behind.is_empty()
-        && let Some(block) = freeing.behind.iter_mut().rev().find_map(|(table, _)| table.get_mut(at))
-    {
         if super::uncounted(block) {
             return;
         }

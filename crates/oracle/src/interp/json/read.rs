@@ -251,19 +251,28 @@ impl Interp {
     }
 
     /// A tuple, as an array of exactly its items. One of another length doesn't fit, said of the
-    /// whole array, once the items it has room for are read.
+    /// whole array, once the items it has room for are read: it's a list, but not one of as many
+    /// items as the tuple has.
     fn read_tuple(&mut self, node: &Node, ty: &Type, types: &[Type], reading: &mut Reading) -> Run<Value> {
         let label = type_name(ty);
         let Node::Array(items) = node else { return Err(reading.misfit(&label, node)) };
+        let another_length = |reading: &Reading| {
+            says(format!(
+                "{} should be {}, a list of {} items, but it's a list of another length",
+                reading.here(),
+                article(&label),
+                types.len()
+            ))
+        };
         let mut values = Vec::with_capacity(types.len());
         for (at, item_ty) in types.iter().enumerate() {
-            let Some(item) = items.get(at) else { return Err(reading.misfit(&label, node)) };
+            let Some(item) = items.get(at) else { return Err(another_length(reading)) };
             reading.path.push(format!("[{at}]"));
             values.push(self.read(item, item_ty, reading, false)?);
             reading.path.pop();
         }
         if items.len() > types.len() {
-            return Err(reading.misfit(&label, node));
+            return Err(another_length(reading));
         }
         Ok(Value::Tuple(Held::new(values)))
     }

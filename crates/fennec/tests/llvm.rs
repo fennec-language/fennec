@@ -26351,7 +26351,7 @@ def main(stdout: Stdout):
 "#
         )?,
         "{\"legs\": [[1, [[\"a\", {\"x\": 2}]]]], \"corner\": [3, [\"b\", null]]}\nTrue\n\
-         `legs[0]` should be a (int, list[(str, dict[str, int])]), but it's a list\n"
+         `legs[0]` should be a (int, list[(str, dict[str, int])]), a list of 2 items, but it's a list of another length\n"
     );
     Ok(())
 }

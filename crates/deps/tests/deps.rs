@@ -119,7 +119,7 @@ mod deps {
         assert_eq!((pin.name.as_str(), pin.commit.as_str()), ("physics", commit.as_str()));
         assert!(lock.starts_with("# What this kit builds with, by hash."), "{lock}");
 
-        let stored = kits.stored(&pin.hash);
+        let stored = kits.stored(pin);
         assert!(stored.join("kit.toml").is_file() && stored.join("src/lib.fen").is_file());
         assert!(!stored.join("README.md").exists());
 
@@ -243,7 +243,58 @@ mod deps {
 
         let refused = kits.ensure(&root).unwrap_err();
         assert!(refused.contains("isn't what kit.lock pinned"), "{refused}");
-        assert!(!Kits::new(&home, false).stored(&fennec_blake3::Hash::from_hex(&other).unwrap()).exists());
+        let swapped = fennec_deps::Pin { hash: fennec_blake3::Hash::from_hex(&other).unwrap(), ..pin };
+        assert!(!Kits::new(&home, false).stored(&swapped).exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A kit in the store is found only for a `kit.lock` line naming the address and commit it was
+    /// fetched from (#2809). Before, an entry was named by its files' hash alone, so a line naming
+    /// the reviewed repository with another kit's hash found that other kit, fetched once for any
+    /// project on the machine, and loaded it under the reviewed one's name and grants.
+    #[test]
+    fn a_kit_in_the_store_is_found_only_for_the_address_it_was_fetched_from() {
+        let dir = folder("swapped");
+        let (repository, commit) = physics(&dir);
+        let root = game(&dir, &from_git("physics", &repository, &commit));
+        let other = dir.join("other");
+        let other_commit = committed(
+            &other,
+            &[
+                ("kit.toml", &kit_toml("physics", "")),
+                ("src/lib.fen", "export def gravity() -> float:\n    return 1.6\n"),
+            ],
+        );
+        let other_root = dir.join("elsewhere");
+        write(
+            &other_root.join("kit.toml"),
+            &kit_toml("elsewhere", &from_git("physics", &other, &other_commit)),
+        );
+        write(&other_root.join("src/main.fen"), "def main():\n    pass\n");
+        let home = dir.join("home");
+        let kits = Kits::new(&home, false);
+        kits.update(&root).unwrap();
+        kits.update(&other_root).unwrap();
+        let lock = std::fs::read_to_string(root.join("kit.lock")).unwrap();
+        let pin = pins(&lock).unwrap().into_iter().next().unwrap();
+        let theirs = pins(&std::fs::read_to_string(other_root.join("kit.lock")).unwrap()).unwrap();
+        let theirs = theirs.first().unwrap();
+        assert!(kits.stored(theirs).is_dir(), "the other kit is in the store");
+        // One word of kit.lock changed: the other kit's hash, under the reviewed address.
+        std::fs::write(root.join("kit.lock"), lock.replace(&pin.hash.to_hex(), &theirs.hash.to_hex()))
+            .unwrap();
+
+        let loading = kits.clone().for_loading().ensure(&root).unwrap_err();
+        assert!(loading.contains("isn't on this machine yet: `fennec fetch` fetches every kit"), "{loading}");
+        let fetched = kits.ensure(&root).unwrap_err();
+        assert!(
+            fetched.contains("isn't what kit.lock pinned")
+                && fetched.contains("kit.lock's line, or the repository's history, may have been changed"),
+            "{fetched}"
+        );
+        // `fennec update` pins what the reviewed address has, as it did.
+        kits.update(&root).unwrap();
+        assert_eq!(std::fs::read_to_string(root.join("kit.lock")).unwrap(), lock);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

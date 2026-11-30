@@ -98,6 +98,9 @@ fn a_generator_that_can_fail_is_looped_over_in_the_function_that_got_it() {
         "def f(stdout: Stdout) fails Wrapped:\n    for each in first(\"a\")? from Wrapped(why=\"w\"):\n        stdout.print(each)\n",
         "def f(stdout: Stdout) fails Shut:\n    for left, right in zip([1, 2], first(\"a\")?):\n        stdout.print(left, right)\n",
         "def f(stdout: Stdout) fails Shut | Wrapped:\n    for at, each in enumerate(second(\"a\")? from Wrapped(why=\"w\")):\n        stdout.print(at, each)\n",
+        // A named one, and a generator built on one, in a loop's own `zip` or `enumerate` (#2795).
+        "def f(stdout: Stdout) fails Shut:\n    kept = first(\"a\")?\n    for left, right in zip([1, 2], kept):\n        stdout.print(left, right)\n",
+        "def f(stdout: Stdout) fails Shut | Wrapped:\n    kept = first(\"a\")?\n    more = second(\"b\")?\n    doubled = (each * 2 for each in kept)\n    for at, each in enumerate(doubled):\n        stdout.print(at, each)\n    for left, right in zip(more, [1, 2]):\n        stdout.print(left, right)\n",
     ] {
         assert_eq!(with_failing(rest), empty, "{rest}");
     }
@@ -135,12 +138,8 @@ fn a_generator_that_can_fail_can_t_go_where_its_failure_wouldn_t_pass_up() {
             "`? from` wraps a generator's failure only where a `for` loops over it right there @ first(\"a\")",
         ),
         (
-            "def f(stdout: Stdout) fails Shut:\n    kept = first(\"a\")?\n    for left, right in zip([1, 2], kept):\n        stdout.print(left, right)\n",
-            "a generator that can fail goes into `zip` only as `made()?` written right in a `for` loop's own `zip` @ kept",
-        ),
-        (
             "def f(stdout: Stdout) fails Shut:\n    numbered = enumerate(first(\"a\")?)\n    for at, each in numbered:\n        stdout.print(at, each)\n",
-            "a generator that can fail goes into `enumerate` only as `made()?` written right in a `for` loop's own `enumerate` @ first(\"a\")?",
+            "a generator that can fail goes into `enumerate` only in a `for` loop's own `enumerate` @ first(\"a\")?",
         ),
     ] {
         assert_eq!(with_failing(rest), [said], "{rest}");

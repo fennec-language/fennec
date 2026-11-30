@@ -1144,7 +1144,7 @@ mod tls {
 
     static ROUNDS: AtomicUsize = AtomicUsize::new(0);
 
-    /// Answers each line it's sent with the same line.
+    /// Answers each line it's sent with the same line, and closes as a program's round does.
     fn echo() -> Handler {
         Arc::new(|conn: Conn| {
             ROUNDS.fetch_add(1, Ordering::SeqCst);
@@ -1154,12 +1154,13 @@ mod tls {
                     return 1;
                 }
             }
+            conn.linger();
             0
         })
     }
 
     #[test]
-    fn a_served_connection_shakes_hands_before_its_round_and_talks_through_tls() {
+    fn a_served_connection_shakes_hands_before_its_round_talks_through_tls_and_says_when_it_closes() {
         ROUNDS.store(0, Ordering::SeqCst);
         let (listening, address) = listener();
         let (sent, ran) = std::sync::mpsc::channel();
@@ -1185,6 +1186,13 @@ mod tls {
                         stream.read_line(&mut back).unwrap();
                         assert_eq!(back, format!("{line}\n"));
                     }
+                    // The client says it's closing, so the round ends, and the server says so too
+                    // as it closes: read to the end, the connection ends as meant, not cut short.
+                    stream.get_mut().conn.send_close_notify();
+                    stream.get_mut().flush().unwrap();
+                    let mut rest = Vec::new();
+                    let ended = std::io::Read::read_to_end(&mut stream, &mut rest);
+                    assert!(ended.is_ok(), "the server's close read as cut short: {ended:?}");
                     assert_eq!(ROUNDS.load(Ordering::SeqCst), 1);
                 });
                 stopper.stop();

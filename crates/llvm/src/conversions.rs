@@ -1066,8 +1066,12 @@ impl Emit<'_, '_, '_> {
             }
             Kind::Struct(id) | Kind::Enum(id) => {
                 let id = *id;
-                let words = self.layout_of(id)?.size / 8;
-                if words <= 1 && !self.holds_inline(held) {
+                let words = self.module.layouts.words_held(id);
+                // One with no words has nothing in place to read: its word is 0, as an item of
+                // it in a list is, which nothing writes.
+                if words == 0 && !self.holds_inline(held) {
+                    (String::from("0"), Passed::Nothing)
+                } else if words <= 1 && !self.holds_inline(held) {
                     let word = self.temp();
                     self.line(&format!("{word} = load i64, ptr {value}"));
                     (word, Passed::Nothing)

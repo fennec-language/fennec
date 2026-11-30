@@ -791,8 +791,9 @@ impl Emit<'_, '_, '_> {
 
     /// `parallel.for(list, range)`: each range of the list's positions, as the runtime splits
     /// them. A `for ref` loop writes each item back where it is, so it calls the runtime's
-    /// `_in_place` entries: a plain `for` gives nothing back through its list, and the runtime may
-    /// hand its ranges a copy of it, which a `for ref` can't be given.
+    /// `_in_place` entries: a plain `for` gives nothing back through its list, and a launched
+    /// task's ranges may read a copy of it. A `for ref`'s ranges write into a copy of the list,
+    /// which the task's list takes the items of when they've finished.
     fn parallel_for(&mut self, list: &Operand, range: &Operand, in_place: bool) -> Result<(), String> {
         let call =
             format!("fennec_parallel_for{}{}", if in_place { "_in_place" } else { "" }, self.weighed(range));

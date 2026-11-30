@@ -48,6 +48,10 @@ jobs:
       group: mutants-changed-code-${{ (endsWith(github.event.pull_request.number, '0') || endsWith(github.event.pull_request.number, '3') || endsWith(github.event.pull_request.number, '6') || endsWith(github.event.pull_request.number, '9')) && 'a' || (endsWith(github.event.pull_request.number, '1') || endsWith(github.event.pull_request.number, '4') || endsWith(github.event.pull_request.number, '7')) && 'b' || 'c' }}
       queue: max
     steps:
+      # For how much of its 120 minutes is left once the tests have been timed.
+      - name: Note when the job started
+        id: started
+        run: echo "at=$(date +%s)" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
@@ -66,7 +70,27 @@ jobs:
           git diff HEAD^1 -- crates > changes.diff
       - name: Run the tests a mutant runs, unmutated, for its limit
         id: baseline
-        run: echo "limit=$(.github/scripts/mutants-baseline.sh --diff changes.diff)" >> "$GITHUB_OUTPUT"
+        run: |
+          # Read whole first, so a baseline that failed fails the step.
+          timed=$(.github/scripts/mutants-baseline.sh --diff changes.diff)
+          read -r limit took <<< "$timed"
+          { echo "limit=$limit"; echo "took=$took"; } >> "$GITHUB_OUTPUT"
+      # A run that can't end before the job's limit is told so now, red and named, rather than
+      # cancelled at the limit with nothing said.
+      - name: No verdict unless the run can end within the job's time
+        env:
+          STARTED: ${{ steps.started.outputs.at }}
+          TOOK: ${{ steps.baseline.outputs.took }}
+        run: |
+          listed=$(cargo mutants --list --in-diff changes.diff)
+          mutants=$(grep -c . <<< "$listed" || true)
+          # Five minutes are kept for what follows the mutants: the equivalents, the verdict and
+          # the upload.
+          left=$((STARTED + 120 * 60 - 5 * 60 - $(date +%s)))
+          fits=0
+          .github/scripts/mutants-fits.sh "$mutants" "$TOOK" 2 "$left" > fits.txt || fits=1
+          tee -a "$GITHUB_STEP_SUMMARY" < fits.txt
+          exit "$fits"
       - name: Mutate
         env:
           LIMIT: ${{ steps.baseline.outputs.limit }}
@@ -138,7 +162,10 @@ jobs:
         id: baseline
         env:
           CRATE: ${{ matrix.crate }}
-        run: echo "limit=$(.github/scripts/mutants-baseline.sh "$CRATE")" >> "$GITHUB_OUTPUT"
+        run: |
+          timed=$(.github/scripts/mutants-baseline.sh "$CRATE")
+          read -r limit _ <<< "$timed"
+          echo "limit=$limit" >> "$GITHUB_OUTPUT"
       - name: Mutate it, for three hours at most
         env:
           CRATE: ${{ matrix.crate }}

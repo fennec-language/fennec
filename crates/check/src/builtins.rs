@@ -947,10 +947,10 @@ impl FnCx<'_> {
         for (ty, at) in plain {
             if self.checker.settled(ty).generator_failure().is_some() && !self.looped_here.contains(at) {
                 let message = format!(
-                    "a generator that can fail goes into `{name}` only as `made()?` written right in a `for` loop's own `{name}`"
+                    "a generator that can fail goes into `{name}` only in a `for` loop's own `{name}`"
                 );
                 let help = format!(
-                    "write `for ... in {name}(made()?, ...):` there, or keep its items with `list(...)` first"
+                    "loop over it there, as `for ... in {name}(...):`, or keep its items with `list(...)` first"
                 );
                 self.error(Diagnostic::new(message, *at).with_help(help));
                 found = true;

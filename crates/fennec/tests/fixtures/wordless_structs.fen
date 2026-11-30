@@ -1,0 +1,32 @@
+# Structs with no words, one with no fields and one whose only field is such a struct, as a dict's
+# values and keys, in a list and in a set. Each is held as a block of its own with
+# nothing past its header, and a copy of one into its block wrote a word past the block's end
+# (#2764). Two such keys are the same key.
+struct Marker:
+    pass
+
+struct Holder:
+    mark: Marker
+
+def main(stdout: Stdout):
+    mut held = dict[str, Holder]()
+    held["one"] = Holder(mark=Marker())
+    held["two, a key long enough for a block of its own"] = Holder(mark=Marker())
+    held["one"] = Holder(mark=Marker())
+    stdout.print(len(held), held["one"], "one" in held, held.pop("one"), len(held))
+    mut marks = dict[int, Marker]()
+    for number in range(30):
+        marks[number] = Marker()
+    stdout.print(len(marks), marks.get(3) is None, marks.pop(4), 4 in marks)
+    mut by_mark = dict[Marker, int]()
+    by_mark[Marker()] = 1
+    by_mark[Marker()] = 2
+    stdout.print(len(by_mark), by_mark[Marker()], Marker() in by_mark)
+    mut by_holder = dict[Holder, str]()
+    by_holder[Holder(mark=Marker())] = "first"
+    by_holder[Holder(mark=Marker())] = "second"
+    stdout.print(len(by_holder), by_holder)
+    listed = [Marker(), Marker()]
+    stdout.print(len(listed), listed)
+    seen = {Marker(), Marker()}
+    stdout.print(len(seen), Marker() in seen)

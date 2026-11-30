@@ -64,6 +64,7 @@ game.fen
 game_math.fen
 game_math_f32.fen
 generators.fen
+generators_failing_pipeline.fen
 generators_fused.fen
 generic_methods.fen
 graph.fen
@@ -140,6 +141,7 @@ serialize_protocol.fen
 sets_native.fen
 shared_accounts.fen
 shared_bank.fen
+shared_handles_held.fen
 signals.fen
 sized_numbers.fen
 sorted_native.fen

@@ -466,12 +466,12 @@ mod launcher {
                 .unwrap()
         }
 
-        /// Reads one request, makes its program unless `outcome` stops it short, and answers: what
-        /// it was asked, one line each.
-        fn serve(&self, outcome: &fennec_daemon::Outcome) -> Vec<String> {
+        /// Reads one request `launcher` sends, makes its program unless `outcome` stops it short, and
+        /// answers: what it was asked, one line each.
+        fn serve(&self, launcher: &mut std::process::Child, outcome: &fennec_daemon::Outcome) -> Vec<String> {
             use std::io::{BufRead as _, Write as _};
             use std::os::unix::fs::PermissionsExt as _;
-            let (stream, _) = self.daemon.accept().unwrap();
+            let stream = self.asked_by(launcher);
             let mut lines = Vec::new();
             let mut reader = std::io::BufReader::new(&stream);
             while lines.last().is_none_or(|line| line != "end") {
@@ -487,6 +487,48 @@ mod launcher {
             (&stream).write_all(outcome.encode().as_bytes()).unwrap();
             lines
         }
+
+        /// The connection `launcher` makes to the daemon. A launcher that ends without one, or hasn't
+        /// made one within a minute, fails the test with what it said. Waiting with no end hung the
+        /// test, and every Coverage run from 2026-11-25 was cancelled at its limit, saying nothing.
+        fn asked_by(&self, launcher: &mut std::process::Child) -> std::os::unix::net::UnixStream {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_mins(1);
+            self.daemon.set_nonblocking(true).unwrap();
+            loop {
+                match self.daemon.accept() {
+                    Ok((stream, _)) => {
+                        self.daemon.set_nonblocking(false).unwrap();
+                        // On macOS a connection takes its listener's mode.
+                        stream.set_nonblocking(false).unwrap();
+                        return stream;
+                    }
+                    Err(err) => assert_eq!(err.kind(), std::io::ErrorKind::WouldBlock, "{err}"),
+                }
+                let ended = launcher.try_wait().unwrap();
+                if ended.is_none() && std::time::Instant::now() < deadline {
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                    continue;
+                }
+                let how = ended.map_or_else(
+                    || {
+                        launcher.kill().unwrap();
+                        "within a minute".to_owned()
+                    },
+                    |status| format!("and ended with {status}"),
+                );
+                let (printed, said) = (read_all(launcher.stdout.take()), read_all(launcher.stderr.take()));
+                panic!("the launcher didn't ask the daemon {how}\n--- printed\n{printed}--- said\n{said}");
+            }
+        }
+    }
+
+    /// All that's left to read from a launcher's output.
+    fn read_all(output: Option<impl std::io::Read>) -> String {
+        let mut all = String::new();
+        if let Some(mut output) = output {
+            std::io::Read::read_to_string(&mut output, &mut all).unwrap();
+        }
+        all
     }
 
     /// What a launcher printed, and its exit code.
@@ -505,9 +547,9 @@ mod launcher {
     #[test]
     fn a_plain_run_asks_the_toolchains_daemon_and_becomes_the_program() {
         let stand_in = StandIn::new("daemon");
-        let child = stand_in.launcher(&["+0.4.2", "run", "main.fen", "a", "-b"], &[]);
-        let asked =
-            stand_in.serve(&fennec_daemon::Outcome { stdout: "checked\n".into(), ..Default::default() });
+        let mut child = stand_in.launcher(&["+0.4.2", "run", "main.fen", "a", "-b"], &[]);
+        let asked = stand_in
+            .serve(&mut child, &fennec_daemon::Outcome { stdout: "checked\n".into(), ..Default::default() });
         // A script's `$0` is its own file, whatever it was called: what it's called is held where
         // the toolchain does the same, by the CLI tests of `fennec run`.
         let program = &asked[4];
@@ -527,13 +569,14 @@ mod launcher {
         assert_eq!(asked, expected);
 
         // `run` alone is the folder's program, as the toolchain's is.
-        let child = stand_in.launcher(&["+0.4.2", "run"], &[]);
-        let asked = stand_in.serve(&fennec_daemon::Outcome::default());
+        let mut child = stand_in.launcher(&["+0.4.2", "run"], &[]);
+        let asked = stand_in.serve(&mut child, &fennec_daemon::Outcome::default());
         assert_eq!(ended(child), (format!("program {}: \n", asked[4]), String::new(), Some(5)));
         assert_eq!(asked[3], ".");
 
-        let child = stand_in.launcher(&["+0.4.2", "run", "main.fen"], &[]);
-        let asked = stand_in.serve(&fennec_daemon::Outcome::failure("error: a test failed\n".into()));
+        let mut child = stand_in.launcher(&["+0.4.2", "run", "main.fen"], &[]);
+        let asked =
+            stand_in.serve(&mut child, &fennec_daemon::Outcome::failure("error: a test failed\n".into()));
         assert_eq!(ended(child), (String::new(), "error: a test failed\n".to_owned(), Some(1)));
         assert!(!Path::new(&asked[4]).exists());
     }

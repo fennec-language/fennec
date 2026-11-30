@@ -767,11 +767,17 @@ impl<'a> Lowering<'a> {
         }
     }
 
-    /// The `shared` handles an instruction reads the cell of, and that aren't locked already.
+    /// The `shared` handles an instruction reads the cell of, and that aren't locked already. A
+    /// builtin given a handle only to hold it, as `rooms.append(room)` is, reads nothing it holds:
+    /// a handle's own count is the runtime's, so it takes no lock, which could wait on another
+    /// task's or one held already under another name.
     fn read_through(&self, kind: &InstKind) -> Vec<Operand> {
         let read: Vec<&Operand> = match kind {
             InstKind::GetField { object, .. } => vec![object],
-            InstKind::Builtin { args, .. } => args.iter().collect(),
+            InstKind::Builtin { name, args, .. } => {
+                let held = calls::item_argument(name);
+                args.iter().enumerate().filter(|(at, _)| Some(*at) != held).map(|(_, arg)| arg).collect()
+            }
             InstKind::Format { parts, .. } => parts
                 .iter()
                 .filter_map(|part| match part {

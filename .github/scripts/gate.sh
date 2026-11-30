@@ -318,6 +318,16 @@ examples() {
       failed=1
     fi
   done
+  # The workflows' own checks that read them as text, as CI's workflow lint job runs them: every
+  # pipe with pipefail, and CI passed waiting on every job. #2857 added a pipe with none, and the
+  # gate passed it, as it ran neither.
+  for script in check-pipefail ok-needs; do
+    if ! ".github/scripts/$script.sh" > "$said" 2>&1; then
+      cat "$said"
+      echo "$script" >> "$names"
+      failed=1
+    fi
+  done
   echo "$every_named" >> "$names"
   return "$failed"
 }

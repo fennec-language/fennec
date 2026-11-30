@@ -1,0 +1,9 @@
+---
+import Doc from '../layouts/Doc.astro';
+// The page is the repository's SECURITY.md, so the policy is written once.
+import { Content } from '../../../SECURITY.md';
+---
+
+<Doc frontmatter={{ title: 'Security', description: "How to report a vulnerability in Fennec, what holds today, and what doesn't yet." }}>
+  <Content />
+</Doc>

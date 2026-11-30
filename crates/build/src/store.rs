@@ -44,14 +44,26 @@ pub const WORK_KEPT: std::time::Duration = std::time::Duration::from_secs(3600);
 /// same id isn't its owner if it started after the entry was named, as one given the id again
 /// after the owner went did. Any other entry, and every entry where a process can't be asked
 /// after, goes once it hasn't changed for `older_than`.
+///
+/// What a link that stays leads to stays too: a run's link is its program's, named for it, and leads
+/// to a program kept for every run of it, whose name is no process's. While the program runs, its
+/// link stays, and so does the kept program, however long it runs.
 pub fn sweep_work(home: &Path, older_than: std::time::Duration) -> usize {
     let Ok(listing) = std::fs::read_dir(home.join("work")) else { return 0 };
     let now = std::time::SystemTime::now();
     let mut left = Vec::new();
     // Old entries whose id is running, with when each was named: their owner's start is asked.
     let mut asked = Vec::new();
+    // Each link, by what it leads to.
+    let mut links = Vec::new();
     for entry in listing.flatten() {
         let path = entry.path();
+        if entry.file_type().is_ok_and(|kind| kind.is_symlink())
+            && let Some(target) =
+                std::fs::read_link(&path).ok().and_then(|target| target.file_name().map(ToOwned::to_owned))
+        {
+            links.push((path.clone(), target));
+        }
         let changed = entry.metadata().and_then(|metadata| metadata.modified()).ok();
         let old = changed.and_then(|at| now.duration_since(at).ok()).is_some_and(|age| age > older_than);
         match owner(&path).map(|(id, named)| (id, named, running(id))) {
@@ -78,7 +90,10 @@ pub fn sweep_work(home: &Path, older_than: std::time::Duration) -> usize {
             }
         }
     }
+    let led_to: std::collections::HashSet<_> =
+        links.into_iter().filter(|(link, _)| !left.contains(link)).map(|(_, target)| target).collect();
     left.into_iter()
+        .filter(|path| path.file_name().is_none_or(|name| !led_to.contains(name)))
         .filter(|path| {
             if path.is_dir() { std::fs::remove_dir_all(path) } else { std::fs::remove_file(path) }.is_ok()
         })

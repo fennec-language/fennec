@@ -165,12 +165,24 @@ enum Copying {
 /// value crossing a lock's edge, keeping nothing of this thread's but `shared` handles and the string
 /// literals every thread can read. Gives back the copy's address and the table.
 pub(super) fn copied_for_task(state: &mut State, address: u64) -> Result<(u64, Box<Table>), Diagnostic> {
+    copied_for_task_finding(state, address, 0).map(|(copy, table, _)| (copy, table))
+}
+
+/// [`copied_for_task`], also giving back the block that what's at `inside`, which `address` holds,
+/// became in the copy: `None` where it wasn't copied, as a handle or a string literal isn't. One
+/// block reached twice is one in the copy, so it's that block wherever `address` holds it.
+pub(super) fn copied_for_task_finding(
+    state: &mut State,
+    address: u64,
+    inside: u64,
+) -> Result<(u64, Box<Table>, Option<u64>), Diagnostic> {
     state.heap.enter_table(Box::new(Table::hashed()), LENT_OWNER << OWNER_SHIFT);
     let mut under_way = UnderWay::default();
     let copy = copied_as(state, address, Copying::ForTask, &mut under_way);
+    let found = if inside == 0 { None } else { under_way.copy_made_of(inside) };
     let table = state.heap.leave_table();
     match copy {
-        Ok(copy) => Ok((copy, table)),
+        Ok(copy) => Ok((copy, table, found)),
         // What was copied before it failed goes with its table, and each handle it had counted is
         // given back. Only those: a block copied but not yet walked holds the words of handles
         // nobody has counted, so giving back one for every handle in the table would take counts

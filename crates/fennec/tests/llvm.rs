@@ -11119,6 +11119,171 @@ def main(stdout: Stdout):
     prints_with_nothing_left(&dir, &program, "refused 0\nrefused 20\nrefused 40\ndone\n", &["1", "8"])
 }
 
+/// What a struct or a closure holds is let go of when it's freed under a write lock, wherever what
+/// it holds is: in the thread's own table, behind the lock's, or in another value's locked with it
+/// (#2768). Each loop gives a name anew under a write lock, 200 times. A chain of boxed nodes, read
+/// out of a `shared` value into a local. A closure holding what it read. And two values locked
+/// together, each given a new chain. Before, the freed struct's planned walk looked only in the
+/// current table, and each turn left its blocks for good: 600 in the first, 200 in the second, and
+/// 1,200 in the third, in the second value's table, where the run's count didn't look either.
+#[test]
+fn what_a_struct_freed_under_a_write_lock_holds_is_let_go_of_wherever_it_is() -> std::io::Result<()> {
+    if !ready() || !crate::executables::threads_runtime_built() {
+        return Ok(());
+    }
+    let dir = folder("freed_under_a_write_lock")?;
+    let program = dir.join("freed_under_a_write_lock.fen");
+    std::fs::write(
+        &program,
+        r#"from std.concurrent import Crashed
+
+struct Node:
+    name: str
+    next: Node?
+
+struct Holder:
+    chain: Node
+    count: int
+
+struct Room:
+    name: str
+    seen: list[str]
+
+def told(stdout: Stdout):
+    stdout.print("a task ran")
+
+def chain(label: str, turn: int) -> Node:
+    first = f"{label} {turn}, a first node long enough to need a block"
+    second = f"{label} {turn}, a second node long enough to need a block"
+    return Node(name=first, next=Node(name=second, next=None))
+
+def main(stdout: Stdout) fails Crashed:
+    with launch(() => told(stdout))?:
+        pass
+    shared holder = Holder(chain=chain("in", turn=0), count=0)
+    mut mine = chain("mine", turn=0)
+    mut read = 0
+    for turn in range(200):
+        lock holder as ref current:
+            mine = current.chain
+            current.count += 1
+        read += len(mine.name)
+    shared room = Room(name="a room, long enough to need a block", seen=["one string long enough to need a block"])
+    own = ["a string of main's own, long enough to need a block"]
+    mut names = () => own
+    for turn in range(200):
+        lock room as ref here:
+            kept = here.seen
+            names = () => kept
+            here.name = f"turn {turn}, long enough to need a block of its own"
+        read += len(names())
+    shared first = Holder(chain=chain("first", turn=0), count=0)
+    shared second = Holder(chain=chain("second", turn=0), count=0)
+    for turn in range(200):
+        lock first, second as ref one, ref two:
+            one.chain = chain("first", turn=turn)
+            two.chain = chain("second", turn=turn)
+            one.count += 1
+    lock first, second as one, two:
+        stdout.print(read, one.count, len(one.chain.name), len(two.chain.name))
+"#,
+    )?;
+    let wanted = "a task ran\n9400 200 51 52\n";
+    // Under a heap audit too, which reads what a `shared` value's table holds as it goes.
+    if crate::executables::audited_runtimes_built() {
+        let executable = dir.join("audited");
+        let built = crate::executables::fennec_command()
+            .args(["build", "--llvm"])
+            .arg(&program)
+            .arg("-o")
+            .arg(&executable)
+            .env("FENNEC_HOME", &dir)
+            .env("FENNEC_AUDIT", "1")
+            .env("FENNEC_NO_DAEMON", "1")
+            .output_before(FENNEC_DEADLINE)?;
+        assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+        let audited = Command::new(&executable).env("FENNEC_AUDIT", "1").output_within()?;
+        let said = String::from_utf8_lossy(&audited.stderr);
+        assert_eq!(audited.status.code(), Some(0), "under a heap audit: {said}");
+        assert_eq!(String::from_utf8_lossy(&audited.stdout), wanted, "under a heap audit");
+    }
+    prints_with_nothing_left(&dir, &program, wanted, &["1", "4"])
+}
+
+/// A crash under a write lock lets go of what the lock's block made, and keeps everything the value
+/// still holds once its changes are put back (#2768). The block makes a list and puts it inside a
+/// list the value held before the lock, beside the lists that were there, and crashes. Then two
+/// values locked together, the block handing a new list from one to the other, and crashing. After
+/// each crash, every list each value held before reads back whole. Before, each crash under a lock
+/// left what its block had made in the value's table for as long as the value lived.
+#[test]
+fn a_crash_under_a_lock_lets_go_of_what_its_block_made_and_keeps_what_the_value_holds() -> std::io::Result<()>
+{
+    if !ready() || !crate::executables::threads_runtime_built() {
+        return Ok(());
+    }
+    let dir = folder("crash_under_a_lock_lets_go")?;
+    let program = dir.join("crash_under_a_lock_lets_go.fen");
+    std::fs::write(
+        &program,
+        r#"from std.concurrent import Crashed
+
+struct Shelf:
+    rows: list[list[str]]
+    name: str
+
+def row(label: str, n: int) -> list[str]:
+    return [f"{label} {n}, long enough to need a block of its own", f"{label} {n}, its second"]
+
+## A new row put among the rows the shelf held before the lock, then a crash.
+def crash_after_adding(shelf: shared Shelf, n: int):
+    lock shelf as ref held:
+        made = row("made under the lock", n)
+        held.rows.append(made)
+        held.name = f"renamed under the lock {n}, long enough to need a block"
+        at = [0]
+        held.rows[0] = row("never kept", at[n])
+
+## A new row made in one shelf's block handed to the other, then a crash.
+def crash_after_handing(one: shared Shelf, two: shared Shelf, n: int):
+    lock one, two as ref first, ref second:
+        made = row("handed across", n)
+        second.rows.append(made)
+        first.rows.append(second.rows[0])
+        at = [0]
+        first.name = second.name + f"{at[n]}"
+
+def crashed(one: shared Shelf, two: shared Shelf, n: int, both: bool) fails Crashed:
+    if both:
+        with launch(() => crash_after_handing(one, two=two, n=n)) as task:
+            pass
+    else:
+        with launch(() => crash_after_adding(one, n=n)) as task:
+            pass
+
+def shown(shelf: shared Shelf) -> str:
+    lock shelf as held:
+        return f"{len(held.rows)} {held.rows[0][0]} {held.rows[len(held.rows) - 1][1]} {held.name}"
+
+def main(stdout: Stdout):
+    shared one = Shelf(rows=[row("first", 0), row("first", 1)], name="the first shelf, long enough to need a block")
+    shared two = Shelf(rows=[row("second", 0)], name="the second shelf, long enough to need a block")
+    before = (shown(one), shown(two))
+    mut crashes = 0
+    for n in range(1, 41):
+        crashed(one, two=two, n=n, both=n % 2 == 0) except Crashed():
+            crashes += 1
+    stdout.print(crashes, (shown(one), shown(two)) == before)
+    stdout.print(shown(one))
+    stdout.print(shown(two))
+"#,
+    )?;
+    let wanted = "40 True\n2 first 0, long enough to need a block of its own first 1, its second the first shelf, \
+                  long enough to need a block\n1 second 0, long enough to need a block of its own second 0, its \
+                  second the second shelf, long enough to need a block\n";
+    prints_with_nothing_left(&dir, &program, wanted, &["1", "4"])
+}
+
 /// Builds `program` in both builds and runs it at each count of `threads` under `FENNEC_COUNTS`:
 /// it prints `wanted`, and has no block left live at the end, so nothing it holds was let go of
 /// too soon or kept too long.
@@ -23254,7 +23419,10 @@ fn slow_and_idle_clients_are_cut_off_and_dont_hold_up_the_next() -> std::io::Res
 /// A client that sends requests and never reads the answers is cut off once an answer has waited
 /// the server's timeout to be taken, as a slow head is, rather than held for as long as it stays.
 /// 24 such clients, each sending until what it sent backs up, are closed within 30 seconds of a
-/// 6 second timeout, and an ordinary client is answered while they're held and after.
+/// 6 second timeout, and an ordinary client is answered while they're held and after. An answer
+/// waits only once the server's send buffer is full, which on Windows is fixed at 4 MB
+/// (`bound_send_buffer`), so each client sends as fast as the server takes it, with answers of
+/// 8 KB: sending 16 KB each tenth of a second, a client there took 26 seconds to fill it.
 #[test]
 fn a_client_that_never_reads_is_cut_off_and_doesnt_hold_up_the_next() -> std::io::Result<()> {
     use std::io::{ErrorKind, Read, Write};
@@ -23263,7 +23431,7 @@ fn a_client_that_never_reads_is_cut_off_and_doesnt_hold_up_the_next() -> std::io
     }
     let (_dir, executable) = hostile_built("hostile_never_reads", "6s")?;
     // Requests with long paths, so their answers fill what the connection holds quickly.
-    let asked = format!("GET /{} HTTP/1.1\r\n\r\n", "r".repeat(1000)).repeat(16);
+    let asked = format!("GET /{} HTTP/1.1\r\n\r\n", "r".repeat(8000)).repeat(2);
     for threads in ["1", "4"] {
         let (server, port) = hostile_started(&executable, threads)?;
         let started = std::time::Instant::now();
@@ -23281,9 +23449,18 @@ fn a_client_that_never_reads_is_cut_off_and_doesnt_hold_up_the_next() -> std::io
                 if !*sending {
                     continue;
                 }
-                // Sending until it backs up, never reading: a closed connection shows as a failed
-                // write once the server's reset comes back, or as its end, read past the answers.
-                let closed = match stream.write(asked.as_bytes()) {
+                // Sending until it backs up, never reading, up to a megabyte a turn so each client
+                // gets its turns: a closed connection shows as a failed write once the server's
+                // reset comes back, or as its end, read past the answers.
+                let mut sent = 0;
+                let mut wrote = stream.write(asked.as_bytes());
+                while let Ok(count) = wrote
+                    && sent < 1 << 20
+                {
+                    sent += count;
+                    wrote = stream.write(asked.as_bytes());
+                }
+                let closed = match wrote {
                     Ok(_) => false,
                     Err(error) => error.kind() != ErrorKind::WouldBlock,
                 };
@@ -27733,6 +27910,51 @@ fn a_header_sent_twice_is_one_entry_and_keeps_every_value() -> std::io::Result<(
     let printed = printed_by("headers_twice", &source)?;
     server.join().map_err(|_| std::io::Error::other("the server stopped"))??;
     assert_eq!(printed, "3\none, two\n[\"a=1\", \"b=2\"]\n");
+    Ok(())
+}
+
+/// A handler's `set_cookies` are each sent as a `set-cookie` header of their own, after its other
+/// headers (HTTP audit, 2026-11-29): before, none was sent, and with `headers` a dict a handler
+/// had no way to set two cookies. One with a line break makes the answer a 500, as a header does.
+#[test]
+fn a_handlers_cookies_are_each_sent_as_a_header() -> std::io::Result<()> {
+    use std::io::{Read as _, Write as _};
+    if !ready() {
+        return Ok(());
+    }
+    let source = r#"from std.net import Request, Response
+
+def respond(request: Request) -> Response:
+    if request.path == "/broken":
+        return Response(status=200, set_cookies=["a=1\r\nx-evil: 1"], body="no".encode())
+    cookies = ["a=1; Path=/", "b=2; HttpOnly"]
+    return Response(status=200, headers={"x-tag": "one"}, set_cookies=cookies, body="ok".encode())
+
+def main(net: Net, stdout: Stdout):
+    with net.listen(0)? as server:
+        stdout.print(server.port)
+        server.serve(respond, timeout=10s)
+"#;
+    let dir = folder("http_server_cookies")?;
+    let program = dir.join("serve.fen");
+    std::fs::write(&program, source)?;
+    let (program, executable) = (program.to_string_lossy().into_owned(), dir.join("serve"));
+    let built = fennec(&["build", "--llvm", &program, "-o", &executable.to_string_lossy()], &dir)?;
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+    let mut server = Running(Command::new(&executable).stdout(std::process::Stdio::piped()).spawn()?);
+    let port: u16 = server.first_line()?.trim().parse().map_err(|_| std::io::ErrorKind::InvalidData)?;
+    let mut stream = std::net::TcpStream::connect(("127.0.0.1", port))?;
+    stream.set_read_timeout(Some(crate::executables::WALL_DEADLINE))?;
+    stream.write_all(b"GET / HTTP/1.1\r\n\r\nGET /broken HTTP/1.1\r\nConnection: close\r\n\r\n")?;
+    let mut heard = String::new();
+    stream.read_to_string(&mut heard)?;
+    drop(server);
+    std::fs::remove_dir_all(&dir)?;
+    assert_eq!(
+        heard,
+        "HTTP/1.1 200 OK\r\nx-tag: one\r\nset-cookie: a=1; Path=/\r\nset-cookie: b=2; HttpOnly\r\ncontent-length: 2\r\n\r\nok\
+         HTTP/1.1 500 Internal Server Error\r\ncontent-length: 34\r\nconnection: close\r\n\r\na response header can't be written"
+    );
     Ok(())
 }
 

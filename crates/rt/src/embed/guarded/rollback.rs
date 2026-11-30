@@ -862,6 +862,15 @@ pub extern "C" fn kept() {
     });
 }
 
+/// A crash leaves its frames where they were, so what a lock's block made in the value's table and
+/// they held is held by nothing once its changes are put back: it's let go of as the lock is
+/// (`shared_leave`). A failure's frames let go of theirs on the way out, as at any end.
+fn swept_if_crashing(cell: u64) {
+    if super::super::failed() {
+        super::sweep_on_leave(cell);
+    }
+}
+
 /// `fennec_lock_undo()`: the innermost lock that may crash is left by a crash. Every saved word of a
 /// block in the tables this thread holds goes back as it was before the lock was taken, and what's
 /// there now, and what the log held between, is let go of. What goes back in the lock's own cell
@@ -870,7 +879,7 @@ pub extern "C" fn kept() {
 pub extern "C" fn undo() {
     attempt(|state: &mut State| {
         let Some((mut log, plain)) = ending_logs(|logs| {
-            let log = logs.held.pop()?;
+            let log = logs.held.pop().inspect(|log| swept_if_crashing(log.cell))?;
             let Logs { held, buffer, .. } = logs;
             let mut plain = Vec::new();
             // A save of an outer lock's cell is that lock's, for its own crash to put back.

@@ -69,6 +69,7 @@ pub(crate) fn fix(path: &str, migrate: bool) -> ExitCode {
             continue;
         };
         fennec_check::add_rename_fixes(&mut diagnostics, &program.module, &program.sources);
+        fennec_check::add_reserved_rename_fixes(&mut diagnostics, &program.module, &program.sources);
         fennec_check::add_pattern_fixes(&mut diagnostics, &program.sources);
         fennec_check::add_capability_fixes(&mut diagnostics, &program.module, &program.sources);
         diagnostics.extend(fennec_check::result_fixes(&program.module, &program.sources));
@@ -151,7 +152,7 @@ fn migrate_forms(path: &str) -> ExitCode {
 fn migrate_syntax(path: &str) -> ExitCode {
     let mut files = Vec::new();
     if let Err(err) = crate::fmt::collect(Path::new(path), true, &mut files) {
-        eprintln!("error: couldn't read {path}: {err}");
+        eprintln!("error: couldn't read {path}: {}", fennec_kit::io_said(&err));
         return ExitCode::FAILURE;
     }
     for file in files {

@@ -11,9 +11,8 @@ A switch is for something permanent: an option a user or CI sets, or the way `fe
 - `FENNEC_OFFLINE`: never fetch anything. The launcher passes it on to the toolchain.
 - `FENNEC_TRUST`: folders, listed as `PATH` lists them, whose kits are trusted whoever owns them, as a project mounted into a container is the host user's. A folder anyone can write to still isn't. Without it, a kit is taken only through folders this user or the system owns.
 - `FENNEC_DIST`: the mirror the launcher fetches releases from.
-- `FENNEC_LAUNCHER_DIST`: the mirror `fennec self update` fetches launcher releases from.
-- `FENNEC_VERSION`: which release `install.sh` installs.
-- `FENNEC_DOWNLOAD`: where `install.sh` downloads from.
+- `FENNEC_LAUNCHER_DIST`: the mirror `fennec self update` fetches launcher releases from, and `install.sh` and `install.ps1` install the launcher from.
+- `FENNEC_LAUNCHER_VERSION`: which launcher release `install.sh` and `install.ps1` install, rather than the newest.
 - `FENNEC_LINKED_AS`: the name the launcher runs a linked build as, which it tells that build when it hands it `fennec new`. Set to `dev`, the new kit asks for `dev` rather than the build's version, of which there's no release to run.
 - `FENNEC_STATIC`: `0` links a built program against the system's libc in place of musl.
 - `FENNEC_THREADS`: how many workers a program's pool has; the number of cores by default. At most 256: asking for more makes 256 and says so on standard error, once. A pool the system won't give the program, as when it has run out of open files, is said once too, and `parallel` then runs its ranges one after another. A worker past the first that the system won't start stops the program, saying how many started and to ask for no more than that.
@@ -62,6 +61,7 @@ A switch is for something permanent: an option a user or CI sets, or the way `fe
 - `FENNEC_TEST_LOOKUP_ROLE`, `FENNEC_TEST_LOOKUP_LOG` and `FENNEC_TEST_LOOKUP_SAW`: what the runtime's test of a name's lookup that timed out gives a run of itself, recorded or replayed in a process of its own. They say: record or replay, the log, and the file to say what it saw in. Nothing else reads them.
 - `FENNEC_PIN_OUTPUTS`: rewrites `crates/fennec/tests/fixtures/pinned` from this build's results.
 - `FENNEC_UPDATE_UNCHECKED`: `1` rewrites `crates/llvm/unchecked_runtime_calls.txt`, the ratchet of runtime calls emitted code doesn't check yet, from what the lint finds now.
+- `FENNEC_TEST_START_WAITS`: in a build with debug assertions only, never a release: `fennec run` writes the file it names with `.waiting` after it once its program is built, then waits for that file, at most a minute, before starting the program, so a test can run what might take the program in between (#2743).
 - `FENNEC_RUN_WAITS`: `fennec run` waits for the program rather than becoming it, so its time can be measured.
 - `FENNEC_NEW_EXECUTABLES`: a file every executable a build makes as a new file is added to, a line each, so the gate can count them: macOS can hold a new file's first launch. One linked out of the store, the same file as one launched before, isn't added.
 - `FENNEC_GATE_LOCK_HOLDER`: set by `open-pr.sh` for the gate it runs, to its own pid: the process holding the worktree's gate lock, which `gate.sh` goes on under rather than taking it again. One gate runs in a worktree at a time (`.github/scripts/gate-lock.sh`).
@@ -86,7 +86,7 @@ A switch is for something permanent: an option a user or CI sets, or the way `fe
 ## Between `fennec` and the programs it builds
 
 - `FENNEC_COUNTS`: the program says, as it ends, what it allocated, copied and wrote. `fennec dev copies` sets it.
-- `FENNEC_RECORD`: the program records its inputs to this file, for `fennec run --record`.
+- `FENNEC_RECORD`: the program records its inputs to this file, for `fennec run --record`. On Unix `fennec` makes the file for its owner alone to read and write, since it holds what the run read, secrets and the environment included, in the clear.
 - `FENNEC_REPLAY`: the program replays the inputs recorded in this file, for `fennec replay`.
 - `FENNEC_RUN_AS`: the name `fennec run` gives the program it runs.
 - `FENNEC_TESTS_REAL`: a test binary uses real capabilities, for `fennec test --real`.

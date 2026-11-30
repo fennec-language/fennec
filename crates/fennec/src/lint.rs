@@ -102,6 +102,11 @@ fn checked(path: &str, json: bool) -> ExitCode {
             eprintln!("warning: {problem}");
         }
     }
+    // One line when there's nothing to show, so a check that passed doesn't look like one that didn't
+    // run.
+    if diagnostics.is_empty() && !json {
+        println!("no problems found in {path}");
+    }
     rejected(&program, &diagnostics, json)
 }
 

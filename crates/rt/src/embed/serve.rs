@@ -101,12 +101,15 @@ thread_local! {
     /// it doesn't wait for would, like a socket that keeps saying it's writable.
     #[cfg(test)]
     static WAKE_ALL: Cell<bool> = const { Cell::new(false) };
-    /// Whether the wait about to park is a connection's read with nothing of a next message in hand:
-    /// what a server's drain wakes, to end it, and what running out of files ends the longest
-    /// parked of (`Io::end_longest_idle`). The park takes it (`parking`), as it takes `PARKING`.
-    static PARKS_IDLE: Cell<bool> = const { Cell::new(false) };
+    /// Whether the wait about to park is a connection's, held up by its client: a read with nothing
+    /// of a next message in hand, or a write waiting for room the client makes only by reading.
+    /// Running out of files ends the longest parked of either (`Io::end_longest_idle`), and a
+    /// server's drain wakes the reads, to end them. The park takes it (`parking`), as it takes
+    /// `PARKING`.
+    static PARKS_IDLE: Cell<Option<Idle>> = const { Cell::new(None) };
     /// The tokens of idle connections ended to make room for one waiting to be accepted, when the
-    /// process ran out of files: each one's read ends, as at the end of what was sent.
+    /// process ran out of files: each one's read ends, as at the end of what was sent, and each
+    /// one's write fails as closed.
     static ENDED_IDLE: RefCell<HashSet<usize>> = RefCell::new(HashSet::new());
     /// When the task running on this worker was last resumed.
     static SLICE: Cell<Option<Instant>> = const { Cell::new(None) };
@@ -128,6 +131,10 @@ thread_local! {
 
 /// How much one read takes at most.
 const READ_BYTES: usize = 16 * 1024;
+
+/// The most a connection ended to make room reads away of what its client sent before it closes:
+/// a request's head or two, never a client's whole upload (see `Conn::read_away_what_came`).
+const MADE_ROOM_READ: usize = 4 * READ_BYTES;
 
 /// Reads what's there, up to `limit` bytes, onto the end of `into`, through the thread's
 /// shared buffer.
@@ -232,9 +239,9 @@ pub struct Conn {
     /// Whether anything's been read since it last wrote: a read before anything has is waiting
     /// for a next message, not partway through one.
     read_since_write: AtomicBool,
-    /// Whether it was ended, waiting for a next message, to make room for a new connection when
-    /// the process ran out of files: it closes at once, as nothing's on the way to linger for, and
-    /// its file is wanted now.
+    /// Whether it was ended, waiting for a next message or for room to write, to make room for a new
+    /// connection when the process ran out of files: it closes at once, as nothing's on the way to
+    /// linger for, or its client isn't reading, and its file is wanted now.
     made_room: AtomicBool,
     /// The label it prints as, given as its server took it.
     label: i64,
@@ -329,10 +336,10 @@ impl Conn {
         if self.draining() || self.ended_idle() {
             return Ok(true);
         }
-        PARKS_IDLE.set(true);
+        PARKS_IDLE.set(Some(Idle::Reading));
         let waited = self.wait(self.read_interest(), until, call);
         // A wait that blocked its thread, rather than parking, didn't take it.
-        PARKS_IDLE.set(false);
+        PARKS_IDLE.set(None);
         if self.ended_idle() {
             return Ok(true);
         }
@@ -340,8 +347,8 @@ impl Conn {
         waited.map(|()| false)
     }
 
-    /// Whether it was ended to make room for another connection, as it waited for a next message.
-    /// Nearly always none has been, which is looked at first.
+    /// Whether it was ended to make room for another connection, as it waited for a next message or
+    /// for room to write. Nearly always none has been, which is looked at first.
     fn ended_idle(&self) -> bool {
         let ended = !ENDED_IDLE.with_borrow(HashSet::is_empty)
             && self.is_home()
@@ -535,6 +542,7 @@ impl Conn {
         // Closed by its round, so its body's let go of before it waits out what's still coming.
         self.body_held.give_back();
         if self.made_room.load(Ordering::Relaxed) {
+            self.read_away_what_came();
             return;
         }
         let _ = locked(&self.stream).shutdown(std::net::Shutdown::Write);
@@ -556,6 +564,24 @@ impl Conn {
                         return;
                     }
                 }
+                Err(error) if error.kind() == ErrorKind::Interrupted => {}
+                Err(_) => return,
+            }
+        }
+    }
+
+    /// For a connection ended to make room, which closes at once as its file is wanted: reads away
+    /// what its client has sent that's here unread, without waiting, and no more than
+    /// `MADE_ROOM_READ`. Closed with that unread, it would be reset, which throws away what the
+    /// client hadn't read yet (#2747). A client still sending past the bound is reset, as the
+    /// file can't wait for it.
+    fn read_away_what_came(&self) {
+        let mut sink = [0_u8; READ_BYTES];
+        let mut read = 0;
+        while read < MADE_ROOM_READ {
+            match locked(&self.stream).read(&mut sink) {
+                Ok(0) => return,
+                Ok(more) => read += more,
                 Err(error) if error.kind() == ErrorKind::Interrupted => {}
                 Err(_) => return,
             }
@@ -593,14 +619,28 @@ impl Conn {
             match wrote {
                 Ok(0) => return Err(Failure::Closed),
                 Ok(written) => data = data.get(written..).unwrap_or_default(),
-                Err(error) if error.kind() == ErrorKind::WouldBlock => {
-                    self.wait(Interest::WRITABLE, until, "write")?;
-                }
+                Err(error) if error.kind() == ErrorKind::WouldBlock => self.wait_for_room(until)?,
                 Err(error) if error.kind() == ErrorKind::Interrupted => {}
                 Err(error) => return Err(Failure::of(&error)),
             }
         }
         Ok(())
+    }
+
+    /// Waits for room to write, which its client makes by reading. While it's parked, running out of
+    /// files may end it, as it ends a read waiting for a next message: a client that sends
+    /// requests and never reads the answers would otherwise hold its connection's file for as long
+    /// as the write waits, and enough such clients lock new ones out (#2732). A server's drain
+    /// leaves it be, as it's partway through an answer. Ended so, the write fails as closed.
+    fn wait_for_room(&self, until: Until) -> Result<(), Failure> {
+        PARKS_IDLE.set(Some(Idle::Writing));
+        let waited = self.wait(Interest::WRITABLE, until, "write");
+        // A wait that blocked its thread, rather than parking, didn't take it.
+        PARKS_IDLE.set(None);
+        if self.ended_idle() {
+            return Err(Failure::Closed);
+        }
+        waited
     }
 
     /// Writes all of `data` through TLS, waiting whenever what it holds can't go yet.
@@ -617,14 +657,12 @@ impl Conn {
                 Ok((taken, wants_write)) => {
                     data = data.get(taken..).unwrap_or_default();
                     if wants_write {
-                        self.wait(Interest::WRITABLE, until, "write")?;
+                        self.wait_for_room(until)?;
                     } else if data.is_empty() {
                         return Ok(());
                     }
                 }
-                Err(error) if error.kind() == ErrorKind::WouldBlock => {
-                    self.wait(Interest::WRITABLE, until, "write")?;
-                }
+                Err(error) if error.kind() == ErrorKind::WouldBlock => self.wait_for_room(until)?,
                 Err(error) if error.kind() == ErrorKind::Interrupted => {}
                 Err(error) => return Err(Failure::of(&error)),
             }
@@ -816,8 +854,8 @@ struct Here {
 pub(in crate::embed) struct Io {
     /// When to try accepting again, after running out of something: sockets, say.
     accept_later: Option<Instant>,
-    /// How many connections' reads waiting for a next message have parked here, which numbers each
-    /// in its `Waiting`: the lowest waiting has waited longest.
+    /// How many connections' reads waiting for a next message, and writes waiting for room, have
+    /// parked here, which numbers each in its `Waiting`: the lowest waiting has waited longest.
     idle_parks: u64,
     /// The worker last asked to end a connection waiting for a next message, when accepting ran out
     /// of files and this one had none (`end_idle_elsewhere`).
@@ -1342,11 +1380,11 @@ impl Io {
             interest: Interest::READABLE,
             deadline: None,
             stuck: None,
-            idle: false,
+            idle: None,
         });
-        let idle = idle.then(|| {
+        let idle = idle.map(|idle| {
             self.idle_parks += 1;
-            self.idle_parks
+            (self.idle_parks, idle)
         });
         self.stuck_waits += usize::from(stuck.is_some());
         let stuck = stuck.map(|mut note| {
@@ -1498,7 +1536,11 @@ impl Io {
                 .waiting
                 .iter()
                 .filter(|(_, (task, ..))| here.tasks.contains(task))
-                .filter_map(|(token, (task, .., idle))| idle.map(|order| (order, *token, *task)))
+                // A write waiting for room is partway through an answer, which a drain lets finish.
+                .filter_map(|(token, (task, .., idle))| match idle {
+                    Some((order, Idle::Reading)) => Some((*order, *token, *task)),
+                    Some((_, Idle::Writing)) | None => None,
+                })
                 .collect();
             // In the order they parked, not the map's.
             woken.sort_unstable();
@@ -1570,11 +1612,14 @@ impl Io {
     }
 
     /// Ends the connection here that's waited longest for its next message, its read ending as at
-    /// the end of what was sent, to make room for one waiting to be accepted: the process ran out of
-    /// files. Gives whether there was one.
+    /// the end of what was sent, or for room to write, its write failing as closed, to make room for
+    /// one waiting to be accepted: the process ran out of files. Gives whether there was one.
     fn end_longest_idle(&mut self) -> bool {
-        let longest =
-            self.waiting.iter().filter_map(|(token, (.., idle))| idle.map(|order| (order, *token))).min();
+        let longest = self
+            .waiting
+            .iter()
+            .filter_map(|(token, (.., idle))| idle.map(|(order, _)| (order, *token)))
+            .min();
         let Some((_, token)) = longest else { return false };
         ENDED_IDLE.with_borrow_mut(|ended| ended.insert(token));
         if let Some((task, ..)) = self.unwait(token) {
@@ -1682,8 +1727,17 @@ impl Io {
 /// A parked task's wait: the task, what it waits for, when it gives up, and, for a stuck wait, its
 /// note for the deadlock check.
 /// A parked task, what it waits for, when it gives up, its note if it's a stuck wait, and, for a
-/// connection's read waiting for a next message, its place in the order those parked here.
-type Waiting = (TaskId, Interest, Option<Instant>, Option<super::deadlock::Note>, Option<u64>);
+/// connection held up by its client, its place in the order those parked here and which wait it is.
+type Waiting = (TaskId, Interest, Option<Instant>, Option<super::deadlock::Note>, Option<(u64, Idle)>);
+
+/// Which of a connection's waits on its client a parked task is in (`PARKS_IDLE`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Idle {
+    /// A read with nothing of a next message in hand.
+    Reading,
+    /// A write waiting for room, which the client makes by reading.
+    Writing,
+}
 
 /// `Io::unwait`, on its fields.
 fn unwait(waiting: &mut HashMap<usize, Waiting>, stuck_waits: &mut usize, token: usize) -> Option<Waiting> {
@@ -1963,14 +2017,14 @@ struct Parking {
     interest: Interest,
     deadline: Option<Instant>,
     stuck: Option<super::deadlock::Note>,
-    /// Whether it's a connection's read waiting for a next message (`PARKS_IDLE`).
-    idle: bool,
+    /// Whether it's a connection's wait on its client, and which (`PARKS_IDLE`).
+    idle: Option<Idle>,
 }
 
 /// Says what the wait this task is about to park in waits for, when it gives up, and, for a stuck
 /// one, its note: what every park does just before it parks.
 fn parking(interest: Interest, deadline: Option<Instant>, stuck: Option<super::deadlock::Note>) {
-    let idle = PARKS_IDLE.replace(false);
+    let idle = PARKS_IDLE.replace(None);
     PARKING.set(Some(Parking { interest, deadline, stuck, idle }));
 }
 

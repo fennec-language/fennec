@@ -200,8 +200,8 @@ def next_message[T](channel: int) -> T?:
 
 ## What a program is told when it asks a channel to `.Every` for its next message. Each listener
 ## has a place of its own in what the channel keeps, so there's no one message that's next. Taking
-## the oldest kept, as this used to, left a listener that was caught up never hearing the message
-## sent after, with nothing said.
+## the oldest kept would leave a listener that was caught up never hearing the message sent after,
+## with nothing said.
 NO_ONE_MESSAGE = "this channel is to every listener, so it has no one next message to take: loop over it with `for message in channel`, or take an `inbox()` and receive from that"
 
 ## The next message on channel `channel`, waiting for at most `wait`, or `None` once it's closed

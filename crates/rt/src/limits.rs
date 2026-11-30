@@ -1458,7 +1458,8 @@ mod tests {
     /// folder: a second name for what's inside, which got past a rule a program makes by name, as a
     /// server refusing `.toml` served `config.toml::$DATA`. A read of a file's stream gave the file,
     /// a folder's was listed, a remove of one removed the file, and a write to one failed and left
-    /// a stray `.name` beside it (#2894). Each is refused before the disk is touched.
+    /// a stray `.name` beside it (#2894). Each is refused before the disk is touched, as is a path
+    /// from a drive's own current folder, `C:name`.
     #[cfg(windows)]
     #[test]
     fn a_narrowed_fs_on_windows_refuses_a_files_streams() {
@@ -1482,6 +1483,21 @@ mod tests {
         assert_eq!(std::fs::read_to_string(format!("{folder}/box/victim.txt")).unwrap(), "victim");
         let written = call(&fs, "write_text", &[at("inside.txt:hidden"), Value::str("x")]);
         assert!(refused(&written), "{written:?}");
+        // A drive's letter is let through only alone in front. `C:` and a path after it with no
+        // separator is read from that drive's own current folder, not the `Fs`'s: with that
+        // folder at the drive's root, as it is when the program runs on another drive, this names
+        // `box/inside.txt`, and it's refused for its `:`. `C:\x` is a whole path, outside the box.
+        let whole = absolute(&format!("{folder}/box"));
+        let (drive, rest) = whole.split_at(2);
+        let from_the_drive = Value::str(&format!("{drive}{}/inside.txt", rest.trim_start_matches('/')));
+        let drive_relative = call(&fs, "read_text", &[from_the_drive]);
+        assert!(refused(&drive_relative), "{drive_relative:?}");
+        let rooted = call(&fs, "read_text", &[Value::str(&format!("{drive}\\x"))]);
+        let outside = format!("{rooted:?}");
+        assert!(
+            matches!(rooted, Value::Err(_)) && outside.contains("outside what this Fs can reach"),
+            "{outside}"
+        );
         let mut names: Vec<String> = std::fs::read_dir(format!("{folder}/box"))
             .unwrap()
             .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())

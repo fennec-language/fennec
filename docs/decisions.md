@@ -1069,6 +1069,7 @@ error NetError:
 
 **A test's `Net` is a fake that never touches the network.** `net.script("GET https://api.example.com/weather", Response(status=200, body=...))` sets what a request answers, and `net.requests()` lists what was sent. `listen` and `connect` work in memory, so a test can run a server and a client against each other. `fennec test --real` uses the real network.
 *Why:* One API on every platform, shaped like the libraries people and AI already know. Blocking calls in `parallel` tasks keep server code as plain as a script, which is what the MMO's server needs.
+Not built yet (2026-11-30): a test's `listen` and `connect` in memory. The fake `Net` runs nothing else while a test waits, so a test can't reach a server it started, and a server is tested by calling the function that answers its requests. It's a new feature, after launch: #2916.
 
 **Environment variables and running other programs are capabilities too, `Env` and `Process`,** handed to `main`. `std.process` goes through `Process`. `Process` is the most powerful capability, since a program it runs can reach files and the network too.
 

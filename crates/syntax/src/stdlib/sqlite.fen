@@ -43,7 +43,7 @@ def opened(fs: Fs, path: str) -> Database fails SqlError:
     return fs._sqlite_open(path) except err:
         fail .Failed(reason=err.message())
 
-## A SQLite database, lent by `sqlite.open`. Its methods written in Rust, each private to it, run
+## A SQLite database, lent by `sqlite.open`. Its private methods run
 ## what the methods below give them.
 export struct Database:
     _handle: int

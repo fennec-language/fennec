@@ -1628,12 +1628,21 @@ fn the_reference_is_written_and_a_stale_decision_fails() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// The tour's samples that don't run yet, each by a line of it and the issue it waits on. Each is
+/// held to failing, so one that starts running is taken off.
+const TOUR_SAMPLES_WAITING: &[(&str, u32)] = &[(r#"scores.get("red").get("vex") else 0"#, 2913)];
+
 /// The tour says every sample not marked planned compiles, so each one is checked as it's shown.
+/// One with a `main` is run too, where LLVM is here, and has to end well with nothing for the
+/// linter to fail on: a reader runs what the page shows. A server, which listens until it's
+/// stopped, is only checked.
 #[test]
-fn every_tour_sample_not_marked_planned_compiles() {
+fn every_tour_sample_not_marked_planned_compiles_and_each_main_runs() {
     let tour = std::fs::read_to_string(repo().join("site/src/pages/tour.md")).unwrap();
     let dir = scratch("tour").unwrap();
+    let runs = crate::llvm::ready();
     let mut checked = 0;
+    let mut ran = 0;
     let mut lines = tour.lines().enumerate();
     while let Some((at, line)) = lines.next() {
         let Some(info) = line.strip_prefix("```fennec") else { continue };
@@ -1652,9 +1661,35 @@ fn every_tour_sample_not_marked_planned_compiles() {
             text(&output.stderr)
         );
         checked += 1;
+        let has_main = sample.iter().any(|line| line.starts_with("def main("));
+        if !runs || !has_main || sample.iter().any(|line| line.contains("net.listen(")) {
+            continue;
+        }
+        let output = fennec_in(&dir, &["run", "--no-test", &name], "").unwrap();
+        let said = text(&output.stderr);
+        let waiting = TOUR_SAMPLES_WAITING
+            .iter()
+            .find(|(shown, _)| sample.iter().any(|line| line.contains(shown)))
+            .map(|(_, issue)| issue);
+        if let Some(issue) = waiting {
+            assert!(
+                !output.status.success(),
+                "the tour's sample at line {} runs now: take #{issue} off TOUR_SAMPLES_WAITING",
+                at + 2
+            );
+            continue;
+        }
+        assert!(output.status.success(), "the tour's sample at line {} doesn't run:\n{said}", at + 2);
+        assert!(
+            !said.contains("(`fennec lint` fails on this)"),
+            "the tour's sample at line {} has something the linter fails on:\n{said}",
+            at + 2
+        );
+        ran += 1;
     }
     std::fs::remove_dir_all(&dir).unwrap();
     assert!(checked > 30, "found only {checked} samples in the tour");
+    assert!(!runs || ran > 25, "ran only {ran} of the tour's samples");
 }
 
 /// The front page's program is the first Fennec most visitors read, and each other page of the
@@ -1815,7 +1850,8 @@ fn not_held<'a>(sample: &[&'a str], program: &[&str]) -> Option<&'a str> {
 /// The guide says every sample compiles and passes its tests on main. Each whole program is
 /// checked as it's shown. One whose fence names a file, as ```` ```fennec src/store.fen ````, is
 /// that file of Hoard, the kit the guide builds: they're put together, in order, as the kit, which
-/// is checked, and tested where LLVM is here. A fence marked `fragment` or `planned` is left out.
+/// is checked and linted, and tested where LLVM is here. A fence marked `fragment` or `planned` is
+/// left out.
 #[test]
 fn the_guides_samples_compile_and_its_kit_passes_its_tests() {
     let guide = std::fs::read_to_string(repo().join("docs/guide.md")).unwrap();
@@ -1864,6 +1900,10 @@ fn the_guides_samples_compile_and_its_kit_passes_its_tests() {
     }
     let checked = fennec_in(&kit, &["check"], "").unwrap();
     assert!(checked.status.success(), "the guide's kit doesn't compile:\n{}", text(&checked.stderr));
+    // The guide says a kit is done when `fennec lint` passes, so its own kit has to.
+    let linted = fennec_in(&kit, &["lint"], "").unwrap();
+    let said = text(&linted.stdout) + &text(&linted.stderr);
+    assert!(linted.status.success(), "the guide's kit fails `fennec lint`:\n{said}");
     if crate::llvm::ready() {
         let tested = fennec_in(&kit, &["test"], "").unwrap();
         assert!(tested.status.success(), "the guide's kit fails its tests:\n{}", text(&tested.stderr));

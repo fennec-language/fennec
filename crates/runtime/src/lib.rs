@@ -663,7 +663,7 @@ pub extern "C" fn fennec_aot_run(entry: extern "C" fn(i64), length: i64) -> i32 
 /// under `ulimit -v` running out of memory in several ranges at once is, then can't make it: glibc
 /// aborts with "failed to register TLS destructor: out of memory" and a core dump, before the
 /// runtime can say it ran out. That was one run in a thousand of
-/// `llvm::ranges_running_out_of_memory_at_once_say_so_once` under load, on Linux Arm in CI and in
+/// `llvm::memory::ranges_running_out_of_memory_at_once_say_so_once` under load, on Linux Arm in CI and in
 /// the VM. The one main arena grows a little at a time, and glibc's own allocations are few and
 /// small, so sharing it costs nothing a program would notice.
 #[cfg(all(target_os = "linux", target_env = "gnu"))]

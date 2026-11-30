@@ -1,0 +1,56 @@
+from std.concurrent import Channel, Crashed, channel
+
+# One of two pieces of a loop over `parallel`: the first waits for what the second sends, so they
+# both end only if they run at once.
+def piece(number: int, between: Channel[int], place: str, stdout: Stdout):
+    if number == 0:
+        stdout.print(place, "piece 0 heard", between.receive() else -1)
+        return
+    between.send(7) except why:
+        stdout.print(place, "piece 1 couldn't send:", f"{why}")
+
+# A body that may wait, which writes each item back with a string made from one it captures.
+def renamed(name: str, greeting: str, clock: Clock) -> str:
+    clock.sleep(1ms)
+    return f"{greeting}, {name}"
+
+struct Unit:
+    name: str
+    health: int
+
+# Changes a struct item in place: a field of it that's a number, and one that's a string.
+def hurt(ref unit: Unit, greeting: str, clock: Clock):
+    clock.sleep(1ms)
+    unit.health -= 1
+    unit.name = f"{greeting}, {unit.name}"
+
+def calls(place: str, clock: Clock, stdout: Stdout):
+    with channel[int](size=1) as between:
+        for number in parallel(range(2)):
+            piece(number, between=between, place=place, stdout=stdout)
+    with channel[int](size=1) as between:
+        mut heard = [0, 1]
+        for ref number in parallel(heard):
+            if number == 0:
+                number = between.receive() else -1
+            else:
+                between.send(7) except why:
+                    number = -len(f"{why}")
+        stdout.print(place, "heard", heard)
+    greeting = "a greeting long enough to need a block of its own"
+    mut names = [f"name {at}" for at in range(12)]
+    for ref name in parallel(names):
+        name = renamed(name, greeting=greeting, clock=clock)
+    stdout.print(place, len(names), names[0], names[11])
+    mut units = [Unit(name=f"unit {at}", health=at) for at in range(6)]
+    for ref unit in parallel(units):
+        hurt(ref unit, greeting=greeting, clock=clock)
+    stdout.print(place, units[0].name, units[5].health)
+    # What the pieces captured is as it was: they read copies, and only the list came back.
+    stdout.print(place, greeting)
+
+def main(clock: Clock, stdout: Stdout) fails Crashed:
+    calls("main", clock=clock, stdout=stdout)
+    with launch(() => calls("task", clock=clock, stdout=stdout))?:
+        pass
+    stdout.print("done")

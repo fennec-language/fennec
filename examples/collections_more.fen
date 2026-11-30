@@ -5,6 +5,10 @@ def describe(read: () -> str fails IoError) -> str:
         return "couldn't do it"
     return f"read {len(text)} characters"
 
+## Adds to `held` everything it holds, as it held it.
+def doubled(ref held: list[int]):
+    held.extend(held)
+
 def main(stdout: Stdout, fs: Fs):
     # Lists.
     mut items = [3, 1, 4, 1, 5]
@@ -18,6 +22,11 @@ def main(stdout: Stdout, fs: Fs):
     stdout.print(items)
     items.sort()
     stdout.print(items)
+    # A list extended with itself adds what it held before it grew, here and through a `ref`.
+    mut counted = [at for at in range(100)]
+    counted.extend(counted)
+    doubled(ref counted)
+    stdout.print(len(counted), counted[150], counted[399])
     items.sort(key=n => -n)
     stdout.print(items)
     items.remove_where(n => n > 4)

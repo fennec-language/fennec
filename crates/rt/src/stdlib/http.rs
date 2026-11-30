@@ -270,14 +270,23 @@ fn once<'h>(
         let tcp = connect(url, deadline, timeout)?;
         if url.secure { secured(tcp, &url.host, deadline, timeout, None)? } else { Stream::Plain(tcp) }
     };
-    let host = if matches!((url.secure, url.port), (false, 80) | (true, 443)) {
-        url.host.clone()
-    } else {
-        format!("{}:{}", url.host, url.port)
+    // A caller's `host` stands in for the URL's, as its `user-agent` and `accept` do for the
+    // client's own, so a request has one either way. How the body's framed and whether the
+    // connection stays are the client's alone: a caller's `content-length`, `transfer-encoding` or
+    // `connection` beside its own would have a server read the body, or where the next request
+    // starts, by one and a proxy by the other (HTTP audit, 2026-11-29).
+    let given = headers.iter().find(|(name, _)| name.eq_ignore_ascii_case("host")).map(|(_, value)| *value);
+    let host = match given {
+        Some(host) => host.to_owned(),
+        None if matches!((url.secure, url.port), (false, 80) | (true, 443)) => url.host.clone(),
+        None => format!("{}:{}", url.host, url.port),
     };
     let mut head = format!("{method} {} HTTP/1.1\r\nHost: {host}\r\n", url.target);
     let (mut agent, mut accept) = (false, false);
     for (name, value) in headers {
+        if name.eq_ignore_ascii_case("host") || is_framing(name) {
+            continue;
+        }
         agent |= name.eq_ignore_ascii_case("user-agent");
         accept |= name.eq_ignore_ascii_case("accept");
         let _ = write!(head, "{name}: {value}\r\n");
@@ -302,6 +311,14 @@ fn once<'h>(
         secured.say_closing();
     }
     Ok(answer)
+}
+
+/// Whether `name` is a header the client writes itself, in any case: `content-length`,
+/// `transfer-encoding` or `connection`.
+fn is_framing(name: &str) -> bool {
+    ["content-length", "transfer-encoding", "connection"]
+        .iter()
+        .any(|framing| name.eq_ignore_ascii_case(framing))
 }
 
 /// Whether this is what HTTP calls a token, as a method or a header's name has to be.
@@ -1794,6 +1811,39 @@ mod tests {
         assert!(asked.contains("User-Agent: fennec\r\n"), "{asked}");
         assert!(asked.contains("Content-Length: 4\r\n"), "{asked}");
         assert!(asked.ends_with("\r\n\r\ndata"), "{asked}");
+    }
+
+    /// A caller's `host` stands in for the client's own, and its framing headers are left out, so a
+    /// handler handing a request on with its headers sends one host, one length and one
+    /// `connection` (HTTP audit, 2026-11-29). Before, both went out, with lengths that differed.
+    #[test]
+    fn a_request_sends_one_host_and_its_own_framing() {
+        let (port, done) = serving(vec!["HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n".to_owned()]);
+        let given = [
+            ("host", "public.example"),
+            ("content-length", "2"),
+            ("Transfer-Encoding", "chunked"),
+            ("connection", "keep-alive"),
+            ("x-real", "1"),
+        ];
+        let answer = send(&Request {
+            method: "POST".to_owned(),
+            url: format!("http://127.0.0.1:{port}/"),
+            params: Vec::new(),
+            headers: given.iter().map(|(name, value)| ((*name).to_owned(), (*value).to_owned())).collect(),
+            body: b"hello".to_vec(),
+            timeout: Duration::from_secs(5),
+            most_body: super::MOST_BODY,
+            hosts: None,
+        });
+        assert_eq!(answer.ok().unwrap().status, 200);
+        let asked = done.join().unwrap();
+        let asked = asked.first().unwrap();
+        assert_eq!(
+            asked,
+            "POST / HTTP/1.1\r\nHost: public.example\r\nx-real: 1\r\nUser-Agent: fennec\r\nAccept: */*\r\n\
+             Content-Length: 5\r\nConnection: close\r\n\r\nhello"
+        );
     }
 
     /// A header whose value would start a line of its own is refused before any connection is

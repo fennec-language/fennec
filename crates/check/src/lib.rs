@@ -595,11 +595,20 @@ fn route_sorts_natively(module: &mut Module, checked: &Checked) -> Option<Checke
         .iter()
         .flat_map(|(_, body)| body.exprs().map(|(span, ty)| ((span.start, span.end), ty.clone())))
         .collect();
-    // The type of the items, when they have their own `<`.
+    // Whether a type orders by a type's own `<`: it has one, or it's a tuple holding one.
+    fn own_ordered(ty: &Type, checked: &Checked) -> bool {
+        match ty {
+            Type::Named(name) => checked.signatures.get(&format!("{name}.<")).is_some(),
+            Type::Tuple(items) => items.iter().any(|item| own_ordered(item, checked)),
+            _ => false,
+        }
+    }
+    // The items, when they order by a type's own `<`: with the name of their type, which is
+    // written in for an empty list, or none for a tuple, whose type comes from the list.
     let own_order = |ty: Option<&Type>| match ty {
-        Some(Type::List(item)) => match item.as_ref() {
-            Type::Named(name) if checked.signatures.get(&format!("{name}.<")).is_some() => Some(name.clone()),
-            _ => None,
+        Some(Type::List(item)) if own_ordered(item, checked) => match item.as_ref() {
+            Type::Named(name) => Some(Some(name.clone())),
+            _ => Some(None),
         },
         _ => None,
     };
@@ -617,8 +626,12 @@ fn route_sorts_natively(module: &mut Module, checked: &Checked) -> Option<Checke
         // The type written in, as `fennec_sorted_in_order[Score](scores)`, for an empty list.
         let span = callee.span;
         let named = |name: String| Box::new(Expr { kind: ExprKind::Name(name), span });
-        callee.kind =
-            ExprKind::Index { object: named("fennec_sorted_in_order".to_owned()), index: named(item) };
+        callee.kind = match item {
+            Some(item) => {
+                ExprKind::Index { object: named("fennec_sorted_in_order".to_owned()), index: named(item) }
+            }
+            None => ExprKind::Name("fennec_sorted_in_order".to_owned()),
+        };
         changed = true;
     });
     if !changed {

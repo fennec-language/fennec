@@ -1008,6 +1008,46 @@ fn sets_and_dicts_of_u64s_and_f32s() -> std::io::Result<()> {
     )
 }
 
+/// Dicts and sets keyed by `bool`, which is a key word of its own, shown `True` and `False`: set,
+/// read, grown, popped, compared, walked, with values of every kind of word, a `Counter` of them,
+/// and a comprehension. Each checked, and stopped the build: "it uses a Dict(Bool, Int)" (#2922).
+/// It prints what the reference evaluator prints, with nothing left.
+#[test]
+fn dicts_and_sets_keyed_by_bools() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let (name, source) = ("bool_keys", BOOL_KEYS);
+    let wanted = "{True: 11, False: 2} 11 2 True 2\n[True, False] [11, 2] [(True, 11), (False, 2)]\nTrue 11\nFalse 2\n11 {False: 2}\n{False: \"no, and long enough to need a block of its own\", True: \"yes\"} True\n{True} False 1\nCounter({True: 2, False: 1}) 2 2\n{True: 4, False: 3}\n";
+    prints_in_both_builds(name, source, wanted)?;
+    assert!(counts_of(name, source)?.ends_with(" live 0"), "{name}");
+    Ok(())
+}
+
+const BOOL_KEYS: &str = r#"from std.collections import Counter
+
+def main(stdout: Stdout):
+    mut seen = {True: 1}
+    seen[False] = 2
+    seen[True] += 10
+    stdout.print(seen, seen[True], seen.get(False) else 0, True in seen, len(seen))
+    stdout.print(seen.keys(), seen.values(), seen.items())
+    for flag, count in seen.items():
+        stdout.print(flag, count)
+    stdout.print(seen.pop(True), seen)
+    mut names: dict[bool, str] = {}
+    names[False] = "no, and long enough to need a block of its own"
+    names[True] = "yes"
+    stdout.print(names, names == {True: "yes", False: "no, and long enough to need a block of its own"})
+    mut flags = {True, False, True}
+    flags.discard(False)
+    stdout.print(flags, False in flags, len(flags))
+    counted = Counter.of([True, False, True])
+    stdout.print(counted, counted[True], len(counted))
+    by_parity = {n % 2 == 0: n for n in range(5)}
+    stdout.print(by_parity)
+"#;
+
 /// Dicts whose values are plain structs and enums, or `Id`s, with what's done to them.
 #[test]
 fn dicts_of_plain_values_match_what_was_pinned() -> std::io::Result<()> {

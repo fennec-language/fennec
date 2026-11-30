@@ -170,7 +170,8 @@ impl Word {
     }
 }
 
-const KEYS: [Word; 7] = [Word::Int, Word::Str, Word::Plain(0), Word::Text, Word::Float, Word::U64, Word::F32];
+const KEYS: [Word; 8] =
+    [Word::Int, Word::Str, Word::Plain(0), Word::Text, Word::Float, Word::U64, Word::F32, Word::Bool];
 
 /// Words an entry with a string header for its key takes: hash, the header's three, value.
 const HEADER_ENTRY_WORDS: usize = 5;

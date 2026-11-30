@@ -884,9 +884,10 @@ jobs:
             --features sanitize -Zbuild-std --target x86_64-unknown-linux-gnu
           cp target/x86_64-unknown-linux-gnu/release/libfennec_runtime.a target/release/
           # The runtime with threads too, so random programs that launch tasks, and lock and roll
-          # back across threads, run under the sanitizer.
+          # back across threads, run under the sanitizer. `asan-fibers` tells ASan each task's stack
+          # switch.
           RUSTFLAGS=-Zsanitizer=address cargo "+$NIGHTLY" build --release --locked -p fennec-runtime \
-            --features threads,sanitize -Zbuild-std --target x86_64-unknown-linux-gnu --target-dir target/threads
+            --features threads,sanitize,asan-fibers -Zbuild-std --target x86_64-unknown-linux-gnu --target-dir target/threads
           cp target/threads/x86_64-unknown-linux-gnu/release/libfennec_runtime.a \
             target/release/libfennec_runtime_threads.a
       # The half's examples: every other one, in order of their names, from the first or the
@@ -1235,8 +1236,11 @@ jobs:
           SANITIZE: ${{ matrix.sanitize }}
         run: |
           cargo build --release --locked -p fennec
+          # Under ASan each task's stack switch is told to it (`asan-fibers`), whose calls only ASan has.
+          features=threads,sanitize
+          [ "$SANITIZE" = address ] && features=$features,asan-fibers
           RUSTFLAGS="-Zsanitizer=$SANITIZE" cargo "+$NIGHTLY" build --release --locked -p fennec-runtime \
-            --features threads,sanitize -Zbuild-std --target x86_64-unknown-linux-gnu --target-dir target/threads
+            --features "$features" -Zbuild-std --target x86_64-unknown-linux-gnu --target-dir target/threads
           # A `parallel` loop that stays on one thread links the plain runtime, which this also serves as.
           cp target/threads/x86_64-unknown-linux-gnu/release/libfennec_runtime.a \
             target/release/libfennec_runtime_threads.a
@@ -1293,7 +1297,7 @@ jobs:
 
   # Every program that uses threads, launches tasks, or shares state, and the real programs, built
   # and run under ThreadSanitizer at 4 and 16 threads and with every
-  # call forced onto the pool: see `tsan-programs.sh`. A report fails it, and only a runtime
+  # call forced onto the pool: see `tsan-programs.sh`, which says why not at 1 thread (#2866). A report fails it, and only a runtime
   # function named in `.github/tsan-suppressions.txt`, with why, is ever passed over.
   tsan-programs:
     name: Programs under ThreadSanitizer

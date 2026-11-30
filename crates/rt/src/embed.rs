@@ -240,15 +240,19 @@ pub(crate) mod writer {
         }
     }
 
-    pub(crate) fn write_owned(stream: Stream, bytes: Vec<u8>) -> std::io::Result<()> {
-        write(stream, &bytes)
+    /// `write`, of bytes the threads build takes as a `Vec` of their own.
+    pub(crate) fn write_owned(stream: Stream, bytes: impl AsRef<[u8]>) -> std::io::Result<()> {
+        write(stream, bytes.as_ref())
     }
 
     pub(crate) fn wait_for_room() {}
 
-    /// Everything's written as it's said, so there's nothing to wait for.
-    pub(crate) fn written(_: Stream) -> std::io::Result<()> {
-        Ok(())
+    /// Everything's written as it's said, so there's only `stream` itself to flush.
+    pub(crate) fn written(stream: Stream) -> std::io::Result<()> {
+        match stream {
+            Stream::Out => std::io::stdout().flush(),
+            Stream::Err => std::io::stderr().flush(),
+        }
     }
 
     pub(crate) fn finish() {}

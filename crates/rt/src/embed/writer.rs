@@ -55,7 +55,8 @@ struct Inner {
     done: u64,
     /// Each output's failure to write, kept for the next write to it to say, as there's nothing
     /// where it happened to pass it to.
-    failed: [Option<std::io::Error>; 2],
+    failed_out: Option<std::io::Error>,
+    failed_err: Option<std::io::Error>,
     /// What wakes each task parked for room.
     parked: Vec<Box<dyn FnOnce() + Send>>,
     /// Whether its writer has started.
@@ -70,7 +71,8 @@ impl Queue {
                 waiting: 0,
                 sent: 0,
                 done: 0,
-                failed: [None, None],
+                failed_out: None,
+                failed_err: None,
                 parked: Vec::new(),
                 started: false,
             }),
@@ -91,10 +93,13 @@ static ERR: Queue = Queue::new();
 /// Set once a run is ending: everything's been written, and what comes after is written at once.
 static FINISHED: AtomicBool = AtomicBool::new(false);
 
-const fn slot(stream: Stream) -> usize {
-    match stream {
-        Stream::Out => 0,
-        Stream::Err => 1,
+impl Inner {
+    /// `stream`'s failure to write that nothing's said yet.
+    fn failed(&mut self, stream: Stream) -> &mut Option<std::io::Error> {
+        match stream {
+            Stream::Out => &mut self.failed_out,
+            Stream::Err => &mut self.failed_err,
+        }
     }
 }
 
@@ -162,7 +167,7 @@ pub(crate) fn write_owned(stream: Stream, bytes: Vec<u8>) -> std::io::Result<()>
 fn send(stream: Stream, bytes: Vec<u8>) -> std::io::Result<()> {
     let queue = queue_for(stream);
     let mut inner = queue.lock();
-    if let Some(failed) = inner.failed[slot(stream)].take() {
+    if let Some(failed) = inner.failed(stream).take() {
         return Err(failed);
     }
     if bytes.is_empty() {
@@ -199,7 +204,7 @@ fn write_on(queue: &'static Queue) {
         let wrote = put(stream, &burst);
         inner = queue.lock();
         if let Err(failed) = wrote {
-            inner.failed[slot(stream)].get_or_insert(failed);
+            inner.failed(stream).get_or_insert(failed);
         }
         inner.waiting = inner.waiting.saturating_sub(burst.len());
         inner.done += 1;
@@ -263,7 +268,7 @@ pub(crate) fn written(stream: Stream) -> std::io::Result<()> {
     while inner.done < sent {
         inner = queue.written.wait(inner).unwrap_or_else(PoisonError::into_inner);
     }
-    inner.failed[slot(stream)].take().map_or(Ok(()), Err)
+    inner.failed(stream).take().map_or(Ok(()), Err)
 }
 
 /// For a run that's ending: everything queued is written, and what's written after goes out at
@@ -283,7 +288,13 @@ pub(crate) fn finish() {
 /// Writes `bytes` to `stream` now, in one go, so nothing another thread writes lands among them.
 fn put(stream: Stream, bytes: &[u8]) -> std::io::Result<()> {
     match stream {
+        #[cfg(not(test))]
         Stream::Out => put_out(bytes),
+        #[cfg(test)]
+        Stream::Out => {
+            put_out(bytes);
+            Ok(())
+        }
         Stream::Err => {
             let mut stderr = std::io::stderr().lock();
             stderr.write_all(bytes)?;
@@ -299,11 +310,11 @@ fn put_out(bytes: &[u8]) -> std::io::Result<()> {
     stdout.flush()
 }
 
+/// A test's standard output, which can't fail.
 #[cfg(test)]
-fn put_out(bytes: &[u8]) -> std::io::Result<()> {
+fn put_out(bytes: &[u8]) {
     tests::held_while_asked();
     super::written_to_tests(bytes);
-    Ok(())
 }
 
 /// For tests: whether standard output's queue has waited for room.

@@ -6,7 +6,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
-use std::net::{Shutdown, TcpListener, TcpStream, ToSocketAddrs, UdpSocket};
+use std::net::{IpAddr, Ipv4Addr, Shutdown, TcpListener, TcpStream, ToSocketAddrs, UdpSocket};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
@@ -409,17 +409,16 @@ impl Fake {
                 self.connect(host, port_of(*port, span)?, *tls)
             }
             ("_listen", [Value::Int(port), Value::Str(host)]) => {
-                listen_address(host, span)?;
-                self.listen(port_of(*port, span)?, false)
+                let port = port_of(*port, span)?;
+                listen_address(host).and_then(|address| self.listen(port, address, false))
             }
             ("_listen", [Value::Int(port), Value::Str(host), certificate]) => {
-                listen_address(host, span)?;
-                self.listen(port_of(*port, span)?, has_certificate(certificate, span)?)
+                let (port, tls) = (port_of(*port, span)?, has_certificate(certificate, span)?);
+                listen_address(host).and_then(|address| self.listen(port, address, tls))
             }
             ("_udp", [Value::Int(port), Value::Str(host)]) => {
                 let port = port_of(*port, span)?;
-                listen_address(host, span)?;
-                self.udp(port)
+                listen_address(host).and_then(|address| self.udp(port, address))
             }
             ("_connect" | "_listen" | "_udp" | "script" | "requests", _) => return Err(wrong(method, span)),
             _ => return Err(no_method(&Value::Capability(Capability::Net), method, span)),
@@ -530,7 +529,7 @@ impl Fake {
         }
     }
 
-    pub(crate) fn listen(&mut self, port: u16, tls: bool) -> Result<Made, Failure> {
+    pub(crate) fn listen(&mut self, port: u16, address: Ipv4Addr, tls: bool) -> Result<Made, Failure> {
         let fake = self;
         let port = i64::from(port);
         if fake.servers.values().any(|(taken, _)| *taken == port) {
@@ -543,7 +542,8 @@ impl Fake {
         if tls {
             fake.secure.insert(handle);
         }
-        Ok(("Server", vec![("_handle", Value::Int(handle)), ("port", Value::Int(port))]))
+        let host = Value::str(&address.to_string());
+        Ok(("Server", vec![("_handle", Value::Int(handle)), ("host", host), ("port", Value::Int(port))]))
     }
 
     pub(crate) fn connect(&mut self, host: &str, port: u16, tls: bool) -> Result<Made, Failure> {
@@ -594,7 +594,7 @@ impl Fake {
         Ok(())
     }
 
-    pub(crate) fn udp(&mut self, port: u16) -> Result<Made, Failure> {
+    pub(crate) fn udp(&mut self, port: u16, address: Ipv4Addr) -> Result<Made, Failure> {
         let fake = self;
         let port = i64::from(port);
         if fake.udp.values().any(|(taken, _)| *taken == port) {
@@ -604,7 +604,8 @@ impl Fake {
         let port = if port == 0 { 49152 + i64::try_from(fake.udp.len()).unwrap_or(0) } else { port };
         let handle = fake.handle();
         fake.udp.insert(handle, (port, VecDeque::new()));
-        Ok(("UdpSocket", vec![("_handle", Value::Int(handle)), ("port", Value::Int(port))]))
+        let host = Value::str(&address.to_string());
+        Ok(("UdpSocket", vec![("_handle", Value::Int(handle)), ("host", host), ("port", Value::Int(port))]))
     }
 
     /// The next packet for a socket in a test. With none waiting, none can come, since nothing
@@ -860,19 +861,20 @@ pub(crate) fn real_net(
             connect(host, port_of(*port, span)?, timeout.unwrap_or(CONNECT_TIMEOUT), *tls)
         }
         ("_listen", [Value::Int(port), Value::Str(host)]) => {
-            listen(port_of(*port, span)?, listen_address(host, span)?, None)
+            let port = port_of(*port, span)?;
+            listen_address(host).and_then(|address| listen(port, address, None))
         }
         // `tls=Certificate(...)`, or `None`, which native code keeps on the method's name.
         ("_listen.tls" | "_listen", [Value::Int(port), Value::Str(host), certificate]) => {
-            let address = listen_address(host, span)?;
+            let port = port_of(*port, span)?;
             match tls_server(certificate, span)? {
-                Ok(tls) => listen(port_of(*port, span)?, address, tls),
+                Ok(tls) => listen_address(host).and_then(|address| listen(port, address, tls)),
                 Err(failure) => Err(failure),
             }
         }
         ("_udp", [Value::Int(port), Value::Str(host)]) => {
             let port = port_of(*port, span)?;
-            udp(port, listen_address(host, span)?)
+            listen_address(host).and_then(|address| udp(port, address))
         }
         ("_connect" | "_connect.tls" | "_listen" | "_listen.tls" | "_udp", _) => {
             return Err(wrong(method, span));
@@ -1770,30 +1772,35 @@ fn bound(address: std::net::SocketAddr) -> std::io::Result<TcpListener> {
 
 /// The address a server or a UDP socket binds, from `host=`: `127.0.0.1`, this machine only,
 /// unless the program says otherwise, as `0.0.0.0` for every address it has (decided 2026-11-30).
-/// `localhost` is `127.0.0.1`, as people write it. Any other name isn't taken: what it stands for
-/// is up to the system, and could be an address the program didn't mean to open.
-fn listen_address(host: &str, span: Span) -> Result<std::net::IpAddr, Diagnostic> {
-    if host.eq_ignore_ascii_case("localhost") {
-        return Ok(std::net::Ipv4Addr::LOCALHOST.into());
+///
+/// A name isn't taken, `localhost` included: it can stand for two addresses, `127.0.0.1` and
+/// `::1`, and systems differ on which comes first, so a server on one is refused at the other. An
+/// address is what's bound, so it's what's written. Nor is an IPv6 address yet: sockets here are
+/// IPv4 only. Each fails as `NetError.Other`, which a `HOST` read from the environment can come to,
+/// rather than stopping the program.
+fn listen_address(host: &str) -> Result<Ipv4Addr, Failure> {
+    let leave_it_out =
+        "leave `host=` out for this machine only, or write `host=\"0.0.0.0\"` for every address";
+    match host.parse::<IpAddr>() {
+        Ok(IpAddr::V4(address)) => Ok(address),
+        Ok(IpAddr::V6(_)) => Err(Failure::Other(format!(
+            "`{host}` is an IPv6 address, and listening on IPv6 isn't built yet: {leave_it_out}"
+        ))),
+        Err(_) => Err(Failure::Other(format!(
+            "`host=\"{host}\"` isn't an address, and a server listens on an address, not a name: {leave_it_out}"
+        ))),
     }
-    host.parse().map_err(|_| {
-        Diagnostic::new(
-            format!(
-                "`{host}` isn't an address to listen on: give one like `\"127.0.0.1\"`, this machine only, or `\"0.0.0.0\"`, every address it has"
-            ),
-            span,
-        )
-    })
 }
 
-fn listen(port: u16, address: std::net::IpAddr, tls: Option<Arc<dyn TlsServer>>) -> Result<Made, Failure> {
-    let listener = bound(std::net::SocketAddr::new(address, port)).map_err(|error| match error.kind() {
-        ErrorKind::AddrInUse => Failure::Other(format!("port {port} is already in use")),
-        ErrorKind::AddrNotAvailable => {
-            Failure::Other(format!("`{address}` isn't an address of this machine"))
-        }
-        _ => Failure::Other(error.to_string()),
-    })?;
+fn listen(port: u16, address: Ipv4Addr, tls: Option<Arc<dyn TlsServer>>) -> Result<Made, Failure> {
+    let listener =
+        bound(std::net::SocketAddr::from((address, port))).map_err(|error| match error.kind() {
+            ErrorKind::AddrInUse => Failure::Other(format!("port {port} is already in use")),
+            ErrorKind::AddrNotAvailable => {
+                Failure::Other(format!("`{address}` isn't an address of this machine"))
+            }
+            _ => Failure::Other(error.to_string()),
+        })?;
     let port = listener.local_addr().map_or(port, |address| address.port());
     let handle = open(|open| {
         let handle = fresh_handle(open);
@@ -1809,7 +1816,11 @@ fn listen(port: u16, address: std::net::IpAddr, tls: Option<Arc<dyn TlsServer>>)
         );
         handle
     });
-    Ok(("Server", vec![("_handle", Value::Int(handle)), ("port", Value::Int(i64::from(port)))]))
+    let host = Value::str(&address.to_string());
+    Ok((
+        "Server",
+        vec![("_handle", Value::Int(handle)), ("host", host), ("port", Value::Int(i64::from(port)))],
+    ))
 }
 
 fn stream(handle: i64) -> Result<Arc<Stream>, Failure> {
@@ -2120,7 +2131,7 @@ fn handle_and_port(made: &Made) -> (i64, u16) {
 /// A listener on a port of its own, for tests of taking connections by hand: its handle and port.
 #[cfg(test)]
 pub(crate) fn listened() -> (i64, u16) {
-    handle_and_port(&listen(0, std::net::Ipv4Addr::LOCALHOST.into(), None).ok().unwrap())
+    handle_and_port(&listen(0, Ipv4Addr::LOCALHOST, None).ok().unwrap())
 }
 
 /// The next connection on a listener, waiting no longer than `limit`, or as long as it takes.
@@ -2132,7 +2143,7 @@ pub(crate) fn accepted_within(server: i64, limit: Option<Duration>) -> Result<i6
 /// A UDP socket on a port of its own: its handle and port.
 #[cfg(test)]
 pub(crate) fn udp_bound() -> (i64, u16) {
-    handle_and_port(&udp(0, std::net::Ipv4Addr::LOCALHOST.into()).ok().unwrap())
+    handle_and_port(&udp(0, Ipv4Addr::LOCALHOST).ok().unwrap())
 }
 
 /// The next packet on a UDP socket, waiting no longer than `limit`.
@@ -2973,7 +2984,7 @@ pub(crate) fn drain_on_stop(server: i64) -> Option<u64> {
     })))
 }
 
-fn udp(port: u16, address: std::net::IpAddr) -> Result<Made, Failure> {
+fn udp(port: u16, address: Ipv4Addr) -> Result<Made, Failure> {
     let socket = UdpSocket::bind((address, port)).map_err(|error| match error.kind() {
         ErrorKind::AddrInUse => Failure::Other(format!("port {port} is already in use")),
         ErrorKind::AddrNotAvailable => {
@@ -2996,7 +3007,11 @@ fn udp(port: u16, address: std::net::IpAddr) -> Result<Made, Failure> {
         );
         handle
     });
-    Ok(("UdpSocket", vec![("_handle", Value::Int(handle)), ("port", Value::Int(i64::from(port)))]))
+    let host = Value::str(&address.to_string());
+    Ok((
+        "UdpSocket",
+        vec![("_handle", Value::Int(handle)), ("host", host), ("port", Value::Int(i64::from(port)))],
+    ))
 }
 
 fn udp_socket(handle: i64) -> Result<Arc<Udp>, Failure> {
@@ -3076,11 +3091,24 @@ fn receive(handle: i64, timeout: Option<Duration>) -> Result<(Vec<u8>, String), 
 fn send_to(handle: i64, data: &[u8], address: &str) -> Result<(), Failure> {
     let udp = udp_socket(handle)?;
     let host = address.rsplit_once(':').map_or(address, |(host, _)| host);
+    // The socket is IPv4, so of a name's addresses it takes the first IPv4 one: `localhost` can
+    // give `::1` first, which it couldn't send to.
     let target = address
         .to_socket_addrs()
         .map_err(|_| Failure::NotFound(host.to_owned()))?
-        .next()
+        .find(std::net::SocketAddr::is_ipv4)
         .ok_or_else(|| Failure::NotFound(host.to_owned()))?;
+    // A socket on loopback reaches only this machine, and the system says so in its own words, or
+    // drops what's sent with nothing said.
+    if let Ok(bound) = udp.socket.local_addr()
+        && bound.ip().is_loopback()
+        && !target.ip().is_loopback()
+    {
+        return Err(Failure::Other(format!(
+            "this socket is on {}, so it reaches only this machine: open it with `host=\"0.0.0.0\"`",
+            bound.ip()
+        )));
+    }
     #[cfg(not(any(test, feature = "threads")))]
     {
         udp.socket.send_to(data, target).map(|_| ()).map_err(|error| Failure::of(&error, None))
@@ -3475,14 +3503,21 @@ pub(crate) mod tests {
 
     /// A server binds `127.0.0.1` unless it's given `host=` (decided 2026-11-30), as a UDP
     /// socket on a port named does: from another address of this machine nothing reaches either
-    /// on `127.0.0.1`, and on `0.0.0.0` that address does. `localhost` is `127.0.0.1`, any other name stops the
-    /// program, and an address that isn't this machine's fails, saying so.
+    /// on `127.0.0.1`, and on `0.0.0.0` that address does. Each says what it's bound to as its
+    /// `host`. A name, `localhost` included, isn't taken, nor yet an IPv6 address, and an address
+    /// that isn't this machine's fails, saying so. A UDP socket on `127.0.0.1` sending elsewhere
+    /// is told why it can't.
     #[test]
     fn a_server_listens_on_this_machine_only_unless_its_given_a_host() {
         let other = this_machines_other_address();
+        let host_of = |made: &Made| match made.1.iter().find(|(name, _)| *name == "host") {
+            Some((_, Value::Str(host))) => Some(host.to_string()),
+            _ => None,
+        };
         let heard = |host: &str| {
-            let address = super::listen_address(host, Span::default()).unwrap();
-            let (handle, port) = super::handle_and_port(&udp(0, address).unwrap());
+            let made = udp(0, super::listen_address(host).unwrap()).unwrap();
+            assert_eq!(host_of(&made).as_deref(), Some(host));
+            let (handle, port) = super::handle_and_port(&made);
             let sender = std::net::UdpSocket::bind(("0.0.0.0", 0)).unwrap();
             sender.send_to(b"hi", (other, port)).unwrap();
             let got = receive(handle, Some(std::time::Duration::from_secs(1))).is_ok();
@@ -3492,8 +3527,9 @@ pub(crate) mod tests {
         assert!(!heard("127.0.0.1"), "a UDP socket on the default heard {other}");
         assert!(heard("0.0.0.0"), "a UDP socket on `0.0.0.0` didn't hear {other}");
         let reached = |host: &str| {
-            let address = super::listen_address(host, Span::default()).unwrap();
-            let (handle, port) = super::handle_and_port(&super::listen(0, address, None).unwrap());
+            let made = super::listen(0, super::listen_address(host).unwrap(), None).unwrap();
+            assert_eq!(host_of(&made).as_deref(), Some(host));
+            let (handle, port) = super::handle_and_port(&made);
             let connected = std::net::TcpStream::connect_timeout(
                 &std::net::SocketAddr::new(other, port),
                 std::time::Duration::from_secs(2),
@@ -3503,19 +3539,34 @@ pub(crate) mod tests {
             (connected.is_ok(), looped.is_ok())
         };
         assert_eq!(reached("127.0.0.1"), (false, true), "by default, from {other} and from 127.0.0.1");
-        assert_eq!(
-            reached("0.0.0.0"),
-            (true, true),
-            "with `host=\"0.0.0.0\"`, from {other} and from 127.0.0.1"
-        );
-        assert_eq!(reached("localhost"), (false, true), "`localhost`, from {other} and from 127.0.0.1");
-        let named = super::listen_address("example.com", Span::default()).unwrap_err();
-        assert_eq!(
-            named.message,
-            "`example.com` isn't an address to listen on: give one like `\"127.0.0.1\"`, this machine only, or `\"0.0.0.0\"`, every address it has"
-        );
-        let elsewhere = super::listen(0, "192.0.2.1".parse().unwrap(), None).map(drop);
+        assert_eq!(reached("0.0.0.0"), (true, true), "on `0.0.0.0`, from {other} and from 127.0.0.1");
+        let leave_it_out =
+            "leave `host=` out for this machine only, or write `host=\"0.0.0.0\"` for every address";
+        for name in ["localhost", "", "*", "example.com"] {
+            let words = format!(
+                "`host=\"{name}\"` isn't an address, and a server listens on an address, not a name: {leave_it_out}"
+            );
+            assert_eq!(super::listen_address(name), Err(Failure::Other(words)));
+        }
+        for six in ["::1", "::"] {
+            let words =
+                format!("`{six}` is an IPv6 address, and listening on IPv6 isn't built yet: {leave_it_out}");
+            assert_eq!(super::listen_address(six), Err(Failure::Other(words)));
+        }
+        let elsewhere = super::listen(0, [192, 0, 2, 1].into(), None).map(drop);
         assert_eq!(elsewhere, Err(Failure::Other("`192.0.2.1` isn't an address of this machine".to_owned())));
+        let (looped, _) = super::handle_and_port(&udp(0, std::net::Ipv4Addr::LOCALHOST).unwrap());
+        let (listening, port) = super::handle_and_port(&udp(0, std::net::Ipv4Addr::LOCALHOST).unwrap());
+        assert_eq!(super::send_to(looped, b"here", &format!("localhost:{port}")), Ok(()));
+        assert_eq!(
+            super::send_to(looped, b"away", &format!("{other}:9")),
+            Err(Failure::Other(
+                "this socket is on 127.0.0.1, so it reaches only this machine: open it with `host=\"0.0.0.0\"`"
+                    .to_owned()
+            ))
+        );
+        close(looped);
+        close(listening);
     }
 
     /// An error taking a connection that is that connection's own, gone before it was taken, is

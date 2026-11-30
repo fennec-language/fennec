@@ -343,14 +343,14 @@ test "a saved object is served"(fs: Fs):
 
 def main(net: Net, fs: Fs, stdout: Stdout):
     with net.listen(8080)? as server:
-        stdout.print(f"serving on http://127.0.0.1:{server.port}")
+        stdout.print(f"serving on http://{server.host}:{server.port}")
         # each connection gets its own task
         server.serve((request) => respond(fs, request))
 ```
 
 `respond` is a plain function, so its tests call it directly.
 
-A server listens on `127.0.0.1`, so only programs on this machine reach it. In a container, or behind a proxy on another machine, write `host="0.0.0.0"`: `net.listen(8080, host="0.0.0.0")` opens it to every address the machine has.
+A server listens on this machine only, `127.0.0.1`, unless `host=` says otherwise, so only programs on this machine reach it. Deploying, below, says how to open it.
 
 For a protocol of your own, loop over the server's connections:
 
@@ -372,6 +372,28 @@ def main(net: Net, stdout: Stdout):
 ```
 
 A crash in one connection's task ends only that task, and the server keeps serving.
+
+### Deploying
+
+In a container, or behind a load balancer on another machine, listen with `host="0.0.0.0"`. A server listens on `127.0.0.1` unless told otherwise, and nothing from outside this machine reaches that, so a server deployed without it is refused at its first health check.
+
+Read the address from the environment, so the same program runs on a laptop and in a container:
+
+```fennec
+from std.net import Request, Response, text_response
+
+def respond(request: Request) -> Response:
+    return text_response(f"hello from {request.path}")
+
+def main(net: Net, env: Env, stdout: Stdout):
+    # HOST=0.0.0.0 in the container, nothing set on a laptop
+    host = env.get("HOST") else "127.0.0.1"
+    with net.listen(8080, host=host)? as server:
+        stdout.print(f"serving on http://{server.host}:{server.port}")
+        server.serve(respond)
+```
+
+`std` never reads `HOST` itself: where a server listens is written in the program. `host` is an address, never a name, so `HOST=localhost` fails at startup saying what to write instead.
 
 ## A task beside you
 

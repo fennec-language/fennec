@@ -485,9 +485,10 @@ fn the_real_network_works_natively() -> std::io::Result<()> {
     same_as_expected_in_both_builds("real_network", REAL_NETWORK)
 }
 
-/// `net.listen`'s `host=` reaches the runtime from native code: a server on `0.0.0.0` is reached
-/// at `127.0.0.1` too, and one on an address that isn't this machine's fails, saying so. That the
-/// default isn't reached from the network is the runtime's test,
+/// `net.listen`'s `host=` reaches the runtime from native code, and `server.host` says what it
+/// bound: a server on `0.0.0.0` is reached at `127.0.0.1` too, a name, even `localhost`, fails
+/// saying what to write, and so does an address that isn't this machine's. That the default isn't
+/// reached from the network is the runtime's test,
 /// `a_server_listens_on_this_machine_only_unless_its_given_a_host`.
 #[test]
 fn a_server_listens_where_its_host_says_natively() -> std::io::Result<()> {
@@ -502,17 +503,20 @@ def heard(net: Net, host: str) -> str fails NetError:
             client.write(\"hi\\n\")?
             with server.accept()? as conn:
                 line = conn.read_line()?
-                return line else \"nothing\"
+                said = line else \"nothing\"
+                return f\"{server.host} heard {said}\"
 
 def main(net: Net, stdout: Stdout):
-    for host in [\"127.0.0.1\", \"localhost\", \"0.0.0.0\", \"192.0.2.1\"]:
+    for host in [\"127.0.0.1\", \"0.0.0.0\", \"localhost\", \"192.0.2.1\"]:
         said = heard(net, host) except why: why.message()
         stdout.print(f\"{host}: {said}\")
 ";
     prints_in_both_builds(
         "listen_host",
         source,
-        "127.0.0.1: hi\nlocalhost: hi\n0.0.0.0: hi\n192.0.2.1: `192.0.2.1` isn't an address of this machine\n",
+        "127.0.0.1: 127.0.0.1 heard hi\n0.0.0.0: 0.0.0.0 heard hi\nlocalhost: `host=\"localhost\"` isn't an address, \
+         and a server listens on an address, not a name: leave `host=` out for this machine only, \
+         or write `host=\"0.0.0.0\"` for every address\n192.0.2.1: `192.0.2.1` isn't an address of this machine\n",
     )
 }
 
@@ -529,9 +533,10 @@ fn this_machines_other_address() -> std::net::IpAddr {
 
 /// A UDP socket on port 0 is a client, bound to every address: it sends to this machine's
 /// non-loopback address and hears the answer. One on a port named is a server, bound to
-/// `127.0.0.1`, so a packet to it at that address isn't heard, until `host="0.0.0.0"` opens it.
-/// The packet that isn't heard goes from a socket of its own, as Windows tells the socket that
-/// sent it that nothing was there.
+/// `127.0.0.1`, so a packet to it at that address isn't heard, until `host="0.0.0.0"` opens it,
+/// and what it sends elsewhere fails, saying so. Each says what it's bound to as its `host`. The
+/// packet that isn't heard goes from a socket of its own, as Windows tells the socket that sent it
+/// that nothing was there.
 #[test]
 fn a_udp_client_reaches_the_network_and_a_udp_server_only_this_machine_natively() -> std::io::Result<()> {
     if !ready() {
@@ -549,8 +554,11 @@ def heard(socket: UdpSocket) -> str:
 def main(net: Net, stdout: Stdout) fails NetError:
     with net.udp(port=PORT)? as server:
         with net.udp()? as prober:
+            stdout.print(f\"port 0 on {prober.host}, named on {server.host}\")
             prober.send_to(\"one\", \"OTHER:PORT\")?
         stdout.print(f\"named, from off loopback: {heard(server)}\")
+        server.send_to(\"out\", \"OTHER:9\") except why:
+            stdout.print(why.message())
     with net.udp()? as client:
         with net.udp(port=PORT, host=\"0.0.0.0\")? as server:
             client.send_to(\"two!\", \"OTHER:PORT\")?
@@ -564,7 +572,9 @@ def main(net: Net, stdout: Stdout) fails NetError:
     prints_in_both_builds(
         "udp_hosts",
         &source,
-        "named, from off loopback: nothing\nnamed on 0.0.0.0 heard 4 bytes\nport 0 heard back: 4 bytes\n",
+        "port 0 on 0.0.0.0, named on 127.0.0.1\nnamed, from off loopback: nothing\n\
+         this socket is on 127.0.0.1, so it reaches only this machine: open it with `host=\"0.0.0.0\"`\n\
+         named on 0.0.0.0 heard 4 bytes\nport 0 heard back: 4 bytes\n",
     )
 }
 

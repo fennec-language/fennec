@@ -194,6 +194,8 @@ export shared UdpSocket:
     _handle: int
     ## Which of the program's UDP sockets it is, counted from 1: what it prints as.
     _label: int
+    ## The address it's bound to, like `127.0.0.1`, or `0.0.0.0` for every address.
+    host: str
     ## The port it listens on: the one asked for, or the one the system picked for port 0.
     port: int
 
@@ -232,11 +234,11 @@ export struct Net:
         conn.close()
 
     ## A server listening on `port`, or on a port the system picks for 0, lent for a `with` block
-    ## and closed when it ends. It listens on `host`, an address of this machine: `127.0.0.1` by
-    ## default, so only programs on this machine reach it. `host="0.0.0.0"` opens it to every
-    ## address the machine has, which a server in a container, or behind a proxy on another machine,
-    ## needs. `"localhost"` is `127.0.0.1`, and any other name, which isn't an address, stops the
-    ## program. With `tls=`, each connection is TLS, shown by that certificate.
+    ## and closed when it ends. It listens on this machine only, `127.0.0.1`, unless `host=` says
+    ## otherwise: `host="0.0.0.0"` opens it to every address the machine has, which a server in a
+    ## container, or behind a load balancer on another machine, needs. `host` is an IPv4 address,
+    ## never a name: `"localhost"`, a name, fails with `NetError.Other` saying what to write, as
+    ## an IPv6 address does for now. With `tls=`, each connection is TLS, shown by that certificate.
     ## Connections wait for the server to take them in a queue as long as the system allows:
     ## 4,096 by default on Linux, where connections past it wait, and may time out, until there's
     ## room, but 128 on macOS, where they're reset. `sudo sysctl kern.ipc.somaxconn=4096` raises
@@ -256,7 +258,8 @@ export struct Net:
     ## closed when it ends. One on port 0 is a client, so it's bound to every address, `0.0.0.0`,
     ## and talks to the network as any outgoing socket does. One on a port named is a server, so
     ## it's bound to `127.0.0.1`, and hears only programs on this machine, as `net.listen` does.
-    ## `host=` says which address either way: `host="0.0.0.0"` opens a server to the network.
+    ## `host=` says which address either way: `host="0.0.0.0"` opens a server to the network. A
+    ## socket on `127.0.0.1` that sends elsewhere fails, saying to open it with `host="0.0.0.0"`.
     def udp(self, port = 0, host: str? = None) -> with UdpSocket fails NetError:
         bound = host else ("0.0.0.0" if port == 0 else "127.0.0.1")
         socket = self._udp(port, bound)?
@@ -270,6 +273,9 @@ export shared Server:
     _handle: int
     ## Which of the program's servers it is, counted from 1: what it prints as.
     _label: int
+    ## The address it listens on, like `127.0.0.1`, or `0.0.0.0` for every address: what a
+    ## startup line prints, as `f"serving on http://{server.host}:{server.port}"`.
+    host: str
     ## The port it listens on: the one asked for, or the one the system picked for port 0.
     port: int
 

@@ -30,5 +30,5 @@ def main(net: Net, args: Args, stdout: Stdout, clock: Clock, entropy: Entropy):
         return
     port = int.parse(args[0]) except InvalidValue(): 8080
     with net.listen(port)? as server:
-        stdout.print(f"serving notes on http://127.0.0.1:{server.port}")
+        stdout.print(f"serving notes on http://{server.host}:{server.port}")
         server.serve(request => respond(notes, clock, entropy, request))

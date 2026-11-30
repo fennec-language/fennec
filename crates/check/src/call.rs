@@ -1512,7 +1512,18 @@ impl FnCx<'_> {
         }
         let (fields, generics) = (info.def.fields.clone(), info.def.generics.clone());
         if types.len() > generics.len() {
-            self.error(crate::messages::wrong_args(type_name, span));
+            let written: Vec<&str> = generics.iter().map(|generic| generic.name.as_str()).collect();
+            let message = format!(
+                "`{type_name}` takes {} type arguments, but this gives it {}",
+                generics.len(),
+                types.len()
+            );
+            let help = if written.is_empty() {
+                format!("it's written `{type_name}(...)`, with no type in brackets")
+            } else {
+                format!("it's written `{type_name}[{}](...)`", written.join(", "))
+            };
+            self.error(Diagnostic::new(message, span).with_help(help));
         }
         let mut given = Vec::new();
         let mut chosen = Vec::new();
@@ -1704,7 +1715,22 @@ impl FnCx<'_> {
                 Type::Buffer(Box::new(item))
             }
             _ => {
-                self.error(crate::messages::wrong_args(type_name, span));
+                let (message, help) = match type_name {
+                    "Table" | "SoaList" | "Buffer" => (
+                        format!("`{type_name}` is made with its item's type and nothing else"),
+                        match type_name {
+                            "Buffer" => "it's written `Buffer[T]()`, or `Buffer[T](capacity=n)`".to_owned(),
+                            _ => format!("it's written `{type_name}[T]()`"),
+                        },
+                    ),
+                    _ => (
+                        format!("`{type_name}` isn't made by calling it"),
+                        format!(
+                            "a `{type_name}` comes from what makes one, as a `Table`'s `add` gives an `Id`"
+                        ),
+                    ),
+                };
+                self.error(Diagnostic::new(message, span).with_help(help));
                 Type::Unknown
             }
         }

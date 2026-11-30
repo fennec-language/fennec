@@ -6226,10 +6226,17 @@ fn two_daemons_started_at_once_leave_one() {
         .count();
     assert_eq!(noted, 1, "the daemons noted aren't one");
 
+    // Waited for as it ends, as the system waits for a daemon whose command has ended. Not waited
+    // for, it stayed this test's, a process still there to `daemon stop`, which waited out its
+    // minute for it.
+    let reaped = std::thread::spawn(move || {
+        let mut second = second;
+        second.0.wait().map(|status| status.success())
+    });
     let stop = with_daemon(&kit, &home, DAEMON_IDLE, &["daemon", "stop"]).unwrap();
-    assert_eq!(text(&stop.stdout), "stopped\n");
+    assert_eq!(text(&stop.stdout), "stopped\n", "{}", text(&stop.stderr));
     assert!(stops(&kit, &home), "the daemon didn't stop");
-    drop(second);
+    assert!(reaped.join().unwrap().unwrap(), "the second daemon didn't end cleanly");
     std::fs::remove_dir_all(kit.parent().unwrap()).unwrap();
 }
 

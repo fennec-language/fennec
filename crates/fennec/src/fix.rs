@@ -69,6 +69,7 @@ pub(crate) fn fix(path: &str, migrate: bool) -> ExitCode {
             continue;
         };
         fennec_check::add_rename_fixes(&mut diagnostics, &program.module, &program.sources);
+        fennec_check::add_reserved_rename_fixes(&mut diagnostics, &program.module, &program.sources);
         fennec_check::add_pattern_fixes(&mut diagnostics, &program.sources);
         fennec_check::add_capability_fixes(&mut diagnostics, &program.module, &program.sources);
         diagnostics.extend(fennec_check::result_fixes(&program.module, &program.sources));

@@ -7,9 +7,9 @@ use crate::executables::{FENNEC_DEADLINE, Within};
 
 use super::common::{
     apart_from, both_built, both_built_unpinned, count, counts_of, fennec, fennec_literal, folder,
-    not_native_yet, outcome, pinned_outcome_of, printed_and_counts, printed_by, prints_in_both_builds,
-    prints_with_nothing_left, ready, same_as_expected_in_both_builds, same_as_pinned,
-    same_in_place_and_boxed,
+    not_native_yet, outcome, pinned_outcome_of, printed_and_counts, printed_by,
+    prints_built_checking_proofs_too, prints_in_both_builds, prints_with_nothing_left, ready,
+    same_as_expected_in_both_builds, same_as_pinned, same_in_place_and_boxed,
 };
 
 /// `stdout.write` shows what `print` shows, with no newline, in compiled code.
@@ -136,6 +136,29 @@ fn str_of_text_matches_what_was_pinned() -> std::io::Result<()> {
         "str_of_text",
         "def main(stdout: Stdout):\n    name = \"fox\"\n    stdout.print(str(name), str(\"\"))\n",
     )
+}
+
+/// An optional text and an optional list written in an f-string and by `str()`, each holding
+/// something and each `None`, and `min` and `max` of `u64`s past the largest int, two, three and a
+/// list given. Each checked and stopped the build: "it formats a MaybeText", "it calls `max` on a
+/// U64" (#2824). It prints what the reference evaluator prints, in a dev build, a release one and
+/// one checking proofs, with nothing left.
+#[test]
+fn an_optional_is_written_as_none_or_what_it_holds_and_u64s_order_unsigned() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let (name, source) = (
+        "optionals_shown_and_u64s_ordered",
+        include_str!("../fixtures/optionals_shown_and_u64s_ordered.fen"),
+    );
+    prints_built_checking_proofs_too(
+        name,
+        source,
+        include_str!("../fixtures/optionals_shown_and_u64s_ordered.out"),
+    )?;
+    assert!(counts_of(name, source)?.ends_with(" live 0"), "{name}");
+    Ok(())
 }
 
 /// A text growing in a field: short then long, from each kind of text, and with a copy held

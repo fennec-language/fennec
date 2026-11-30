@@ -14,7 +14,9 @@
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 
-use fennec_syntax::{Diagnostic, Expr, ExprKind, FnDef, Item, Module, Sources, Span, Stmt, StmtKind};
+use fennec_syntax::{
+    Diagnostic, Edit, Expr, ExprKind, FnDef, Item, Module, Sources, Span, Stmt, StmtKind, TokenKind,
+};
 
 use crate::types::Type;
 
@@ -842,15 +844,215 @@ pub(crate) fn old_forms(module: &Module, checked: &crate::Checked) -> Vec<Diagno
     found.extend(nested_matches(module));
     for (span, name, _) in checked.types.functions.values().flat_map(crate::Body::names) {
         if RESERVED.contains(&name) && by_hand(span) {
+            let (what, instead) = local_instead_of(name);
             found.push(
-                Diagnostic::new(format!("`{name}` is a builtin's name, which a local can't take"), span)
-                    .with_help("name it for what it holds, as `count` or `items`"),
+                Diagnostic::new(
+                    format!("`{name}` is {what}, so a local can't take its name: try `{instead}`"),
+                    span,
+                )
+                .with_help(format!("name it for what it holds, so `{name}` stays the language's")),
             );
         }
     }
     found.sort_by_key(|diagnostic| (diagnostic.span.start, diagnostic.span.end));
     found.dedup_by_key(|diagnostic| (diagnostic.span.start, diagnostic.span.end));
     found
+}
+
+/// The words that end a local's refusal and say the name it could take instead.
+const TRY_INSTEAD: &str = ", so a local can't take its name: try `";
+
+/// Gives each refusal of a local named after a builtin its fix, which renames it to the name
+/// the refusal says, everywhere it's written in its function: a method's, a top-level
+/// function's, and those nested in it. Only one refusal of a name in a function gets the fix.
+/// None is made where it could change what the function means: where a parameter has the name,
+/// which a call may give by name; where it's called, or written as a named argument or after
+/// a `.`, as a field's or a method's; or where the new name is written in the function already.
+pub fn add_reserved_rename_fixes(diagnostics: &mut [Diagnostic], module: &Module, sources: &Sources) {
+    let mut defs = Vec::new();
+    fennec_syntax::read::each_function(module, &mut |def| defs.push(def));
+    let mut renamed = HashSet::new();
+    for diagnostic in diagnostics.iter_mut() {
+        if !diagnostic.fixes.is_empty() {
+            continue;
+        }
+        let Some((said, instead)) = diagnostic.message.split_once(TRY_INSTEAD) else { continue };
+        let (Some(old), Some(new)) = (said.split('`').nth(1), instead.strip_suffix('`')) else { continue };
+        let at = diagnostic.span.start;
+        let Some(def) = defs.iter().filter(|def| def.span.start <= at).max_by_key(|def| def.span.start)
+        else {
+            continue;
+        };
+        if !renamed.insert((def.span.start, old.to_owned())) || names_a_parameter(def, old) {
+            continue;
+        }
+        if let Some(edits) = renamed_in(sources, def.span.start, at, (old, new)) {
+            diagnostic.fixes = edits;
+        }
+    }
+}
+
+/// Whether `def`, or a function nested in it, has a parameter named `name`.
+fn names_a_parameter(def: &FnDef, name: &str) -> bool {
+    let mut found = def.params.iter().any(|param| param.name == name);
+    let mut nested = Vec::new();
+    statements(&def.body, &mut nested);
+    for stmt in nested {
+        if let StmtKind::Def(inner) = &stmt.kind {
+            found |= names_a_parameter(inner, name);
+        }
+    }
+    found
+}
+
+/// The edits renaming `old` to `new` in the function whose header starts at `start`: from
+/// there to the first line after it indented no further than the header. `None` when it can't be
+/// done safely, or when the function doesn't reach `at`, the refusal.
+fn renamed_in(sources: &Sources, start: u32, at: u32, (old, new): (&str, &str)) -> Option<Vec<Edit>> {
+    let (path, base) = sources.files().find_map(|(path, text)| {
+        let (_, base) = sources.by_path(path)?;
+        let length = u32::try_from(text.len()).ok()?;
+        (base <= start && start < base + length).then_some((path, base))
+    })?;
+    let (text, _) = sources.by_path(path)?;
+    let from = usize::try_from(start - base).ok()?;
+    let line_start = text.get(..from)?.rfind('\n').map_or(0, |at| at + 1);
+    let indent = from - line_start;
+    // The function ends where a line is indented no further than its header.
+    let mut end = text.len();
+    let mut offset = text.get(from..)?.find('\n').map_or(text.len(), |at| from + at + 1);
+    while offset < text.len() {
+        let line = text.get(offset..)?.split('\n').next().unwrap_or_default();
+        let trimmed = line.trim_start();
+        if !trimmed.is_empty() && !trimmed.starts_with('#') && line.len() - trimmed.len() <= indent {
+            end = offset;
+            break;
+        }
+        offset += line.len() + 1;
+    }
+    if usize::try_from(at - base).ok()? >= end {
+        return None;
+    }
+    let lexed = fennec_syntax::lex_source(text).ok()?;
+    let tokens: Vec<_> = lexed
+        .tokens
+        .iter()
+        .filter(|token| {
+            usize::try_from(token.span.start)
+                .is_ok_and(|token_start| from <= token_start && token_start < end)
+        })
+        .collect();
+    let written = |at: usize| {
+        let token = tokens.get(at)?;
+        text.get(usize::try_from(token.span.start).ok()?..usize::try_from(token.span.end).ok()?)
+    };
+    let mut edits = Vec::new();
+    for (place, token) in tokens.iter().enumerate() {
+        let here = written(place)?;
+        let before = place.checked_sub(1).and_then(written);
+        let after = written(place + 1);
+        match token.kind {
+            TokenKind::Name if here == new => return None,
+            TokenKind::Name if here == old => {
+                let field = before == Some(".");
+                let called = after == Some("(");
+                let named = after == Some("=") && matches!(before, Some("(" | ","));
+                if field || called || named {
+                    return None;
+                }
+                edits.push(Edit {
+                    span: Span { start: base + token.span.start, end: base + token.span.end },
+                    text: new.to_owned(),
+                });
+            }
+            TokenKind::FStr if has_word(here, new) => return None,
+            TokenKind::FStr => {
+                let token_start = base + token.span.start;
+                for inside in braced_words(here, old)? {
+                    let start = token_start + u32::try_from(inside).ok()?;
+                    let end = start + u32::try_from(old.len()).ok()?;
+                    edits.push(Edit { span: Span { start, end }, text: new.to_owned() });
+                }
+            }
+            _ => {}
+        }
+    }
+    (!edits.is_empty()).then_some(edits)
+}
+
+/// Where `name` is written as a whole word inside an f-string's braces, by byte offset in
+/// `text`, the f-string as written. `None` when one there is a field or method, after a `.`, or
+/// is called, or when the f-string's text outside its braces has it, which a rename by hand
+/// would weigh.
+fn braced_words(text: &str, name: &str) -> Option<Vec<usize>> {
+    let word = |ch: char| ch.is_ascii_alphanumeric() || ch == '_';
+    let mut found = Vec::new();
+    let mut depth = 0usize;
+    let mut chars = text.char_indices().peekable();
+    let mut outside = String::new();
+    while let Some((at, ch)) = chars.next() {
+        match ch {
+            '{' if depth == 0 && chars.peek().is_some_and(|(_, next)| *next == '{') => {
+                chars.next();
+            }
+            '{' => depth += 1,
+            '}' if depth > 0 => depth -= 1,
+            _ if depth == 0 => outside.push(ch),
+            _ if text.get(at..).is_some_and(|rest| rest.starts_with(name)) => {
+                let before = text.get(..at).and_then(|text| text.chars().next_back());
+                let after = text.get(at + name.len()..).and_then(|text| text.chars().next());
+                if before.is_some_and(word) || after.is_some_and(word) {
+                    continue;
+                }
+                if before == Some('.') || after == Some('(') {
+                    return None;
+                }
+                found.push(at);
+            }
+            _ => {}
+        }
+    }
+    if has_word(&outside, name) {
+        return None;
+    }
+    Some(found)
+}
+
+/// Whether `name` is written in `text` as a whole word.
+fn has_word(text: &str, name: &str) -> bool {
+    let word = |ch: char| ch.is_ascii_alphanumeric() || ch == '_';
+    text.match_indices(name).any(|(at, _)| {
+        let before = text.get(..at).and_then(|text| text.chars().next_back());
+        let after = text.get(at + name.len()..).and_then(|text| text.chars().next());
+        !before.is_some_and(word) && !after.is_some_and(word)
+    })
+}
+
+/// What a reserved name is, and a name a local could take in its place, for what it would
+/// likely hold: `total` for `sum`, `text` for `str`.
+fn local_instead_of(name: &str) -> (&'static str, &'static str) {
+    const FUNCTION: &str = "a built-in function";
+    const TYPE: &str = "a built-in type";
+    match name {
+        "len" => (FUNCTION, "count"),
+        "abs" => (FUNCTION, "size"),
+        "sum" => (FUNCTION, "total"),
+        "sorted" => (FUNCTION, "in_order"),
+        "min" => (FUNCTION, "smallest"),
+        "max" => (FUNCTION, "largest"),
+        "range" => (FUNCTION, "span"),
+        "enumerate" => (FUNCTION, "numbered"),
+        "zip" => (FUNCTION, "pairs"),
+        "int" | "i8" | "i16" | "i32" | "i64" | "u8" | "u16" | "u32" | "u64" => (TYPE, "number"),
+        "float" | "f32" | "f64" => (TYPE, "amount"),
+        "bool" => (TYPE, "flag"),
+        "str" => (TYPE, "text"),
+        "bytes" => (TYPE, "data"),
+        "list" | "array" => (TYPE, "items"),
+        "dict" => (TYPE, "table"),
+        "set" => (TYPE, "seen"),
+        _ => ("a word `except` uses", "choice"),
+    }
 }
 
 /// Each top-level function, type or constant a program names after a builtin, as `def len` or

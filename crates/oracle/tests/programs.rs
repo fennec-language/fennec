@@ -214,7 +214,7 @@ fn a_case_with_ref_changes_the_field_it_names() {
 /// name a parameter the place reads has too, a guard reading a `ref` name, and a body that changes
 /// an index of the place. The compiled program put several of these back wrong, or stopped
 /// building, until the checker lane's fix; these are its programs, and what it prints now
-/// (`llvm::a_ref_case_is_put_back_where_it_matched_however_it_s_written`).
+/// (`llvm::refs::a_ref_case_is_put_back_where_it_matched_however_it_s_written`).
 #[test]
 fn a_ref_case_is_put_back_where_it_matched_however_it_s_written() {
     prints(
@@ -603,7 +603,7 @@ fn a_channels_end_given_a_wider_type_is_refused_before_it_runs() {
 }
 
 /// A function that can't fail, given where one that `fails E` goes, runs as itself, as compiled
-/// code runs it (`llvm::a_function_that_cant_fail_runs_where_one_that_fails_goes`).
+/// code runs it (`llvm::failures::a_function_that_cant_fail_runs_where_one_that_fails_goes`).
 #[test]
 fn a_function_that_cant_fail_runs_where_one_that_fails_goes() {
     let outcome = run_source_in(
@@ -2712,7 +2712,7 @@ fn pack_writes_the_headers_docs_pack_md_pins() {
 }
 
 /// An `f32` saves as itself in JSON, `std.pack` and TOML, as the compiled program prints it in
-/// `llvm::an_f32_saves_as_itself_in_json_pack_and_toml`.
+/// `llvm::saving::an_f32_saves_as_itself_in_json_pack_and_toml`.
 #[test]
 fn an_f32_saves_as_itself() {
     let (printed, ended) = ran(include_str!("../../fennec/tests/fixtures/f32_saved.fen"));
@@ -3777,7 +3777,7 @@ fn an_f32_is_rounded_after_each_step_and_prints_shortest() {
 
 /// A number written out after `else` takes the size of the optional it stands in for where the
 /// optional is a name known to be `None` (#2588), as compiled code works it out
-/// (`llvm::an_else_default_takes_the_size_of_a_name_known_to_be_none`).
+/// (`llvm::failures::an_else_default_takes_the_size_of_a_name_known_to_be_none`).
 #[test]
 fn an_else_default_takes_the_size_of_a_name_known_to_be_none() {
     prints(
@@ -5571,9 +5571,9 @@ fn a_narrowed_fs_reaches_only_its_folder_and_a_read_only_one_changes_nothing() {
             stdout.print(why(() => saves.read_text('saves/a\\x00b')?))
         ",
         "{} True\n\
-         `secret.txt`: it's outside what this Fs can reach: `/work/saves`\n\
-         `saves/../secret.txt`: it's outside what this Fs can reach: `/work/saves`\n\
-         `other`: it's outside what this Fs can reach: nothing\n\
+         `secret.txt`: it's outside what this Fs can reach\n\
+         `saves/../secret.txt`: it's outside what this Fs can reach\n\
+         `other`: it's outside what this Fs can reach\n\
          nothing is at `missing/x`\n\
          {} `saves/new.txt`: this Fs only reads, so it can't change it\n\
          `saves/a\\0b` can't be a path: it holds a NUL\n",

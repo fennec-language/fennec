@@ -48,7 +48,7 @@ tools = { path = "../tools" }
 - `fennec update` fetches each kit from git that isn't fetched yet and pins it in `kit.lock` by the hash of its files. It says what each moved pin changes, file by file. Nothing else changes `kit.lock`, and a `kit.toml` that names another commit than `kit.lock` pins is an error until you run it.
 - Fetching runs nothing: a kit has no install or build scripts, nothing is checked out, and only `kit.toml` and `src` are taken. A kit whose files come to more than 256 MiB, or with two names that differ only by case, is refused before any of it is read.
 - Only `fennec update` and `fennec fetch` reach the network. `fennec fetch` gets each kit `kit.lock` pins that this machine hasn't got, as on a fresh clone. Checking, running, testing and the language server fetch nothing, and say to run `fennec fetch` when a kit is missing. `--offline` refuses to fetch at all.
-- A fetched kit is kept in `~/.fennec/kits/`, and checked against its pin each time it's loaded: one whose files changed since, by hand or by a tool, isn't built, and `fennec fetch` gets it again whole.
+- A fetched kit is kept in `~/.fennec/kits/`, under the address, commit and folder it was fetched from, so it's found only for a `kit.lock` line naming them. It's checked against its pin each time it's loaded: one whose files changed since, by hand or by a tool, isn't built, and `fennec fetch` gets it again whole.
 - A dependency can't be named `std`, `fennec`, `main`, `lib` or `test`.
 - A kit from a path isn't pinned, since it's work in progress. A kit from git can't name a path.
 
@@ -86,7 +86,18 @@ def main(stdout: Stdout, fs: Fs, args: Args):
     stdout.print(f"saving {folder}")
 ```
 
-There's no global `print`, and no way to reach the disk or the network without being handed `Fs` or `Net`. The others are `Clock`, `Entropy`, `Stdin`, `Env` and `Process`. Tests get fakes of each, below.
+There's no global `print`, and no way to reach the disk or the network without being handed `Fs` or `Net`. The others are `Stderr`, `Stdin`, `Env`, `Clock`, `Entropy`, `Process` and `Signals`. Tests get fakes of each, below.
+
+`stdout.print(...)` can't fail. Standard error is a stream that can be closed under a program, so `stderr.write_line(text)?` can, with an `IoError`. `Args` is what the program was given, without its own name: `len(args)`, `args[0]` and `list(args)` read it. `main` gives back the exit code when it says `-> int`:
+
+```fennec
+def main(stdout: Stdout, stderr: Stderr, args: Args) -> int fails IoError:
+    if len(args) == 0:
+        stderr.write_line("usage: hoard <folder>")?
+        return 2
+    stdout.print(f"saving {args[0]}")
+    return 0
+```
 
 When a function deep in a program starts needing one, write it by its usual name, like `fs`, and run `fennec fix`. It gives that function an `fs: Fs` parameter, passes `fs` at each call, and does the same for each caller, up to the first one that already has an `Fs`, or a test. It changes nothing when a function in the chain is a method or is passed around as a value, and leaves the error for you.
 
@@ -131,7 +142,7 @@ def main(net: Net, env: Env, entropy: Entropy, stdout: Stdout) fails NetError:
 - **Settings are plain values.** Each `main` reads what it needs, from `Env`, literals or a file, and builds a `Config` it hands down. Nothing below `main` reads `Env`, and a test builds a `Config` itself.
 - **A program is only a `main`.** There's no conditional compilation of any kind: no `cfg`, no feature flags, no profiles, nothing that picks code for a place. What's checked while you edit is what ships.
 
-Not built yet: today a kit has one `main`, in `src/main.fen`.
+Not built yet: `entries/`, and `kit.lock`'s record of what each program takes. Until they are, a kit has one program, `src/main.fen`.
 
 `main` ends the program. Failing out of it prints the failure to stderr and exits with code 1, and `def main(...) -> int:` exits with the `int` it gives back. There's no `exit()`.
 
@@ -270,7 +281,7 @@ def hash_of(index: shared dict[str, Entry], path: str) -> str?:
 - `lock x as s:` reads, and `lock x as ref s:` changes. Any way out of the block releases it.
 - A crash inside `lock x as ref` puts back what the block changed, so nobody sees half a change.
 - Don't wait inside a lock, on the network or a channel. Wait first, then lock.
-- Two values locked together go in one `lock`: `lock source, target as ref payer, ref payee:`. A `lock` inside another is refused for now.
+- Two values locked together go in one `lock`: `lock source, target as ref payer, ref payee:`. A `lock` inside another is a compile error, however many calls down it's taken: take them together in one.
 - There's no global state. A `shared` value is made in a function, usually `main`, as `shared index = dict[str, Entry]()`.
 
 ## `parallel` over data
@@ -461,7 +472,7 @@ def hash_of(fs: Fs, path: str) -> str? fails SqlError:
 
 ## Tests
 
-A test sits beside the code it tests, and names the capabilities it needs, as `main` does. It gets fakes: an in-memory `Fs`, a fixed `Clock`, captured `Stdout` and a `Net` that works in memory. Each test starts with nothing.
+A test sits beside the code it tests, and names the capabilities it needs, as `main` does. It gets fakes: an in-memory `Fs`, a fixed `Clock`, a `Stdout` and a `Stderr` that keep what's written, for `stdout.captured()`, and a `Net` that works in memory. Each test starts with nothing. A test can't take `Args` or `Stdin`, so keep `main` thin: it reads its arguments and hands them, as a `list[str]`, to a function the tests call.
 
 ```fennec src/store.fen
 test "what's saved loads back"(fs: Fs):
@@ -487,14 +498,16 @@ test "a hash names its content" for text: str:
 
 | Command | What it does |
 |---|---|
-| `fennec run` | Runs the tests a change affects, then the kit's `main`. Arguments after the path go to `main`: `fennec run . src`. `fennec run seed` runs `entries/seed.fen`, once that's built |
+| `fennec run` | Runs the tests a change affects, then the kit's `main`. Arguments after the path go to `main`: `fennec run . src`. |
 | `fennec run --no-test` | Runs it without the tests first |
 | `fennec test` | Runs the kit's tests, skipping unchanged ones that passed. `--all` runs every one |
 | `fennec build` | Makes a native program. `--release` optimizes the whole program as one, and `-o hoard` names it |
 | `fennec check` | Type-checks without running anything |
-| `fennec lint` | What the checker and the linter find. `--json` for tools |
+| `fennec lint` | What the checker finds, and the linter's rules on top. A kit is done when it passes. `--json` for tools |
 | `fennec fix` | Makes the fixes that can't change what the program does |
 | `fennec fmt` | Formats the kit in the one style |
+
+`fennec lint` has no settings and no off switch. Beyond the checker, it refuses a name too short to say what it is: one or two letters, but for `i`, `j`, `k`, `n`, `x`, `y`, `z`, `w`, `dt`, `id`, `db` and `tx`, a two-letter word like `at` or `to`, and a name that's its type's own, in lowercase. Its `hint:` lines never fail it: they say where code allocates or copies, for when speed matters.
 
 Builds go through LLVM a function at a time and are cached, so an edit rebuilds only what changed. Where LLVM can't build something yet, `fennec run` and `fennec build` say why.
 

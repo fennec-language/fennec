@@ -1413,7 +1413,7 @@ pub(crate) fn connected_parked(
     timeout: Duration,
     by: Option<Instant>,
 ) -> Result<(TcpStream, String), Failure> {
-    let addresses: Vec<std::net::SocketAddr> = if let Ok(address) = host.parse::<std::net::IpAddr>() {
+    let addresses: Vec<std::net::SocketAddr> = if let Ok(address) = host.parse::<IpAddr>() {
         vec![std::net::SocketAddr::new(address, port)]
     } else {
         let name = host.to_owned();
@@ -1439,7 +1439,7 @@ pub(crate) fn looked_up_by(
     deadline: Instant,
     timeout: Duration,
 ) -> Result<Vec<std::net::SocketAddr>, Failure> {
-    if let Ok(address) = host.parse::<std::net::IpAddr>() {
+    if let Ok(address) = host.parse::<IpAddr>() {
         return Ok(vec![std::net::SocketAddr::new(address, port)]);
     }
     let name = host.to_owned();
@@ -1531,8 +1531,7 @@ pub(crate) fn first_connected<T>(
 
 /// For each name with more than one address, the one that last connected. A process asks few
 /// names, so past `MOST_ANSWERED` it starts again rather than choosing which to forget.
-static ANSWERED: LazyLock<Mutex<HashMap<String, std::net::IpAddr>>> =
-    LazyLock::new(|| Mutex::new(HashMap::new()));
+static ANSWERED: LazyLock<Mutex<HashMap<String, IpAddr>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 const MOST_ANSWERED: usize = 256;
 
 /// `host`'s addresses with the one that last connected for it first, the rest in the order they
@@ -1550,7 +1549,7 @@ fn answered_first(host: &str, addresses: &[std::net::SocketAddr]) -> Vec<std::ne
 }
 
 /// Remembers that `ip` connected for `host`.
-fn remember(host: &str, ip: std::net::IpAddr) {
+fn remember(host: &str, ip: IpAddr) {
     let mut answered = ANSWERED.lock().unwrap_or_else(PoisonError::into_inner);
     let host = host.to_ascii_lowercase();
     if answered.len() >= MOST_ANSWERED && !answered.contains_key(&host) {
@@ -2956,11 +2955,8 @@ pub(crate) fn drain_on_stop(server: i64) -> Option<u64> {
     let grace = (*listening.stop.lock().unwrap_or_else(PoisonError::into_inner))?;
     let mut address = listening.listener.local_addr().ok()?;
     if address.ip().is_unspecified() {
-        let loopback: std::net::IpAddr = if address.is_ipv4() {
-            std::net::Ipv4Addr::LOCALHOST.into()
-        } else {
-            std::net::Ipv6Addr::LOCALHOST.into()
-        };
+        let loopback: IpAddr =
+            if address.is_ipv4() { Ipv4Addr::LOCALHOST.into() } else { std::net::Ipv6Addr::LOCALHOST.into() };
         address.set_ip(loopback);
     }
     PLAIN_DRAINS.store(true, Ordering::SeqCst);

@@ -1897,8 +1897,8 @@ mod tests {
     /// on this host, and the rest went out as they were.
     #[test]
     fn a_redirect_goes_where_its_location_says() {
-        let from = super::parse_url("http://here:8/a/b?q=1").ok().unwrap();
-        let secure = super::parse_url("https://here/a").ok().unwrap();
+        let from = parse_url("http://here:8/a/b?q=1").ok().unwrap();
+        let secure = parse_url("https://here/a").ok().unwrap();
         for (location, wanted) in [
             ("//there:9/p?x=1", "http://there:9/p?x=1"),
             ("/c?next=http://evil/", "http://here:8/c?next=http://evil/"),
@@ -1906,9 +1906,9 @@ mod tests {
             ("/caf\u{e9}", "http://here:8/caf%C3%A9"),
             ("https://other/x", "https://other/x"),
         ] {
-            assert_eq!(super::redirected(&from, location), wanted, "{location}");
+            assert_eq!(redirected(&from, location), wanted, "{location}");
         }
-        assert_eq!(super::redirected(&secure, "//there/p"), "https://there/p");
+        assert_eq!(redirected(&secure, "//there/p"), "https://there/p");
     }
 
     #[test]

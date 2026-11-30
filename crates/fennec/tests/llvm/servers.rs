@@ -2113,6 +2113,42 @@ fn a_program_that_makes_no_requests_links_no_tls() -> std::io::Result<()> {
     Ok(())
 }
 
+/// A raw socket asked for TLS links it, whatever named arguments come before `tls`: with a
+/// `timeout` written too, the program was built without TLS, and the connection failed at once
+/// saying so, unless a request elsewhere in the program had linked it (#2902). Here the server
+/// never answers the handshake, so the connection tries TLS and gives up when its time runs out.
+#[test]
+fn a_raw_connection_asked_for_tls_after_a_timeout_links_it() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let dir = folder("raw_tls")?;
+    let program = dir.join("raw_tls.fen");
+    std::fs::write(
+        &program,
+        "from std.net import NetError
+
+def opened(net: Net, port: int) fails NetError:
+    with net.connect(\"127.0.0.1\", port, tls=True, timeout=1s)? as _:
+        pass
+
+def main(net: Net, stdout: Stdout) fails NetError:
+    with net.listen(0)? as server:
+        opened(net, port=server.port) except why:
+            stdout.print(why)
+",
+    )?;
+    let (program, executable) = (program.to_string_lossy().into_owned(), dir.join("raw_tls"));
+    let built = fennec(&["build", "--llvm", &program, "-o", &executable.to_string_lossy()], &dir)?;
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+    let ran = Command::new(&executable).output_within()?;
+    std::fs::remove_dir_all(&dir)?;
+    let printed = String::from_utf8_lossy(&ran.stdout);
+    assert!(ran.status.success(), "{}", String::from_utf8_lossy(&ran.stderr));
+    assert_eq!(printed, "gave up after 1.0s\n");
+    Ok(())
+}
+
 /// A server's round that ends by `continue` closes its connection with no answer, and one that
 /// ends by `break` stops the server: it takes no more connections, the running rounds finish, and
 /// the loop ends normally, so what follows it runs.

@@ -72,6 +72,8 @@ pub(crate) struct Line<'t, 'a> {
     pub(crate) brackets: &'t [Option<Bracket>],
     /// How loosely each binary operator binds, or 0.
     pub(crate) precedence: &'t [u8],
+    /// Where a field's `where` is, if the line has one.
+    pub(crate) constraint: Option<usize>,
 }
 
 impl<'t, 'a> Line<'t, 'a> {
@@ -88,6 +90,7 @@ impl<'t, 'a> Line<'t, 'a> {
             space: &spacing.space,
             brackets: &spacing.brackets,
             precedence: &spacing.precedence,
+            constraint: spacing.constraint,
         }
     }
 
@@ -122,8 +125,11 @@ impl<'t, 'a> Line<'t, 'a> {
         let (space, rest_space) = cut(self.space, at);
         let (brackets, rest_brackets) = cut(self.brackets, at);
         let (precedence, rest_precedence) = cut(self.precedence, at);
+        // A field's `where` is in whichever part has it, counted from that part's start.
+        let constraint = self.constraint.filter(|&found| found < at);
+        let rest_constraint = self.constraint.and_then(|found| found.checked_sub(at));
         (
-            Line { toks, leading, trailing, space, brackets, precedence },
+            Line { toks, leading, trailing, space, brackets, precedence, constraint },
             Line {
                 toks: rest_toks,
                 leading: rest_leading,
@@ -131,6 +137,7 @@ impl<'t, 'a> Line<'t, 'a> {
                 space: rest_space,
                 brackets: rest_brackets,
                 precedence: rest_precedence,
+                constraint: rest_constraint,
             },
         )
     }
@@ -151,8 +158,8 @@ impl<'t, 'a> Line<'t, 'a> {
     }
 
     /// The expression a too-long statement can wrap in parentheses: an assignment's value,
-    /// what follows `return`, `assert`, `fail` or `yield`, or the condition of an `if` or
-    /// `while`. Only one with an operator to break at, and nothing that reads oddly split.
+    /// what follows `return`, `assert`, `fail` or `yield`, the condition of an `if` or
+    /// `while`, or a field's constraint. Only one with an operator to break at, and nothing that reads oddly split.
     fn wrap_range(&self) -> Option<(usize, usize)> {
         let mut depth = 0_usize;
         let depths: Vec<usize> = self
@@ -184,6 +191,9 @@ impl<'t, 'a> Line<'t, 'a> {
             "if" | "elif" | "while" if first.kind == TokenKind::Keyword => {
                 (1, len.checked_sub(1).filter(|&last| self.text(last) == ":")?)
             }
+            // A field's constraint, as an `if`'s condition is: what follows its `where`. Not the
+            // default and the `where` together, which don't parse in parentheses.
+            _ if self.constraint.is_some() => (self.constraint? + 1, len),
             _ => {
                 let assign = (0..len).find(|&at| top(at) && self.is_punct_in(at, &ASSIGNING))?;
                 (assign + 1, len)

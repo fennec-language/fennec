@@ -3845,6 +3845,22 @@ fn an_f32_floor_divides_takes_a_remainder_and_a_power_and_formats_by_a_spec() {
     );
 }
 
+/// `//` and `%` on floats and the smallest int's `% -1`, as the compiled program runs them in
+/// `llvm::a_float_floor_division_agrees_with_its_remainder` (#2823): the same fixture, as it's
+/// written, printing the same lines. Before, the oracle's `1.0 // 0.1` was 10.0 and the smallest
+/// int's `% -1` stopped (#2826).
+#[test]
+fn floor_division_prints_what_the_compiled_fixture_does() {
+    let outcome = run_source_in(
+        include_str!("../../fennec/tests/fixtures/floor_division.fen"),
+        "floor_division.fen",
+        Workdir::current(),
+    );
+    let printed = String::from_utf8_lossy(&outcome.stdout).into_owned();
+    assert_eq!(outcome.ended, Ended::Exited(0), "it printed:\n{printed}");
+    assert_eq!(printed, include_str!("../../fennec/tests/fixtures/floor_division.out"));
+}
+
 /// A float's `//` is the floor of the true quotient, worked from the exact remainder as Python
 /// works it, so `(a // b) * b + a % b` is `a`; and `%` is exact, with the sign of `b`. Before,
 /// both were made from the floor of `a / b`, which rounds: `1.0 // 0.1` was 10.0, `1.0 % 0.1`

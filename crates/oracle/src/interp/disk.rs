@@ -36,19 +36,32 @@ const MOST_BYTES: usize = 64 << 20;
 #[derive(Clone, Debug)]
 pub struct Workdir {
     home: Option<Home>,
+    /// The arguments the program is given, without its own name.
+    pub(crate) args: std::sync::Arc<[String]>,
+    /// What it's given on standard input, all of it.
+    pub(crate) stdin: std::sync::Arc<[u8]>,
 }
 
 impl Workdir {
     /// The folder the oracle runs in, as it is: what's in it is looked at, never changed.
     pub fn current() -> Workdir {
         let home = std::env::current_dir().ok().and_then(|folder| home_of(&folder, false));
-        Workdir { home }
+        Workdir { home, args: std::sync::Arc::from([]), stdin: std::sync::Arc::from([]) }
     }
 
     /// A folder at `path`, which has to be absolute, that's empty when the program starts, as a
     /// fresh temporary one is. The disk is never looked at for what's in it.
     pub fn empty(path: &Path) -> Workdir {
-        Workdir { home: home_of(path, true) }
+        Workdir { home: home_of(path, true), args: std::sync::Arc::from([]), stdin: std::sync::Arc::from([]) }
+    }
+
+    /// The same, with the program given `args`, without its own name, and `stdin` on standard
+    /// input, as a compiled run would be.
+    #[must_use]
+    pub fn given(mut self, args: Vec<String>, stdin: Vec<u8>) -> Workdir {
+        self.args = std::sync::Arc::from(args);
+        self.stdin = std::sync::Arc::from(stdin);
+        self
     }
 }
 

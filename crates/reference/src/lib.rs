@@ -12,6 +12,8 @@
 use std::fmt::Write as _;
 use std::path::Path;
 
+mod std_api;
+
 const PAGE: &str = "site/src/pages/reference.md";
 
 /// What says a comment names a decision.
@@ -180,8 +182,9 @@ fn examples(folder: &Path) -> std::io::Result<Vec<Example>> {
     Ok(found)
 }
 
-/// Writes the page, or with `check` only makes sure it can be written: that every decision the
-/// examples name exists. Runs from the repository, giving back what's wrong.
+/// Writes the page and the standard library's API pages, or with `check` only makes sure they can
+/// be written: that every decision the examples name exists, and std's source can be read. Runs
+/// from the repository, giving back what's wrong.
 pub fn write(check: bool) -> Result<(), String> {
     let text = std::fs::read_to_string("docs/decisions.md")
         .map_err(|err| format!("run this from the repository: {err}"))?;
@@ -189,9 +192,11 @@ pub fn write(check: bool) -> Result<(), String> {
         examples(Path::new("examples")).map_err(|err| format!("run this from the repository: {err}"))?;
     let made = page(&text, &examples).map_err(|problems| problems.join("\nerror: "))?;
     if check {
+        std_api::pages(Path::new("."))?;
         return Ok(());
     }
-    std::fs::write(PAGE, made).map_err(|err| format!("couldn't write {PAGE}: {err}"))
+    std::fs::write(PAGE, made).map_err(|err| format!("couldn't write {PAGE}: {err}"))?;
+    std_api::write(Path::new("."))
 }
 
 #[cfg(test)]

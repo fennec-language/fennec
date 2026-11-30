@@ -6,6 +6,7 @@
 //! It shares the parser and the checker with the compiler, and nothing after them. Anything it
 //! doesn't model, it refuses as unsupported rather than guess.
 
+mod base64;
 mod interp;
 mod kit;
 mod load;

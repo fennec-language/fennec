@@ -108,11 +108,13 @@ pub(crate) enum Func {
 }
 
 /// A capability `main` was given. Standard output is real; the arguments and standard input
-/// are empty; the file system is the one `interp/disk.rs` models.
+/// are what the run was given, empty unless it was given some; the file system is the one
+/// `interp/disk.rs` models.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Cap {
     Stdout,
-    Args,
+    /// The arguments the program was given, without its own name.
+    Args(Arc<[String]>),
     Stdin,
     Fs(Reach),
     /// Standard error, which the oracle writes to as the program would, and never compares.

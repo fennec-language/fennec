@@ -507,7 +507,7 @@ test "a hash names its content" for text: str:
 | `fennec fix` | Makes the fixes that can't change what the program does |
 | `fennec fmt` | Formats the kit in the one style |
 
-`fennec lint` has no settings and no off switch. Beyond the checker, it refuses a name that hides a builtin, as `all` or `any` would, and a name too short to say what it is: one or two letters, but for `i`, `j`, `k`, `n`, `x`, `y`, `z`, `w`, `dt`, `id`, `db` and `tx`, a two-letter word like `at` or `to`, and a name that's its type's own, in lowercase. Its `hint:` lines never fail it: they say where code allocates or copies, for when speed matters.
+`fennec lint` has no settings and no off switch. Beyond the checker, it refuses a name too short to say what it is: one or two letters, but for `i`, `j`, `k`, `n`, `x`, `y`, `z`, `w`, `dt`, `id`, `db` and `tx`, a two-letter word like `at` or `to`, and a name that's its type's own, in lowercase. Its `hint:` lines never fail it: they say where code allocates or copies, for when speed matters.
 
 Builds go through LLVM a function at a time and are cached, so an edit rebuilds only what changed. Where LLVM can't build something yet, `fennec run` and `fennec build` say why.
 

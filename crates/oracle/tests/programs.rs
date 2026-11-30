@@ -3833,6 +3833,42 @@ fn f32_parse_rounds_once() {
     );
 }
 
+/// A `_` field is private to its type's file, so printing a value, which code anywhere can do,
+/// shows its public fields alone, saving leaves the `_` ones out, and loading gives them their
+/// defaults and fails on text that sets one (fennec#2829). What it prints is what the compiled
+/// program printed.
+#[test]
+fn printing_saving_and_loading_pass_over_underscore_fields() {
+    prints(
+        "
+        from std import json
+
+        struct Vault:
+            label: str
+            _code = 1234
+
+            def opens(self, code: int) -> bool:
+                return code == self._code
+
+        enum Kind:
+            Plain(_hidden: int = 3)
+            Shown(size: int, _hidden: int = 4)
+
+        def main(stdout: Stdout):
+            vault = Vault(label='v', _code=7)
+            stdout.print(vault, f'{vault}', json.dumps(vault))
+            back = json.loads[Vault](json.dumps(vault))?
+            stdout.print(back.opens(1234), [Kind.Plain(), Kind.Shown(size=2)])
+            forged = json.loads[Vault]('{\\\"label\\\": \\\"v\\\", \\\"_code\\\": 1}') except why:
+                stdout.print(why)
+                return
+            stdout.print(forged.opens(1))
+        ",
+        "Vault(label=\"v\") Vault(label=\"v\") {\"label\": \"v\"}\nTrue [Kind.Plain, Kind.Shown(size=2)]\n\
+         `Vault` doesn't save `_code`, which is private, but the text has it\n",
+    );
+}
+
 /// `toml.loads` runs `std.toml`'s own reader, written in Fennec, in place of the runtime's,
 /// through the `def deserialize` the checker writes for each type, as the oracle models it: a
 /// field left out takes its default, an optional one is `None`, a `@skip` field keeps its

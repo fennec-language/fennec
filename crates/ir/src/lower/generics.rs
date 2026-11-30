@@ -367,9 +367,10 @@ impl Lowering<'_> {
 }
 
 impl Lowering<'_> {
-    /// `for f in fields(T):`, written out once for each of `T`'s fields in this copy: `f.name` as
-    /// the field's name and `f.get(x)` as `x`'s field, of the field's own type. A type with no
-    /// fields, like `int`, gives none.
+    /// `for f in fields(T):`, written out once for each of `T`'s public fields in this copy:
+    /// `f.name` as the field's name and `f.get(x)` as `x`'s field, of the field's own type. A type
+    /// with no fields, like `int`, gives none. A `_` field is private to its type's file, so a
+    /// loop written anywhere, as generic code reaching any type, passes it over.
     pub(super) fn each_field(&mut self, names: &[String], iter: &Expr, body: &[Stmt]) -> Lowered<()> {
         let (Some(of), [name]) = (fennec_check::fields_of(iter), names) else {
             return Err("it loops over `fields` in a way that isn't lowered yet".to_owned());
@@ -386,7 +387,7 @@ impl Lowering<'_> {
             _ => Vec::new(),
         };
         let each = fennec_check::each_field_type(iter.span.start);
-        for (field, field_ty) in fields {
+        for (field, field_ty) in fields.into_iter().filter(|(field, _)| !field.starts_with('_')) {
             let mut written = body.to_vec();
             fennec_syntax::visit::in_stmts(&mut written, &mut |expr| field_written(expr, name, &field));
             let outer = self.subst.insert(each.clone(), field_ty);

@@ -2149,6 +2149,92 @@ def main(net: Net, stdout: Stdout) fails NetError:
     Ok(())
 }
 
+/// A raw TLS connection with a timeout runs its handshake to the end against a TLS server: here a
+/// second program, serving with the runtime's test certificate. The client trusts only what the
+/// system trusts, with nothing that turns that off, so the certificate is refused, saying why,
+/// before the time runs out; and the server says it took that connection, so the refusal came
+/// from its handshake and from nowhere else.
+#[test]
+fn a_raw_tls_connection_with_a_timeout_meets_the_servers_certificate() -> std::io::Result<()> {
+    use std::io::BufRead as _;
+    if !ready() {
+        return Ok(());
+    }
+    let pem = |text: &str| text.replace('\n', "\\n");
+    let chain = pem(include_str!("../../../rt/src/stdlib/testdata/tls-test-chain.pem"));
+    let key = pem(include_str!("../../../rt/src/stdlib/testdata/tls-test-key.pem"));
+    let dir = folder("raw_tls_served")?;
+    let built = |name: &str, source: &str| -> std::io::Result<PathBuf> {
+        let program = dir.join(format!("{name}.fen"));
+        std::fs::write(&program, source)?;
+        let executable = dir.join(name);
+        let made = fennec(
+            &["build", "--llvm", &program.to_string_lossy(), "-o", &executable.to_string_lossy()],
+            &dir,
+        )?;
+        assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stderr));
+        Ok(executable)
+    };
+    let server = built(
+        "tls_server",
+        &format!(
+            "from std.crypto import Secret
+from std.net import Certificate, NetError, Server
+
+def taken(server: Server) fails NetError:
+    with server.accept(timeout=20s)? as _:
+        pass
+
+def main(net: Net, stdout: Stdout) fails NetError:
+    certificate = Certificate(chain=\"{chain}\", key=Secret.of(\"{key}\"))
+    with net.listen(0, tls=certificate)? as server:
+        stdout.print(server.port)
+        taken(server) except why:
+            stdout.print(f\"the server took a connection: {{why}}\")
+"
+        ),
+    )?;
+    let client = built(
+        "tls_client",
+        "from std.net import NetError
+
+def opened(net: Net, port: int) fails NetError:
+    with net.connect(\"localhost\", port, tls=True, timeout=5s)? as _:
+        pass
+
+def main(net: Net, stdout: Stdout, args: Args) fails NetError:
+    port = int.parse(args[0]) except InvalidValue(): 0
+    opened(net, port=port) except why:
+        stdout.print(why)
+",
+    )?;
+    let mut serving = Running(
+        Command::new(&server)
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null())
+            .spawn()?,
+    );
+    let (says, said) = std::sync::mpsc::channel();
+    let stdout = serving.0.stdout.take().ok_or(std::io::ErrorKind::BrokenPipe)?;
+    std::thread::spawn(move || {
+        std::io::BufReader::new(stdout).lines().map_while(Result::ok).for_each(|line| drop(says.send(line)))
+    });
+    let next =
+        || said.recv_timeout(crate::executables::WALL_DEADLINE).map_err(|_| std::io::ErrorKind::TimedOut);
+    let port = next()?;
+    let ran = Command::new(&client).arg(&port).output_within()?;
+    assert!(ran.status.success(), "{}", String::from_utf8_lossy(&ran.stderr));
+    let refused = String::from_utf8_lossy(&ran.stdout).into_owned();
+    let took = next()?;
+    drop(serving);
+    std::fs::remove_dir_all(&dir)?;
+    assert!(took.starts_with("the server took a connection: "), "{took}");
+    // Why depends on the system: none trusts its authority, and macOS also finds a certificate
+    // good for a hundred years not standards compliant.
+    assert!(refused.starts_with("the server's certificate "), "{refused}");
+    Ok(())
+}
+
 /// A server's round that ends by `continue` closes its connection with no answer, and one that
 /// ends by `break` stops the server: it takes no more connections, the running rounds finish, and
 /// the loop ends normally, so what follows it runs.

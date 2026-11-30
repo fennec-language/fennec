@@ -120,10 +120,18 @@ impl FnCx<'_> {
                 {
                     self.read_from.insert(name.clone(), crate::loops::place_text(value));
                 }
+                let discarded = op.is_none()
+                    && (name == "_" || name.starts_with(&format!("_{}", fennec_syntax::visit::HIDDEN)));
+                if discarded {
+                    self.discarded.insert((value.span.start, value.span.end));
+                }
                 let ty = match &self.expected_by_name(name, op, value, written) {
                     Some(expected) => self.expr_as(value, expected),
                     None => self.expr(value),
                 };
+                if discarded {
+                    self.discarded.remove(&(value.span.start, value.span.end));
+                }
                 if name.starts_with(&format!("_{}", fennec_syntax::visit::HIDDEN))
                     && matches!(self.checker.settled(&ty), Type::Result(..))
                 {

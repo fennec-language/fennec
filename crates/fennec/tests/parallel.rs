@@ -925,6 +925,25 @@ fn workers_take_turns_at_shared_values_holding_blocks() -> std::io::Result<()> {
     Ok(())
 }
 
+/// A closure crosses a `shared` value's lock as any block does: made under a read lock or a write
+/// lock, keeping what the value holds, a list or a text of its own or nothing, made outside and
+/// called under one, given back from a function that made it under one, and kept while the value
+/// changes. A closure only a local held stayed with generated code, which gave the lock no block
+/// to copy: the program stopped saying the `shared` value lost it, and one read freed memory on
+/// the way out (#2780). It prints what the reference evaluator prints, in dev and release, at 1
+/// and 4 threads and stressed.
+#[test]
+fn a_closure_crosses_a_lock_as_any_block_does() -> std::io::Result<()> {
+    if !threads_runtime_built() {
+        return Ok(());
+    }
+    changed_apart(
+        "closures_across_a_lock",
+        include_str!("fixtures/closures_across_a_lock.fen"),
+        include_str!("fixtures/closures_across_a_lock.out"),
+    )
+}
+
 /// What `embed` gives lives for the whole run, so every task gets all of it, not just the first.
 #[test]
 fn every_task_reads_what_was_embedded() -> std::io::Result<()> {

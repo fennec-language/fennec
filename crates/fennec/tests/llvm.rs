@@ -19046,6 +19046,29 @@ def main(stdout: Stdout):
     )
 }
 
+/// A loop over a list read out of a variable's field, a field two deep, a list's item or a dict's
+/// value, with the variable given anew in the loop, walks the list it was given to the end. The
+/// list was borrowed from the variable, and the copy the loop walks stood for it without an owner,
+/// so giving the variable anew let go of the list while the loop still read it: a read of freed
+/// memory, which a plain runtime's table hid, and in two of these a segmentation fault (#2763). It
+/// prints what the reference evaluator prints, in a dev build, a release one and one checking
+/// proofs, with nothing left; CI's sanitizer job runs it against the instrumented runtime too.
+#[test]
+fn a_loop_walks_the_list_it_was_given_when_its_variable_is_given_anew() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let (name, source) =
+        ("loop_over_a_place_given_anew", include_str!("fixtures/loop_over_a_place_given_anew.fen"));
+    prints_built_checking_proofs_too(
+        name,
+        source,
+        include_str!("fixtures/loop_over_a_place_given_anew.out"),
+    )?;
+    assert!(counts_of(name, source)?.ends_with(" live 0"), "{name}");
+    Ok(())
+}
+
 #[test]
 fn what_a_field_or_an_items_field_holds_changes_without_being_copied() -> std::io::Result<()> {
     if !ready() {

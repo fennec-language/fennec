@@ -735,7 +735,7 @@ fn analyze(
     find_borrows(function, changes, &mut known);
     find_live_borrows(function, changes, &mut known);
     find_path_takes(function, changes, &mut known);
-    find_aliases(function, &mut known);
+    find_aliases(function, changes, &mut known);
     settle_place_takes(function, &mut known);
     find_loop_takes(function, changes, &mut known);
     find_last_copies(function, &mut known);
@@ -3899,7 +3899,7 @@ fn loop_touches(body: &[&InstKind], list: LocalId, at_count: &dyn Fn(&Operand) -
 /// `for mut item in list` reads from a copy of the list and writes each item back, and a loop
 /// over a list that changes only the item it's on can't tell the copy from the list. So the copy
 /// can be the list, as long as nothing in the loop does anything else to it.
-fn find_aliases(function: &Function, known: &mut Analysis) {
+fn find_aliases(function: &Function, changes: Changes<'_>, known: &mut Analysis) {
     let insts = || function.blocks.iter().flat_map(|held| &held.insts);
     for (header, block) in function.blocks.iter().enumerate() {
         let Terminator::Branch { cond: Operand::Local(cond), then, .. } = &block.end else { continue };
@@ -3957,7 +3957,15 @@ fn find_aliases(function: &Function, known: &mut Analysis) {
                     _ => {}
                 }
             }
-            if reads > 0 && known.reads.get(copy.0) == Some(&reads) && !loop_touches(&body, *list, &at_count)
+            // A copy standing for the list owns nothing, so what it stands for has to hold the
+            // list all through the loop. A list borrowed out of a variable's field or item holds
+            // it only while that variable does: a loop that gives the variable anew, or hands it
+            // to a call to change, lets go of the list it's still walking, which was read after it
+            // was freed (#2763). Then the copy holds the list itself.
+            if reads > 0
+                && !lender_changed_in(&body, known, *list, changes)
+                && known.reads.get(copy.0) == Some(&reads)
+                && !loop_touches(&body, *list, &at_count)
             {
                 known.aliases.insert(copy.0, *list);
             }
@@ -3965,6 +3973,30 @@ fn find_aliases(function: &Function, known: &mut Analysis) {
     }
 }
 
+/// Whether a loop's body writes what a borrowed list is borrowed from, on the way to the local
+/// that holds it, or gives one of those to a call to change: either can let go of the list.
+fn lender_changed_in(body: &[&InstKind], known: &Analysis, list: LocalId, changes: Changes<'_>) -> bool {
+    let mut lenders = Vec::new();
+    let mut held = list;
+    while known.is_borrowed(held)
+        && let Some(lender) = known.lender(held)
+        && !lenders.contains(&lender)
+    {
+        lenders.push(lender);
+        held = lender;
+    }
+    body.iter().any(|inst| {
+        let mut written = false;
+        visit(inst, |_| {}, |local| written |= lenders.contains(&local));
+        let given = match inst {
+            InstKind::Call { function: callee, args, .. } => changes(callee)
+                .iter()
+                .any(|at| matches!(args.get(*at), Some(Operand::Local(local)) if lenders.contains(local))),
+            _ => false,
+        };
+        written || given
+    })
+}
 /// A list a loop fills, made once the loop's count is known (see `Analysis::reservations`).
 #[derive(Clone, Debug, Hash)]
 pub(crate) struct Reserved {

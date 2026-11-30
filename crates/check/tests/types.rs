@@ -439,10 +439,24 @@ fn types_define_their_own_operators() {
     assert_eq!(
         problems(program),
         [
-            "`other` should be a Money, but this is an int @ 5",
+            "`+` on a Money takes a Money, but this is an int @ 5",
             "can't use `-` on a Money and a Money @ total - total",
-            "`at` should be an int, but this is a str @ 'x'".replace('\'', "\"").as_str(),
+            "`[]` on a Money takes an int, but this is a str @ 'x'".replace('\'', "\"").as_str(),
         ]
+    );
+}
+
+/// A type's own operator given what it doesn't take is said of the operator, not of its
+/// parameter's name, as `Instant`'s `+`, whose parameter is `later`, given an `Instant`. The help
+/// shows the `-` that gives what's between two of them (#2820).
+#[test]
+fn an_operator_given_what_it_doesnt_take_says_what_it_takes() {
+    let program =
+        "def main(stdout: Stdout, clock: Clock):\n    now = clock.now()\n    stdout.print(now + now)\n";
+    assert_eq!(problems(program), ["`+` on an Instant takes a Duration, but this is an Instant @ now"]);
+    assert_eq!(
+        helps(program),
+        ["give it a Duration; what's between two of them is a Duration, written `later - earlier`"]
     );
 }
 
@@ -693,7 +707,7 @@ fn text_repeats_with_its_own_operator() {
         problems(program),
         [
             "can't use `+` on a str and an int @ repeated + 1",
-            "`times` should be an int, but this is a str @ \"c\"",
+            "`*` on a str takes an int, but this is a str @ \"c\"",
             "can't use `*` on an int and a str @ 3 * \"ab\"",
         ]
     );

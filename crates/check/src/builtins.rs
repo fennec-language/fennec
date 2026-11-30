@@ -422,9 +422,7 @@ fn renamed_method(object: &Expr, ty: &Type, name: &str, span: Span) -> Diagnosti
         return diagnostic;
     }
     let at = object.span.end + 1;
-    diagnostic
-        .with_help("a table's `insert` is called `add` now")
-        .with_fix(Span { start: at, end: at + 6 }, "add")
+    diagnostic.with_help("a table takes an item with `add`").with_fix(Span { start: at, end: at + 6 }, "add")
 }
 
 /// A `_` method is its type's own, written in Rust for the standard library's code, as a `_`
@@ -706,9 +704,12 @@ impl FnCx<'_> {
             // The callee is the name the call starts with.
             let callee = Span { start: span.start, end: span.start + 7 };
             self.error(
-                Diagnostic::new("`replace` is called `copy` now: `copy(value, field=new)`", callee)
-                    .with_help("`fennec fix` writes `copy`")
-                    .with_fix(callee, "copy"),
+                Diagnostic::new(
+                    "Fennec has no `replace`: a changed copy is `copy(value, field=new)`",
+                    callee,
+                )
+                .with_help("`fennec fix` writes `copy`")
+                .with_fix(callee, "copy"),
             );
             return self.replace(args, span);
         }

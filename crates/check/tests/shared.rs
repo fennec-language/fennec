@@ -15,7 +15,7 @@ fn a_shared_declaration_and_a_with_on_it_are_refused_with_a_fix() {
     assert_eq!(
         problems(program),
         [
-            "`shared Account:` is gone: a type is declared with `struct`, and `shared` goes where a value is shared @ shared",
+            "Fennec has no `shared Account:` declaration: a type is declared with `struct`, and `shared` goes where a value is shared @ shared",
             "a `shared` value is reached with `lock`, not `with` @ account",
             "a `shared` value is reached with `lock`, not `with` @ account",
         ]

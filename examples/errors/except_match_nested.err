@@ -1,4 +1,4 @@
-error: `match why:` goes away under `except`
+error: under `except why:`, its `case` arms are written with no `match`
   --> examples/errors/except_match_nested.fen:11:9
    |
 11 |         match why:

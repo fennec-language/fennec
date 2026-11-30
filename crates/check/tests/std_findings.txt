@@ -4,6 +4,6 @@
 crypto.fen: `equal` takes a str or bytes, but this is a T
 crypto.fen: `equal` takes a str or bytes, but this is a T
 net.fen: `_ =` would drop this failure
-net.fen: `shared Connection:` is gone: a type is declared with `struct`, and `shared` goes where a value is shared
-net.fen: `shared Server:` is gone: a type is declared with `struct`, and `shared` goes where a value is shared
-net.fen: `shared UdpSocket:` is gone: a type is declared with `struct`, and `shared` goes where a value is shared
+net.fen: Fennec has no `shared Connection:` declaration: a type is declared with `struct`, and `shared` goes where a value is shared
+net.fen: Fennec has no `shared Server:` declaration: a type is declared with `struct`, and `shared` goes where a value is shared
+net.fen: Fennec has no `shared UdpSocket:` declaration: a type is declared with `struct`, and `shared` goes where a value is shared

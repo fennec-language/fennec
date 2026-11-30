@@ -381,7 +381,7 @@ impl Checker {
             in_stmts(&test.body, name, &mut written, &mut made);
         }
         let mut refused = Diagnostic::new(
-            format!("`shared {}:` is gone: a type is declared with `struct`, and `shared` goes where a value is shared", shown(name)),
+            format!("Fennec has no `shared {}:` declaration: a type is declared with `struct`, and `shared` goes where a value is shared", shown(name)),
             keyword,
         )
         .with_help(format!(

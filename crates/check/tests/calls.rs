@@ -312,7 +312,7 @@ fn copy_with_fields_changes_fields_that_exist() {
         [
             "`Enemy` has no field called `hp` @ 5",
             "`health` should be an int, but this is a str @ 'x'".replace('\'', "\"").as_str(),
-            "`replace` is called `copy` now: `copy(value, field=new)` @ replace",
+            "Fennec has no `replace`: a changed copy is `copy(value, field=new)` @ replace",
         ]
     );
 }
@@ -589,7 +589,7 @@ fn sum_needs_a_plus_that_adds_two_items() {
     );
     assert_eq!(
         sum_problems("sum([Tip(cents=1)], start=Tip(cents=0))"),
-        ["`other` should be an int, but this is a Tip @ sum([Tip(cents=1)], start=Tip(cents=0))"]
+        ["`+` on a Tip takes an int, but this is a Tip @ sum([Tip(cents=1)], start=Tip(cents=0))"]
     );
 }
 

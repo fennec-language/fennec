@@ -314,7 +314,7 @@ impl Parser {
             _ => format!(" and in {others} other places"),
         };
         let message = if self.old_pub.iter().any(|(_, _, text)| !text.is_empty()) {
-            "`pub` is written `export` now"
+            "Fennec has no `pub`: a top-level name other kits can use is marked `export`"
         } else {
             "a field or method has no `export` of its own"
         };
@@ -393,8 +393,8 @@ impl Parser {
     }
 
     fn reserved(&self, word: &str) -> Diagnostic {
-        Diagnostic::new(format!("`{word}` is part of Fennec's design but isn't supported yet"), self.span())
-            .with_help("see what's coming at https://fennec-lang.dev/roadmap/")
+        Diagnostic::new(format!("Fennec has no `{word}`: a program can't reach outside its safe values"), self.span())
+            .with_help("C is called only through the standard library and first-party kits, behind a safe API; `extern` and `unsafe` are reserved so no program can write them")
     }
 
     /// The start of an indented block: a line break, then a deeper indent.

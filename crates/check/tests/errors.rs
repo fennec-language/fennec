@@ -169,7 +169,10 @@ fn except_drops_no_failure_without_a_word() {
     // A `match` over it is the arms under `except`, written another way.
     let matched =
         body("x = load(n) except why:\n        match why:\n            case _:\n                return 0");
-    assert!(matched.contains(&"`match why:` goes away under `except`".to_owned()), "{matched:?}");
+    assert!(
+        matched.contains(&"under `except why:`, its `case` arms are written with no `match`".to_owned()),
+        "{matched:?}"
+    );
     for used in [
         "x = load(n) except why:\n        return len(why.notes())",
         "x = load(n) except why:\n        fail Other(why=f\"{why}\")",
@@ -1006,7 +1009,7 @@ fn fail_why_passes_up_only_what_the_earlier_cases_left() {
     }
 }
 
-/// `Ok`, `Err` and `Result` are gone. Where a program writes one, it's refused with what to write
+/// Fennec has no `Ok`, `Err` or `Result`. Where a program writes one, it's refused with what to write
 /// instead, and the fix writes `return Err(e)` as `fail e` and `Ok(x)` as `x`. What lowering
 /// writes of them, for `?` and `else`, still checks.
 #[test]
@@ -1015,10 +1018,10 @@ fn ok_err_and_result_are_refused_with_what_to_write() {
     assert_eq!(
         crate::problems_as_written(program),
         [
-            "`Err` is gone: a function fails with `fail error` @ Err(Bad(\"small\"))",
-            "`Ok` is gone: a value is given as it is @ Ok(n - 1)",
-            "`Ok` and `Err` are gone: a failure is handled with `except why:` @ case Ok(value): return str(value)\n",
-            "`Result` is gone: what can fail says so with `fails` @ Result[int, Bad]",
+            "Fennec has no `Err`: a function fails with `fail error` @ Err(Bad(\"small\"))",
+            "Fennec has no `Ok`: a value is given as it is @ Ok(n - 1)",
+            "Fennec has no `Ok` or `Err`: a failure is handled with `except why:` @ case Ok(value): return str(value)\n",
+            "Fennec has no `Result`: what can fail says so with `fails` @ Result[int, Bad]",
         ]
     );
     let module = fennec_syntax::parse(program).unwrap();

@@ -711,7 +711,13 @@ impl FnCx<'_> {
         self.note_operator(key, span, [receiver, arg]);
         let Some(signature) = self.method_signature(receiver, key) else { return Type::Unknown };
         if let Some(param) = signature.params.get(1) {
-            self.check_arg(param, arg, span);
+            let operator = key.rsplit('.').next().unwrap_or(key);
+            if self.checker.settled(arg).is_known() && !self.checker.fits(&param.ty, arg) {
+                let refused = self.operator_given_otherwise(receiver, operator, &param.ty, arg, span);
+                self.error(refused);
+            } else {
+                self.check_arg(param, arg, span);
+            }
         }
         let declared = self.checker.declared_params(key);
         let operator = key.rsplit('.').next().unwrap_or(key).to_owned();
@@ -719,6 +725,41 @@ impl FnCx<'_> {
             self.maker_given(&operator, param, given, span);
         }
         signature.returns
+    }
+
+    /// A type's own operator given what it doesn't take, as `now + now` with `Instant`'s `+`
+    /// taking a `Duration`: said of the operator, not of its parameter's name, with the `-` that
+    /// gives what's between two of the type, when it has one.
+    fn operator_given_otherwise(
+        &mut self,
+        receiver: &Type,
+        operator: &str,
+        takes: &Type,
+        given: &Type,
+        span: Span,
+    ) -> Diagnostic {
+        let (receiver, takes, given) =
+            (self.checker.settled(receiver), self.checker.settled(takes), self.checker.settled(given));
+        let message =
+            format!("`{operator}` on {} takes {}, but this is {}", a(&receiver), a(&takes), a(&given));
+        let minus = receiver
+            .method_owner()
+            .and_then(|name| self.checker.program.method(name, "-"))
+            .map(|(key, _)| key.clone());
+        let between = minus.and_then(|key| {
+            let signature = self.method_signature(&receiver, &key)?;
+            let other = signature.params.get(1)?;
+            (self.checker.settled(&other.ty) == receiver).then(|| self.checker.settled(&signature.returns))
+        });
+        let help = match between {
+            Some(between) if operator == "+" && given == receiver => format!(
+                "give it {}; what's between two of them is {}, written `later - earlier`",
+                a(&takes),
+                a(&between)
+            ),
+            _ => format!("give it {}", a(&takes)),
+        };
+        Diagnostic::new(message, span).with_help(help)
     }
 
     /// Which of a type's definitions of an operator a use of it calls: the one defined for exactly

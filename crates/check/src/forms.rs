@@ -606,9 +606,11 @@ fn nested_matches(module: &Module) -> Vec<Diagnostic> {
             && let Some(span) = crate::except::nested_match(name, body)
         {
             found.push(
-                Diagnostic::new(format!("`match {name}:` goes away under `except`"), span).with_help(
-                    format!("write the `case` arms right under `except {name}:`, with no `match`"),
-                ),
+                Diagnostic::new(
+                    format!("under `except {name}:`, its `case` arms are written with no `match`"),
+                    span,
+                )
+                .with_help(format!("write the `case` arms right under `except {name}:`, with no `match`")),
             );
         }
     });

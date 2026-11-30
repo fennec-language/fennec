@@ -1035,7 +1035,7 @@ fn what_uses_ok_err_and_result_is_refused() {
     let path = program.to_str().unwrap();
     let refused = fennec(&["run", path], "").unwrap();
     assert!(!refused.status.success());
-    assert!(text(&refused.stderr).contains("`Ok` and `Err` are gone"), "{}", text(&refused.stderr));
+    assert!(text(&refused.stderr).contains("Fennec has no `Ok` or `Err`"), "{}", text(&refused.stderr));
     std::fs::remove_dir_all(dir).unwrap();
 }
 

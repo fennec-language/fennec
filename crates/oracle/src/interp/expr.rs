@@ -1031,6 +1031,9 @@ fn int_arithmetic(op: BinOp, a: i64, b: i64, span: Span) -> Run<Value> {
         BinOp::FloorDiv => {
             a.checked_div_euclid(b).map(|q| if b < 0 && a.rem_euclid(b) != 0 { q - 1 } else { q })
         }
+        // Anything `% -1` is 0, the smallest int's too, as Python's and the compiled program's
+        // (#2823): only its quotient overflows.
+        BinOp::Mod if b == -1 => Some(0),
         BinOp::Mod => a.checked_rem_euclid(b).map(|r| if b < 0 && r != 0 { r + b } else { r }),
         BinOp::Pow => {
             let Ok(exponent) = u32::try_from(b) else {

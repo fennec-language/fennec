@@ -241,6 +241,11 @@ impl Shared {
 pub(crate) struct Place {
     pub(crate) frame: usize,
     pub(crate) name: String,
+    /// Which of the frame's names it is, by where it's held among them, where a program's name
+    /// made the place: a `ref` reaches what it did, though a loop or block names something the
+    /// same after (Fable's oracle audit, finding 5). `None` finds the latest of `name`, for a
+    /// place the oracle makes under a name of its own that nothing can take.
+    pub(crate) slot: Option<usize>,
     pub(crate) path: Vec<Step>,
     /// How many of the path's steps a `ref` lent it through, a field or an item handed to a
     /// call or a `for ref` loop's turn on its own. The structs those steps pass through don't see
@@ -259,7 +264,7 @@ impl Place {
     pub(crate) fn then(&self, step: Step) -> Place {
         let mut path = self.path.clone();
         path.push(step);
-        Place { frame: self.frame, name: self.name.clone(), path, lent: self.lent }
+        Place { frame: self.frame, name: self.name.clone(), slot: self.slot, path, lent: self.lent }
     }
 
     /// The place a name whose `ref` lends it stands for: every struct along the way is the
@@ -529,12 +534,14 @@ impl Interp {
     }
 
     /// Where a name is bound: in this frame, or in the frames a nested function reads.
-    fn binding_of(&self, name: &str) -> Option<(usize, &Binding)> {
+    fn binding_of(&self, name: &str) -> Option<(usize, usize, &Binding)> {
         let mut at = self.cur;
         loop {
             let frame = self.frames.get(at)?;
-            if let Some((_, binding)) = frame.vars.iter().rev().find(|(bound, _)| bound == name) {
-                return Some((at, binding));
+            if let Some(slot) = frame.vars.iter().rposition(|(bound, _)| bound == name)
+                && let Some((_, binding)) = frame.vars.get(slot)
+            {
+                return Some((at, slot, binding));
             }
             let parent = frame.parent?;
             at = self.frames.iter().rposition(|frame| frame.id == parent)?;
@@ -549,11 +556,11 @@ impl Interp {
     /// The value a name holds, if it's bound.
     pub(crate) fn lookup(&self, name: &str, span: Span) -> Run<Option<Value>> {
         match self.binding_of(name) {
-            Some((_, Binding::Value(value))) => {
+            Some((_, _, Binding::Value(value))) => {
                 self.charge(value)?;
                 Ok(Some(value.clone()))
             }
-            Some((_, Binding::Ref(place))) => {
+            Some((_, _, Binding::Ref(place))) => {
                 let place = place.clone();
                 self.read_place(&place, span).map(Some)
             }
@@ -607,9 +614,9 @@ impl Interp {
     pub(crate) fn place_of(&mut self, expr: &'static Expr) -> Run<Option<Place>> {
         match &expr.kind {
             ExprKind::Name(name) => Ok(match self.binding_of(name) {
-                Some((_, Binding::Ref(place))) => Some(place.clone()),
-                Some((frame, Binding::Value(_))) => {
-                    Some(Place { frame, name: name.clone(), path: Vec::new(), lent: 0 })
+                Some((_, _, Binding::Ref(place))) => Some(place.clone()),
+                Some((frame, slot, Binding::Value(_))) => {
+                    Some(Place { frame, name: name.clone(), slot: Some(slot), path: Vec::new(), lent: 0 })
                 }
                 None => None,
             }),
@@ -629,8 +636,12 @@ impl Interp {
     fn root(&self, place: &Place) -> Run<&Value> {
         let frame =
             self.frames.get(place.frame).map_or_else(|| unsupported("a place outlived its frame"), Ok)?;
-        match frame.vars.iter().rev().find(|(bound, _)| *bound == place.name) {
-            Some((_, Binding::Value(value))) => Ok(value),
+        let held = match place.slot {
+            Some(slot) => frame.vars.get(slot),
+            None => frame.vars.iter().rev().find(|(bound, _)| *bound == place.name),
+        };
+        match held {
+            Some((bound, Binding::Value(value))) if *bound == place.name => Ok(value),
             _ => unsupported("a place whose name is gone"),
         }
     }
@@ -638,8 +649,12 @@ impl Interp {
     fn root_mut(&mut self, place: &Place) -> Run<&mut Value> {
         let frame =
             self.frames.get_mut(place.frame).map_or_else(|| unsupported("a place outlived its frame"), Ok)?;
-        match frame.vars.iter_mut().rev().find(|(bound, _)| *bound == place.name) {
-            Some((_, Binding::Value(value))) => Ok(value),
+        let held = match place.slot {
+            Some(slot) => frame.vars.get_mut(slot),
+            None => frame.vars.iter_mut().rev().find(|(bound, _)| *bound == place.name),
+        };
+        match held {
+            Some((bound, Binding::Value(value))) if *bound == place.name => Ok(value),
             _ => unsupported("a place whose name is gone"),
         }
     }

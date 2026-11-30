@@ -65,6 +65,29 @@ fn a_name_holds_its_own_value_and_ref_changes_yours() {
     );
 }
 
+/// A `ref` holds the place it was given, not a name to look up again, so a loop naming something
+/// the same after leaves it reaching what it did (Fable's oracle audit, finding 5). Before, the
+/// oracle found the loop's name instead: the first changed nothing, and the second stopped.
+#[test]
+fn a_ref_reaches_its_place_though_a_loop_names_something_the_same() {
+    prints(
+        "
+        def main(stdout: Stdout):
+            mut groups = [[1], [2]]
+            ref first = groups[0]
+            for groups in [[[9]]]:
+                first.append(len(groups))
+            stdout.print(groups)
+            mut rows = [[1], [2]]
+            for ref row in rows:
+                for rows in [[[5, 5]]]:
+                    row.append(len(rows))
+            stdout.print(rows)
+        ",
+        "[[1, 1], [2]]\n[[1, 1], [2, 1]]\n",
+    );
+}
+
 /// What a method is called on is read before its arguments, left to right, as
 /// `docs/decisions.md` says, and a closure before its own: an argument that changes it, like
 /// `tally.show(tally.grow())`, leaves the call made on it as it was. What it prints is what the

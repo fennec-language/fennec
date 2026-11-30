@@ -896,8 +896,7 @@ impl Interp {
             }
             StmtKind::With { value, names, body, lock: false } => self.with(value, names, body),
             StmtKind::Def(def) => {
-                let frame = self.frame_id();
-                let func = crate::value::Func::Nested { def, frame };
+                let func = self.nested_func(def, stmt.span)?;
                 self.bind(&def.name, Value::Func(Box::new(func)))
             }
             StmtKind::Lend { value, otherwise, .. } => self.lend(value, otherwise, stmt.span),
@@ -906,6 +905,27 @@ impl Interp {
             StmtKind::Continue => Err(Flow::Continue),
             StmtKind::Pass => Ok(()),
         }
+    }
+
+    /// A function written inside this one, holding the names around it that it reads as they are
+    /// here, as an arrow function does and as the compiled program does.
+    fn nested_func(&self, def: &'static fennec_syntax::FnDef, span: Span) -> Run<crate::value::Func> {
+        let mut reads = std::collections::BTreeSet::new();
+        fennec_syntax::read::in_function(def, &mut |seen| {
+            if let ExprKind::Name(name) = &seen.kind {
+                reads.insert(name.clone());
+            }
+        });
+        let mut captured = Vec::new();
+        for name in reads {
+            if name == def.name || def.params.iter().any(|param| param.name == name) {
+                continue;
+            }
+            if let Some(value) = self.lookup(&name, span)? {
+                captured.push((name, value));
+            }
+        }
+        Ok(crate::value::Func::Nested { def, frame: self.frame_id(), captured: Held::new(captured) })
     }
 
     /// An assignment, a declaration, a `shared` one, or a local `ref`.

@@ -2409,6 +2409,27 @@ fn a_source_used_twice_reads_each_union_member_it_is_given() {
     );
 }
 
+/// A nested `def` holds its own copy of each name around it that it reads, as the name is where
+/// it's written, as an arrow function does, and as the compiled program does (fennec#2827). One
+/// written on each turn of a loop and kept reads what the names held on its turn.
+#[test]
+fn a_nested_function_holds_what_it_reads_as_it_was_where_its_written() {
+    prints(
+        "
+        def main(stdout: Stdout):
+            mut getters: list[() -> int] = []
+            mut total = 0
+            for turn in range(3):
+                total += turn + 1
+                def get() -> int:
+                    return total
+                getters.append(get)
+            stdout.print([getter() for getter in getters])
+        ",
+        "[1, 3, 6]\n",
+    );
+}
+
 /// An error carries notes: `add_note` adds one and `notes()` reads them, and printing it shows
 /// none. A cleanup that fails for a failed block has its failure noted on the block's, as it
 /// prints, when it's a `fail` or a line whose whole value is a `?`, and the rest of the cleanup is

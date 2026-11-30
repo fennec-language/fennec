@@ -8,17 +8,17 @@ description: How Fennec runs close to Rust and builds almost instantly, with one
 
 <p class="lede">The design is simple: one optimizing backend, and a cache good enough that you rarely wait for it. What you run while you work is what you ship.</p>
 
-## Today
+## How it builds
 
 `fennec run` builds through LLVM one function at a time, and each function is cached by its content, so a change recompiles only what it touched. Where LLVM can't build a program yet, it says why, as `fennec build` does. `fennec build` always makes a native program through LLVM, and `--release` optimizes the whole program as one.
 
-In CI on 2026-11-07, release builds of the kernel suite ran at 96.3% of the speed of hand-written Rust twins on x86-64 Linux, and 101.6% on Arm macOS, by clock. That's the whole run of each program, startup included. A development build of one kernel took well under a second. The [benchmarks](/benchmarks/) have every number and how it's measured.
+Release builds of the kernel suite run close to hand-written Rust twins, and a development build of one kernel takes well under a second. The [benchmarks](/benchmarks/) have every number, the machines they're measured on, and how to run them again.
 
 ## One backend
 
-- **LLVM for everything,** with per-function optimization. It's the default today. There's no separate development engine and no tiering.
+- **LLVM for everything,** with per-function optimization. There's no separate development engine and no tiering.
 - **Whole-program optimization only in `--release`.** It's the one step that sees everything at once, so it's the one step you opt into.
-- **No JIT and no interpreter.** Everything builds through LLVM, so a program either builds natively or is refused, with the reason. The commit before they went has a tag.
+- **No JIT and no interpreter.** Everything builds through LLVM, so a program either builds natively or is refused, with the reason.
 
 ## One store
 
@@ -32,7 +32,7 @@ Everything Fennec keeps between commands is in one store per machine, in `~/.fen
 
 ## What the language hands the optimizer
 
-These come from the design, so they apply whichever backend runs:
+These come from the design:
 
 - A `ref` parameter is known to be the only way to reach its data, which most languages can't prove.
 - No garbage collector.

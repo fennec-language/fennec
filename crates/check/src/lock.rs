@@ -112,6 +112,7 @@ impl FnCx<'_> {
             shown.join(" and "),
             if shown.len() == 1 { "is" } else { "are" }
         ));
+        self.no_generator_across(body);
         self.push(false);
         for (held, ty) in names.iter().zip(inner) {
             self.declare_as(&held.name, ty, held.is_mut, Origin::Locked, held.span);
@@ -120,6 +121,26 @@ impl FnCx<'_> {
         self.pop();
         self.lock = outer;
         flow
+    }
+
+    /// Refuses a name from around a lock that holds a generator, read or set inside it: what a
+    /// lock body reads from around it is taken in, and what it sets given back, and a generator
+    /// partway through running can't be (#2781). One made and used inside the block is fine.
+    fn no_generator_across(&mut self, body: &[Stmt]) {
+        let mut named: Vec<(String, Span)> = Vec::new();
+        fennec_syntax::read::in_stmts(body, &mut |expr| {
+            if let ExprKind::Name(name) = &expr.kind
+                && !named.iter().any(|(had, _)| had == name)
+            {
+                named.push((name.clone(), expr.span));
+            }
+        });
+        for (name, at) in named {
+            let Some((ty, _)) = self.lookup(&name) else { continue };
+            if self.holds_generator(&self.checker.settled(&ty), &mut Vec::new()) {
+                self.error(crate::messages::generator_across_a_lock(&name, at));
+            }
+        }
     }
 
     /// Refuses a `lock` that names one value twice, by the same name or the same path, as

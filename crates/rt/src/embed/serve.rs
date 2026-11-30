@@ -2095,6 +2095,19 @@ impl TurnPark {
     }
 }
 
+/// Parks this task until what it hands out (`hand_out`) is called, from any thread: for a task
+/// waiting for room in its output's queue (see `writer`). Gives back false at once when it can't
+/// park, and true once it's woken, or once `hand_out` says there's no need to wait after all. What
+/// it waits for is a reader outside the program, so it leaves no note for the deadlock check, and a
+/// stop doesn't cut it short: what it printed still goes out.
+pub(crate) fn park_until_woken(hand_out: impl FnOnce(Box<dyn FnOnce() + Send>) -> bool) -> bool {
+    let Some(park) = TurnPark::here() else { return false };
+    if hand_out(park.waker()) {
+        let _ = park_through_a_stop(park.token, None);
+    }
+    true
+}
+
 /// Parks this task on `token` until `wake_token` is sent it, whatever it's told meanwhile: a stop
 /// wakes it, as cancelled, without failing it. For a task waiting for work it handed to other
 /// threads, which read what it lent them until they've finished. A `stuck` wait, a waiting

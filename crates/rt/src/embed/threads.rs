@@ -444,7 +444,7 @@ fn next_index(next: &AtomicU16) -> Option<u16> {
 /// program stops rather than give two threads one number.
 pub fn take_index() -> u16 {
     let Some(index) = next_index(&NEXT) else {
-        super::write_kept_output();
+        super::write_all_output();
         let _ = writeln!(
             std::io::stderr(),
             "error: more than {LAST_INDEX} threads asked for a number of their own\n  \

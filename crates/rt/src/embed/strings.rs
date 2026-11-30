@@ -687,7 +687,7 @@ pub extern "C" fn contains(whole: i64, part: i64) -> i8 {
 
 /// Prints a string as `stdout.print` shows it.
 pub extern "C" fn print(address: i64) {
-    attempt(|state: &mut State| {
+    super::printing(|state: &mut State| {
         let printed = text(state, address).unwrap_or_default();
         super::io::write(state, &printed)
     });

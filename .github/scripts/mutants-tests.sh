@@ -30,9 +30,37 @@
 #   .github/scripts/mutants-tests.sh --diff changes.diff
 #
 # With `--diff`, the packages are those whose files the diff changes.
+#
+# `fennec-fuzz` is the tests' oracle, and its own tests are a mutant's whole set there: nothing
+# depends on it, so `fennec`'s tests can't catch one, and they aren't added for it. Its own tests
+# are 115 and took 423 s on the Mac, two at a time (2026-11-29), most of it the program writers'
+# (`generate::` and `programs::`). With `--diff`, a mutant in one of its files runs that file's
+# tests, those of the files that name it, and the kept inputs' (`tests/kept.rs`), which run each
+# target on what it found and a short run of each: for `http_rules.rs`, about a minute. #2771's
+# 91 mutants there each ran all of them and `fennec`'s set, about 8 minutes, and its job was
+# cancelled at 120 minutes with no verdict. A change to `main.rs`, which every file is reached
+# through, runs all of them.
 set -euo pipefail
 here="$(cd "$(dirname "$0")/../.." && pwd)"
+fuzz='package(fennec-fuzz)'
 if [ "${1:-}" = --diff ]; then
+  # Each changed file of `fennec-fuzz`'s, as the module it's in: `http_rules.rs` and
+  # `programs/ast.rs` are `http_rules` and `programs`.
+  changed=$(sed -n 's#^+++ b/crates/fuzz/src/\([^/.]*\).*#\1#p' "$2" | sort -u)
+  if [ -n "$changed" ] && ! grep -qx main <<< "$changed"; then
+    modules=$changed
+    while read -r module; do
+      # The files that name it, which a mutant in it can reach through.
+      named=$(grep -rlE "(^|[^a-z0-9_])$module::" "$here/crates/fuzz/src" | sed "s#^$here/crates/fuzz/src/\([^/.]*\).*#\1#") || true
+      modules+=$'\n'$named
+    done <<< "$changed"
+    # `main.rs`'s own tests are its `tests` module.
+    modules=$(awk '$0 == "main" { $0 = "tests" } NF' <<< "$modules" | sort -u | paste -sd '|' -)
+    fuzz="(package(fennec-fuzz) & (binary(kept) | test(/^($modules)::/)))"
+  elif [ -z "$changed" ]; then
+    # Only its kept inputs or tests changed.
+    fuzz='(package(fennec-fuzz) & binary(kept))'
+  fi
   # A package is a folder under `crates/` with a `Cargo.toml`, named by its `name =`.
   # Read whole first: from `< <( )`, a diff that couldn't be read was lost, and gave no packages.
   folders=$(sed -n 's#^+++ b/crates/\([^/]*\)/.*#\1#p' "$2" | sort -u)
@@ -71,12 +99,33 @@ end_to_end+=' | test(=cli::what_goes_into_a_kits_value_after_its_built_is_handed
 end_to_end+=' | test(=cli::functions_handles_and_failures_a_kit_is_handed_count_whatever_holds_them)'
 end_to_end+=' | test(=cli::a_function_that_calls_itself_handed_to_a_kit_checks)'
 end_to_end+=' | test(=cli::update_narrows_and_only_update_accept_widens)'
-filter="(package(fennec) & (kind(lib) | $end_to_end))"
-built=fennec
+built=()
+filters=()
+end_to_end_too=0
 for package in "$@"; do
-  [ "$package" != fennec ] || continue
-  filter="package($package) | $filter"
-  built="$package,$built"
+  case "$package" in
+    fennec) end_to_end_too=1 ;;
+    fennec-fuzz)
+      built+=(fennec-fuzz)
+      filters+=("$fuzz")
+      ;;
+    *)
+      built+=("$package")
+      filters+=("package($package)")
+      end_to_end_too=1
+      ;;
+  esac
 done
-echo "$built"
-echo "$filter"
+if [ "$end_to_end_too" -eq 1 ] || [ ${#built[@]} -eq 0 ]; then
+  built+=(fennec)
+  filters+=("(package(fennec) & (kind(lib) | $end_to_end))")
+fi
+(
+  IFS=,
+  echo "${built[*]}"
+)
+joined=${filters[0]}
+for more in "${filters[@]:1}"; do
+  joined+=" | $more"
+done
+echo "$joined"

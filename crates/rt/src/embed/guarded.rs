@@ -357,6 +357,14 @@ fn copy_of(
         return Ok(address);
     }
     let block = state.heap.block(address).ok_or_else(|| lost(address))?;
+    // A `shared` value with plain locks, in a program with no other threads, is a block: every
+    // copy of a handle to it reaches the one value, as a handle with threads does, so it's taken as
+    // it is, with one more owner. Copied, a message's receiver wrote to a value of its own, and the
+    // sender never saw it (#2890).
+    if super::heap::shape_word(block).is_some_and(|shape| state.tables.cells.contains(&shape)) {
+        bump(state, address);
+        return Ok(address);
+    }
     let kept = match how {
         Copying::ForReaders => everyone_finds(state, address),
         Copying::ForTask => false,

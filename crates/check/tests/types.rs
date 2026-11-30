@@ -835,6 +835,55 @@ fn every_case_field_is_checked_whether_anything_uses_the_case_or_not() {
     );
 }
 
+/// A default that builds its own type, or one whose default builds it back, would need a value
+/// made before each one, without end (fennec#2832). One that gives the field that comes back,
+/// or leaves it optional and `None`, ends.
+#[test]
+fn a_default_that_builds_itself_without_end_is_refused() {
+    let endless =
+        |at: &str| format!("`{at}`'s default builds a value whose defaults build another, without end");
+    let itself = problems(&crate::dedent(
+        "
+        struct Node:
+            value = 0
+            next = Node()
+
+        def main(stdout: Stdout):
+            stdout.print(Node().value)
+        ",
+    ));
+    assert_eq!(itself.len(), 1, "{itself:?}");
+    assert!(itself[0].starts_with(&endless("Node.next")), "{itself:?}");
+    let each_other = problems(&crate::dedent(
+        "
+        struct Ping:
+            pong = Pong()
+
+        struct Pong:
+            ping = Ping()
+
+        def main(stdout: Stdout):
+            stdout.print(1)
+        ",
+    ));
+    assert_eq!(each_other.len(), 2, "{each_other:?}");
+    let ended = problems(&crate::dedent(
+        "
+        struct Node:
+            value = 0
+            next: Node? = None
+
+        struct Pair:
+            first = Node(next=None)
+            second = Node(value=1, next=None)
+
+        def main(stdout: Stdout):
+            stdout.print(Pair().first.value)
+        ",
+    ));
+    assert_eq!(ended, Vec::<String>::new());
+}
+
 #[test]
 fn a_case_field_default_has_to_fit_its_type() {
     let program = "

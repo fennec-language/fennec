@@ -1104,12 +1104,13 @@ fn open_narrowed(kept: &str) -> Result<cap_std::fs::Dir, Fail> {
             Err(err) => {
                 let found = cap_std::fs::Dir::from_std_file(here).symlink_metadata(name);
                 if found.is_ok_and(|found| found.file_type().is_symlink()) {
-                    let whole = crate::limits::whole_folder(kept);
+                    // Its folder isn't named: its whole path says where the program runs, and whose
+                    // it is, to whatever was handed this `Fs` (`limits::narrowed`).
                     return Err(Fail::permission_denied(
                         "",
-                        format!(
-                            "a folder on the way to `{whole}` is a link now, and this Fs follows no link to its folder"
-                        ),
+                        "a folder on the way to this Fs's folder is a link now, and this Fs follows no link to \
+                         its folder"
+                            .to_owned(),
                     ));
                 }
                 return Err(Fail::from(err));

@@ -1,0 +1,94 @@
+## `shared` values held in lists: appended under a lock, gathered under each one's own lock, read
+## by another task, and appended by two tasks that each hold the other's lock. Appending a `shared`
+## value only holds it, so it takes no lock of its own: one taken there would wait on the other
+## task's lock, and hold its block a step past the lock it's written in.
+from std.concurrent import Crashed
+
+struct Room:
+    name: str
+    open: bool
+    count: int
+
+struct Hub:
+    rooms: list[shared Room]
+    names: list[str]
+    last: str
+    all: list[str]
+    count: int
+
+## Notes a room and who joined it, under the hub's lock: what's stored last stays in the hub.
+def joined(hub: shared Hub, room: shared Room, name: str, names: list[str]):
+    lock hub as ref current:
+        current.names.append(name)
+        current.rooms.append(room)
+        current.last = name
+        current.count += len(names)
+        current.rooms.append(room)
+        current.all = names
+
+## How many rooms the hub holds, from a copy taken under its lock.
+def rooms_in(hub: shared Hub) -> int:
+    mut rooms: list[shared Room] = []
+    lock hub as current:
+        rooms = current.rooms
+    return len(rooms)
+
+## Adds a name to the hub's names, and changes its first, under its lock.
+def added(hub: shared Hub, who: str):
+    lock hub as ref current:
+        current.names.append(f"{who}, long enough to need a block of its own")
+        current.names[0] = f"changed by {who}"
+
+## Holds the room in a list of its own, under the hub's lock, again and again.
+def noted_room(hub: shared Hub, room: shared Room, turns: int):
+    mut kept: list[shared Room] = []
+    for turn in range(turns):
+        lock hub as ref current:
+            kept.append(room)
+            current.count += 1
+        if len(kept) > 4:
+            kept.clear()
+
+## Holds the hub in a list of its own, under the room's lock, again and again.
+def noted_hub(hub: shared Hub, room: shared Room, turns: int):
+    mut kept: list[shared Hub] = []
+    for turn in range(turns):
+        lock room as ref current:
+            kept.append(hub)
+            current.count += 1
+        if len(kept) > 4:
+            kept.clear()
+
+def main(stdout: Stdout) fails Crashed:
+    # A `parallel` makes the program's locks real ones, taken across threads.
+    stdout.print(sum(n for n in parallel([1, 2])))
+    shared room = Room(name="a room", open=True, count=0)
+    shared shut = Room(name="a shut room", open=False, count=0)
+    shared hub = Hub(rooms=[], names=[], last="nothing yet", all=[], count=0)
+    joined(hub, room=room, name="Ada", names=["Ada", "Grace"])
+    lock hub as current:
+        stdout.print(current.last, current.names, current.all, current.count, len(current.rooms))
+    # Each room under its own lock, and the open ones gathered.
+    mut open: list[shared Room] = []
+    for each in [room, shut]:
+        lock each as current:
+            if current.open:
+                open.append(each)
+    stdout.print(len(open))
+    # Another task reads what the hub holds, and two more add to its names.
+    with launch(() => stdout.print(rooms_in(hub)))?:
+        pass
+    with launch(() => added(hub, who="a task"))?:
+        pass
+    with launch(() => added(hub, who="another task"))?:
+        pass
+    lock hub as current:
+        stdout.print(current.names)
+    # Two tasks, each holding one lock while it holds the other value.
+    with launch(() => noted_room(hub, room=room, turns=2000))?:
+        with launch(() => noted_hub(hub, room=room, turns=2000))?:
+            pass
+    lock hub as current:
+        stdout.print(current.count)
+    lock room as current:
+        stdout.print(current.count)

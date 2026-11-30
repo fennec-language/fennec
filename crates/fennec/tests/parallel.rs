@@ -1424,6 +1424,65 @@ fn a_task_s_comprehensions_run_their_pieces_at_once_as_main_s_do() -> std::io::R
     Ok(())
 }
 
+/// What `task_loops.fen` prints for each place it makes its loops from, less the place.
+const TASK_LOOPS: &str = "\
+piece 0 heard 7\n\
+heard [7, 1]\n\
+12 a greeting long enough to need a block of its own, name 0 a greeting long enough to need a block of its own, name 11\n\
+a greeting long enough to need a block of its own, unit 0 4\n\
+a greeting long enough to need a block of its own\n";
+
+/// A launched task's loops over `parallel` hand their pieces to the workers, as `main`'s do, while
+/// the task parks: a `for` and three `for ref`s print the same from `main` and from a task, at 1, 4
+/// and 16 threads, stressed and not. The first two loops' pieces only both end when they run at
+/// once: the first waits for what the second sends. A task once ran a loop's pieces itself, one
+/// after another, so the first waited for a send that never came, and the program stopped as a
+/// deadlock (#1802).
+///
+/// The pieces read a copy of what they capture, as a comprehension's do. A `for ref`'s write their
+/// items into the copy's list, which the task's list takes back: the strings they wrote are the
+/// list's afterwards, and nothing's left live, neither the copy nor the list's old items.
+#[test]
+fn a_task_s_loops_run_their_pieces_at_once_as_main_s_do() -> std::io::Result<()> {
+    if !ready() || !threads_runtime_built() {
+        return Ok(());
+    }
+    let dir = fennec_temp::Temp::at(
+        std::env::temp_dir().join(format!("fennec-parallel-task-loops-{}", std::process::id())),
+    );
+    std::fs::create_dir_all(&dir)?;
+    let source = include_str!("fixtures/workers/task_loops.fen");
+    let built = build_on_threads(&dir, source, "task_loops")?;
+    for (threads, stressed) in
+        [("1", false), ("4", false), ("16", false), ("1", true), ("4", true), ("16", true)]
+    {
+        let mut run = Command::new(&built);
+        run.env("FENNEC_THREADS", threads).env("FENNEC_COUNTS", "1");
+        if stressed {
+            run.env("FENNEC_PARALLEL_STRESS", "1");
+        }
+        let ran = run.output_within()?;
+        let how = format!("on {threads} threads, stressed: {stressed}");
+        let said = String::from_utf8_lossy(&ran.stderr);
+        assert_eq!(ran.status.code(), Some(0), "{how}: {said}");
+        assert!(said.contains(" live 0"), "{how} left blocks live: {said}");
+        let printed = String::from_utf8_lossy(&ran.stdout);
+        let from = |place: &str| {
+            let mut lines: Vec<&str> =
+                printed.lines().filter_map(|line| line.strip_prefix(place)?.strip_prefix(' ')).collect();
+            lines.sort_unstable();
+            lines.join("\n")
+        };
+        let mut wanted: Vec<&str> = TASK_LOOPS.lines().collect();
+        wanted.sort_unstable();
+        assert_eq!(from("main"), wanted.join("\n"), "from main, {how}");
+        assert_eq!(from("task"), from("main"), "from a task, {how}");
+        assert!(printed.ends_with("done\n"), "{how}: {printed}");
+    }
+    std::fs::remove_dir_all(&dir)?;
+    Ok(())
+}
+
 /// The pieces of a comprehension take owners of what they capture while they hold a write lock,
 /// odd pieces one lock and even ones another, so two do it at once. From a task they read a copy
 /// the task made for them, and a piece holding a lock leaves that copy's counts to the runtime, as

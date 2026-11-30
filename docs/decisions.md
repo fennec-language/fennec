@@ -1248,6 +1248,9 @@ The build lanes make this one general piece that undoes the writes in a block. O
 **`server.serve` takes one handler type, `(Request) -> Response fails E`.** A `Router` is served as `server.serve((request) => router.respond(request))`. This replaces `Router | (Request) -> Response`, the union `serve` took. A method given as a value, as `serve(router.respond)`, is for after launch. Chris decided this on 2026-11-28.
 *Why:* One type is one thing to learn and one thing for the checker and the compiler to carry. A union with a function member, passed on through a program's own functions, needed its own rules in both, for a shape a one-line arrow writes as well.
 
+**`std.net` builds a response with `text_response(text, status=200)` and `json_response(value, status=200)`.** Both are plain functions. `text_response` sends `text` as `text/plain; charset=utf-8`, and `json_response` writes `value` as `json.dumps` does, with `content-type: application/json`. They aren't methods called `Response.text` or `Response.json`, which already read a response's body. Chris decided this on 2026-11-29.
+*Why:* A handler's commonest answers each take one line, with the right `content-type`, rather than a `Response` with its headers and an `encode()` written out each time.
+
 **A crash in a server task stays in that task.** A runtime failure in a task of `parallel(server)` ends that task and closes its connection, and the server goes on, as under `std.net`. A crash inside a `ref` lock rolls back that lock's writes first, as under Concurrency.
 *Why:* One bad index in one request shouldn't drop every connection. Tasks don't share state a failure could corrupt, which makes containment unusually safe here.
 

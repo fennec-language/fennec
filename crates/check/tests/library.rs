@@ -384,7 +384,7 @@ fn json_and_toml_are_called_the_right_way() {
         [
             "a TOML document is a table, so `toml.dumps` needs a dict or a struct, not an int @ 1",
             "`toml.dumps` has no parameter called `indent` @ 2",
-            "TOML has no None, so it can write one only as a field's value @ dumps({'a': [None, 1]})",
+            "TOML has no None, so it can write one only as a field's value @ dumps({\"a\": [None, 1]})",
         ]
     );
 }

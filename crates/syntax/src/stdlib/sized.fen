@@ -371,14 +371,14 @@ extend f32:
     def parse(text: str) -> f32 fails InvalidValue:
         return f32(text)?
 
-    ## Whether it's NaN, the one `f32` that isn't equal to itself, as a float's `is_nan` says.
+    ## Whether it's NaN, as a float's `is_nan` says: widened to a float, which keeps a NaN one.
     ##
     ## ```fennec
     ## assert f32.parse("nan")?.is_nan()
     ## assert not f32(1.5).is_nan()
     ## ```
     def is_nan(self) -> bool:
-        return self != self
+        return float(self).is_nan()
 
     ## Writes the `f32` for `json.dumps`, `pack.dumps` and the rest, which call it: as the `f32`
     ## it is, so JSON writes its own shortest text and `std.pack` its 4 bytes.

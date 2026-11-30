@@ -1028,7 +1028,7 @@ def echo(conn: Connection) fails NetError:
         conn.write(f"{line}\n")?
 ```
 - **TCP:** `net.connect(host, port)` gives a `Connection`, and `net.listen(port)` gives a server whose items are connections. A server listens on `127.0.0.1`, this machine only, unless `host="0.0.0.0"` opens it to the network (decided 2026-11-30). `tls=True` on `connect`, or a `Certificate` as `tls=` on `listen`, makes them TLS, and `conn.start_tls(host)` upgrades a plain connection. Both are used in a `with` block, which closes them. A connection has `read(n)`, which gives up to `n` bytes and empty bytes at the end, `read_line()`, which gives `None` at the end, `lines()`, `write(data)`, taking `bytes` or `str`, and `peer`, the other side's address.
-- **UDP:** `net.udp(port=9001)` gives a socket whose items are `Packet(data, sender)`, and `send_to(data, address)` answers. It binds `127.0.0.1` too, unless `host="0.0.0.0"`.
+- **UDP:** `net.udp(port=9001)` gives a socket whose items are `Packet(data, sender)`, and `send_to(data, address)` answers. On a port named it binds `127.0.0.1`, unless `host="0.0.0.0"`, and on port 0 every address.
 - **A failing connection is handled in its own round,** as in `main` above, since a failure that passes up ends the loop. A crash, like overflow, ends only that task and closes its connection, and the server goes on. This is the containment recorded under Concurrency.
 - **Shared state** between connections is a `shared` value made in `main` and passed down, and one task hands work to another through a channel, as under Concurrency.
 
@@ -1049,7 +1049,7 @@ def weather(net: Net, city: str) -> Weather fails NetError:
 **Every call that waits takes `timeout=`, a `Duration`.** Connecting and HTTP requests stop after 30 seconds unless told otherwise, so nothing hangs forever by accident. Reads on an open connection wait as long as it takes unless given a timeout, since a server waits on idle clients.
 *Why:* Python's `requests` has no default timeout, and hung clients are among the most common bugs it causes.
 
-**Every bind defaults to this machine, `127.0.0.1`, unless it's told otherwise (2026-11-30).** `net.listen(port)`, and so `server.serve`, and `net.udp()` take `host=`, an address of this machine: `127.0.0.1` unless given, and `"0.0.0.0"` for every address it has. `"localhost"` is taken as `127.0.0.1`, as people write it, and any other name is refused. Before this, every server and UDP socket bound every address.
+**A server binds this machine only, `127.0.0.1`, unless it's told otherwise (2026-11-30).** `net.listen(port)`, and so `server.serve`, and `net.udp(port=...)` take `host=`, an address of this machine: `127.0.0.1` unless given, and `"0.0.0.0"` for every address it has. A UDP socket on port 0 is a client, so it binds every address as before, as any outgoing socket does: on `127.0.0.1` it couldn't send to the network at all. A TCP listener is always a server, port 0 too. `"localhost"` is taken as `127.0.0.1`, as people write it, and any other name is refused. Before this, every server bound every address.
 *Why:* A server started to try something out shouldn't be open to whatever network the machine is on. Opening one to the network is a choice, written where the server is. In a container, or behind a proxy on another machine, a server needs `host="0.0.0.0"`, and the guide says so.
 
 **Network failures are one error, `NetError`, with a case for each way it fails:**

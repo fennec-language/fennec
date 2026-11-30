@@ -516,6 +516,58 @@ def main(net: Net, stdout: Stdout):
     )
 }
 
+/// The address this machine would send from to reach the network: one of its own that isn't
+/// loopback. A UDP socket's `connect` only picks the route, and sends nothing.
+fn this_machines_other_address() -> std::net::IpAddr {
+    let socket = std::net::UdpSocket::bind(("0.0.0.0", 0)).unwrap();
+    // 192.0.2.1 is kept for documentation (RFC 5737), so nothing's there to hear it.
+    socket.connect(("192.0.2.1", 9)).expect("this machine has no route to the network");
+    let address = socket.local_addr().unwrap().ip();
+    assert!(!address.is_loopback() && !address.is_unspecified(), "no address but loopback: {address}");
+    address
+}
+
+/// A UDP socket on port 0 is a client, bound to every address: it sends to this machine's
+/// non-loopback address and hears the answer. One on a port named is a server, bound to
+/// `127.0.0.1`, so a packet to it at that address isn't heard, until `host="0.0.0.0"` opens it.
+/// The packet that isn't heard goes from a socket of its own, as Windows tells the socket that
+/// sent it that nothing was there.
+#[test]
+fn a_udp_client_reaches_the_network_and_a_udp_server_only_this_machine_natively() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let other = this_machines_other_address().to_string();
+    let port = std::net::UdpSocket::bind(("0.0.0.0", 0))?.local_addr()?.port().to_string();
+    let source = "from std.net import NetError, UdpSocket
+
+def heard(socket: UdpSocket) -> str:
+    packet = socket.receive(timeout=1s) except why:
+        return \"nothing\" if why.message().startswith(\"gave up\") else why.message()
+    return f\"{len(packet.data)} bytes\"
+
+def main(net: Net, stdout: Stdout) fails NetError:
+    with net.udp(port=PORT)? as server:
+        with net.udp()? as prober:
+            prober.send_to(\"one\", \"OTHER:PORT\")?
+        stdout.print(f\"named, from off loopback: {heard(server)}\")
+    with net.udp()? as client:
+        with net.udp(port=PORT, host=\"0.0.0.0\")? as server:
+            client.send_to(\"two!\", \"OTHER:PORT\")?
+            packet = server.receive(timeout=5s)?
+            stdout.print(f\"named on 0.0.0.0 heard {len(packet.data)} bytes\")
+            server.send_to(\"back\", packet.sender)?
+            stdout.print(f\"port 0 heard back: {heard(client)}\")
+"
+    .replace("OTHER", &other)
+    .replace("PORT", &port);
+    prints_in_both_builds(
+        "udp_hosts",
+        &source,
+        "named, from off loopback: nothing\nnamed on 0.0.0.0 heard 4 bytes\nport 0 heard back: 4 bytes\n",
+    )
+}
+
 /// The server's answers reach a client that's still sending when it's refused. A refused request's answer, here a 413 while the body is still coming, isn't lost to a
 /// reset: closing with what the client sent unread resets the connection, which throws away what
 /// the client hadn't read yet, the answers before too. Found by fuzzing the

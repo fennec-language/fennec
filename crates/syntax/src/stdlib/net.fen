@@ -1,7 +1,7 @@
 ## `std.net`: the network, through the `Net` capability, which `main` names like `Fs`. Every
 ## call waits until it's done, with no `async`: a server gives each connection its own
 ## `parallel` task. `net.connect(host, port)` gives a `Connection` and `net.listen(port)` a
-## `Server`, on `127.0.0.1` unless `host="0.0.0.0"` opens it to the network, as for `net.udp`, and
+## `Server`, on `127.0.0.1` unless `host="0.0.0.0"` opens it to the network, and
 ## `server.serve(respond)` answers HTTP with a function. Connecting gives up after
 ## 30 seconds unless `timeout=` says otherwise.
 ##
@@ -253,11 +253,13 @@ export struct Net:
         server.close()
 
     ## A UDP socket on `port`, or on a port the system picks for 0, lent for a `with` block and
-    ## closed when it ends. It's bound to `host` as a server is: `127.0.0.1` by default, so it hears
-    ## only programs on this machine, and sends only to them. `host="0.0.0.0"` opens it to the
-    ## network, both ways.
-    def udp(self, port = 0, host = "127.0.0.1") -> with UdpSocket fails NetError:
-        socket = self._udp(port, host)?
+    ## closed when it ends. One on port 0 is a client, so it's bound to every address, `0.0.0.0`,
+    ## and talks to the network as any outgoing socket does. One on a port named is a server, so
+    ## it's bound to `127.0.0.1`, and hears only programs on this machine, as `net.listen` does.
+    ## `host=` says which address either way: `host="0.0.0.0"` opens a server to the network.
+    def udp(self, port = 0, host: str? = None) -> with UdpSocket fails NetError:
+        bound = host else ("0.0.0.0" if port == 0 else "127.0.0.1")
+        socket = self._udp(port, bound)?
         lend socket except:
             socket.close()
         socket.close()

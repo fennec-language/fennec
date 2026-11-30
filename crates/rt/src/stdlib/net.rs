@@ -3473,9 +3473,9 @@ pub(crate) mod tests {
         address
     }
 
-    /// A server and a UDP socket bind `127.0.0.1` unless they're given `host=` (decided
-    /// 2026-11-30): from another address of this machine nothing reaches them, and with
-    /// `host="0.0.0.0"` that address does. `localhost` is `127.0.0.1`, any other name stops the
+    /// A server binds `127.0.0.1` unless it's given `host=` (decided 2026-11-30), as a UDP
+    /// socket on a port named does: from another address of this machine nothing reaches either
+    /// on `127.0.0.1`, and on `0.0.0.0` that address does. `localhost` is `127.0.0.1`, any other name stops the
     /// program, and an address that isn't this machine's fails, saying so.
     #[test]
     fn a_server_listens_on_this_machine_only_unless_its_given_a_host() {

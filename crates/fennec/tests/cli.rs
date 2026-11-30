@@ -6405,10 +6405,25 @@ def main(stdout: Stdout):\n    mut at = 0\n    for step in range(7):\n        at
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// A run's own file, named for its process, and the file holding its program. On macOS, which holds
+/// each new file's first launch, the run's file is a link to the program every run of it shares;
+/// anywhere else it's the run's own copy, and both are that one file (`fennec_owns`).
+#[cfg(unix)]
+fn run_and_program(work: &Path, process: u32) -> Option<(PathBuf, PathBuf)> {
+    let start = format!("fennec-run-{process}-");
+    let own = std::fs::read_dir(work).ok()?.flatten().map(|entry| entry.path()).find(|path| {
+        path.file_name().and_then(|name| name.to_str()).is_some_and(|name| name.starts_with(&start))
+    })?;
+    let program =
+        if own.is_symlink() { work.join(std::fs::read_link(&own).ok()?.file_name()?) } else { own.clone() };
+    Some((own, program))
+}
+
 /// A run a long while between being given its program and starting it, as on a machine that slept,
-/// still starts it (#2743). By then its own sweep is due, and the program kept for every run of it,
-/// which its link leads to, is older than a sweep's ten minutes: the sweep spared the link and took
-/// the program. The run is held there, and the kept program and the last sweep's mark made old.
+/// still starts it (#2743). By then its own sweep is due, and the file holding its program is older
+/// than a sweep's ten minutes: on macOS the program kept for every run of it, which its link leads
+/// to, and the sweep spared the link and took the program. The run is held there, and its program
+/// and the last sweep's mark made old.
 #[cfg(unix)]
 #[test]
 fn a_run_long_between_given_and_started_still_starts_its_program() {
@@ -6444,19 +6459,10 @@ fn a_run_long_between_given_and_started_still_starts_its_program() {
     }
     assert!(waiting.exists(), "the run never got to starting its program");
     let work = home.join("work");
-    let kept: Vec<PathBuf> = std::fs::read_dir(&work)
-        .unwrap()
-        .flatten()
-        .map(|entry| entry.path())
-        .filter(|path| {
-            path.file_name()
-                .and_then(|name| name.to_str())
-                .is_some_and(|name| name.starts_with("fennec-run-kept-"))
-        })
-        .collect();
-    let [kept] = kept.as_slice() else { panic!("not one kept program beside the runs: {kept:?}") };
+    let (own, program) = run_and_program(&work, paused.id()).expect("the run's own file");
+    assert_eq!(own.is_symlink(), cfg!(target_os = "macos"), "{}", own.display());
     let hours_ago = std::time::SystemTime::now() - std::time::Duration::from_hours(1);
-    std::fs::File::open(kept).unwrap().set_modified(hours_ago).unwrap();
+    std::fs::File::open(&program).unwrap().set_modified(hours_ago).unwrap();
     let swept = work.join("fennec-swept");
     let long_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(120);
     std::fs::write(&swept, b"").unwrap();
@@ -6470,11 +6476,11 @@ fn a_run_long_between_given_and_started_still_starts_its_program() {
 }
 
 /// A program that runs for hours keeps its file where it was (#2743): while its process runs, its
-/// link stays, however old, and so does the program kept for every run of it that the link leads
-/// to, through another run's sweep of what old runs left and a cleanup of the work folder. So a
+/// own file stays, however old, and so does the file holding its program, through another run's
+/// sweep of what old runs left and a cleanup of the work folder. On macOS those are its link and
+/// the program kept for every run of it; elsewhere both are its own copy (`run_and_program`). So a
 /// program that looks itself up, as `/proc/self/exe` or a debugger does, finds itself. Here the
-/// program waits on its input while its link and kept program are made two hours old, and the
-/// last sweep's mark too.
+/// program waits on its input while both are made two hours old, and the last sweep's mark too.
 #[cfg(unix)]
 #[test]
 fn a_running_program_keeps_its_file_however_long_it_runs() {
@@ -6487,7 +6493,7 @@ fn a_running_program_keeps_its_file_however_long_it_runs() {
     write_kit(&kit, "k", "", &[("main.fen", waits)]).unwrap();
     std::fs::write(dir.join("other.fen"), "def main(stdout: Stdout):\n    stdout.print(\"other\")\n")
         .unwrap();
-    // Run before, so the program is kept, and the run's own name is a link to it.
+    // Run before, so the program is kept, and on macOS the run's own name is a link to it.
     for _ in 0..2 {
         let ran = run_held(&kit, &home, &[]).unwrap();
         assert!(ran.status.success(), "{}", text(&ran.stderr));
@@ -6510,19 +6516,9 @@ fn a_running_program_keeps_its_file_however_long_it_runs() {
     let mut first = String::new();
     std::io::BufRead::read_line(&mut said, &mut first).unwrap();
     assert_eq!(first, "started\n", "the program didn't start");
-    // Its link, named for its process, which it became, and the kept program it leads to.
+    // Its own file, named for its process, which it became, and the file holding its program.
     let work = home.join("work");
-    let link = std::fs::read_dir(&work)
-        .unwrap()
-        .flatten()
-        .map(|entry| entry.path())
-        .find(|path| {
-            path.file_name()
-                .and_then(|name| name.to_str())
-                .is_some_and(|name| name.starts_with(&format!("fennec-run-{}-", running.id())))
-        })
-        .expect("the running program's link");
-    let kept = work.join(std::fs::read_link(&link).unwrap().file_name().unwrap());
+    let (link, kept) = run_and_program(&work, running.id()).expect("the running program's file");
     let two_hours_ago = std::time::SystemTime::now() - std::time::Duration::from_hours(2);
     let since = two_hours_ago.duration_since(std::time::UNIX_EPOCH).unwrap();
     let at = rustix::fs::Timespec {
@@ -6547,8 +6543,8 @@ fn a_running_program_keeps_its_file_however_long_it_runs() {
     // Another run's sweep of what old runs left, and a cleanup of the work folder.
     in_home(&["run", "other.fen"]);
     in_home(&["cache", "clean"]);
-    assert!(link.is_symlink(), "a running program's link went");
-    assert!(kept.is_file(), "the program a running program's link leads to went");
+    assert!(link.symlink_metadata().is_ok(), "a running program's own file went");
+    assert!(kept.is_file(), "the file holding a running program went");
     running.stdin.as_mut().unwrap().write_all(b"one\n").unwrap();
     drop(running.stdin.take());
     let ended = running.wait_with_output().unwrap();

@@ -22078,6 +22078,64 @@ def main(net: Net, fs: Fs, stdout: Stdout):
     Ok(())
 }
 
+/// A server out of files on macOS still takes new clients, by ending its longest-idle connection,
+/// as on Linux. There a connection that finds no file is dropped at once, rather than waiting in
+/// the listener's queue, so the client that found the limit is lost and the room goes to the next:
+/// under `ulimit -n 40`, 60 clients come one after another, each sending a request and keeping its
+/// connection, and of any two in a row at least one is answered, half of them in all, and the
+/// first finds its connection closed. On one worker and on four.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_server_out_of_files_on_macos_ends_its_longest_idle_connection_for_the_next() -> std::io::Result<()> {
+    use std::io::{ErrorKind, Read, Write};
+    if !ready() {
+        return Ok(());
+    }
+    let (_dir, executable) = hostile_built("hostile_out_of_files", "30s")?;
+    for threads in ["1", "4"] {
+        let mut server = Running(
+            Command::new("sh")
+                .args(["-c", "ulimit -n 40 && exec \"$0\"", &executable.to_string_lossy()])
+                .env("FENNEC_THREADS", threads)
+                .stdout(std::process::Stdio::piped())
+                .spawn()?,
+        );
+        let port: u16 = server.first_line()?.trim().parse().map_err(|_| ErrorKind::InvalidData)?;
+        let mut kept = Vec::new();
+        let mut answered = Vec::new();
+        for client in 0..60 {
+            let path = format!("/{client}");
+            let asked = || -> std::io::Result<(bool, std::net::TcpStream)> {
+                let mut stream = std::net::TcpStream::connect(("127.0.0.1", port))?;
+                stream.set_read_timeout(Some(std::time::Duration::from_secs(10)))?;
+                stream.write_all(format!("GET {path} HTTP/1.1\r\nhost: here\r\n\r\n").as_bytes())?;
+                let wanted = hostile_answer(&path);
+                let mut heard = vec![0; wanted.len()];
+                let read = stream.read_exact(&mut heard);
+                Ok((read.is_ok() && heard == wanted.as_bytes(), stream))
+            };
+            // A connection dropped as it was taken, or reset on the way, is a client lost.
+            let (heard, stream) = match asked() {
+                Ok((heard, stream)) => (heard, Some(stream)),
+                Err(_) => (false, None),
+            };
+            answered.push(heard);
+            kept.extend(stream);
+        }
+        let shown: String = answered.iter().map(|heard| if *heard { 'a' } else { '-' }).collect();
+        assert!(!shown.contains("--"), "on {threads} threads, `a` answered and `-` lost: {shown}");
+        assert!(shown.matches('a').count() >= 30, "on {threads} threads, `a` answered and `-` lost: {shown}");
+        // The first client's connection was ended to make room: it reads the end.
+        let first = kept.first_mut().ok_or(ErrorKind::NotFound)?;
+        first.set_read_timeout(Some(std::time::Duration::from_secs(10)))?;
+        let mut rest = [0_u8; 16];
+        assert_eq!(first.read(&mut rest).ok(), Some(0), "the first connection on {threads} threads");
+        drop(kept);
+        drop(server);
+    }
+    Ok(())
+}
+
 /// A server keeps files for its handlers: near the most the process may open, a new connection
 /// first ends the one that's waited longest for its next request. Under `ulimit -n 64`, 80 clients
 /// each send a request, read its answer and stay. Then a request whose handler holds one file open

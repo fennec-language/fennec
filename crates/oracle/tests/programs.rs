@@ -5571,9 +5571,9 @@ fn a_narrowed_fs_reaches_only_its_folder_and_a_read_only_one_changes_nothing() {
             stdout.print(why(() => saves.read_text('saves/a\\x00b')?))
         ",
         "{} True\n\
-         `secret.txt`: it's outside what this Fs can reach: `/work/saves`\n\
-         `saves/../secret.txt`: it's outside what this Fs can reach: `/work/saves`\n\
-         `other`: it's outside what this Fs can reach: nothing\n\
+         `secret.txt`: it's outside what this Fs can reach\n\
+         `saves/../secret.txt`: it's outside what this Fs can reach\n\
+         `other`: it's outside what this Fs can reach\n\
          nothing is at `missing/x`\n\
          {} `saves/new.txt`: this Fs only reads, so it can't change it\n\
          `saves/a\\0b` can't be a path: it holds a NUL\n",

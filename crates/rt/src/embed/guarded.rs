@@ -673,7 +673,7 @@ pub(super) fn free_table(state: &mut State, cell: u64) {
         },
         Held::Taken => return,
     };
-    if state.heap.counting() || std::env::var_os("FENNEC_AUDIT").is_some() {
+    if state.heap.counting() || super::aot::auditing() {
         super::aot::left_in_a_table(cell, &unreached(state, &table, vec![cell]));
     }
     let mut handles = Vec::new();

@@ -1021,6 +1021,17 @@ impl<'a> Lowering<'a> {
         if let Some(op) = op {
             let ty = self.local_type(dest);
             let left = before.unwrap_or(Operand::Local(dest));
+            // A name a check has shown holds something, as `name += "!"` after `if name is not
+            // None:`, is added to as what it holds, and the sum goes back as the name's type has
+            // it (#2833).
+            let left = self.narrowed(left, target)?;
+            let read = type_in(&self.locals, &left).ok_or("a value has no type")?;
+            if read != ty {
+                let sum = self.operate(op, (left, value), &read, span)?;
+                let value = self.coerce(sum, &ty, span)?;
+                self.emit(InstKind::Copy { dest, value }, span);
+                return Ok(());
+            }
             if self.check_operands(op, &left, &value).is_ok() {
                 let kind = InstKind::Binary { dest, op, lhs: left, rhs: value };
                 self.emit(kind, span);

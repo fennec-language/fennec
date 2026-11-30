@@ -2539,7 +2539,9 @@ impl Emit<'_, '_, '_> {
                 self.release_inline(&held, &at);
             }
             self.store_field(&held, &value, &at, ITEM_ACCESS);
-            if !put_back {
+            // A value made for this, as an optional text made an optional held in place, already
+            // has its owner here: owning it again left it one too many (#2833).
+            if !put_back && !fresh {
                 self.retain_inline(&held, &at);
             }
         }

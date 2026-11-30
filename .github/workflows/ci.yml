@@ -456,6 +456,7 @@ jobs:
       # `a`; those starting with `b` to `p`; and every other, so a test whose name starts with any
       # other letter still runs in one of them. They're listed, then run by their whole names.
       - name: Run its part of the LLVM tests
+        shell: bash
         env:
           PART: ${{ matrix.part }}
         run: |

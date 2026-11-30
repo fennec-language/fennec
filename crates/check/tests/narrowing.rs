@@ -80,7 +80,7 @@ fn leaving_early_when_none_narrows_the_rest() {
         error Missing:
             name: str
 
-        def c(name: str):
+        def c(name: str) fails Missing:
             player = find(name)
             if not (player is not None):
                 fail Missing(name)
@@ -153,7 +153,7 @@ fn narrowing_ends_with_the_code_it_guards() {
 #[test]
 fn question_mark_and_else_chains() {
     let program = "
-        def b(name: str):
+        def b(name: str) -> int:
             damage = find(name).weapon.damage else 0
             damage + 1
 
@@ -219,33 +219,33 @@ fn match_over_an_enum_covers_every_case() {
             Green
             Blue(level: int)
 
-        def a(light: Light):
+        def a(light: Light) -> int:
             match light:
                 case .Red: 1
                 case .Green: 2
                 case .Blue(level): level
 
-        def b(light: Light):
+        def b(light: Light) -> int:
             match light:
                 case .Red: 1
 
-        def c(light: Light):
+        def c(light: Light) -> int:
             match light:
                 case .Blue(3): 1
                 case .Red: 2
                 case _: 3
 
-        def d(light: Light):
+        def d(light: Light) -> int:
             match light:
                 case other: 1
 
-        def e(light: Light):
+        def e(light: Light) -> int:
             match light:
                 case .Blue(3): 1
                 case .Red: 2
                 case .Green: 3
 
-        def f(light: Light):
+        def f(light: Light) -> int:
             match light:
                 case .Purple: 1
                 case .Red: 2
@@ -259,7 +259,8 @@ fn match_over_an_enum_covers_every_case() {
             "`Light` has no case called `Purple` @ case .Purple: 1\n",
         ]
     );
-    let help = helps("enum L:\n    A\n    B\n    C\n\ndef f(l: L):\n    match l:\n        case .A: 1\n");
+    let help =
+        helps("enum L:\n    A\n    B\n    C\n\ndef f(l: L) -> int:\n    match l:\n        case .A: 1\n");
     assert_eq!(help, ["add `case .B:` and `case .C:`, or `case _:` for everything else"]);
 }
 
@@ -273,17 +274,17 @@ fn match_binds_the_fields_of_each_case() {
         error Missing:
             name: str
 
-        def area(shape: Shape):
+        def area(shape: Shape) -> float:
             match shape:
                 case .Circle(radius): radius + 1.0
                 case .Pair((count, label)): label + count
 
-        def name(shape: Shape):
+        def name(shape: Shape) -> int:
             match shape:
                 case .Circle(radius, extra): 1
                 case _: 2
 
-        def other(n: int):
+        def other(n: int) -> str:
             match n:
                 case 1: 'one'
                 case (a, b): a
@@ -532,7 +533,7 @@ fn match_cases_bind_typed_values() {
         error Oops:
             why: str
 
-        def risky(n: int):
+        def risky(n: int) -> int fails Oops:
             if n > 1:
                 fail Oops('x')
             n
@@ -542,7 +543,7 @@ fn match_cases_bind_typed_values() {
                 error + 1
             value + 'a'
 
-        def b(shape: Shape, other: T):
+        def b(shape: Shape, other: T) -> int:
             match shape:
                 case .Circle(r): r + 1
             _ = match other:
@@ -904,7 +905,7 @@ fn in_a_loop_function(body: &str) -> String {
         self.x = None
 
     def show(self) -> int:
-        1
+        return 1
 
 def use(n: int):
     pass

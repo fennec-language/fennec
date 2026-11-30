@@ -131,8 +131,7 @@ fn mut_on_the_wrong_argument_says_which_one() {
         helps.iter().any(|help| help == "did you mean to put `ref` on `items`, which `grow` does change?"),
         "{helps:?}"
     );
-    let nothing_changes =
-        "def grow(amount: int):\n    amount + 1\n\ndef main():\n    mut n = 1\n    n += 1\n    grow(ref n)\n";
+    let nothing_changes = "def grow(amount: int) -> int:\n    amount + 1\n\ndef main():\n    mut n = 1\n    n += 1\n    grow(ref n)\n";
     assert!(!crate::helps(nothing_changes).iter().any(|help| help.contains("did you mean")));
 }
 
@@ -141,7 +140,7 @@ fn functions_types_builtins_and_constants_exist_everywhere() {
     let program = "
         from std.math import PI, sqrt
 
-        def double(n: int):
+        def double(n: int) -> int:
             n * 2
 
         struct Point:
@@ -151,7 +150,7 @@ fn functions_types_builtins_and_constants_exist_everywhere() {
             stdout.print(later(), double(2), Point(), len([1]), PI, sqrt(2.0), zip([1], [2]))
             stdout.print(Point.x if False else 0)
 
-        def later():
+        def later() -> int:
             1
     ";
     assert_eq!(problems(program), ["`Point` has nothing called `x` @ Point.x"]);
@@ -213,10 +212,10 @@ fn nested_functions_see_the_names_before_them() {
     ";
     assert_eq!(problems(program), ["`later` doesn't exist @ later"]);
     let program = "
-        def outer(start: int):
-            def add(n: int):
-                n + start
-            [add(n) for n in [1, 2]]
+        def outer(start: int) -> list[int]:
+            def add(n: int) -> int:
+                return n + start
+            return [add(n) for n in [1, 2]]
     ";
     assert_eq!(problems(program), Vec::<String>::new());
 }
@@ -243,7 +242,7 @@ fn test_inputs_are_names_in_the_test() {
 #[test]
 fn code_after_leaving_early_is_still_checked() {
     let program = "
-        def f(n: int):
+        def f(n: int) -> int:
             return n
             unknown
     ";

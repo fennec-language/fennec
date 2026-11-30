@@ -188,8 +188,8 @@ fn a_lock_takes_only_shared_values_and_names_each_one() {
 /// A program with `Account`, an error, and a fallible function, then `rest`.
 fn locking(rest: &str) -> Vec<String> {
     let text = format!(
-        "{ACCOUNT}error TooLow:\n    total: int\n\ndef checked(n: int) -> int:\n    if n < 0:\n        \
-         fail TooLow(total=n)\n    n\n\n{rest}"
+        "{ACCOUNT}error TooLow:\n    total: int\n\ndef checked(n: int) -> int fails TooLow:\n    if n < 0:\n        \
+         fail TooLow(total=n)\n    return n\n\n{rest}"
     );
     problems(&text)
 }
@@ -231,7 +231,7 @@ fn a_lock_body_can_do_io_and_leave_early() {
     );
     assert_eq!(
         locking(
-            "def drain(a: shared Account):\n    lock a as ref x:\n        if x.total < 0:\n            \
+            "def drain(a: shared Account) fails TooLow:\n    lock a as ref x:\n        if x.total < 0:\n            \
              fail TooLow(total=x.total)\n        x.total = checked(x.total)?\n"
         ),
         empty

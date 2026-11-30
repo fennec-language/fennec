@@ -17,20 +17,20 @@ error Oops:
 struct Player:
     name: str
 
-def risky(n: int):
+def risky(n: int) -> int fails Oops:
     if n > 1:
         fail Oops('big')
-    n
+    return n
 
-def player(name: str):
+def player(name: str) -> Player fails Oops:
     if name == '':
         fail Oops('empty')
-    Player(name=name)
+    return Player(name=name)
 
-def names():
+def names() -> list[str] fails Oops:
     if False:
         fail Oops('never')
-    ['a']
+    return ['a']
 ";
 
 fn with_risky(body: &str) -> Vec<String> {
@@ -46,7 +46,7 @@ fn fail_needs_an_error() {
         struct NotAnError:
             why: str
 
-        def f(n: int):
+        def f(n: int) fails Oops:
             if n == 1:
                 fail Oops('x')
             if n == 2:
@@ -92,7 +92,7 @@ fn results_are_dealt_with_before_use() {
 #[test]
 fn question_mark_and_else_get_the_value_out() {
     let program = "
-        def total(n: int):
+        def total(n: int) -> int fails Oops:
             a = risky(n)? + 1
             risky_value = risky(n) except Oops(): 0
             b = risky_value + 1
@@ -100,7 +100,7 @@ fn question_mark_and_else_get_the_value_out() {
             d = risky(n) except oops:
                 len(oops.why)
             e = risky(n).expect('small') + 1
-            a + b + d + e
+            return a + b + d + e
     ";
     assert_eq!(problems(&format!("{RISKY}\n{}", crate::dedent(program))), Vec::<String>::new());
 }
@@ -224,7 +224,7 @@ fn a_function_that_can_fail_says_fails() {
         def both(n: int) -> int:\n    if n == 0: fail Empty()\n    _ = word(n)?\n    return n\n\n\
         def main(stdout: Stdout):\n    stdout.print(word(1)?)\n";
     assert_eq!(
-        crate::problems_as_written(program),
+        problems(program),
         [
             "`word` can fail with TooBig, so its signature says `fails TooBig` @ def word(n: int) -> str",
             "`check` can fail with TooBig, so its signature says `fails TooBig` @ def check(n: int)",
@@ -238,7 +238,7 @@ fn a_function_that_can_fail_says_fails() {
     {
         assert!(fixed.contains(written), "{fixed}");
     }
-    assert_eq!(crate::problems_as_written(&fixed), Vec::<String>::new());
+    assert_eq!(problems(&fixed), Vec::<String>::new());
 }
 
 /// Every `error` type carries notes, as Python's exceptions do: `notes()` reads them and
@@ -389,7 +389,7 @@ fn ignored_results_are_mistakes() {
             "`_ =` would drop this failure @ risky(3)",
         ]
     );
-    let help = helps(&format!("{RISKY}\ndef f():\n    risky(3)\n    1\n"));
+    let help = helps(&format!("{RISKY}\ndef f() -> int:\n    risky(3)\n    1\n"));
     // In the forms of 2026-11-11: `except` handles a failure, and `?` passes it up.
     assert_eq!(
         help,
@@ -427,7 +427,7 @@ fn a_function_passes_a_failure_up_only_with_a_question_mark() {
 #[test]
 fn passing_a_result_where_a_value_is_wanted_is_a_mistake() {
     let program = "
-        def double(n: int):
+        def double(n: int) -> int:
             n * 2
 
         def main(stdout: Stdout):
@@ -489,7 +489,7 @@ fn files_can_fail_to_read() {
         error Unreadable:
             path: str
 
-        def read(fs: Fs, path: str):
+        def read(fs: Fs, path: str) -> str fails IoError | Unreadable:
             text = fs.read_text(path)? from Unreadable(path)
             if fs.exists(path)?:
                 fs.write_text(path, text)?
@@ -689,8 +689,8 @@ fn only_the_error_fails_names_can_escape() {
 
 #[test]
 fn a_result_passed_on_adds_its_errors_to_the_functions() {
-    let program = "error Bad:\n    why: str\n\nerror Worse:\n    why: str\n\ndef inner(n: int) -> int:\n    \
-                   if n < 0:\n        fail Bad(why=\"neg\")\n    return n\n\ndef outer(n: int) -> int:\n    if n > 9:\n        \
+    let program = "error Bad:\n    why: str\n\nerror Worse:\n    why: str\n\ndef inner(n: int) -> int fails Bad:\n    \
+                   if n < 0:\n        fail Bad(why=\"neg\")\n    return n\n\ndef outer(n: int) -> int fails Bad | Worse:\n    if n > 9:\n        \
                    fail Worse(why=\"big\")\n    return inner(n)?\n";
     let errors = fennec_check::Type::Errors(vec!["Bad".to_owned(), "Worse".to_owned()]);
     assert_eq!(
@@ -946,7 +946,7 @@ fn an_assert_that_something_fails_takes_what_can_fail() {
 /// what can fail can't be compared as it is.
 #[test]
 fn a_failure_of_several_kinds_is_matched_case_by_case() {
-    let declared = "error Gone:\n    path: str\n\nerror Bad:\n    line: int\n\n    def said(self) -> str:\n        f\"line {self.line}\"\n\ndef load(n: int) -> int fails Gone | Bad:\n    if n == 1:\n        fail Gone(path='x')\n    if n == 2:\n        fail Bad(line=2)\n    n\n";
+    let declared = "error Gone:\n    path: str\n\nerror Bad:\n    line: int\n\n    def said(self) -> str:\n        return f\"line {self.line}\"\n\ndef load(n: int) -> int fails Gone | Bad:\n    if n == 1:\n        fail Gone(path='x')\n    if n == 2:\n        fail Bad(line=2)\n    return n\n";
     let missing = format!(
         "{declared}\ndef main(stdout: Stdout):\n    got = load(1) except why:\n        case Gone(path):\n            stdout.print(path)\n            0\n    stdout.print(got)\n"
     );
@@ -1016,7 +1016,7 @@ fn fail_why_passes_up_only_what_the_earlier_cases_left() {
 fn ok_err_and_result_are_refused_with_what_to_write() {
     let program = "error Bad:\n    why: str\n\ndef half(n: int) -> int fails Bad:\n    if n < 0:\n        return Err(Bad(\"small\"))\n    return Ok(n - 1)\n\ndef show(n: int) -> str:\n    match half(n):\n        case Ok(value): return str(value)\n        case Err(problem): return problem.why\n\ndef held(found: Result[int, Bad]) -> int:\n    return 0\n";
     assert_eq!(
-        crate::problems_as_written(program),
+        problems(program),
         [
             "Fennec has no `Err`: a function fails with `fail error` @ Err(Bad(\"small\"))",
             "Fennec has no `Ok`: a value is given as it is @ Ok(n - 1)",
@@ -1031,7 +1031,7 @@ fn ok_err_and_result_are_refused_with_what_to_write() {
         assert!(fixed.contains(written), "{fixed}");
     }
     let lowered = "error Bad:\n    why: str\n\ndef half(n: int) -> int fails Bad:\n    if n < 0:\n        fail Bad(\"small\")\n    return n - 1\n\ndef twice(n: int) -> int fails Bad:\n    half_value = half(n) except Bad(): 0\n    return half(n)? + half_value\n";
-    assert_eq!(crate::problems_as_written(lowered), Vec::<String>::new());
+    assert_eq!(problems(lowered), Vec::<String>::new());
 }
 
 /// `failure_of` is only for tests. Anywhere else, in `main` or in a helper a test calls, it's
@@ -1072,17 +1072,17 @@ fn what_can_fail_is_never_a_plain_value() {
     ] {
         let program = format!("{declared}\ndef main(stdout: Stdout):\n    {line}\n");
         let call = if line.contains("half(n)") { "half(n)" } else { "half(3)" };
-        assert_eq!(crate::problems_as_written(&program), [format!("{said} @ {call}")], "{line}");
+        assert_eq!(problems(&program), [format!("{said} @ {call}")], "{line}");
     }
     let fine = format!(
         "{declared}\ntest \"half\":\n    assert half(-1) fails Bad()\n    assert half(3)? == 2\n\ndef main(stdout: Stdout):\n    half_value = half(3) except Bad(): 0\n    stdout.print(half_value, half(3).expect(\"3 is big enough\"))\n    held = half(3) except why:\n        stdout.print(why.why)\n        0\n    stdout.print(held)\n\ntest \"its failure\":\n    problem = failure_of(() => half(-1)?)\n    assert problem is not None\n"
     );
-    assert_eq!(crate::problems_as_written(&fine), Vec::<String>::new());
+    assert_eq!(problems(&fine), Vec::<String>::new());
     // In a function that fails with what the call does, the fix passes the failure up.
     let passing = format!("{declared}\ndef shown(n: int) -> str fails Bad:\n    return str(half(n))\n");
     let module = fennec_syntax::parse(&passing).unwrap();
     let diagnostics = fennec_check::check(&module).err().unwrap_or_default();
     let fixed = fennec_syntax::apply_fixes(&passing, 0, &diagnostics).unwrap();
     assert!(fixed.contains("    return str(half(n)?)\n"), "{fixed}");
-    assert_eq!(crate::problems_as_written(&fixed), Vec::<String>::new());
+    assert_eq!(problems(&fixed), Vec::<String>::new());
 }

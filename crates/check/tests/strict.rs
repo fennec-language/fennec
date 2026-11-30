@@ -136,7 +136,7 @@ fn a_bare_return_drops_the_value_of_the_last_line() {
         error Oops:
             why: str
 
-        def risky() -> int:
+        def risky() -> int fails Oops:
             fail Oops('x')
 
         def f(n: int):
@@ -288,12 +288,12 @@ fn several_errors_make_one_of_them() {
         error TooWeak:
             level: int
 
-        def challenge(level: int, name: str):
+        def challenge(level: int, name: str) -> str fails NotFound | TooWeak:
             if name == '':
                 fail NotFound(name)
             if level < 3:
                 fail TooWeak(level)
-            name
+            return name
 
         def main(stdout: Stdout):
             name = challenge(1, 'Kit') except why:
@@ -367,21 +367,21 @@ fn functions_that_call_each_other_share_their_errors() {
         error TooHigh:
             n: int
 
-        def even(n: int) -> bool:
+        def even(n: int) -> bool fails TooHigh | TooLow:
             if n < 0:
                 fail TooLow(n)
             if n == 0:
                 return True
             return odd(n - 1)?
 
-        def odd(n: int) -> bool:
+        def odd(n: int) -> bool fails TooHigh | TooLow:
             if n > 100:
                 fail TooHigh(n)
             if n == 0:
                 return False
             return even(n - 1)?
 
-        def check(n: int) -> bool:
+        def check(n: int) -> bool fails TooHigh | TooLow:
             return even(n)?
     ";
     let both = Type::Errors(vec!["TooHigh".to_owned(), "TooLow".to_owned()]);
@@ -403,7 +403,7 @@ fn a_function_with_no_arrow_gives_back_nothing_even_when_it_calls_itself() {
 
 #[test]
 fn tuple_slices_can_count_from_the_end() {
-    let program = "def f():\n    (1, 'a', 2.5)[-2:]\n";
+    let program = "def f() -> (str, float):\n    return (1, 'a', 2.5)[-2:]\n";
     assert_eq!(returns(program, "f"), Ok(Type::Tuple(vec![Type::Str, Type::Float])));
 }
 

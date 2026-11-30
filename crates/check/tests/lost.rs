@@ -27,7 +27,9 @@ fn indented(body: &str) -> String {
 
 fn after_units(body: &str) -> Vec<String> {
     let indented = indented(body);
-    problems(&format!("{UNIT}def run(ref units: list[Unit], stdout: Stdout) -> int:\n{indented}    0\n"))
+    problems(&format!(
+        "{UNIT}def run(ref units: list[Unit], stdout: Stdout) -> int:\n{indented}    return 0\n"
+    ))
 }
 
 #[test]
@@ -118,7 +120,7 @@ fn anything_later_reading_it_keeps_the_change() {
         "mut unit = find(units, 0)\ngrow(ref unit)\n",
     ] {
         let text = format!(
-            "{UNIT}def grow(ref unit: Unit):\n    unit.health += 1\n\ndef run(ref units: list[Unit], stdout: Stdout) -> int:\n{}    0\n",
+            "{UNIT}def grow(ref unit: Unit):\n    unit.health += 1\n\ndef run(ref units: list[Unit], stdout: Stdout) -> int:\n{}    return 0\n",
             indented(body)
         );
         assert_eq!(problems(&text), NONE, "{body}");

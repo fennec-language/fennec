@@ -95,12 +95,12 @@ fn an_else_chain_calls_methods_only_when_there_is_a_value() {
 #[test]
 fn local_names_hide_functions_with_the_same_name() {
     let program = "
-        def size(a: int, b: int):
-            a + b
+        def size(a: int, b: int) -> int:
+            return a + b
 
         def main(stdout: Stdout):
-            def size(n: int):
-                n
+            def size(n: int) -> int:
+                return n
             stdout.print(size(1))
     ";
     assert_eq!(problems(program), Vec::<String>::new());

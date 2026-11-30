@@ -14,8 +14,8 @@ interface Shape:
 struct Circle:
     radius: float
 
-    def area(self):
-        3.14 * self.radius * self.radius
+    def area(self) -> float:
+        return 3.14 * self.radius * self.radius
 
 struct Square:
     side: float
@@ -151,8 +151,7 @@ fn calls_check_their_types_fit_the_bounds() {
             "`Circle` isn't an `Ordered`: `Circle` can't be ordered @ largest([Circle(radius=1.0)])",
         ]
     );
-    let program =
-        "def total[T: Shape](shapes: list[T]):\n    0\n\ndef main(stdout: Stdout):\n    total([1])\n";
+    let program = "def total[T: Shape](shapes: list[T]) -> int:\n    0\n\ndef main(stdout: Stdout):\n    _ = total([1])\n";
     assert_eq!(helps(&format!("{SHAPES}\n{program}")), ["give an int the method `def area(self) -> float`"]);
 }
 
@@ -757,7 +756,7 @@ fn library_interfaces() -> Vec<String> {
 fn a_programs_own_type_can_be_named_like_a_library_interface() {
     for name in library_interfaces() {
         let text = format!(
-            "struct {name}:\n    width = 3\n\ndef wide(given: {name}) -> int:\n    given.width\n\n\
+            "struct {name}:\n    width = 3\n\ndef wide(given: {name}) -> int:\n    return given.width\n\n\
              def main(stdout: Stdout):\n    stdout.print(wide({name}()))\n"
         );
         assert_eq!(problems(&text), Vec::<String>::new());
@@ -767,7 +766,7 @@ fn a_programs_own_type_can_be_named_like_a_library_interface() {
 #[test]
 fn a_programs_own_alias_can_be_named_like_a_library_interface() {
     for name in library_interfaces() {
-        let text = format!("type {name} = int\n\ndef twice(given: {name}) -> int:\n    given * 2\n");
+        let text = format!("type {name} = int\n\ndef twice(given: {name}) -> int:\n    return given * 2\n");
         assert_eq!(problems(&text), Vec::<String>::new());
     }
 }
@@ -777,9 +776,9 @@ fn a_programs_own_interface_can_be_named_like_a_library_interface() {
     for name in library_interfaces() {
         let text = format!(
             "interface {name}:\n    def width(self) -> int\n\nstruct Box:\n    size = 3\n\n    \
-             def width(self) -> int:\n        self.size\n\n\
+             def width(self) -> int:\n        return self.size\n\n\
              struct Holder[T: {name}]:\n    item: T\n\n\
-             def wide(given: {name}) -> int:\n    given.width()\n\n\
+             def wide(given: {name}) -> int:\n    return given.width()\n\n\
              def main(stdout: Stdout):\n    stdout.print(wide(Box()))\n    stdout.print(Holder(item=Box()).item.width())\n"
         );
         assert_eq!(problems(&text), Vec::<String>::new());

@@ -8,14 +8,14 @@ struct Enemy:
     name: str
     health = 100
 
-    def at(name: str):
-        Enemy(name=name)
+    def at(name: str) -> Enemy:
+        return Enemy(name=name)
 
-    def zero():
-        Enemy(name='zero')
+    def zero() -> Enemy:
+        return Enemy(name='zero')
 
-    def heal(self, amount: int):
-        self.health + amount
+    def heal(self, amount: int) -> int:
+        return self.health + amount
 
 enum Shape:
     Circle(radius: float)
@@ -33,7 +33,7 @@ fn with_types(body: &str) -> Vec<String> {
 #[test]
 fn arguments_match_parameters() {
     let program = "
-        def area(width: float, height: float):
+        def area(width: float, height: float) -> float:
             width * height
 
         def main(stdout: Stdout):
@@ -54,14 +54,17 @@ fn arguments_match_parameters() {
             "`area` has no parameter called `deep` @ 2.0",
         ]
     );
-    assert_eq!(helps("def f():\n    1\n\ndef g():\n    f(1)\n"), ["`f` takes no arguments"]);
-    assert_eq!(helps("def f(a: int, b: int):\n    a\n\ndef g():\n    f(c=1)\n"), ["`f` takes `a`, `b`"]);
+    assert_eq!(helps("def f() -> int:\n    1\n\ndef g() -> int:\n    f(1)\n"), ["`f` takes no arguments"]);
+    assert_eq!(
+        helps("def f(a: int, b: int) -> int:\n    a\n\ndef g() -> int:\n    f(c=1)\n"),
+        ["`f` takes `a`, `b`"]
+    );
 }
 
 #[test]
 fn arguments_have_the_parameters_types() {
     let program = "
-        def scale(speed: float, items: list[int], name: str?):
+        def scale(speed: float, items: list[int], name: str?) -> float:
             speed
 
         def main(stdout: Stdout):
@@ -79,15 +82,15 @@ fn arguments_have_the_parameters_types() {
         ]
     );
     assert_eq!(
-        helps("def f(n: int):\n    n\n\ndef g():\n    f(1.5)\n"),
+        helps("def f(n: int) -> int:\n    n\n\ndef g() -> int:\n    f(1.5)\n"),
         ["convert it with int(...), round(...) or math.floor(...)"]
     );
     assert_eq!(
-        helps("def f(n: str):\n    n\n\ndef g():\n    f(1.5)\n"),
+        helps("def f(n: str) -> str:\n    n\n\ndef g() -> str:\n    f(1.5)\n"),
         ["turn it into text with an f-string, as `f\"{count}\"`, or `str(count)`"]
     );
     assert_eq!(
-        helps("def f(n: float):\n    n\n\ndef g():\n    f(1)\n"),
+        helps("def f(n: float) -> float:\n    n\n\ndef g() -> float:\n    f(1)\n"),
         ["write it with a decimal point, like `1.0`, or convert it with float(...)"]
     );
 }
@@ -113,8 +116,8 @@ fn structs_get_every_field_without_a_default() {
             "`name` should be a str, but this is an int @ 5",
         ]
     );
-    assert_eq!(helps("struct A:\n    n: int\n\ndef f():\n    A()\n"), ["pass it, like `A(n=...)`"]);
-    assert_eq!(helps("struct A:\n    n: int\n\ndef f():\n    A(m=1)\n"), ["`A` takes `n`"]);
+    assert_eq!(helps("struct A:\n    n: int\n\ndef f() -> A:\n    A()\n"), ["pass it, like `A(n=...)`"]);
+    assert_eq!(helps("struct A:\n    n: int\n\ndef f() -> A:\n    A(m=1)\n"), ["`A` takes `n`"]);
 }
 
 #[test]
@@ -342,7 +345,7 @@ fn builtin_types_are_built_the_right_way() {
 #[test]
 fn values_held_in_names_can_be_called() {
     let program = "
-        def double(n: int):
+        def double(n: int) -> int:
             n * 2
 
         def main(stdout: Stdout):
@@ -399,7 +402,7 @@ fn result_expect_needs_a_reason() {
         error Oops:
             why: str
 
-        def risky(n: int):
+        def risky(n: int) -> int fails Oops:
             if n > 1:
                 fail Oops('big')
             n
@@ -409,7 +412,7 @@ fn result_expect_needs_a_reason() {
             _ = risky(1).expect()
             _ = risky(1).expect('')
             _ = risky(1).expect('   ')
-            risky(1).expect(5)
+            _ = risky(1).expect(5)
     ";
     assert_eq!(
         problems(program),

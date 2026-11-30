@@ -4,7 +4,7 @@
 
 use fennec_check::Type;
 
-use crate::{dedent, helps, problems, problems_as_written, returns};
+use crate::{dedent, helps, problems, returns};
 
 /// A program with the fixes of its problems made, the way `fennec fix` makes them: round after
 /// round, as each fix can show the next, like the `return` a return type written in asks for.
@@ -42,7 +42,7 @@ fn a_def_that_gives_back_a_value_writes_its_type() {
             stdout.print(total([1, 2]), Enemy().hurt(5))
     ";
     assert_eq!(
-        problems_as_written(program),
+        problems(program),
         [
             "`hurt` gives back an Enemy, so its return type has to be written @ def hurt(self, amount: int)",
             "`+` gives back an Enemy, so its return type has to be written @ def +(self, other: Enemy)",
@@ -79,7 +79,7 @@ fn a_def_that_gives_back_a_value_writes_its_type() {
 fn the_help_says_what_to_write() {
     let program = "def pair(n: int):\n    (n, 'a')\n";
     assert_eq!(
-        crate::check_as_written(&dedent(program)).err().unwrap_or_default(),
+        crate::check(program).err().unwrap_or_default(),
         ["`pair` gives back a (int, str), so its return type has to be written @ def pair(n: int)"]
     );
     let source = dedent(program);
@@ -135,15 +135,12 @@ fn a_generator_gives_back_an_iterator() {
                 at -= 1
     ";
     assert_eq!(
-        problems_as_written(program),
+        problems(program),
         ["`countdown` yields an int, so its return type has to be written @ def countdown(n: int)"]
     );
     assert!(fixed(program).starts_with("def countdown(n: int) -> Iterator[int]:"));
     let program = "def letters() -> Iterator[str]:\n    yield 'a'\n    yield 1\n";
-    assert_eq!(
-        problems_as_written(program),
-        ["what `letters` yields should be a str, but this is an int @ 1"]
-    );
+    assert_eq!(problems(program), ["what `letters` yields should be a str, but this is an int @ 1"]);
     assert_eq!(
         returns("def letters() -> Iterator[str]:\n    yield 'a'\n", "letters"),
         Ok(Type::iterator(Type::Str))
@@ -160,7 +157,7 @@ fn an_arrow_to_none_is_removed() {
             return stdout.print('o/')
     ";
     assert_eq!(
-        problems_as_written(program),
+        problems(program),
         [
             "`greet` gives back nothing, so it has no arrow @ -> None",
             "`wave` gives back nothing, so it has no arrow @ -> nothing",
@@ -193,7 +190,7 @@ fn a_def_with_no_arrow_gives_back_nothing() {
             log(stdout, 3)
             stdout.print(log(stdout, 1) + 1)
     ";
-    assert_eq!(problems_as_written(program), ["can't use `+` on nothing and an int @ log(stdout, 1) + 1"]);
+    assert_eq!(problems(program), ["can't use `+` on nothing and an int @ log(stdout, 1) + 1"]);
 }
 
 #[test]
@@ -202,7 +199,7 @@ fn arrow_functions_never_write_a_return_type() {
         def main(stdout: Stdout):
             stdout.print(sorted(['bb', 'a'], key=name => len(name)))
     ";
-    assert_eq!(problems_as_written(program), Vec::<String>::new());
+    assert_eq!(problems(program), Vec::<String>::new());
 }
 
 #[test]
@@ -259,9 +256,7 @@ fn len_calls_the_values_own_len() {
         Vec::<String>::new()
     );
     assert_eq!(
-        problems_as_written(
-            "def main(stdout: Stdout):\n    stdout.print(len('a') + 'b', len(1), len([1], [2]))"
-        ),
+        problems("def main(stdout: Stdout):\n    stdout.print(len('a') + 'b', len(1), len([1], [2]))"),
         [
             "can't use `+` on an int and a str @ len(\"a\") + \"b\"",
             "an int has no method `len` @ len(1)",
@@ -281,7 +276,7 @@ fn a_local_named_after_a_builtin_is_told_a_name_to_take() {
     let program = "def main(stdout: Stdout):\n    sum = 1\n    max = 2\n    len = 3\n    min = 4\n    \
                    range = 5\n    str = \"a\"\n    stdout.print(sum + max + len + min + range, str)\n";
     assert_eq!(
-        problems_as_written(program),
+        problems(program),
         [
             "`sum` is a built-in function, so a local can't take its name: try `total` @ sum",
             "`max` is a built-in function, so a local can't take its name: try `largest` @ max",
@@ -383,7 +378,7 @@ fn fix_renames_a_local_named_after_a_builtin_through_its_function() {
 #[test]
 fn a_top_level_name_cant_be_a_builtins() {
     assert_eq!(
-        problems_as_written(
+        problems(
             "def len(text: str) -> int:\n    return 99\n\nstruct range:\n    low: int\n\nenum min:\n    One\n\n\
              error max:\n    why: str\n\ninterface str:\n    def shown(self) -> int\n\ntype list = int\n\n\
              def main(stdout: Stdout):\n    stdout.print(1)\n"
@@ -398,7 +393,7 @@ fn a_top_level_name_cant_be_a_builtins() {
         ]
     );
     assert_eq!(
-        problems_as_written(
+        problems(
             "struct Box:\n    len: int\n\n    def sum(self) -> int:\n        return self.len\n\n\
              def main(stdout: Stdout):\n    stdout.print(Box(len=2).sum())\n"
         ),
@@ -411,7 +406,7 @@ fn a_top_level_name_cant_be_a_builtins() {
 #[test]
 fn a_len_or_abs_method_on_a_value_is_refused() {
     assert_eq!(
-        problems_as_written(
+        problems(
             "struct Bag:\n    items: list[int]\n\n    def len(self) -> int:\n        return len(self.items)\n\n\
              def main(stdout: Stdout):\n    bag = Bag(items=[1])\n    below = -2\n    stdout.print([1, 2].len(), bag.len(), below.abs(), len(bag))\n"
         ),
@@ -437,7 +432,7 @@ fn abs_calls_the_values_own_abs() {
         Vec::<String>::new()
     );
     assert_eq!(
-        problems_as_written("def main(stdout: Stdout):\n    stdout.print(abs(1) + 'a', abs(1.5) + 1)"),
+        problems("def main(stdout: Stdout):\n    stdout.print(abs(1) + 'a', abs(1.5) + 1)"),
         [
             "can't use `+` on an int and a str @ abs(1) + \"a\"",
             "can't mix int and float in `+` @ abs(1.5) + 1"
@@ -457,7 +452,7 @@ fn a_function_that_says_it_gives_back_a_value_cant_run_off_its_end() {
             for at in range(n):
                 found.append(at)
     ";
-    let problems = problems_as_written(looped);
+    let problems = problems(looped);
     assert_eq!(problems.len(), 1, "{problems:?}");
     assert!(problems[0].contains("but its last line gives back nothing"), "{problems:?}");
 
@@ -474,7 +469,7 @@ fn a_function_that_says_it_gives_back_a_value_cant_run_off_its_end() {
             for at in range(n):
                 found.append(word(at)?)
     ";
-    assert_eq!(problems_as_written(failing).len(), 1, "a function that can fail too");
+    assert_eq!(crate::problems(failing).len(), 1, "a function that can fail too");
 }
 
 #[test]
@@ -490,7 +485,7 @@ fn leaving_on_every_path_is_giving_something_back() {
             while True:
                 if n > 0: return n
     ";
-    assert_eq!(problems_as_written(fine), Vec::<String>::new());
+    assert_eq!(problems(fine), Vec::<String>::new());
 }
 
 #[test]
@@ -503,12 +498,12 @@ fn a_last_line_after_leaving_on_every_path_still_takes_the_return_type() {
                 return [\"b\"]
             return []
     ";
-    assert_eq!(problems_as_written(fine), Vec::<String>::new());
+    assert_eq!(problems(fine), Vec::<String>::new());
 }
 
 #[test]
 fn a_bare_return_cant_stand_for_a_value() {
-    let problems = problems_as_written(
+    let problems = problems(
         "
         def f(n: int) -> int:
             if n > 0:
@@ -518,7 +513,7 @@ fn a_bare_return_cant_stand_for_a_value() {
     );
     assert_eq!(problems.len(), 1, "{problems:?}");
     assert!(problems[0].contains("but this gives back nothing"), "{problems:?}");
-    assert_eq!(problems_as_written("def g(n: int):\n    if n > 0:\n        return\n"), Vec::<String>::new());
+    assert_eq!(crate::problems("def g(n: int):\n    if n > 0:\n        return\n"), Vec::<String>::new());
 }
 
 #[test]
@@ -529,14 +524,14 @@ fn a_call_that_changes_something_at_the_end_of_a_def_with_no_arrow_is_a_statemen
         def record(ref board: Board):\n    board.add(1)\n\n\
         def grow(ref items: list[int]):\n    bump(ref items)\n";
     let empty: [&str; 0] = [];
-    assert_eq!(problems_as_written(text), empty);
+    assert_eq!(problems(text), empty);
 }
 
 #[test]
 fn a_value_at_the_end_of_a_def_with_no_arrow_still_needs_its_type() {
     let text = "def size(items: list[int]):\n    len(items)\n\ndef main(stdout: Stdout):\n    stdout.print(size([1]))\n";
     assert_eq!(
-        problems_as_written(text),
+        problems(text),
         ["`size` gives back an int, so its return type has to be written @ def size(items: list[int])"]
     );
 }
@@ -544,11 +539,11 @@ fn a_value_at_the_end_of_a_def_with_no_arrow_still_needs_its_type() {
 #[test]
 fn a_last_match_whose_cases_all_leave_gives_back_what_they_do() {
     let source = "enum Order:\n    Hold\n    Move\n\ndef pick(n: int) -> Order:\n    match n:\n        case 0:\n            return .Hold\n        case _:\n            return .Move\n";
-    assert_eq!(problems_as_written(source), Vec::<String>::new());
+    assert_eq!(problems(source), Vec::<String>::new());
     let wrong = "def pick(n: int) -> str:\n    match n:\n        case 0:\n            return 1\n        case _:\n            return \"a\"\n";
-    assert_eq!(problems_as_written(wrong).len(), 1, "{:?}", problems_as_written(wrong));
+    assert_eq!(problems(wrong).len(), 1, "{:?}", problems(wrong));
     let falls = "def pick(n: int) -> str:\n    match n:\n        case 0:\n            return \"a\"\n        case _:\n            return n + 1\n";
-    assert_eq!(problems_as_written(falls).len(), 1, "{:?}", problems_as_written(falls));
+    assert_eq!(problems(falls).len(), 1, "{:?}", problems(falls));
 }
 
 /// A case that ends in a `with` block whose body returns leaves too, as a plain `return` does,
@@ -558,9 +553,9 @@ fn a_last_match_whose_cases_all_leave_gives_back_what_they_do() {
 fn a_last_match_whose_cases_end_in_a_with_that_returns_gives_back_what_they_do() {
     let source = "struct Session:\n    log: str\n\nstruct Lite:\n    name: str\n\n    def session(self) -> with Session:\n        lend Session(log=\"lite\") except:\n            pass\n\n\
         def pick(store: Lite, n: int) -> int:\n    match n:\n        case 0:\n            with store.session() as session:\n                return len(session.log)\n        case _:\n            with store.session() as session:\n                if n > 1:\n                    return 2\n                else:\n                    return 3\n";
-    assert_eq!(problems_as_written(source), Vec::<String>::new());
+    assert_eq!(problems(source), Vec::<String>::new());
     let falls = source.replace("                    return 3\n", "                    pass\n");
-    assert_eq!(problems_as_written(&falls).len(), 1, "{:?}", problems_as_written(&falls));
+    assert_eq!(problems(&falls).len(), 1, "{:?}", problems(&falls));
 }
 
 /// A source's own names are hidden in its caller with only the uses they mean: a call naming a

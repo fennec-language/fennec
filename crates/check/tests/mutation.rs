@@ -11,8 +11,8 @@ struct Enemy:
     def take_damage(ref self, amount: int):
         self.health -= amount
 
-    def is_alive(self):
-        self.health > 0
+    def is_alive(self) -> bool:
+        return self.health > 0
 
     def []=(ref self, at: int, value: int):
         self.health = value
@@ -168,13 +168,13 @@ fn functions_cannot_change_the_names_around_them() {
         ]
     );
     let program = "
-        def f(items: list[int]):
+        def f(items: list[int]) -> list[list[int]]:
             mut seen: list[int] = []
-            def g(n: int):
+            def g(n: int) -> list[int]:
                 mut inner = [n]
                 inner.append(n)
-                inner
-            [g(item) for item in items]
+                return inner
+            return [g(item) for item in items]
     ";
     assert_eq!(problems(program), Vec::<String>::new());
 }
@@ -419,7 +419,7 @@ fn values_and_builtins_do_not_take_mut() {
 #[test]
 fn only_places_can_be_assigned() {
     let program = "
-        def make():
+        def make() -> list[int]:
             [1]
 
         def main(stdout: Stdout):
@@ -545,7 +545,7 @@ fn a_ref_case_changes_a_field_of_a_place() {
         problems(&format!(
             "enum Kind:\n    Button(clicks: int, label: str)\n    Empty\n\n\
              struct Pair:\n    first: Kind\n    second: Kind\n\n\
-             def make() -> Kind:\n    .Empty\n\n\
+             def make() -> Kind:\n    return .Empty\n\n\
              def main(stdout: Stdout):\n    mut kind = Kind.Button(clicks=0, label='a')\n    plain = Kind.Empty\n{body}"
         ))
     };

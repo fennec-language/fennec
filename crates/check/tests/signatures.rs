@@ -8,41 +8,56 @@ use crate::{check, helps, list, named, optional, problems, result, returns};
 #[test]
 fn return_types_come_from_the_last_expression_and_returns() {
     let cases = [
-        ("def f(n: int):\n    n * 2\n", Type::Int),
-        ("def f(n: int):\n    n / 2\n", Type::Float),
-        ("def f(n: int):\n    f'{n}'\n", Type::Str),
-        ("def f(n: int):\n    n > 1\n", Type::Bool),
+        ("def f(n: int) -> int:\n    return n * 2\n", Type::Int),
+        ("def f(n: int) -> float:\n    return n / 2\n", Type::Float),
+        ("def f(n: int) -> str:\n    return f'{n}'\n", Type::Str),
+        ("def f(n: int) -> bool:\n    return n > 1\n", Type::Bool),
         ("def f(n: int):\n    x = n\n", Type::Unit),
         ("def f(n: int):\n    pass\n", Type::Unit),
-        ("def f(n: int):\n    [n]\n", list(Type::Int)),
-        ("def f(n: int):\n    (n, 'a')\n", Type::Tuple(vec![Type::Int, Type::Str])),
-        ("def f(n: int):\n    {n: 'a'}\n", Type::Dict(Box::new(Type::Int), Box::new(Type::Str))),
-        ("def f(n: int):\n    {n}\n", Type::Set(Box::new(Type::Int))),
-        ("def f(n: int):\n    if n > 0:\n        return n\n    0\n", Type::Int),
-        ("def f(n: int):\n    if n > 0:\n        return n\n    None\n", optional(Type::Int)),
-        ("def f(n: int):\n    if n > 0:\n        return None\n    n\n", optional(Type::Int)),
-        ("def f(n: int):\n    if n > 0:\n        'a'\n    else:\n        'b'\n", Type::Str),
-        ("def f(n: int):\n    if n > 0:\n        'a'\n", Type::Unit),
-        ("def f(n: int):\n    while True:\n        return n\n", Type::Int),
-        ("def f(n: int):\n    while True:\n        if n > 0:\n            break\n    'done'\n", Type::Str),
-        ("def f(n: int):\n    for i in [n]:\n        yield i\n", Type::iterator(Type::Int)),
-        ("def f(n: float) -> float:\n    return n * 1.0\n", Type::Float),
-        ("def f(n: int):\n    [n] + [n]\n", list(Type::Int)),
-        ("def f(n: int):\n    'x' if n > 0 else None\n", optional(Type::Str)),
-        ("def f(n: int):\n    x = [1].index(n)\n    x else 0\n", Type::Int),
-        ("def f(n: int):\n    [[n], [n]]\n", list(list(Type::Int))),
+        ("def f(n: int) -> list[int]:\n    return [n]\n", list(Type::Int)),
+        ("def f(n: int) -> (int, str):\n    return (n, 'a')\n", Type::Tuple(vec![Type::Int, Type::Str])),
         (
-            "def f(n: int):\n    [(n, 'a'), (n, None)]\n",
+            "def f(n: int) -> dict[int, str]:\n    return {n: 'a'}\n",
+            Type::Dict(Box::new(Type::Int), Box::new(Type::Str)),
+        ),
+        ("def f(n: int) -> set[int]:\n    return {n}\n", Type::Set(Box::new(Type::Int))),
+        ("def f(n: int) -> int:\n    if n > 0:\n        return n\n    return 0\n", Type::Int),
+        ("def f(n: int) -> int?:\n    if n > 0:\n        return n\n    return None\n", optional(Type::Int)),
+        ("def f(n: int) -> int?:\n    if n > 0:\n        return None\n    return n\n", optional(Type::Int)),
+        (
+            "def f(n: int) -> str:\n    if n > 0:\n        return 'a'\n    else:\n        return 'b'\n",
+            Type::Str,
+        ),
+        ("def f(n: int):\n    if n > 0:\n        'a'\n", Type::Unit),
+        ("def f(n: int) -> int:\n    while True:\n        return n\n", Type::Int),
+        (
+            "def f(n: int) -> str:\n    while True:\n        if n > 0:\n            break\n    return 'done'\n",
+            Type::Str,
+        ),
+        ("def f(n: int) -> Iterator[int]:\n    for i in [n]:\n        yield i\n", Type::iterator(Type::Int)),
+        ("def f(n: float) -> float:\n    return n * 1.0\n", Type::Float),
+        ("def f(n: int) -> list[int]:\n    return [n] + [n]\n", list(Type::Int)),
+        ("def f(n: int) -> str?:\n    return 'x' if n > 0 else None\n", optional(Type::Str)),
+        ("def f(n: int) -> int:\n    x = [1].index(n)\n    return x else 0\n", Type::Int),
+        ("def f(n: int) -> list[list[int]]:\n    return [[n], [n]]\n", list(list(Type::Int))),
+        (
+            "def f(n: int) -> list[(int, str?)]:\n    return [(n, 'a'), (n, None)]\n",
             list(Type::Tuple(vec![Type::Int, optional(Type::Str)])),
         ),
-        ("def f(n: int):\n    [{n}, {n}]\n", list(Type::Set(Box::new(Type::Int)))),
+        ("def f(n: int) -> list[set[int]]:\n    return [{n}, {n}]\n", list(Type::Set(Box::new(Type::Int)))),
         (
-            "def f(n: int):\n    [{n: n}, {n: n}]\n",
+            "def f(n: int) -> list[dict[int, int]]:\n    return [{n: n}, {n: n}]\n",
             list(Type::Dict(Box::new(Type::Int), Box::new(Type::Int))),
         ),
-        ("def f(n: int):\n    [None, None]\n", list(Type::None)),
-        ("def f(n: int):\n    [[1].index(n), [1].index(n), None]\n", list(optional(Type::Int))),
-        ("def f(n: int):\n    match n:\n        case 1: return 'a'\n        case _: 'b'\n", Type::Str),
+        ("def f(n: int) -> list[None]:\n    return [None, None]\n", list(Type::None)),
+        (
+            "def f(n: int) -> list[int?]:\n    return [[1].index(n), [1].index(n), None]\n",
+            list(optional(Type::Int)),
+        ),
+        (
+            "def f(n: int) -> str:\n    match n:\n        case 1: return 'a'\n        case _: return 'b'\n",
+            Type::Str,
+        ),
     ];
     for (program, expected) in cases {
         assert_eq!(returns(program, "f"), Ok(expected), "{program}");
@@ -81,27 +96,27 @@ fn functions_that_can_fail_return_results() {
         error Other:
             why: str
 
-        def a(n: int):
+        def a(n: int) -> int fails Oops:
             if n > 1:
                 fail Oops('big')
-            n
+            return n
 
-        def b(n: int):
+        def b(n: int) -> int fails Oops | Other:
             x = a(n)?
             if x > 2:
                 fail Other('x')
-            x
+            return x
 
-        def c(n: int):
-            a(n)? + 1
+        def c(n: int) -> int fails Oops:
+            return a(n)? + 1
 
-        def d(n: int):
-            a(n)?
-
-        def e(n: int) -> int:
+        def d(n: int) -> int fails Oops:
             return a(n)?
 
-        def g(n: int):
+        def e(n: int) -> int fails Oops:
+            return a(n)?
+
+        def g(n: int) fails Oops:
             fail Oops('always')
     ";
     let oops = named("Oops");
@@ -126,15 +141,15 @@ fn signatures_cover_methods_nested_functions_and_the_standard_library() {
             def take_damage(ref self, amount: int):
                 self.health -= amount
 
-            def at(health: int):
-                Enemy(health=health)
+            def at(health: int) -> Enemy:
+                return Enemy(health=health)
 
-        def outer(start: int):
-            def inner(n: int):
-                n + start
-            inner(1)
+        def outer(start: int) -> int:
+            def inner(n: int) -> int:
+                return n + start
+            return inner(1)
 
-        def countdown(n: int):
+        def countdown(n: int) -> Iterator[int]:
             yield n
     ";
     let signatures = check(program).unwrap();
@@ -251,7 +266,7 @@ fn field_types_come_from_their_types_or_defaults() {
             later = Config.make
             count: int = 'wrong'
 
-            def make():
+            def make() -> Config:
                 Config()
 
         def main(stdout: Stdout):
@@ -272,19 +287,21 @@ fn field_types_come_from_their_types_or_defaults() {
 
 #[test]
 fn recursive_functions_give_back_what_their_arrow_says() {
+    // `fib` leaves its return type out on purpose, as that's what's refused.
     let program = "
         def fib(n: int):
             if n < 2:
                 return n
             fib(n - 1) + fib(n - 2)
-
+    ";
+    assert_eq!(
+        problems(program),
+        ["`fib` gives back an int, so its return type has to be written @ def fib(n: int)"]
+    );
+    let program = "
         def fact(n: int) -> int:
             return 1 if n <= 1 else n * fact(n - 1)
     ";
-    assert_eq!(
-        crate::problems_as_written(program),
-        ["`fib` gives back an int, so its return type has to be written @ def fib(n: int)"]
-    );
     assert_eq!(returns(program, "fact"), Ok(Type::Int));
     // No arrow means it gives back nothing, which needs nothing written.
     let program = "
@@ -347,7 +364,8 @@ fn a_clean_program_has_no_problems() {
 
 #[test]
 fn values_from_several_places_combine() {
-    let cases = [("def f(n: int):\n    [[n], [None]]\n", list(list(optional(Type::Int))))];
+    let cases =
+        [("def f(n: int) -> list[list[int?]]:\n    return [[n], [None]]\n", list(list(optional(Type::Int))))];
     for (program, expected) in cases {
         assert_eq!(returns(program, "f"), Ok(expected), "{program}");
     }
@@ -358,22 +376,22 @@ fn values_from_several_places_combine() {
         error Other:
             why: str
 
-        def a(n: int):
+        def a(n: int) -> int fails Oops:
             if n > 1:
                 fail Oops('x')
-            n
+            return n
 
-        def b(n: int):
+        def b(n: int) -> int? fails Other:
             if n > 1:
                 fail Other('x')
-            [1].index(n)
+            return [1].index(n)
 
-        def c(n: int) -> int?:
+        def c(n: int) -> int? fails Oops | Other:
             if n > 0:
                 return a(n)?
             return b(n)?
 
-        def d(n: int) -> int:
+        def d(n: int) -> int fails Oops:
             if n > 1:
                 fail Oops('x')
             return a(n)?
@@ -392,13 +410,13 @@ fn failing_inside_a_match_or_with_context_counts() {
         error Unreadable:
             path: str
 
-        def a(n: int):
+        def a(n: int) -> int fails Oops:
             match n:
                 case 1: fail Oops('one')
-                case _: n
+                case _: return n
 
-        def b(fs: Fs, path: str):
-            fs.read_text(path)? from Unreadable(path)
+        def b(fs: Fs, path: str) -> str fails Unreadable:
+            return fs.read_text(path)? from Unreadable(path)
     ";
     assert_eq!(returns(program, "a"), Ok(result(Type::Int, named("Oops"))));
     assert_eq!(returns(program, "b"), Ok(result(Type::Str, named("Unreadable"))));
@@ -407,8 +425,8 @@ fn failing_inside_a_match_or_with_context_counts() {
 #[test]
 fn loops_that_break_out_of_blocks_still_end() {
     let cases = [
-        "def f(n: int):\n    while True:\n        with n as held:\n            break\n    'done'\n",
-        "def f(n: int):\n    while True:\n        match n:\n            case _: break\n    'done'\n",
+        "def f(n: int) -> str:\n    while True:\n        with n as held:\n            break\n    return 'done'\n",
+        "def f(n: int) -> str:\n    while True:\n        match n:\n            case _: break\n    return 'done'\n",
     ];
     for program in cases {
         assert_eq!(returns(program, "f"), Ok(Type::Str), "{program}");
@@ -421,7 +439,7 @@ fn only_the_value_a_function_ends_with_is_checked_against_its_return_type() {
         error Oops:
             why: str
 
-        def risky(n: int):
+        def risky(n: int) -> int fails Oops:
             if n > 1:
                 fail Oops('x')
             n
@@ -436,7 +454,7 @@ fn only_the_value_a_function_ends_with_is_checked_against_its_return_type() {
         def c(n: int) -> int:
             return risky(n)
 
-        def d(n: int) -> int:
+        def d(n: int) -> int fails Oops:
             x = risky(n)?
             return risky(x)?
     ";

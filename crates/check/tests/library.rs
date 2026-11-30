@@ -79,7 +79,7 @@ fn no_name_std_keeps_is_reached_from_a_program() {
             && names.iter().any(|name| name == "MOST_ROUTE_PARAMETERS")
     );
     let body: String = names.iter().flat_map(|name| ["    _ = ", name.as_str(), "\n"]).collect();
-    let problems = crate::problems_as_written(&format!("def main():\n{body}"));
+    let problems = problems(&format!("def main():\n{body}"));
     let helps = helps(&format!("def main():\n{body}"));
     assert_eq!(problems.len(), names.len(), "{problems:#?}");
     for ((name, problem), help) in names.iter().zip(&problems).zip(&helps) {
@@ -119,12 +119,12 @@ fn no_method_or_inner_function_takes_a_name_std_has() {
             said("core.str.padding", "a function inside `core.str` can't be called `padding`"),
         ),
     ] {
-        let found = crate::problems_as_written(source);
+        let found = problems(source);
         assert!(found.iter().any(|found| found.starts_with(&problem)), "{source}: {found:?}");
     }
     let apart = "from std.path import Path\n\nstruct path:\n    name: str\n\n    def shown(self) -> str:\n        return self.name\n\n\
         def main(stdout: Stdout):\n    stdout.print(path(name=\"p\").shown(), Path(\"a\"))\n";
-    assert_eq!(crate::problems_as_written(apart), Vec::<String>::new());
+    assert_eq!(problems(apart), Vec::<String>::new());
 }
 
 #[test]

@@ -154,7 +154,7 @@ fn sized_integers_convert_when_written_out() {
 #[test]
 fn i64_and_f64_convert_as_int_and_float_do() {
     let program = "
-        def sizes(stdout: Stdout, small: u8, half: f32, text: str, items: list[int]):
+        def sizes(stdout: Stdout, small: u8, half: f32, text: str, items: list[int]) fails InvalidValue:
             wide: int = i64(small)
             precise: float = f64(half)
             read: int = i64(text)?
@@ -422,13 +422,13 @@ fn types_define_their_own_operators() {
         struct Money:
             cents: int
 
-            def +(self, other: Money):
+            def +(self, other: Money) -> Money:
                 Money(cents=self.cents + other.cents)
 
-            def <(self, other: Money):
+            def <(self, other: Money) -> bool:
                 self.cents < other.cents
 
-            def [](self, at: int):
+            def [](self, at: int) -> int:
                 self.cents
 
         def main(stdout: Stdout):
@@ -575,7 +575,7 @@ fn loops_go_over_collections() {
         struct Bag:
             items = [1]
 
-            def iter(self):
+            def iter(self) -> Iterator[int]:
                 for item in self.items:
                     yield item
 

@@ -1,7 +1,62 @@
 ## Where a type's `def serialize(self, ref out: Serializer)` writes what it saves. Each format
 ## has its own, and one `def serialize` serves them all.
+##
+## ```fennec
+## from std import json, toml
+##
+## struct Celsius:
+##     degrees: float
+##
+##     def serialize(self, ref out: Serializer):
+##         out.float(self.degrees)
+##
+##     def deserialize(ref src: Deserializer) -> Celsius fails ParseError:
+##         return Celsius(degrees=src.float()?)
+##
+## struct Day:
+##     name: str
+##     high: Celsius
+##
+## day = Day(name="Monday", high=Celsius(degrees=21.5))
+## assert json.dumps(day) == "{\"name\": \"Monday\", \"high\": 21.5}"
+## assert toml.dumps(day) == "name = \"Monday\"\nhigh = 21.5\n"
+## ```
 export interface Serializer:
+    ## Writes an `int`.
+    ##
+    ## ```fennec
+    ## from std import json
+    ##
+    ## struct Dice:
+    ##     faces: int
+    ##
+    ##     def serialize(self, ref out: Serializer):
+    ##         out.int(self.faces)
+    ##
+    ##     def deserialize(ref src: Deserializer) -> Dice fails ParseError:
+    ##         return Dice(faces=src.int()?)
+    ##
+    ## assert json.dumps(Dice(faces=6)) == "6"
+    ## assert json.dumps([Dice(faces=6)]) == "[6]"
+    ## ```
     def int(ref self, value: int)
+    ## Writes a `float`.
+    ##
+    ## ```fennec
+    ## from std import json
+    ##
+    ## struct Share:
+    ##     part: float
+    ##
+    ##     def serialize(self, ref out: Serializer):
+    ##         out.float(self.part)
+    ##
+    ##     def deserialize(ref src: Deserializer) -> Share fails ParseError:
+    ##         return Share(part=src.float()?)
+    ##
+    ## assert json.dumps(Share(part=0.25)) == "0.25"
+    ## assert json.dumps([Share(part=0.25)]) == "[0.25]"
+    ## ```
     def float(ref self, value: float)
     ## An `f32`, which a format writes as the `f32` it is, not as the `float` it widens to.
     ##
@@ -11,68 +66,511 @@ export interface Serializer:
     ## assert json.dumps(float(f32(0.1))) == "0.10000000149011612"
     ## ```
     def f32(ref self, value: f32)
+    ## Writes a `bool`.
+    ##
+    ## ```fennec
+    ## from std import json
+    ##
+    ## struct Lamp:
+    ##     lit: bool
+    ##
+    ##     def serialize(self, ref out: Serializer):
+    ##         out.bool(self.lit)
+    ##
+    ##     def deserialize(ref src: Deserializer) -> Lamp fails ParseError:
+    ##         return Lamp(lit=src.bool()?)
+    ##
+    ## assert json.dumps(Lamp(lit=True)) == "true"
+    ## assert json.dumps([Lamp(lit=True)]) == "[true]"
+    ## ```
     def bool(ref self, value: bool)
+    ## Writes a `str`.
+    ##
+    ## ```fennec
+    ## from std import json
+    ##
+    ## struct Colour:
+    ##     name: str
+    ##
+    ##     def serialize(self, ref out: Serializer):
+    ##         out.text(self.name)
+    ##
+    ##     def deserialize(ref src: Deserializer) -> Colour fails ParseError:
+    ##         return Colour(name=src.text()?)
+    ##
+    ## assert json.dumps(Colour(name="teal")) == "\"teal\""
+    ## assert json.dumps([Colour(name="teal")]) == "[\"teal\"]"
+    ## ```
     def text(ref self, value: str)
+    ## Writes `bytes`, in the format's own way.
+    ##
+    ## ```fennec
+    ## from std import json
+    ##
+    ## struct Pixel:
+    ##     rgb: bytes
+    ##
+    ##     def serialize(self, ref out: Serializer):
+    ##         out.bytes(self.rgb)
+    ##
+    ##     def deserialize(ref src: Deserializer) -> Pixel fails ParseError:
+    ##         return Pixel(rgb=src.bytes()?)
+    ##
+    ## assert json.dumps(Pixel(rgb=bytes([1, 2, 3]))) == json.dumps(bytes([1, 2, 3]))
+    ## ```
     def bytes(ref self, value: bytes)
 
     ## A missing value.
+    ##
+    ## ```fennec
+    ## from std import json
+    ##
+    ## struct Reading:
+    ##     number: int?
+    ##
+    ##     def serialize(self, ref out: Serializer):
+    ##         number = self.number
+    ##         if number is None:
+    ##             out.none()
+    ##         else:
+    ##             out.some(number)
+    ##
+    ##     def deserialize(ref src: Deserializer) -> Reading fails ParseError:
+    ##         if src.none()?: return Reading(number=None)
+    ##         return Reading(number=src.int()?)
+    ##
+    ## assert json.dumps([Reading(number=4), Reading(number=None)]) == "[4, null]"
+    ## ```
     def none(ref self)
 
     ## Any value, through its own `def serialize`.
+    ##
+    ## ```fennec
+    ## from std import json
+    ##
+    ## struct Wrapped:
+    ##     inside: dict[str, list[int]]
+    ##
+    ##     def serialize(self, ref out: Serializer):
+    ##         out.value(self.inside)
+    ##
+    ##     def deserialize(ref src: Deserializer) -> Wrapped fails ParseError:
+    ##         return Wrapped(inside=src.value[dict[str, list[int]]]()?)
+    ##
+    ## assert json.dumps(Wrapped(inside={"odd": [1, 3]})) == "{\"odd\": [1, 3]}"
+    ## ```
     def value[T: Serializable](ref self, x: T)
 
     ## An array of `items`.
+    ##
+    ## ```fennec
+    ## from std import json
+    ##
+    ## struct Route:
+    ##     stops: list[str]
+    ##
+    ##     def serialize(self, ref out: Serializer):
+    ##         out.sequence(self.stops)
+    ##
+    ##     def deserialize(ref src: Deserializer) -> Route fails ParseError:
+    ##         return Route(stops=src.sequence[str]()?)
+    ##
+    ## assert json.dumps(Route(stops=["Ely", "York"])) == "[\"Ely\", \"York\"]"
+    ## ```
     def sequence[T: Serializable](ref self, items: list[T])
 
     ## An object of `pairs`, or an array of `[key, value]` pairs when a format can't use its keys
     ## as an object's.
+    ##
+    ## ```fennec
+    ## from std import json
+    ##
+    ## struct Prices:
+    ##     pence: list[(str, int)]
+    ##
+    ##     def serialize(self, ref out: Serializer):
+    ##         out.map(self.pence)
+    ##
+    ##     def deserialize(ref src: Deserializer) -> Prices fails ParseError:
+    ##         return Prices(pence=src.map[str, int]()?)
+    ##
+    ## assert json.dumps(Prices(pence=[("tea", 300), ("milk", 95)])) == "{\"tea\": 300, \"milk\": 95}"
+    ## ```
     def map[K: Serializable, V: Serializable](ref self, pairs: list[(K, V)])
 
     ## Starts a struct of `count` fields. Each follows through `field` or `renamed`, and `end`
     ## closes it.
+    ##
+    ## ```fennec
+    ## from std import json
+    ##
+    ## struct Spot:
+    ##     x: int
+    ##     y: int
+    ##
+    ##     def serialize(self, ref out: Serializer):
+    ##         out.record("Spot", 2)
+    ##         out.field("x", self.x)
+    ##         out.field("y", self.y)
+    ##         out.end()
+    ##
+    ##     def deserialize(ref src: Deserializer) -> Spot fails ParseError:
+    ##         mut x = 0
+    ##         mut y = 0
+    ##         src.record("Spot")?
+    ##         while src.next_field([("x", "x"), ("y", "y")])?:
+    ##             if src.field_at() == 0:
+    ##                 x = src.int()?
+    ##             else:
+    ##                 y = src.int()?
+    ##         return Spot(x=x, y=y)
+    ##
+    ## assert json.dumps(Spot(x=3, y=4)) == "{\"x\": 3, \"y\": 4}"
+    ## ```
     def record(ref self, name: str, count: int)
 
     ## The next field, under the name it has in the program, which a format may spell another
     ## way.
+    ##
+    ## ```fennec
+    ## from std import json
+    ## from std.json import JsonNames
+    ##
+    ## struct Stride:
+    ##     left_foot: int
+    ##     right_foot: int
+    ##
+    ##     def serialize(self, ref out: Serializer):
+    ##         out.record("Stride", 2)
+    ##         out.field("left_foot", self.left_foot)
+    ##         out.field("right_foot", self.right_foot)
+    ##         out.end()
+    ##
+    ##     def deserialize(ref src: Deserializer) -> Stride fails ParseError:
+    ##         mut left_foot = 0
+    ##         mut right_foot = 0
+    ##         src.record("Stride")?
+    ##         while src.next_field([("left_foot", "left_foot"), ("right_foot", "right_foot")])?:
+    ##             if src.field_at() == 0:
+    ##                 left_foot = src.int()?
+    ##             else:
+    ##                 right_foot = src.int()?
+    ##         return Stride(left_foot=left_foot, right_foot=right_foot)
+    ##
+    ## assert json.dumps(Stride(left_foot=1, right_foot=2)) == "{\"left_foot\": 1, \"right_foot\": 2}"
+    ## assert json.dumps(Stride(left_foot=1, right_foot=2), names=JsonNames.CamelCase) == "{\"leftFoot\": 1, \"rightFoot\": 2}"
+    ## ```
     def field[T: Serializable](ref self, name: str, x: T)
 
     ## The next field, under the name `@serialize(name=...)` gave it, spelled just so.
+    ##
+    ## ```fennec
+    ## from std import json
+    ## from std.json import JsonNames
+    ##
+    ## struct Account:
+    ##     user_id: int
+    ##
+    ##     def serialize(self, ref out: Serializer):
+    ##         out.record("Account", 1)
+    ##         out.renamed("user_id", self.user_id)
+    ##         out.end()
+    ##
+    ##     def deserialize(ref src: Deserializer) -> Account fails ParseError:
+    ##         mut user_id = 0
+    ##         src.record("Account")?
+    ##         while src.next_field([("user_id", "user_id")])?:
+    ##             user_id = src.int()?
+    ##         return Account(user_id=user_id)
+    ##
+    ## assert json.dumps(Account(user_id=7), names=JsonNames.CamelCase) == "{\"user_id\": 7}"
+    ## ```
     def renamed[T: Serializable](ref self, name: str, x: T)
 
     ## Closes the struct or case started last.
+    ##
+    ## ```fennec
+    ## from std import json
+    ##
+    ## struct Size:
+    ##     wide: int
+    ##     tall: int
+    ##
+    ##     def serialize(self, ref out: Serializer):
+    ##         out.record("Size", 2)
+    ##         out.field("wide", self.wide)
+    ##         out.field("tall", self.tall)
+    ##         out.end()
+    ##
+    ##     def deserialize(ref src: Deserializer) -> Size fails ParseError:
+    ##         mut wide = 0
+    ##         mut tall = 0
+    ##         src.record("Size")?
+    ##         while src.next_field([("wide", "wide"), ("tall", "tall")])?:
+    ##             if src.field_at() == 0:
+    ##                 wide = src.int()?
+    ##             else:
+    ##                 tall = src.int()?
+    ##         return Size(wide=wide, tall=tall)
+    ##
+    ## assert json.dumps([Size(wide=2, tall=3), Size(wide=1, tall=1)]) == "[{\"wide\": 2, \"tall\": 3}, {\"wide\": 1, \"tall\": 1}]"
+    ## ```
     def end(ref self)
     ## Starts an array of `count` items, each of a type of its own, as a tuple is saved: each
     ## follows through `item`, and `end_items` closes it. `name` is the tuple's type, as written.
+    ##
+    ## ```fennec
+    ## from std import json
+    ##
+    ## struct Entry:
+    ##     count: int
+    ##     label: str
+    ##
+    ##     def serialize(self, ref out: Serializer):
+    ##         out.items("(int, str)", 2)
+    ##         out.item(self.count)
+    ##         out.item(self.label)
+    ##         out.end_items()
+    ##
+    ##     def deserialize(ref src: Deserializer) -> Entry fails ParseError:
+    ##         src.items("(int, str)", 2)?
+    ##         count = src.item[int]()?
+    ##         label = src.item[str]()?
+    ##         src.end_items()?
+    ##         return Entry(count=count, label=label)
+    ##
+    ## assert json.dumps(Entry(count=2, label="two")) == "[2, \"two\"]"
+    ## ```
     def items(ref self, name: str, count: int)
     ## The next item of the array `items` started.
+    ##
+    ## ```fennec
+    ## from std import json
+    ##
+    ## struct Badge:
+    ##     rank: int
+    ##     title: str
+    ##
+    ##     def serialize(self, ref out: Serializer):
+    ##         out.items("(int, str)", 2)
+    ##         out.item(self.rank)
+    ##         out.item(self.title)
+    ##         out.end_items()
+    ##
+    ##     def deserialize(ref src: Deserializer) -> Badge fails ParseError:
+    ##         src.items("(int, str)", 2)?
+    ##         rank = src.item[int]()?
+    ##         title = src.item[str]()?
+    ##         src.end_items()?
+    ##         return Badge(rank=rank, title=title)
+    ##
+    ## assert json.dumps({"mine": Badge(rank=1, title="first")}) == "{\"mine\": [1, \"first\"]}"
+    ## ```
     def item[T: Serializable](ref self, x: T)
     ## Closes the array `items` started last.
+    ##
+    ## ```fennec
+    ## from std import json
+    ##
+    ## struct Lap:
+    ##     number: int
+    ##     driver: str
+    ##
+    ##     def serialize(self, ref out: Serializer):
+    ##         out.items("(int, str)", 2)
+    ##         out.item(self.number)
+    ##         out.item(self.driver)
+    ##         out.end_items()
+    ##
+    ##     def deserialize(ref src: Deserializer) -> Lap fails ParseError:
+    ##         src.items("(int, str)", 2)?
+    ##         number = src.item[int]()?
+    ##         driver = src.item[str]()?
+    ##         src.end_items()?
+    ##         return Lap(number=number, driver=driver)
+    ##
+    ## assert json.dumps([Lap(number=1, driver="ana"), Lap(number=2, driver="bo")]) == "[[1, \"ana\"], [2, \"bo\"]]"
+    ## ```
     def end_items(ref self)
 
     ## An enum's case with no data, by name, and by where it is among the type's cases, `at`, for
     ## a format that saves no names.
+    ##
+    ## ```fennec
+    ## from std import json
+    ##
+    ## enum Light:
+    ##     Red
+    ##     Green
+    ##
+    ##     def serialize(self, ref out: Serializer):
+    ##         match self:
+    ##             case .Red:
+    ##                 out.enum_case("Light", "stop", 0)
+    ##             case .Green:
+    ##                 out.enum_case("Light", "go", 1)
+    ##
+    ##     def deserialize(ref src: Deserializer) -> Light fails ParseError:
+    ##         at = src.enum_case("Light", [("stop", False), ("go", False)])?
+    ##         if at == 0: return .Red
+    ##         return .Green
+    ##
+    ## assert json.dumps([Light.Red, Light.Green]) == "[\"stop\", \"go\"]"
+    ## ```
     def enum_case(ref self, name: str, case_name: str, at: int)
 
     ## Starts an enum's case with `count` fields of data, which follow as a struct's do. `at` is
-    ## where it is among the type's cases.
+    ## where it is among the type's cases. It takes `end()` twice: once after its fields, as a
+    ## struct does, and once more for the case.
+    ##
+    ## ```fennec
+    ## from std import json
+    ##
+    ## enum Shape:
+    ##     Dot
+    ##     Circle(radius: float)
+    ##
+    ##     def serialize(self, ref out: Serializer):
+    ##         match self:
+    ##             case .Dot:
+    ##                 out.enum_case("Shape", "Dot", 0)
+    ##             case .Circle(radius=radius):
+    ##                 out.case_record("Shape", "Circle", 1, 1)
+    ##                 out.field("radius", radius)
+    ##                 # once for its fields, and once for the case
+    ##                 out.end()
+    ##                 out.end()
+    ##
+    ##     def deserialize(ref src: Deserializer) -> Shape fails ParseError:
+    ##         at = src.enum_case("Shape", [("Dot", False), ("Circle", True)])?
+    ##         if at == 0: return .Dot
+    ##         mut radius = 0.0
+    ##         src.record("Circle")?
+    ##         while src.next_field([("radius", "radius")])?:
+    ##             radius = src.float()?
+    ##         src.end_case()?
+    ##         return .Circle(radius=radius)
+    ##
+    ## shapes = [Shape.Dot, Shape.Circle(radius=2.0)]
+    ## assert json.loads[list[Shape]](json.dumps(shapes))? == shapes
+    ## assert json.dumps(Shape.Dot) == "\"Dot\""
+    ## ```
     def case_record(ref self, name: str, case_name: str, at: int, count: int)
 
     ## Starts a union's member, by its type's name, and `at`, where it is among the union's members,
     ## for a format that saves no names. Its own value follows, with `value`, and `end_member`
     ## finishes it.
+    ##
+    ## ```fennec
+    ## from std import json
+    ##
+    ## struct Answer:
+    ##     said: int | str
+    ##
+    ##     def serialize(self, ref out: Serializer):
+    ##         said = self.said
+    ##         if said is int:
+    ##             out.member("int", 0)
+    ##             out.value(said)
+    ##         if said is str:
+    ##             out.member("str", 1)
+    ##             out.value(said)
+    ##         out.end_member()
+    ##
+    ##     def deserialize(ref src: Deserializer) -> Answer fails ParseError:
+    ##         at = src.member(["int", "str"])?
+    ##         if at == 0:
+    ##             whole = src.value[int]()?
+    ##             src.end_member()?
+    ##             return Answer(said=whole)
+    ##         words = src.value[str]()?
+    ##         src.end_member()?
+    ##         return Answer(said=words)
+    ##
+    ## assert json.dumps([Answer(said=42), Answer(said="no idea")]) == "[{\"int\": 42}, {\"str\": \"no idea\"}]"
+    ## ```
     def member(ref self, name: str, at: int)
+    ## Ends the union's member that `member` started.
+    ##
+    ## ```fennec
+    ## from std import json
+    ##
+    ## struct Width:
+    ##     size: int | float
+    ##
+    ##     def serialize(self, ref out: Serializer):
+    ##         size = self.size
+    ##         if size is int:
+    ##             out.member("int", 0)
+    ##             out.value(size)
+    ##         if size is float:
+    ##             out.member("float", 1)
+    ##             out.value(size)
+    ##         out.end_member()
+    ##
+    ##     def deserialize(ref src: Deserializer) -> Width fails ParseError:
+    ##         at = src.member(["int", "float"])?
+    ##         if at == 0:
+    ##             whole = src.value[int]()?
+    ##             src.end_member()?
+    ##             return Width(size=whole)
+    ##         exact = src.value[float]()?
+    ##         src.end_member()?
+    ##         return Width(size=exact)
+    ##
+    ## assert json.dumps({"narrow": Width(size=2), "wide": Width(size=7.5)}) == "{\"narrow\": {\"int\": 2}, \"wide\": {\"float\": 7.5}}"
+    ## ```
     def end_member(ref self)
 
     ## A `Table` of items of the type named `kind`: each item in order, with its `Id`.
+    ##
+    ## ```fennec
+    ## from std import json
+    ## from std.collections import Table
+    ##
+    ## struct Roster:
+    ##     players: Table[str]
+    ##
+    ##     def serialize(self, ref out: Serializer):
+    ##         out.table("str", self.players.ids(), self.players.values())
+    ##
+    ##     def deserialize(ref src: Deserializer) -> Roster fails ParseError:
+    ##         return Roster(players=src.value[Table[str]]()?)
+    ##
+    ## mut players = Table[str]()
+    ## _ = players.add("ana")
+    ## _ = players.add("bo")
+    ## assert json.dumps(Roster(players=players)) == "[\"ana\", \"bo\"]"
+    ## assert json.loads[Roster]("[\"cy\"]")?.players.values() == ["cy"]
+    ## ```
     def table[T: Serializable](ref self, kind: str, ids: list[Id[T]], items: list[T])
 
     ## Whether `Table`s are saved slot for slot, with their `Id`s as slots and generations, so a
     ## load holds the same slots and hands out the same `Id`s after it: what replays need.
+    ##
+    ## ```fennec
+    ## from std import json, pack
+    ##
+    ## struct Probe:
+    ##     slot_for_slot: bool
+    ##
+    ##     def serialize(self, ref out: Serializer):
+    ##         out.bool(out.exact())
+    ##
+    ##     def deserialize(ref src: Deserializer) -> Probe fails ParseError:
+    ##         _ = src.bool()?
+    ##         return Probe(slot_for_slot=src.exact())
+    ##
+    ## assert json.dumps(Probe(slot_for_slot=True)) == "false"
+    ## assert len(pack.dumps(Probe(slot_for_slot=False), exact=True)) > 0
+    ## ```
     def exact(self) -> bool
 
     ## A `Table` saved slot for slot, when `exact` says so: each slot's tag, as `table_slot_tags`
     ## gives them, each slot as `table_slots` gives it, then the items in the slots in use, in
     ## order. The tags aren't saved: they say which `Id`s can be saved as their slot and generation.
+    ## Only std's own code calls it, with what `std.intrinsics` gives, which a program can't
+    ## import.
     def slots[T: Serializable](
         ref self,
         kind: str,
@@ -82,22 +580,133 @@ export interface Serializer:
     )
 
     ## An `Id` into a `Table` of `kind`, by its `id_key` and its tag, which is written as where its
-    ## item is in that `Table`.
+    ## item is in that `Table`. Only std's own code calls it, with what `std.intrinsics` gives,
+    ## which a program can't import.
     def id(ref self, kind: str, key: int, tag: int)
 
     ## An optional's value, which is there. An `Id` in one whose item has gone is written as
     ## a missing value rather than failing.
+    ##
+    ## ```fennec
+    ## from std import json
+    ##
+    ## struct Guess:
+    ##     number: int?
+    ##
+    ##     def serialize(self, ref out: Serializer):
+    ##         number = self.number
+    ##         if number is None:
+    ##             out.none()
+    ##         else:
+    ##             out.some(number)
+    ##
+    ##     def deserialize(ref src: Deserializer) -> Guess fails ParseError:
+    ##         if src.none()?: return Guess(number=None)
+    ##         return Guess(number=src.int()?)
+    ##
+    ## assert json.dumps(Guess(number=7)) == "7"
+    ## assert json.loads[Guess]("7")? == Guess(number=7)
+    ## ```
     def some[T: Serializable](ref self, x: T)
 
 ## What can be saved.
+##
+## ```fennec
+## from std import json
+##
+## struct Budget:
+##     rent: int
+##     food: int
+##
+## def twice[T: Serializable](what: T) -> str:
+##     return f"{json.dumps(what)} {json.dumps([what])}"
+##
+## assert twice(Budget(rent=900, food=250)) == "{\"rent\": 900, \"food\": 250} [{\"rent\": 900, \"food\": 250}]"
+## assert twice(7) == "7 [7]"
+## ```
 export interface Serializable:
+    ## Writes the value to `out`. The compiler writes it for any type that doesn't write its own.
+    ##
+    ## ```fennec
+    ## from std import json
+    ##
+    ## struct Money:
+    ##     pence: int
+    ##
+    ##     def serialize(self, ref out: Serializer):
+    ##         out.text(f"{self.pence // 100}.{self.pence % 100 // 10}{self.pence % 10}")
+    ##
+    ##     def deserialize(ref src: Deserializer) -> Money fails ParseError:
+    ##         pounds = float.parse(src.text()?) except InvalidValue(): fail src.here("isn't an amount of money")
+    ##         return Money(pence=int(pounds * 100.0 + 0.5))
+    ##
+    ## assert json.dumps({"rent": Money(pence=90050)}) == "{\"rent\": \"900.50\"}"
+    ## ```
     def serialize(self, ref out: Serializer)
 
 ## Where a type's `def deserialize(ref src: Deserializer) -> Self fails ParseError` reads what was saved. Each
 ## format has its own, and one `def deserialize` serves them all. Each read fails with a
 ## `ParseError` saying where.
+##
+## ```fennec
+## from std import json, toml
+##
+## struct Kelvin:
+##     degrees: float
+##
+##     def serialize(self, ref out: Serializer):
+##         out.float(self.degrees)
+##
+##     def deserialize(ref src: Deserializer) -> Kelvin fails ParseError:
+##         degrees = src.float()?
+##         if degrees < 0.0: fail src.rule("nothing is colder than 0 kelvin")
+##         return Kelvin(degrees=degrees)
+##
+## struct Star:
+##     name: str
+##     surface: Kelvin
+##
+## sun = Star(name="Sun", surface=Kelvin(degrees=5772.0))
+## assert json.loads[Star]("{\"name\": \"Sun\", \"surface\": 5772.0}")? == sun
+## assert toml.loads[Star]("name = \"Sun\"\nsurface = 5772.0\n")? == sun
+## assert json.loads[Star]("{\"name\": \"Sun\", \"surface\": -1.0}") fails ParseError()
+## ```
 export interface Deserializer:
+    ## Reads an `int`.
+    ##
+    ## ```fennec
+    ## from std import json
+    ##
+    ## struct Die:
+    ##     faces: int
+    ##
+    ##     def serialize(self, ref out: Serializer):
+    ##         out.int(self.faces)
+    ##
+    ##     def deserialize(ref src: Deserializer) -> Die fails ParseError:
+    ##         return Die(faces=src.int()?)
+    ##
+    ## assert json.loads[Die]("20")? == Die(faces=20)
+    ## assert json.loads[Die]("[1, 2]") fails ParseError()
+    ## ```
     def int(ref self) -> int fails ParseError
+    ## Reads a `float`.
+    ##
+    ## ```fennec
+    ## from std import json
+    ##
+    ## struct Ratio:
+    ##     part: float
+    ##
+    ##     def serialize(self, ref out: Serializer):
+    ##         out.float(self.part)
+    ##
+    ##     def deserialize(ref src: Deserializer) -> Ratio fails ParseError:
+    ##         return Ratio(part=src.float()?)
+    ##
+    ## assert json.loads[Ratio]("1.5")? == Ratio(part=1.5)
+    ## assert json.loads[Ratio]("[1, 2]") fails ParseError()
+    ## ```
     def float(ref self) -> float fails ParseError
     ## An `f32`, read as one: a format that saves text reads it straight to the nearest `f32`,
     ## rounded once.
@@ -109,93 +718,767 @@ export interface Deserializer:
     ## assert json.loads[f32](text)? != f32(json.loads[float](text)?)
     ## ```
     def f32(ref self) -> f32 fails ParseError
+    ## Reads a `bool`.
+    ##
+    ## ```fennec
+    ## from std import json
+    ##
+    ## struct Switch:
+    ##     lit: bool
+    ##
+    ##     def serialize(self, ref out: Serializer):
+    ##         out.bool(self.lit)
+    ##
+    ##     def deserialize(ref src: Deserializer) -> Switch fails ParseError:
+    ##         return Switch(lit=src.bool()?)
+    ##
+    ## assert json.loads[Switch]("false")? == Switch(lit=False)
+    ## assert json.loads[Switch]("[1, 2]") fails ParseError()
+    ## ```
     def bool(ref self) -> bool fails ParseError
+    ## Reads a `str`.
+    ##
+    ## ```fennec
+    ## from std import json
+    ##
+    ## struct Hue:
+    ##     name: str
+    ##
+    ##     def serialize(self, ref out: Serializer):
+    ##         out.text(self.name)
+    ##
+    ##     def deserialize(ref src: Deserializer) -> Hue fails ParseError:
+    ##         return Hue(name=src.text()?)
+    ##
+    ## assert json.loads[Hue]("\"plum\"")? == Hue(name="plum")
+    ## assert json.loads[Hue]("[1, 2]") fails ParseError()
+    ## ```
     def text(ref self) -> str fails ParseError
+    ## Reads `bytes`.
+    ##
+    ## ```fennec
+    ## from std import json
+    ##
+    ## struct Texel:
+    ##     rgb: bytes
+    ##
+    ##     def serialize(self, ref out: Serializer):
+    ##         out.bytes(self.rgb)
+    ##
+    ##     def deserialize(ref src: Deserializer) -> Texel fails ParseError:
+    ##         return Texel(rgb=src.bytes()?)
+    ##
+    ## saved = json.dumps(bytes([9, 8, 7]))
+    ## assert json.loads[Texel](saved)? == Texel(rgb=bytes([9, 8, 7]))
+    ## ```
     def bytes(ref self) -> bytes fails ParseError
 
     ## Takes a missing value, if that's what comes next, and says whether it did.
+    ##
+    ## ```fennec
+    ## from std import json
+    ##
+    ## struct Gauge:
+    ##     number: int?
+    ##
+    ##     def serialize(self, ref out: Serializer):
+    ##         number = self.number
+    ##         if number is None:
+    ##             out.none()
+    ##         else:
+    ##             out.some(number)
+    ##
+    ##     def deserialize(ref src: Deserializer) -> Gauge fails ParseError:
+    ##         if src.none()?: return Gauge(number=None)
+    ##         return Gauge(number=src.int()?)
+    ##
+    ## assert json.loads[Gauge]("null")? == Gauge(number=None)
+    ## assert json.loads[Gauge]("12")? == Gauge(number=12)
+    ## ```
     def none(ref self) -> bool fails ParseError
 
     ## Any value, through its own `def deserialize`.
+    ##
+    ## ```fennec
+    ## from std import json
+    ##
+    ## struct Boxed:
+    ##     inside: list[bool]
+    ##
+    ##     def serialize(self, ref out: Serializer):
+    ##         out.value(self.inside)
+    ##
+    ##     def deserialize(ref src: Deserializer) -> Boxed fails ParseError:
+    ##         return Boxed(inside=src.value[list[bool]]()?)
+    ##
+    ## assert json.loads[Boxed]("[true, false]")? == Boxed(inside=[True, False])
+    ## ```
     def value[T: Deserializable](ref self) -> T fails ParseError
 
     ## The items of an array.
+    ##
+    ## ```fennec
+    ## from std import json
+    ##
+    ## struct Trail:
+    ##     heights: list[int]
+    ##
+    ##     def serialize(self, ref out: Serializer):
+    ##         out.sequence(self.heights)
+    ##
+    ##     def deserialize(ref src: Deserializer) -> Trail fails ParseError:
+    ##         return Trail(heights=src.sequence[int]()?)
+    ##
+    ## assert json.loads[Trail]("[120, 340]")? == Trail(heights=[120, 340])
+    ## assert json.loads[Trail]("[120, \"high\"]") fails ParseError()
+    ## ```
     def sequence[T: Deserializable](ref self) -> list[T] fails ParseError
 
     ## The pairs of an object, or of an array of `[key, value]` pairs.
+    ##
+    ## ```fennec
+    ## from std import json
+    ##
+    ## struct Stock:
+    ##     counts: list[(str, int)]
+    ##
+    ##     def serialize(self, ref out: Serializer):
+    ##         out.map(self.counts)
+    ##
+    ##     def deserialize(ref src: Deserializer) -> Stock fails ParseError:
+    ##         return Stock(counts=src.map[str, int]()?)
+    ##
+    ## assert json.loads[Stock]("{\"nails\": 40, \"saws\": 2}")? == Stock(counts=[("nails", 40), ("saws", 2)])
+    ## ```
     def map[K: Deserializable, V: Deserializable](ref self) -> list[(K, V)] fails ParseError
 
     ## Starts a struct, or a case's data. Then `next_field` says whether another of its fields
     ## comes next, and `field_at` says which, as a place in `fields`: each its name in the text
     ## and its name in the program, with "" for the first of a field that isn't saved, which come
     ## last. A key that's none of them is handled inside, by failing or by skipping its value.
+    ##
+    ## ```fennec
+    ## from std import json
+    ##
+    ## struct Point:
+    ##     x: int
+    ##     y: int
+    ##
+    ##     def serialize(self, ref out: Serializer):
+    ##         out.record("Point", 2)
+    ##         out.field("x", self.x)
+    ##         out.field("y", self.y)
+    ##         out.end()
+    ##
+    ##     def deserialize(ref src: Deserializer) -> Point fails ParseError:
+    ##         mut x = 0
+    ##         mut y = 0
+    ##         src.record("Point")?
+    ##         while src.next_field([("x", "x"), ("y", "y")])?:
+    ##             if src.field_at() == 0:
+    ##                 x = src.int()?
+    ##             else:
+    ##                 y = src.int()?
+    ##         return Point(x=x, y=y)
+    ##
+    ## assert json.loads[Point]("{\"y\": 4, \"x\": 3}")? == Point(x=3, y=4)
+    ## assert json.loads[Point]("[3, 4]") fails ParseError()
+    ## ```
     def record(ref self, name: str) fails ParseError
+    ## Whether another field comes next in the struct that `record` started.
+    ##
+    ## ```fennec
+    ## from std import json
+    ##
+    ## struct Place:
+    ##     row: int
+    ##     seat: int
+    ##
+    ##     def serialize(self, ref out: Serializer):
+    ##         out.record("Place", 2)
+    ##         out.field("row", self.row)
+    ##         out.field("seat", self.seat)
+    ##         out.end()
+    ##
+    ##     def deserialize(ref src: Deserializer) -> Place fails ParseError:
+    ##         mut row = 0
+    ##         mut seat = 0
+    ##         src.record("Place")?
+    ##         while src.next_field([("row", "row"), ("seat", "seat")])?:
+    ##             if src.field_at() == 0:
+    ##                 row = src.int()?
+    ##             else:
+    ##                 seat = src.int()?
+    ##         return Place(row=row, seat=seat)
+    ##
+    ## assert json.loads[Place]("{\"row\": 7}")? == Place(row=7, seat=0)
+    ## assert json.loads[Place]("{}")? == Place(row=0, seat=0)
+    ## ```
     def next_field(ref self, fields: list[(str, str)]) -> bool fails ParseError
+    ## Which field `next_field` found, as its place in the list `next_field` was given.
+    ##
+    ## ```fennec
+    ## from std import json
+    ##
+    ## struct Corner:
+    ##     east: int
+    ##     north: int
+    ##
+    ##     def serialize(self, ref out: Serializer):
+    ##         out.record("Corner", 2)
+    ##         out.field("east", self.east)
+    ##         out.field("north", self.north)
+    ##         out.end()
+    ##
+    ##     def deserialize(ref src: Deserializer) -> Corner fails ParseError:
+    ##         mut east = 0
+    ##         mut north = 0
+    ##         src.record("Corner")?
+    ##         while src.next_field([("east", "east"), ("north", "north")])?:
+    ##             if src.field_at() == 0:
+    ##                 east = src.int()?
+    ##             else:
+    ##                 north = src.int()?
+    ##         return Corner(east=east, north=north)
+    ##
+    ## assert json.loads[Corner]("{\"north\": 2, \"east\": 9}")? == Corner(east=9, north=2)
+    ## ```
     def field_at(self) -> int
 
     ## The error for a field the text left out, by its name in the text.
+    ##
+    ## ```fennec
+    ## from std import json
+    ##
+    ## struct Needs:
+    ##     name: str
+    ##
+    ##     def serialize(self, ref out: Serializer):
+    ##         out.record("Needs", 1)
+    ##         out.field("name", self.name)
+    ##         out.end()
+    ##
+    ##     def deserialize(ref src: Deserializer) -> Needs fails ParseError:
+    ##         mut found = list[str]()
+    ##         src.record("Needs")?
+    ##         while src.next_field([("name", "name")])?:
+    ##             found.append(src.text()?)
+    ##         if len(found) == 0: fail src.missing("name")
+    ##         return Needs(name=found[0])
+    ##
+    ## assert json.loads[Needs]("{\"name\": \"ana\"}")? == Needs(name="ana")
+    ## assert json.loads[Needs]("{}") fails ParseError()
+    ## ```
     def missing(self, name: str) -> ParseError
 
     ## The error for a `where` rule that what was read breaks.
+    ##
+    ## ```fennec
+    ## from std import json
+    ##
+    ## struct Odds:
+    ##     chance: float
+    ##
+    ##     def serialize(self, ref out: Serializer):
+    ##         out.float(self.chance)
+    ##
+    ##     def deserialize(ref src: Deserializer) -> Odds fails ParseError:
+    ##         chance = src.float()?
+    ##         if chance < 0.0 or chance > 1.0: fail src.rule("a chance is from 0 to 1")
+    ##         return Odds(chance=chance)
+    ##
+    ## assert json.loads[Odds]("0.5")? == Odds(chance=0.5)
+    ## assert json.loads[Odds]("1.5") fails ParseError()
+    ## ```
     def rule(self, message: str) -> ParseError
 
     ## The error for the item at `at` of what was just read as a sequence, saying `message` about
     ## it, like a row of a `Grid` that's the wrong length.
+    ##
+    ## ```fennec
+    ## from std import json
+    ##
+    ## struct Climb:
+    ##     heights: list[int]
+    ##
+    ##     def serialize(self, ref out: Serializer):
+    ##         out.sequence(self.heights)
+    ##
+    ##     def deserialize(ref src: Deserializer) -> Climb fails ParseError:
+    ##         heights = src.sequence[int]()?
+    ##         for at in range(1, len(heights)):
+    ##             if heights[at] < heights[at - 1]: fail src.at_item(at, "is lower than the one before it")
+    ##         return Climb(heights=heights)
+    ##
+    ## assert json.loads[Climb]("[100, 250, 400]")? == Climb(heights=[100, 250, 400])
+    ## assert json.loads[Climb]("[100, 250, 90]") fails ParseError()
+    ## ```
     def at_item(self, at: int, message: str) -> ParseError
 
     ## The error for what was just read, saying `message` about it, like an `Id` that's negative.
+    ##
+    ## ```fennec
+    ## from std import json
+    ##
+    ## struct Depth:
+    ##     metres: int
+    ##
+    ##     def serialize(self, ref out: Serializer):
+    ##         out.int(self.metres)
+    ##
+    ##     def deserialize(ref src: Deserializer) -> Depth fails ParseError:
+    ##         metres = src.int()?
+    ##         if metres < 0: fail src.here("is above the water")
+    ##         return Depth(metres=metres)
+    ##
+    ## assert json.loads[Depth]("30")? == Depth(metres=30)
+    ## assert json.loads[Depth]("-2") fails ParseError()
+    ## ```
     def here(self, message: str) -> ParseError
 
     ## Takes note of an `Id` read, by the name of the type it's for, where its item is in the
     ## `Table`, and, saved slot for slot, its generation, or -1, so it can be checked once
     ## everything's been read.
+    ## Only std's own code calls it, with what `std.intrinsics` gives, which a program can't
+    ## import.
     def saw_id(ref self, kind: str, position: int, generation: int)
 
     ## Takes note of a `Table` read, by the name of its items' type, how many it has, and, saved
     ## slot for slot, each slot as `table_slots` gives it.
+    ## Only std's own code calls it, with what `std.intrinsics` gives, which a program can't
+    ## import.
     def saw_table(ref self, kind: str, count: int, words: list[int])
 
     ## The tag this read gives the `Table` of `kind` it makes, and every `Id` into it: new for
     ## each read, so they find their items there and in no other `Table`.
+    ## Only std's own code calls it, with what `std.intrinsics` gives, which a program can't
+    ## import.
     def tag(ref self, kind: str) -> int
 
-    ## Whether a missing value, like JSON's `null`, comes next, as any field's may: a field with
-    ## a default takes it as missing, and `none` takes it in. It looks and takes nothing, so it
-    ## can't fail. A format with no missing value says no, and only a field that's optional asks
-    ## `none`, since it saves a field's value with nothing to say it's there.
+    ## Whether a missing value comes next, where a field was optional when it was saved: a field
+    ## with a default then takes its default, and `none` takes the missing value in. It looks and
+    ## takes nothing, so it can't fail. `std.pack` says yes for such a field. JSON, TOML and SQL
+    ## say no, since a null there is a value: one in a field that isn't optional fails rather than
+    ## taking its default.
+    ##
+    ## ```fennec
+    ## from std import json
+    ##
+    ## struct Hint:
+    ##     words: str
+    ##     missing: bool
+    ##
+    ##     def serialize(self, ref out: Serializer):
+    ##         out.text(self.words)
+    ##
+    ##     def deserialize(ref src: Deserializer) -> Hint fails ParseError:
+    ##         # JSON's null is a value, so JSON says no here, and `none` is what takes it
+    ##         missing = src.none_next()
+    ##         if src.none()?: return Hint(words="no hint", missing=missing)
+    ##         return Hint(words=src.text()?, missing=missing)
+    ##
+    ## assert json.loads[Hint]("\"look up\"")? == Hint(words="look up", missing=False)
+    ## assert json.loads[Hint]("null")? == Hint(words="no hint", missing=False)
+    ## ```
     def none_next(ref self) -> bool
 
     ## Whether what's read was saved slot for slot, as `Serializer.exact` says.
+    ##
+    ## ```fennec
+    ## from std import json, pack
+    ##
+    ## struct Sample:
+    ##     slot_for_slot: bool
+    ##
+    ##     def serialize(self, ref out: Serializer):
+    ##         out.bool(out.exact())
+    ##
+    ##     def deserialize(ref src: Deserializer) -> Sample fails ParseError:
+    ##         _ = src.bool()?
+    ##         return Sample(slot_for_slot=src.exact())
+    ##
+    ## assert json.loads[Sample]("true")? == Sample(slot_for_slot=False)
+    ## assert pack.loads[Sample](pack.dumps(Sample(slot_for_slot=False), exact=True))? == Sample(slot_for_slot=True)
+    ## ```
     def exact(self) -> bool
 
     ## Starts reading a struct, or a case's data, whose fields come in order, every one there, as a
     ## format that saves no names gives them, and says whether it did. Then each field is read
     ## with `value` and `end_ordered` finishes it. A format that says no is read with `record`.
+    ##
+    ## ```fennec
+    ## from std import json, pack
+    ##
+    ## struct Step:
+    ##     number: int
+    ##     note: str
+    ##
+    ##     def serialize(self, ref out: Serializer):
+    ##         out.record("Step", 2)
+    ##         out.field("number", self.number)
+    ##         out.field("note", self.note)
+    ##         out.end()
+    ##
+    ##     def deserialize(ref src: Deserializer) -> Step fails ParseError:
+    ##         mut number = 0
+    ##         mut note = ""
+    ##         if src.ordered("Step")?:
+    ##             number = src.value[int]()?
+    ##             note = src.value[str]()?
+    ##             src.end_ordered()
+    ##             return Step(number=number, note=note)
+    ##         src.record("Step")?
+    ##         while src.next_field([("number", "number"), ("note", "note")])?:
+    ##             if src.field_at() == 0:
+    ##                 number = src.int()?
+    ##             else:
+    ##                 note = src.text()?
+    ##         return Step(number=number, note=note)
+    ##
+    ## step = Step(number=3, note="turn left")
+    ## assert pack.loads[Step](pack.dumps(step))? == step
+    ## assert json.loads[Step]("{\"note\": \"turn left\", \"number\": 3}")? == step
+    ## ```
     def ordered(ref self, name: str) -> bool fails ParseError
+    ## Ends the struct that `ordered` started.
+    ##
+    ## ```fennec
+    ## from std import json, pack
+    ##
+    ## struct Verse:
+    ##     line: int
+    ##     words: str
+    ##
+    ##     def serialize(self, ref out: Serializer):
+    ##         out.record("Verse", 2)
+    ##         out.field("line", self.line)
+    ##         out.field("words", self.words)
+    ##         out.end()
+    ##
+    ##     def deserialize(ref src: Deserializer) -> Verse fails ParseError:
+    ##         mut line = 0
+    ##         mut words = ""
+    ##         if src.ordered("Verse")?:
+    ##             line = src.value[int]()?
+    ##             words = src.value[str]()?
+    ##             src.end_ordered()
+    ##             return Verse(line=line, words=words)
+    ##         src.record("Verse")?
+    ##         while src.next_field([("line", "line"), ("words", "words")])?:
+    ##             if src.field_at() == 0:
+    ##                 line = src.int()?
+    ##             else:
+    ##                 words = src.text()?
+    ##         return Verse(line=line, words=words)
+    ##
+    ## verses = [Verse(line=1, words="one"), Verse(line=2, words="two")]
+    ## assert pack.loads[list[Verse]](pack.dumps(verses))? == verses
+    ## ```
     def end_ordered(ref self)
 
     ## Starts the pairs of a map whose number comes first, as a format that saves it gives them,
     ## and gives that number, or -1 for a format that doesn't, which `map` reads instead. Each key
     ## and value is then read with `value`, and `end_map` finishes it.
+    ##
+    ## ```fennec
+    ## from std import json, pack
+    ##
+    ## struct Scores:
+    ##     points: dict[str, int]
+    ##
+    ##     def serialize(self, ref out: Serializer):
+    ##         out.map(self.points.items())
+    ##
+    ##     def deserialize(ref src: Deserializer) -> Scores fails ParseError:
+    ##         mut points = dict[str, int]()
+    ##         count = src.map_count()?
+    ##         if count >= 0:
+    ##             for _ in range(count):
+    ##                 name = src.value[str]()?
+    ##                 points[name] = src.value[int]()?
+    ##             src.end_map()
+    ##             return Scores(points=points)
+    ##         for name, number in src.map[str, int]()?:
+    ##             points[name] = number
+    ##         return Scores(points=points)
+    ##
+    ## scores = Scores(points={"ana": 9, "bo": 4})
+    ## assert pack.loads[Scores](pack.dumps(scores))? == scores
+    ## assert json.loads[Scores]("{\"ana\": 9, \"bo\": 4}")? == scores
+    ## ```
     def map_count(ref self) -> int fails ParseError
+    ## Ends the map that `map_count` started.
+    ##
+    ## ```fennec
+    ## from std import json, pack
+    ##
+    ## struct Ledger:
+    ##     owed: dict[str, int]
+    ##
+    ##     def serialize(self, ref out: Serializer):
+    ##         out.map(self.owed.items())
+    ##
+    ##     def deserialize(ref src: Deserializer) -> Ledger fails ParseError:
+    ##         mut owed = dict[str, int]()
+    ##         count = src.map_count()?
+    ##         if count >= 0:
+    ##             for _ in range(count):
+    ##                 name = src.value[str]()?
+    ##                 owed[name] = src.value[int]()?
+    ##             src.end_map()
+    ##             return Ledger(owed=owed)
+    ##         for name, number in src.map[str, int]()?:
+    ##             owed[name] = number
+    ##         return Ledger(owed=owed)
+    ##
+    ## ledger = Ledger(owed={"rent": 900})
+    ## assert pack.loads[Ledger](pack.dumps(ledger))? == ledger
+    ## assert pack.loads[Ledger](pack.dumps(Ledger(owed={})))? == Ledger(owed={})
+    ## ```
     def end_map(ref self)
     ## Starts reading an array of exactly `count` items, as a tuple is saved: each is read with
     ## `item`, and `end_items` finishes it. `name` is the tuple's type, as written, for a failure.
+    ##
+    ## ```fennec
+    ## from std import json
+    ##
+    ## struct Row:
+    ##     number: int
+    ##     text: str
+    ##
+    ##     def serialize(self, ref out: Serializer):
+    ##         out.items("(int, str)", 2)
+    ##         out.item(self.number)
+    ##         out.item(self.text)
+    ##         out.end_items()
+    ##
+    ##     def deserialize(ref src: Deserializer) -> Row fails ParseError:
+    ##         src.items("(int, str)", 2)?
+    ##         number = src.item[int]()?
+    ##         text = src.item[str]()?
+    ##         src.end_items()?
+    ##         return Row(number=number, text=text)
+    ##
+    ## assert json.loads[Row]("[4, \"four\"]")? == Row(number=4, text="four")
+    ## assert json.loads[Row]("[4]") fails ParseError()
+    ## ```
     def items(ref self, name: str, count: int) fails ParseError
     ## The next item of the array `items` started.
+    ##
+    ## ```fennec
+    ## from std import json
+    ##
+    ## struct Cell:
+    ##     column: int
+    ##     text: str
+    ##
+    ##     def serialize(self, ref out: Serializer):
+    ##         out.items("(int, str)", 2)
+    ##         out.item(self.column)
+    ##         out.item(self.text)
+    ##         out.end_items()
+    ##
+    ##     def deserialize(ref src: Deserializer) -> Cell fails ParseError:
+    ##         src.items("(int, str)", 2)?
+    ##         column = src.item[int]()?
+    ##         text = src.item[str]()?
+    ##         src.end_items()?
+    ##         return Cell(column=column, text=text)
+    ##
+    ## assert json.loads[Cell]("[1, \"a\"]")? == Cell(column=1, text="a")
+    ## assert json.loads[Cell]("[\"a\", 1]") fails ParseError()
+    ## ```
     def item[T: Deserializable](ref self) -> T fails ParseError
+    ## Ends the array that `items` started, and fails if it holds more.
+    ##
+    ## ```fennec
+    ## from std import json
+    ##
+    ## struct Trio:
+    ##     size: int
+    ##     tune: str
+    ##
+    ##     def serialize(self, ref out: Serializer):
+    ##         out.items("(int, str)", 2)
+    ##         out.item(self.size)
+    ##         out.item(self.tune)
+    ##         out.end_items()
+    ##
+    ##     def deserialize(ref src: Deserializer) -> Trio fails ParseError:
+    ##         src.items("(int, str)", 2)?
+    ##         size = src.item[int]()?
+    ##         tune = src.item[str]()?
+    ##         src.end_items()?
+    ##         return Trio(size=size, tune=tune)
+    ##
+    ## assert json.loads[Trio]("[3, \"waltz\"]")? == Trio(size=3, tune="waltz")
+    ## assert json.loads[Trio]("[3, \"waltz\", true]") fails ParseError()
+    ## ```
     def end_items(ref self) fails ParseError
 
     ## Which of `cases` comes next, as a place in it: each its name and whether it has data. One
     ## with data then reads its fields as a struct's, and `end_case` finishes it.
+    ##
+    ## ```fennec
+    ## from std import json
+    ##
+    ## enum Signal:
+    ##     Up
+    ##     Down
+    ##
+    ##     def serialize(self, ref out: Serializer):
+    ##         match self:
+    ##             case .Up:
+    ##                 out.enum_case("Signal", "raise", 0)
+    ##             case .Down:
+    ##                 out.enum_case("Signal", "lower", 1)
+    ##
+    ##     def deserialize(ref src: Deserializer) -> Signal fails ParseError:
+    ##         at = src.enum_case("Signal", [("raise", False), ("lower", False)])?
+    ##         if at == 0: return .Up
+    ##         return .Down
+    ##
+    ## assert json.loads[list[Signal]]("[\"lower\", \"raise\"]")? == [Signal.Down, Signal.Up]
+    ## assert json.loads[Signal]("\"sideways\"") fails ParseError()
+    ## ```
     def enum_case(ref self, name: str, cases: list[(str, bool)]) -> int fails ParseError
+    ## Ends a case that has data, after its fields.
+    ##
+    ## ```fennec
+    ## from std import json
+    ##
+    ## enum Figure:
+    ##     Empty
+    ##     Square(side: float)
+    ##
+    ##     def serialize(self, ref out: Serializer):
+    ##         match self:
+    ##             case .Empty:
+    ##                 out.enum_case("Figure", "Empty", 0)
+    ##             case .Square(side=side):
+    ##                 out.case_record("Figure", "Square", 1, 1)
+    ##                 out.field("side", side)
+    ##                 # once for its fields, and once for the case
+    ##                 out.end()
+    ##                 out.end()
+    ##
+    ##     def deserialize(ref src: Deserializer) -> Figure fails ParseError:
+    ##         at = src.enum_case("Figure", [("Empty", False), ("Square", True)])?
+    ##         if at == 0: return .Empty
+    ##         mut side = 0.0
+    ##         src.record("Square")?
+    ##         while src.next_field([("side", "side")])?:
+    ##             side = src.float()?
+    ##         src.end_case()?
+    ##         return .Square(side=side)
+    ##
+    ## saved = json.dumps(Figure.Square(side=1.5))
+    ## assert json.loads[Figure](saved)? == .Square(side=1.5)
+    ## assert json.loads[Figure]("\"Empty\"")? == .Empty
+    ## ```
     def end_case(ref self) fails ParseError
 
     ## Which of `names` the union's member that comes next is, as a place in it: each its type's
     ## name. Its own value is then read with `value`, and `end_member` finishes it.
+    ##
+    ## ```fennec
+    ## from std import json
+    ##
+    ## struct Reply:
+    ##     said: int | str
+    ##
+    ##     def serialize(self, ref out: Serializer):
+    ##         said = self.said
+    ##         if said is int:
+    ##             out.member("int", 0)
+    ##             out.value(said)
+    ##         if said is str:
+    ##             out.member("str", 1)
+    ##             out.value(said)
+    ##         out.end_member()
+    ##
+    ##     def deserialize(ref src: Deserializer) -> Reply fails ParseError:
+    ##         at = src.member(["int", "str"])?
+    ##         if at == 0:
+    ##             whole = src.value[int]()?
+    ##             src.end_member()?
+    ##             return Reply(said=whole)
+    ##         words = src.value[str]()?
+    ##         src.end_member()?
+    ##         return Reply(said=words)
+    ##
+    ## assert json.loads[list[Reply]]("[{\"int\": 7}, {\"str\": \"seven\"}]")? == [Reply(said=7), Reply(said="seven")]
+    ## assert json.loads[Reply]("{\"bool\": true}") fails ParseError()
+    ## ```
     def member(ref self, names: list[str]) -> int fails ParseError
+    ## Ends the union's member that `member` started.
+    ##
+    ## ```fennec
+    ## from std import json
+    ##
+    ## struct Length:
+    ##     size: int | float
+    ##
+    ##     def serialize(self, ref out: Serializer):
+    ##         size = self.size
+    ##         if size is int:
+    ##             out.member("int", 0)
+    ##             out.value(size)
+    ##         if size is float:
+    ##             out.member("float", 1)
+    ##             out.value(size)
+    ##         out.end_member()
+    ##
+    ##     def deserialize(ref src: Deserializer) -> Length fails ParseError:
+    ##         at = src.member(["int", "float"])?
+    ##         if at == 0:
+    ##             whole = src.value[int]()?
+    ##             src.end_member()?
+    ##             return Length(size=whole)
+    ##         exact = src.value[float]()?
+    ##         src.end_member()?
+    ##         return Length(size=exact)
+    ##
+    ## assert json.loads[Length]("{\"float\": 2.5}")? == Length(size=2.5)
+    ## assert json.loads[Length]("{\"int\": 3}")? == Length(size=3)
+    ## ```
     def end_member(ref self) fails ParseError
 
 ## What can be loaded.
+##
+## ```fennec
+## from std import json
+##
+## struct Limit:
+##     most: int
+##
+## def first_of[T: Deserializable](text: str) -> T? fails ParseError:
+##     found = json.loads[list[T]](text)?
+##     if len(found) == 0: return None
+##     return found[0]
+##
+## assert first_of[Limit]("[{\"most\": 5}, {\"most\": 9}]")? == Limit(most=5)
+## assert first_of[int]("[]")? is None
+## ```
 export interface Deserializable:
+    ## Reads a value from `src`. The compiler writes it for any type that doesn't write its own.
+    ##
+    ## ```fennec
+    ## from std import json
+    ##
+    ## struct Coins:
+    ##     pence: int
+    ##
+    ##     def serialize(self, ref out: Serializer):
+    ##         out.text(f"{self.pence}p")
+    ##
+    ##     def deserialize(ref src: Deserializer) -> Coins fails ParseError:
+    ##         text = src.text()?
+    ##         if not text.endswith("p"): fail src.here("has no `p` at its end")
+    ##         pence = int.parse(text[:-1]) except InvalidValue(): fail src.here("isn't a number of pence")
+    ##         return Coins(pence=pence)
+    ##
+    ## assert json.loads[Coins]("\"250p\"")? == Coins(pence=250)
+    ## assert json.loads[Coins]("\"250\"") fails ParseError()
+    ## ```
     def deserialize(ref src: Deserializer) -> Self fails ParseError

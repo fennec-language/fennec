@@ -34,6 +34,8 @@ impl Interp {
             Type::Bool => out.push_str("bool"),
             Type::Str => out.push_str("str"),
             Type::Bytes => out.push_str("bytes"),
+            // A tuple's item that's always `None`, written as the checker's shapes write it.
+            Type::None => out.push_str("None"),
             Type::List(item) => self.shapes_within(("list[", "]"), &[item], open, out)?,
             Type::Set(item) => self.shapes_within(("set[", "]"), &[item], open, out)?,
             Type::Table(item) => self.shapes_within(("Table[", "]"), &[item], open, out)?,

@@ -18,7 +18,7 @@ What Fennec drops is the part of Python that causes bugs at scale: types that ar
 
 ## One way to do each thing
 
-Models do best when there's one obvious answer. Comprehensions build collections, and builtins like `sum` and `max` consume them. `mut` is the only word for a name that changes, and `ref` for a loop or function that changes yours, and failures always go through `fail`, `?` and `except`. There's one string syntax, one way to declare a function, one formatter with no settings, and one tool that builds, tests and lints. There are no macros, and the only decorator a function takes is `@hot`.
+Models do best when there's one obvious answer. Comprehensions build collections, and builtins like `sum` and `max` consume them. `mut` is the only word for a name that changes, and `ref` for a loop or function that changes yours, and failures always go through `fail`, `?` and `except`. There's one way to declare a function, one formatter with no settings, and one tool that builds, tests and lints. There are no macros, and the only decorator a function takes is `@hot`.
 
 ## Habits from other languages are caught, not guessed at
 

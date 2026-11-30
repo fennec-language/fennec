@@ -92,6 +92,60 @@ fn a_run_using_the_clock_and_random_numbers_replays_identically() -> std::io::Re
     Ok(())
 }
 
+/// A recording holds a secret the run read, in the clear, as a replay needs it, so only its owner
+/// may read it: made new, or written over a file anyone could read, whatever the umask (Fable 5.2's
+/// audit of 2026-11-29, finding 2).
+#[cfg(unix)]
+#[test]
+fn a_recording_holding_a_secret_is_its_owner_s_alone() -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt as _;
+    if !ready() {
+        return Ok(());
+    }
+    let dir = folder("secret")?;
+    let program = dir.join("secret.fen");
+    std::fs::write(
+        &program,
+        "from std.crypto import Secret
+from std.env import Missing
+
+def main(env: Env, stdout: Stdout):
+    token = env.secret(\"REPLAY_TEST_TOKEN\") except Missing():
+        stdout.print(\"no token\")
+        return
+    stdout.print(\"the token is right:\", token == Secret.of(\"a-token-only-the-run-knows\"))
+",
+    )?;
+    let new = dir.join("new.log");
+    let over = dir.join("over.log");
+    std::fs::write(&over, "anyone could read this")?;
+    std::fs::set_permissions(&over, std::fs::Permissions::from_mode(0o644))?;
+    for log in [&new, &over] {
+        let recorded = outcome(
+            &fennec_command()
+                .args(["run", "--no-test", "--record", &log.to_string_lossy()])
+                .arg(&program)
+                .env("REPLAY_TEST_TOKEN", "a-token-only-the-run-knows")
+                .output_within()?,
+        );
+        assert_eq!(
+            (recorded.0.as_str(), recorded.2),
+            ("the token is right: True\n", Some(0)),
+            "{}",
+            recorded.1
+        );
+        let held = std::fs::read(log)?;
+        assert!(
+            held.windows(26).any(|part| part == b"a-token-only-the-run-knows"),
+            "the secret isn't recorded"
+        );
+        let permitted = std::fs::metadata(log)?.permissions().mode() & 0o777;
+        assert_eq!(permitted, 0o600, "{} is {permitted:o}", log.display());
+    }
+    std::fs::remove_dir_all(&dir)?;
+    Ok(())
+}
+
 /// `fennec run --no-test --record` records as `--no-test` runs, without the program's tests first,
 /// which a replay never runs either: a program whose test fails is recorded and replays the same,
 /// where `--record` alone stops at the failing test and records nothing that ran.
@@ -176,6 +230,61 @@ fn a_replay_that_asks_for_other_inputs_than_its_recording_stops_naming_both() ->
     assert_ne!(crashed.2, Some(0));
     assert!(crashed.1.contains("ended where its recording asked for `Env.get` next"), "{}", crashed.1);
     assert!(crashed.1.contains("the replay crashed first: division by zero"), "{}", crashed.1);
+    std::fs::remove_dir_all(&dir)?;
+    Ok(())
+}
+
+const ASKS: &str = "def main(env: Env, fs: Fs, stdout: Stdout) fails IoError:
+    stdout.print(\"REPLAY_ONE is\", env.get(\"REPLAY_ONE\") else \"unset\")
+    stdout.print(\"a.txt holds:\", fs.read_text(\"a.txt\")?)
+    fs.write_text(\"out.txt\", \"written\")?
+    stdout.print(\"wrote out.txt\")
+";
+
+/// A replay that makes the calls its recording made, but gives one of them something else, stops
+/// naming it: a program changed to read another variable or file, or to write another file or other
+/// text, was given the recorded answers, and ran to its end as if it were the run recorded (Fable
+/// 5.2's audit of 2026-11-29, finding 1).
+#[test]
+fn a_replay_that_gives_a_call_other_arguments_than_its_recording_stops() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let dir = folder("arguments")?;
+    let program = dir.join("asks.fen");
+    std::fs::write(&program, ASKS)?;
+    std::fs::write(dir.join("a.txt"), "the text of a.txt")?;
+    let log = dir.join("asks.log");
+    let recorded = outcome(
+        &fennec_command()
+            .args(["run", "--no-test", "--record", &log.to_string_lossy()])
+            .arg(&program)
+            .current_dir(&dir)
+            .env("REPLAY_ONE", "one")
+            .output_within()?,
+    );
+    assert_eq!(recorded.2, Some(0), "{}", recorded.1);
+    // Unchanged, it replays as it ran.
+    let replay =
+        || fennec_command().args(["replay", &log.to_string_lossy()]).current_dir(&dir).output_within();
+    assert_eq!(without_build_hints(outcome(&replay()?)), without_build_hints(recorded.clone()));
+    for (from, to, call) in [
+        (r#"env.get("REPLAY_ONE")"#, r#"env.get("REPLAY_TWO")"#, "Env.get"),
+        (r#"fs.read_text("a.txt")"#, r#"fs.read_text("b.txt")"#, "Fs.read_text"),
+        (r#"fs.write_text("out.txt""#, r#"fs.write_text("other.txt""#, "Fs.write_text"),
+        (r#""written")?"#, r#""other text")?"#, "Fs.write_text"),
+    ] {
+        let changed = ASKS.replace(from, to);
+        assert_ne!(changed, ASKS, "{from}");
+        std::fs::write(&program, changed)?;
+        let replayed = outcome(&replay()?);
+        assert_ne!(replayed.2, Some(0), "{to} replayed: {}", replayed.0);
+        assert!(
+            replayed.1.contains(&format!("asked for `{call}` with other arguments than its recording's")),
+            "{to}: {}",
+            replayed.1
+        );
+    }
     std::fs::remove_dir_all(&dir)?;
     Ok(())
 }

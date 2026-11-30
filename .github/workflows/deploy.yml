@@ -7,7 +7,8 @@ on:
   push:
     branches: [main]
     # The language page is written from the examples by the compiler's own crates, so changes to
-    # either redeploy the site.
+    # either redeploy the site, and so do SECURITY.md and the release notes, which the Security and
+    # Release notes pages show as they are.
     paths:
       - "site/**"
       - "cloudflare/**"
@@ -21,6 +22,8 @@ on:
       - "Cargo.lock"
       - "rust-toolchain.toml"
       - "docs/decisions.md"
+      - "docs/release-notes.md"
+      - "SECURITY.md"
   workflow_dispatch:
 
 permissions:

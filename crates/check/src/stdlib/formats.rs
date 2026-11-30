@@ -238,13 +238,9 @@ impl FnCx<'_> {
             }
             Type::Named(name) | Type::Generic(name, _) => {
                 let kind = self.checker.program.type_info(name).map(|info| info.kind);
-                let fits = match kind {
-                    Some(TypeKind::Struct) => true,
-                    // A case is its name, or a table holding its fields under its name.
-                    Some(TypeKind::Enum) => true,
-                    _ => false,
-                };
-                if !fits {
+                // A struct is a table, and an enum's case is its name, or a table holding its
+                // fields under its name.
+                if !matches!(kind, Some(TypeKind::Struct | TypeKind::Enum)) {
                     return Err(cannot(ty));
                 }
                 // Each set of type arguments is looked at once.

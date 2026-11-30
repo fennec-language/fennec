@@ -38,8 +38,8 @@ impl Drop for Holding {
 #[test]
 fn a_thread_writing_to_a_reader_that_doesnt_read_waits_only_once_its_queue_is_full() {
     use super::{ROOM, Stream, full, wait_for_room, write_owned};
-    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     let mark = crate::embed::written_mark();
     let holding = Holding::start();
     let line = |at: usize| format!("held writer {at:06} {}\n", "x".repeat(1000)).into_bytes();

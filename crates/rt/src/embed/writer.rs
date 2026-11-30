@@ -169,7 +169,8 @@ fn send(stream: Stream, bytes: Vec<u8>) -> std::io::Result<()> {
         return Ok(());
     }
     if !inner.started {
-        let started = std::thread::Builder::new().name("fennec-output".to_owned()).spawn(move || write_on(queue));
+        let started =
+            std::thread::Builder::new().name("fennec-output".to_owned()).spawn(move || write_on(queue));
         if started.is_err() {
             // No thread for a writer, as when the system has none to give: this burst is written
             // here, as before there were writers, and the next asks again.

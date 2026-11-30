@@ -1004,7 +1004,8 @@ fn report_failure() {
         // In the order its recording said it, in a replay, among other tasks' reports (#2706).
         // Through standard error's writer, so a stuck standard output doesn't hold it, and
         // after what the task printed where the two go to the same place.
-        let _ = crate::replay::writing_errors(said.as_bytes(), |bytes| writer::write(writer::Stream::Err, bytes));
+        let _ =
+            crate::replay::writing_errors(said.as_bytes(), |bytes| writer::write(writer::Stream::Err, bytes));
     }
 }
 

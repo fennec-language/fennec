@@ -171,6 +171,24 @@ fn a_replay_gives_back_each_call_in_turn_and_names_both_where_it_diverges() {
     assert!(why.contains("`Clock.now`") && why.contains("nothing more"), "{why}");
 }
 
+/// A call is logged with a hash of what it was given, and a replay of the same call given something
+/// else stops, naming the call without its hash. A log with no hashes, an older one, holds a call to
+/// its name alone.
+#[test]
+fn a_replay_holds_each_call_to_what_it_was_given() {
+    let read = |path: &str| with_arguments(format_args!("Fs.read_text"), &[Value::str(path)]);
+    assert_eq!(read("a.txt"), read("a.txt"));
+    assert_ne!(read("a.txt"), read("b.txt"));
+    assert_eq!(call_of(&read("a.txt")).0, "Fs.read_text");
+    let log = player(&[("0", &read("a.txt"), b"x"), ("0", &read("a.txt"), b"y")]);
+    assert_eq!(replayed(&log, &read("a.txt")).unwrap(), b"x");
+    let why = replayed(&log, &read("b.txt")).unwrap_err();
+    assert!(why.contains("asked for `Fs.read_text` with other arguments than its recording's"), "{why}");
+    assert!(!why.contains('#'), "{why}");
+    let older = player(&[("0", "Fs.read_text", b"x")]);
+    assert_eq!(replayed(&older, &read("b.txt")).unwrap(), b"x");
+}
+
 /// Each task gets its own entries in order, however the tasks take turns, and a divergence says
 /// which task it was in.
 #[test]

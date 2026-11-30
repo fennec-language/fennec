@@ -2640,6 +2640,36 @@ fn a_buffer_is_held_as_the_list_it_prints_as() {
     );
 }
 
+/// A struct with no fields is equal to every other of its type: a list with any of them holds one,
+/// at its front, a dict or a set keeps one key for them all, and two lists of them are equal when
+/// they're as long as each other. The compiled program is to print the same (#2854).
+#[test]
+fn a_struct_with_no_fields_equals_every_other_of_its_type() {
+    prints(
+        "
+        struct Marker:
+            pass
+
+        def main(stdout: Stdout):
+            markers = [Marker(), Marker()]
+            empty: list[Marker] = []
+            stdout.print(Marker() in markers, Marker() in empty, markers.index(Marker()) else -1)
+            mut taken = [Marker(), Marker()]
+            stdout.print(taken.remove(Marker()) is not None, len(taken), markers.count(Marker()))
+            stdout.print(markers == [Marker(), Marker()], markers == [Marker()], [Marker()] == empty)
+            mut kinds: dict[Marker, int] = {}
+            kinds[Marker()] = 1
+            kinds[Marker()] = 2
+            stdout.print(len(kinds), kinds[Marker()], Marker() in kinds)
+            mut seen: set[Marker] = set()
+            seen.add(Marker())
+            seen.add(Marker())
+            stdout.print(len(seen), Marker() in seen)
+        ",
+        "True False 0\nTrue 1 2\nTrue False False\n1 2 True\n1 True\n",
+    );
+}
+
 /// A buffer's room is known only as far as `docs/language.md` promises it: at least what it
 /// holds, and right after `reserve(n)`, at least `n` more. Those comparisons answer, and what
 /// they'd answer the same way whatever the runtime's growth rule. The number itself, or a

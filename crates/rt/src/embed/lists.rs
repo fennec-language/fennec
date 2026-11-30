@@ -1257,6 +1257,11 @@ fn passed_as_block(element: &Element) -> bool {
 fn place_of(state: &State, list: u64, word: u64) -> Option<usize> {
     let block = state.heap.block(list)?;
     let element = element_of(state, block)?;
+    if element.words() == 0 {
+        // An item of no words, as a struct with no fields, is equal to every other of its type, so
+        // a list with any item has it first. Its items take no room to compare (#2854).
+        return (block.get(2).copied().unwrap_or(0) > 0).then_some(LIST_HEADER_WORDS);
+    }
     if *element == Element::Text {
         // A string to find comes as its block, and items are compared with it where they are.
         let at = items(block, 3)

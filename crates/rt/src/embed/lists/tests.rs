@@ -234,6 +234,33 @@ fn a_list_of_items_with_no_fields_reads_back_with_every_item() {
     assert_eq!(shown, "[Empty(), Empty()]");
 }
 
+/// A struct with no fields is equal to every other, so a list with any item of it has one, at its
+/// front, and an empty list hasn't. Two such lists are equal when they're as long as each other,
+/// and only then: their items take no room, so comparing them alone said two of any lengths were
+/// (#2854).
+#[test]
+fn a_list_of_items_with_no_fields_holds_one_and_equals_only_one_as_long() {
+    let empty = Rc::new(Element::Struct { name: Rc::from("Empty"), fields: Vec::new() });
+    let tables = Tables { shapes: vec![Rc::new(Element::Str)], elements: vec![empty], ..Tables::default() };
+    start(tables, crate::Inputs::default());
+    let two = super::new(0, 2);
+    let none = super::new(0, 0);
+    let also_two = super::new(0, 2);
+    let one = super::new(0, 1);
+    // What native code hands over for such an item: no word, as 0.
+    assert_eq!((super::contains(two, 0), super::contains(none, 0)), (1, 0));
+    let same = |a: i64, b: i64| {
+        with(|state| Some(heap::same(state, u64::try_from(a).ok()?, u64::try_from(b).ok()?))).unwrap()
+    };
+    assert!(same(two, also_two));
+    assert!(!same(two, one));
+    assert!(!same(none, one));
+    for list in [two, none, also_two, one] {
+        heap::free(list);
+    }
+    finish();
+}
+
 /// The bases where `pow` has special cases, and some where it hasn't.
 const BASES: [f64; 22] = [
     0.0,

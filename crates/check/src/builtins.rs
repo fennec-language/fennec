@@ -50,7 +50,8 @@ const BUILTINS: [(&str, usize, usize); 33] = [
     ("zip", 2, 2),
 ];
 
-/// Whether nothing a program declares can take `name`: see [`RESERVED`].
+/// Whether nothing a program declares can take `name`: a builtin's that isn't a plain word, a
+/// built-in type's, or `case`.
 pub fn reserved_name(name: &str) -> bool {
     RESERVED.contains(&name)
 }

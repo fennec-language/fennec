@@ -3589,7 +3589,9 @@ pub(crate) mod tests {
     #[test]
     fn connections_reset_before_theyre_taken_dont_fail_a_programs_accept() {
         use std::io::{Read as _, Write as _};
-        let Ok((_, fields)) = super::listen(0, None) else { panic!("no server") };
+        let Ok((_, fields)) = super::listen(0, std::net::Ipv4Addr::LOCALHOST, None) else {
+            panic!("no server")
+        };
         let field = |name: &str| {
             fields
                 .iter()
@@ -3731,7 +3733,9 @@ pub(crate) mod tests {
             fake.socket_method(handle, "Connection.start_tls", &[Value::str("localhost")], span).unwrap()
         };
         let mut fake = Fake::default();
-        let Ok((_, server)) = fake.listen(0, false) else { panic!("it didn't listen") };
+        let Ok((_, server)) = fake.listen(0, std::net::Ipv4Addr::LOCALHOST, false) else {
+            panic!("it didn't listen")
+        };
         let Some((_, Value::Int(port))) = server.get(1).cloned() else { panic!("no port") };
         let Ok((_, client)) = fake.connect("localhost", u16::try_from(port).unwrap(), false) else {
             panic!("it didn't connect")
@@ -3762,7 +3766,9 @@ pub(crate) mod tests {
             assert!(format!("{error:?}").contains(why), "{error:?}");
         };
         let mut fake = Fake::default();
-        let Ok((_, server)) = fake.listen(0, false) else { panic!("it didn't listen") };
+        let Ok((_, server)) = fake.listen(0, std::net::Ipv4Addr::LOCALHOST, false) else {
+            panic!("it didn't listen")
+        };
         let Some((_, Value::Int(port))) = server.get(1).cloned() else { panic!("no port") };
         let Ok((_, client)) = fake.connect("localhost", u16::try_from(port).unwrap(), false) else {
             panic!("it didn't connect")
@@ -4167,7 +4173,7 @@ pub(crate) mod tests {
     #[test]
     fn a_tests_receive_with_nothing_waiting_fails_rather_than_waiting() {
         let mut fake = Fake::default();
-        let Ok((_, socket)) = fake.udp(0) else { panic!("no socket") };
+        let Ok((_, socket)) = fake.udp(0, std::net::Ipv4Addr::LOCALHOST) else { panic!("no socket") };
         let Some((_, Value::Int(handle))) = socket.first().cloned() else { panic!("no handle") };
         let limit = std::time::Duration::from_millis(10);
         assert!(matches!(fake.receive(handle, Some(limit)), Err(Failure::TimedOut(after)) if after == limit));
@@ -4180,7 +4186,9 @@ pub(crate) mod tests {
     #[test]
     fn a_tests_socket_closed_here_says_so_when_used_again() {
         let mut fake = Fake::default();
-        let Ok((_, server)) = fake.listen(0, false) else { panic!("it didn't listen") };
+        let Ok((_, server)) = fake.listen(0, std::net::Ipv4Addr::LOCALHOST, false) else {
+            panic!("it didn't listen")
+        };
         let Some((_, Value::Int(port))) = server.get(1).cloned() else { panic!("no port") };
         let Ok((_, client)) = fake.connect("localhost", u16::try_from(port).unwrap(), false) else {
             panic!("it didn't connect")
@@ -4196,7 +4204,7 @@ pub(crate) mod tests {
             matches!(fake.write(other_end, b"to nobody"), Err(Failure::Closed)),
             "the other end's is closed"
         );
-        let Ok((_, socket)) = fake.udp(0) else { panic!("no socket") };
+        let Ok((_, socket)) = fake.udp(0, std::net::Ipv4Addr::LOCALHOST) else { panic!("no socket") };
         let Some((_, Value::Int(socket))) = socket.first().cloned() else { panic!("no handle") };
         fake.close(socket);
         assert!(here(fake.send_to(socket, b"gone", "localhost:9")));
@@ -4205,7 +4213,7 @@ pub(crate) mod tests {
     /// UDP has no `shutdown`, so a read on another thread has to find out for itself.
     #[test]
     fn closing_a_udp_socket_ends_a_read_waiting_on_another_thread() {
-        let Ok(made) = udp(0) else { panic!("no UDP socket") };
+        let Ok(made) = udp(0, std::net::Ipv4Addr::LOCALHOST) else { panic!("no UDP socket") };
         let handle = handle_of_made(&made);
         let waiting = std::thread::spawn(move || receive(handle, None));
         std::thread::sleep(std::time::Duration::from_millis(20));
@@ -4215,7 +4223,7 @@ pub(crate) mod tests {
 
     #[test]
     fn a_udp_read_gives_up_when_told_to() {
-        let Ok(made) = udp(0) else { panic!("no UDP socket") };
+        let Ok(made) = udp(0, std::net::Ipv4Addr::LOCALHOST) else { panic!("no UDP socket") };
         let handle = handle_of_made(&made);
         let limit = std::time::Duration::from_millis(5);
         assert!(matches!(receive(handle, Some(limit)), Err(Failure::TimedOut(after)) if after == limit));

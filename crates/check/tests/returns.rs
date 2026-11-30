@@ -406,8 +406,8 @@ fn a_top_level_name_cant_be_a_builtins() {
     );
 }
 
-/// `x.len()` and `x.abs()` on a value, the forms before 2026-11-11, are refused with what to
-/// write: `len` and `abs` are builtins. A type's own `def len` is still how `len(x)` reaches it.
+/// `x.len()` and `x.abs()` on a value are refused with what to write: `len` and `abs` are
+/// builtins. A type's own `def len` is how `len(x)` reaches it.
 #[test]
 fn a_len_or_abs_method_on_a_value_is_refused() {
     assert_eq!(

@@ -29,7 +29,6 @@ mod effects;
 mod enumerate_lowering;
 mod every;
 mod except;
-mod except_fix;
 mod expect;
 mod expr;
 mod extend;
@@ -37,6 +36,7 @@ pub use crossing::{Crossing, with_crossing};
 pub use extend::method_key;
 pub use shapes::SavedAs;
 mod fields;
+mod forms;
 mod function;
 pub use fields::{each_field_type, fields_of};
 mod generic;
@@ -68,7 +68,6 @@ mod program;
 mod protocols;
 mod reach;
 mod ref_lowering;
-mod results_fix;
 mod routes;
 mod rules;
 mod saving;
@@ -91,13 +90,10 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use fennec_syntax::{Diagnostic, Expr, ExprKind, Item, Module, Span};
 
 pub use builtins::reserved_name;
-pub use except_fix::{
-    add_reserved_rename_fixes, migration_fixes, std_migration_fixes, syntax_migration_fixes,
-};
+pub use forms::{add_reserved_rename_fixes, form_fixes};
 pub use messages::missing_method;
 pub use named::add_pattern_fixes;
 pub use privacy::add_rename_fixes;
-pub use results_fix::result_fixes;
 pub use tuple_lowering::tuple_function;
 
 pub use reach::std_code;
@@ -161,8 +157,8 @@ pub fn check(module: &Module) -> Result<Signatures, Vec<Diagnostic>> {
 }
 
 /// `check_typed`, refusing all `check` refuses: a definition named after a builtin, and the forms
-/// of before 2026-11-11, besides what checking finds. A language server shows this, so an editor
-/// says what `fennec check` says.
+/// `forms::refused_forms` names, besides what checking finds. A language server shows this, so an
+/// editor says what `fennec check` says.
 ///
 /// # Errors
 ///
@@ -170,21 +166,21 @@ pub fn check(module: &Module) -> Result<Signatures, Vec<Diagnostic>> {
 pub fn check_typed_refusing(module: &Module) -> Result<Checked, Vec<Diagnostic>> {
     refuse_reserved(module)?;
     let checked = check_typed(module)?;
-    refuse_old_forms(module, &checked)?;
+    refuse_forms(module, &checked)?;
     Ok(checked)
 }
 
-/// The forms of before 2026-11-11 a program still has, refused, from what checking it as it was
-/// written found. `check_typed` takes them, so `fennec fix` can type them to rewrite them.
 /// A top-level definition named after a builtin, refused before anything's checked: one like
 /// `interface str` would turn every other message into one about it.
 fn refuse_reserved(module: &Module) -> Result<(), Vec<Diagnostic>> {
-    let refused = except_fix::reserved_definitions(module);
+    let refused = forms::reserved_definitions(module);
     if refused.is_empty() { Ok(()) } else { Err(refused) }
 }
 
-fn refuse_old_forms(module: &Module, checked: &Checked) -> Result<(), Vec<Diagnostic>> {
-    let refused = except_fix::old_forms(module, checked);
+/// The forms a program still has that `check` refuses, from what checking it found. `check_typed`
+/// takes them, so `fennec fix` can type them to write them in.
+fn refuse_forms(module: &Module, checked: &Checked) -> Result<(), Vec<Diagnostic>> {
+    let refused = forms::refused_forms(module, checked);
     if refused.is_empty() { Ok(()) } else { Err(refused) }
 }
 
@@ -242,9 +238,9 @@ fn checked_typed_in(module: &Module, scope: checker::Scope) -> Result<Checked, V
 }
 
 /// What checking the standard library would find were it a program's own code: everything a
-/// program is held to, which the library's code is otherwise let off, and the forms of before
-/// 2026-11-11 a program's check refuses. A test holds the library to it, so std is written as its
-/// users must write.
+/// program is held to, which the library's code is otherwise let off, and a `def`'s value with no
+/// `return` and `x.len()`, which a program's check refuses. A test holds the library to it, so
+/// std is written as its users must write.
 #[must_use]
 pub fn library_problems() -> Vec<Diagnostic> {
     if let Err(problems) = library_parses() {
@@ -252,7 +248,7 @@ pub fn library_problems() -> Vec<Diagnostic> {
     }
     let mut found =
         checker::Checker::new(&Module::default()).run(checker::Scope::Library).err().unwrap_or_default();
-    found.extend(std_migration_fixes(&Module::default()));
+    found.extend(forms::library_form_fixes(&Module::default()));
     found
 }
 
@@ -442,7 +438,7 @@ fn checked_and_resolved_in(
     let names = own_types_apart(module);
     refuse_reserved(module)?;
     let checked = checked_typed_in(module, scope).map_err(|problems| as_written(problems, &names))?;
-    refuse_old_forms(module, &checked).map_err(|problems| as_written(problems, &names))?;
+    refuse_forms(module, &checked).map_err(|problems| as_written(problems, &names))?;
     resolved(module, checked, scope)
 }
 
@@ -671,7 +667,7 @@ pub fn check_to_build_saying(module: &mut Module) -> Result<(Signatures, bool), 
     let checked = checker::Checker::new(module)
         .run(checker::Scope::Building)
         .map_err(|problems| as_written(problems, &names))?;
-    refuse_old_forms(module, &checked).map_err(|problems| as_written(problems, &names))?;
+    refuse_forms(module, &checked).map_err(|problems| as_written(problems, &names))?;
     // Resolving writes in what the check found, as a default left out of a call, which checking
     // the module again types as what's written there: the first check's types are only those of
     // a module it left as it was.
@@ -892,7 +888,7 @@ pub fn check_to_build_keeping(
         return Err(vec![kept_check_differs(&part)]);
     }
     let checked = found.map_err(|problems| as_written(problems, &names))?;
-    refuse_old_forms(module, &checked).map_err(|problems| as_written(problems, &names))?;
+    refuse_forms(module, &checked).map_err(|problems| as_written(problems, &names))?;
     // The rounds only read the first check, and hand it back for the next build to carry over from.
     let checked_module = (carriable > 0 && !compare).then(|| module.clone());
     let seen = module.clone();
@@ -941,7 +937,7 @@ fn checked_in(module: &mut Module, scope: checker::Scope) -> Result<Signatures, 
     refuse_reserved(module)?;
     let checked =
         checker::Checker::new(module).run(scope).map_err(|problems| as_written(problems, &names))?;
-    refuse_old_forms(module, &checked).map_err(|problems| as_written(problems, &names))?;
+    refuse_forms(module, &checked).map_err(|problems| as_written(problems, &names))?;
     resolved(module, checked, scope)
 }
 
@@ -2297,7 +2293,7 @@ mod rounds {
                 continue;
             }
             let Ok(checked) = checked_typed_in(&module, checker::Scope::Reached) else { continue };
-            if refuse_old_forms(&module, &checked).is_err() {
+            if refuse_forms(&module, &checked).is_err() {
                 continue;
             }
             if resolved_within(&mut module, checked, checker::Scope::Reached, MOST_ROUNDS, None).is_err() {
@@ -2367,7 +2363,7 @@ mod rounds {
                 continue;
             }
             let Ok(checked) = checked_typed_in(&module, checker::Scope::Reached) else { continue };
-            if refuse_old_forms(&module, &checked).is_err() {
+            if refuse_forms(&module, &checked).is_err() {
                 continue;
             }
             let shown = path.display().to_string();

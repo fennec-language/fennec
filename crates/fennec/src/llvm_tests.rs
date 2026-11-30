@@ -778,10 +778,10 @@ fn run_alone(work: &std::path::Path, number: usize) -> (String, String) {
 
 #[cfg(test)]
 mod tests {
-    /// What runs a kit's tests through LLVM, written around them, is in the forms of 2026-11-11:
-    /// the property test's runner, its tries and its shrinking, and a bench's timing `main`, each
-    /// checks with nothing the migration would rewrite, so the tests a user writes never stop
-    /// building when old forms are refused.
+    /// What runs a kit's tests through LLVM, written around them, has none of the forms `check`
+    /// refuses with a fix: the property test's runner, its tries and its shrinking, and a bench's
+    /// timing `main`, each say `return` for a value, so the tests a user writes never stop
+    /// building.
     #[test]
     fn what_runs_the_tests_is_in_the_new_forms() {
         let source = "\
@@ -823,7 +823,7 @@ bench \"halving\":
             })
             .collect();
         made.extend(super::timing_functions(bench).unwrap().into_iter().filter(|def| def.name != "main"));
-        let old: Vec<String> = fennec_check::migration_fixes(
+        let old: Vec<String> = fennec_check::form_fixes(
             &fennec_syntax::Module {
                 items: made.into_iter().map(fennec_syntax::Item::Function).collect(),
                 ..Default::default()

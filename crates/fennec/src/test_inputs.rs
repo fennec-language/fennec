@@ -198,9 +198,9 @@ impl<'m> Inputs<'m> {
 mod tests {
     use super::Inputs;
 
-    /// What makes and shrinks every kind of input checks as Fennec of 2026-11-11: each `def` that
-    /// gives a value says `return`, a length is `len(x)`, and nothing the migration would rewrite
-    /// is left, so a test's generated code never stops building when old forms are refused.
+    /// What makes and shrinks every kind of input checks as `check_to_build` holds a program to:
+    /// each `def` that gives a value says `return` and a length is `len(x)`, so a test's generated
+    /// code never stops building.
     #[test]
     fn what_it_writes_is_in_the_new_forms() {
         let source = "\
@@ -227,15 +227,8 @@ enum Shape:
         }
         let written = format!("{source}\n{}", inputs.source());
         assert!(!written.contains(".len()") && !written.contains(".abs()"), "{written}");
-        let mut sources = fennec_syntax::Sources::new();
-        let base = sources.add("inputs.fen", &written);
-        let mut checked = fennec_syntax::parse_at(&written, base).unwrap();
+        let mut checked = fennec_syntax::parse(&written).unwrap();
         fennec_check::check_to_build(&mut checked).map_err(|found| format!("{found:?}\n{written}")).unwrap();
-        let old: Vec<String> = fennec_check::migration_fixes(&checked, &sources)
-            .into_iter()
-            .map(|found| found.message)
-            .collect();
-        assert!(old.is_empty(), "{old:?}\n{written}");
     }
 
     #[test]

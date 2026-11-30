@@ -114,11 +114,11 @@ fn hidden_text_direction_characters_are_refused_even_in_comments() {
     }
 }
 
-/// The forms before 2026-11-11 that read as something else are refused where they're read, each
-/// with the fix that writes the form of today: `else as why:` is `except why:`, and a `with`
-/// source's `lend x else:` is `lend x except:`.
+/// The failure forms that read as something else are refused where they're read, each with the
+/// fix that writes the form to use: `else as why:` is `except why:`, and a `with` source's
+/// `lend x else:` is `lend x except:`.
 #[test]
-fn the_old_failure_forms_are_refused_with_their_fixes() {
+fn else_forms_on_a_failure_are_refused_with_their_fixes() {
     let cases = [
         (
             "def f() -> int:\n    x = g() else as why:\n        fail why\n    return x\n",

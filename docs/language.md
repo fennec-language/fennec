@@ -454,7 +454,7 @@ remaining = deadline - now
 
 ## Failures
 
-There are three outcomes. A missing value is `T?`, handled with `else`. A failure is `fails E`, passed up with `?` or handled with `except`. A bug stops the program. `else` on a call that can fail, and `else as why:`, are compile errors whose fix writes `except`.
+There are three outcomes. A missing value is `T?`, handled with `else`. A failure is `fails E`, passed up with `?` or handled with `except`. A bug stops the program. `else` on a call that can fail, and `else as why:`, are compile errors that show `except`.
 
 ```fennec fragment
 def sell(ref self, item: Item) -> Item fails SellError:

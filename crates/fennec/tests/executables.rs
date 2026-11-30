@@ -82,6 +82,21 @@ impl Within for Command {
 /// out why. There are none. A new one isn't added here: it's a leak to fix.
 const MAY_LEAVE_BLOCKS: &[&str] = &[];
 
+/// The programs known to leave blocks in a `shared` value's table, each with the most it leaves and
+/// the issue that fixes it, as its name starts: each fails once it leaves more. Every other program
+/// that ends normally has to leave none (#2768).
+const MAY_LEAVE_IN_TABLES: &[(&str, usize, &str)] = &[
+    // Two write locks in a `parallel` range, a value given another's list.
+    ("shared_blocks", SHARED_BLOCKS_LEFT, "#2815"),
+    // Six dict values counted twice by random crashes under a lock.
+    ("lock_undo_by_crash", 6, "#2816"),
+];
+
+/// The most `shared_blocks` leaves in its tables, at any count of threads it's run on: 4,087 on one
+/// thread, every run, and on more from 4,073 to 4,168 as their turns fall, over five runs each on 2
+/// to 16 threads, dev and release, on 2026-11-29.
+const SHARED_BLOCKS_LEFT: usize = 4_200;
+
 /// Has a built program count what it leaves, as every one a test runs does: its name, and whether
 /// the test asked for the counts itself. `None` for the compiler and for anything that isn't a
 /// program a test built.
@@ -114,6 +129,20 @@ fn left_nothing(counted: Option<(String, bool)>, output: &mut Output) {
     assert!(
         output.status.code() != Some(0) || left == "0" || excused,
         "`{name}` ended normally holding {left} blocks it never let go of: {counts}"
+    );
+    let in_tables: usize = counts
+        .split_once(" left_in_tables ")
+        .and_then(|(_, after)| after.split_whitespace().next()?.parse().ok())
+        .unwrap_or(0);
+    let (most, issue) = MAY_LEAVE_IN_TABLES
+        .iter()
+        .find(|(known, ..)| name.starts_with(known))
+        .map_or((0, ""), |(_, most, issue)| (*most, *issue));
+    assert!(
+        output.status.code() != Some(0) || in_tables <= most,
+        "`{name}` ended normally with {in_tables} blocks left in `shared` values' tables, more than the \
+         {most} it's known to leave{}: {counts}",
+        if issue.is_empty() { String::new() } else { format!(" until {issue} is fixed") }
     );
     if !asked {
         let mut kept = String::with_capacity(said.len());

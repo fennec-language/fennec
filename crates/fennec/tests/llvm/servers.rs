@@ -508,7 +508,9 @@ def heard(net: Net, host: str) -> str fails NetError:
 
 def main(net: Net, stdout: Stdout):
     for host in [\"127.0.0.1\", \"0.0.0.0\", \"localhost\", \"192.0.2.1\"]:
-        said = heard(net, host) except why: why.message()
+        said = heard(net, host) except why:
+            stdout.print(f\"{host}: {why.message()}\")
+            continue
         stdout.print(f\"{host}: {said}\")
 ";
     prints_in_both_builds(

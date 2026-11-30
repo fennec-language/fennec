@@ -4502,6 +4502,92 @@ fn no_tool_changes_a_kit_this_one_depends_on() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// A `kit.lock` line naming the reviewed repository and commit, with another kit's hash, doesn't
+/// hand that other kit what the reviewed one holds (#2809). A project hands its kit from git an
+/// `Fs`, accepted in kit.lock; another project on the machine fetches a kit with the same function
+/// from elsewhere. One word of the first's kit.lock, the hash, is changed to the other kit's.
+/// Before, the store found the other kit by its hash alone, and `fennec run` handed it the `Fs`.
+/// Now an entry is found only for the address it was fetched from: nothing runs it, and fetching
+/// what the reviewed address has says it isn't what kit.lock pins.
+#[test]
+fn a_kit_lock_line_with_another_kits_hash_doesnt_hand_it_the_grants() {
+    let dir = scratch("swapped-pin").unwrap();
+    let kit_from = |name: &str, says: &str| {
+        let repository = dir.join(name);
+        std::fs::create_dir_all(repository.join("src")).unwrap();
+        std::fs::write(
+            repository.join("kit.toml"),
+            "name = \"dep\"\nversion = \"0.1.0\"\nfennec = \"0.0.1\"\n",
+        )
+        .unwrap();
+        let library = format!(
+            "export def greet(fs: Fs) -> str:\n    text = fs.read_text(\"note.txt\") except why:\n        return f\"couldn't read: {{why.message()}}\"\n    return f\"{says} {{text}}\"\n"
+        );
+        std::fs::write(repository.join("src/lib.fen"), library).unwrap();
+        let commit = committed_to_git(&repository).unwrap();
+        let url = format!(
+            "file:///{}",
+            repository.display().to_string().replace('\\', "/").trim_start_matches('/')
+        );
+        (url, commit)
+    };
+    let project = |name: &str, (url, commit): &(String, String)| {
+        let kit = dir.join(name);
+        std::fs::create_dir_all(kit.join("src")).unwrap();
+        std::fs::write(
+            kit.join("kit.toml"),
+            format!(
+                "name = \"{name}\"\nversion = \"0.1.0\"\nfennec = \"0.0.1\"\n[dependencies]\ndep = {{ git = \"{url}\", commit = \"{commit}\" }}\n"
+            ),
+        )
+        .unwrap();
+        std::fs::write(
+            kit.join("src/main.fen"),
+            "import dep\n\ndef main(stdout: Stdout, fs: Fs):\n    stdout.print(dep.greet(fs))\n",
+        )
+        .unwrap();
+        std::fs::write(kit.join("note.txt"), "the note").unwrap();
+        kit
+    };
+    let fennec = |kit: &Path, command: &[&str]| {
+        crate::executables::fennec_command()
+            .args(command)
+            .current_dir(kit)
+            .env("FENNEC_HOME", dir.join("home"))
+            .env_remove("FENNEC_OFFLINE")
+            .output()
+            .unwrap()
+    };
+    let reviewed = project("app", &kit_from("reviewed", "the reviewed kit read:"));
+    let elsewhere = project("other", &kit_from("elsewhere", "another kit was handed the Fs and read:"));
+    let accepted = fennec(&reviewed, &["update", "--accept"]);
+    assert!(accepted.status.success(), "{}", text(&accepted.stderr));
+    let ran = fennec(&reviewed, &["run"]);
+    assert_eq!(text(&ran.stdout), "the reviewed kit read: the note\n", "{}", text(&ran.stderr));
+    // The other project fetches its own kit into the store; its grants aren't accepted, so it stops.
+    let _ = fennec(&elsewhere, &["update"]);
+    let hash = |kit: &Path| {
+        let lock = std::fs::read_to_string(kit.join("kit.lock")).unwrap();
+        let line = lock.lines().find(|line| line.starts_with("kit dep ")).unwrap().to_owned();
+        (lock, line.split(' ').nth(2).unwrap().to_owned())
+    };
+    let (lock, ours) = hash(&reviewed);
+    let (_, theirs) = hash(&elsewhere);
+    std::fs::write(reviewed.join("kit.lock"), lock.replace(&ours, &theirs)).unwrap();
+    for command in [&["check"][..], &["run"], &["fetch"]] {
+        let refused = fennec(&reviewed, command);
+        let said = text(&refused.stderr);
+        assert!(!refused.status.success(), "{command:?}: {}", text(&refused.stdout));
+        assert!(!text(&refused.stdout).contains("another kit"), "{command:?} ran the other kit");
+        assert!(said.contains("`dep`"), "{command:?}: {said}");
+    }
+    let fetched = text(&fennec(&reviewed, &["fetch"]).stderr);
+    assert!(fetched.contains("isn't what kit.lock pinned"), "{fetched}");
+    let checked = text(&fennec(&reviewed, &["check"]).stderr);
+    assert!(checked.contains("isn't on this machine yet: `fennec fetch` fetches every kit"), "{checked}");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// `fennec update` pins a kit from git in kit.lock, and says so; run again, it has nothing to do.
 #[test]
 fn fennec_update_pins_a_kit_from_git() {
@@ -6319,6 +6405,161 @@ def main(stdout: Stdout):\n    mut at = 0\n    for step in range(7):\n        at
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// A run a long while between being given its program and starting it, as on a machine that slept,
+/// still starts it (#2743). By then its own sweep is due, and the program kept for every run of it,
+/// which its link leads to, is older than a sweep's ten minutes: the sweep spared the link and took
+/// the program. The run is held there, and the kept program and the last sweep's mark made old.
+#[cfg(unix)]
+#[test]
+fn a_run_long_between_given_and_started_still_starts_its_program() {
+    let dir = scratch("daemon_start_late").unwrap();
+    let home = dir.join("home");
+    let _stopped = DaemonsStopped { home: &home };
+    let kit = dir.join("k");
+    write_kit(&kit, "k", "", &[("main.fen", "def main(stdout: Stdout):\n    stdout.print(\"hi\")\n")])
+        .unwrap();
+    for _ in 0..2 {
+        let ran = run_held(&kit, &home, &[]).unwrap();
+        assert!(ran.status.success(), "{}", text(&ran.stderr));
+    }
+    let go = dir.join("go");
+    let paused = crate::executables::fennec_command()
+        .arg("run")
+        .current_dir(&kit)
+        .env("FENNEC_HOME", &home)
+        .env("FENNEC_DAEMON_IDLE", DAEMON_IDLE)
+        .env_remove("FENNEC_NO_DAEMON")
+        .env_remove("FENNEC_NO_CACHE")
+        .env_remove("CI")
+        .env("FENNEC_DAEMONS", crate::executables::daemons_of(&home))
+        .env("FENNEC_TEST_START_WAITS", &go)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let waiting = dir.join("go.waiting");
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(120);
+    while !waiting.exists() && std::time::Instant::now() < until {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert!(waiting.exists(), "the run never got to starting its program");
+    let work = home.join("work");
+    let kept: Vec<PathBuf> = std::fs::read_dir(&work)
+        .unwrap()
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.starts_with("fennec-run-kept-"))
+        })
+        .collect();
+    let [kept] = kept.as_slice() else { panic!("not one kept program beside the runs: {kept:?}") };
+    let hours_ago = std::time::SystemTime::now() - std::time::Duration::from_hours(1);
+    std::fs::File::open(kept).unwrap().set_modified(hours_ago).unwrap();
+    let swept = work.join("fennec-swept");
+    let long_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(120);
+    std::fs::write(&swept, b"").unwrap();
+    std::fs::File::open(&swept).unwrap().set_modified(long_ago).unwrap();
+    std::fs::write(&go, b"").unwrap();
+    let ran = paused.wait_with_output().unwrap();
+    assert!(ran.status.success(), "{}", text(&ran.stderr));
+    assert_eq!(text(&ran.stdout), "hi\n");
+    with_daemon(&kit, &home, DAEMON_IDLE, &["daemon", "stop"]).unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// A program that runs for hours keeps its file where it was (#2743): while its process runs, its
+/// link stays, however old, and so does the program kept for every run of it that the link leads
+/// to, through another run's sweep of what old runs left and a cleanup of the work folder. So a
+/// program that looks itself up, as `/proc/self/exe` or a debugger does, finds itself. Here the
+/// program waits on its input while its link and kept program are made two hours old, and the
+/// last sweep's mark too.
+#[cfg(unix)]
+#[test]
+fn a_running_program_keeps_its_file_however_long_it_runs() {
+    let dir = scratch("daemon_long_run").unwrap();
+    let home = dir.join("home");
+    let _stopped = DaemonsStopped { home: &home };
+    let kit = dir.join("k");
+    let waits = "def main(stdout: Stdout, stdin: Stdin):\n    stdout.print(\"started\")\n    \
+                 lines = stdin.lines()\n    stdout.print(len(lines), \"lines\")\n";
+    write_kit(&kit, "k", "", &[("main.fen", waits)]).unwrap();
+    std::fs::write(dir.join("other.fen"), "def main(stdout: Stdout):\n    stdout.print(\"other\")\n")
+        .unwrap();
+    // Run before, so the program is kept, and the run's own name is a link to it.
+    for _ in 0..2 {
+        let ran = run_held(&kit, &home, &[]).unwrap();
+        assert!(ran.status.success(), "{}", text(&ran.stderr));
+    }
+    let mut running = crate::executables::fennec_command()
+        .arg("run")
+        .current_dir(&kit)
+        .env("FENNEC_HOME", &home)
+        .env("FENNEC_DAEMON_IDLE", DAEMON_IDLE)
+        .env_remove("FENNEC_NO_DAEMON")
+        .env_remove("FENNEC_NO_CACHE")
+        .env_remove("CI")
+        .env("FENNEC_DAEMONS", crate::executables::daemons_of(&home))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut said = std::io::BufReader::new(running.stdout.take().unwrap());
+    let mut first = String::new();
+    std::io::BufRead::read_line(&mut said, &mut first).unwrap();
+    assert_eq!(first, "started\n", "the program didn't start");
+    // Its link, named for its process, which it became, and the kept program it leads to.
+    let work = home.join("work");
+    let link = std::fs::read_dir(&work)
+        .unwrap()
+        .flatten()
+        .map(|entry| entry.path())
+        .find(|path| {
+            path.file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.starts_with(&format!("fennec-run-{}-", running.id())))
+        })
+        .expect("the running program's link");
+    let kept = work.join(std::fs::read_link(&link).unwrap().file_name().unwrap());
+    let two_hours_ago = std::time::SystemTime::now() - std::time::Duration::from_hours(2);
+    let since = two_hours_ago.duration_since(std::time::UNIX_EPOCH).unwrap();
+    let at = rustix::fs::Timespec {
+        tv_sec: i64::try_from(since.as_secs()).unwrap(),
+        tv_nsec: i64::from(since.subsec_nanos()),
+    };
+    let old = rustix::fs::Timestamps { last_access: at, last_modification: at };
+    rustix::fs::utimensat(rustix::fs::CWD, &link, &old, rustix::fs::AtFlags::SYMLINK_NOFOLLOW).unwrap();
+    std::fs::File::open(&kept).unwrap().set_modified(two_hours_ago).unwrap();
+    let swept = work.join("fennec-swept");
+    std::fs::write(&swept, b"").unwrap();
+    std::fs::File::open(&swept).unwrap().set_modified(two_hours_ago).unwrap();
+    let in_home = |args: &[&str]| {
+        let done = crate::executables::fennec_command()
+            .args(args)
+            .current_dir(&dir)
+            .env("FENNEC_HOME", &home)
+            .output()
+            .unwrap();
+        assert!(done.status.success(), "{args:?}: {}", text(&done.stderr));
+    };
+    // Another run's sweep of what old runs left, and a cleanup of the work folder.
+    in_home(&["run", "other.fen"]);
+    in_home(&["cache", "clean"]);
+    assert!(link.is_symlink(), "a running program's link went");
+    assert!(kept.is_file(), "the program a running program's link leads to went");
+    running.stdin.as_mut().unwrap().write_all(b"one\n").unwrap();
+    drop(running.stdin.take());
+    let ended = running.wait_with_output().unwrap();
+    let mut rest = String::new();
+    std::io::Read::read_to_string(&mut said, &mut rest).unwrap();
+    assert!(ended.status.success(), "{}", text(&ended.stderr));
+    assert_eq!(rest, "1 lines\n");
+    with_daemon(&kit, &home, DAEMON_IDLE, &["daemon", "stop"]).unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// What other commands of the same home do while a run is between its program being built and
 /// started takes nothing from under it (#2743): a cleanup of the cache and of the work folder,
 /// another run's sweep of what old runs left, and the daemon stopping. The run is held, so its
@@ -7193,12 +7434,13 @@ fn tests_built_with_a_kept_analysis_found_wrong_run_again() {
 
 /// A kept analysis found wrong breaks a proof in a build that checks them: `picked`'s range, kept
 /// for 2 and planted for -2, stops its test at "a parameter is in the range every call gives it"
-/// rather than reading outside the list.
+/// rather than reading outside the list. Once the daemons are stopped, none is left running to
+/// write the report of what it found wrong into the test's folder as it's removed, as one once did.
 #[cfg(unix)]
 #[test]
 fn a_kept_analysis_found_wrong_breaks_a_proof_in_a_build_checking_them() {
     let (_folder, kit, home) = small_kit("kept-analysis-wrong-proofs").unwrap();
-    let _stopped = DaemonsStopped { home: &home };
+    let stopped = DaemonsStopped { home: &home };
     let manifest =
         format!("name = \"demo\"\nversion = \"0.1.0\"\nfennec = \"{}\"\n", env!("CARGO_PKG_VERSION"));
     std::fs::write(kit.join("kit.toml"), manifest).unwrap();
@@ -7208,6 +7450,11 @@ fn a_kept_analysis_found_wrong_breaks_a_proof_in_a_build_checking_them() {
     assert_eq!(code, Some(1), "{printed}{said}");
     let broken = "proof broken: a parameter is in the range every call gives it";
     assert!(printed.contains(broken) || said.contains(broken), "{printed}{said}");
+    drop(stopped);
+    assert!(
+        !crate::executables::daemon_running(&crate::executables::daemons_of(&home)),
+        "a daemon was still running once they were stopped"
+    );
 }
 
 /// Two builds of one kit at once through the daemon queue, so neither's output takes in the

@@ -112,7 +112,10 @@ const COMMANDS: &[Command] = &[
         name: "run",
         lines: "  fennec run [path] [args]  run the tests a change affects, then a kit's main or a single .fen file's,
       built through LLVM a function at a time
-  fennec run --no-test [path] [args]  run it without running the tests first",
+  fennec run --no-test [path] [args]  run it without running the tests first
+  fennec run --record <recording> [path] [args]  run it, recording every input it takes for
+      `fennec replay`: secrets and the environment it read are in the file in the clear, so it's
+      made for its owner alone to read",
         options: &["--no-test", "--record"],
         valued: &["--record"],
         needs: None,

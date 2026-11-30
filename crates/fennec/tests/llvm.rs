@@ -16319,7 +16319,8 @@ fn a_cleanup_failing_as_a_generator_is_let_go_fails_the_loop() -> std::io::Resul
 /// passes its failure up. Two made inside `zip` are both let go, the last first, the second's
 /// failure noted on the first's, and what `zip` reads runs in the order written. Each holds
 /// inside a `with` block. Before, the first stopped the build ("gives Shut where Oops | Wrapped
-/// goes"), and the second ended the program, its generator let go by its last owner (#2041).
+/// goes"), and the second ended the program, its generator let go by its last owner (#2041). One
+/// made in `zip` before a `?` stays the loop's too (#2089).
 #[test]
 fn a_loop_wraps_its_generator_s_failure_and_owns_one_made_inside_enumerate_or_zip() -> std::io::Result<()> {
     if !ready() {
@@ -16387,8 +16388,71 @@ fn a_loop_wraps_its_generator_s_failure_and_owns_one_made_inside_enumerate_or_zi
         GENERATOR_ENUMERATED_WRAPPED_IN_WITH,
         "closing enumerated\nfailed outer\nOops(code=91) [\"Shut(name=\\\"enumerated\\\")\"]\n",
     )?;
+    // A generator's whole-argument `?` stays the loop's when what comes after it in `zip` has a `?`
+    // to work out first: it's made after, and its own arguments are worked out before, in the
+    // order written. Before, it was named first and refused with an internal error (#2089).
+    let named_first = GENERATOR_ZIPPED_AFTER_A_TRY.replace("NAME", "\"zipped\"");
+    prints_in_both_builds(
+        "t1_named_first",
+        &named_first,
+        "loading\nclosing zipped\nfailed outer\nOops(code=92) [\"Shut(name=\\\"zipped\\\")\"]\n",
+    )?;
+    let named_by_a_call = GENERATOR_ZIPPED_AFTER_A_TRY.replace("NAME", "named(\"zipped\", stdout)");
+    prints_in_both_builds(
+        "t3_argument_first",
+        &named_by_a_call,
+        "naming\nloading\nclosing zipped\nfailed outer\nOops(code=92) [\"Shut(name=\\\"zipped\\\")\"]\n",
+    )?;
     Ok(())
 }
+
+const GENERATOR_ZIPPED_AFTER_A_TRY: &str = r#"error Oops:
+    code: int
+
+error Shut:
+    name: str
+
+struct Door:
+    name: str
+
+def opened(name: str, stdout: Stdout) -> with Door:
+    door = Door(name=name)
+    lend door except:
+        stdout.print("failed", name)
+    stdout.print("closed", name)
+
+def stuck(name: str, stdout: Stdout) -> with Door fails Shut:
+    door = Door(name=name)
+    lend door
+    stdout.print("closing", name)
+    fail Shut(name=name)
+
+def held_stuck(name: str, stdout: Stdout) -> Iterator[int] fails Shut:
+    with stuck(name, stdout)? as door:
+        yield 1
+        yield 2
+
+def named(name: str, stdout: Stdout) -> str:
+    stdout.print("naming")
+    return name
+
+def load(stdout: Stdout) -> list[str] fails Shut:
+    stdout.print("loading")
+    return ["a", "b"]
+
+def words(items: list[str]) -> Iterator[str]:
+    for item in items:
+        yield item
+
+def zipped(stdout: Stdout) fails Oops | Shut:
+    with opened("outer", stdout) as door:
+        for step, word in zip(held_stuck(NAME, stdout)?, words(load(stdout)?)):
+            fail Oops(code=90 + step + len(word))
+
+def main(stdout: Stdout):
+    zipped(stdout) except why:
+        stdout.print(why, why.notes())
+"#;
 
 const GENERATORS_ZIPPED_BOTH: &str = r#"error Shut:
     name: str
@@ -27745,6 +27809,51 @@ fn a_header_sent_twice_is_one_entry_and_keeps_every_value() -> std::io::Result<(
     let printed = printed_by("headers_twice", &source)?;
     server.join().map_err(|_| std::io::Error::other("the server stopped"))??;
     assert_eq!(printed, "3\none, two\n[\"a=1\", \"b=2\"]\n");
+    Ok(())
+}
+
+/// A handler's `set_cookies` are each sent as a `set-cookie` header of their own, after its other
+/// headers (HTTP audit, 2026-11-29): before, none was sent, and with `headers` a dict a handler
+/// had no way to set two cookies. One with a line break makes the answer a 500, as a header does.
+#[test]
+fn a_handlers_cookies_are_each_sent_as_a_header() -> std::io::Result<()> {
+    use std::io::{Read as _, Write as _};
+    if !ready() {
+        return Ok(());
+    }
+    let source = r#"from std.net import Request, Response
+
+def respond(request: Request) -> Response:
+    if request.path == "/broken":
+        return Response(status=200, set_cookies=["a=1\r\nx-evil: 1"], body="no".encode())
+    cookies = ["a=1; Path=/", "b=2; HttpOnly"]
+    return Response(status=200, headers={"x-tag": "one"}, set_cookies=cookies, body="ok".encode())
+
+def main(net: Net, stdout: Stdout):
+    with net.listen(0)? as server:
+        stdout.print(server.port)
+        server.serve(respond, timeout=10s)
+"#;
+    let dir = folder("http_server_cookies")?;
+    let program = dir.join("serve.fen");
+    std::fs::write(&program, source)?;
+    let (program, executable) = (program.to_string_lossy().into_owned(), dir.join("serve"));
+    let built = fennec(&["build", "--llvm", &program, "-o", &executable.to_string_lossy()], &dir)?;
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+    let mut server = Running(Command::new(&executable).stdout(std::process::Stdio::piped()).spawn()?);
+    let port: u16 = server.first_line()?.trim().parse().map_err(|_| std::io::ErrorKind::InvalidData)?;
+    let mut stream = std::net::TcpStream::connect(("127.0.0.1", port))?;
+    stream.set_read_timeout(Some(crate::executables::WALL_DEADLINE))?;
+    stream.write_all(b"GET / HTTP/1.1\r\n\r\nGET /broken HTTP/1.1\r\nConnection: close\r\n\r\n")?;
+    let mut heard = String::new();
+    stream.read_to_string(&mut heard)?;
+    drop(server);
+    std::fs::remove_dir_all(&dir)?;
+    assert_eq!(
+        heard,
+        "HTTP/1.1 200 OK\r\nx-tag: one\r\nset-cookie: a=1; Path=/\r\nset-cookie: b=2; HttpOnly\r\ncontent-length: 2\r\n\r\nok\
+         HTTP/1.1 500 Internal Server Error\r\ncontent-length: 34\r\nconnection: close\r\n\r\na response header can't be written"
+    );
     Ok(())
 }
 

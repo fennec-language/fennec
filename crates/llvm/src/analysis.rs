@@ -2070,7 +2070,7 @@ fn find_slice_keys(function: &Function, in_entries: InEntries<'_>, known: &mut A
         function.blocks.iter().flat_map(|block| &block.insts).map(|inst| &inst.kind).collect();
     let moved = moved_out(function, known);
     let steady = |operand: &Operand, known: &Analysis| match operand {
-        Operand::Local(local) => known.stays_as_given(*local),
+        Operand::Local(local) => known.stays_as_given(function, *local),
         Operand::Int(_) => true,
         _ => false,
     };
@@ -2148,7 +2148,7 @@ fn find_slice_ranges(function: &Function, known: &mut Analysis) {
         function.blocks.iter().flat_map(|block| &block.insts).map(|inst| &inst.kind).collect();
     let moved = moved_out(function, known);
     let steady = |operand: &Operand, known: &Analysis| match operand {
-        Operand::Local(local) => known.stays_as_given(*local),
+        Operand::Local(local) => known.stays_as_given(function, *local),
         Operand::Int(_) => true,
         _ => false,
     };
@@ -3385,9 +3385,10 @@ fn same_key(function: &Function, known: &Analysis, one: &Operand, other: &Operan
         return true;
     }
     let (Operand::Local(one), Operand::Local(other)) = (one, other) else { return false };
-    let once = |local: &LocalId| known.writes.get(local.0) == Some(&1) && known.stays_as_given(*local);
+    let once =
+        |local: &LocalId| known.writes.get(local.0) == Some(&1) && known.stays_as_given(function, *local);
     let steady = |operand: &Operand| match operand {
-        Operand::Local(local) => known.stays_as_given(*local),
+        Operand::Local(local) => known.stays_as_given(function, *local),
         Operand::Int(_) | Operand::Str(_) | Operand::Bool(_) => true,
         _ => false,
     };
@@ -4492,9 +4493,13 @@ impl Analysis {
     /// Whether a local holds the one value it was given wherever it's read: written at most once,
     /// and never given by `ref` to a call, which changes it where it lies with no write of its own
     /// to count. "Nothing writes it again" alone isn't that: a slice read where it lies then read
-    /// the text a call had changed, or past an end a call had moved (#2776).
-    pub(crate) fn stays_as_given(&self, local: LocalId) -> bool {
-        self.writes.get(local.0).copied().unwrap_or(2) <= 1 && !self.given_mut.contains(&local.0)
+    /// the text a call had changed, or past an end a call had moved (#2776). A `ref` parameter arrives
+    /// holding the caller's value, so any write of it here is its second: a slice of it read after
+    /// one read what the parameter became (#2886).
+    pub(crate) fn stays_as_given(&self, function: &Function, local: LocalId) -> bool {
+        let writes = self.writes.get(local.0).copied().unwrap_or(2);
+        let given = u32::from(function.mut_params.contains(&local.0));
+        writes + given <= 1 && !self.given_mut.contains(&local.0)
     }
 
     pub(crate) fn moves(&self, from: LocalId) -> bool {

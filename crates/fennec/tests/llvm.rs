@@ -22080,10 +22080,15 @@ def main(net: Net, fs: Fs, stdout: Stdout):
 
 /// A server keeps files for its handlers: near the most the process may open, a new connection
 /// first ends the one that's waited longest for its next request. Under `ulimit -n 64`, 80 clients
-/// each send a request, read its answer and stay. Then a request whose handler reads a file is
-/// answered 200, four times. Before, only a connection that found no file made room, for itself, so
-/// each handler's open found none and its request was answered 500, "too many open files" (Fable
-/// 5.2's HTTP audit, finding 2).
+/// each send a request, read its answer and stay. Then a request whose handler holds one file open
+/// while it reads another is answered 200, four times. Before, only a connection that found no file
+/// made room, for itself, so the handler's opens found too few and its request was answered 500,
+/// "too many open files" (Fable 5.2's HTTP audit, finding 2).
+///
+/// The handler needs two files because the kernels leave different room. On the Mac an `accept`
+/// that finds no file drops the client, and the server holds every file. Linux fails it and leaves
+/// the client waiting, so the server ends one idle connection more than it needs and settles one
+/// file under its limit (#2786). One open fits in that file on Linux; two don't, on either.
 #[cfg(unix)]
 #[test]
 fn a_server_keeps_files_for_its_handlers_however_many_clients_wait() -> std::io::Result<()> {
@@ -22094,9 +22099,15 @@ fn a_server_keeps_files_for_its_handlers_however_many_clients_wait() -> std::io:
     }
     let source = r#"from std.net import Request, Response
 
+def both_files(fs: Fs) -> str fails IoError:
+    # The first stays open while the second is read, so this needs two files at once.
+    with fs.open("kept.txt")? as held:
+        second = fs.read_text("also.txt")?
+        return held.read_text()? + second
+
 def respond(request: Request, fs: Fs) -> Response:
     if request.path == "/file":
-        text = fs.read_text("kept.txt") except why:
+        text = both_files(fs) except why:
             return Response(status=500, body=f"{why}".encode())
         return Response(status=200, body=text.encode())
     return Response(status=200, body="ok".encode())
@@ -22110,6 +22121,7 @@ def main(net: Net, fs: Fs, stdout: Stdout):
     let program = dir.join("serve.fen");
     std::fs::write(&program, source)?;
     std::fs::write(dir.join("kept.txt"), "the file's text")?;
+    std::fs::write(dir.join("also.txt"), ", and another's")?;
     let (program, executable) = (program.to_string_lossy().into_owned(), dir.join("serve"));
     let built = fennec(&["build", "--llvm", &program, "-o", &executable.to_string_lossy()], &dir)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
@@ -22142,7 +22154,7 @@ def main(net: Net, fs: Fs, stdout: Stdout):
         let _ = stream.read_to_end(&mut heard);
         let heard = String::from_utf8_lossy(&heard);
         assert!(
-            heard.starts_with("HTTP/1.1 200 OK") && heard.ends_with("the file's text"),
+            heard.starts_with("HTTP/1.1 200 OK") && heard.ends_with("the file's text, and another's"),
             "request {asked} for the file, with {} clients waiting, heard {heard:?}",
             idle.len()
         );

@@ -1705,37 +1705,111 @@ fn the_sites_front_page_program_and_every_pages_sample_compile() {
     assert!(samples.len() > 3, "found only {} samples on the site", samples.len());
 }
 
-/// The language page is the source of truth, so a whole program it shows has to compile as it's
-/// shown. A sample marked `fragment`, a piece of a program, or `planned`, not built yet, is left
-/// out, and the page says which are which.
+/// The language page is the source of truth, so every block of Fennec on it is checked. A whole
+/// program, with no mark, compiles and lints as it's shown. A `fragment`, a piece of a program, has
+/// the program it's checked as in a `<!-- checked as: ... -->` comment right above it, hidden
+/// where the page is read: that program compiles and lints, and holds the fragment's lines in
+/// order, but for `...`, which stands for what's left out. A `refused` block shows a mistake: its
+/// program fails `fennec check` with exactly the errors its `# error:` lines say, and no others.
 #[test]
-fn the_language_pages_whole_programs_compile() {
+fn every_block_on_the_language_page_is_checked() {
     let page = std::fs::read_to_string(repo().join("docs/language.md")).unwrap();
+    let lines: Vec<&str> = page.lines().collect();
     let dir = scratch("language").unwrap();
     let mut checked = 0;
-    let mut lines = page.lines().enumerate();
-    while let Some((at, line)) = lines.next() {
-        let Some(info) = line.strip_prefix("```fennec") else { continue };
+    let mut at = 0;
+    while at < lines.len() {
+        let Some(mark) = lines[at].strip_prefix("```fennec") else {
+            at += 1;
+            continue;
+        };
+        let mark = mark.trim();
+        let shown = at + 2;
         let sample: Vec<&str> =
-            lines.by_ref().map(|(_, line)| line).take_while(|line| !line.starts_with("```")).collect();
-        match info.trim() {
-            "fragment" | "planned" => continue,
-            "" => {}
-            other => panic!("the language page's sample at line {} is marked `{other}`", at + 2),
-        }
-        let name = format!("line_{}.fen", at + 2);
-        std::fs::write(dir.join(&name), sample.join("\n") + "\n").unwrap();
+            lines[at + 1..].iter().copied().take_while(|line| !line.starts_with("```")).collect();
+        let program = checked_as(&lines[..at]);
+        at += sample.len() + 2;
+        let name = format!("line_{shown}.fen");
+        let source = match (mark, &program) {
+            ("", _) => sample.clone(),
+            ("fragment" | "refused", Some(program)) => {
+                if let Some(missing) = not_held(&sample, program) {
+                    panic!(
+                        "the program checked for the language page's block at line {shown} doesn't hold `{missing}`"
+                    );
+                }
+                program.clone()
+            }
+            ("fragment" | "refused", None) => {
+                panic!("the language page's block at line {shown} has no `<!-- checked as:` program above it")
+            }
+            (other, _) => panic!("the language page's block at line {shown} is marked `{other}`"),
+        };
+        std::fs::write(dir.join(&name), source.join("\n") + "\n").unwrap();
         let output = fennec_in(&dir, &["check", &name], "").unwrap();
-        assert!(
-            output.status.success(),
-            "the language page's sample at line {} doesn't compile:\n{}",
-            at + 2,
-            text(&output.stderr)
-        );
+        let said = text(&output.stderr);
+        if mark == "refused" {
+            let wanted: Vec<&str> = sample
+                .iter()
+                .filter_map(|line| line.trim().strip_prefix("# error:"))
+                .map(str::trim)
+                .collect();
+            let errors = said.lines().filter(|line| line.starts_with("error")).count();
+            assert!(
+                !output.status.success()
+                    && errors == wanted.len()
+                    && wanted.iter().all(|error| said.contains(error)),
+                "the language page's refused block at line {shown} should fail with {wanted:?}, and says:\n{said}"
+            );
+        } else {
+            assert!(
+                output.status.success(),
+                "the language page's block at line {shown} doesn't compile:\n{said}"
+            );
+            let linted = fennec_in(&dir, &["lint", &name], "").unwrap();
+            assert!(
+                linted.status.success(),
+                "the language page's block at line {shown} doesn't pass `fennec lint`:\n{}",
+                text(&linted.stderr)
+            );
+        }
         checked += 1;
     }
     std::fs::remove_dir_all(&dir).unwrap();
-    assert!(checked >= 4, "found only {checked} whole programs on the language page");
+    assert!(checked >= 25, "found only {checked} blocks on the language page");
+}
+
+/// The program in a `<!-- checked as:` comment that ends just above a block, blank lines apart.
+fn checked_as<'a>(above: &[&'a str]) -> Option<Vec<&'a str>> {
+    let mut lines = above.iter().rev().skip_while(|line| line.trim().is_empty());
+    if lines.next()?.trim() != "-->" {
+        return None;
+    }
+    let mut program = Vec::new();
+    for line in lines {
+        if line.trim() == "<!-- checked as:" {
+            program.reverse();
+            return Some(program);
+        }
+        program.push(*line);
+    }
+    None
+}
+
+/// The first line of a block that its program doesn't hold, in order, compared without their
+/// indentation. A line of `...` is what's left out, and `for x in xs: ...` stands for its first line.
+fn not_held<'a>(sample: &[&'a str], program: &[&str]) -> Option<&'a str> {
+    let mut lines = program.iter().map(|line| line.trim()).filter(|line| !line.is_empty());
+    for line in sample.iter().map(|line| line.trim()).filter(|line| !line.is_empty() && *line != "...") {
+        let wanted = match line.strip_suffix(" ...") {
+            Some(first) if first.ends_with(':') => first,
+            _ => line,
+        };
+        if !lines.any(|held| held == wanted) {
+            return Some(line);
+        }
+    }
+    None
 }
 
 /// The guide says every sample compiles and passes its tests on main. Each whole program is

@@ -2017,7 +2017,7 @@ fn not_copied() -> Diagnostic {
 }
 
 /// Adds the addresses of a block's boxed fields to `found`.
-fn children_into(state: &State, block: &[u64], found: &mut Vec<u64>) {
+pub(super) fn children_into(state: &State, block: &[u64], found: &mut Vec<u64>) {
     let Some(shape) = shape_word(block) else { return };
     if shape == CAPABILITY_SHAPE {
         found.extend(block.get(3).copied().filter(|list| *list != 0));

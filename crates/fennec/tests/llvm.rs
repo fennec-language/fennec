@@ -700,6 +700,25 @@ fn a_dict_of_structs_is_the_same_with_values_in_its_entries() -> std::io::Result
     )
 }
 
+/// A struct with no words, no fields or only such a struct as its field, as a dict's value or
+/// key, in a list and in a set. A dict holds each in a block of its own with nothing past the
+/// header, and copied a word of it in, one past the block's end: a layout's size is a word at
+/// least, but there's nothing in place to copy (#2764). It prints what the reference evaluator
+/// prints, with dict values in entries and boxed, and ends with nothing held; CI's sanitizer job
+/// runs it against the instrumented runtime too.
+#[test]
+fn a_struct_with_no_words_is_copied_into_a_dict_as_nothing() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    same_with_and_without(
+        "FENNEC_BOXED_DICT_VALUES",
+        "wordless_structs",
+        include_str!("fixtures/wordless_structs.fen"),
+        include_str!("fixtures/wordless_structs.out"),
+    )
+}
+
 /// A dict of strings holds each value as its header in the entry, as its keys are, so a value of
 /// 23 bytes or fewer needs no block: it prints the same as with `FENNEC_BOXED_DICT_VALUES=1`, where
 /// each is a block's address, and ends with nothing held. Short and long values under text, int

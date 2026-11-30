@@ -77,7 +77,7 @@ so bytes from another version of the type load by name. It's words apart by sing
 ## Test vectors
 
 Each row is what `pack.dumps` writes for a value of the type, in mode `2`: the shape, its hash as
-the 8 bytes hold it, and the layout. `llvm::pack_headers_are_the_ones_docs_pack_md_pins` holds
+the 8 bytes hold it, and the layout. `llvm::saving::pack_headers_are_the_ones_docs_pack_md_pins` holds
 the compiled program to this table, and each hash to its shape.
 
 | Type | Shape | Hash, as written | Layout |

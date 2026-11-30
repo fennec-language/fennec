@@ -1,6 +1,5 @@
 //! The `fennec` command's tests, as one program.
 
-mod body_room;
 mod cli;
 mod environment;
 mod examples;

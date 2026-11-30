@@ -1288,7 +1288,9 @@ fn a_generator_cant_cross_a_locks_edge() {
     assert_eq!(problems(&walked_inside), [format!("{said} @ walk")]);
     assert_eq!(
         helps(&walked_inside),
-        ["`walk` is a name from around this lock that holds a generator: keep its items in a list where it's made, as `items = list(...)`, and use the list"]
+        [
+            "`walk` is a name from around this lock that holds a generator: keep its items in a list where it's made, as `items = list(...)`, and use the list"
+        ]
     );
     let made_inside = format!(
         "{room}def main(stdout: Stdout):\n    shared first = Room(seen=[\"one\"])\n    mut walk = each([])\n    lock first as one:\n        walk = each(one.seen)\n    for name in walk:\n        stdout.print(name)\n"

@@ -1769,11 +1769,20 @@ impl Emit<'_, '_, '_> {
         if let Some(leave) = self.leave_after_crash.clone() {
             self.start_block("prop");
             self.put_places_back_after_crash()?;
-            if !self.on_crash.is_empty() {
-                self.roll_back_on_crash()?;
-            }
             self.write_kept_lengths_after_crash();
-            self.release_locals_at_prop();
+            if self.on_crash.is_empty() {
+                self.release_locals_at_prop(|_| true);
+            } else {
+                // What the function owns is let go of while it still holds its locks: a block
+                // made under a lock is in that lock's table, which the next thread to take the
+                // lock has, so letting go of it after the lock's given back raced that thread
+                // (#2859). A cleanup a crash runs goes as it's run, and the handles after.
+                let handles = lock_handles(self.function);
+                let on_crash = self.on_crash.clone();
+                self.release_locals_at_prop(|at| !handles.contains(&at) && !on_crash.contains(&at));
+                self.roll_back_on_crash()?;
+                self.release_locals_at_prop(|at| handles.contains(&at));
+            }
             // Leaving as it failed already.
             self.free_owed = false;
             self.line(&leave);
@@ -4647,10 +4656,10 @@ impl Emit<'_, '_, '_> {
         ));
     }
 
-    /// Everything local lets go of what it owns at `prop`, but for what each failure let go of
-    /// before getting there.
-    fn release_locals_at_prop(&mut self) {
-        for at in 0..self.kinds.len() {
+    /// Every local `these` picks lets go of what it owns at `prop`, but for what each failure let
+    /// go of before getting there.
+    fn release_locals_at_prop(&mut self, these: impl Fn(usize) -> bool) {
+        for at in (0..self.kinds.len()).filter(|at| these(*at)) {
             // Each way out let go of the short-lived locals it held, so a build that checks proofs
             // checks here that none holds anything: once for each local, rather than at each of
             // the function's ways out, which grew with their product.
@@ -4696,7 +4705,7 @@ impl Emit<'_, '_, '_> {
     }
 
     /// A local lets go of what it owns, unless it's what's leaving.
-    fn release_local(&mut self, at: usize, except: Option<LocalId>) {
+    pub(crate) fn release_local(&mut self, at: usize, except: Option<LocalId>) {
         let local = LocalId(at);
         if Some(local) == except {
             return;
@@ -6311,6 +6320,25 @@ def main(stdout: Stdout):
         Ok(())
     }
 
+    /// A crash under a lock lets go of what the function holds before it gives the lock back: a
+    /// text made under the lock is in the lock's table, which the next thread to take the lock
+    /// has once it's given back, so letting go of it after raced that thread (#2859). On threads,
+    /// where the lock is given back with `fennec_shared_leave`, the texts the function holds are let
+    /// go of before it, and only the handle, the `shared` cell itself, after.
+    #[test]
+    fn a_crash_lets_go_of_what_it_made_under_a_lock_before_leaving_it() -> Result<(), String> {
+        let source = "from std.concurrent import Crashed\n\nstruct Shelf:\n    items: list[str]\n    total: int\n\ndef crashes(shelf: shared Shelf, turn: int, limits: list[int]):\n    lock shelf as ref held:\n        note = f\"made under the lock in turn {turn}, a text long enough for a block of its own\"\n        held.total += limits[turn % 5 + 2]\n        held.items.append(note)\n    return\n\ndef main(stdout: Stdout) fails Crashed:\n    shared shelf = Shelf(items=[], total=0)\n    with launch(() => crashes(shelf, turn=1, limits=[1, 2]))?:\n        pass\n    lock shelf as held:\n        stdout.print(held.total)\n";
+        let text = text_of(source, "crashes")?;
+        let prop = text.get(text.find("prop:").ok_or("no way out on a crash")?..).unwrap_or_default();
+        let left = prop.find("@fennec_shared_leave(").ok_or_else(|| text.clone())?;
+        let after = prop.get(left..).unwrap_or_default();
+        let out = after.find("\n  ret ").unwrap_or(after.len());
+        let texts = |part: &str| part.matches("= load [3 x i64], ptr %l").count();
+        assert!(texts(prop.get(..left).unwrap_or_default()) > 0, "{text}");
+        assert_eq!(texts(after.get(..out).unwrap_or_default()), 0, "{text}");
+        Ok(())
+    }
+
     #[test]
     fn what_it_cant_take_says_which_function() -> Result<(), String> {
         // Sorting lists of lists isn't built natively yet.
@@ -6319,6 +6347,26 @@ def main(stdout: Stdout):
         assert!(error.contains("`f`"), "{error}");
         Ok(())
     }
+}
+
+/// Every handle a function locks, which a crash gives back before letting go of it.
+fn lock_handles(function: &Function) -> HashSet<usize> {
+    let mut found = HashSet::new();
+    for inst in function.blocks.iter().flat_map(|block| &block.insts) {
+        match &inst.kind {
+            InstKind::Lock { handle: Operand::Local(local), .. } => {
+                found.insert(local.0);
+            }
+            InstKind::LockAll { handles } => {
+                found.extend(handles.iter().filter_map(|(handle, _)| match handle {
+                    Operand::Local(local) => Some(local.0),
+                    _ => None,
+                }));
+            }
+            _ => {}
+        }
+    }
+    found
 }
 
 /// Whether a function is the standard library's, by where its code is written.

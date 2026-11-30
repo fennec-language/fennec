@@ -214,7 +214,7 @@ fn a_case_with_ref_changes_the_field_it_names() {
 /// name a parameter the place reads has too, a guard reading a `ref` name, and a body that changes
 /// an index of the place. The compiled program put several of these back wrong, or stopped
 /// building, until the checker lane's fix; these are its programs, and what it prints now
-/// (`llvm::a_ref_case_is_put_back_where_it_matched_however_it_s_written`).
+/// (`llvm::refs::a_ref_case_is_put_back_where_it_matched_however_it_s_written`).
 #[test]
 fn a_ref_case_is_put_back_where_it_matched_however_it_s_written() {
     prints(
@@ -603,7 +603,7 @@ fn a_channels_end_given_a_wider_type_is_refused_before_it_runs() {
 }
 
 /// A function that can't fail, given where one that `fails E` goes, runs as itself, as compiled
-/// code runs it (`llvm::a_function_that_cant_fail_runs_where_one_that_fails_goes`).
+/// code runs it (`llvm::failures::a_function_that_cant_fail_runs_where_one_that_fails_goes`).
 #[test]
 fn a_function_that_cant_fail_runs_where_one_that_fails_goes() {
     let outcome = run_source_in(
@@ -2712,7 +2712,7 @@ fn pack_writes_the_headers_docs_pack_md_pins() {
 }
 
 /// An `f32` saves as itself in JSON, `std.pack` and TOML, as the compiled program prints it in
-/// `llvm::an_f32_saves_as_itself_in_json_pack_and_toml`.
+/// `llvm::saving::an_f32_saves_as_itself_in_json_pack_and_toml`.
 #[test]
 fn an_f32_saves_as_itself() {
     let (printed, ended) = ran(include_str!("../../fennec/tests/fixtures/f32_saved.fen"));
@@ -3881,7 +3881,7 @@ fn a_float_floor_division_is_the_floor_of_the_true_quotient_and_agrees_with_its_
 
 /// A number written out after `else` takes the size of the optional it stands in for where the
 /// optional is a name known to be `None` (#2588), as compiled code works it out
-/// (`llvm::an_else_default_takes_the_size_of_a_name_known_to_be_none`).
+/// (`llvm::failures::an_else_default_takes_the_size_of_a_name_known_to_be_none`).
 #[test]
 fn an_else_default_takes_the_size_of_a_name_known_to_be_none() {
     prints(
@@ -6107,6 +6107,38 @@ fn a_lock_changes_the_one_cell_every_copy_reaches_and_a_failure_undoes_it() {
     );
 }
 
+/// A collection or a channel of `shared` values is made with `shared` in its brackets, as
+/// `list[shared Room]()`, the type a name is written with (fennec#2887). What it prints is what
+/// the compiled program printed.
+#[test]
+fn a_collection_of_shared_values_is_made_with_shared_in_its_brackets() {
+    prints(
+        "
+        from std.concurrent import Closed, channel
+
+        struct Room:
+            count = 0
+
+        def main(stdout: Stdout) fails Closed:
+            shared hall = Room()
+            mut rooms = list[shared Room]()
+            rooms.append(hall)
+            mut by_name = dict[str, shared Room]()
+            by_name['hall'] = hall
+            lock hall as ref room:
+                room.count += 1
+            lock by_name['hall'] as room:
+                stdout.print(len(rooms), room.count)
+            mut maybe = list[shared Room?]()
+            maybe.append(None)
+            stdout.print(len(maybe))
+            with channel[shared Room](size=4) as sent:
+                sent.send(hall)?
+        ",
+        "1 1\n1\n",
+    );
+}
+
 /// `==` on two `shared` values compares what they hold, as decided on 2026-11-14, not which cell
 /// they are: two cells holding equal values are equal, a cell is equal to itself and to a copy
 /// of itself, and a change through one cell is seen by the next comparison.
@@ -6211,6 +6243,33 @@ fn a_none_put_in_an_optional_of_an_optional_is_held_apart() {
             probe(3, stdout)
         ",
         "False True False\nFalse True\nTrue\nFalse\nFalse True False\nFalse False\nTrue\nFalse\n",
+    );
+}
+
+/// A generic function given only a `None` for its type parameter runs with it standing for
+/// nothing, as native code builds it (#2842).
+#[test]
+fn a_generic_given_only_none_for_its_type_runs() {
+    prints(
+        r#"
+        def same[T](item: T) -> T:
+            return item
+
+        def kept[T](item: T) -> T?:
+            return item
+
+        def count[T](items: list[T]) -> int:
+            return len(items)
+
+        def or_else[T](item: T?, otherwise: T) -> T:
+            return item else otherwise
+
+        def main(stdout: Stdout):
+            held: int? = same(None)
+            stdout.print(same(None), held, kept(None) is None, count([None, None]))
+            stdout.print(or_else(None, otherwise=5) + 1, or_else(None, otherwise="five"))
+        "#,
+        "None None True 2\n6 five\n",
     );
 }
 

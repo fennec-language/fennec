@@ -317,40 +317,175 @@ def main(stdout: Stdout, fs: Fs, args: Args):
 
 ## Servers
 
-An HTTP server is a function that answers each request, and `server.serve` runs it, with each connection in its own task:
+An HTTP server is a function that answers each request, and `server.serve` runs it, with each connection in its own task. `text_response` and `json_response` build the commonest answers, with the right `content-type`:
 
 ```fennec
-from std.net import Request, Response
+from std.net import Request, Response, text_response
 
-## Answers `GET /objects/<hash>` with what the store holds under that hash.
-def respond(fs: Fs, request: Request) -> Response:
-    if request.method != "GET" or not request.path.startswith("/objects/"):
-        return Response(status=404, body="nothing here".encode())
-    hash = request.path[9:]
+## Answers every request with the same words.
+def hello(request: Request) -> Response:
+    return text_response("hello, world")
+
+test "it says hello":
+    assert hello(Request(method="GET", path="/")).text() == "hello, world"
+
+def main(net: Net, stdout: Stdout):
+    with net.listen(8080)? as server:
+        stdout.print(f"serving on http://localhost:{server.port}")
+        server.serve(hello)
+```
+
+A handler is a plain function from a `Request` to a `Response`, so its tests call it directly, with no socket.
+
+### Routes and JSON
+
+A `Router` sends each request to the handler of the route its method and path match. `router.get("/notes/{id}", show)` hands `show` the `{id}` segment as the type its parameter says: an `int` here, so `/notes/abc` is a 404 before `show` runs. `request.json[T]()` reads a body into a `T`, and `json_response(value)` writes one back:
+
+```fennec
+from std.net import Request, Response, Router, json_response, text_response
+
+## What a client sends to add a note.
+struct NewNote:
+    text: str
+    tags = list[str]()
+
+## A note as the API sends it back.
+struct Note:
+    id: int
+    text: str
+    tags: list[str]
+
+## Answers `GET /notes/{id}`: the id is an `int`, so `/notes/abc` is a 404 before this runs.
+def show(request: Request, id: int) -> Response:
+    if id != 1: return text_response(f"no note {id}", status=404)
+    return json_response(Note(id=1, text="feed the fox", tags=["chores"]))
+
+## Answers `POST /notes`: a body that isn't a `NewNote` is the client's mistake, a 400.
+def add(request: Request) -> Response:
+    new = request.json[NewNote]() except why:
+        return text_response(why.message, status=400)
+    if new.text == "": return text_response("a note needs some text", status=400)
+    return json_response(Note(id=2, text=new.text, tags=new.tags), status=201)
+
+## Every route the API has.
+def routes() -> Router:
+    mut router = Router()
+    router.get("/notes/{id}", show)
+    router.post("/notes", add)
+    return router
+
+test "a note is found by its id, and only by a number":
+    router = routes()
+    found = router.respond(Request(method="GET", path="/notes/1"))
+    assert found.status == 200 and found.json[Note]()?.text == "feed the fox"
+    assert router.respond(Request(method="GET", path="/notes/7")).status == 404
+    assert router.respond(Request(method="GET", path="/notes/abc")).status == 404
+
+test "a note is added from JSON, and anything else is a 400":
+    router = routes()
+    body = "{\"text\": \"walk the fox\"}".encode()
+    added = router.respond(Request(method="POST", path="/notes", body=body))
+    assert added.status == 201 and added.json[Note]()?.id == 2
+    assert added.headers["content-type"] == "application/json"
+    refused = router.respond(Request(method="POST", path="/notes", body="{\"txt\": 1}".encode()))
+    assert refused.status == 400
+
+def main(net: Net, stdout: Stdout):
+    router = routes()
+    with net.listen(8080)? as server:
+        stdout.print(f"serving on http://localhost:{server.port}")
+        server.serve((request) => router.respond(request))
+```
+
+- A handler can't fail: it handles its failures and answers every request. `request.json[NewNote]() except why:` turns a body that isn't a `NewNote` into a 400 that says what's wrong with it.
+- A path no route has is a 404, and a path a route has with a method it doesn't take is a 405 that names the ones it takes.
+- `serve` takes one kind of function, `(Request) -> Response fails E`, so a router is served as `(request) => router.respond(request)`. A function given to `serve` may fail: its request is answered 500, saying nothing of why, and the failure goes to the server's log.
+
+Hoard serves what its store holds the same way. An arrow's parameters are `str`s, and the arrow keeps `fs` from where the routes are made:
+
+```fennec
+from std.net import Request, Response, Router, text_response
+
+## What the store holds under `hash`, as bytes, or a 404 when it holds nothing there.
+def stored(fs: Fs, hash: str) -> Response:
     data = fs.read_bytes(f".hoard/objects/{hash}") except why:
         case .NotFound():
-            return Response(status=404, body=f"no object {hash}".encode())
+            return text_response(f"no object {hash}", status=404)
         case _:
-            return Response(status=500, body=f"couldn't read object {hash}: {why}".encode())
+            return text_response(f"couldn't read object {hash}: {why}", status=500)
     return Response(status=200, headers={"content-type": "application/octet-stream"}, body=data)
+
+## Hoard's routes. An arrow's parameters are `str`s, and this one keeps `fs` from where it's made.
+def routes(fs: Fs) -> Router:
+    mut router = Router()
+    router.get("/objects/{hash}", (request, hash) => stored(fs, hash))
+    return router
 
 test "a saved object is served"(fs: Fs):
     fs.make_dir(".hoard/objects")?
     fs.write_bytes(".hoard/objects/abc", "hi".encode())?
-    answer = respond(fs, Request(method="GET", path="/objects/abc"))
+    router = routes(fs)
+    answer = router.respond(Request(method="GET", path="/objects/abc"))
     assert answer.status == 200 and answer.text() == "hi"
-    assert respond(fs, Request(method="GET", path="/objects/nope")).status == 404
+    assert router.respond(Request(method="GET", path="/objects/nope")).status == 404
 
 def main(net: Net, fs: Fs, stdout: Stdout):
+    router = routes(fs)
     with net.listen(8080)? as server:
         stdout.print(f"serving on http://localhost:{server.port}")
-        # each connection gets its own task
-        server.serve((request) => respond(fs, request))
+        server.serve((request) => router.respond(request))
 ```
 
-`respond` is a plain function, so its tests call it directly.
+### Middleware
 
-For a protocol of your own, loop over the server's connections:
+Middleware is a function that takes the request and the handler it wraps, and answers before, after or instead of it. Here one checks a token and one logs each answer:
+
+```fennec
+from std.crypto import Secret
+from std.log import Log
+from std.net import Request, Response, text_response
+
+## The page only the token's holder may see.
+def den(request: Request) -> Response:
+    return text_response("the den is under the old oak")
+
+## Lets a request through to `inner` only when it carries `token`, as `Bearer <token>`, and
+## refuses any other with a 401 before `inner` sees it. `==` on secrets takes the same time
+## however much of them matches.
+def authorized(request: Request, token: Secret[str], inner: (Request) -> Response) -> Response:
+    sent = request.headers.get("authorization") else ""
+    if not sent.startswith("Bearer ") or Secret.of(sent[7:]) != token:
+        return text_response("who's asking?", status=401)
+    return inner(request)
+
+## Gives back `inner`'s answer, writing a line for each request: its method, path and status.
+def logged(request: Request, log: Log, inner: (Request) -> Response) -> Response:
+    answer = inner(request)
+    log.info(f"{request.method} {request.path} {answer.status}")
+    return answer
+
+test "only the token gets in":
+    token = Secret.of("letmein")
+    asked = Request(method="GET", path="/", headers={"authorization": "Bearer letmein"})
+    assert authorized(asked, token, den).status == 200
+    assert authorized(Request(method="GET", path="/"), token, den).status == 401
+    wrong = Request(method="GET", path="/", headers={"authorization": "Bearer guess"})
+    assert authorized(wrong, token, den).status == 401
+
+def main(net: Net, env: Env, stdout: Stdout):
+    token = Secret.of(env.get("DEN_TOKEN") else "")
+    log = Log(out=stdout)
+    with net.listen(8080)? as server:
+        stdout.print(f"serving on http://localhost:{server.port}")
+        # each request is logged, then checked, then answered
+        server.serve((request) => logged(request, log, (checked) => authorized(checked, token, den)))
+```
+
+Each is a plain function, so it's tested with a request made by hand, as a handler is.
+
+### A protocol of your own
+
+For a protocol other than HTTP, loop over the server's connections:
 
 ```fennec
 from std.net import Connection, NetError

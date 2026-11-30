@@ -907,7 +907,7 @@ impl Interp {
                 let func = crate::value::Func::Nested { def, frame };
                 self.bind(&def.name, Value::Func(Box::new(func)))
             }
-            StmtKind::Lend { value, otherwise, .. } => self.lend(value, otherwise, stmt.span),
+            StmtKind::Lend { value, otherwise, .. } => self.lend(value, otherwise),
             StmtKind::OnFailure { .. } => unsupported("a written-in failure block"),
             StmtKind::Break => Err(Flow::Break),
             StmtKind::Continue => Err(Flow::Continue),

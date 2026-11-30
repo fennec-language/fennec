@@ -2314,6 +2314,51 @@ const LOOP_LETS_GO: &str = "
             stdout.print('counter', counter_broken(stdout))
         ";
 
+/// A `with`'s names are the block's own: one the function has already is hidden until the block
+/// ends, not written over. And a name the source lends is lent by name, so the block's changes are
+/// what the source sees after (Fable's oracle audit, finding 2). Before, the oracle wrote the
+/// function's `first` over, and lent a copy.
+#[test]
+fn a_with_s_names_are_its_blocks_and_a_name_lent_is_lent_by_name() {
+    prints(
+        "
+        struct Sink:
+            parts = list[str]()
+
+            def write(ref self, text: str):
+                self.parts.append(text)
+
+        def one() -> with int:
+            lend 7
+
+        def pair() -> with (int, int):
+            lend (8, 9)
+
+        def sink(stdout: Stdout) -> with Sink:
+            mut held = Sink()
+            lend held
+            stdout.print('after the block:', held.parts)
+
+        def main(stdout: Stdout):
+            mut first = 1
+            mut second = 2
+            with one() as first:
+                stdout.print(first)
+            first += 0
+            stdout.print(first)
+            with pair() as first, second:
+                stdout.print(first, second)
+            stdout.print(first, second)
+            with sink(stdout) as out:
+                out.write('a')
+            with sink(stdout) as ref out:
+                out.write('b')
+                out.write('c')
+        ",
+        "7\n1\n8 9\n1 2\nafter the block: [\"a\"]\nafter the block: [\"b\", \"c\"]\n",
+    );
+}
+
 /// A type a `with` source names as a type, and the `parallel` it calls, are its own, though its
 /// caller names something the same: the oracle prints what the compiled program prints since #2039.
 #[test]

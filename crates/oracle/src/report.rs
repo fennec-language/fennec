@@ -315,10 +315,10 @@ pub fn oracle_side(outcome: &Outcome) -> Option<(u8, &[u8])> {
 ///
 /// How they differ, to be shown.
 pub fn same_stop(said: &str, stderr: &str) -> Result<(), String> {
-    let (message, place) = match said.split_once("\n --> ") {
-        Some((message, rest)) => (message, Some(rest.lines().next().unwrap_or_default())),
-        None => (said.trim_end(), None),
-    };
+    let lines: Vec<&str> = said.lines().collect();
+    let arrow = lines.iter().position(|line| place_of(line).is_some());
+    let message = lines.get(..arrow.unwrap_or(lines.len())).unwrap_or_default().join("\n");
+    let place = arrow.and_then(|arrow| lines.get(arrow)).and_then(|line| place_of(line));
     let shown = || {
         let from = stderr.rfind("error: ").unwrap_or(0);
         let stop: Vec<&str> = stderr.get(from..).unwrap_or_default().lines().take(2).collect();
@@ -329,7 +329,7 @@ pub fn same_stop(said: &str, stderr: &str) -> Result<(), String> {
         )
     };
     // What follows each place the message starts a line of its own.
-    let after = stderr.match_indices(message).filter_map(|(at, _)| {
+    let after = stderr.match_indices(&message).filter_map(|(at, _)| {
         let starts_line = stderr.get(..at).is_some_and(|before| before.is_empty() || before.ends_with('\n'));
         let rest = stderr.get(at + message.len()..)?;
         (starts_line && (rest.is_empty() || rest.starts_with('\n'))).then_some(rest)
@@ -337,8 +337,14 @@ pub fn same_stop(said: &str, stderr: &str) -> Result<(), String> {
     let Some(rest) = after.last() else { return Err(shown()) };
     let Some(place) = place else { return Ok(()) };
     let ours = file_line_column(place);
-    let theirs = rest.strip_prefix("\n --> ").and_then(|rest| rest.lines().next()).and_then(file_line_column);
+    let theirs = rest.lines().nth(1).and_then(place_of).and_then(file_line_column);
     if ours.is_some() && theirs == ours { Ok(()) } else { Err(shown()) }
+}
+
+/// The place a line names, where it's ` --> path:line:column`, with as many spaces in front as
+/// the line numbers shown under it are wide.
+fn place_of(line: &str) -> Option<&str> {
+    line.trim_start_matches(' ').strip_prefix("--> ")
 }
 
 /// A place as a stop names it, `path:line:column`, as the file's name, line and column.
@@ -384,6 +390,17 @@ mod tests {
             let why = same_stop(SAID, compiled).err().unwrap_or_default();
             assert!(why.starts_with("the compiled program stopped saying\n"), "{compiled:?} agreed");
         }
+    }
+
+    #[test]
+    fn a_stop_from_line_ten_on_has_its_arrow_further_in() {
+        let said =
+            "error: this generator has already been used\n  --> /work/test.fen:10:26\n   |\n10 |         x\n";
+        let compiled = "error: this generator has already been used\n  --> test.fen:10:26\n   |\n";
+        assert_eq!(same_stop(said, compiled), Ok(()));
+        assert!(
+            same_stop(said, "error: this generator has already been used\n  --> test.fen:10:27\n").is_err()
+        );
     }
 
     #[test]

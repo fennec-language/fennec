@@ -1,0 +1,9 @@
+---
+import Doc from '../layouts/Doc.astro';
+// The page is docs/release-notes.md, which each change that matters to programs adds a line to.
+import { Content } from '../../../docs/release-notes.md';
+---
+
+<Doc frontmatter={{ title: 'Release notes', description: 'What changes for Fennec programs between releases, newest first.' }}>
+  <Content />
+</Doc>

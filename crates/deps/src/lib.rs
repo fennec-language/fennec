@@ -2,8 +2,10 @@
 //!
 //! `kit.lock` pins each kit from git by the hash of its files, and nothing changes it but
 //! `fennec update`. Fetching a kit runs nothing of it (see `git.rs`): a kit has no install or build
-//! scripts. A fetched kit is kept whole in the store, `~/.fennec/kits/<hash>/`, written once and
-//! renamed into place, so the network is only needed when a kit pinned isn't there yet.
+//! scripts. A fetched kit is kept whole in the store, `~/.fennec/kits/<entry>/`, written once and
+//! renamed into place, so the network is only needed when a kit pinned isn't there yet. An entry
+//! is named by the hash of the address, commit and folder it was fetched from with its files'
+//! hash, so a kit fetched for one address is never found for a `kit.lock` line naming another.
 //!
 //! A kit from a path isn't pinned: it's work in progress, like an engine beside a game, and a pin
 //! would break at every save. A kit with path dependencies can't be published to the Den, so they
@@ -38,6 +40,23 @@ pub fn hash_of(files: &Files) -> Hash {
         hasher.update(&(bytes.len() as u64).to_le_bytes());
         hasher.update(bytes);
     }
+    hasher.finalize()
+}
+
+/// The name of a kit's entry in the store: the hash of the address, commit and folder it was
+/// fetched from, with its files' hash. Its files alone would name it for any address: a
+/// `kit.lock` line naming the reviewed repository, with another kit's hash, would find that kit
+/// and hand it what the reviewed one holds (#2809).
+fn entry_of(pin: &Pin) -> Hash {
+    let mut hasher = fennec_blake3::Hasher::new();
+    hasher.update(b"fennec kit entry 1\n");
+    for part in [pin.url.as_str(), pin.commit.as_str(), pin.folder.as_deref().unwrap_or_default()] {
+        hasher.update(&(part.len() as u64).to_le_bytes());
+        hasher.update(part.as_bytes());
+    }
+    // A folder named "" and none at all are told apart.
+    hasher.update(&[u8::from(pin.folder.is_some())]);
+    hasher.update(pin.hash.as_bytes());
     hasher.finalize()
 }
 
@@ -213,22 +232,22 @@ impl Kits {
         self
     }
 
-    /// What the store holds for the kit with this hash, its files hashed as they are now: a kit
-    /// changed in the store, by a tool or by hand, isn't the one pinned.
-    fn kept(&self, hash: &Hash) -> Kept {
-        let at = self.stored(hash);
+    /// What the store holds for this pin, its files hashed as they are now: a kit changed in the
+    /// store, by a tool or by hand, isn't the one pinned.
+    fn kept(&self, pin: &Pin) -> Kept {
+        let at = self.stored(pin);
         if !at.is_dir() {
             return Kept::Absent;
         }
         match read_files(&at) {
-            Some(files) if hash_of(&files) == *hash => Kept::Whole,
+            Some(files) if hash_of(&files) == pin.hash => Kept::Whole,
             _ => Kept::Changed,
         }
     }
 
     /// Takes a kit that changed in the store out of it, so it's fetched again whole.
-    fn take_out(&self, hash: &Hash) -> Result<(), String> {
-        let at = self.stored(hash);
+    fn take_out(&self, pin: &Pin) -> Result<(), String> {
+        let at = self.stored(pin);
         std::fs::remove_dir_all(&at)
             .map_err(|err| format!("couldn't take {} out of the store: {err}", at.display()))
     }
@@ -249,9 +268,10 @@ impl Kits {
         self
     }
 
-    /// Where a kit with these files' hash is kept.
-    pub fn stored(&self, hash: &Hash) -> PathBuf {
-        self.home.join("kits").join(hash.to_hex())
+    /// Where the kit this pins is kept: under its address, commit and folder with its files'
+    /// hash, so it's found only for a pin naming where it was fetched from.
+    pub fn stored(&self, pin: &Pin) -> PathBuf {
+        self.home.join("kits").join(entry_of(pin).to_hex())
     }
 
     /// Every dependency of the kit at `root`, as `kit.lock` pins them, fetching any pinned kit
@@ -274,8 +294,8 @@ impl Kits {
                     pin.shown()
                 ));
             }
-            let at = self.stored(&pin.hash);
-            let kept = self.kept(&pin.hash);
+            let at = self.stored(pin);
+            let kept = self.kept(pin);
             if matches!(kept, Kept::Changed) {
                 if self.loading || self.offline {
                     return Err(format!(
@@ -283,19 +303,19 @@ impl Kits {
                         at.display()
                     ));
                 }
-                self.take_out(&pin.hash)?;
+                self.take_out(pin)?;
             }
             if !matches!(kept, Kept::Whole) {
                 let files = self.fetch(name, url, commit, folder)?;
                 let hash = hash_of(&files);
                 if hash != pin.hash {
                     return Err(format!(
-                        "what {wanted} has for `{name}` isn't what kit.lock pinned: its files' hash is {}, and kit.lock's is {}; the repository's history may have been changed",
+                        "what {wanted} has for `{name}` isn't what kit.lock pinned: its files' hash is {}, and kit.lock's is {}; kit.lock's line, or the repository's history, may have been changed",
                         hash.to_hex(),
                         pin.hash.to_hex()
                     ));
                 }
-                self.store(&hash, &files)?;
+                self.store(pin, &files)?;
             }
             Ok((pin.clone(), at))
         })
@@ -314,22 +334,21 @@ impl Kits {
         let before = pins(&lock_text)?;
         let found = walk(root, self.local_git_chains, &mut |name, url, commit, folder| {
             if let Some(pin) = before.iter().find(|pin| pin.name == name && pin.is(url, commit, folder)) {
-                match self.kept(&pin.hash) {
-                    Kept::Whole => return Ok((pin.clone(), self.stored(&pin.hash))),
-                    Kept::Changed => self.take_out(&pin.hash)?,
+                match self.kept(pin) {
+                    Kept::Whole => return Ok((pin.clone(), self.stored(pin))),
+                    Kept::Changed => self.take_out(pin)?,
                     Kept::Absent => {}
                 }
             }
             let files = self.fetch(name, url, commit, folder)?;
-            let hash = hash_of(&files);
-            let at = self.store(&hash, &files)?;
             let pin = Pin {
                 name: name.to_owned(),
-                hash,
+                hash: hash_of(&files),
                 url: url.to_owned(),
                 commit: commit.to_owned(),
                 folder: folder.map(str::to_owned),
             };
+            let at = self.store(&pin, &files)?;
             Ok((pin, at))
         })?;
         let after: Vec<Pin> = found.into_iter().filter_map(|found| found.pin).collect();
@@ -337,8 +356,7 @@ impl Kits {
         for pin in &after {
             match before.iter().find(|old| old.name == pin.name) {
                 None => {
-                    let count =
-                        read_files(&self.stored(&pin.hash)).map(|files| files.len()).unwrap_or_default();
+                    let count = read_files(&self.stored(pin)).map(|files| files.len()).unwrap_or_default();
                     {
                         let _ = writeln!(
                             said,
@@ -375,8 +393,7 @@ impl Kits {
     /// What moving a pin changes: a line for the pin, then one for each file.
     fn moved(&self, old: &Pin, new: &Pin) -> String {
         let mut said = format!("kit.lock: `{}` {} → {}\n", new.name, old.shown(), new.shown());
-        let (Some(before), Some(after)) =
-            (read_files(&self.stored(&old.hash)), read_files(&self.stored(&new.hash)))
+        let (Some(before), Some(after)) = (read_files(&self.stored(old)), read_files(&self.stored(new)))
         else {
             return said;
         };
@@ -427,13 +444,13 @@ impl Kits {
         fetched
     }
 
-    /// Keeps a kit's files in the store, written whole and renamed into place, giving back its
-    /// folder there.
-    fn store(&self, hash: &Hash, files: &Files) -> Result<PathBuf, String> {
-        let at = self.stored(hash);
-        match self.kept(hash) {
+    /// Keeps a kit's files, fetched from where `pin` says, in the store, written whole and renamed
+    /// into place, giving back its folder there.
+    fn store(&self, pin: &Pin, files: &Files) -> Result<PathBuf, String> {
+        let at = self.stored(pin);
+        match self.kept(pin) {
             Kept::Whole => return Ok(at),
-            Kept::Changed => self.take_out(hash)?,
+            Kept::Changed => self.take_out(pin)?,
             Kept::Absent => {}
         }
         if let Some(path) = files.keys().find(|path| !path.is_ascii()) {

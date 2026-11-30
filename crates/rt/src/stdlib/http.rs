@@ -151,12 +151,19 @@ pub(crate) fn written(request: &Request) -> String {
     with_params(&request.url, &request.params)
 }
 
-/// Where a redirect goes: a whole URL, a path on this host, or a path from where this one is.
+/// Where a redirect goes: a whole URL, another host on this scheme as `//host/path` says, a path
+/// on this host, or a path from where this one is. Its fragment is the client's alone and isn't
+/// sent, and each byte past 127 is escaped, as a request line has none (HTTP audit, 2026-11-29).
 fn redirected(from: &Url, location: &str) -> String {
-    if location.contains("://") {
-        return location.to_owned();
+    let location = location.split_once('#').map_or(location, |(before, _)| before);
+    let location = escaped_past_ascii(location);
+    if has_scheme(&location) {
+        return location;
     }
     let scheme = if from.secure { "https" } else { "http" };
+    if location.starts_with("//") {
+        return format!("{scheme}:{location}");
+    }
     let host = if from.host.contains(':') { format!("[{}]", from.host) } else { from.host.clone() };
     let base = format!("{scheme}://{host}:{}", from.port);
     if location.starts_with('/') {
@@ -165,6 +172,28 @@ fn redirected(from: &Url, location: &str) -> String {
     let path = from.target.split_once('?').map_or(from.target.as_str(), |(path, _)| path);
     let folder = path.rsplit_once('/').map_or("", |(folder, _)| folder);
     format!("{base}{folder}/{location}")
+}
+
+/// Whether `location` starts with a scheme and `://`: a letter, then letters, digits, `+`, `-` or
+/// `.`. A `://` later on, as in a query's `?next=http://...`, doesn't make a path a whole URL.
+fn has_scheme(location: &str) -> bool {
+    location.split_once("://").is_some_and(|(scheme, _)| {
+        scheme.starts_with(|first: char| first.is_ascii_alphabetic())
+            && scheme.chars().all(|part| part.is_ascii_alphanumeric() || matches!(part, '+' | '-' | '.'))
+    })
+}
+
+/// `text` with each byte past 127 written as `%` and two hexadecimal digits, as a URL has it.
+fn escaped_past_ascii(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for byte in text.bytes() {
+        if byte > 127 {
+            let _ = write!(out, "%{byte:02X}");
+        } else {
+            out.push(char::from(byte));
+        }
+    }
+    out
 }
 
 /// Sends a request, following redirects, giving back the last answer.
@@ -270,14 +299,23 @@ fn once<'h>(
         let tcp = connect(url, deadline, timeout)?;
         if url.secure { secured(tcp, &url.host, deadline, timeout, None)? } else { Stream::Plain(tcp) }
     };
-    let host = if matches!((url.secure, url.port), (false, 80) | (true, 443)) {
-        url.host.clone()
-    } else {
-        format!("{}:{}", url.host, url.port)
+    // A caller's `host` stands in for the URL's, as its `user-agent` and `accept` do for the
+    // client's own, so a request has one either way. How the body's framed and whether the
+    // connection stays are the client's alone: a caller's `content-length`, `transfer-encoding` or
+    // `connection` beside its own would have a server read the body, or where the next request
+    // starts, by one and a proxy by the other (HTTP audit, 2026-11-29).
+    let given = headers.iter().find(|(name, _)| name.eq_ignore_ascii_case("host")).map(|(_, value)| *value);
+    let host = match given {
+        Some(host) => host.to_owned(),
+        None if matches!((url.secure, url.port), (false, 80) | (true, 443)) => url.host.clone(),
+        None => format!("{}:{}", url.host, url.port),
     };
     let mut head = format!("{method} {} HTTP/1.1\r\nHost: {host}\r\n", url.target);
     let (mut agent, mut accept) = (false, false);
     for (name, value) in headers {
+        if name.eq_ignore_ascii_case("host") || is_framing(name) {
+            continue;
+        }
         agent |= name.eq_ignore_ascii_case("user-agent");
         accept |= name.eq_ignore_ascii_case("accept");
         let _ = write!(head, "{name}: {value}\r\n");
@@ -298,6 +336,14 @@ fn once<'h>(
     request.extend_from_slice(body);
     stream.write_all_by(&request, (deadline, timeout), parks)?;
     read_answer(&mut stream, method, (deadline, timeout), most_body, parks)
+}
+
+/// Whether `name` is a header the client writes itself, in any case: `content-length`,
+/// `transfer-encoding` or `connection`.
+fn is_framing(name: &str) -> bool {
+    ["content-length", "transfer-encoding", "connection"]
+        .iter()
+        .any(|framing| name.eq_ignore_ascii_case(framing))
 }
 
 /// Whether this is what HTTP calls a token, as a method or a header's name has to be.
@@ -1755,6 +1801,39 @@ mod tests {
         assert!(asked.ends_with("\r\n\r\ndata"), "{asked}");
     }
 
+    /// A caller's `host` stands in for the client's own, and its framing headers are left out, so a
+    /// handler handing a request on with its headers sends one host, one length and one
+    /// `connection` (HTTP audit, 2026-11-29). Before, both went out, with lengths that differed.
+    #[test]
+    fn a_request_sends_one_host_and_its_own_framing() {
+        let (port, done) = serving(vec!["HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n".to_owned()]);
+        let given = [
+            ("host", "public.example"),
+            ("content-length", "2"),
+            ("Transfer-Encoding", "chunked"),
+            ("connection", "keep-alive"),
+            ("x-real", "1"),
+        ];
+        let answer = send(&Request {
+            method: "POST".to_owned(),
+            url: format!("http://127.0.0.1:{port}/"),
+            params: Vec::new(),
+            headers: given.iter().map(|(name, value)| ((*name).to_owned(), (*value).to_owned())).collect(),
+            body: b"hello".to_vec(),
+            timeout: Duration::from_secs(5),
+            most_body: super::MOST_BODY,
+            hosts: None,
+        });
+        assert_eq!(answer.ok().unwrap().status, 200);
+        let asked = done.join().unwrap();
+        let asked = asked.first().unwrap();
+        assert_eq!(
+            asked,
+            "POST / HTTP/1.1\r\nHost: public.example\r\nx-real: 1\r\nUser-Agent: fennec\r\nAccept: */*\r\n\
+             Content-Length: 5\r\nConnection: close\r\n\r\nhello"
+        );
+    }
+
     /// A header whose value would start a line of its own is refused before any connection is
     /// tried: nothing listens on port 1, so a refusal that came only from connecting would say
     /// so instead. A name that isn't one is refused the same way, and so is a control character.
@@ -1810,6 +1889,26 @@ mod tests {
         assert!(asked.get(2).unwrap().starts_with("GET /c "));
         // The same host keeps what says who's asking.
         assert!(asked.get(2).unwrap().contains("Authorization: secret"));
+    }
+
+    /// A redirect's `Location` is read as a URL reference: `//host/path` is another host on the same
+    /// scheme, a `://` in a query doesn't make a path a whole URL, a fragment isn't sent, and a byte
+    /// past 127 is escaped (HTTP audit, 2026-11-29). Before, `//host/path` was asked for as a path
+    /// on this host, and the rest went out as they were.
+    #[test]
+    fn a_redirect_goes_where_its_location_says() {
+        let from = parse_url("http://here:8/a/b?q=1").ok().unwrap();
+        let secure = parse_url("https://here/a").ok().unwrap();
+        for (location, wanted) in [
+            ("//there:9/p?x=1", "http://there:9/p?x=1"),
+            ("/c?next=http://evil/", "http://here:8/c?next=http://evil/"),
+            ("c#part", "http://here:8/a/c"),
+            ("/caf\u{e9}", "http://here:8/caf%C3%A9"),
+            ("https://other/x", "https://other/x"),
+        ] {
+            assert_eq!(redirected(&from, location), wanted, "{location}");
+        }
+        assert_eq!(redirected(&secure, "//there/p"), "https://there/p");
     }
 
     #[test]

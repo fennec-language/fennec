@@ -104,7 +104,10 @@ fn answered<T>(
         };
     }
     // Whether a wait timed out is in what it gave, so a replay doesn't time it again.
-    let value = crate::replay::value(format_args!("{}", call.name()), call.at, || match served() {
+    // Held to what the named call is given, its timeout last, so the two log the same.
+    let mut args = given();
+    args.extend(call.timeout.map(duration_value));
+    let value = crate::replay::value(format_args!("{}", call.name()), &args, call.at, || match served() {
         Some(done) => done.map(as_value),
         None => by_value(),
     })?;

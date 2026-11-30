@@ -551,6 +551,34 @@ fn an_int_that_overflows_stops_the_program() {
     assert!(matches!(&ended, Ended::Stopped(said) if said.contains("overflows an int")), "{ended:?}");
 }
 
+/// A `-` in front of a written number is part of the number, so the least each size holds can be
+/// written out, alone, in a list, as an argument and as a field's default (Fable's oracle audit,
+/// finding 1). Before, `128` was held to an `i8` before the `-` was applied, and stopped.
+#[test]
+fn the_least_of_each_size_written_out_is_that_number() {
+    prints(
+        "
+        struct Low:
+            least: i16 = -32768
+
+        def shown(n: i8) -> str:
+            return f'{n}'
+
+        def main(stdout: Stdout):
+            least: i8 = -128
+            stdout.print(least)
+            lows: list[i8] = [-128, 127]
+            stdout.print(lows)
+            stdout.print(shown(-128))
+            stdout.print(Low().least)
+            word: i32 = -2147483648
+            stdout.print(word)
+            stdout.print(-7)
+        ",
+        "-128\n[-128, 127]\n-128\n-32768\n-2147483648\n-7\n",
+    );
+}
+
 /// The oracle checks a program with the checker compiled code is checked with, so a `list[int]`
 /// passed with `ref` where a `list[int?]` is changed is refused before it runs, in the checker's
 /// words (#2596).

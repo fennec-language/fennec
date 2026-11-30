@@ -553,7 +553,7 @@ const MOST_BODY: usize = 10_485_760;
 
 /// What a server says to a body there's no room for.
 const BODY_BUSY: &str = "HTTP/1.1 503 Service Unavailable\r\ncontent-length: 67\r\nconnection: close\r\n\r\n\
-                    the server is reading as many bodies as it holds at once: try again";
+                         the server is reading as many bodies as it holds at once: try again";
 
 /// What the server says to a 3-byte body.
 const GOT_3: &str = "HTTP/1.1 200 OK\r\ncontent-length: 5\r\nconnection: close\r\n\r\ngot 3";
@@ -583,6 +583,7 @@ def main(net: Net, stdout: Stdout):
     Ok((server, port, dir))
 }
 
+/// A connection to the server on `port`, read from for no longer than a test may take.
 fn body_client(port: u16) -> std::io::Result<std::net::TcpStream> {
     let stream = std::net::TcpStream::connect(("127.0.0.1", port))?;
     stream.set_read_timeout(Some(crate::executables::WALL_DEADLINE))?;

@@ -49,6 +49,24 @@ fn a_struct_with_no_words_is_copied_into_a_dict_as_nothing() -> std::io::Result<
     )
 }
 
+/// A struct with no fields takes no room in place: first, in the middle and last in a struct,
+/// nested inside a struct in a list, as a list's items and as a dict's values, each changed, copied,
+/// compared and printed. A field after one was read a word on from where the value has it, past the
+/// value's end, and the program printed what lay there or stopped (#2892, #2854). It prints what the
+/// reference evaluator prints, with dict values in entries and boxed, and ends with nothing held.
+#[test]
+fn a_struct_with_no_fields_takes_no_room_in_place() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    same_with_and_without(
+        "FENNEC_BOXED_DICT_VALUES",
+        "wordless_in_place",
+        include_str!("../fixtures/wordless_in_place.fen"),
+        include_str!("../fixtures/wordless_in_place.out"),
+    )
+}
+
 /// A dict of strings holds each value as its header in the entry, as its keys are, so a value of
 /// 23 bytes or fewer needs no block: it prints the same as with `FENNEC_BOXED_DICT_VALUES=1`, where
 /// each is a block's address, and ends with nothing held. Short and long values under text, int

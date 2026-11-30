@@ -42,7 +42,7 @@ fn arguments_match_parameters() {
             _ = area(1.0, 2.0, 3.0)
             _ = area(1.0)
             _ = area(1.0, width=2.0)
-            area(1.0, deep=2.0)
+            _ = area(1.0, deep=2.0)
     ";
     assert_eq!(
         problems(program),
@@ -68,7 +68,7 @@ fn arguments_have_the_parameters_types() {
             _ = scale(1, [1], None)
             _ = scale(1.0, ['a'], 'x')
             _ = scale(1.0, [], 3)
-            scale(speed=1.0, items=[1], name=None)
+            _ = scale(speed=1.0, items=[1], name=None)
     ";
     assert_eq!(
         problems(program),

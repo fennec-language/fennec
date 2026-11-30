@@ -88,8 +88,6 @@ const MAY_LEAVE_BLOCKS: &[&str] = &[];
 const MAY_LEAVE_IN_TABLES: &[(&str, usize, &str)] = &[
     // Two write locks in a `parallel` range, a value given another's list.
     ("shared_blocks", SHARED_BLOCKS_LEFT, "#2815"),
-    // Six dict values counted twice by random crashes under a lock.
-    ("lock_undo_by_crash", 6, "#2816"),
 ];
 
 /// The most `shared_blocks` leaves in its tables, at any count of threads it's run on: 4,087 on one

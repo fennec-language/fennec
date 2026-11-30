@@ -22467,6 +22467,73 @@ def main(net: Net, stdout: Stdout):
     Ok(())
 }
 
+/// A header sent twice reaches the handler once, as HTTP says: a list's values joined, `cookie`'s
+/// with `; `, and one HTTP has as a single value, as `authorization`, refused with a 400. A
+/// `connection` header is a list, so `keep-alive, close` closes, and an HTTP/1.0 request kept with
+/// `keep-alive` has its answer say so (HTTP audit, 2026-11-29). Before, the second of any header
+/// was kept alone, `keep-alive, close` kept the connection, and a kept HTTP/1.0 answer said
+/// nothing, so its client took the connection to close.
+#[test]
+fn an_http_server_reads_repeated_headers_and_connection_lists_as_http_says() -> std::io::Result<()> {
+    use std::io::{Read, Write};
+    if !ready() {
+        return Ok(());
+    }
+    let source = r#"from std.net import Request, Response
+
+def respond(request: Request) -> Response:
+    tag = request.headers.get("x-tag") else "none"
+    cookie = request.headers.get("cookie") else "none"
+    return Response(status=200, body=f"{tag} | {cookie}".encode())
+
+def main(net: Net, stdout: Stdout):
+    with net.listen(0)? as server:
+        stdout.print(server.port)
+        server.serve(respond, timeout=10s)
+"#;
+    let dir = folder("http_server_repeated_headers")?;
+    let program = dir.join("serve.fen");
+    std::fs::write(&program, source)?;
+    let (program, executable) = (program.to_string_lossy().into_owned(), dir.join("serve"));
+    let built = fennec(&["build", "--llvm", &program, "-o", &executable.to_string_lossy()], &dir)?;
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+    let mut server = Running(Command::new(&executable).stdout(std::process::Stdio::piped()).spawn()?);
+    let port: u16 = server.first_line()?.trim().parse().map_err(|_| std::io::ErrorKind::InvalidData)?;
+    // Everything the server says on one connection, once it closes it.
+    let exchange = |asked: &[u8]| -> std::io::Result<String> {
+        let mut stream = std::net::TcpStream::connect(("127.0.0.1", port))?;
+        stream.set_read_timeout(Some(crate::executables::WALL_DEADLINE))?;
+        stream.write_all(asked)?;
+        let mut heard = String::new();
+        stream.read_to_string(&mut heard)?;
+        Ok(heard)
+    };
+    let joined = exchange(
+        b"GET / HTTP/1.1\r\nHost: x\r\nX-Tag: one\r\nCookie: a=1\r\nx-tag: two\r\nCookie: b=2\r\n\
+          Connection: keep-alive, close\r\n\r\nGET /never HTTP/1.1\r\nHost: x\r\n\r\n",
+    );
+    let single = exchange(b"GET / HTTP/1.1\r\nHost: x\r\nAuthorization: a\r\nauthorization: b\r\n\r\n");
+    let old =
+        exchange(b"GET / HTTP/1.0\r\nConnection: Keep-Alive\r\n\r\nGET / HTTP/1.0\r\nX-Tag: last\r\n\r\n");
+    drop(server);
+    std::fs::remove_dir_all(&dir)?;
+    assert_eq!(
+        joined?,
+        "HTTP/1.1 200 OK\r\ncontent-length: 19\r\nconnection: close\r\n\r\none, two | a=1; b=2"
+    );
+    assert_eq!(
+        single?,
+        "HTTP/1.1 400 Bad Request\r\ncontent-length: 44\r\nconnection: close\r\n\r\n\
+         there's more than one `authorization` header"
+    );
+    assert_eq!(
+        old?,
+        "HTTP/1.1 200 OK\r\ncontent-length: 11\r\nconnection: keep-alive\r\n\r\nnone | none\
+         HTTP/1.1 200 OK\r\ncontent-length: 11\r\nconnection: close\r\n\r\nlast | none"
+    );
+    Ok(())
+}
+
 /// A handler that fails, given to `serve` with no `Log`, has its request answered 500 and its
 /// failure written to standard error as one line, as the runtime writes a crash's report. The same
 /// connection then serves its next request, and the server takes the next connection. The path,

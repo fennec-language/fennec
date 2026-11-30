@@ -362,9 +362,9 @@ impl Table {
         (sizes, never_freed)
     }
 
-    /// Every block it holds, in no order: for the heap's audit to read where it lies, for a long
-    /// task's end to find the blocks with its mark, and for a `shared` value's table, as it goes, to
-    /// find what nothing in it reached.
+    /// Every block it holds, in no order: for the heap's audit to read where it lies, and for a
+    /// long task's end to find the blocks with its mark.
+    #[cfg(any(test, feature = "audit", feature = "threads"))]
     pub(super) fn all(&self) -> impl Iterator<Item = &[u64]> {
         self.live.iter().filter_map(Held::block).chain(self.short.values().map(|block| &**block))
     }

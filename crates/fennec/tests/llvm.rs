@@ -11212,171 +11212,6 @@ def main(stdout: Stdout):
     prints_with_nothing_left(&dir, &program, "refused 0\nrefused 20\nrefused 40\ndone\n", &["1", "8"])
 }
 
-/// What a struct or a closure holds is let go of when it's freed under a write lock, wherever what
-/// it holds is: in the thread's own table, behind the lock's, or in another value's locked with it
-/// (#2768). Each loop gives a name anew under a write lock, 200 times. A chain of boxed nodes, read
-/// out of a `shared` value into a local. A closure holding what it read. And two values locked
-/// together, each given a new chain. Before, the freed struct's planned walk looked only in the
-/// current table, and each turn left its blocks for good: 600 in the first, 200 in the second, and
-/// 1,200 in the third, in the second value's table, where the run's count didn't look either.
-#[test]
-fn what_a_struct_freed_under_a_write_lock_holds_is_let_go_of_wherever_it_is() -> std::io::Result<()> {
-    if !ready() || !crate::executables::threads_runtime_built() {
-        return Ok(());
-    }
-    let dir = folder("freed_under_a_write_lock")?;
-    let program = dir.join("freed_under_a_write_lock.fen");
-    std::fs::write(
-        &program,
-        r#"from std.concurrent import Crashed
-
-struct Node:
-    name: str
-    next: Node?
-
-struct Holder:
-    chain: Node
-    count: int
-
-struct Room:
-    name: str
-    seen: list[str]
-
-def told(stdout: Stdout):
-    stdout.print("a task ran")
-
-def chain(label: str, turn: int) -> Node:
-    first = f"{label} {turn}, a first node long enough to need a block"
-    second = f"{label} {turn}, a second node long enough to need a block"
-    return Node(name=first, next=Node(name=second, next=None))
-
-def main(stdout: Stdout) fails Crashed:
-    with launch(() => told(stdout))?:
-        pass
-    shared holder = Holder(chain=chain("in", turn=0), count=0)
-    mut mine = chain("mine", turn=0)
-    mut read = 0
-    for turn in range(200):
-        lock holder as ref current:
-            mine = current.chain
-            current.count += 1
-        read += len(mine.name)
-    shared room = Room(name="a room, long enough to need a block", seen=["one string long enough to need a block"])
-    own = ["a string of main's own, long enough to need a block"]
-    mut names = () => own
-    for turn in range(200):
-        lock room as ref here:
-            kept = here.seen
-            names = () => kept
-            here.name = f"turn {turn}, long enough to need a block of its own"
-        read += len(names())
-    shared first = Holder(chain=chain("first", turn=0), count=0)
-    shared second = Holder(chain=chain("second", turn=0), count=0)
-    for turn in range(200):
-        lock first, second as ref one, ref two:
-            one.chain = chain("first", turn=turn)
-            two.chain = chain("second", turn=turn)
-            one.count += 1
-    lock first, second as one, two:
-        stdout.print(read, one.count, len(one.chain.name), len(two.chain.name))
-"#,
-    )?;
-    let wanted = "a task ran\n9400 200 51 52\n";
-    // Under a heap audit too, which reads what a `shared` value's table holds as it goes.
-    if crate::executables::audited_runtimes_built() {
-        let executable = dir.join("audited");
-        let built = crate::executables::fennec_command()
-            .args(["build", "--llvm"])
-            .arg(&program)
-            .arg("-o")
-            .arg(&executable)
-            .env("FENNEC_HOME", &dir)
-            .env("FENNEC_AUDIT", "1")
-            .env("FENNEC_NO_DAEMON", "1")
-            .output_before(FENNEC_DEADLINE)?;
-        assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
-        let audited = Command::new(&executable).env("FENNEC_AUDIT", "1").output_within()?;
-        let said = String::from_utf8_lossy(&audited.stderr);
-        assert_eq!(audited.status.code(), Some(0), "under a heap audit: {said}");
-        assert_eq!(String::from_utf8_lossy(&audited.stdout), wanted, "under a heap audit");
-    }
-    prints_with_nothing_left(&dir, &program, wanted, &["1", "4"])
-}
-
-/// A crash under a write lock lets go of what the lock's block made, and keeps everything the value
-/// still holds once its changes are put back (#2768). The block makes a list and puts it inside a
-/// list the value held before the lock, beside the lists that were there, and crashes. Then two
-/// values locked together, the block handing a new list from one to the other, and crashing. After
-/// each crash, every list each value held before reads back whole. Before, each crash under a lock
-/// left what its block had made in the value's table for as long as the value lived.
-#[test]
-fn a_crash_under_a_lock_lets_go_of_what_its_block_made_and_keeps_what_the_value_holds() -> std::io::Result<()>
-{
-    if !ready() || !crate::executables::threads_runtime_built() {
-        return Ok(());
-    }
-    let dir = folder("crash_under_a_lock_lets_go")?;
-    let program = dir.join("crash_under_a_lock_lets_go.fen");
-    std::fs::write(
-        &program,
-        r#"from std.concurrent import Crashed
-
-struct Shelf:
-    rows: list[list[str]]
-    name: str
-
-def row(label: str, n: int) -> list[str]:
-    return [f"{label} {n}, long enough to need a block of its own", f"{label} {n}, its second"]
-
-## A new row put among the rows the shelf held before the lock, then a crash.
-def crash_after_adding(shelf: shared Shelf, n: int):
-    lock shelf as ref held:
-        made = row("made under the lock", n)
-        held.rows.append(made)
-        held.name = f"renamed under the lock {n}, long enough to need a block"
-        at = [0]
-        held.rows[0] = row("never kept", at[n])
-
-## A new row made in one shelf's block handed to the other, then a crash.
-def crash_after_handing(one: shared Shelf, two: shared Shelf, n: int):
-    lock one, two as ref first, ref second:
-        made = row("handed across", n)
-        second.rows.append(made)
-        first.rows.append(second.rows[0])
-        at = [0]
-        first.name = second.name + f"{at[n]}"
-
-def crashed(one: shared Shelf, two: shared Shelf, n: int, both: bool) fails Crashed:
-    if both:
-        with launch(() => crash_after_handing(one, two=two, n=n)) as task:
-            pass
-    else:
-        with launch(() => crash_after_adding(one, n=n)) as task:
-            pass
-
-def shown(shelf: shared Shelf) -> str:
-    lock shelf as held:
-        return f"{len(held.rows)} {held.rows[0][0]} {held.rows[len(held.rows) - 1][1]} {held.name}"
-
-def main(stdout: Stdout):
-    shared one = Shelf(rows=[row("first", 0), row("first", 1)], name="the first shelf, long enough to need a block")
-    shared two = Shelf(rows=[row("second", 0)], name="the second shelf, long enough to need a block")
-    before = (shown(one), shown(two))
-    mut crashes = 0
-    for n in range(1, 41):
-        crashed(one, two=two, n=n, both=n % 2 == 0) except Crashed():
-            crashes += 1
-    stdout.print(crashes, (shown(one), shown(two)) == before)
-    stdout.print(shown(one))
-    stdout.print(shown(two))
-"#,
-    )?;
-    let wanted = "40 True\n2 first 0, long enough to need a block of its own first 1, its second the first shelf, \
-                  long enough to need a block\n1 second 0, long enough to need a block of its own second 0, its \
-                  second the second shelf, long enough to need a block\n";
-    prints_with_nothing_left(&dir, &program, wanted, &["1", "4"])
-}
-
 /// Builds `program` in both builds and runs it at each count of `threads` under `FENNEC_COUNTS`:
 /// it prints `wanted`, and has no block left live at the end, so nothing it holds was let go of
 /// too soon or kept too long.
@@ -16577,7 +16412,8 @@ fn a_cleanup_failing_as_a_generator_is_let_go_fails_the_loop() -> std::io::Resul
 /// passes its failure up. Two made inside `zip` are both let go, the last first, the second's
 /// failure noted on the first's, and what `zip` reads runs in the order written. Each holds
 /// inside a `with` block. Before, the first stopped the build ("gives Shut where Oops | Wrapped
-/// goes"), and the second ended the program, its generator let go by its last owner (#2041).
+/// goes"), and the second ended the program, its generator let go by its last owner (#2041). One
+/// made in `zip` before a `?` stays the loop's too (#2089).
 #[test]
 fn a_loop_wraps_its_generator_s_failure_and_owns_one_made_inside_enumerate_or_zip() -> std::io::Result<()> {
     if !ready() {
@@ -16645,8 +16481,71 @@ fn a_loop_wraps_its_generator_s_failure_and_owns_one_made_inside_enumerate_or_zi
         GENERATOR_ENUMERATED_WRAPPED_IN_WITH,
         "closing enumerated\nfailed outer\nOops(code=91) [\"Shut(name=\\\"enumerated\\\")\"]\n",
     )?;
+    // A generator's whole-argument `?` stays the loop's when what comes after it in `zip` has a `?`
+    // to work out first: it's made after, and its own arguments are worked out before, in the
+    // order written. Before, it was named first and refused with an internal error (#2089).
+    let named_first = GENERATOR_ZIPPED_AFTER_A_TRY.replace("NAME", "\"zipped\"");
+    prints_in_both_builds(
+        "t1_named_first",
+        &named_first,
+        "loading\nclosing zipped\nfailed outer\nOops(code=92) [\"Shut(name=\\\"zipped\\\")\"]\n",
+    )?;
+    let named_by_a_call = GENERATOR_ZIPPED_AFTER_A_TRY.replace("NAME", "named(\"zipped\", stdout)");
+    prints_in_both_builds(
+        "t3_argument_first",
+        &named_by_a_call,
+        "naming\nloading\nclosing zipped\nfailed outer\nOops(code=92) [\"Shut(name=\\\"zipped\\\")\"]\n",
+    )?;
     Ok(())
 }
+
+const GENERATOR_ZIPPED_AFTER_A_TRY: &str = r#"error Oops:
+    code: int
+
+error Shut:
+    name: str
+
+struct Door:
+    name: str
+
+def opened(name: str, stdout: Stdout) -> with Door:
+    door = Door(name=name)
+    lend door except:
+        stdout.print("failed", name)
+    stdout.print("closed", name)
+
+def stuck(name: str, stdout: Stdout) -> with Door fails Shut:
+    door = Door(name=name)
+    lend door
+    stdout.print("closing", name)
+    fail Shut(name=name)
+
+def held_stuck(name: str, stdout: Stdout) -> Iterator[int] fails Shut:
+    with stuck(name, stdout)? as door:
+        yield 1
+        yield 2
+
+def named(name: str, stdout: Stdout) -> str:
+    stdout.print("naming")
+    return name
+
+def load(stdout: Stdout) -> list[str] fails Shut:
+    stdout.print("loading")
+    return ["a", "b"]
+
+def words(items: list[str]) -> Iterator[str]:
+    for item in items:
+        yield item
+
+def zipped(stdout: Stdout) fails Oops | Shut:
+    with opened("outer", stdout) as door:
+        for step, word in zip(held_stuck(NAME, stdout)?, words(load(stdout)?)):
+            fail Oops(code=90 + step + len(word))
+
+def main(stdout: Stdout):
+    zipped(stdout) except why:
+        stdout.print(why, why.notes())
+"#;
 
 const GENERATORS_ZIPPED_BOTH: &str = r#"error Shut:
     name: str

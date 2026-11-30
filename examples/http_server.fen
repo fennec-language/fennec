@@ -48,5 +48,5 @@ def main(net: Net, args: Args, stdout: Stdout):
         return
     port = int.parse(args[0]) except InvalidValue(): 8080
     with net.listen(port)? as server:
-        stdout.print(f"serving on http://localhost:{server.port}")
+        stdout.print(f"serving on http://127.0.0.1:{server.port}")
         server.serve(respond)

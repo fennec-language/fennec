@@ -485,6 +485,37 @@ fn the_real_network_works_natively() -> std::io::Result<()> {
     same_as_expected_in_both_builds("real_network", REAL_NETWORK)
 }
 
+/// `net.listen`'s `host=` reaches the runtime from native code: a server on `0.0.0.0` is reached
+/// at `127.0.0.1` too, and one on an address that isn't this machine's fails, saying so. That the
+/// default isn't reached from the network is the runtime's test,
+/// `a_server_listens_on_this_machine_only_unless_its_given_a_host`.
+#[test]
+fn a_server_listens_where_its_host_says_natively() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let source = "from std.net import NetError
+
+def heard(net: Net, host: str) -> str fails NetError:
+    with net.listen(0, host=host)? as server:
+        with net.connect(\"127.0.0.1\", server.port)? as client:
+            client.write(\"hi\\n\")?
+            with server.accept()? as conn:
+                line = conn.read_line()?
+                return line else \"nothing\"
+
+def main(net: Net, stdout: Stdout):
+    for host in [\"127.0.0.1\", \"0.0.0.0\", \"192.0.2.1\"]:
+        said = heard(net, host) except why: why.message()
+        stdout.print(f\"{host}: {said}\")
+";
+    prints_in_both_builds(
+        "listen_host",
+        source,
+        "127.0.0.1: hi\n0.0.0.0: hi\n192.0.2.1: `192.0.2.1` isn't an address of this machine\n",
+    )
+}
+
 /// The server's answers reach a client that's still sending when it's refused. A refused request's answer, here a 413 while the body is still coming, isn't lost to a
 /// reset: closing with what the client sent unread resets the connection, which throws away what
 /// the client hadn't read yet, the answers before too. Found by fuzzing the

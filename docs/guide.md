@@ -343,12 +343,14 @@ test "a saved object is served"(fs: Fs):
 
 def main(net: Net, fs: Fs, stdout: Stdout):
     with net.listen(8080)? as server:
-        stdout.print(f"serving on http://localhost:{server.port}")
+        stdout.print(f"serving on http://127.0.0.1:{server.port}")
         # each connection gets its own task
         server.serve((request) => respond(fs, request))
 ```
 
 `respond` is a plain function, so its tests call it directly.
+
+A server listens on `127.0.0.1`, so only programs on this machine reach it. In a container, or behind a proxy on another machine, write `host="0.0.0.0"`: `net.listen(8080, host="0.0.0.0")` opens it to every address the machine has.
 
 For a protocol of your own, loop over the server's connections:
 

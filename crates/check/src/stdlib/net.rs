@@ -12,7 +12,7 @@ fn method(type_name: &str, name: &str) -> Option<Method> {
     let fails = |ty: Type| Type::result(ty, Type::named("NetError"));
     Some(match (type_name, name) {
         ("Net", "_connect") => reads(&[Type::Str, Type::Int], fails(Type::named("Connection"))),
-        ("Net", "_listen") => reads(&[Type::Int], fails(Type::named("Server"))),
+        ("Net", "_listen") => reads(&[Type::Int, Type::Str], fails(Type::named("Server"))),
         // A `Net` that only connects out, one that only listens, and one that reaches only the
         // hosts named, connecting out.
         ("Net", "client" | "server") => reads(&[], Type::named("Net")),

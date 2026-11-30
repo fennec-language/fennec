@@ -1,7 +1,8 @@
 ## `std.net`: the network, through the `Net` capability, which `main` names like `Fs`. Every
 ## call waits until it's done, with no `async`: a server gives each connection its own
 ## `parallel` task. `net.connect(host, port)` gives a `Connection` and `net.listen(port)` a
-## `Server`, and `server.serve(respond)` answers HTTP with a function. Connecting gives up after
+## `Server`, on `127.0.0.1` unless `host="0.0.0.0"` opens it to the network, and
+## `server.serve(respond)` answers HTTP with a function. Connecting gives up after
 ## 30 seconds unless `timeout=` says otherwise.
 ##
 ## `Connection`, `Server` and `UdpSocket` are `shared`: a second name for one is the same socket.
@@ -231,13 +232,22 @@ export struct Net:
         conn.close()
 
     ## A server listening on `port`, or on a port the system picks for 0, lent for a `with` block
-    ## and closed when it ends. With `tls=`, each connection is TLS, shown by that certificate.
+    ## and closed when it ends. It listens on `host`, an address of this machine: `127.0.0.1` by
+    ## default, so only programs on this machine reach it. `host="0.0.0.0"` opens it to every
+    ## address the machine has, which a server in a container, or behind a proxy on another machine,
+    ## needs. A name, even `"localhost"`, isn't an address, and stops the program. With `tls=`, each
+    ## connection is TLS, shown by that certificate.
     ## Connections wait for the server to take them in a queue as long as the system allows:
     ## 4,096 by default on Linux, where connections past it wait, and may time out, until there's
     ## room, but 128 on macOS, where they're reset. `sudo sysctl kern.ipc.somaxconn=4096` raises
     ## the Mac's.
-    def listen(self, port: int, tls: Certificate? = None) -> with Server fails NetError:
-        server = listened(self, port=port, tls=tls)?
+    def listen(
+        self,
+        port: int,
+        tls: Certificate? = None,
+        host = "127.0.0.1",
+    ) -> with Server fails NetError:
+        server = listened(self, port=port, host=host, tls=tls)?
         lend server except:
             server.close()
         server.close()
@@ -295,6 +305,7 @@ export shared Server:
     ## connection's closed: a client sending a byte at a time can't hold it open for longer. Each
     ## answer has to be taken whole within `timeout` too, so a client that never reads can't hold
     ## the connection, or the answer's memory, for longer. So a server taking big uploads, or
+    ## It answers wherever the server listens: on `127.0.0.1` unless `net.listen` was given `host=`.
     ## sending big answers, over slow links gives a longer `timeout`. A request that's too big, or isn't HTTP, is answered with the 4xx status that
     ## says so, without calling `respond`. Given `until=signals`, it stops when the program's asked
     ## to, as `stop_on` says: requests being answered are finished, within `grace`, and then it
@@ -1120,7 +1131,7 @@ def accepted(server: Server, timeout: Duration?) -> Connection fails NetError:
     if timeout is None: return server._accept()?
     return server._accept(timeout=timeout)?
 
-## A server listening on `port`, with TLS when there's a certificate.
-def listened(net: Net, port: int, tls: Certificate?) -> Server fails NetError:
-    if tls is None: return net._listen(port)?
-    return net._listen(port, tls=tls)?
+## A server listening on `port` at `host`, with TLS when there's a certificate.
+def listened(net: Net, port: int, host: str, tls: Certificate?) -> Server fails NetError:
+    if tls is None: return net._listen(port, host)?
+    return net._listen(port, host, tls=tls)?

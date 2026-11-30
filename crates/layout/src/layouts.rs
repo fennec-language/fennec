@@ -786,6 +786,17 @@ impl Layouts {
         self.all.get(usize::try_from(id).ok()?)
     }
 
+    /// How many words a value of the layout numbered `id` holds in place, which is what a copy of
+    /// it moves. A struct with no words, no fields or only fields that are such structs, holds
+    /// none: its layout's `size` is a word at least, but its type in place and its block hold
+    /// nothing past the header. A dict that copied a word of one into its block wrote past the
+    /// block's end (#2764).
+    #[must_use]
+    pub fn words_held(&self, id: u32) -> u32 {
+        let Some(layout) = self.get(id) else { return 0 };
+        if layout.cases.is_none() && self.wordless.contains(&layout.name) { 0 } else { layout.size / WORD }
+    }
+
     /// Whether a `str` is held in place as its 24-byte header.
     #[must_use]
     pub fn text_headers(&self) -> bool {

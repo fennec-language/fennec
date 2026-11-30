@@ -1459,12 +1459,14 @@ fn names_a_field(expr: &Expr) -> bool {
     }
 }
 
-/// A generator a loop owns besides the one it goes over: one `enumerate` or `zip` reads, made
-/// right there. It's let go as the loop is, as `for x in made()?:` lets go of its own.
+/// A generator a loop reads besides the one it goes over: one `enumerate` or `zip` reads. One made
+/// right there is the loop's, let go as the loop is, as `for x in made()?:` lets go of its own; a
+/// named one that can fail is its name's, and the loop only passes up its failure.
 pub(super) struct Owned {
     generator: Operand,
     known: Option<String>,
     wrap: Option<Expr>,
+    owns: bool,
 }
 
 impl Lowering<'_> {
@@ -1483,7 +1485,9 @@ impl Lowering<'_> {
         }
         let owned_at: Vec<usize> =
             args.iter().enumerate().filter(|(_, arg)| self.made_here(arg)).map(|(at, _)| at).collect();
-        let Some(&last) = owned_at.last() else { return Ok(None) };
+        let named_at: Vec<usize> =
+            args.iter().enumerate().filter(|(_, arg)| self.named_failing(arg)).map(|(at, _)| at).collect();
+        let Some(last) = owned_at.iter().chain(&named_at).copied().max() else { return Ok(None) };
         let mut made = iter.clone();
         let ExprKind::Call { args, .. } = &mut made.kind else { return Ok(None) };
         let mut owned = Vec::new();
@@ -1492,6 +1496,7 @@ impl Lowering<'_> {
                 ExprKind::Try { context, .. } if owned_at.contains(&at) => context.as_deref().cloned(),
                 _ => None,
             };
+            let named = named_at.contains(&at);
             let known = owned_at.contains(&at).then(|| {
                 let call = match &arg.value.kind {
                     ExprKind::Try { value, .. } => value.as_ref(),
@@ -1511,17 +1516,28 @@ impl Lowering<'_> {
             };
             // Named so nothing a program writes names it, and read through that name where it was:
             // an owned generator's name says so, for `enumerate`'s or `zip`'s generator over it.
-            let mark = if known.is_some() { OWNED } else { "\0arg" };
+            let mark = if known.is_some() || named { OWNED } else { "\0arg" };
             let name = format!("{mark}{}", arg.value.span.start);
             if let Some(scope) = self.scopes.last_mut() {
                 scope.insert(name.clone(), held);
             }
             arg.value = Expr { kind: ExprKind::Name(name), span: arg.value.span };
             if let Some(known) = known {
-                owned.push(Owned { generator: Operand::Local(held), known, wrap });
+                owned.push(Owned { generator: Operand::Local(held), known, wrap, owns: true });
+            } else if named {
+                owned.push(Owned { generator: Operand::Local(held), known: None, wrap: None, owns: false });
             }
         }
         Ok(Some((made, owned)))
+    }
+
+    /// Whether an argument to `enumerate` or `zip` is a name holding a generator that can fail,
+    /// got with `?` in this function, whose failure the loop passes up.
+    fn named_failing(&self, arg: &fennec_syntax::Arg) -> bool {
+        // One this has named apart already is the loop's to read, as `made_inside` left it.
+        arg.name.is_none()
+            && matches!(&arg.value.kind, ExprKind::Name(name) if !name.starts_with('\0'))
+            && self.type_at(arg.value.span).is_some_and(|ty| ty.generator_failure().is_some())
     }
 
     /// Whether an argument to `enumerate` or `zip` is a generator made right there: a call giving
@@ -1536,16 +1552,17 @@ impl Lowering<'_> {
             && matches!(self.type_at(arg.value.span), Some(Type::Iterator(..)))
     }
 
-    /// Runs a loop over what `over` says, owning `owned` too. Each is let go as the loop is left: by
-    /// a failure or `return` with what's left then, and otherwise once the loop's done, the last
-    /// first, a failure of its own passing up first. Each is left on what's to be left until it's
-    /// let go, so a failure letting one go lets go of those before it.
+    /// Runs a loop over what `over` says, owning `owned` too. Each it owns is let go as the loop is
+    /// left: by a failure or `return` with what's left then, and otherwise once the loop's done, the
+    /// last first, a failure of any passing up first. Each is left on what's to be left until it's
+    /// let go, so a failure letting one go lets go of those before it. A named one stays its name's.
     fn owning<F>(&mut self, owned: &[Owned], over: Over<'_>, span: Span, body: F) -> Lowered<()>
     where
         F: FnOnce(&mut Self) -> Lowered<()>,
     {
         let entered = self.leaving.len();
-        for each in owned {
+        let owns: Vec<&Owned> = owned.iter().filter(|each| each.owns).collect();
+        for each in &owns {
             let wrap = each.wrap.clone().map(Box::new);
             self.leaving.push(Leaving::Generator {
                 generator: each.generator.clone(),
@@ -1565,7 +1582,7 @@ impl Lowering<'_> {
             self.pass_up_failure(&each.generator, after, span, each.wrap.as_ref())?;
             self.current = after;
         }
-        for (at, each) in owned.iter().enumerate().rev() {
+        for (at, each) in owns.iter().enumerate().rev() {
             self.leaving.truncate(entered + at);
             self.let_go_now(&each.generator, (each.known.clone(), each.wrap.as_ref()), span)?;
             self.release_generator(&each.generator, span);

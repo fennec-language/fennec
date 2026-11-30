@@ -1803,8 +1803,10 @@ const MOST_READ_AT_ONCE: usize = 64 * 1024;
 
 /// The most bytes of request bodies the program's servers hold at once, as they read them and
 /// answer. A body is at most 10 MiB (`MOST_BODY` in `std.net`), so it's room for 25 of the biggest
-/// at once. One that would go past it is answered 503 without being read, so many clients each
-/// sending a big body at once can't take a server's memory (runtime exhaustion audit, 2026-11-20).
+/// at once. `std.net` takes a body's room a piece at a time as its bytes come, so it counts what
+/// clients have sent, not what their heads say (HTTP audit, 2026-11-29), and one that would go past
+/// it is answered 503, so many clients each sending a big body at once can't take a server's memory
+/// (runtime exhaustion audit, 2026-11-20).
 pub(crate) const MOST_BODIES_HELD: usize = 256 * 1024 * 1024;
 
 /// The bytes of request bodies the program's servers hold now, out of `MOST_BODIES_HELD`.

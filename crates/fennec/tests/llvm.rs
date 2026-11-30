@@ -27896,6 +27896,51 @@ fn a_header_sent_twice_is_one_entry_and_keeps_every_value() -> std::io::Result<(
     Ok(())
 }
 
+/// A handler's `set_cookies` are each sent as a `set-cookie` header of their own, after its other
+/// headers (HTTP audit, 2026-11-29): before, none was sent, and with `headers` a dict a handler
+/// had no way to set two cookies. One with a line break makes the answer a 500, as a header does.
+#[test]
+fn a_handlers_cookies_are_each_sent_as_a_header() -> std::io::Result<()> {
+    use std::io::{Read as _, Write as _};
+    if !ready() {
+        return Ok(());
+    }
+    let source = r#"from std.net import Request, Response
+
+def respond(request: Request) -> Response:
+    if request.path == "/broken":
+        return Response(status=200, set_cookies=["a=1\r\nx-evil: 1"], body="no".encode())
+    cookies = ["a=1; Path=/", "b=2; HttpOnly"]
+    return Response(status=200, headers={"x-tag": "one"}, set_cookies=cookies, body="ok".encode())
+
+def main(net: Net, stdout: Stdout):
+    with net.listen(0)? as server:
+        stdout.print(server.port)
+        server.serve(respond, timeout=10s)
+"#;
+    let dir = folder("http_server_cookies")?;
+    let program = dir.join("serve.fen");
+    std::fs::write(&program, source)?;
+    let (program, executable) = (program.to_string_lossy().into_owned(), dir.join("serve"));
+    let built = fennec(&["build", "--llvm", &program, "-o", &executable.to_string_lossy()], &dir)?;
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+    let mut server = Running(Command::new(&executable).stdout(std::process::Stdio::piped()).spawn()?);
+    let port: u16 = server.first_line()?.trim().parse().map_err(|_| std::io::ErrorKind::InvalidData)?;
+    let mut stream = std::net::TcpStream::connect(("127.0.0.1", port))?;
+    stream.set_read_timeout(Some(crate::executables::WALL_DEADLINE))?;
+    stream.write_all(b"GET / HTTP/1.1\r\n\r\nGET /broken HTTP/1.1\r\nConnection: close\r\n\r\n")?;
+    let mut heard = String::new();
+    stream.read_to_string(&mut heard)?;
+    drop(server);
+    std::fs::remove_dir_all(&dir)?;
+    assert_eq!(
+        heard,
+        "HTTP/1.1 200 OK\r\nx-tag: one\r\nset-cookie: a=1; Path=/\r\nset-cookie: b=2; HttpOnly\r\ncontent-length: 2\r\n\r\nok\
+         HTTP/1.1 500 Internal Server Error\r\ncontent-length: 34\r\nconnection: close\r\n\r\na response header can't be written"
+    );
+    Ok(())
+}
+
 /// SQLite turns a NaN into NULL, so a program's value would quietly become no value. It's refused.
 #[test]
 fn sqlite_refuses_a_nan() -> std::io::Result<()> {

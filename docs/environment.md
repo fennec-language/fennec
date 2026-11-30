@@ -86,7 +86,7 @@ A switch is for something permanent: an option a user or CI sets, or the way `fe
 ## Between `fennec` and the programs it builds
 
 - `FENNEC_COUNTS`: the program says, as it ends, what it allocated, copied and wrote. `fennec dev copies` sets it.
-- `FENNEC_RECORD`: the program records its inputs to this file, for `fennec run --record`.
+- `FENNEC_RECORD`: the program records its inputs to this file, for `fennec run --record`. On Unix `fennec` makes the file for its owner alone to read and write, since it holds what the run read, secrets and the environment included, in the clear.
 - `FENNEC_REPLAY`: the program replays the inputs recorded in this file, for `fennec replay`.
 - `FENNEC_RUN_AS`: the name `fennec run` gives the program it runs.
 - `FENNEC_TESTS_REAL`: a test binary uses real capabilities, for `fennec test --real`.

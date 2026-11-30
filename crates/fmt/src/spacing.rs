@@ -69,6 +69,8 @@ pub(crate) struct Spacing {
     /// How loosely each binary operator binds, for breaking long expressions before the
     /// loosest: 1 for `or`, up to 6 for `**`, and 0 for anything else.
     pub(crate) precedence: Vec<u8>,
+    /// Where a field's `where` is, which starts its constraint, if the line has one.
+    pub(crate) constraint: Option<usize>,
 }
 
 pub(crate) fn analyze(toks: &[Tok<'_>], block: BlockKind) -> Spacing {
@@ -80,6 +82,7 @@ pub(crate) fn analyze(toks: &[Tok<'_>], block: BlockKind) -> Spacing {
             space: Vec::with_capacity(toks.len()),
             brackets: vec![None; toks.len()],
             precedence: Vec::with_capacity(toks.len()),
+            constraint: None,
         },
         declares_type: declares_type(toks),
         in_def_name: false,
@@ -132,6 +135,9 @@ impl<'a> Analyzer<'_, 'a> {
         }
         self.spacing.space.push(space);
         self.spacing.precedence.push(self.precedence(at, tok, role, prev));
+        if role == Role::Keyword && tok.kind == TokenKind::Name && tok.text == "where" {
+            self.spacing.constraint = Some(at);
+        }
         self.roles.push(role);
     }
 

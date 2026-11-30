@@ -225,7 +225,17 @@ pub(crate) fn send(request: &Request) -> Result<Answer, Failure> {
         let Some((_, location)) = answer.headers.iter().find(|(name, _)| name == "location") else {
             return Ok(answer);
         };
-        url = redirected(&at, location);
+        let from = std::mem::replace(&mut url, redirected(&at, location));
+        // A request asked over TLS stays over it: a redirect to plain http would send the rest,
+        // a 307's body too, in clear (TLS audit, 2026-11-30). A program that wants that asks the
+        // second address itself.
+        if at.secure && !parse_url(&url)?.secure {
+            return Err(Failure::Tls(format!(
+                "`{}` redirects to `{}`, which isn't https, so it isn't followed",
+                without_password(&from),
+                without_password(&url),
+            )));
+        }
         if !matches!(answer.status, 307 | 308) && method != "HEAD" {
             "GET".clone_into(&mut method);
             body = &[];

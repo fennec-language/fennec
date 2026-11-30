@@ -741,10 +741,14 @@ fn emitted_with(
     let mut routed = reached.clone();
     match fennec_check::route_natively(&mut routed) {
         fennec_check::Routed::Changed => {
-            if let Ok(emitted) = emitted_as_written(&routed, emit, tests, None) {
-                return Ok(emitted);
-            }
-            emitted_as_written(reached, emit, tests, checked)
+            let routed_failed = match emitted_as_written(&routed, emit, tests, None) {
+                Ok(emitted) => return Ok(emitted),
+                Err(why) => why,
+            };
+            // As written, its saving calls aren't routed through std's code, so native code refuses
+            // each one: when that doesn't build either, what the routed program said is what's
+            // true of it, where the other attempt blamed every function that saves (#2824).
+            emitted_as_written(reached, emit, tests, checked).map_err(|_| routed_failed)
         }
         fennec_check::Routed::Unchanged(found) => {
             // Routing's own check of the cut module is exact, so it goes before what the build's

@@ -871,6 +871,12 @@ impl Emit<'_, '_, '_> {
                 self.line(&format!("{compared} = icmp {cc} i64 {score}, {best}"));
                 Ok(compared)
             }
+            // A `u64` is held as its 64 bits, so it orders unsigned; it stopped the build (#2824).
+            Kind::U64 => {
+                let cc = if is_max { "ugt" } else { "ult" };
+                self.line(&format!("{compared} = icmp {cc} i64 {score}, {best}"));
+                Ok(compared)
+            }
             Kind::Bool => {
                 let cc = if is_max { "ugt" } else { "ult" };
                 self.line(&format!("{compared} = icmp {cc} i1 {score}, {best}"));

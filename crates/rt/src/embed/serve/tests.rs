@@ -1144,7 +1144,7 @@ mod tls {
 
     static ROUNDS: AtomicUsize = AtomicUsize::new(0);
 
-    /// Answers each line it's sent with the same line.
+    /// Answers each line it's sent with the same line, and closes as a program's round does.
     fn echo() -> Handler {
         Arc::new(|conn: Conn| {
             ROUNDS.fetch_add(1, Ordering::SeqCst);
@@ -1154,12 +1154,13 @@ mod tls {
                     return 1;
                 }
             }
+            conn.linger();
             0
         })
     }
 
     #[test]
-    fn a_served_connection_shakes_hands_before_its_round_and_talks_through_tls() {
+    fn a_served_connection_shakes_hands_before_its_round_talks_through_tls_and_says_when_it_closes() {
         ROUNDS.store(0, Ordering::SeqCst);
         let (listening, address) = listener();
         let (sent, ran) = std::sync::mpsc::channel();
@@ -1185,6 +1186,13 @@ mod tls {
                         stream.read_line(&mut back).unwrap();
                         assert_eq!(back, format!("{line}\n"));
                     }
+                    // The client says it's closing, so the round ends, and the server says so too
+                    // as it closes: read to the end, the connection ends as meant, not cut short.
+                    stream.get_mut().conn.send_close_notify();
+                    stream.get_mut().flush().unwrap();
+                    let mut rest = Vec::new();
+                    let ended = std::io::Read::read_to_end(&mut stream, &mut rest);
+                    assert!(ended.is_ok(), "the server's close read as cut short: {ended:?}");
                     assert_eq!(ROUNDS.load(Ordering::SeqCst), 1);
                 });
                 stopper.stop();
@@ -1286,6 +1294,31 @@ fn a_write_nobody_reads_times_out() {
     assert!(matches!(wrote, Err(Failure::TimedOut(_))), "{wrote:?}");
     assert!(started.elapsed() < Duration::from_secs(20));
     drop(client);
+}
+
+/// A connection ended to make room when the process ran out of files reads away what its client
+/// sent and it hadn't read yet before it closes, so its client reads the end. Closed with that
+/// unread, it was reset, which throws away anything the client hadn't read yet (#2747).
+#[test]
+fn a_connection_ended_to_make_room_reads_what_came_before_it_closes() {
+    use std::io::Read as _;
+    let (listener, address) = listener();
+    let mut client = std::net::TcpStream::connect(address).unwrap();
+    client.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+    let conn = Conn::new(accepted(&listener));
+    client.write_all(b"GET /next HTTP/1.1\r\nhost: here\r\n\r\n").unwrap();
+    // What the client sent has come, unread.
+    let started = std::time::Instant::now();
+    let mut came = [0_u8; 64];
+    while !matches!(super::locked(&conn.stream).peek(&mut came), Ok(read) if read > 0) {
+        assert!(started.elapsed() < Duration::from_secs(60), "what the client sent never came");
+        std::thread::yield_now();
+    }
+    conn.made_room.store(true, Ordering::Relaxed);
+    conn.linger();
+    drop(conn);
+    let mut back = [0_u8; 16];
+    assert_eq!(client.read(&mut back).map_err(|error| error.kind()), Ok(0));
 }
 
 /// Waits that time out together are woken soonest deadline first and, at one deadline, in the order

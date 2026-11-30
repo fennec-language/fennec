@@ -35,11 +35,20 @@ trap let_go EXIT
 # as the lanes' two-hourly sweep does, since the warning alone left the disk to fill on 2026-11-18.
 # GATE_LEAST_FREE_GB sets the mark.
 least_free=${GATE_LEAST_FREE_GB:-40}
-free_gb=$(df -Pk "$root" 2> /dev/null | awk 'NR == 2 { print int($4 / 1048576) }')
-if [[ $free_gb =~ ^[0-9]+$ ]] && [ "$free_gb" -lt "$least_free" ]; then
+# The GB free, or a failure. Through a pipe, a `df` that failed was lost, and nothing was swept or
+# said.
+free_space() {
+  local said
+  said=$(df -Pk "$root" 2> /dev/null) || return 1
+  awk 'NR == 2 { print int($4 / 1048576) }' <<< "$said"
+}
+if ! free_gb=$(free_space) || ! [[ $free_gb =~ ^[0-9]+$ ]]; then
+  echo "gate: couldn't read how much of the disk is free, so nothing was swept to make room" >&2
+  free_gb=''
+elif [ "$free_gb" -lt "$least_free" ]; then
   echo "gate: only $free_gb GB free, so the builds idle for two hours go first" >&2
   "$root/.github/scripts/sweep-builds.sh" --hours 2 >&2 || echo "gate: the sweep of idle builds failed" >&2
-  free_gb=$(df -Pk "$root" 2> /dev/null | awk 'NR == 2 { print int($4 / 1048576) }')
+  free_gb=$(free_space) || free_gb=''
 fi
 low_disk=''
 if [[ $free_gb =~ ^[0-9]+$ ]] && [ "$free_gb" -lt "$least_free" ]; then
@@ -227,6 +236,17 @@ none_live() {
   fi
 }
 
+# The SHA-256 of the lines of `$1`, sorted, or a failure. Through a pipe, a `shasum` that failed
+# gave an empty hash for what was printed and for what should have been, and every fixture passed.
+sorted_hash() {
+  local hash
+  LC_ALL=C sort "$1" > "$logs/sorted.txt" || return 1
+  hash=$(shasum -a 256 < "$logs/sorted.txt") || return 1
+  hash=${hash%% *}
+  [[ $hash =~ ^[0-9a-f]{64}$ ]] || return 1
+  echo "$hash"
+}
+
 # Every example and kit through the command, as the first thing a person would do with them, each
 # counting what it holds, so one that ends with a block nothing freed fails too. Each one is
 # tried, and each that fails is named by its path.
@@ -257,13 +277,19 @@ examples() {
   # the threads runtime, run with no arguments at 1 and 4 threads, and holding to its `.out`, sorted,
   # or the hash in its `.sorted.sha256`. A fixture with neither is driven by its own test. Without
   # this, one that ran only with an argument passed the gate and failed three of CI's jobs (#1769).
-  local fixture wanted threads
+  local fixture wanted threads got
   for fixture in crates/fennec/tests/fixtures/workers/*.fen; do
     if [ -f "${fixture%.fen}.out" ]; then
-      wanted=$(LC_ALL=C sort "${fixture%.fen}.out" | shasum -a 256 | cut -d' ' -f1)
+      wanted=$(sorted_hash "${fixture%.fen}.out") || wanted=''
     elif [ -f "${fixture%.fen}.sorted.sha256" ]; then
       wanted=$(cut -d' ' -f1 "${fixture%.fen}.sorted.sha256")
     else
+      continue
+    fi
+    if ! [[ $wanted =~ ^[0-9a-f]{64}$ ]]; then
+      echo "workers: no hash of what $fixture should print" >&2
+      echo "workers:$fixture" >> "$names"
+      failed=1
       continue
     fi
     if ! FENNEC_THREADS_RUNTIME=1 fennec_ok build "$fixture" -o "$logs/worker" > /dev/null 2> "$said"; then
@@ -274,7 +300,7 @@ examples() {
     fi
     for threads in 1 4; do
       if ! FENNEC_THREADS=$threads .github/scripts/within.sh 120 "$logs/worker" < /dev/null > "$printed" 2> "$said" \
-        || [ "$(LC_ALL=C sort "$printed" | shasum -a 256 | cut -d' ' -f1)" != "$wanted" ]; then
+        || ! got=$(sorted_hash "$printed") || [ "$got" != "$wanted" ]; then
         echo "$fixture at $threads threads printed something other than it should, or failed:" >&2
         cat "$said" >&2
         echo "workers:$fixture@$threads" >> "$names"
@@ -289,6 +315,16 @@ examples() {
   for program in examples/*.fen; do
     if ! oracle_agrees "$program" "${program%.fen}.out"; then
       echo "oracle:$program" >> "$names"
+      failed=1
+    fi
+  done
+  # The workflows' own checks that read them as text, as CI's workflow lint job runs them: every
+  # pipe with pipefail, and CI passed waiting on every job. #2857 added a pipe with none, and the
+  # gate passed it, as it ran neither.
+  for script in check-pipefail ok-needs; do
+    if ! ".github/scripts/$script.sh" > "$said" 2>&1; then
+      cat "$said"
+      echo "$script" >> "$names"
       failed=1
     fi
   done
@@ -447,7 +483,9 @@ watched() {
   local watcher=$!
   wait "$pid"
   local status=$?
-  wait "$watcher" 2> /dev/null
+  # One that couldn't watch said why, and stopped the step: it fails, though what stopped it is
+  # no failure of its own.
+  wait "$watcher" 2> /dev/null || status=1
   return "$status"
 }
 

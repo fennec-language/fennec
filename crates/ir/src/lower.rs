@@ -654,6 +654,8 @@ impl<'a> Lowering<'a> {
         let key = instance.name.as_str();
         let raw = context.signatures.get(&instance.base).ok_or("it has no signature")?;
         let signature = context.instantiate(raw, &instance.subst);
+        #[cfg(test)]
+        let signature = tests::as_if_checked(key, signature);
         let body = context.signatures.types().body(&instance.base).ok_or("it has no types")?;
         if signature.returns != Type::Unit && !context.holds(&signature.returns) {
             return Err(format!("it gives back {}", signature.returns));
@@ -765,11 +767,17 @@ impl<'a> Lowering<'a> {
         }
     }
 
-    /// The `shared` handles an instruction reads the cell of, and that aren't locked already.
+    /// The `shared` handles an instruction reads the cell of, and that aren't locked already. A
+    /// builtin given a handle only to hold it, as `rooms.append(room)` is, reads nothing it holds:
+    /// a handle's own count is the runtime's, so it takes no lock, which could wait on another
+    /// task's or one held already under another name.
     fn read_through(&self, kind: &InstKind) -> Vec<Operand> {
         let read: Vec<&Operand> = match kind {
             InstKind::GetField { object, .. } => vec![object],
-            InstKind::Builtin { args, .. } => args.iter().collect(),
+            InstKind::Builtin { name, args, .. } => {
+                let held = calls::item_argument(name);
+                args.iter().enumerate().filter(|(at, _)| Some(*at) != held).map(|(_, arg)| arg).collect()
+            }
             InstKind::Format { parts, .. } => parts
                 .iter()
                 .filter_map(|part| match part {
@@ -1460,4 +1468,26 @@ fn builtin_as_method(expr: &Expr) -> Option<Expr> {
     let mut method = expr.clone();
     fennec_syntax::visit::method_of_call(&mut method);
     Some(method)
+}
+
+#[cfg(test)]
+pub(super) mod tests {
+    use std::cell::RefCell;
+
+    use fennec_check::{Signature, Type};
+
+    thread_local! {
+        /// A function to lower as if the checker had said it can't fail, what only a bug in the
+        /// checker could hand lowering: no program can, so only these tests can (#2149).
+        pub(in crate::lower) static CANT_FAIL: RefCell<Option<String>> = const { RefCell::new(None) };
+    }
+
+    /// `signature`, giving back what it gives back without its failure when it's `CANT_FAIL`'s.
+    pub(super) fn as_if_checked(key: &str, mut signature: Signature) -> Signature {
+        let named = CANT_FAIL.with(|named| named.borrow().as_deref() == Some(key));
+        if named && let Type::Result(value, _) = &signature.returns {
+            signature.returns = (**value).clone();
+        }
+        signature
+    }
 }

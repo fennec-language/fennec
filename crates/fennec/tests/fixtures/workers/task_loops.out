@@ -1,0 +1,11 @@
+main piece 0 heard 7
+main heard [7, 1]
+main 12 a greeting long enough to need a block of its own, name 0 a greeting long enough to need a block of its own, name 11
+main a greeting long enough to need a block of its own, unit 0 4
+main a greeting long enough to need a block of its own
+task piece 0 heard 7
+task heard [7, 1]
+task 12 a greeting long enough to need a block of its own, name 0 a greeting long enough to need a block of its own, name 11
+task a greeting long enough to need a block of its own, unit 0 4
+task a greeting long enough to need a block of its own
+done

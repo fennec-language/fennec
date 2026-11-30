@@ -393,7 +393,7 @@ pub(crate) struct Checker {
     /// What a nested function's check couldn't tell about a generator that can fail, its types
     /// still open: handed up to the function around it, which looks again once its own are worked
     /// out (`FnCx::check_pending_generators`).
-    pub(crate) generators_handed_up: Vec<(String, Type, Span, bool)>,
+    pub(crate) generators_handed_up: Vec<crate::function::PendingGenerator>,
     /// The `!=`s on a type with its own `def ==`, which become `not (a == b)`.
     pub(crate) not_equals: BTreeSet<(u32, u32)>,
     /// The calls `len(x)` and `abs(x)`, which become `x.len()` and `x.abs()`.
@@ -1311,6 +1311,12 @@ impl Checker {
         let entry = self.program.functions.get(key)?;
         let generics = self.generic_names(entry);
         Some(self.program.resolve_in(entry.def.fails.as_ref()?, &generics).unwrap_or(Type::Unknown))
+    }
+
+    /// A function's parameters as written, without checking it or noting a caller: the same
+    /// whether its check is done or not.
+    pub(crate) fn declared_params(&self, key: &str) -> Vec<ParamType> {
+        self.program.functions.get(key).map(|entry| self.params(entry)).unwrap_or_default()
     }
 
     /// A function's signature once its check is done, without checking it or noting a caller.

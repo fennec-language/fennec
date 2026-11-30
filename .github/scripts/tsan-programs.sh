@@ -92,6 +92,16 @@ for program in $programs crates/fennec/tests/fixtures/workers/*.fen $real; do
   wanted "$program" > "$work/wanted.txt"
   # A program reads the files beside it, as grep_tool does, from its own folder.
   folder=$(dirname "$program")
+  # Not at 1 thread (#2866). A parked task runs on a stack of its own, and nothing tells TSan when
+  # a thread switches stacks: the crate that switches them, corosensei, has fiber calls only for
+  # ASan, and TSan's would be `unsafe` of our own. Each switch leaves TSan's shadow call stack out
+  # of step, and at 1 thread every task switches on the one thread until it overflows: a crash
+  # with no report, not a race. Read what a run here says with that in mind:
+  # - a race it reports between threads is real, as each thread's accesses are its own, and a
+  #   task's hand-offs go through atomics TSan sees (`crossbeam_sanitize_thread`);
+  # - tasks on one thread never run at once, so TSan taking them for one thread is right;
+  # - the stack a report shows for a task's code is a hint, not proof, as that shadow stack can
+  #   be out of step.
   for threads in 4 16 stress; do
     stress=()
     count=$threads

@@ -67,6 +67,8 @@ const high = Math.max(...programs.map((p) => p.instructions));
 const clocks = programs.flatMap((p) => [p.ci_clock.linux_arm, p.ci_clock.linux_x86]);
 const clockLow = Math.min(...clocks);
 const clockHigh = Math.max(...clocks);
+// The program furthest behind by instructions, named rather than written out by hand.
+const lowest = programs[programs.length - 1];
 // Bars run from 0 to 150%, with Rust at 100%.
 const scale = 150;
 const at = (v: number) => `${(Math.min(v, scale) / scale) * 100}%`;
@@ -170,7 +172,7 @@ kit.lock: `metrics` now holds `Net`, first handed over at src/main.fen:6:12
       <div class="cell">
         <div class="big">{Math.round(low)}–{Math.round(high)}<small>%</small></div>
         <p>of Rust's speed by instructions on an Apple M5, across eight real programs. By clock on Linux in CI, {Math.round(clockLow)}–{Math.round(clockHigh)}%.</p>
-        <span class="src">Scoreboard and CI · {score.date}</span>
+        <span class="src">Scoreboard · {score.date} · CI · {score.ci.date}</span>
       </div>
       <div class="cell">
         <div class="big">0</div>
@@ -183,8 +185,8 @@ kit.lock: `metrics` now holds `Net`, first handed over at src/main.fen:6:12
         <span class="src">The language · Four rules</span>
       </div>
       <div class="cell">
-        <div class="big">1.1<small> MB</small></div>
-        <p>for a native hello-world, with one runtime linked in.</p>
+        <div class="big">0.9<small> MB</small></div>
+        <p>for a native hello-world on x86-64 Linux, 1.0 on Arm Linux and 1.3 on macOS, with one runtime linked in. CI holds each to a limit.</p>
         <span class="src">The language · Building</span>
       </div>
     </div>
@@ -350,9 +352,9 @@ kit.lock: `metrics` now holds `Net`, first handed over at src/main.fen:6:12
         </div>
       </div>
       <aside class="aside">
-        <div><b>Physics: 82.6%</b><span>Its bounds and overflow checks stay on. Speed never comes from dropping a check.</span></div>
-        <div><b>HTTP: about {score.ci.api_handler_linux}% of Rust per request</b><span>api_handler, by clock on Linux today. The runtime's allocation and copies are being worked on.</span></div>
-        <div><b>On Linux in CI, by clock: {Math.round(clockLow)}–{Math.round(clockHigh)}%</b><span>The same eight programs on Linux Arm and x86-64. The x86-64 machine is slower than the Mac here: from {Math.round(Math.min(...programs.map((p) => p.ci_clock.linux_x86)))}% to {Math.round(Math.max(...programs.map((p) => p.ci_clock.linux_x86)))}%.</span></div>
+        <div><b>Furthest behind: {lowest.name}, {lowest.instructions.toFixed(1)}%</b><span>By instructions on the M5, {lowest.detail ? `on ${lowest.detail}, ` : ''}with every check on, as in every program. Speed never comes from dropping a check.</span></div>
+        <div><b>HTTP: about {score.ci.api_handler_linux}% of Rust per request</b><span>api_handler, by clock on x86-64 Linux in CI, as the median of its last runs on <code>main</code>.</span></div>
+        <div><b>On Linux in CI, by clock: {Math.round(clockLow)}–{Math.round(clockHigh)}%</b><span>The same eight programs on Arm and x86-64 Linux, on all four cores: from {Math.round(Math.min(...programs.map((p) => p.ci_clock.linux_x86)))}% to {Math.round(Math.max(...programs.map((p) => p.ci_clock.linux_x86)))}% on x86-64, and from {Math.round(Math.min(...programs.map((p) => p.ci_clock.linux_arm)))}% to {Math.round(Math.max(...programs.map((p) => p.ci_clock.linux_arm)))}% on Arm.</span></div>
         <a class="button" href={`${base}benchmarks/`}>Every benchmark →</a>
       </aside>
     </div>
@@ -367,10 +369,10 @@ kit.lock: `metrics` now holds `Net`, first handed over at src/main.fen:6:12
       <div class="trust">
         <div><span class="tag built">Built</span><h3>Checks stay on</h3><p>Overflow, bounds, missing keys and division by zero are checked unless the compiler proves they can't fail. There's no unchecked mode.</p></div>
         <div><span class="tag built">Built</span><h3>Nothing unsafe to reach for</h3><p>No <code>unsafe</code>, no garbage collector, no global state and no lifetimes to write. Every borrow lives in a block you can see.</p></div>
-        <div><span class="tag built">Built</span><h3>Deadlocks can't compile</h3><p>Lock order is checked across the whole program, and a crash inside <code>lock … as ref</code> puts every change back.</p></div>
+        <div><span class="tag built">Built</span><h3>Lock deadlocks can't compile</h3><p>A <code>lock</code> inside another is a compile error, however many calls down, so locks taken together are taken in one. Tasks waiting only on each other stop with a report, and a crash inside <code>lock … as ref</code> puts every change back.</p></div>
         <div><span class="tag built">Built</span><h3>Injection can't be written</h3><p>A <code>str</code> is never a <code>Template</code>, so SQL, HTML and shell commands can't be built by joining strings.</p></div>
-        <div><span class="tag built">Built</span><h3>Reproducible releases</h3><p>A release's archives are the same bytes wherever they're built. CI builds each platform twice and compares them.</p></div>
-        <div><span class="tag soon">At first release</span><h3>Signed toolchains</h3><p>The launcher checks each toolchain against its signed manifest, pinned by hash in <code>kit.lock</code>. The release keys come with the first release.</p></div>
+        <div><span class="tag built">Built</span><h3>Reproducible releases</h3><p>A release's archives are the same bytes wherever they're built. CI's release dry run builds each platform twice, from two checkouts on two machines, and compares them.</p></div>
+        <div><span class="tag soon">At first release</span><h3>Signed toolchains</h3><p>The launcher will check each toolchain against its signed manifest, pinned by hash in <code>kit.lock</code>. It waits for <a href="https://github.com/fennec-language/fennec/issues/2798">the release keys</a>, which come before the first release.</p></div>
       </div>
     </div>
   </section>
@@ -412,6 +414,12 @@ kit.lock: `metrics` now holds `Net`, first handed over at src/main.fen:6:12
             <pre class="term"><span class="p">$</span> <span class="c">curl -fsSL https://fennec-lang.dev/install.sh | sh</span>
 <span class="p">$</span> <span class="c">fennec new hello</span>
 <span class="p">$</span> <span class="c">cd hello &amp;&amp; fennec run</span></pre>
+          </div>
+          <div class="readout">
+            <div class="cap"><span>PowerShell</span><span>Windows</span></div>
+            <pre class="term"><span class="p">&gt;</span> <span class="c">irm https://fennec-lang.dev/install.ps1 | iex</span>
+<span class="p">&gt;</span> <span class="c">fennec new hello</span>
+<span class="p">&gt;</span> <span class="c">cd hello; fennec run</span></pre>
           </div>
           <div class="readout">
             <div class="cap"><span>kit.toml</span><span>the pin</span></div>

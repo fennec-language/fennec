@@ -214,12 +214,17 @@ pub(crate) fn failing_generator_given_to_arrow(name: &str, holds: bool, span: Sp
     Diagnostic::new(message, span).with_help(FAILING_GENERATOR_HELP)
 }
 
-/// `except` on a `def`'s call given a function: the function can make a generator that can fail,
-/// which the call gives back with its failure counted nowhere here.
-pub(crate) fn except_on_a_call_given_a_function(span: Span) -> Diagnostic {
-    let message = "this gives back a generator that can fail, which a function it was given may have made, and `except` on it leaves that generator's failure nowhere to go";
-    Diagnostic::new(message, span)
-        .with_help("write `?`: then this function passes the generator's failure up where it's looped over")
+/// A function giving back a generator that can fail, given where what's called works out what
+/// the function gives back, as `make: () -> T` (#2149): code there can't tell the generator is
+/// one, so it may handle the failure the function's `?` counted, or keep the generator where
+/// nothing counts it.
+pub(crate) fn failing_generator_maker_given(called: &str, param: &str, span: Span) -> Diagnostic {
+    let message = format!(
+        "`{param}` can't hold a function that gives back a generator that can fail: `{called}` works out what that function gives back, so it can't tell the generator's failure is still to come"
+    );
+    Diagnostic::new(message, span).with_help(
+        "give back the generator's items instead, with `list(...)`, or loop over it where it's made, so its failure passes up from there",
+    )
 }
 
 /// `parallel` over items that hold a generator that can fail: each item goes to another task,

@@ -11,8 +11,12 @@
 # - and by name, `llvm::` tests outside the sample that are the only ones to catch a mutant the
 #   sample missed (2026-11-21): a copy that mustn't see a change, a put under a lock that keeps
 #   nothing more, and an index into a big array; and a failed lock's block putting back what it
-#   changed, of every kind, an enum's and two values' at once (2026-11-22); and a planted false
+#   changed, of every kind, an enum's and two values' at once (2026-11-22); a planted false
 #   proof stopping a build checking proofs, the only test of `FENNEC_PROOF_CANARY` (2026-11-28);
+# - and by name, `cli::`'s tests of what each kit holds: what's handed to a kit, what comes back to
+#   it, and `kit.lock`. They're the only tests of `fennec-check`'s `holds.rs`, a security boundary,
+#   which needs a kit beside the program and `kit.lock` to test, so without them no mutant there
+#   was caught (2026-11-28);
 # - `fennec`'s own unit tests. For a mutant in `fennec` itself, that's its set: its other tests
 #   take 19 minutes.
 #
@@ -26,36 +30,102 @@
 #   .github/scripts/mutants-tests.sh --diff changes.diff
 #
 # With `--diff`, the packages are those whose files the diff changes.
+#
+# `fennec-fuzz` is the tests' oracle, and its own tests are a mutant's whole set there: nothing
+# depends on it, so `fennec`'s tests can't catch one, and they aren't added for it. Its own tests
+# are 115 and took 423 s on the Mac, two at a time (2026-11-29), most of it the program writers'
+# (`generate::` and `programs::`). With `--diff`, a mutant in one of its files runs that file's
+# tests, those of the files that name it, and the kept inputs' (`tests/kept.rs`), which run each
+# target on what it found and a short run of each: for `http_rules.rs`, about a minute. #2771's
+# 91 mutants there each ran all of them and `fennec`'s set, about 8 minutes, and its job was
+# cancelled at 120 minutes with no verdict. A change to `main.rs`, which every file is reached
+# through, runs all of them.
 set -euo pipefail
 here="$(cd "$(dirname "$0")/../.." && pwd)"
+fuzz='package(fennec-fuzz)'
 if [ "${1:-}" = --diff ]; then
+  # Each changed file of `fennec-fuzz`'s, as the module it's in: `http_rules.rs` and
+  # `programs/ast.rs` are `http_rules` and `programs`.
+  changed=$(sed -n 's#^+++ b/crates/fuzz/src/\([^/.]*\).*#\1#p' "$2" | sort -u)
+  if [ -n "$changed" ] && ! grep -qx main <<< "$changed"; then
+    modules=$changed
+    while read -r module; do
+      # The files that name it, which a mutant in it can reach through.
+      named=$(grep -rlE "(^|[^a-z0-9_])$module::" "$here/crates/fuzz/src" | sed "s#^$here/crates/fuzz/src/\([^/.]*\).*#\1#") || true
+      modules+=$'\n'$named
+    done <<< "$changed"
+    # `main.rs`'s own tests are its `tests` module.
+    modules=$(awk '$0 == "main" { $0 = "tests" } NF' <<< "$modules" | sort -u | paste -sd '|' -)
+    fuzz="(package(fennec-fuzz) & (binary(kept) | test(/^($modules)::/)))"
+  elif [ -z "$changed" ]; then
+    # Only its kept inputs or tests changed.
+    fuzz='(package(fennec-fuzz) & binary(kept))'
+  fi
   # A package is a folder under `crates/` with a `Cargo.toml`, named by its `name =`.
+  # Read whole first: from `< <( )`, a diff that couldn't be read was lost, and gave no packages.
+  folders=$(sed -n 's#^+++ b/crates/\([^/]*\)/.*#\1#p' "$2" | sort -u)
   packages=()
   while read -r folder; do
     manifest="$here/crates/$folder/Cargo.toml"
     [ -f "$manifest" ] || continue
     packages+=("$(sed -n 's/^name = "\(.*\)"$/\1/p' "$manifest" | head -n 1)")
-  done < <(sed -n 's#^+++ b/crates/\([^/]*\)/.*#\1#p' "$2" | sort -u)
+  done <<< "$folders"
   set -- ${packages[@]+"${packages[@]}"}
 fi
 end_to_end='test(/^(newcomers|syntax_errors|hints|executables)::/)'
 end_to_end+=' | test(=examples::error_examples_the_checker_catches_fail_with_their_expected_message)'
 end_to_end+=' | test(/^llvm::.*[ghnowx]$/)'
-end_to_end+=' | test(=llvm::changing_an_item_doesnt_show_through_a_copy)'
-end_to_end+=' | test(=llvm::a_put_where_a_lookup_found_the_key_holds_nothing_more_kept_or_undone)'
-end_to_end+=' | test(=llvm::a_big_array_behaves_as_a_small_one)'
-end_to_end+=' | test(=llvm::a_failure_out_of_a_lock_puts_back_every_kind_of_write)'
-end_to_end+=' | test(=llvm::a_failure_out_of_a_lock_puts_back_every_kind_of_field)'
-end_to_end+=' | test(=llvm::a_failure_out_of_a_lock_puts_back_an_enum_field)'
-end_to_end+=' | test(=llvm::a_failure_out_of_a_lock_puts_back_each_word_of_an_enum_holding_only_numbers)'
-end_to_end+=' | test(=llvm::a_crash_in_a_lock_of_two_values_puts_both_back_whatever_their_order)'
-end_to_end+=' | test(=llvm::a_planted_false_proof_stops_a_build_checking_proofs)'
-filter="(package(fennec) & (kind(lib) | $end_to_end))"
-built=fennec
+end_to_end+=' | test(=llvm::lists::changing_an_item_doesnt_show_through_a_copy)'
+end_to_end+=' | test(=llvm::dicts::a_put_where_a_lookup_found_the_key_holds_nothing_more_kept_or_undone)'
+end_to_end+=' | test(=llvm::lists::a_big_array_behaves_as_a_small_one)'
+end_to_end+=' | test(=llvm::locks::a_failure_out_of_a_lock_puts_back_every_kind_of_write)'
+end_to_end+=' | test(=llvm::locks::a_failure_out_of_a_lock_puts_back_every_kind_of_field)'
+end_to_end+=' | test(=llvm::locks::a_failure_out_of_a_lock_puts_back_an_enum_field)'
+end_to_end+=' | test(=llvm::locks::a_failure_out_of_a_lock_puts_back_each_word_of_an_enum_holding_only_numbers)'
+end_to_end+=' | test(=llvm::locks::a_crash_in_a_lock_of_two_values_puts_both_back_whatever_their_order)'
+end_to_end+=' | test(=llvm::facts::a_planted_false_proof_stops_a_build_checking_proofs)'
+end_to_end+=' | test(=cli::a_dependency_handed_a_capability_stops_until_update_accepts_it)'
+end_to_end+=' | test(=cli::a_capability_smuggled_through_a_generic_is_found_in_every_kit_it_reaches)'
+end_to_end+=' | test(=cli::what_a_kit_gives_back_and_still_reaches_is_handed_to_it)'
+end_to_end+=' | test(=cli::what_a_kits_source_lends_comes_back_to_it_holding_what_was_put_in)'
+end_to_end+=' | test(=cli::a_shared_value_a_kit_gives_back_comes_back_to_it)'
+end_to_end+=' | test(=cli::what_a_kit_gives_back_inside_its_own_types_comes_back_to_it)'
+end_to_end+=' | test(=cli::what_a_kit_gives_back_to_another_kits_code_is_said_as_that_codes)'
+end_to_end+=' | test(=cli::a_generator_handed_to_a_kit_may_hold_anything_the_program_does)'
+end_to_end+=' | test(=cli::an_operator_on_a_kits_type_hands_it_what_is_on_the_right_there)'
+end_to_end+=' | test(=cli::a_kits_grants_belong_to_its_source_not_its_name)'
+end_to_end+=' | test(=cli::a_function_handed_to_a_dependency_holds_what_it_captures)'
+end_to_end+=' | test(=cli::what_goes_into_a_kits_value_after_its_built_is_handed_to_it)'
+end_to_end+=' | test(=cli::functions_handles_and_failures_a_kit_is_handed_count_whatever_holds_them)'
+end_to_end+=' | test(=cli::a_function_that_calls_itself_handed_to_a_kit_checks)'
+end_to_end+=' | test(=cli::update_narrows_and_only_update_accept_widens)'
+built=()
+filters=()
+end_to_end_too=0
 for package in "$@"; do
-  [ "$package" != fennec ] || continue
-  filter="package($package) | $filter"
-  built="$package,$built"
+  case "$package" in
+    fennec) end_to_end_too=1 ;;
+    fennec-fuzz)
+      built+=(fennec-fuzz)
+      filters+=("$fuzz")
+      ;;
+    *)
+      built+=("$package")
+      filters+=("package($package)")
+      end_to_end_too=1
+      ;;
+  esac
 done
-echo "$built"
-echo "$filter"
+if [ "$end_to_end_too" -eq 1 ] || [ ${#built[@]} -eq 0 ]; then
+  built+=(fennec)
+  filters+=("(package(fennec) & (kind(lib) | $end_to_end))")
+fi
+(
+  IFS=,
+  echo "${built[*]}"
+)
+joined=${filters[0]}
+for more in "${filters[@]:1}"; do
+  joined+=" | $more"
+done
+echo "$joined"

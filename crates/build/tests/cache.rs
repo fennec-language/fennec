@@ -541,6 +541,50 @@ fn old_scratch_work_is_swept_and_current_work_stays() -> std::io::Result<()> {
     std::fs::remove_dir_all(&home)
 }
 
+/// A program kept for every run of it, which names no process, stays however old while a link
+/// that stays leads to it: a running program's link, named for its process. One nothing leads to
+/// goes once it's old.
+#[cfg(unix)]
+#[test]
+fn a_running_programs_kept_program_outlasts_the_work_sweep() -> std::io::Result<()> {
+    let home = home("sweep-kept")?;
+    let running = std::process::id();
+    let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |since| since.as_nanos());
+    let kept = home.join("work/fennec-run-kept-aaaa");
+    entry(&kept, 10, 7200)?;
+    let link = home.join(format!("work/fennec-run-{running}-{now:x}-0"));
+    std::os::unix::fs::symlink(&kept, &link)?;
+    let alone = home.join("work/fennec-run-kept-bbbb");
+    entry(&alone, 10, 7200)?;
+    assert_eq!(fennec_build::sweep_work(&home, fennec_build::WORK_KEPT), 1);
+    assert!(kept.is_file() && link.exists(), "a running program's kept program went");
+    assert!(!alone.exists(), "a kept program nothing leads to stayed");
+    std::fs::remove_dir_all(&home)
+}
+
+/// An old entry Windows won't remove, as a program that's running is, stays, and the sweep goes on
+/// to the rest and says only what it removed. Once it's let go, the next sweep takes it.
+#[cfg(windows)]
+#[test]
+fn an_entry_in_use_is_left_and_the_sweep_goes_on() -> std::io::Result<()> {
+    use std::os::windows::fs::OpenOptionsExt as _;
+    // Shared for reading only, so Windows refuses to delete it while it's open.
+    const FILE_SHARE_READ: u32 = 1;
+    let home = home("sweep-in-use")?;
+    let in_use = home.join("work/fennec-run-3-c-0.exe");
+    entry(&in_use, 10, 7200)?;
+    let other = home.join("work/fennec-run-4-d-0.exe");
+    entry(&other, 10, 7200)?;
+    let held = std::fs::OpenOptions::new().read(true).share_mode(FILE_SHARE_READ).open(&in_use)?;
+    assert_eq!(fennec_build::sweep_work(&home, fennec_build::WORK_KEPT), 1);
+    assert!(in_use.is_file(), "an entry in use went");
+    assert!(!other.exists(), "the sweep stopped at the entry in use");
+    drop(held);
+    assert_eq!(fennec_build::sweep_work(&home, fennec_build::WORK_KEPT), 1);
+    assert!(!in_use.exists());
+    std::fs::remove_dir_all(&home)
+}
+
 /// Where a process can't be asked after, what's in `work` goes once it's old, whoever named it,
 /// and what's newer stays.
 #[cfg(not(unix))]

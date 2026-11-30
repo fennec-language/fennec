@@ -24,6 +24,8 @@ struct Server {
     child: Child,
     port: u16,
     report: PathBuf,
+    /// What it writes to standard error, for a failure to show.
+    said: PathBuf,
 }
 
 impl Drop for Server {
@@ -60,6 +62,7 @@ fn build(dir: &Path) -> std::io::Result<PathBuf> {
 /// The server, running on two workers in `dir` with its live count reported.
 fn start(executable: &Path, dir: &Path) -> std::io::Result<Server> {
     let report = dir.join("live.txt");
+    let said = dir.join("said.txt");
     let data = dir.join("data");
     std::fs::create_dir_all(&data)?;
     let mut child = Command::new(executable)
@@ -67,13 +70,39 @@ fn start(executable: &Path, dir: &Path) -> std::io::Result<Server> {
         .env("FENNEC_LIVE_REPORT", &report)
         .env("FENNEC_THREADS", "2")
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .stderr(std::fs::File::create(&said)?)
         .spawn()?;
     let mut line = String::new();
     BufReader::new(child.stdout.take().ok_or_else(|| std::io::Error::other("no stdout"))?)
         .read_line(&mut line)?;
     let port = line.trim().parse().map_err(std::io::Error::other)?;
-    Ok(Server { child, port, report })
+    Ok(Server { child, port, report, said })
+}
+
+/// What the server had when a request failed: the most files it may open, as `ulimit -n` says
+/// here, where it was started, how many it had open, and the end of what it wrote to standard
+/// error. A connection reset can come from a server out of files, whose connections ended to
+/// make room close at once (#2747).
+fn what_the_server_had(server: &Server) -> String {
+    let limit = Command::new("sh").args(["-c", "ulimit -n"]).output().map_or_else(
+        |error| error.to_string(),
+        |output| String::from_utf8_lossy(&output.stdout).trim().to_owned(),
+    );
+    let pid = server.child.id();
+    let open = if cfg!(target_os = "linux") {
+        std::fs::read_dir(format!("/proc/{pid}/fd"))
+            .map_or_else(|error| error.to_string(), |fds| fds.count().to_string())
+    } else {
+        // `lsof` lists the process's files after a line of headings.
+        Command::new("lsof").args(["-p", &pid.to_string()]).output().map_or_else(
+            |error| error.to_string(),
+            |output| String::from_utf8_lossy(&output.stdout).lines().count().saturating_sub(1).to_string(),
+        )
+    };
+    let said = std::fs::read_to_string(&server.said).unwrap_or_default();
+    let lines: Vec<&str> = said.lines().collect();
+    let last = lines.get(lines.len().saturating_sub(20)..).unwrap_or_default().join("\n");
+    format!("the server may open {limit} files and had {open} open; the end of its standard error:\n{last}")
 }
 
 /// What turns an error into one that says what was being done when it came, so a failure here says
@@ -222,14 +251,23 @@ fn counts_before_and_after(executable: &Path, kind: &str) -> std::io::Result<(St
     let dir = folder(kind)?;
     let server = start(executable, &dir)?;
     let mut kept = None;
+    let failed = |n: usize| {
+        let server = &server;
+        move |error: std::io::Error| {
+            std::io::Error::new(
+                error.kind(),
+                format!("{kind} request {n}: {error}\n{}", what_the_server_had(server)),
+            )
+        }
+    };
     for n in 0..WARM {
-        send(&server, &mut kept, kind, n).map_err(during(format!("{kind} request {n}")))?;
+        send(&server, &mut kept, kind, n).map_err(failed(n))?;
     }
     // Its kept-alive connection closes before each count, so each counts with nothing open.
     kept = None;
     let before = settled(&server);
     for n in WARM..WARM + MORE {
-        send(&server, &mut kept, kind, n).map_err(during(format!("{kind} request {n}")))?;
+        send(&server, &mut kept, kind, n).map_err(failed(n))?;
     }
     kept = None;
     let after = settled(&server);

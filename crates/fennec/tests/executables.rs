@@ -495,8 +495,10 @@ pub(crate) fn daemon_started(
     Ok(())
 }
 
-/// Stops every build daemon of the Fennec folder `home` when it's dropped: at the end of the test
-/// that holds it, however the test ends, so one that fails leaves none to wait out `DAEMON_IDLE`.
+/// Stops every build daemon of the Fennec folder `home` when it's dropped, as `fennec daemon stop`
+/// does, which ends once each has gone: at the end of the test that holds it, however the test
+/// ends, so one that fails leaves none to wait out `DAEMON_IDLE`, and none writes into the test's
+/// folder as it's removed. One that doesn't stop fails the test, naming it.
 #[cfg(unix)]
 pub(crate) struct DaemonsStopped<'a> {
     pub(crate) home: &'a Path,
@@ -505,14 +507,54 @@ pub(crate) struct DaemonsStopped<'a> {
 #[cfg(unix)]
 impl Drop for DaemonsStopped<'_> {
     fn drop(&mut self) {
-        // One stopped already, or never started, leaves nothing to stop.
-        let _ = fennec_command()
+        // One stopped already, or never started, leaves nothing to stop. `fennec daemon stop` ends
+        // once each daemon has gone, its last writes into the Fennec folder made. Once, it ended
+        // as a daemon answered, a test's folder was removed while its daemon still wrote a report
+        // into it, and the removal stopped at the new file and left the folder behind, which
+        // failed CI's check for what tests leave (main's macOS run 46281156863).
+        let stopped = fennec_command()
             .args(["daemon", "stop"])
             .env("FENNEC_HOME", self.home)
             .env_remove("FENNEC_NO_DAEMON")
             .env("FENNEC_DAEMONS", daemons_of(self.home))
             .output();
+        let (stopped, said) = match &stopped {
+            Ok(stopped) => (stopped.status.success(), String::from_utf8_lossy(&stopped.stderr).into_owned()),
+            Err(err) => (false, format!("`fennec daemon stop` didn't run: {err}")),
+        };
+        // A test that's failing already says this beside its own failure: a second panic while
+        // it unwinds would end every test at once.
+        if !stopped && std::thread::panicking() {
+            let _ = std::io::Write::write_fmt(
+                &mut std::io::stderr(),
+                format_args!("its build daemons didn't stop: {said}\n"),
+            );
+            return;
+        }
+        assert!(stopped, "its build daemons didn't stop: {said}");
     }
+}
+
+/// Whether a daemon noted in `noted` is running: each notes itself as `<process id>.daemon`.
+#[cfg(unix)]
+pub(crate) fn daemon_running(noted: &Path) -> bool {
+    let Ok(listing) = fs::read_dir(noted) else { return false };
+    listing.flatten().any(|entry| {
+        let path = entry.path();
+        let id = path
+            .extension()
+            .is_some_and(|extension| extension == "daemon")
+            .then(|| {
+                path.file_stem().and_then(|stem| stem.to_str()).and_then(|stem| stem.parse::<i32>().ok())
+            })
+            .flatten();
+        id.and_then(rustix::process::Pid::from_raw).is_some_and(
+            |pid| match rustix::process::test_kill_process(pid) {
+                Ok(()) => true,
+                Err(err) => err != rustix::io::Errno::SRCH,
+            },
+        )
+    })
 }
 
 /// Cargo, to build a runtime library from inside a test as it's built outside one. `cargo test`
@@ -862,5 +904,37 @@ fn failing_examples_fail_the_same_way_as_executables() {
     assert!(!built.is_empty(), "no error example built");
     let wrong: Vec<String> = built.into_iter().flatten().collect();
     assert!(wrong.is_empty(), "{}", wrong.join("\n\n"));
+    let _ = fs::remove_dir_all(&work);
+}
+
+/// Each program in `fixtures/failing_main` has a `main` that fails, the way no example can, since
+/// each must exit 0: by `?` from a call, failing itself, and passing a task's crash up. Each ends
+/// with 1, saying why, and prints its `.out` first. CI's `asan` job runs them under the sanitizer
+/// too, as reporting a failing `main` read its shown text after freeing it (#2752).
+#[test]
+#[cfg_attr(windows, ignore = "on Windows, `llvm.rs` builds and runs the examples")]
+fn programs_whose_main_fails_end_with_one_saying_why() {
+    if under_mutants() || !crate::llvm::ready() {
+        return;
+    }
+    assert!(runtime_built(), "couldn't build the runtime library");
+    assert!(threads_runtime_built(), "couldn't build the threads runtime library");
+    let work = work_dir("failing_main").unwrap();
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/failing_main");
+    let paths = programs(&fixtures).unwrap();
+    assert!(paths.len() >= 4, "only {} programs whose main fails", paths.len());
+    for path in paths {
+        let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        let executable = match build(&path, &work).unwrap() {
+            Ok(executable) => executable,
+            Err(built) => panic!("{name} didn't build: {}", String::from_utf8_lossy(&built.stderr)),
+        };
+        let ran = run(&executable).unwrap();
+        let said = String::from_utf8_lossy(&ran.stderr);
+        assert_eq!(ran.status.code(), Some(1), "{name}: {said}");
+        assert!(said.starts_with("error: "), "{name}: {said}");
+        let wanted = fs::read_to_string(path.with_extension("out")).unwrap();
+        assert_eq!(String::from_utf8_lossy(&ran.stdout), wanted, "{name}");
+    }
     let _ = fs::remove_dir_all(&work);
 }

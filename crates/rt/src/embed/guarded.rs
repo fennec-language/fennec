@@ -728,6 +728,41 @@ fn sweep(state: &mut State, table: &mut Table, cell: u64) {
     for handle in handles {
         release_handle(state, handle);
     }
+    recount(state, table, cell);
+}
+
+/// After a crash's sweep, each block left in the lock's table is counted again from what holds it.
+/// A crash's frames leave the counts they took, and of a block the value still holds nothing gives
+/// one back: a list a call is handed by `ref` as a copy of its field's word, counted again for the
+/// call. The value went on holding it counted twice, and it was left in the table once the value
+/// let go of it (#2816). Once a task's frames are gone, only blocks reach a block of a table held to
+/// write: the blocks in it, and those in the other tables this thread holds. So each block's count
+/// becomes how many places in those hold it, as freeing them would let go of it. The value's own
+/// block, counted by its handles, and blocks never freed keep theirs.
+fn recount(state: &State, table: &mut Table, cell: u64) {
+    let mut holders: HashMap<u64, u64, BuildHasherDefault<AddressHasher>> = HashMap::default();
+    let mut children = Vec::new();
+    for block in state.heap.tables_held().flat_map(Table::all).chain(table.all()) {
+        children.clear();
+        super::heap::children_into(state, block, &mut children);
+        for child in &children {
+            if usize::try_from(*child).is_ok_and(|at| table.get(at).is_some()) {
+                *holders.entry(*child).or_default() += 1;
+            }
+        }
+    }
+    for (address, held) in holders {
+        if address == cell {
+            continue;
+        }
+        let count = usize::try_from(address)
+            .ok()
+            .and_then(|at| table.get_mut(at))
+            .and_then(|block| block.first_mut());
+        if let Some(count) = count.filter(|count| **count < IMMORTAL) {
+            *count = held;
+        }
+    }
 }
 
 /// The blocks in a `shared` value's table that nothing reaches from `roots`: its own block, and

@@ -11284,6 +11284,65 @@ def main(stdout: Stdout):
     prints_with_nothing_left(&dir, &program, wanted, &["1", "4"])
 }
 
+/// A crash in a call handed a locked value's fields by `ref` leaves each block the value holds
+/// counted once, as before the lock (#2816). A field can be handed as a copy of its word, counted
+/// again for the call, and a crash leaves its frames where they were, so that count was never given
+/// back. The value went on holding the list counted twice, and once it let go
+/// of it, the list was left in its table for good: six times in the random crashes of
+/// `lock_undo_by_crash`'s 3,000 runs. After 40 crashes the value reads as it was, and lets go of
+/// what it holds.
+#[test]
+fn a_crash_in_a_call_handed_a_locked_values_fields_leaves_each_counted_as_it_was() -> std::io::Result<()> {
+    if !ready() || !crate::executables::threads_runtime_built() {
+        return Ok(());
+    }
+    let dir = folder("crash_in_a_call_handed_fields")?;
+    let program = dir.join("crash_in_a_call_handed_fields.fen");
+    std::fs::write(
+        &program,
+        r#"from std.concurrent import Crashed
+
+struct Purse:
+    notes: list[str]
+    numbers: list[int]
+    names: dict[int, str]
+
+## Handed a locked value's fields by `ref`, it changes two of them and crashes.
+def change(ref notes: list[str], ref numbers: list[int], ref names: dict[int, str], n: int):
+    notes.append(f"note {n}, long enough to need a block of its own")
+    names[n] = f"name {n}, long enough to need a block of its own"
+    at = [0]
+    numbers.append(at[n])
+
+def crash_in_a_call(purse: shared Purse, n: int):
+    lock purse as ref held:
+        change(ref held.notes, ref held.numbers, ref held.names, n=n)
+
+def crashed(purse: shared Purse, n: int) fails Crashed:
+    with launch(() => crash_in_a_call(purse, n=n)) as task:
+        pass
+
+def main(stdout: Stdout):
+    shared purse = Purse(
+        notes=["a note held before, long enough to need a block"],
+        numbers=[1, 2, 3],
+        names={0: "a name held before, long enough to need a block"},
+    )
+    mut crashes = 0
+    for n in range(1, 41):
+        crashed(purse, n=n) except Crashed():
+            crashes += 1
+    lock purse as ref held:
+        stdout.print(crashes, len(held.notes), held.numbers, len(held.names), held.notes[0])
+        held.notes = []
+        held.numbers = []
+        held.names = {}
+"#,
+    )?;
+    let wanted = "40 1 [1, 2, 3] 1 a note held before, long enough to need a block\n";
+    prints_with_nothing_left(&dir, &program, wanted, &["1", "4"])
+}
+
 /// Builds `program` in both builds and runs it at each count of `threads` under `FENNEC_COUNTS`:
 /// it prints `wanted`, and has no block left live at the end, so nothing it holds was let go of
 /// too soon or kept too long.

@@ -63,7 +63,8 @@ export struct Response:
     ## says they can be.
     headers = dict[str, str]()
     body = bytes([])
-    ## Each `Set-Cookie` header's value, in order: the one header whose values can't be joined.
+    ## Each `Set-Cookie` header's value, in order: the one header whose values can't be joined. A
+    ## handler's are each sent as a header of their own.
     set_cookies = list[str]()
 
     ## A 404, for a path nothing's at, or a route's parameter its handler doesn't take.
@@ -1132,8 +1133,9 @@ def only_digits(text: str) -> bool:
     return True
 
 ## Writes a response, saying the connection closes after it when it does. The answer to a `HEAD`
-## says how long its body is and doesn't send it. A header that can't be written, as a value from
-## outside with a line break would start a header of its own, makes it a 500 instead.
+## says how long its body is and doesn't send it. Each of `set_cookies` is a `set-cookie` header
+## of its own. A header that can't be written, as a value from outside with a line break would
+## start a header of its own, makes it a 500 instead.
 def write_response(
     connection: Connection,
     response: Response,
@@ -1142,16 +1144,21 @@ def write_response(
     timeout: Duration,
 ) fails NetError:
     mut head = status_line(response.status)
+    mut writable = True
     for name, value in response.headers.items():
-        if not is_token(name) or has_control(value, True):
-            refused = Response(status=500, body="a response header can't be written".encode())
-            write_response(connection, refused, keep, head_only, timeout)?
-            return
+        writable = writable and is_token(name) and not has_control(value, True)
         # The server writes how the body's sent and whether the connection stays itself. A
         # `transfer-encoding` beside its `content-length` would have a client read the body as
         # chunks, which it isn't, and take what follows for the next response.
         if not is_framing(name):
             head += f"{name}: {value}\r\n"
+    for cookie in response.set_cookies:
+        writable = writable and not has_control(cookie, True)
+        head += f"set-cookie: {cookie}\r\n"
+    if not writable:
+        refused = Response(status=500, body="a response header can't be written".encode())
+        write_response(connection, refused, keep, head_only, timeout)?
+        return
     if keep:
         head += f"content-length: {len(response.body)}\r\n\r\n"
     else:

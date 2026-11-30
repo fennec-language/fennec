@@ -23280,7 +23280,10 @@ fn slow_and_idle_clients_are_cut_off_and_dont_hold_up_the_next() -> std::io::Res
 /// A client that sends requests and never reads the answers is cut off once an answer has waited
 /// the server's timeout to be taken, as a slow head is, rather than held for as long as it stays.
 /// 24 such clients, each sending until what it sent backs up, are closed within 30 seconds of a
-/// 6 second timeout, and an ordinary client is answered while they're held and after.
+/// 6 second timeout, and an ordinary client is answered while they're held and after. An answer
+/// waits only once the server's send buffer is full, which on Windows is fixed at 4 MB
+/// (`bound_send_buffer`), so each client sends as fast as the server takes it, with answers of
+/// 8 KB: sending 16 KB each tenth of a second, a client there took 26 seconds to fill it.
 #[test]
 fn a_client_that_never_reads_is_cut_off_and_doesnt_hold_up_the_next() -> std::io::Result<()> {
     use std::io::{ErrorKind, Read, Write};
@@ -23289,7 +23292,7 @@ fn a_client_that_never_reads_is_cut_off_and_doesnt_hold_up_the_next() -> std::io
     }
     let (_dir, executable) = hostile_built("hostile_never_reads", "6s")?;
     // Requests with long paths, so their answers fill what the connection holds quickly.
-    let asked = format!("GET /{} HTTP/1.1\r\n\r\n", "r".repeat(1000)).repeat(16);
+    let asked = format!("GET /{} HTTP/1.1\r\n\r\n", "r".repeat(8000)).repeat(2);
     for threads in ["1", "4"] {
         let (server, port) = hostile_started(&executable, threads)?;
         let started = std::time::Instant::now();
@@ -23307,9 +23310,18 @@ fn a_client_that_never_reads_is_cut_off_and_doesnt_hold_up_the_next() -> std::io
                 if !*sending {
                     continue;
                 }
-                // Sending until it backs up, never reading: a closed connection shows as a failed
-                // write once the server's reset comes back, or as its end, read past the answers.
-                let closed = match stream.write(asked.as_bytes()) {
+                // Sending until it backs up, never reading, up to a megabyte a turn so each client
+                // gets its turns: a closed connection shows as a failed write once the server's
+                // reset comes back, or as its end, read past the answers.
+                let mut sent = 0;
+                let mut wrote = stream.write(asked.as_bytes());
+                while let Ok(count) = wrote
+                    && sent < 1 << 20
+                {
+                    sent += count;
+                    wrote = stream.write(asked.as_bytes());
+                }
+                let closed = match wrote {
                     Ok(_) => false,
                     Err(error) => error.kind() != ErrorKind::WouldBlock,
                 };
@@ -27759,6 +27771,51 @@ fn a_header_sent_twice_is_one_entry_and_keeps_every_value() -> std::io::Result<(
     let printed = printed_by("headers_twice", &source)?;
     server.join().map_err(|_| std::io::Error::other("the server stopped"))??;
     assert_eq!(printed, "3\none, two\n[\"a=1\", \"b=2\"]\n");
+    Ok(())
+}
+
+/// A handler's `set_cookies` are each sent as a `set-cookie` header of their own, after its other
+/// headers (HTTP audit, 2026-11-29): before, none was sent, and with `headers` a dict a handler
+/// had no way to set two cookies. One with a line break makes the answer a 500, as a header does.
+#[test]
+fn a_handlers_cookies_are_each_sent_as_a_header() -> std::io::Result<()> {
+    use std::io::{Read as _, Write as _};
+    if !ready() {
+        return Ok(());
+    }
+    let source = r#"from std.net import Request, Response
+
+def respond(request: Request) -> Response:
+    if request.path == "/broken":
+        return Response(status=200, set_cookies=["a=1\r\nx-evil: 1"], body="no".encode())
+    cookies = ["a=1; Path=/", "b=2; HttpOnly"]
+    return Response(status=200, headers={"x-tag": "one"}, set_cookies=cookies, body="ok".encode())
+
+def main(net: Net, stdout: Stdout):
+    with net.listen(0)? as server:
+        stdout.print(server.port)
+        server.serve(respond, timeout=10s)
+"#;
+    let dir = folder("http_server_cookies")?;
+    let program = dir.join("serve.fen");
+    std::fs::write(&program, source)?;
+    let (program, executable) = (program.to_string_lossy().into_owned(), dir.join("serve"));
+    let built = fennec(&["build", "--llvm", &program, "-o", &executable.to_string_lossy()], &dir)?;
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+    let mut server = Running(Command::new(&executable).stdout(std::process::Stdio::piped()).spawn()?);
+    let port: u16 = server.first_line()?.trim().parse().map_err(|_| std::io::ErrorKind::InvalidData)?;
+    let mut stream = std::net::TcpStream::connect(("127.0.0.1", port))?;
+    stream.set_read_timeout(Some(crate::executables::WALL_DEADLINE))?;
+    stream.write_all(b"GET / HTTP/1.1\r\n\r\nGET /broken HTTP/1.1\r\nConnection: close\r\n\r\n")?;
+    let mut heard = String::new();
+    stream.read_to_string(&mut heard)?;
+    drop(server);
+    std::fs::remove_dir_all(&dir)?;
+    assert_eq!(
+        heard,
+        "HTTP/1.1 200 OK\r\nx-tag: one\r\nset-cookie: a=1; Path=/\r\nset-cookie: b=2; HttpOnly\r\ncontent-length: 2\r\n\r\nok\
+         HTTP/1.1 500 Internal Server Error\r\ncontent-length: 34\r\nconnection: close\r\n\r\na response header can't be written"
+    );
     Ok(())
 }
 

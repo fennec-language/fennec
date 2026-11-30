@@ -10,6 +10,9 @@ publish.workspace = true
 
 [dependencies]
 fennec-blake3.workspace = true
+# Whether the process a run's program was named for is running, so a sweep leaves a program that's
+# running where it is.
+rustix.workspace = true
 
 [dev-dependencies]
 fennec-temp.workspace = true

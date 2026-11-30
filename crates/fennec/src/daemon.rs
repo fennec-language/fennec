@@ -481,6 +481,26 @@ mod unix {
         if left.is_empty() { Ok(stopped.len()) } else { Err(left.join(", ")) }
     }
 
+    /// Takes away what a daemon that's gone left of a command's output in `folder`. A daemon writes
+    /// each command's output to `work-<its process>-<n>.out` and `.err`, and takes them away as the
+    /// command ends. Killed in the middle, from outside or by a watchdog, it leaves them, and
+    /// nothing else would. So each daemon, as it starts, takes those of a process that's gone. A
+    /// running daemon's are its own.
+    fn sweep_ended_work(folder: &Path) {
+        let Ok(listing) = std::fs::read_dir(folder) else { return };
+        for entry in listing.flatten() {
+            let name = entry.file_name();
+            let id = name
+                .to_str()
+                .and_then(|name| name.strip_prefix("work-"))
+                .and_then(|rest| rest.split('-').next())
+                .and_then(|id| id.parse::<i32>().ok());
+            if id.is_some_and(|id| !process_running(id)) {
+                let _ = std::fs::remove_file(entry.path());
+            }
+        }
+    }
+
     /// Whether the process `id` is running: one this user can't signal is running too.
     fn process_running(id: i32) -> bool {
         rustix::process::Pid::from_raw(id).is_some_and(|pid| match rustix::process::test_kill_process(pid) {
@@ -621,6 +641,7 @@ mod unix {
         crate::kept::keep_checks();
         // Noted among the user's daemons, past whose cap the one used longest ago stops.
         let noted = note_daemon(home, &socket);
+        sweep_ended_work(&home.join("daemon"));
         let gone = |noted: &Option<PathBuf>| {
             if let Some(noted) = noted {
                 let _ = std::fs::remove_file(noted);

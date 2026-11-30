@@ -35,6 +35,22 @@ from std.io import Reader, Writer, read_all
 from std.json import IdsSeen, found_tables, saved_exactly
 
 ## How far a load may go. Bytes that ask for more fail to load.
+##
+## ```fennec
+## from std import pack
+## from std.pack import Limits
+##
+## data = pack.dumps([[1, 2], [3]])
+## for depth in [8, 1]:
+##     back = pack.loads[list[list[int]]](data, limits=Limits(depth=depth)) except why:
+##         stdout.print(why)
+##         continue
+##     stdout.print(back)
+## ```
+## ```output
+## [[1, 2], [3]]
+## it nests deeper than the limit of 1, at byte 20
+## ```
 export struct Limits:
     ## How deeply lists, dicts, structs and cases may nest.
     depth = 64
@@ -49,6 +65,21 @@ export struct Limits:
 ## and 65,000 in a launched task, stops the program at the call, saying calls nested too deeply: a
 ## value that deep, made in the program's own memory, is a bug in the program. `loads` reads at
 ## most 64 levels.
+##
+## ```fennec
+## from std import pack
+##
+## struct Save:
+##     level: int
+##     name: str
+##
+## data = pack.dumps(Save(level=3, name="dune"))
+## back = pack.loads[Save](data)?
+## stdout.print(back.level, back.name, len(data) > 0)
+## ```
+## ```output
+## 3 dune True
+## ```
 export def dumps[T: Serializable](value: T, exact = False) -> bytes:
     mut out = PackWriter(_exact=exact)
     out._header(shape_hash[T](), layout_unless_locked[T]())
@@ -69,6 +100,21 @@ export def dumps[T: Serializable](value: T, exact = False) -> bytes:
 ## A `T` from bytes `dumps` wrote for a `T`, or for an earlier version of it, read by its fields'
 ## names. It fails if a field it needs isn't there, if they end too soon or go on past it, or if
 ## they go past `limits`.
+##
+## ```fennec
+## from std import pack
+##
+## data = pack.dumps(["a", "b"])
+## for held in [data, data[0:len(data) - 1]]:
+##     words = pack.loads[list[str]](held) except why:
+##         stdout.print(why)
+##         continue
+##     stdout.print(words)
+## ```
+## ```output
+## ["a", "b"]
+## the data ends too soon, at byte 20
+## ```
 export def loads[T: Deserializable](data: bytes, limits: Limits? = None) -> T fails ParseError:
     held = limits else Limits()
     mut src = PackReader(
@@ -94,6 +140,9 @@ export def loads[T: Deserializable](data: bytes, limits: Limits? = None) -> T fa
         _ = again._header(shape_hash[T](), type_name[T]())?
         read_value[T](ref again)?
 
+## The first byte of what a `Packer` writes, `F`, which no record starts with but a header.
+HEADER = 70
+
 ## Values one after another, as a file or a stream holds them. Each type's layout goes once,
 ## before the first value of it, and each value after it says which layout it has, by where that
 ## is among the layouts so far, and how long it is. So a stream of small values costs a byte or two
@@ -118,9 +167,6 @@ export def loads[T: Deserializable](data: bytes, limits: Limits? = None) -> T fa
 ## the value's length and the value. A layout's place `at` is written as `at + 1`, passing over 70,
 ## the `F` that starts `FPKS`: so what another `Packer` wrote can follow, as a file run after run
 ## adds to, and its header starts a new set of layouts.
-## The first byte of what a `Packer` writes, `F`, which no record starts with but a header.
-HEADER = 70
-
 export struct Packer:
     _exact = False
     _out = bytes_builder()
@@ -130,10 +176,46 @@ export struct Packer:
     _taken = 0
 
     ## A packer that saves `Table`s slot for slot, as `dumps(value, exact=True)` does.
+    ##
+    ## ```fennec
+    ## from std import pack
+    ## from std.collections import Table
+    ##
+    ## mut names = Table[str]()
+    ## gone = names.add("gone")
+    ## _ = names.add("kept")
+    ## _ = names.remove(gone)
+    ## mut out = pack.Packer.exact()
+    ## out.add(names)
+    ## mut src = pack.Unpacker.of(out.bytes())
+    ## while True:
+    ##     back = src.next[Table[str]]()? else break
+    ##     stdout.print(back.values(), len(back))
+    ## ```
+    ## ```output
+    ## ["kept"] 1
+    ## ```
     def exact() -> Packer:
         return Packer(_exact=True)
 
     ## Adds `value`, after its type's layout if it's the first value of its type.
+    ##
+    ## ```fennec
+    ## from std import pack
+    ##
+    ## struct Shot:
+    ##     x: int
+    ##     y: int
+    ##
+    ## mut out = pack.Packer()
+    ## out.add(Shot(x=1, y=2))
+    ## first = len(out.bytes())
+    ## out.add(Shot(x=3, y=4))
+    ## stdout.print(len(out.bytes()) - first < first)
+    ## ```
+    ## ```output
+    ## True
+    ## ```
     def add[T: Serializable](ref self, value: T):
         if len(self._out) == 0:
             for b in [HEADER, 80, 75, 84 if self._exact else 83]:
@@ -157,10 +239,39 @@ export struct Packer:
         bytes_push_bytes(ref self._out, body)
 
     ## Everything added so far, as a file holds it.
+    ##
+    ## ```fennec
+    ## from std import pack
+    ##
+    ## mut out = pack.Packer()
+    ## out.add("hello")
+    ## out.add(42)
+    ## mut src = pack.Unpacker.of(out.bytes())
+    ## stdout.print(src.next[str]()?, src.next[int]()?)
+    ## ```
+    ## ```output
+    ## hello 42
+    ## ```
     def bytes(self) -> bytes:
         return self._out[0:len(self._out)]
 
     ## What's been added since the last `take`, to send on a stream.
+    ##
+    ## ```fennec
+    ## from std import pack
+    ##
+    ## mut out = pack.Packer()
+    ## out.add("one")
+    ## first = out.take()
+    ## out.add("two")
+    ## second = out.take()
+    ## stdout.print(len(first) > 0, len(second) > 0, len(out.take()))
+    ## stdout.print(len(out.bytes()) == len(first) + len(second))
+    ## ```
+    ## ```output
+    ## True True 0
+    ## True
+    ## ```
     def take(ref self) -> bytes:
         part = self._out[self._taken:len(self._out)]
         self._taken = len(self._out)
@@ -200,15 +311,69 @@ export struct Unpacker:
     _layouts = list[bytes]()
 
     ## Reads `data`, all a `Packer` wrote: bytes that end partway through a value fail.
+    ##
+    ## ```fennec
+    ## from std import pack
+    ##
+    ## mut out = pack.Packer()
+    ## for word in ["a", "b", "c"]:
+    ##     out.add(word)
+    ## mut src = pack.Unpacker.of(out.bytes())
+    ## mut words = list[str]()
+    ## while True:
+    ##     word = src.next[str]()? else break
+    ##     words.append(word)
+    ## stdout.print(words)
+    ## ```
+    ## ```output
+    ## ["a", "b", "c"]
+    ## ```
     def of(data: bytes, limits: Limits? = None) -> Unpacker:
         return Unpacker(_data=data, _limits=limits else Limits())
 
     ## Reads a stream, given to it with `feed` as it comes: a value that's only partly come waits for
     ## the rest.
+    ##
+    ## ```fennec
+    ## from std import pack
+    ##
+    ## mut out = pack.Packer()
+    ## out.add("hello")
+    ## data = out.bytes()
+    ## half = len(data) // 2
+    ## mut src = pack.Unpacker.stream()
+    ## src.feed(data[0:half])
+    ## stdout.print(src.next[str]()?)
+    ## src.feed(data[half:len(data)])
+    ## stdout.print(src.next[str]()?)
+    ## ```
+    ## ```output
+    ## None
+    ## hello
+    ## ```
     def stream(limits: Limits? = None) -> Unpacker:
         return Unpacker(_streaming=True, _limits=limits else Limits())
 
     ## Gives it more of the stream.
+    ##
+    ## ```fennec
+    ## from std import pack
+    ##
+    ## mut out = pack.Packer()
+    ## out.add(1)
+    ## out.add(2)
+    ## mut src = pack.Unpacker.stream()
+    ## mut numbers = list[int]()
+    ## for byte in out.bytes():
+    ##     src.feed(bytes([byte]))
+    ##     while True:
+    ##         number = src.next[int]()? else break
+    ##         numbers.append(number)
+    ## stdout.print(numbers)
+    ## ```
+    ## ```output
+    ## [1, 2]
+    ## ```
     def feed(ref self, more: bytes):
         self._data = self._data[self._at:len(self._data)] + more
         self._at = 0
@@ -243,6 +408,18 @@ export struct Unpacker:
 
     ## The next value, as a `T`, or `None` when there's no more: at the end of the bytes, or on a
     ## stream until more is fed. It fails if the next value isn't one a `T` loads from.
+    ##
+    ## ```fennec
+    ## from std import pack
+    ##
+    ## mut out = pack.Packer()
+    ## out.add(7)
+    ## mut src = pack.Unpacker.of(out.bytes())
+    ## stdout.print(src.next[int]()?, src.next[int]()?)
+    ## ```
+    ## ```output
+    ## 7 None
+    ## ```
     def next[T: Deserializable](ref self) -> T? fails ParseError:
         while True:
             at = self._at
@@ -1442,10 +1619,33 @@ struct PackByName:
         self._raw._depth -= 1
 
 ## Writes `value` to `out`, any `Writer` from `std.io`, as `dumps` gives it.
+##
+## ```fennec
+## from std import pack
+## from std.io import MemoryStream
+##
+## mut out = MemoryStream()
+## pack.dump([1, 2, 3], ref out)?
+## stdout.print(pack.loads[list[int]](out.bytes())?)
+## ```
+## ```output
+## [1, 2, 3]
+## ```
 export def dump[T: Serializable, W: Writer](value: T, ref out: W, exact = False) fails IoError:
     out.write(dumps(value, exact=exact))?
 
 ## Reads what's left in `src`, any `Reader` from `std.io`, as a `T`, as `loads` does.
+##
+## ```fennec
+## from std import pack
+## from std.io import MemoryStream
+##
+## mut src = MemoryStream.of(pack.dumps(["a", "b"]))
+## stdout.print(pack.load[list[str]](ref src)?)
+## ```
+## ```output
+## ["a", "b"]
+## ```
 export def load[T: Deserializable, R: Reader](
     ref src: R,
     limits: Limits? = None,

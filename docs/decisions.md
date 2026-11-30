@@ -1044,7 +1044,7 @@ def weather(net: Net, city: str) -> Weather fails NetError:
 ```
 - `net.post(url, json=value)` sends a value as JSON, and `body=` sends bytes. `headers=`, `params=`, `timeout=` and `most_body=`, the most a response's body can be, 64 MB unless given, work on every call.
 - A `Response` has `status`, `headers` and `body`, plus `text()`, `ok()` for a 2xx status, and `json[T]()`. A 404 is a response, not an error, since what it means is the caller's to say.
-- Redirects are followed, up to 10. TLS checks certificates, and there's no option to stop it: a test uses the fake instead.
+- Redirects are followed, up to 10, but never from https to plain http (TLS audit, 2026-11-30): a program that wants that asks the second address itself. TLS checks certificates, and there's no option to stop it: a test uses the fake instead.
 
 **Every call that waits takes `timeout=`, a `Duration`.** Connecting and HTTP requests stop after 30 seconds unless told otherwise, so nothing hangs forever by accident. Reads on an open connection wait as long as it takes unless given a timeout, since a server waits on idle clients.
 *Why:* Python's `requests` has no default timeout, and hung clients are among the most common bugs it causes.

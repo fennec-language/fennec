@@ -519,7 +519,8 @@ export struct SortedMap[K: Ordered, V]:
     ## The value of `key`. A key with no value stops the program, saying so, like a dict.
     def [](self, key: K) -> V:
         node, i = self._slot(key)
-        if node < 0: stop(f"the SortedMap has no key {key}")
+        if node < 0:
+            stop(f"the SortedMap has no key {key}")
         return self._nodes[node].values[i]
 
     def []=(ref self, key: K, value: V):

@@ -460,7 +460,9 @@ struct TomlParser:
     def inline_spaces(ref self) fails ParseError:
         self.skip_spaces()
         if self.at_line_break() or self.byte() == 35:
-            fail self.bad("an inline table is written on one line, with no line break or comment in it")
+            fail self.bad(
+                "an inline table is written on one line, with no line break or comment in it",
+            )
 
     def digit_at(self, place: int) -> bool:
         b = text_byte(self.source, self.at + place)

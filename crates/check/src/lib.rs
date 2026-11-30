@@ -97,7 +97,7 @@ pub use messages::missing_method;
 pub use named::add_pattern_fixes;
 pub use privacy::add_rename_fixes;
 pub use results_fix::result_fixes;
-pub use tuple_lowering::tuple_function;
+pub use tuple_lowering::saving_function;
 
 pub use reach::std_code;
 
@@ -2311,7 +2311,9 @@ mod rounds {
                     _ => Vec::new(),
                 };
                 let generated = |def: &&fennec_syntax::FnDef| {
-                    def.name == "deserialize" || def.name.starts_with("fennec_tuple_deserialize")
+                    def.name == "deserialize"
+                        || def.name.starts_with("fennec_tuple_deserialize")
+                        || def.name.starts_with("fennec_union_deserialize")
                 };
                 for def in defs.into_iter().filter(|def| !generated(def)) {
                     let mut body = def.body.clone();

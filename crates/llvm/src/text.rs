@@ -358,28 +358,48 @@ impl Emit<'_, '_, '_> {
         }
     }
 
-    /// A failed comparison in an `assert`, saying what each side was. Nothing made for this is let
-    /// go of, since the program is ending. A value it has no text for leaves the failure to say
-    /// only that it failed.
-    /// Fails an `assert ... fails`, with what really happened as its help.
+    /// Fails an `assert ... fails`, with what really happened as its help. A block made for that
+    /// text is let go of once the runtime has its words: a failed `assert` ends only its task in a
+    /// program that launches others, which go on, and under a lock the block is in the lock's table.
     pub(crate) fn assert_said(&mut self, happened: &Operand, span: Span) -> Result<(), String> {
         let (value, kind) = self.operand(happened)?;
-        let happened =
-            if kind == Kind::Str && self.headers() { self.owned_text_block(&value) } else { value };
+        let made = kind == Kind::Str && self.headers();
+        let happened = if made { self.owned_text_block(&value) } else { value };
         self.declare("declare void @fennec_assert_said(ptr, i64, i64) #1");
         let (from, to) = self.place_in_source(span);
         self.line(&format!("call void @fennec_assert_said(ptr {happened}, i64 {from}, i64 {to})"));
+        if made {
+            self.release_quietly(&happened);
+        }
         self.leave_if_failed();
         Ok(())
     }
 
+    /// A failed comparison in an `assert`, saying what each side was. The texts made for the sides
+    /// are let go of once the runtime has their words: they were kept, as the program was taken
+    /// to be ending, which left two blocks behind for each `assert` that failed in a launched
+    /// task, in a lock's table if it held one (#2867). A side with no text leaves the failure to
+    /// say only that it failed.
     pub(crate) fn assert_sides(&mut self, left: &Operand, right: &Operand, span: Span) -> Result<(), String> {
-        let (Some(left), Some(right)) = (self.side_text(left)?, self.side_text(right)?) else {
+        let (left, right) = (self.side_text(left)?, self.side_text(right)?);
+        let (Some((left_text, _)), Some((right_text, _))) = (&left, &right) else {
+            for (text, made) in left.iter().chain(&right) {
+                if *made {
+                    self.release_quietly(text);
+                }
+            }
             return Ok(());
         };
         self.declare("declare void @fennec_assert_sides(ptr, ptr, i64, i64) #1");
         let (from, to) = self.place_in_source(span);
-        self.line(&format!("call void @fennec_assert_sides(ptr {left}, ptr {right}, i64 {from}, i64 {to})"));
+        self.line(&format!(
+            "call void @fennec_assert_sides(ptr {left_text}, ptr {right_text}, i64 {from}, i64 {to})"
+        ));
+        for (text, made) in left.iter().chain(&right) {
+            if *made {
+                self.release_quietly(text);
+            }
+        }
         self.leave_if_failed();
         Ok(())
     }
@@ -513,16 +533,17 @@ impl Emit<'_, '_, '_> {
         Ok(text)
     }
 
-    /// A new string with a side of a comparison, if it has text.
-    fn side_text(&mut self, side: &Operand) -> Result<Option<String>, String> {
+    /// A string with a side of a comparison, if it has text, and whether it was made for this,
+    /// with an owner to let go of, rather than a literal.
+    fn side_text(&mut self, side: &Operand) -> Result<Option<(String, bool)>, String> {
         if *side == Operand::None {
-            return Ok(Some(self.literal("None")));
+            return Ok(Some((self.literal("None"), false)));
         }
         let (value, kind) = self.operand(side)?;
         if !self.has_shown_text(&kind) {
             return Ok(None);
         }
-        self.shown_text(&value, &kind).map(Some)
+        self.shown_text(&value, &kind).map(|text| Some((text, true)))
     }
 
     fn has_shown_text(&self, kind: &Kind) -> bool {

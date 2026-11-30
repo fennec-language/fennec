@@ -856,13 +856,14 @@ fn items_of(iter: &Expr) -> Option<&Expr> {
     (name == "items" && args.is_empty()).then_some(object.as_ref())
 }
 
-/// Each `?` a `for` over `iter` loops over right there: `iter` itself, as in
-/// `for x in made()?`, or each argument of an `enumerate` or `zip` it is.
+/// What a `for` over `iter` loops over right there: `iter` itself when it's a `?`, as in
+/// `for x in made()?`, and each argument of an `enumerate` or `zip` it is, as a named generator
+/// that can fail, or `made()?`, is.
 fn looped_here(iter: &Expr) -> Vec<Span> {
     let wrapped = |expr: &Expr| matches!(expr.kind, ExprKind::Try { .. }).then_some(expr.span);
     match &iter.kind {
         ExprKind::Call { callee, args } if matches!(&callee.kind, ExprKind::Name(name) if name == "enumerate" || name == "zip") => {
-            args.iter().filter_map(|arg| wrapped(&arg.value)).collect()
+            args.iter().map(|arg| arg.value.span).collect()
         }
         _ => wrapped(iter).into_iter().collect(),
     }

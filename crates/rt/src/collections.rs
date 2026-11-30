@@ -87,6 +87,10 @@ pub(crate) fn str_method(text: &str, method: &str, args: &[Value], span: Span) -
                 .collect::<Result<Vec<_>, _>>()?;
             Value::str(&parts.join(text))
         }
+        ("split", [Value::Str(_)]) => {
+            return Err(Diagnostic::new("can't split by an empty string", span)
+                .with_help("split by a separator with something in it"));
+        }
         ("upper" | "lower" | "strip" | "lstrip" | "rstrip" | "split" | "replace" | "find", _) => {
             return Err(wrong_args(method, span));
         }

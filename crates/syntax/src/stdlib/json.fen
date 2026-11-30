@@ -1674,7 +1674,7 @@ struct JsonReader:
         top = self._tuples.pop() else fail no_reason()
         name, start, count, read = top
         b = self._space()
-        if read == count or b == 93 or (read > 0 and b != 44): fail self._tuple_misfit(name, start)
+        if read == count or b == 93 or (read > 0 and b != 44): fail self._tuple_misfit(name, start, count)
         if read > 0:
             self._at += 1
         self._tuples.append((name, start, count, read + 1))
@@ -1687,15 +1687,21 @@ struct JsonReader:
 
     def end_items(ref self) fails ParseError:
         top = self._tuples.pop() else fail no_reason()
-        name, start, _, _ = top
-        if self._space() != 93: fail self._tuple_misfit(name, start)
+        name, start, count, _ = top
+        if self._space() != 93: fail self._tuple_misfit(name, start, count)
         self._at += 1
         self._depth -= 1
 
-    ## A tuple's array of the wrong length, said of the whole array, as for any other misfit.
-    def _tuple_misfit(ref self, name: str, start: int) -> ParseError:
+    ## A tuple's array of the wrong length, said of the whole array: it's a list, but not one of
+    ## `count` items, as the tuple `name` is.
+    def _tuple_misfit(ref self, name: str, start: int, count: int) -> ParseError:
         self._at = start
-        return self._misfit(name)
+        if not self._explain: return no_reason()
+        return ParseError(
+            message=f"{self._where()} should be {article(name)}, a list of {count} items, but it's a list of another length",
+            line=0,
+            column=0,
+        )
 
     def at_item(self, at: int, message: str) -> ParseError:
         if not self._explain: return no_reason()

@@ -183,7 +183,7 @@ extend str:
     ## ```
     def capitalize(self) -> str:
         if self == "": return ""
-        return title_case(self[:1]) + self[1:].lower()
+        return title_case(self[:1]) + lower_after_first(self)
 
     ## Each word upper case first and lower after, a word being letters after anything else:
     ## `"red fox's den"` is `"Red Fox'S Den"`, as Python writes it.
@@ -193,11 +193,17 @@ extend str:
     ## ```
     def title(self) -> str:
         mut out = list[str]()
-        mut after_letter = False
+        mut word = ""
         for c in self:
-            letter = c.upper() != c.lower()
-            out.append((c.lower() if after_letter else title_case(c)) if letter else c)
-            after_letter = letter
+            if c.upper() != c.lower():
+                word += c
+                continue
+            if word != "":
+                out.append(title_case(word[:1]) + lower_after_first(word))
+                word = ""
+            out.append(c)
+        if word != "":
+            out.append(title_case(word[:1]) + lower_after_first(word))
         return "".join(out)
 
 ## Where a type's `def str(self, ref out: StrWriter)` writes how it prints. `print`, `str(x)`
@@ -276,10 +282,18 @@ def padding(fill: str, count: int) -> str:
     if count <= 0: return ""
     return (fill * count)[:count]
 
+## `text` lower case after its first character. The whole is made lower, then its first character
+## taken off, so a capital sigma at a word's end is the final `ς`, as it is in `text.lower()`:
+## made lower alone, the end of a word would be the end of the text it's in.
+def lower_after_first(text: str) -> str:
+    return text.lower()[len(text[:1].lower()):]
+
 ## The character `c` as it starts a word: upper case, but for a letter whose upper case is
 ## two, like `ß`'s `SS`, only the first of them is, as `Ss`, and the four letters that are two
 ## Latin ones, like `ǆ`, have a title case of their own, `ǅ`.
 def title_case(c: str) -> str:
+    # `ŉ` is an apostrophe and an `n`, so it's the `N` that's upper case.
+    if c == "ŉ": return "ʼN"
     if c == "ǆ" or c == "Ǆ" or c == "ǅ": return "ǅ"
     if c == "ǉ" or c == "Ǉ" or c == "ǈ": return "ǈ"
     if c == "ǌ" or c == "Ǌ" or c == "ǋ": return "ǋ"

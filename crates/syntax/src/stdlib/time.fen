@@ -1,3 +1,4 @@
+from std.intrinsics import stop
 from std.string import quoted_input
 
 ## A length of time, to the nanosecond. Written like `1.5s`, `16ms` or `1h30min`, or made with
@@ -17,7 +18,11 @@ export struct Duration:
     ## assert Duration.seconds(1.5) == 1500ms
     ## ```
     def seconds(seconds: float) -> Duration:
-        return Duration(nanos=round(seconds * 1_000_000_000.0))
+        nanos = seconds * 1_000_000_000.0
+        # An `int` of nanoseconds holds about 292 years either way, and NaN is no length at all.
+        if not (nanos >= -9_223_372_036_854_775_808.0 and nanos < 9_223_372_036_854_775_808.0):
+            stop(f"a `Duration` holds about 292 years either way, not {seconds} seconds")
+        return Duration(nanos=round(nanos))
 
     ## ```fennec
     ## from std.time import Duration
@@ -56,7 +61,7 @@ export struct Duration:
         return Duration(nanos=-self.nanos if self.nanos < 0 else self.nanos)
 
     ## As it's written: under a second in its largest unit, like `16.5ms`, and from a second up
-    ## in hours, minutes and seconds, leaving out those that are 0, like `1h30min` or `90.5s`.
+    ## in hours, minutes and seconds, leaving out those that are 0, like `1h30min` or `1min30.5s`.
     ##
     ## ```fennec
     ## from std.time import Duration
@@ -260,7 +265,7 @@ export struct Time:
         else:
             fail Time._not_rfc3339(text)
         if at != len(text): fail Time._not_rfc3339(text)
-        found = Time.utc(year, month=month, day=day, hour=hour, minute=minute, second=second)?
+        found = Time._written(year, month=month, day=day, hour=hour, minute=minute, second=second)?
         moment = found.nanos + fraction - offset
         # The date written is inside the years a `Time` holds, but an offset can take the moment
         # past either end, where `iso` would write a year `parse` refuses.
@@ -271,6 +276,25 @@ export struct Time:
                 message=f"{quoted_input(text)} is outside the years from 1678 to 2261 in UTC, which a `Time` holds",
             )
         return Time(nanos=moment)
+
+    ## The moment a date and time of day written in RFC 3339 text name before its offset is taken
+    ## off, as `utc` gives it. The last day of 1677 and the first of 2262 are outside the years a
+    ## `Time` holds, but an offset can bring a moment on them back inside, so they're taken here.
+    def _written(
+        year: int,
+        month: int,
+        day: int,
+        hour: int,
+        minute: int,
+        second: int,
+    ) -> Time fails InvalidValue:
+        if year == 1677 and month == 12 and day == 31:
+            after = Time.utc(1678, month=1, day=1, hour=hour, minute=minute, second=second)?
+            return Time(nanos=after.nanos - 86_400_000_000_000)
+        if year == 2262 and month == 1 and day == 1:
+            before = Time.utc(2261, month=12, day=31, hour=hour, minute=minute, second=second)?
+            return Time(nanos=before.nanos + 86_400_000_000_000)
+        return Time.utc(year, month=month, day=day, hour=hour, minute=minute, second=second)?
 
     ## The year, like 2026.
     ##

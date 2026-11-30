@@ -1,4 +1,4 @@
-from std.intrinsics import id_at, id_key, id_of_key, id_tag, table_of_slots, table_slot_tags, table_slots, type_name
+from std.intrinsics import id_at, id_key, id_of_key, id_tag, stop, table_of_slots, table_slot_tags, table_slots, type_name
 
 ## A double-ended queue: adding or removing at either end is quick however long it gets.
 ## For breadth-first searches, event queues and undo histories.
@@ -516,10 +516,10 @@ export struct SortedMap[K: Ordered, V]:
         node, _ = self._slot(key)
         return node >= 0
 
-    ## The value of `key`. A key with no value stops the program, like a dict.
+    ## The value of `key`. A key with no value stops the program, saying so, like a dict.
     def [](self, key: K) -> V:
         node, i = self._slot(key)
-        assert node >= 0
+        if node < 0: stop(f"the SortedMap has no key {key}")
         return self._nodes[node].values[i]
 
     def []=(ref self, key: K, value: V):

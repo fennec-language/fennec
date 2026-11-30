@@ -1844,7 +1844,9 @@ mod split_tests {
             let empty = with(|state| heap::text_address(state, ""));
             assert_eq!(split(slash, empty, 0, 0), 0);
             let (_, failure, _) = finish();
-            assert!(failure.is_some_and(|failure| failure.message.contains("can't split by an empty string")));
+            assert!(
+                failure.is_some_and(|failure| failure.message.contains("can't split by an empty string"))
+            );
         }
     }
 }

@@ -6132,6 +6132,18 @@ fn the_daemon_starts_on_demand_and_keeps_runs_in_memory() {
     std::fs::remove_dir_all(kit.parent().unwrap()).unwrap();
 }
 
+/// A daemon a test started, killed if the test ends before it does.
+#[cfg(unix)]
+struct Started(std::process::Child);
+
+#[cfg(unix)]
+impl Drop for Started {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
 /// Two daemons started at once leave one, which serves both their commands: binding the socket is
 /// the claim, so one listens and the other finds it and goes. The first is held just before it
 /// claims the socket while the second claims it and serves a command. Let go, the first finds the
@@ -6141,14 +6153,6 @@ fn the_daemon_starts_on_demand_and_keeps_runs_in_memory() {
 #[cfg(unix)]
 #[test]
 fn two_daemons_started_at_once_leave_one() {
-    /// A daemon the test started, killed if the test ends before it does.
-    struct Started(std::process::Child);
-    impl Drop for Started {
-        fn drop(&mut self) {
-            let _ = self.0.kill();
-            let _ = self.0.wait();
-        }
-    }
     let (_folder, kit, home) = small_kit("daemon_claim").unwrap();
     let _stopped = DaemonsStopped { home: &home };
     let status = || text(&with_daemon(&kit, &home, DAEMON_IDLE, &["daemon", "status"]).unwrap().stdout);

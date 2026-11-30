@@ -15,6 +15,11 @@ use crate::types::Type;
 /// type to save or load, as `postgres`' `query[Entry]` does (`saving_modules_are_those_taking_a_type`).
 const SAVING_MODULES: [&str; 6] = ["json", "toml", "pack", "sql", "sqlite", "postgres"];
 
+/// The `std.net` functions and methods that take a type to save or load, which turn saving on by
+/// their names, as `std.net` doesn't for a program that only serves text: `response.json[T]()`
+/// reads what an HTTP call gave back as a `T`, and `json_response(value)` writes an answer as JSON.
+const NET_SAVING: [&str; 2] = ["json", "json_response"];
+
 /// The standard library's types that are never saved, though their fields could be: a `Secret`,
 /// whose text mustn't leave the program that way, an `Instant`, which means nothing outside
 /// the run that read it, and an `Html`, which loading would make from text `html.render` never saw.
@@ -196,9 +201,9 @@ pub(crate) fn uses_saving(module: &Module) -> bool {
     // Read where they are: copying a module of 200,000 lines to walk it cost more than the walk.
     fennec_syntax::read::exprs(module, &mut |expr| {
         named |= match &expr.kind {
-            ExprKind::Name(name) => SAVING_NAMES.contains(&name.as_str()),
-            // `response.json[T]()` reads what an HTTP call gave back as a `T`.
-            ExprKind::Attr { name, .. } => SAVING_NAMES.contains(&name.as_str()) || name == "json",
+            ExprKind::Name(name) | ExprKind::Attr { name, .. } => {
+                SAVING_NAMES.contains(&name.as_str()) || NET_SAVING.contains(&name.as_str())
+            }
             // `net.post(url, json=value)` writes the value as JSON.
             ExprKind::Call { args, .. } => args.iter().any(|arg| arg.name.as_deref() == Some("json")),
             _ => false,
@@ -972,10 +977,12 @@ mod tests {
     /// Each standard library module with a function or method a program hands a type to save or
     /// load, as `json.loads[Entry]` or a Postgres transaction's `query[Entry]`, is one that turns
     /// saving on, or a program importing only it can't load a plain struct: a Postgres query
-    /// couldn't. `std.net`'s `response.json[T]()` turns it on by its name instead.
+    /// couldn't. `std.net`'s are `NET_SAVING`, which turn it on by their names instead, so each one
+    /// there is listed.
     #[test]
     fn saving_modules_are_those_taking_a_type() {
         let mut taking = std::collections::BTreeSet::new();
+        let mut net = std::collections::BTreeSet::new();
         for (file, source) in fennec_syntax::prelude_files() {
             let module = fennec_syntax::parse_prelude(source).unwrap();
             let mut functions: Vec<&fennec_syntax::FnDef> = Vec::new();
@@ -994,7 +1001,9 @@ mod tests {
                 })
             };
             for def in functions.into_iter().filter(|def| bounded(def)) {
-                if !(file == "net" && def.name == "json") {
+                if file == "net" {
+                    net.insert(def.name.clone());
+                } else {
                     taking.insert(file);
                 }
             }
@@ -1003,5 +1012,8 @@ mod tests {
         let missing: Vec<&&str> = taking.iter().filter(|file| !saving.contains(**file)).collect();
         assert!(taking.contains("postgres"), "the modules found were {taking:?}");
         assert_eq!(missing, Vec::<&&str>::new(), "these take a type to save or load, so they turn saving on");
+        let listed: std::collections::BTreeSet<String> =
+            super::NET_SAVING.into_iter().map(String::from).collect();
+        assert_eq!(net, listed, "`std.net`'s functions taking a type to save or load are `NET_SAVING`");
     }
 }

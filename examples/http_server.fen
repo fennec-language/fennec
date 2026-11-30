@@ -33,8 +33,11 @@ test "a request goes through the server"(net: Net):
             assert (
                 list(client.lines()?)
                 == [
-                    "HTTP/1.1 200 OK", "content-type: text/plain; charset=utf-8", "content-length: 14",
-                    "connection: close", "",
+                    "HTTP/1.1 200 OK",
+                    "content-type: text/plain; charset=utf-8",
+                    "content-length: 14",
+                    "connection: close",
+                    "",
                     "hello, red fox",
                 ]
             )

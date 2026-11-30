@@ -358,10 +358,9 @@ fn ran_on(
     let said = String::from_utf8_lossy(&std::fs::read(&err).unwrap_or_default()).into_owned();
     let (said, live) = counted(&said);
     match (failure, child.wait()) {
-        (None, Ok(status)) if status.success() && live > 0 => Err(format!(
-            "it ran to its end with {live} blocks still live or left in a `shared` value's table, \
-                 which nothing freed:\n{said}"
-        )),
+        (None, Ok(status)) if status.success() && live > 0 => {
+            Err(format!("it ran to its end with {live} blocks still live, which nothing freed:\n{said}"))
+        }
         (None, Ok(status)) => Ok((printed, said, status.success())),
         (_, Ok(status)) if status.code() == Some(1) => Ok((printed, said, false)),
         // A heap audit that found something ends the program with a code of its own, having said
@@ -374,20 +373,18 @@ fn ran_on(
 }
 
 /// What a program said with its counts line taken out, and how many blocks that line says were
-/// still live at its end, or left in a `shared` value's table, 0 if it wrote none. The line is the
-/// last that starts `copies ` and ends `live <n>`, which `FENNEC_COUNTS` has the program write, and
-/// it's taken out so what's compared between builds is only what the program itself said.
+/// still live at its end, 0 if it wrote none. The line is the last that starts `copies ` and ends
+/// `live <n>`, which `FENNEC_COUNTS` has the program write, and it's taken out so what's compared
+/// between builds is only what the program itself said.
 fn counted(said: &str) -> (String, u64) {
     let lines: Vec<&str> = said.lines().collect();
     let counts = lines.iter().rposition(|line| line.starts_with("copies ") && line.contains(" live "));
     let Some(at) = counts else { return (said.to_owned(), 0) };
-    let counts = lines.get(at).copied().unwrap_or_default();
-    let live: u64 = counts.rsplit(' ').next().and_then(|count| count.parse().ok()).unwrap_or(0);
-    let in_tables: u64 = counts
-        .split_once(" left_in_tables ")
-        .and_then(|(_, after)| after.split_whitespace().next()?.parse().ok())
+    let live = lines
+        .get(at)
+        .and_then(|line| line.rsplit(' ').next())
+        .and_then(|count| count.parse().ok())
         .unwrap_or(0);
-    let live = live + in_tables;
     let kept: Vec<&str> =
         lines.iter().enumerate().filter(|(number, _)| *number != at).map(|(_, line)| *line).collect();
     let mut kept = kept.join("\n");

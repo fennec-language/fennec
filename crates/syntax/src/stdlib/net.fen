@@ -63,7 +63,8 @@ export struct Response:
     ## says they can be.
     headers = dict[str, str]()
     body = bytes([])
-    ## Each `Set-Cookie` header's value, in order: the one header whose values can't be joined.
+    ## Each `Set-Cookie` header's value, in order: the one header whose values can't be joined. A
+    ## handler's are each sent as a header of their own.
     set_cookies = list[str]()
 
     ## A 404, for a path nothing's at, or a route's parameter its handler doesn't take.
@@ -288,11 +289,13 @@ export shared Server:
         self._stop_on(grace)
 
     ## Answers HTTP/1.1 with `respond`, each connection its own task, until the server is closed.
-    ## A `Router` is served as `server.serve((request) => router.respond(request))`. A connection is kept open for more requests unless either side
-    ## says to close it. Each request, head and body, has to come whole within `timeout`, however
-    ## steadily its bytes come, or the connection's closed: a client sending a byte at a time can't
-    ## hold it open for longer. So a server taking big uploads over slow links gives a longer
-    ## `timeout`. A request that's too big, or isn't HTTP, is answered with the 4xx status that
+    ## A `Router` is served as `server.serve((request) => router.respond(request))`. A connection
+    ## is kept open for more requests unless either side says to close it. Each request, head and
+    ## body, has to come whole within `timeout`, however steadily its bytes come, or the
+    ## connection's closed: a client sending a byte at a time can't hold it open for longer. Each
+    ## answer has to be taken whole within `timeout` too, so a client that never reads can't hold
+    ## the connection, or the answer's memory, for longer. So a server taking big uploads, or
+    ## sending big answers, over slow links gives a longer `timeout`. A request that's too big, or isn't HTTP, is answered with the 4xx status that
     ## says so, without calling `respond`. Given `until=signals`, it stops when the program's asked
     ## to, as `stop_on` says: requests being answered are finished, within `grace`, and then it
     ## returns. `respond` may fail: the request it failed on is answered 500, saying
@@ -605,6 +608,7 @@ def answer_all[E: Worded](
                     answered(respond, request, log),
                     still,
                     request.method == "HEAD",
+                    timeout,
                 )?
                 if not still:
                     connection.close()
@@ -615,6 +619,7 @@ def answer_all[E: Worded](
                     Response(status=status, body=reason.encode()),
                     False,
                     False,
+                    timeout,
                 )?
                 connection.close()
                 return
@@ -987,25 +992,32 @@ def only_digits(text: str) -> bool:
     return True
 
 ## Writes a response, saying the connection closes after it when it does. The answer to a `HEAD`
-## says how long its body is and doesn't send it. A header that can't be written, as a value from
-## outside with a line break would start a header of its own, makes it a 500 instead.
+## says how long its body is and doesn't send it. Each of `set_cookies` is a `set-cookie` header
+## of its own. A header that can't be written, as a value from outside with a line break would
+## start a header of its own, makes it a 500 instead.
 def write_response(
     connection: Connection,
     response: Response,
     keep: bool,
     head_only: bool,
+    timeout: Duration,
 ) fails NetError:
     mut head = status_line(response.status)
+    mut writable = True
     for name, value in response.headers.items():
-        if not is_token(name) or has_control(value, True):
-            refused = Response(status=500, body="a response header can't be written".encode())
-            write_response(connection, refused, keep, head_only)?
-            return
+        writable = writable and is_token(name) and not has_control(value, True)
         # The server writes how the body's sent and whether the connection stays itself. A
         # `transfer-encoding` beside its `content-length` would have a client read the body as
         # chunks, which it isn't, and take what follows for the next response.
         if not is_framing(name):
             head += f"{name}: {value}\r\n"
+    for cookie in response.set_cookies:
+        writable = writable and not has_control(cookie, True)
+        head += f"set-cookie: {cookie}\r\n"
+    if not writable:
+        refused = Response(status=500, body="a response header can't be written".encode())
+        write_response(connection, refused, keep, head_only, timeout)?
+        return
     if keep:
         head += f"content-length: {len(response.body)}\r\n\r\n"
     else:
@@ -1014,9 +1026,9 @@ def write_response(
     # the body waits for the client to acknowledge the head, which it may hold back for 40 ms. The
     # runtime joins them as it writes, so no block is made for the head's bytes or the two joined.
     if len(response.body) > 0 and not head_only:
-        connection._write_parts(head, response.body)?
+        connection._write_parts(head, response.body, timeout=timeout)?
     else:
-        connection.write(head)?
+        connection.write(head, timeout=timeout)?
 
 ## Whether `name` is a header the server writes itself, in any case: `content-length`,
 ## `connection` or `transfer-encoding`. Only a name as long as one of them is made lower to see.

@@ -6,6 +6,12 @@
 use std::process::ExitCode;
 
 pub(crate) fn lsp() -> ExitCode {
+    // Typed at a terminal, it would wait without a word for messages a person never sends.
+    if std::io::IsTerminal::is_terminal(&std::io::stdin()) {
+        eprintln!(
+            "fennec lsp is the language server: an editor starts it and talks to it over standard input. Waiting for one; Ctrl-D ends it."
+        );
+    }
     #[cfg(unix)]
     if let Some(connection) =
         fennec_build::fennec_home().and_then(|home| crate::daemon::language_server(&home))

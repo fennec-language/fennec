@@ -520,16 +520,18 @@ jobs:
   coverage:
     name: Coverage
     needs: changes
-    # A measurement rather than a check, and the slowest job: its tests take 13 to 25 minutes
-    # instrumented, as fast or slow as the runner is. So it runs in the scheduled run every four
-    # hours, and by hand, rather than holding up every push to main. A limit too short cuts each
-    # run off before its cache is saved, so the next starts cold and is cut off sooner still.
+    # A measurement rather than a check, and the slowest job. So it runs in the scheduled run every
+    # four hours, and by hand, rather than holding up every push to main. A limit too short cuts
+    # each run off before its cache is saved, so the next starts cold and is cut off sooner still.
+    # Its step took 29 to 54 minutes until 2026-11-25, as fast or slow as the runner was, and 62 on
+    # 2026-11-29 (run 46322231894): since #2572 the fuzzer's tests build the programs they write,
+    # where before they built nothing. So the step has 80 minutes, and the job 90.
     if: >-
       needs.changes.outputs.docs_only != 'true'
       && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
       && needs.changes.outputs.platforms != 'macos'
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -540,10 +542,29 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       # `tee` would hide a failing test without `pipefail`, which `shell: bash` turns on. The
       # tests that mostly link programs, rather than run the compiler, are the test jobs' to run.
+      #
+      # A step that runs out of time fails, red, where a job that does is cancelled, grey, saying
+      # nothing: so this step's limit is under the job's, and the step after it says where it was,
+      # from what the tests printed and, for which binary, what Cargo said.
       - name: Measure coverage
         shell: bash
+        timeout-minutes: 80
         run: |
-          cargo llvm-cov --locked --summary-only -- --skip llvm:: --skip executables:: --skip parallel:: --skip replay:: --skip live:: | tee coverage.txt
+          cargo llvm-cov --locked --summary-only -- --skip llvm:: --skip executables:: --skip parallel:: --skip replay:: --skip live:: \
+            2> >(tee coverage-said.txt >&2) | tee coverage.txt
+      - name: Say where coverage stopped
+        if: failure()
+        shell: bash
+        run: |
+          {
+            echo '## Coverage stopped short'
+            echo 'In the last test binary it started, with what had run a minute or more and what failed:'
+            echo '```'
+            grep -E 'Running.*(unittests|tests/)' coverage-said.txt | tail -n 1 || true
+            grep -E 'has been running for over 60 seconds|^test .* FAILED$|panicked at' coverage.txt | tail -n 20 || true
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          exit 1
       - name: Show coverage on the run's summary page
         run: |
           {
@@ -857,9 +878,10 @@ jobs:
             --features sanitize -Zbuild-std --target x86_64-unknown-linux-gnu
           cp target/x86_64-unknown-linux-gnu/release/libfennec_runtime.a target/release/
           # The runtime with threads too, so random programs that launch tasks, and lock and roll
-          # back across threads, run under the sanitizer.
+          # back across threads, run under the sanitizer. `asan-fibers` tells ASan each task's stack
+          # switch.
           RUSTFLAGS=-Zsanitizer=address cargo "+$NIGHTLY" build --release --locked -p fennec-runtime \
-            --features threads,sanitize -Zbuild-std --target x86_64-unknown-linux-gnu --target-dir target/threads
+            --features threads,sanitize,asan-fibers -Zbuild-std --target x86_64-unknown-linux-gnu --target-dir target/threads
           cp target/threads/x86_64-unknown-linux-gnu/release/libfennec_runtime.a \
             target/release/libfennec_runtime_threads.a
       # The half's examples: every other one, in order of their names, from the first or the
@@ -905,6 +927,38 @@ jobs:
           done
           echo "$built builds ran under AddressSanitizer"
           .github/scripts/floor.sh ci-asan/builds "$built" || failed=1
+          exit "$failed"
+      # Programs whose `main` fails, which no example is, since each must exit 0: each ends with 1,
+      # prints its `.out`, and touches no memory it doesn't own as its failure is reported (#2752).
+      - name: Run every program whose main fails
+        if: matrix.half == 1
+        run: |
+          failed=0
+          ran=0
+          for program in crates/fennec/tests/fixtures/failing_main/*.fen; do
+            for how in dev release; do
+              release=()
+              [ "$how" = release ] && release=(--release)
+              if ! .github/scripts/within.sh 300 ./target/release/fennec build "${release[@]}" "$program" -o checked > /dev/null 2> built.txt; then
+                echo "::error::$program didn't build in $how"; cat built.txt; failed=1; continue
+              fi
+              if ! nm checked | grep -q __asan_report_load; then
+                echo "::error::$program built in $how without AddressSanitizer"; failed=1; continue
+              fi
+              ran=$((ran + 1))
+              status=0
+              .github/scripts/within.sh 120 ./checked > printed.txt 2> said.txt || status=$?
+              if grep -q AddressSanitizer said.txt; then
+                echo "::error::$program built in $how touched memory it doesn't own"; cat said.txt; failed=1
+              elif [ "$status" -ne 1 ]; then
+                echo "::error::$program built in $how ended with $status, not 1"; cat said.txt; failed=1
+              elif ! cmp -s printed.txt "${program%.fen}.out"; then
+                echo "::error::$program built in $how printed something different"; cat said.txt; failed=1
+              fi
+            done
+          done
+          [ "$ran" -gt 0 ] || { echo "::error::no program whose main fails ran"; failed=1; }
+          echo "$ran builds whose main fails ran under AddressSanitizer"
           exit "$failed"
       - name: Fuzz programs built through LLVM
         if: matrix.half == 1
@@ -1176,8 +1230,11 @@ jobs:
           SANITIZE: ${{ matrix.sanitize }}
         run: |
           cargo build --release --locked -p fennec
+          # Under ASan each task's stack switch is told to it (`asan-fibers`), whose calls only ASan has.
+          features=threads,sanitize
+          [ "$SANITIZE" = address ] && features=$features,asan-fibers
           RUSTFLAGS="-Zsanitizer=$SANITIZE" cargo "+$NIGHTLY" build --release --locked -p fennec-runtime \
-            --features threads,sanitize -Zbuild-std --target x86_64-unknown-linux-gnu --target-dir target/threads
+            --features "$features" -Zbuild-std --target x86_64-unknown-linux-gnu --target-dir target/threads
           # A `parallel` loop that stays on one thread links the plain runtime, which this also serves as.
           cp target/threads/x86_64-unknown-linux-gnu/release/libfennec_runtime.a \
             target/release/libfennec_runtime_threads.a
@@ -1234,7 +1291,7 @@ jobs:
 
   # Every program that uses threads, launches tasks, or shares state, and the real programs, built
   # and run under ThreadSanitizer at 4 and 16 threads and with every
-  # call forced onto the pool: see `tsan-programs.sh`. A report fails it, and only a runtime
+  # call forced onto the pool: see `tsan-programs.sh`, which says why not at 1 thread (#2866). A report fails it, and only a runtime
   # function named in `.github/tsan-suppressions.txt`, with why, is ever passed over.
   tsan-programs:
     name: Programs under ThreadSanitizer

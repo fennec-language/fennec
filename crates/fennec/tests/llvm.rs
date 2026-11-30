@@ -30153,6 +30153,45 @@ fn a_list_insert_matches_what_was_pinned() -> std::io::Result<()> {
     )
 }
 
+/// `list.insert` and `Buffer.insert` count a negative place from the end, as `[]`, `get`, `pop(at)`
+/// and `swap` do: `-1` goes before the last item. One before the front still fails, saying the
+/// place it was asked for (#2825). The oracle runs it the same, in
+/// `a_negative_insert_counts_from_the_end`.
+#[test]
+fn a_negative_insert_counts_from_the_end() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
+        let (out, err, code) = both_built_unpinned("insert_from_end", INSERT_FROM_END, how)?;
+        assert_eq!(
+            (out.as_str(), code),
+            ("[1, 2, 3, 4, 5] [\"a\", \"b\", \"c\", \"d\"] [6, 7, 8, 9]\n", Some(1)),
+            "{how:?}: {err}"
+        );
+        assert!(err.contains("can't insert at -7 in a list of length 5"), "{how:?}: {err}");
+    }
+    Ok(())
+}
+
+const INSERT_FROM_END: &str = r#"def main(stdout: Stdout):
+    mut ns = [2, 4]
+    ns.insert(-1, 3)
+    ns.insert(-3, 1)
+    ns.insert(len(ns), 5)
+    mut words = ["b", "d"]
+    words.insert(-1, "c")
+    words.insert(-3, "a")
+    mut buffer = Buffer[int](capacity=2)
+    buffer.push(7)
+    buffer.push(9)
+    buffer.insert(-1, 8)
+    buffer.insert(-3, 6)
+    stdout.print(ns, words, buffer)
+    ns.insert(-7, 0)
+    stdout.print(ns)
+"#;
+
 #[test]
 fn an_optional_of_a_block_allocates_nothing() -> std::io::Result<()> {
     if !ready() {

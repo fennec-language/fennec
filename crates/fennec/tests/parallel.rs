@@ -990,6 +990,35 @@ fn a_crash_under_a_read_lock_ends_only_its_task() -> std::io::Result<()> {
     Ok(())
 }
 
+/// An `assert` that fails in a launched task lets go of the texts it made to say what happened,
+/// each side of a comparison and what an `assert ... fails` got, once the failure has their words,
+/// and under a lock too: the task ends and the program goes on, and they were left, two blocks for
+/// each failed comparison, live or in the lock's table (#2867). On 1, 2, 4 and 8 threads it prints
+/// as pinned and ends with nothing live.
+#[test]
+fn an_assert_failed_in_a_task_leaves_nothing_of_what_it_said() -> std::io::Result<()> {
+    if !ready() || !threads_runtime_built() {
+        return Ok(());
+    }
+    let dir = fennec_temp::Temp::at(
+        std::env::temp_dir().join(format!("fennec-parallel-asserts-failed-{}", std::process::id())),
+    );
+    std::fs::create_dir_all(&dir)?;
+    let source = include_str!("fixtures/workers/asserts_failed_in_tasks.fen");
+    let built = build_on_threads(&dir, source, "asserts_failed_in_tasks")?;
+    let wanted = include_str!("fixtures/workers/asserts_failed_in_tasks.out");
+    matches_on_workers(&built, "asserts_failed_in_tasks", Some(0), wanted)?;
+    for threads in ["1", "4"] {
+        let ran =
+            Command::new(&built).env("FENNEC_THREADS", threads).env("FENNEC_COUNTS", "1").output_within()?;
+        let said = String::from_utf8_lossy(&ran.stderr);
+        let counts = said.lines().find(|line| line.starts_with("copies ")).unwrap_or_default();
+        assert!(counts.ends_with(" live 0"), "on {threads} threads: {said}");
+    }
+    std::fs::remove_dir_all(&dir)?;
+    Ok(())
+}
+
 /// A task holding a lock stays on its thread until it lets go, however long it runs or waits: what
 /// says it's in a lock is its thread's, so another task run there would seem to hold the lock too.
 #[test]

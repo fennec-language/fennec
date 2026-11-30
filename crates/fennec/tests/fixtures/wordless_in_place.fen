@@ -1,0 +1,77 @@
+# A struct with no words takes no room in place: as a field before another and after one, inside a
+# struct inside a list, last in a struct, as a dict's values, and as a list's items, appended, inserted, set, read, popped, walked, made
+# by a comprehension, copied, compared and printed. A field after one was read a word on from where
+# the value has it, past the value's end, and printed what lay there (#2854).
+struct Marker:
+    pass
+
+struct Holder:
+    mark: Marker
+
+struct Pair:
+    mark: Marker
+    n: int
+
+struct Trailing:
+    n: int
+    mark: Marker
+    name: str
+
+struct Ending:
+    n: int
+    name: str
+    mark: Marker
+
+struct Nested:
+    first: Pair
+    holder: Holder
+    last: Trailing
+
+def made(n: int) -> Pair:
+    return Pair(mark=Marker(), n=n)
+
+def trailing(n: int) -> Trailing:
+    return Trailing(n=n, mark=Marker(), name=f"trailing {n}, a name long enough for a block")
+
+def main(stdout: Stdout):
+    one = made(5)
+    stdout.print(one.n, one, trailing(3).n, trailing(3).name)
+    mut pairs = [made(1), made(2), made(3)]
+    pairs.append(made(4))
+    pairs.insert(0, made(0))
+    pairs[2] = made(20)
+    popped = pairs.pop() else made(-1)
+    stdout.print(len(pairs), pairs[2].n, popped.n, sum(pair.n for pair in pairs), pairs)
+    mut marks = [Marker() for at in range(5)]
+    marks.append(Marker())
+    marks[3] = Marker()
+    taken = marks.pop(0) else Marker()
+    stdout.print(len(marks), taken, marks[2], marks == [Marker() for at in range(5)])
+    mut holders = list[Holder]()
+    for at in range(4):
+        holders.append(Holder(mark=Marker()))
+    mut counted = 0
+    for holder in holders:
+        if holder == Holder(mark=Marker()):
+            counted += 1
+    stdout.print(counted, holders[1], len(holders))
+    mut nested = [Nested(first=made(at), holder=Holder(mark=Marker()), last=trailing(at)) for at in range(3)]
+    nested[1].first.n += 100
+    nested[2].last.name = "renamed, long enough to need a block of its own"
+    copied = nested
+    nested[0].last.n = -1
+    stdout.print(nested[1].first.n, nested[2].last.name, nested[0].last.n, copied[0].last.n)
+    stdout.print(nested[0] == copied[0], nested[1] == copied[1], len(nested))
+    mut ending = [Ending(n=at, name=f"ending {at}, a name long enough for a block", mark=Marker()) for at in range(3)]
+    ending[1].n += 10
+    stdout.print(ending[1].n, ending[2].name, ending[0])
+    mut by_name = dict[str, Pair]()
+    for at in range(5):
+        by_name[f"pair {at}"] = made(at * 7)
+    by_name["pair 2"].n += 1000
+    gone = by_name.pop("pair 4") else made(-1)
+    stdout.print(by_name["pair 2"].n, gone.n, len(by_name), by_name["pair 3"])
+    mut endings = dict[int, Ending]()
+    endings[1] = Ending(n=11, name="kept in a dict, a name long enough for a block", mark=Marker())
+    endings[1].n += 1
+    stdout.print(endings[1].n, endings[1].name, endings)

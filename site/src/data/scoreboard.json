@@ -7,40 +7,40 @@
       "name": "pathfind",
       "instructions": 139.6,
       "ci_clock": {
-        "linux_arm": 128.0,
-        "linux_x86": 97.4
+        "linux_arm": 129.9,
+        "linux_x86": 105.3
       }
     },
     {
       "name": "grep_tool",
       "instructions": 137.4,
       "ci_clock": {
-        "linux_arm": 123.1,
-        "linux_x86": 77.0
+        "linux_arm": 88.2,
+        "linux_x86": 80.4
       }
     },
     {
       "name": "log_crunch",
       "instructions": 116.0,
       "ci_clock": {
-        "linux_arm": 80.2,
-        "linux_x86": 76.6
+        "linux_arm": 102.2,
+        "linux_x86": 95.2
       }
     },
     {
       "name": "data_pipeline",
       "instructions": 112.2,
       "ci_clock": {
-        "linux_arm": 92.0,
-        "linux_x86": 82.6
+        "linux_arm": 101.2,
+        "linux_x86": 88.1
       }
     },
     {
       "name": "api_handler",
       "instructions": 95.1,
       "ci_clock": {
-        "linux_arm": 61.5,
-        "linux_x86": 60.9
+        "linux_arm": 84.5,
+        "linux_x86": 79.4
       }
     },
     {
@@ -48,16 +48,16 @@
       "detail": "1 thread",
       "instructions": 90.5,
       "ci_clock": {
-        "linux_arm": 94.3,
-        "linux_x86": 83.6
+        "linux_arm": 107.3,
+        "linux_x86": 91.8
       }
     },
     {
       "name": "physics",
       "instructions": 82.6,
       "ci_clock": {
-        "linux_arm": 88.6,
-        "linux_x86": 87.0
+        "linux_arm": 91.1,
+        "linux_x86": 94.2
       }
     },
     {
@@ -65,20 +65,19 @@
       "detail": "1 thread",
       "instructions": 77.2,
       "ci_clock": {
-        "linux_arm": 88.6,
-        "linux_x86": 93.1
+        "linux_arm": 161.3,
+        "linux_x86": 130.3
       }
     }
   ],
   "ci": {
-    "commit": "13295eefe",
+    "commit": "5979676e3",
     "suite": {
-      "linux_arm": 106.2,
-      "linux_x86": 91.1,
-      "macos": 97.2
+      "linux_arm": 110.1,
+      "linux_x86": 95.8
     },
-    "api_handler_linux": 61,
-    "note": "CI's own suite runs, by clock: best of the suite's runs on Linux Arm (Neoverse, 4 cores) and Linux x86-64 (Xeon 6975P, 4 cores). The macOS runner (M1, virtual, 3 cores) is left out because its spread is too wide to quote.",
-    "date": "2026-11-18"
+    "api_handler_linux": 79,
+    "note": "CI's Suite report by clock, each program's best of ten runs beside its Rust twin, as the median of the last 10 runs on main, on Arm Linux (Neoverse N2) and x86-64 Linux (AMD EPYC and Intel Xeon, which CI picks run by run).",
+    "date": "2026-11-30"
   }
 }

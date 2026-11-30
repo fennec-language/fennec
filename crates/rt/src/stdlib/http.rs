@@ -151,12 +151,19 @@ pub(crate) fn written(request: &Request) -> String {
     with_params(&request.url, &request.params)
 }
 
-/// Where a redirect goes: a whole URL, a path on this host, or a path from where this one is.
+/// Where a redirect goes: a whole URL, another host on this scheme as `//host/path` says, a path
+/// on this host, or a path from where this one is. Its fragment is the client's alone and isn't
+/// sent, and each byte past 127 is escaped, as a request line has none (HTTP audit, 2026-11-29).
 fn redirected(from: &Url, location: &str) -> String {
-    if location.contains("://") {
-        return location.to_owned();
+    let location = location.split_once('#').map_or(location, |(before, _)| before);
+    let location = escaped_past_ascii(location);
+    if has_scheme(&location) {
+        return location;
     }
     let scheme = if from.secure { "https" } else { "http" };
+    if location.starts_with("//") {
+        return format!("{scheme}:{location}");
+    }
     let host = if from.host.contains(':') { format!("[{}]", from.host) } else { from.host.clone() };
     let base = format!("{scheme}://{host}:{}", from.port);
     if location.starts_with('/') {
@@ -165,6 +172,28 @@ fn redirected(from: &Url, location: &str) -> String {
     let path = from.target.split_once('?').map_or(from.target.as_str(), |(path, _)| path);
     let folder = path.rsplit_once('/').map_or("", |(folder, _)| folder);
     format!("{base}{folder}/{location}")
+}
+
+/// Whether `location` starts with a scheme and `://`: a letter, then letters, digits, `+`, `-` or
+/// `.`. A `://` later on, as in a query's `?next=http://...`, doesn't make a path a whole URL.
+fn has_scheme(location: &str) -> bool {
+    location.split_once("://").is_some_and(|(scheme, _)| {
+        scheme.starts_with(|first: char| first.is_ascii_alphabetic())
+            && scheme.chars().all(|part| part.is_ascii_alphanumeric() || matches!(part, '+' | '-' | '.'))
+    })
+}
+
+/// `text` with each byte past 127 written as `%` and two hexadecimal digits, as a URL has it.
+fn escaped_past_ascii(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for byte in text.bytes() {
+        if byte > 127 {
+            let _ = write!(out, "%{byte:02X}");
+        } else {
+            out.push(char::from(byte));
+        }
+    }
+    out
 }
 
 /// Sends a request, following redirects, giving back the last answer.
@@ -1901,6 +1930,26 @@ mod tests {
         assert!(asked.get(2).unwrap().starts_with("GET /c "));
         // The same host keeps what says who's asking.
         assert!(asked.get(2).unwrap().contains("Authorization: secret"));
+    }
+
+    /// A redirect's `Location` is read as a URL reference: `//host/path` is another host on the same
+    /// scheme, a `://` in a query doesn't make a path a whole URL, a fragment isn't sent, and a byte
+    /// past 127 is escaped (HTTP audit, 2026-11-29). Before, `//host/path` was asked for as a path
+    /// on this host, and the rest went out as they were.
+    #[test]
+    fn a_redirect_goes_where_its_location_says() {
+        let from = parse_url("http://here:8/a/b?q=1").ok().unwrap();
+        let secure = parse_url("https://here/a").ok().unwrap();
+        for (location, wanted) in [
+            ("//there:9/p?x=1", "http://there:9/p?x=1"),
+            ("/c?next=http://evil/", "http://here:8/c?next=http://evil/"),
+            ("c#part", "http://here:8/a/c"),
+            ("/caf\u{e9}", "http://here:8/caf%C3%A9"),
+            ("https://other/x", "https://other/x"),
+        ] {
+            assert_eq!(redirected(&from, location), wanted, "{location}");
+        }
+        assert_eq!(redirected(&secure, "//there/p"), "https://there/p");
     }
 
     #[test]

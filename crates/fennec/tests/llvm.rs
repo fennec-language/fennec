@@ -16319,7 +16319,8 @@ fn a_cleanup_failing_as_a_generator_is_let_go_fails_the_loop() -> std::io::Resul
 /// passes its failure up. Two made inside `zip` are both let go, the last first, the second's
 /// failure noted on the first's, and what `zip` reads runs in the order written. Each holds
 /// inside a `with` block. Before, the first stopped the build ("gives Shut where Oops | Wrapped
-/// goes"), and the second ended the program, its generator let go by its last owner (#2041).
+/// goes"), and the second ended the program, its generator let go by its last owner (#2041). One
+/// made in `zip` before a `?` stays the loop's too (#2089).
 #[test]
 fn a_loop_wraps_its_generator_s_failure_and_owns_one_made_inside_enumerate_or_zip() -> std::io::Result<()> {
     if !ready() {
@@ -16387,8 +16388,71 @@ fn a_loop_wraps_its_generator_s_failure_and_owns_one_made_inside_enumerate_or_zi
         GENERATOR_ENUMERATED_WRAPPED_IN_WITH,
         "closing enumerated\nfailed outer\nOops(code=91) [\"Shut(name=\\\"enumerated\\\")\"]\n",
     )?;
+    // A generator's whole-argument `?` stays the loop's when what comes after it in `zip` has a `?`
+    // to work out first: it's made after, and its own arguments are worked out before, in the
+    // order written. Before, it was named first and refused with an internal error (#2089).
+    let named_first = GENERATOR_ZIPPED_AFTER_A_TRY.replace("NAME", "\"zipped\"");
+    prints_in_both_builds(
+        "t1_named_first",
+        &named_first,
+        "loading\nclosing zipped\nfailed outer\nOops(code=92) [\"Shut(name=\\\"zipped\\\")\"]\n",
+    )?;
+    let named_by_a_call = GENERATOR_ZIPPED_AFTER_A_TRY.replace("NAME", "named(\"zipped\", stdout)");
+    prints_in_both_builds(
+        "t3_argument_first",
+        &named_by_a_call,
+        "naming\nloading\nclosing zipped\nfailed outer\nOops(code=92) [\"Shut(name=\\\"zipped\\\")\"]\n",
+    )?;
     Ok(())
 }
+
+const GENERATOR_ZIPPED_AFTER_A_TRY: &str = r#"error Oops:
+    code: int
+
+error Shut:
+    name: str
+
+struct Door:
+    name: str
+
+def opened(name: str, stdout: Stdout) -> with Door:
+    door = Door(name=name)
+    lend door except:
+        stdout.print("failed", name)
+    stdout.print("closed", name)
+
+def stuck(name: str, stdout: Stdout) -> with Door fails Shut:
+    door = Door(name=name)
+    lend door
+    stdout.print("closing", name)
+    fail Shut(name=name)
+
+def held_stuck(name: str, stdout: Stdout) -> Iterator[int] fails Shut:
+    with stuck(name, stdout)? as door:
+        yield 1
+        yield 2
+
+def named(name: str, stdout: Stdout) -> str:
+    stdout.print("naming")
+    return name
+
+def load(stdout: Stdout) -> list[str] fails Shut:
+    stdout.print("loading")
+    return ["a", "b"]
+
+def words(items: list[str]) -> Iterator[str]:
+    for item in items:
+        yield item
+
+def zipped(stdout: Stdout) fails Oops | Shut:
+    with opened("outer", stdout) as door:
+        for step, word in zip(held_stuck(NAME, stdout)?, words(load(stdout)?)):
+            fail Oops(code=90 + step + len(word))
+
+def main(stdout: Stdout):
+    zipped(stdout) except why:
+        stdout.print(why, why.notes())
+"#;
 
 const GENERATORS_ZIPPED_BOTH: &str = r#"error Shut:
     name: str

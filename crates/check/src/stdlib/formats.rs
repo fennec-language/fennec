@@ -36,8 +36,11 @@ impl FnCx<'_> {
             ));
         } else if let Err(problem) = self.holds(&format, first, (call, None, false), &mut Vec::new()) {
             self.error(problem);
-        } else if format == "TOML" && mentions_none(first, &self.checker.program) {
-            self.error(Diagnostic::new("TOML has no None, so leave the key out instead", call));
+        } else if format == "TOML" && none_outside_a_field(first, &self.checker.program) {
+            self.error(
+                Diagnostic::new("TOML has no None, so it can write one only as a field's value", call)
+                    .with_help("a field that's `None` is written by leaving its key out; a list, a dict or a tuple can't hold one"),
+            );
         } else if self.fits_bound(first, WRITES).is_ok() {
             self.checker
                 .native_formats
@@ -237,8 +240,8 @@ impl FnCx<'_> {
                 let kind = self.checker.program.type_info(name).map(|info| info.kind);
                 let fits = match kind {
                     Some(TypeKind::Struct) => true,
-                    // A case is its name, or an object holding its fields, which TOML can't write.
-                    Some(TypeKind::Enum) => format == "JSON",
+                    // A case is its name, or a table holding its fields under its name.
+                    Some(TypeKind::Enum) => true,
                     _ => false,
                 };
                 if !fits {
@@ -322,8 +325,10 @@ fn cant_hold(format: &str, field: Option<&str>, what: &str) -> String {
     }
 }
 
-/// Whether a value of this type could hold `None` somewhere inside.
-fn mentions_none(ty: &Type, program: &crate::program::Program) -> bool {
+/// Whether a TOML document of `ty` would have to write a `None` anywhere but as a field's whole
+/// value, whose key is then left out, as `toml.loads` reads a missing key as `None`. TOML has no
+/// None to write in a list, a dict's value, a tuple or an optional of an optional.
+fn none_outside_a_field(ty: &Type, program: &crate::program::Program) -> bool {
     let mut seen = Vec::new();
     let mut pending = vec![ty.clone()];
     while let Some(ty) = pending.pop() {
@@ -331,20 +336,18 @@ fn mentions_none(ty: &Type, program: &crate::program::Program) -> bool {
             Type::None | Type::Optional(_) => return true,
             Type::Named(name) if !seen.contains(name) => {
                 seen.push(name.clone());
-                let fields = program.type_info(name).map(|info| info.def.fields.clone()).unwrap_or_default();
-                for field in fields {
+                let Some(info) = program.type_info(name) else { continue };
+                let cases = info.def.cases.iter().flat_map(|case| case.fields.iter());
+                for field in info.def.fields.iter().chain(cases) {
                     if field.is_skipped() {
                         continue;
                     }
                     let written = field.ty.as_ref().and_then(|ty| program.resolve(ty).ok());
-                    pending.extend(written);
-                    if field
-                        .default
-                        .as_ref()
-                        .is_some_and(|default| matches!(default.kind, fennec_syntax::ExprKind::None))
-                    {
-                        return true;
-                    }
+                    // A field's own `None` is its key left out.
+                    pending.extend(written.map(|ty| match ty {
+                        Type::Optional(item) => *item,
+                        other => other,
+                    }));
                 }
             }
             other => pending.extend(other.children().into_iter().cloned()),

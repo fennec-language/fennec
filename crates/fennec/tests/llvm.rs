@@ -27452,6 +27452,65 @@ def main(stdout: Stdout):
     Ok(())
 }
 
+/// TOML writes a struct with an optional or an enum field, as `toml.loads` reads one (std audit,
+/// 2026-11-29). A field that's `None` has its key left out, which reads back as `None`, and a
+/// case is its name, or a table of its fields under its name. Before, both were compile errors.
+#[test]
+fn toml_writes_optional_and_enum_fields() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let dir = folder("toml_optional_enum")?;
+    let program = dir.join("saved.fen");
+    std::fs::write(
+        &program,
+        r#"from std import toml
+
+enum Kind:
+    Plain
+    Fancy
+
+enum Shape:
+    Dot
+    Circle(radius: float)
+
+struct Inner:
+    name: str
+    size: int? = None
+
+struct Settings:
+    port: int?
+    kind: Kind
+    shape: Shape
+    inner: Inner?
+
+def main(stdout: Stdout):
+    for settings in [
+        Settings(port=None, kind=.Plain, shape=.Dot, inner=None),
+        Settings(port=80, kind=.Fancy, shape=.Circle(radius=1.5), inner=Inner(name="a", size=None)),
+    ]:
+        text = toml.dumps(settings)
+        stdout.print(text)
+        back = toml.loads[Settings](text) except why:
+            stdout.print(why.message)
+            settings
+        stdout.print(back == settings)
+"#,
+    )?;
+    let executable = dir.join("saved");
+    let built =
+        fennec(&["build", "--llvm", &program.to_string_lossy(), "-o", &executable.to_string_lossy()], &dir)?;
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+    let ran = Command::new(&executable).output_within()?;
+    std::fs::remove_dir_all(&dir)?;
+    assert_eq!(
+        String::from_utf8_lossy(&ran.stdout),
+        "kind = \"Plain\"\nshape = \"Dot\"\n\nTrue\n\
+         port = 80\nkind = \"Fancy\"\n\n[shape.Circle]\nradius = 1.5\n\n[inner]\nname = \"a\"\n\nTrue\n"
+    );
+    Ok(())
+}
+
 /// `bytes` are written as standard base64 natively, padded with `=`, and read back; text that
 /// isn't base64 says so.
 #[test]

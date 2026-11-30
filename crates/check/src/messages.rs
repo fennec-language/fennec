@@ -399,3 +399,10 @@ pub(crate) fn shared_compared(what: &str, at: Span) -> Diagnostic {
     )
     .with_help(SHARED_COMPARED_FIX)
 }
+
+/// A name from around a lock, holding a generator, read or set inside it (#2781).
+pub(crate) fn generator_across_a_lock(name: &str, at: Span) -> Diagnostic {
+    Diagnostic::new("a generator can't cross a lock's edge: keep its items with `list(...)` first", at).with_help(
+        format!("`{name}` is a name from around this lock that holds a generator: keep its items in a list where it's made, as `items = list(...)`, and use the list"),
+    )
+}

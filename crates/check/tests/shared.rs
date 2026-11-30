@@ -1318,3 +1318,35 @@ fn a_generator_isnt_handed_to_a_task_or_a_shared_value_yet() {
     );
     assert_eq!(problems(&fine), Vec::<String>::new());
 }
+
+/// A name from around a lock that holds a generator can't be read or set inside it: what a lock
+/// body reads from around it is taken in, and what it sets given back, and a generator partway
+/// through running can't be (#2781). One made outside and walked inside, and one made inside and
+/// walked after, are both refused; one made and walked inside, or a list of its items, is fine.
+#[test]
+fn a_generator_cant_cross_a_locks_edge() {
+    let room = "struct Room:\n    seen: list[str]\n\ndef each(names: list[str]) -> Iterator[str]:\n    for name in names:\n        yield f\"{name}, walked\"\n\n";
+    let said = "a generator can't cross a lock's edge: keep its items with `list(...)` first";
+    let walked_inside = format!(
+        "{room}def main(stdout: Stdout):\n    shared first = Room(seen=[])\n    walk = each([\"one\", \"two\"])\n    lock first as ref one:\n        for name in walk:\n            one.seen.append(name)\n"
+    );
+    assert_eq!(problems(&walked_inside), [format!("{said} @ walk")]);
+    assert_eq!(
+        helps(&walked_inside),
+        [
+            "`walk` is a name from around this lock that holds a generator: keep its items in a list where it's made, as `items = list(...)`, and use the list"
+        ]
+    );
+    let made_inside = format!(
+        "{room}def main(stdout: Stdout):\n    shared first = Room(seen=[\"one\"])\n    mut walk = each([])\n    lock first as one:\n        walk = each(one.seen)\n    for name in walk:\n        stdout.print(name)\n"
+    );
+    assert_eq!(problems(&made_inside), [format!("{said} @ walk")]);
+    let held = format!(
+        "{room}struct Walk:\n    names: Iterator[str]\n\ndef main(stdout: Stdout):\n    shared first = Room(seen=[])\n    walk = Walk(names=each([\"one\"]))\n    lock first as ref one:\n        one.seen.append(f\"{{sum(1 for _ in walk.names)}}\")\n"
+    );
+    assert_eq!(problems(&held), [format!("{said} @ walk")]);
+    let fine = format!(
+        "{room}def main(stdout: Stdout):\n    shared first = Room(seen=[\"one\"])\n    items = list(each([\"two\"]))\n    lock first as ref one:\n        for name in each(one.seen):\n            stdout.print(name)\n        inside = each([\"three\"])\n        for name in inside:\n            one.seen.append(name)\n        for name in items:\n            one.seen.append(name)\n"
+    );
+    assert_eq!(problems(&fine), Vec::<String>::new());
+}

@@ -385,35 +385,86 @@ mod deps {
         }
     }
 
-    /// One spelling of a name outside ASCII is refused, as two are: a Mac may keep `café.fen`
-    /// with its accent as one character, or as `e` and the accent, and takes the two as one.
+    /// A repository with these files beside the physics kit's, each the same few bytes, written
+    /// into git's index by hash, since a Mac's disk can't hold two names it takes as one.
+    fn physics_with(dir: &Path, paths: &[&str]) -> PathBuf {
+        let (repository, _) = physics(dir);
+        let blob = Command::new("git")
+            .arg("-C")
+            .arg(&repository)
+            .args(["hash-object", "-w", "--stdin"])
+            .stdin(std::process::Stdio::null())
+            .output()
+            .unwrap();
+        let blob = String::from_utf8_lossy(&blob.stdout).trim().to_owned();
+        // As a commit made on Linux has them: git on a Mac would write `e` and an accent as one.
+        git(&repository, &["config", "core.precomposeUnicode", "false"]);
+        for path in paths {
+            git(&repository, &["update-index", "--add", "--cacheinfo", &format!("100644,{blob},{path}")]);
+        }
+        git(&repository, &["commit", "--quiet", "-m", "named"]);
+        let commit = git(&repository, &["rev-parse", "HEAD"]);
+        game(dir, &from_git("physics", &repository, &commit))
+    }
+
+    /// A module's file or folder named outside ASCII is refused, as Fennec's names are ASCII: a
+    /// Mac may keep `café.fen` with its accent as one character or as `e` and the accent.
     #[test]
-    fn a_name_outside_ascii_is_refused() {
-        let composed = "src/caf\u{e9}.fen";
-        let decomposed = "src/cafe\u{301}.fen";
-        for paths in [&[composed][..], &[composed, decomposed][..]] {
+    fn a_module_named_outside_ascii_is_refused() {
+        for path in ["src/caf\u{e9}.fen", "src/donn\u{e9}es/load.fen"] {
             let dir = folder("ascii");
-            let (repository, _) = physics(&dir);
-            let blob = Command::new("git")
-                .arg("-C")
-                .arg(&repository)
-                .args(["hash-object", "-w", "--stdin"])
-                .stdin(std::process::Stdio::null())
-                .output()
-                .unwrap();
-            let blob = String::from_utf8_lossy(&blob.stdout).trim().to_owned();
-            for path in paths {
-                git(&repository, &["update-index", "--add", "--cacheinfo", &format!("100644,{blob},{path}")]);
-            }
-            git(&repository, &["commit", "--quiet", "-m", "accented"]);
-            let commit = git(&repository, &["rev-parse", "HEAD"]);
-            let root = game(&dir, &from_git("physics", &repository, &commit));
+            let root = physics_with(&dir, &[path]);
             let said = Kits::new(&dir.join("home"), false).update(&root).unwrap_err();
-            assert!(said.contains("has a file named src/caf"), "{said}");
-            assert!(said.contains("a kit's files are named in ASCII"), "{said}");
-            assert!(!dir.join("home/kits").exists(), "a kit named outside ASCII was kept");
+            assert!(said.contains(&format!("has a module at {path}")), "{said}");
+            assert!(said.contains("a module's file and folders are named in ASCII"), "{said}");
+            assert!(!dir.join("home/kits").exists(), "a module named outside ASCII was kept");
             std::fs::remove_dir_all(&dir).unwrap();
         }
+    }
+
+    /// Data under `src`, as `embed_folder` takes, keeps its name as it is, in any language: it's
+    /// pinned, kept, and loaded, each name read back byte for byte.
+    #[test]
+    fn a_data_file_keeps_its_name_outside_ascii() {
+        let dir = folder("data-names");
+        let names =
+            ["src/donn\u{e9}es/\u{e9}t\u{e9}.json", "src/\u{6587}\u{5b57}.txt", "src/cafe\u{301}.txt"];
+        let root = physics_with(&dir, &names);
+        let kits = Kits::new(&dir.join("home"), false);
+        let said = kits.update(&root).unwrap();
+        assert!(said.ends_with(", 5 files\n"), "{said}");
+        let found = kits.for_loading().ensure(&root).unwrap();
+        let folder = &found.first().unwrap().folder;
+        for name in names {
+            assert!(folder.join(name).is_file(), "{name} wasn't kept as it is");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Two data files whose names differ only in how an accent is written, as one character or
+    /// as `e` and the accent: a Mac keeps them as one file, so there the kit would never load as
+    /// pinned, and it's refused when it's fetched, naming them. Where they're two files, as on
+    /// Linux, they're kept.
+    #[test]
+    fn data_files_this_machine_keeps_as_one_are_refused_when_fetched() {
+        let composed = "src/caf\u{e9}.txt";
+        let decomposed = "src/cafe\u{301}.txt";
+        let dir = folder("data-pair");
+        let root = physics_with(&dir, &[composed, decomposed]);
+        let kits = Kits::new(&dir.join("home"), false);
+        let kept = kits.update(&root);
+        if cfg!(target_os = "macos") {
+            let said = kept.unwrap_err();
+            assert!(said.contains("this machine doesn't keep the kit's file names as they are"), "{said}");
+            assert!(said.contains(composed) || said.contains(decomposed), "{said}");
+            let left: Vec<_> = std::fs::read_dir(dir.join("home/kits"))
+                .map_or_else(|_| Vec::new(), |items| items.flatten().collect());
+            assert!(left.is_empty(), "a kit this machine can't keep was left in the store");
+        } else {
+            kept.unwrap();
+            kits.for_loading().ensure(&root).unwrap();
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// Bytes no one can squeeze, for a file beside `src` that git can't pack small.

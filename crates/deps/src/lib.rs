@@ -128,6 +128,42 @@ fn sweep(works: &Path) {
     }
 }
 
+/// Whether `path` is a module's, a `.fen` file's, with a name outside ASCII in it. A module's file
+/// and folders are its name, and Fennec's names are ASCII. Any other file, like data under `src`
+/// that `embed_folder` takes, keeps its name as it is.
+fn module_outside_ascii(path: &str) -> bool {
+    // In any case, as a Mac or Windows finds `lib.FEN` as `lib.fen`.
+    !path.is_ascii()
+        && Path::new(path).extension().is_some_and(|extension| extension.eq_ignore_ascii_case("fen"))
+}
+
+/// What's wrong when the files written to `folder` don't read back as `files`, byte for byte:
+/// the names this machine kept otherwise, or `None` when they all came back as they went in.
+fn kept_otherwise(files: &Files, folder: &Path) -> Option<String> {
+    let Some(read) = read_files(folder) else {
+        return Some(format!("couldn't read back the kit written to {}", folder.display()));
+    };
+    if read == *files {
+        return None;
+    }
+    let lost: Vec<&str> = files.keys().filter(|path| !read.contains_key(*path)).map(String::as_str).collect();
+    let made: Vec<&str> = read.keys().filter(|path| !files.contains_key(*path)).map(String::as_str).collect();
+    let mut what = Vec::new();
+    if !lost.is_empty() {
+        what.push(format!("{} didn't come back as written", lost.join(", ")));
+    }
+    if !made.is_empty() {
+        what.push(format!("{} came back, which wasn't written", made.join(", ")));
+    }
+    if what.is_empty() {
+        what.push("its files didn't read back as they were written".to_owned());
+    }
+    Some(format!(
+        "this machine doesn't keep the kit's file names as they are, so it can't be kept here as it's pinned: {}",
+        what.join(", and ")
+    ))
+}
+
 /// A dependency, and where its files are on this machine.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Found {
@@ -453,8 +489,8 @@ impl Kits {
             Kept::Changed => self.take_out(pin)?,
             Kept::Absent => {}
         }
-        if let Some(path) = files.keys().find(|path| !path.is_ascii()) {
-            return Err(format!("a kit's files are named in ASCII, and {path} isn't"));
+        if let Some(path) = files.keys().find(|path| module_outside_ascii(path)) {
+            return Err(format!("a kit's modules are named in ASCII, and {path} isn't"));
         }
         if let Some((one, other)) = same_but_for_case(files.keys().map(String::as_str)) {
             return Err(format!("a kit can't have both {one} and {other}, which differ only by case"));
@@ -473,6 +509,13 @@ impl Kits {
             }
             std::fs::write(&file, bytes)
                 .map_err(|err| format!("couldn't write {}: {err}", file.display()))?;
+        }
+        // Read back as this machine keeps it: one that takes two names as one, as a Mac takes two
+        // spellings of `été`, or that keeps a name spelled another way, would never load the kit
+        // as pinned.
+        if let Some(said) = kept_otherwise(files, &partial) {
+            let _ = std::fs::remove_dir_all(&partial);
+            return Err(said);
         }
         match std::fs::rename(&partial, &at) {
             Ok(()) => Ok(at),

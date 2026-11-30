@@ -14,8 +14,10 @@
 //! What's read is bounded before any of it is read: git says each file's size, and a kit whose
 //! files come to more than the store takes is refused, so a dependency with a file of 20 GB can't
 //! take the machine's memory. A name that a Mac or Windows would keep as another is refused too:
-//! two that differ only by case, or one outside ASCII, which a Mac may keep spelled another way.
-//! git holds them as they are, so the same pin would build different code there.
+//! two that differ only by case, or a module's outside ASCII, which a Mac may keep spelled
+//! another way, as Fennec's names are ASCII. git holds them as they are, so the same pin would
+//! build different code there. Any other file keeps its name as it is, and the store refuses a
+//! kit whose names this machine doesn't keep as they are.
 
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -119,9 +121,11 @@ fn fetch_into(
         let at = folder.map_or_else(|| "at its top".to_owned(), |folder| format!("in `{folder}`"));
         return Err(format!("{url} at {commit} has no kit.toml {at}, so there's no kit there"));
     }
-    if let Some(path) = wanted.iter().map(|(path, _)| path).find(|path| !path.is_ascii()) {
+    if let Some(path) =
+        wanted.iter().map(|(path, _)| path.as_str()).find(|path| crate::module_outside_ascii(path))
+    {
         return Err(format!(
-            "{url} has a file named {path}: a kit's files are named in ASCII, since a Mac may keep a name outside it spelled another way, so the kit would build differently there"
+            "{url} has a module at {path}: a module's file and folders are named in ASCII, as Fennec's names are, and a Mac may keep a name outside it spelled another way"
         ));
     }
     if let Some((one, other)) = crate::same_but_for_case(wanted.iter().map(|(path, _)| path.as_str())) {

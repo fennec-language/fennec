@@ -380,6 +380,40 @@ def main(net: Net, stdout: Stdout):
 
 A crash in one connection's task ends only that task, and the server keeps serving.
 
+When a block fails, the lines after it don't run, and that's also true of a `with launch` block. So a round's cleanup, written after the block, is skipped exactly when a client hangs up mid-write. There's no `finally`. Put the cleanup in a `with` of your own: the lines after `lend` run when the caller's block ends well, and `lend x except:` runs when it fails:
+
+```fennec
+from std.net import Connection, NetError
+
+## A client listed as here while its round runs, and taken off however the round ends.
+def present(here: shared set[str], peer: str) -> with str:
+    lock here as ref peers:
+        peers.add(peer)
+    # the caller's block runs here
+    lend peer except:
+        # the block failed, so the lines below won't run
+        lock here as ref peers:
+            peers.discard(peer)
+    lock here as ref peers:
+        peers.discard(peer)
+
+## Sends back each line a client sends, with how many clients are here.
+def echo(conn: Connection, here: shared set[str]) fails NetError:
+    with present(here, conn.peer) as peer:
+        for line in conn.lines()?:
+            mut count = 0
+            lock here as peers:
+                count = len(peers)
+            conn.write(f"{peer}, one of {count}: {line}\n")?
+
+def main(net: Net, stdout: Stdout):
+    shared here = set[str]()
+    with net.listen(9000)? as server:
+        for conn in parallel(server):
+            echo(conn, here) except why:
+                stdout.print(f"a connection ended early: {why}")
+```
+
 ## A task beside you
 
 `with launch(...)` runs a function beside the block until the block ends, so no task outlives the code that started it. A parameter typed `Inbox[T]` gives the task a channel, and the `as` name is its sending end. The `?` on the line covers the task's own failures and `Crashed`:

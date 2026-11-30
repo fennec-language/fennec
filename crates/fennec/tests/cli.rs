@@ -2624,9 +2624,13 @@ export def builtins_say() -> list[str]:
     ]
 "#;
 
+/// The modules the program and the kit in the test below import, whose names they can't define too.
+const IMPORTED: [&str; 6] = ["collections", "json", "log", "net", "time", "toml"];
+
 /// Every name a program may define that the language or the standard library also has at the top
 /// level: each builtin function a program can name, and each of std's own functions and constants,
-/// read from std's files, so a name added later is covered too.
+/// read from std's files, so a name added later is covered too. A module the test imports is left
+/// out, as `math.log` is, since its name is the import's.
 fn names_std_has() -> Result<(Vec<String>, Vec<String>), String> {
     let mut functions = std::collections::BTreeSet::new();
     let mut constants = std::collections::BTreeSet::new();
@@ -2648,7 +2652,12 @@ fn names_std_has() -> Result<(Vec<String>, Vec<String>), String> {
             }
         }
     }
-    let free = |name: &String| !name.starts_with('_') && name != "main" && !fennec_check::reserved_name(name);
+    let free = |name: &String| {
+        !name.starts_with('_')
+            && name != "main"
+            && !fennec_check::reserved_name(name)
+            && !IMPORTED.contains(&name.as_str())
+    };
     let functions =
         functions.into_iter().filter(|name| free(name) && name.starts_with(|c: char| c.is_ascii_lowercase()));
     let constants =
@@ -2686,7 +2695,7 @@ fn a_program_or_kit_defining_every_builtin_name_changes_nothing_std_does() {
         functions.iter().any(|name| name == "round")
             && constants.iter().any(|name| name == "MOST_ROUTE_PARAMETERS")
     );
-    let imports = "from std import collections, json, log, net, time, toml\n";
+    let imports = format!("from std import {}\n", IMPORTED.join(", "));
     let std_says = STD_SAYS.replacen("def std_says", "## What std's code says.\nexport def std_says", 1);
     let logged = "    lines = log.Log(out=stdout, level=.Info)\n    lines.with_fields({\"user\": \"ann\"}).info(\"hello\")\n";
     let printed = |from: &str| {

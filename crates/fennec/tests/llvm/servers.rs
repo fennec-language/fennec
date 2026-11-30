@@ -2217,7 +2217,7 @@ def main(net: Net, stdout: Stdout, args: Args) fails NetError:
     let (says, said) = std::sync::mpsc::channel();
     let stdout = serving.0.stdout.take().ok_or(std::io::ErrorKind::BrokenPipe)?;
     std::thread::spawn(move || {
-        std::io::BufReader::new(stdout).lines().map_while(Result::ok).for_each(|line| drop(says.send(line)))
+        std::io::BufReader::new(stdout).lines().map_while(Result::ok).for_each(|line| drop(says.send(line)));
     });
     let next =
         || said.recv_timeout(crate::executables::WALL_DEADLINE).map_err(|_| std::io::ErrorKind::TimedOut);

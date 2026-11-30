@@ -272,8 +272,11 @@ pub(crate) fn narrowed_net(
 
 /// What makes `path` mean more on Windows than its text says, if anything: a `\\?\` or `\\.\`
 /// start, which turns off Windows' own reading of `..` and names; a part ending in `.` or a space,
-/// which Windows drops, so `.. ` is `..`; or a part that names a device, like `CON` or `NUL.txt`.
-/// It reads `/` and `\` both as separators, as Windows does, so it can be tested anywhere.
+/// which Windows drops, so `.. ` is `..`; a part that names a device, like `CON` or `NUL.txt`; or a
+/// `:` anywhere but a drive's letter in front, as `C:`, which names a stream of a file or folder:
+/// `inside.txt::$DATA` is `inside.txt` by a second name, and a rule a program makes by name, like
+/// serving no `.toml`, let `config.toml::$DATA` through (#2894). It reads `/` and `\` both as
+/// separators, as Windows does, so it can be tested anywhere.
 fn windows_trick(path: &str) -> Option<String> {
     const DEVICES: [&str; 4] = ["CON", "PRN", "AUX", "NUL"];
     let slashed = path.replace('\\', "/");
@@ -282,9 +285,18 @@ fn windows_trick(path: &str) -> Option<String> {
             "it starts with `\\\\?\\` or `\\\\.\\`, which turns off how Windows reads a path".to_owned(),
         );
     }
-    for part in slashed.split('/') {
+    for (at, part) in slashed.split('/').enumerate() {
         if part.is_empty() || part == "." || part == ".." {
             continue;
+        }
+        // A drive's letter in front, `C:` alone, is the one `:` a path may hold: `C:name`, which
+        // Windows reads from that drive's own current folder, is refused with the streams.
+        let drive = at == 0 && part.len() == 2 && part.starts_with(|first: char| first.is_ascii_alphabetic());
+        if part.contains(':') && !(drive && part.ends_with(':')) {
+            let shown = cut(part);
+            return Some(format!(
+                "its part `{shown}` holds a `:`, which names a stream of a file on Windows"
+            ));
         }
         if part.ends_with('.') || part.ends_with(' ') {
             let shown = cut(part);
@@ -1379,6 +1391,8 @@ mod tests {
             "saves\\game.json",
             "a/./b/../c",
             "C:/data/x",
+            "c:\\data\\x",
+            "C:",
             "\\\\server\\share\\x",
             "notes.txt",
             ".hidden",
@@ -1401,6 +1415,12 @@ mod tests {
             ("saves\\com1", "device"),
             ("LPT9.log", "device"),
             ("CON .txt", "device"),
+            ("box/inside.txt::$DATA", "holds a `:`"),
+            ("box\\sub::$INDEX_ALLOCATION\\deep.txt", "holds a `:`"),
+            ("box/inside.txt:hidden", "holds a `:`"),
+            ("config.toml::$DATA", "holds a `:`"),
+            ("C:name.txt", "holds a `:`"),
+            ("saves/C:/x", "holds a `:`"),
         ] {
             let found = windows_trick(asked).unwrap_or_default();
             assert!(found.contains(said), "{asked}: {found}");
@@ -1431,6 +1451,45 @@ mod tests {
         // Either separator, mixed, reaches what's inside.
         let mixed = Value::str(&format!("{folder}\\inside/fine.txt"));
         assert!(matches!(call(&fs, "read_text", &[mixed]), Value::Ok(_)));
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    /// On Windows, a narrowed `Fs` refuses a `:` in a path, which names a stream of a file or
+    /// folder: a second name for what's inside, which got past a rule a program makes by name, as a
+    /// server refusing `.toml` served `config.toml::$DATA`. A read of a file's stream gave the file,
+    /// a folder's was listed, a remove of one removed the file, and a write to one failed and left
+    /// a stray `.name` beside it (#2894). Each is refused before the disk is touched.
+    #[cfg(windows)]
+    #[test]
+    fn a_narrowed_fs_on_windows_refuses_a_files_streams() {
+        let folder = scratch("windows-streams");
+        std::fs::create_dir_all(format!("{folder}/box/sub")).unwrap();
+        std::fs::write(format!("{folder}/box/inside.txt"), "inside").unwrap();
+        std::fs::write(format!("{folder}/box/victim.txt"), "victim").unwrap();
+        std::fs::write(format!("{folder}/box/sub/deep.txt"), "deep").unwrap();
+        let fs = fs_in(&format!("{folder}/box"));
+        let at = |rest: &str| Value::str(&format!("{folder}/box/{rest}"));
+        let refused =
+            |got: &Value| matches!(got, Value::Err(_)) && format!("{got:?}").contains("holds a `:`");
+        let read = call(&fs, "read_text", &[at("inside.txt::$DATA")]);
+        assert!(refused(&read), "{read:?}");
+        let deep = call(&fs, "read_text", &[at("sub::$INDEX_ALLOCATION/deep.txt")]);
+        assert!(refused(&deep), "{deep:?}");
+        let listed = call(&fs, "list_dir", &[at("sub::$INDEX_ALLOCATION")]);
+        assert!(refused(&listed), "{listed:?}");
+        let removed = call(&fs, "remove", &[at("victim.txt::$DATA")]);
+        assert!(refused(&removed), "{removed:?}");
+        assert_eq!(std::fs::read_to_string(format!("{folder}/box/victim.txt")).unwrap(), "victim");
+        let written = call(&fs, "write_text", &[at("inside.txt:hidden"), Value::str("x")]);
+        assert!(refused(&written), "{written:?}");
+        let mut names: Vec<String> = std::fs::read_dir(format!("{folder}/box"))
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        assert_eq!(names, ["inside.txt", "sub", "victim.txt"], "a stray file was left");
+        // The file itself, by its one name, is read as ever.
+        assert_eq!(ok(call(&fs, "read_text", &[at("inside.txt")])), Value::str("inside"));
         let _ = std::fs::remove_dir_all(&folder);
     }
 

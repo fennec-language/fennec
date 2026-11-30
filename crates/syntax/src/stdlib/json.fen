@@ -11,11 +11,11 @@ from std.string import cut_input, quoted_input
 ## ```fennec
 ## from std import json
 ##
-## struct Point:
+## struct Place:
 ##     x: int
 ##     y: int
 ##
-## assert json.dumps(Point(x=1, y=2)) == "{\"x\": 1, \"y\": 2}"
+## assert json.dumps(Place(x=1, y=2)) == "{\"x\": 1, \"y\": 2}"
 ## assert json.dumps([1, 2]) == "[1, 2]"
 ## ```
 @intrinsic

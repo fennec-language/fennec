@@ -15,7 +15,7 @@ export def category(character: str) -> str
 ## ```fennec
 ## from std import unicode
 ##
-## assert unicode.nfc("e\u{301}") == "\u{e9}"
+## assert unicode.nfc("e\u0301") == "\u00e9"
 ## ```
 @intrinsic
 export def nfc(text: str) -> str
@@ -25,7 +25,7 @@ export def nfc(text: str) -> str
 ## ```fennec
 ## from std import unicode
 ##
-## assert unicode.nfd("\u{e9}") == "e\u{301}"
+## assert unicode.nfd("\u00e9") == "e\u0301"
 ## ```
 @intrinsic
 export def nfd(text: str) -> str
@@ -36,7 +36,7 @@ export def nfd(text: str) -> str
 ## ```fennec
 ## from std import unicode
 ##
-## assert unicode.nfkc("\u{fb01}") == "fi"
+## assert unicode.nfkc("\ufb01") == "fi"
 ## ```
 @intrinsic
 export def nfkc(text: str) -> str
@@ -46,7 +46,7 @@ export def nfkc(text: str) -> str
 ## ```fennec
 ## from std import unicode
 ##
-## assert unicode.nfkd("\u{fb01}") == "fi"
+## assert unicode.nfkd("\ufb01") == "fi"
 ## ```
 @intrinsic
 export def nfkd(text: str) -> str

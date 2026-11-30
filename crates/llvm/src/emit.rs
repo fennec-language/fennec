@@ -3238,13 +3238,26 @@ impl Emit<'_, '_, '_> {
             self.line(&format!("{zero} = icmp eq i64 {b}, 0"));
             self.fail_if(&zero, DIVISION_BY_ZERO, span);
         }
-        if matches!(rhs, Operand::Local(_) | Operand::Int(-1)) {
-            let (minus_one, lowest, both) = (self.temp(), self.temp(), self.temp());
+        // Anything `% -1` is 0, the lowest int too, as it is for the smaller sizes: only its `// -1`
+        // is past the top. The machine's remainder can't take the lowest int by -1, so the
+        // remainder is by 1 there, which leaves 0 for every int (#2823).
+        let by_one;
+        let b = if op == BinOp::Mod && matches!(rhs, Operand::Local(_) | Operand::Int(-1)) {
+            let (minus_one, divisor) = (self.temp(), self.temp());
             self.line(&format!("{minus_one} = icmp eq i64 {b}, -1"));
-            self.line(&format!("{lowest} = icmp eq i64 {a}, {}", i64::MIN));
-            self.line(&format!("{both} = and i1 {minus_one}, {lowest}"));
-            self.fail_if(&both, OVERFLOW, span);
-        }
+            self.line(&format!("{divisor} = select i1 {minus_one}, i64 1, i64 {b}"));
+            by_one = divisor;
+            by_one.as_str()
+        } else {
+            if matches!(rhs, Operand::Local(_) | Operand::Int(-1)) {
+                let (minus_one, lowest, both) = (self.temp(), self.temp(), self.temp());
+                self.line(&format!("{minus_one} = icmp eq i64 {b}, -1"));
+                self.line(&format!("{lowest} = icmp eq i64 {a}, {}", i64::MIN));
+                self.line(&format!("{both} = and i1 {minus_one}, {lowest}"));
+                self.fail_if(&both, OVERFLOW, span);
+            }
+            b
+        };
         // By a positive number written out, the machine's remainder has the sign of what's divided,
         // so it's below 0 exactly when the quotient rounded toward zero is one too many and the
         // remainder `b` too few: a shift of the remainder's sign fixes both, with no compare.
@@ -3418,13 +3431,45 @@ impl Emit<'_, '_, '_> {
         Ok(temp)
     }
 
-    /// `a // b` on floats, rounding toward negative infinity.
+    /// `a // b` on floats, the floor of the true quotient, worked out as Python works it: from the
+    /// exact remainder, so `(a // b) * b + a % b` is `a`. The floor of `a / b` is wrong where the
+    /// quotient rounds up to a whole number: `1.0 // 0.1` is 9.0, as a tenth is a little more than
+    /// 0.1, where `floor(1.0 / 0.1)` gives 10.0 (#2823).
     fn float_floor(&mut self, (a, b): (&str, &str)) -> String {
         self.declare("declare double @llvm.floor.f64(double)");
-        let (ratio, floor) = (self.temp(), self.temp());
-        self.line(&format!("{ratio} = fdiv double {a}, {b}"));
-        self.line(&format!("{floor} = call double @llvm.floor.f64(double {ratio})"));
-        floor
+        self.declare("declare double @llvm.copysign.f64(double, double)");
+        let (zero, one, half) = (float_text(0.0), float_text(1.0), float_text(0.5));
+        // What's left of `a` once `b` is taken out as often as it goes, with the sign of `a`, then
+        // how many times that is: a whole number, but for rounding.
+        let (left, taken, ratio) = (self.temp(), self.temp(), self.temp());
+        self.line(&format!("{left} = frem double {a}, {b}"));
+        self.line(&format!("{taken} = fsub double {a}, {left}"));
+        self.line(&format!("{ratio} = fdiv double {taken}, {b}"));
+        // One fewer when what's left and `b` have opposite signs, as `%` moves it by `b` then.
+        let (some, left_below, b_below, differ, shifts, fewer, count) =
+            (self.temp(), self.temp(), self.temp(), self.temp(), self.temp(), self.temp(), self.temp());
+        self.line(&format!("{some} = fcmp une double {left}, {zero}"));
+        self.line(&format!("{left_below} = fcmp olt double {left}, {zero}"));
+        self.line(&format!("{b_below} = fcmp olt double {b}, {zero}"));
+        self.line(&format!("{differ} = xor i1 {left_below}, {b_below}"));
+        self.line(&format!("{shifts} = and i1 {some}, {differ}"));
+        self.line(&format!("{fewer} = fsub double {ratio}, {one}"));
+        self.line(&format!("{count} = select i1 {shifts}, double {fewer}, double {ratio}"));
+        // To the nearest whole number, as rounding can leave it a little either side.
+        let (floor, under, up, raised, nearest) =
+            (self.temp(), self.temp(), self.temp(), self.temp(), self.temp());
+        self.line(&format!("{floor} = call double @llvm.floor.f64(double {count})"));
+        self.line(&format!("{under} = fsub double {count}, {floor}"));
+        self.line(&format!("{up} = fcmp ogt double {under}, {half}"));
+        self.line(&format!("{raised} = fadd double {floor}, {one}"));
+        self.line(&format!("{nearest} = select i1 {up}, double {raised}, double {floor}"));
+        // None at all is a zero with the quotient's sign.
+        let (quotient, signed, nonzero, result) = (self.temp(), self.temp(), self.temp(), self.temp());
+        self.line(&format!("{quotient} = fdiv double {a}, {b}"));
+        self.line(&format!("{signed} = call double @llvm.copysign.f64(double {zero}, double {quotient})"));
+        self.line(&format!("{nonzero} = fcmp une double {count}, {zero}"));
+        self.line(&format!("{result} = select i1 {nonzero}, double {nearest}, double {signed}"));
+        result
     }
 
     /// `a % b` on floats: exact, with the sign of `b`. Worked out from `a / b` it would lose what's

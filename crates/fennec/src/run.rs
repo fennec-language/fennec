@@ -622,8 +622,11 @@ mod tests {
         assert!(cache.link_out("programs", "root", &second).unwrap());
         fennec_daemon::sweep_old_runs(&work.join("fennec-run-3-c-0"));
         assert!(second.exists(), "the sweep took a program about to start");
-        // One an earlier run started long ago goes.
-        let old = work.join("fennec-run-4-d-0");
+        // One an earlier run started long ago goes, named for a process that's ended.
+        let mut ended = std::process::Command::new("true").spawn().unwrap();
+        let gone = ended.id();
+        ended.wait().unwrap();
+        let old = work.join(format!("fennec-run-{gone}-d-0"));
         std::fs::write(&old, b"another program").unwrap();
         std::fs::File::open(&old).unwrap().set_modified(hours_ago).unwrap();
         fennec_daemon::sweep_old_runs(&work.join("fennec-run-3-c-0"));

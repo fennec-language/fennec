@@ -7906,6 +7906,27 @@ def main(stdout: Stdout):
     Ok(())
 }
 
+/// `round` takes an `f32` as it takes a float: to an `int`, ties to even, or with its places to the
+/// nearest `f32`. `is_nan` asks an `f32` about NaN as it asks a float (std audit, 2026-11-29).
+/// Before, both were compile errors. What it prints is what the reference evaluator prints.
+#[test]
+fn an_f32_rounds_and_says_whether_its_nan() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let printed = printed_by(
+        "f32_round_and_nan",
+        "def main(stdout: Stdout):
+    half = f32(2.5)
+    third = f32(1) / f32(3)
+    nan = f32.parse(\"nan\") except InvalidValue(): f32(0)
+    stdout.print(round(half), round(f32(-1.5)), round(third, 2), nan.is_nan(), half.is_nan())
+",
+    )?;
+    assert_eq!(printed, "2 -2 0.33 True False\n");
+    Ok(())
+}
+
 /// A number written out after `else` takes the size of the optional it stands in for where the
 /// optional is a name known to be `None` (#2588), as it does where nothing is known: `0.1` here is
 /// an `f32`, so three of it are the `f32` 0.3, not the `float` 0.30000000000000004.

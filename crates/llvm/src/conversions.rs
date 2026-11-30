@@ -68,7 +68,7 @@ impl Emit<'_, '_, '_> {
             ("math.ceil", [value], [Some(Kind::Float)]) => {
                 dest.and_then(|dest| self.float_to_int(dest, value, Some("ceil"), span))
             }
-            ("round", [value], [Some(Kind::Float)]) => {
+            ("round", [value], [Some(Kind::Float | Kind::F32)]) => {
                 dest.and_then(|dest| self.float_to_int(dest, value, Some("roundeven"), span))
             }
             ("range", [_, ..], _) if args.len() <= 3 && kinds.iter().all(|kind| *kind == Some(Kind::Int)) => {
@@ -203,15 +203,20 @@ impl Emit<'_, '_, '_> {
             }),
             ("bytes.fromhex", [text], _) => dest.and_then(|dest| self.bytes_from_hex(dest, text)),
             ("str.encode", [text], _) => dest.and_then(|dest| self.text_encoded(dest, text)),
-            ("round", [value, places], [Some(Kind::Float), Some(Kind::Int)]) => dest.and_then(|dest| {
-                let ((value, _), (places, _)) = (self.operand(value)?, self.operand(places)?);
-                self.declare("declare double @fennec_round_places(double, i64) nounwind");
-                let rounded = self.temp();
-                self.line(&format!(
-                    "{rounded} = call double @fennec_round_places(double {value}, i64 {places})"
-                ));
-                self.assign(dest, &rounded)
-            }),
+            // An `f32`, held as the `f64` it is, is rounded as one, then made the nearest `f32`.
+            ("round", [value, places], [Some(from @ (Kind::Float | Kind::F32)), Some(Kind::Int)]) => {
+                let narrow = *from == Kind::F32;
+                dest.and_then(|dest| {
+                    let ((value, _), (places, _)) = (self.operand(value)?, self.operand(places)?);
+                    self.declare("declare double @fennec_round_places(double, i64) nounwind");
+                    let rounded = self.temp();
+                    self.line(&format!(
+                        "{rounded} = call double @fennec_round_places(double {value}, i64 {places})"
+                    ));
+                    let rounded = if narrow { self.rounded_to_f32(&rounded) } else { rounded };
+                    self.assign(dest, &rounded)
+                })
+            }
             ("str.codes", [text], _) => dest.and_then(|dest| self.codes_of_text(dest, text)),
             ("str.from_code", [code], _) => dest.and_then(|dest| self.text_from_code(dest, code)),
             ("dict.clear" | "set.clear", [Operand::Local(dict)], _) => {

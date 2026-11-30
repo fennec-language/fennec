@@ -263,6 +263,12 @@ impl Interp {
                 match (value, places) {
                     (Value::Float(x), None) => float_to_int(x.round_ties_even(), span).map(Value::Int),
                     (Value::Float(x), Some(Value::Int(places))) => Ok(Value::Float(round_places(x, places))),
+                    (Value::F32(x), None) => {
+                        float_to_int(f64::from(x).round_ties_even(), span).map(Value::Int)
+                    }
+                    (Value::F32(x), Some(Value::Int(places))) => {
+                        Ok(Value::F32(super::expr::as_f32(round_places(f64::from(x), places))))
+                    }
                     _ => unsupported("`round` of something that isn't a float"),
                 }
             }

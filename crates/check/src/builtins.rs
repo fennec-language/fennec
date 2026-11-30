@@ -912,13 +912,18 @@ impl FnCx<'_> {
     }
 
     /// `round` and `std.math`'s functions, which take numbers. `sqrt`, `sin`, `cos` and `acos` take
-    /// an `f32` too, and give one, computed in `f32`.
+    /// an `f32` too, and give one, computed in `f32`. `round` takes an `f32` as a float: to an
+    /// `int`, or with its places to an `f32`.
     pub(crate) fn math(&mut self, name: &str, types: &[Type], span: Span) -> Type {
         let first = types.first().cloned().unwrap_or(Type::Unknown);
         let f32_math = matches!(name, "math.sqrt" | "math.sin" | "math.cos" | "math.acos");
-        if f32_math && self.checker.settled(&first) == Type::Sized(crate::types::Num::F32) && types.len() == 1
-        {
+        let f32_given = self.checker.settled(&first) == Type::Sized(crate::types::Num::F32);
+        if f32_math && f32_given && types.len() == 1 {
             return first;
+        }
+        let places_fit = types.get(1).is_none_or(|digits| self.checker.fits(&Type::Int, digits));
+        if name == "round" && f32_given && places_fit {
+            return if types.len() == 2 { first } else { Type::Int };
         }
         let number = matches!(first, Type::Int | Type::Float | Type::Unknown);
         let digits = types.get(1).is_none_or(|digits| self.checker.fits(&Type::Int, digits));

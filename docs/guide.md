@@ -557,6 +557,8 @@ test "a hash names its content" for text: str:
 
 `fennec lint` has no settings and no off switch. Beyond the checker, it refuses a name of one or two letters, as too short to say what it is. Three kinds are let through: `i`, `j`, `k`, `n`, `x`, `y`, `z`, `w`, `dt`, `id`, `db` and `tx`; two-letter words, like `at` and `to`; and a name that's its type's own in lowercase, like `fs: Fs`. Its `hint:` lines never fail it: they say where code allocates or copies, for when speed matters.
 
+`fennec fmt` has no settings either. Every body goes on its own lines, `case` arms included. Only a guard clause that fits stays on the `if`'s line, as `if hp <= 0: return`: an `if` with no `else` whose body is one `return`, `fail`, `break` or `continue`. Lines are at most 100 characters, and imports are sorted, `std` first, then other kits, then the kit's own modules.
+
 Builds go through LLVM a function at a time and are cached, so an edit rebuilds only what changed. Where LLVM can't build something yet, `fennec run` and `fennec build` say why.
 
 A build is the same bytes every time, wherever it's built:

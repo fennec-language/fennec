@@ -159,7 +159,6 @@ str.fen: [short-name] `c` is too short to say what it is: write a word
 str.fen: [short-name] `c` is too short to say what it is: write a word
 string.fen: [short-name] `c` is too short to say what it is: write a word
 toml.fen: [assert-outside-tests] `assert` is for tests
-toml.fen: [assert-outside-tests] `assert` is for tests
 toml.fen: [short-name] `b` is too short to say what it is: write a word
 toml.fen: [short-name] `b` is too short to say what it is: write a word
 toml.fen: [short-name] `b` is too short to say what it is: write a word

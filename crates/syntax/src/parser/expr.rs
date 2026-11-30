@@ -465,11 +465,11 @@ impl Parser {
     /// with the tuple `(a, b)`, which is also how types with several parts are written, as in
     /// `json.loads[dict[str, int]]`.
     fn index(&mut self, object: Expr) -> Result<Expr, Diagnostic> {
-        let mut start = if self.at_p(Punct::Colon) { None } else { Some(Box::new(self.expr()?)) };
+        let mut start = if self.at_p(Punct::Colon) { None } else { Some(Box::new(self.index_item()?)) };
         if let Some(first) = start.take_if(|_| self.at_p(Punct::Comma)) {
             let mut items = vec![*first];
             while self.eat_p(Punct::Comma) && !self.at_p(Punct::RBracket) {
-                items.push(self.expr()?);
+                items.push(self.index_item()?);
             }
             let span = items.iter().fold(self.prev_span(), |span, item| span.to(item.span));
             start = Some(Box::new(Expr { kind: ExprKind::Tuple(items), span }));
@@ -487,6 +487,33 @@ impl Parser {
             (None, None) => return Err(self.unexpected("an index")),
         };
         Ok(Expr { kind, span })
+    }
+
+    /// What's between an index's brackets, or one of several there. A type's argument may be
+    /// `shared Room`, as in `list[shared Room]()`, as it may where a type is written on a name
+    /// (fennec#2887): it's read as `shared[Room]`, which `Expr::as_type` reads as the shared
+    /// type. A `?` after it makes the shared value optional, as on a name: `shared Room?` is
+    /// `(shared Room)?`. Nothing else can follow the name `shared` there.
+    fn index_item(&mut self) -> Result<Expr, Diagnostic> {
+        let shared = matches!(self.peek(), Tok::Name(word) if word == "shared")
+            && matches!(self.peek_at(1), Tok::Name(_) | Tok::P(Punct::LParen));
+        if !shared {
+            return self.expr();
+        }
+        let word = self.advance().span;
+        let held = self.expr()?;
+        let (held, optional) = match held.kind {
+            ExprKind::Try { value, context: None } => (*value, true),
+            kind => (Expr { kind, span: held.span }, false),
+        };
+        let span = word.to(self.prev_span());
+        let name = Box::new(Expr { kind: ExprKind::Name("shared".to_owned()), span: word });
+        let made = Expr { kind: ExprKind::Index { object: name, index: Box::new(held) }, span };
+        Ok(if optional {
+            Expr { kind: ExprKind::Try { value: Box::new(made), context: None }, span }
+        } else {
+            made
+        })
     }
 
     /// Arguments up to (not including) `)`. A single argument followed by `for` is a generator

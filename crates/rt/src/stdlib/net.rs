@@ -543,7 +543,7 @@ impl Fake {
             fake.secure.insert(handle);
         }
         let host = Value::str(&address.to_string());
-        Ok(("Server", vec![("_handle", Value::Int(handle)), ("host", host), ("port", Value::Int(port))]))
+        Ok(("Server", vec![("_handle", Value::Int(handle)), ("port", Value::Int(port)), ("host", host)]))
     }
 
     pub(crate) fn connect(&mut self, host: &str, port: u16, tls: bool) -> Result<Made, Failure> {
@@ -605,7 +605,7 @@ impl Fake {
         let handle = fake.handle();
         fake.udp.insert(handle, (port, VecDeque::new()));
         let host = Value::str(&address.to_string());
-        Ok(("UdpSocket", vec![("_handle", Value::Int(handle)), ("host", host), ("port", Value::Int(port))]))
+        Ok(("UdpSocket", vec![("_handle", Value::Int(handle)), ("port", Value::Int(port)), ("host", host)]))
     }
 
     /// The next packet for a socket in a test. With none waiting, none can come, since nothing
@@ -1818,7 +1818,7 @@ fn listen(port: u16, address: Ipv4Addr, tls: Option<Arc<dyn TlsServer>>) -> Resu
     let host = Value::str(&address.to_string());
     Ok((
         "Server",
-        vec![("_handle", Value::Int(handle)), ("host", host), ("port", Value::Int(i64::from(port)))],
+        vec![("_handle", Value::Int(handle)), ("port", Value::Int(i64::from(port))), ("host", host)],
     ))
 }
 
@@ -3006,7 +3006,7 @@ fn udp(port: u16, address: Ipv4Addr) -> Result<Made, Failure> {
     let host = Value::str(&address.to_string());
     Ok((
         "UdpSocket",
-        vec![("_handle", Value::Int(handle)), ("host", host), ("port", Value::Int(i64::from(port)))],
+        vec![("_handle", Value::Int(handle)), ("port", Value::Int(i64::from(port))), ("host", host)],
     ))
 }
 

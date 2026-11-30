@@ -56,6 +56,8 @@ impl Context<'_> {
             Type::Int => word("i"),
             Type::Float => word("f"),
             Type::Sized(Num::F32) => word("g"),
+            // A sized integer saves as the `int` it widens to.
+            Type::Sized(_) => word("i"),
             Type::Bool => word("b"),
             Type::Str => word("s"),
             Type::Bytes => word("y"),
@@ -297,10 +299,14 @@ impl Context<'_> {
             | (Type::Int | Type::Id(_), Saved::Plain('i' | 'I'))
             | (Type::Float, Saved::Plain('i' | 'f' | 'g'))
             | (Type::Sized(Num::F32), Saved::Plain('g'))
+            | (
+                Type::Sized(Num::I8 | Num::I16 | Num::I32 | Num::U8 | Num::U16 | Num::U32 | Num::U64),
+                Saved::Plain('i'),
+            )
             | (Type::Bool, Saved::Plain('b'))
             | (Type::Str, Saved::Plain('s'))
             | (Type::Bytes, Saved::Plain('y')) => {}
-            (Type::Int | Type::Float | Type::Sized(Num::F32) | Type::Bool | Type::Str | Type::Bytes, _) => {
+            (Type::Int | Type::Float | Type::Sized(_) | Type::Bool | Type::Str | Type::Bytes, _) => {
                 mismatch(&described(saved));
             }
             (Type::List(item) | Type::Set(item), Saved::List(held))

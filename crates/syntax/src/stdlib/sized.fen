@@ -14,6 +14,27 @@ extend i8:
     def parse(text: str) -> i8 fails InvalidValue:
         return i8.from(int(text)?)?
 
+    ## Writes the i8 for `json.dumps`, `pack.dumps` and the rest, which call it: as the number it
+    ## is.
+    ## ```fennec
+    ## from std import json
+    ## assert json.dumps(i8(7)) == "7"
+    ## ```
+    def serialize(self, ref out: Serializer):
+        out.int(int(self))
+
+    ## Reads an i8 for `json.loads`, `pack.loads` and the rest, which call it: a number, which
+    ## fails to load when it doesn't fit, saying what it was and what an i8 holds.
+    ## ```fennec
+    ## from std import json
+    ## assert json.loads[i8]("7")? == i8(7)
+    ## assert json.loads[i8]("300") fails ParseError()
+    ## ```
+    def deserialize(ref src: Deserializer) -> i8 fails ParseError:
+        read = src.int()?
+        return i8.from(read) except why:
+            fail src.here(why.message)
+
     ## `self + other`, wrapping round past either end, as an i8's bits do.
     def wrapping_add(self, other: i8) -> i8:
         return i8((int(self) + int(other) + 128) % 256 - 128)
@@ -58,6 +79,27 @@ extend i16:
     ## The i16 `text` writes, or an `InvalidValue` when it isn't a whole number or doesn't fit.
     def parse(text: str) -> i16 fails InvalidValue:
         return i16.from(int(text)?)?
+
+    ## Writes the i16 for `json.dumps`, `pack.dumps` and the rest, which call it: as the number it
+    ## is.
+    ## ```fennec
+    ## from std import json
+    ## assert json.dumps(i16(7)) == "7"
+    ## ```
+    def serialize(self, ref out: Serializer):
+        out.int(int(self))
+
+    ## Reads an i16 for `json.loads`, `pack.loads` and the rest, which call it: a number, which
+    ## fails to load when it doesn't fit, saying what it was and what an i16 holds.
+    ## ```fennec
+    ## from std import json
+    ## assert json.loads[i16]("7")? == i16(7)
+    ## assert json.loads[i16]("40000") fails ParseError()
+    ## ```
+    def deserialize(ref src: Deserializer) -> i16 fails ParseError:
+        read = src.int()?
+        return i16.from(read) except why:
+            fail src.here(why.message)
 
     ## `self + other`, wrapping round past either end, as an i16's bits do.
     def wrapping_add(self, other: i16) -> i16:
@@ -106,6 +148,27 @@ extend i32:
     def parse(text: str) -> i32 fails InvalidValue:
         return i32.from(int(text)?)?
 
+    ## Writes the i32 for `json.dumps`, `pack.dumps` and the rest, which call it: as the number it
+    ## is.
+    ## ```fennec
+    ## from std import json
+    ## assert json.dumps(i32(7)) == "7"
+    ## ```
+    def serialize(self, ref out: Serializer):
+        out.int(int(self))
+
+    ## Reads an i32 for `json.loads`, `pack.loads` and the rest, which call it: a number, which
+    ## fails to load when it doesn't fit, saying what it was and what an i32 holds.
+    ## ```fennec
+    ## from std import json
+    ## assert json.loads[i32]("7")? == i32(7)
+    ## assert json.loads[i32]("5000000000") fails ParseError()
+    ## ```
+    def deserialize(ref src: Deserializer) -> i32 fails ParseError:
+        read = src.int()?
+        return i32.from(read) except why:
+            fail src.here(why.message)
+
     ## `self + other`, wrapping round past either end, as an i32's bits do.
     def wrapping_add(self, other: i32) -> i32:
         return i32((int(self) + int(other) + 2147483648) % 4294967296 - 2147483648)
@@ -150,6 +213,27 @@ extend u8:
     ## The u8 `text` writes, or an `InvalidValue` when it isn't a whole number or doesn't fit.
     def parse(text: str) -> u8 fails InvalidValue:
         return u8.from(int(text)?)?
+
+    ## Writes the u8 for `json.dumps`, `pack.dumps` and the rest, which call it: as the number it
+    ## is.
+    ## ```fennec
+    ## from std import json
+    ## assert json.dumps(u8(7)) == "7"
+    ## ```
+    def serialize(self, ref out: Serializer):
+        out.int(int(self))
+
+    ## Reads a u8 for `json.loads`, `pack.loads` and the rest, which call it: a number, which
+    ## fails to load when it doesn't fit, saying what it was and what a u8 holds.
+    ## ```fennec
+    ## from std import json
+    ## assert json.loads[u8]("7")? == u8(7)
+    ## assert json.loads[u8]("300") fails ParseError()
+    ## ```
+    def deserialize(ref src: Deserializer) -> u8 fails ParseError:
+        read = src.int()?
+        return u8.from(read) except why:
+            fail src.here(why.message)
 
     ## `self + other`, wrapping round past either end, as a u8's bits do.
     def wrapping_add(self, other: u8) -> u8:
@@ -196,6 +280,27 @@ extend u16:
     def parse(text: str) -> u16 fails InvalidValue:
         return u16.from(int(text)?)?
 
+    ## Writes the u16 for `json.dumps`, `pack.dumps` and the rest, which call it: as the number it
+    ## is.
+    ## ```fennec
+    ## from std import json
+    ## assert json.dumps(u16(7)) == "7"
+    ## ```
+    def serialize(self, ref out: Serializer):
+        out.int(int(self))
+
+    ## Reads a u16 for `json.loads`, `pack.loads` and the rest, which call it: a number, which
+    ## fails to load when it doesn't fit, saying what it was and what a u16 holds.
+    ## ```fennec
+    ## from std import json
+    ## assert json.loads[u16]("7")? == u16(7)
+    ## assert json.loads[u16]("70000") fails ParseError()
+    ## ```
+    def deserialize(ref src: Deserializer) -> u16 fails ParseError:
+        read = src.int()?
+        return u16.from(read) except why:
+            fail src.here(why.message)
+
     ## `self + other`, wrapping round past either end, as a u16's bits do.
     def wrapping_add(self, other: u16) -> u16:
         return u16((int(self) + int(other)) % 65536)
@@ -240,6 +345,27 @@ extend u32:
     ## The u32 `text` writes, or an `InvalidValue` when it isn't a whole number or doesn't fit.
     def parse(text: str) -> u32 fails InvalidValue:
         return u32.from(int(text)?)?
+
+    ## Writes the u32 for `json.dumps`, `pack.dumps` and the rest, which call it: as the number it
+    ## is.
+    ## ```fennec
+    ## from std import json
+    ## assert json.dumps(u32(7)) == "7"
+    ## ```
+    def serialize(self, ref out: Serializer):
+        out.int(int(self))
+
+    ## Reads a u32 for `json.loads`, `pack.loads` and the rest, which call it: a number, which
+    ## fails to load when it doesn't fit, saying what it was and what a u32 holds.
+    ## ```fennec
+    ## from std import json
+    ## assert json.loads[u32]("7")? == u32(7)
+    ## assert json.loads[u32]("5000000000") fails ParseError()
+    ## ```
+    def deserialize(ref src: Deserializer) -> u32 fails ParseError:
+        read = src.int()?
+        return u32.from(read) except why:
+            fail src.here(why.message)
 
     ## `self + other`, wrapping round past either end, as a u32's bits do.
     def wrapping_add(self, other: u32) -> u32:

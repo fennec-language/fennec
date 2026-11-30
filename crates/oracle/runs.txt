@@ -86,6 +86,7 @@ json_ids.fen
 json_names.fen
 json_reads_start_fresh.fen
 json_rules.fen
+json_sized_ints.fen
 json_unions.fen
 list_building.fen
 list_loops.fen

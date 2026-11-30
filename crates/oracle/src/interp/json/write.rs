@@ -88,6 +88,11 @@ impl Interp {
             (Type::Float, Value::Float(x)) => Saved::Float(*x),
             (Type::Float, Value::Int(n)) => Saved::Float(crate::text::int_as_float(*n)),
             (Type::Sized(fennec_check::Num::F32), Value::F32(x)) => Saved::F32(*x),
+            // A sized integer saves as the `int` it widens to.
+            (Type::Sized(num), Value::Sized(held, n)) if num == held => match i64::try_from(*n) {
+                Ok(n) => Saved::Int(n),
+                Err(_) => return unsupported("saving a u64 past the largest int"),
+            },
             (Type::Bool, Value::Bool(truth)) => Saved::Bool(*truth),
             (Type::Str | Type::LiteralStr, Value::Str(text)) => Saved::Text(text.as_str().to_owned()),
             (Type::Optional(_) | Type::None, Value::None) => Saved::None,

@@ -53,9 +53,10 @@ result is read as a signed 64-bit int.
 The layout says what each value is, with every struct's field names and every enum's case names,
 so bytes from another version of the type load by name. It's words apart by single spaces:
 
-- `i`, `f`, `g`, `b`, `s` and `y`: an int, a float, an `f32`, a bool, text and bytes. An `f32` is its
-  4 bytes, low first, and every `f32` NaN is the quiet NaN with no sign and no payload,
-  `0x7FC00000`, as every float NaN is `0x7FF8000000000000`.
+- `i`, `f`, `g`, `b`, `s` and `y`: an int, a float, an `f32`, a bool, text and bytes. A sized integer
+  is an int, and loads back only when it fits. An `f32` is its 4 bytes, low first, and every `f32`
+  NaN is the quiet NaN with no sign and no payload, `0x7FC00000`, as every float NaN is
+  `0x7FF8000000000000`.
 - `l` then the item: a list or a set. `m` then the key and the value: a dict. `o` then the item:
   an optional.
 - `t`, the count of items, then each item: a tuple.

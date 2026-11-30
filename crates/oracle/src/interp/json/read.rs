@@ -178,6 +178,12 @@ impl Interp {
                 }
             }
             (Type::Sized(fennec_check::Num::F32), _) => Err(reading.misfit("f32", node)),
+            // Read as an `int`, as std's `deserialize` for one does, and then it has to fit.
+            (Type::Sized(num), _) => {
+                let read = read_int(node, reading, in_key)?;
+                crate::interp::saving::sized_fits(*num, i128::from(read))
+                    .map_err(|message| says(format!("{} {message}", reading.here())))
+            }
             (Type::Bool, Node::Bool(truth)) => Ok(Value::Bool(*truth)),
             (Type::Bool, _) => Err(reading.misfit("bool", node)),
             (Type::Str | Type::LiteralStr, Node::Str(text)) => Ok(Value::Str(Text::from(text.clone()))),
@@ -662,7 +668,7 @@ fn wanted(ty: &Type) -> Run<String> {
     Ok(match ty {
         Type::Int | Type::Id(_) => "int".to_owned(),
         Type::Float => "float".to_owned(),
-        Type::Sized(fennec_check::Num::F32) => "f32".to_owned(),
+        Type::Sized(num) => num.name().to_owned(),
         Type::Bool => "bool".to_owned(),
         Type::Str | Type::LiteralStr => "str".to_owned(),
         Type::List(inner) => format!("list[{}]", type_name(inner)),

@@ -184,6 +184,7 @@ impl FnCx<'_> {
                 .with_help("a `shared` value is reached inside a `lock`: save what it holds, read there"));
         }
         match ty {
+            Type::Sized(num) if crate::saving::saved_size(*num) => Ok(()),
             // `bytes` are written as base64 text, and an `Id` as its slot and generation, whatever
             // it's for.
             Type::Unknown
@@ -192,7 +193,6 @@ impl FnCx<'_> {
             | Type::Bool
             | Type::Int
             | Type::Float
-            | Type::Sized(crate::types::Num::F32)
             | Type::Str
             | Type::Bytes
             | Type::Id(_) => Ok(()),

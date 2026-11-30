@@ -307,18 +307,18 @@ fn loaded(checker: &Checker, ty: &Type, loadable: &BTreeSet<String>) -> bool {
     }
 }
 
+/// Whether a sized number can be saved: an `f32` as itself, and an integer as the `int` it
+/// widens to, loaded back only when it fits. A `u64` can be past the largest `int`, so it isn't.
+pub(crate) fn saved_size(num: crate::types::Num) -> bool {
+    !matches!(num, crate::types::Num::U64)
+}
+
 /// Whether a value of this type can be saved and loaded. A type parameter is the extension's to
 /// ask of what it stands for.
 pub(crate) fn saved(checker: &Checker, ty: &Type, generated: &BTreeSet<String>) -> bool {
     match ty {
-        Type::Int
-        | Type::Float
-        | Type::Sized(crate::types::Num::F32)
-        | Type::Bool
-        | Type::Str
-        | Type::Bytes
-        | Type::Param(_)
-        | Type::Id(_) => true,
+        Type::Sized(num) => saved_size(*num),
+        Type::Int | Type::Float | Type::Bool | Type::Str | Type::Bytes | Type::Param(_) | Type::Id(_) => true,
         // A union in a set's items or a dict's keys isn't saved: they were changed to and from a
         // type made for the union when a field's union was, which they couldn't be, and they
         // stay refused until launch's freeze ends (#2326).
@@ -937,9 +937,9 @@ fn field_stops(
 ) -> Option<(String, String, String, String)> {
     let stop = |what: String| Some((place.to_owned(), what, field.to_owned(), owner.to_owned()));
     match ty {
+        Type::Sized(num) if saved_size(*num) => None,
         Type::Int
         | Type::Float
-        | Type::Sized(crate::types::Num::F32)
         | Type::Bool
         | Type::Str
         | Type::Bytes

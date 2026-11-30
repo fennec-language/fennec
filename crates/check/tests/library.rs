@@ -192,6 +192,23 @@ fn a_field_the_format_cant_hold_is_named() {
     );
 }
 
+/// A sized integer saves as the number it is, and loads back when it fits (#2926). A `u64` can
+/// be past the largest `int`, so it isn't saved yet.
+#[test]
+fn a_sized_integer_is_saved_but_a_u64_not_yet() {
+    let program = "
+        a = dumps(Pixel(red=1, tiny=-2, many=3))
+        b = loads[Pixel]('{}')
+        c = dumps(Counter(total=1))
+    ";
+    let declarations = "from std.json import dumps, loads\n\nstruct Pixel:\n    red: u8\n    \
+                        tiny: i8\n    many: u32\n\nstruct Counter:\n    total: u64\n";
+    assert_eq!(
+        with_imports(declarations, program),
+        ["JSON can't hold `Counter.total`, which is a u64 @ dumps(Counter(total=1))"]
+    );
+}
+
 /// An optional of an optional can't be saved: `null` can't tell `None` from an optional holding
 /// `None`. That's so as a value and as a field.
 #[test]

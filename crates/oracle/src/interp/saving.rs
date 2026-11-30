@@ -62,6 +62,13 @@ impl Interp {
             (Type::Sized(fennec_check::Num::F32), Value::F32(_)) => {
                 self.tell(out, "f32", vec![value.clone()], Vec::new(), span)
             }
+            // A sized integer saves as the `int` it widens to, as std's `serialize` for one does.
+            (Type::Sized(num), Value::Sized(held, n)) if num == held => {
+                let Ok(n) = i64::try_from(*n) else {
+                    return unsupported("saving a u64 past the largest int");
+                };
+                self.tell(out, "int", vec![Value::Int(n)], Vec::new(), span)
+            }
             (Type::Bool, Value::Bool(_)) => self.tell(out, "bool", vec![value.clone()], Vec::new(), span),
             (Type::Str | Type::LiteralStr, Value::Str(_)) => {
                 self.tell(out, "text", vec![value.clone()], Vec::new(), span)
@@ -252,12 +259,14 @@ impl Interp {
             Type::Param(_) => match owner {
                 "int" => Type::Int,
                 "float" => Type::Float,
-                "f32" => Type::Sized(fennec_check::Num::F32),
                 "bool" => Type::Bool,
                 "str" => Type::Str,
                 "bytes" => Type::Bytes,
                 _ if self.program.types.contains_key(owner) => Type::Named(owner.to_owned()),
-                _ => return Ok(None),
+                _ => match fennec_check::Num::named(owner) {
+                    Some(num) => Type::Sized(num),
+                    None => return Ok(None),
+                },
             },
             ty => ty,
         };
@@ -286,6 +295,7 @@ impl Interp {
             Type::Int => self.ask(src, "int", Vec::new(), Vec::new(), span),
             Type::Float => self.ask(src, "float", Vec::new(), Vec::new(), span),
             Type::Sized(fennec_check::Num::F32) => self.ask(src, "f32", Vec::new(), Vec::new(), span),
+            Type::Sized(num) => self.sized_from(*num, src, span),
             Type::Bool => self.ask(src, "bool", Vec::new(), Vec::new(), span),
             Type::Str | Type::LiteralStr => self.ask(src, "text", Vec::new(), Vec::new(), span),
             Type::Bytes => self.ask(src, "bytes", Vec::new(), Vec::new(), span),
@@ -445,6 +455,19 @@ impl Interp {
         match self.ask(src, "tag", vec![kind], Vec::new(), span)? {
             Value::Int(tag) => u64::try_from(tag).map_or_else(|_| unsupported("a negative tag"), Ok),
             other => unsupported(format!("a tag that's a {}", other.kind())),
+        }
+    }
+
+    /// A sized integer, as std's `deserialize` for one reads it: an `int`, which fails to load
+    /// with `src.here` when it doesn't fit, saying what it was and what the size holds.
+    fn sized_from(&mut self, num: fennec_check::Num, src: &Place, span: Span) -> Run<Value> {
+        let read = match self.ask(src, "int", Vec::new(), Vec::new(), span)? {
+            Value::Int(n) => i128::from(n),
+            other => return unsupported(format!("an `int` that gives a {}", other.kind())),
+        };
+        match sized_fits(num, read) {
+            Ok(value) => Ok(value),
+            Err(message) => self.failed_here(src, message, span),
         }
     }
 
@@ -720,6 +743,7 @@ pub(crate) fn holds(member: &Type, value: &Value) -> bool {
         (Type::Int, Value::Int(_))
         | (Type::Float, Value::Float(_))
         | (Type::Sized(fennec_check::Num::F32), Value::F32(_))
+        | (Type::Sized(_), Value::Sized(..))
         | (Type::Bool, Value::Bool(_))
         | (Type::Str | Type::LiteralStr, Value::Str(_))
         | (Type::Bytes, Value::Bytes(_))
@@ -745,4 +769,14 @@ fn id_key(id: crate::value::Id) -> Run<i64> {
         Ok(slot) if slot < 1 << 31 => Ok(slot << 32 | i64::from(id.generation)),
         _ => unsupported("an `Id` whose slot doesn't fit in 31 bits"),
     }
+}
+
+/// The sized integer `read` as a `num`, or what its `from` says when it doesn't fit: `"300
+/// doesn't fit in u8, which holds 0 to 255"`.
+pub(crate) fn sized_fits(num: fennec_check::Num, read: i128) -> Result<Value, String> {
+    let Some((least, most)) = num.range() else { return Ok(Value::Sized(num, read)) };
+    if (least..=most).contains(&read) {
+        return Ok(Value::Sized(num, read));
+    }
+    Err(format!("{read} doesn't fit in {}, which holds {least} to {most}", num.name()))
 }

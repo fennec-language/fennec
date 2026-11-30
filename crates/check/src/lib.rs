@@ -404,6 +404,13 @@ pub fn builtin_method_changes(ty: &Type, name: &str) -> Option<bool> {
     builtins::method(ty, name).map(|method| method.changes)
 }
 
+/// What a method the engines provide on a type gives: `dict.get` on a `dict[str, int]` gives an
+/// `int?`. `None` when the type has no such method.
+#[must_use]
+pub fn builtin_method_returns(ty: &Type, name: &str) -> Option<Type> {
+    builtins::method(ty, name).map(|method| method.returns)
+}
+
 /// The signature of a method written in Rust, of a built-in type or one of the standard
 /// library's, as a hover shows it: `def split(self, str) -> list[str]`. `None` when the type has
 /// no such method: one written in Fennec has a declaration to show instead.

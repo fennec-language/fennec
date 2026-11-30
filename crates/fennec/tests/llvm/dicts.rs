@@ -574,6 +574,49 @@ def main(stdout: Stdout):
     )
 }
 
+/// `scores.get(team).get(player) else 0`, the tour's chain: a `dict.get` called on what may be
+/// missing gives an optional of its own, and the chain's `None` and its own are one. It checked,
+/// and stopped the build: "`dict.get` gives a Int" (#2913). Here an int, a text in a block, three
+/// deep, after a field, and in a loop, with what the reference evaluator prints and nothing left.
+#[test]
+fn a_dict_get_at_the_end_of_a_chain_through_something_missing_gives_what_it_holds() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let (name, source) = ("dict_get_chained", DICT_GET_CHAINED);
+    let wanted =
+        "3 0\n0 0\na captain long enough to need a block of its own ?\nnone\n7 -1\nscout -\n-\n415\n";
+    prints_in_both_builds(name, source, wanted)?;
+    assert!(counts_of(name, source)?.ends_with(" live 0"), "{name}");
+    Ok(())
+}
+
+const DICT_GET_CHAINED: &str = r#"struct Unit:
+    name: str
+    tags: dict[str, str]
+
+def score_of(scores: dict[str, dict[str, int]], team: str, player: str) -> int:
+    return scores.get(team).get(player) else 0
+
+def main(stdout: Stdout):
+    scores = {"red": {"ash": 12, "vex": 3}, "blue": {}}
+    stdout.print(score_of(scores, team="red", player="vex"), score_of(scores, team="red", player="kai"))
+    stdout.print(score_of(scores, team="blue", player="vex"), score_of(scores, team="green", player="vex"))
+    titles = {"red": {"ash": "a captain long enough to need a block of its own"}}
+    stdout.print(titles.get("red").get("ash") else "?", titles.get("red").get("vex") else "?")
+    stdout.print(titles.get("gold").get("ash") else "none")
+    deep = {"a": {"b": {"c": 7}}}
+    stdout.print(deep.get("a").get("b").get("c") else -1, deep.get("a").get("x").get("c") else -1)
+    units = {1: Unit(name="ash", tags={"role": "scout"})}
+    stdout.print(units.get(1).tags.get("role") else "-", units.get(1).tags.get("rank") else "-")
+    stdout.print(units.get(2).tags.get("role") else "-")
+    mut total = 0
+    for team in ["red", "blue", "green"]:
+        for player in ["ash", "vex"]:
+            total += scores.get(team).get(player) else 100
+    stdout.print(total)
+"#;
+
 /// Int keys made so a dict's fast hash, under seed 0, puts them all in the first slot: its top bits
 /// differ and the low 22 are zero, undoing the hash's last two steps.
 fn keys_that_all_collide(count: u64) -> String {

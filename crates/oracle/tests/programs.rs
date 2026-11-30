@@ -5941,6 +5941,38 @@ fn a_lock_changes_the_one_cell_every_copy_reaches_and_a_failure_undoes_it() {
     );
 }
 
+/// A collection or a channel of `shared` values is made with `shared` in its brackets, as
+/// `list[shared Room]()`, the type a name is written with (fennec#2887). What it prints is what
+/// the compiled program printed.
+#[test]
+fn a_collection_of_shared_values_is_made_with_shared_in_its_brackets() {
+    prints(
+        "
+        from std.concurrent import Closed, channel
+
+        struct Room:
+            count = 0
+
+        def main(stdout: Stdout) fails Closed:
+            shared hall = Room()
+            mut rooms = list[shared Room]()
+            rooms.append(hall)
+            mut by_name = dict[str, shared Room]()
+            by_name['hall'] = hall
+            lock hall as ref room:
+                room.count += 1
+            lock by_name['hall'] as room:
+                stdout.print(len(rooms), room.count)
+            mut maybe = list[shared Room?]()
+            maybe.append(None)
+            stdout.print(len(maybe))
+            with channel[shared Room](size=4) as sent:
+                sent.send(hall)?
+        ",
+        "1 1\n1\n",
+    );
+}
+
 /// `==` on two `shared` values compares what they hold, as decided on 2026-11-14, not which cell
 /// they are: two cells holding equal values are equal, a cell is equal to itself and to a copy
 /// of itself, and a change through one cell is seen by the next comparison.

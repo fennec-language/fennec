@@ -700,6 +700,25 @@ fn a_dict_of_structs_is_the_same_with_values_in_its_entries() -> std::io::Result
     )
 }
 
+/// A struct with no words, no fields or only such a struct as its field, as a dict's value or
+/// key, in a list and in a set. A dict holds each in a block of its own with nothing past the
+/// header, and copied a word of it in, one past the block's end: a layout's size is a word at
+/// least, but there's nothing in place to copy (#2764). It prints what the reference evaluator
+/// prints, with dict values in entries and boxed, and ends with nothing held; CI's sanitizer job
+/// runs it against the instrumented runtime too.
+#[test]
+fn a_struct_with_no_words_is_copied_into_a_dict_as_nothing() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    same_with_and_without(
+        "FENNEC_BOXED_DICT_VALUES",
+        "wordless_structs",
+        include_str!("fixtures/wordless_structs.fen"),
+        include_str!("fixtures/wordless_structs.out"),
+    )
+}
+
 /// A dict of strings holds each value as its header in the entry, as its keys are, so a value of
 /// 23 bytes or fewer needs no block: it prints the same as with `FENNEC_BOXED_DICT_VALUES=1`, where
 /// each is a block's address, and ends with nothing held. Short and long values under text, int
@@ -819,6 +838,29 @@ fn a_slice_read_by_one_call_is_read_where_it_is() -> std::io::Result<()> {
         include_str!("fixtures/slice_ranges.fen"),
         include_str!("fixtures/slice_ranges.out"),
     )
+}
+
+/// What's read where it lies only when it's used, a slice, an `enumerate` and a dict's walk,
+/// keeps what it reads when that's then copied for the last time or put in a struct: the copy
+/// moved it out and left an empty slot, which the slice, the loop or the walk read later, and the
+/// program stopped reading address 0x10 (#2777). It prints what the reference evaluator prints, in
+/// a dev build, a release one and one checking proofs, with nothing left.
+#[test]
+fn what_s_read_where_it_lies_isn_t_moved_out_before_it_s_read() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let (name, source) = (
+        "moved_before_an_unmade_read",
+        include_str!("fixtures/changed_after/moved_before_an_unmade_read.fen"),
+    );
+    prints_built_checking_proofs_too(
+        name,
+        source,
+        include_str!("fixtures/changed_after/moved_before_an_unmade_read.out"),
+    )?;
+    assert!(counts_of(name, source)?.ends_with(" live 0"), "{name}");
+    Ok(())
 }
 
 /// A slice of a text used as a dict's key is found and added with no string made for it only in a
@@ -3328,6 +3370,41 @@ fn what_a_mut_argument_changes_is_read_again() -> std::io::Result<()> {
         return Ok(());
     }
     same_as_expected_in_both_builds("given_mut", GIVEN_MUT)
+}
+
+/// What a value is still read as after a change it doesn't see: a list given to `list(...)` or
+/// through a function value, which may give it back or keep it, and a text, a slice's end or an
+/// item's key given by `ref` to a call. "Nothing writes this local again" was read as "it's
+/// unchanged and has no other owner", which printed the other owner changed too, a slice of what
+/// the text became, and an item put back under the old key with a block left live (#2776). Each
+/// prints what the reference evaluator prints, in a dev build, a release one and one checking
+/// proofs, with nothing left.
+#[test]
+fn what_another_owner_or_a_ref_call_changes_is_seen_after() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    for (name, source, wanted) in [
+        (
+            "another_owner",
+            include_str!("fixtures/changed_after/another_owner.fen"),
+            include_str!("fixtures/changed_after/another_owner.out"),
+        ),
+        (
+            "slice_s_text_given_by_ref",
+            include_str!("fixtures/changed_after/slice_s_text_given_by_ref.fen"),
+            include_str!("fixtures/changed_after/slice_s_text_given_by_ref.out"),
+        ),
+        (
+            "put_back_key_given_by_ref",
+            include_str!("fixtures/changed_after/put_back_key_given_by_ref.fen"),
+            include_str!("fixtures/changed_after/put_back_key_given_by_ref.out"),
+        ),
+    ] {
+        prints_built_checking_proofs_too(name, source, wanted)?;
+        assert!(counts_of(name, source)?.ends_with(" live 0"), "{name}");
+    }
+    Ok(())
 }
 
 #[test]
@@ -8499,6 +8576,22 @@ fn a_float_remainder_is_exact() -> std::io::Result<()> {
         "float_remainder",
         "def number(x: float) -> float:\n    return x\n\ndef main(stdout: Stdout):\n    stdout.print(number(1e17) % 3.0, number(5.5) % 0.1, number(-7.5) % 2.0, number(7.5) % -2.0)\n    stdout.print(number(6.0) % 3.0, number(1e300) % 7.0, number(0.3) % 0.1)\n",
         "1.0 0.0999999999999997 0.5 -0.5\n0.0 1.0 0.09999999999999998\n",
+    )
+}
+
+/// `//` on floats agrees with that `%`, as Python's do: the floor of the true quotient, so
+/// `1.0 // 0.1` is 9.0, not the 10.0 that flooring `1.0 / 0.1` gave. And anything `% -1` is 0,
+/// the lowest int too, which stopped the program as past the top. Each as the program runs and as
+/// a constant worked out while compiling, in dev and release (#2823).
+#[test]
+fn a_float_floor_division_agrees_with_its_remainder() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    prints_in_both_builds(
+        "floor_division",
+        include_str!("fixtures/floor_division.fen"),
+        include_str!("fixtures/floor_division.out"),
     )
 }
 
@@ -16543,7 +16636,8 @@ fn a_cleanup_failing_as_a_generator_is_let_go_fails_the_loop() -> std::io::Resul
 /// passes its failure up. Two made inside `zip` are both let go, the last first, the second's
 /// failure noted on the first's, and what `zip` reads runs in the order written. Each holds
 /// inside a `with` block. Before, the first stopped the build ("gives Shut where Oops | Wrapped
-/// goes"), and the second ended the program, its generator let go by its last owner (#2041).
+/// goes"), and the second ended the program, its generator let go by its last owner (#2041). One
+/// made in `zip` before a `?` stays the loop's too (#2089).
 #[test]
 fn a_loop_wraps_its_generator_s_failure_and_owns_one_made_inside_enumerate_or_zip() -> std::io::Result<()> {
     if !ready() {
@@ -16611,8 +16705,71 @@ fn a_loop_wraps_its_generator_s_failure_and_owns_one_made_inside_enumerate_or_zi
         GENERATOR_ENUMERATED_WRAPPED_IN_WITH,
         "closing enumerated\nfailed outer\nOops(code=91) [\"Shut(name=\\\"enumerated\\\")\"]\n",
     )?;
+    // A generator's whole-argument `?` stays the loop's when what comes after it in `zip` has a `?`
+    // to work out first: it's made after, and its own arguments are worked out before, in the
+    // order written. Before, it was named first and refused with an internal error (#2089).
+    let named_first = GENERATOR_ZIPPED_AFTER_A_TRY.replace("NAME", "\"zipped\"");
+    prints_in_both_builds(
+        "t1_named_first",
+        &named_first,
+        "loading\nclosing zipped\nfailed outer\nOops(code=92) [\"Shut(name=\\\"zipped\\\")\"]\n",
+    )?;
+    let named_by_a_call = GENERATOR_ZIPPED_AFTER_A_TRY.replace("NAME", "named(\"zipped\", stdout)");
+    prints_in_both_builds(
+        "t3_argument_first",
+        &named_by_a_call,
+        "naming\nloading\nclosing zipped\nfailed outer\nOops(code=92) [\"Shut(name=\\\"zipped\\\")\"]\n",
+    )?;
     Ok(())
 }
+
+const GENERATOR_ZIPPED_AFTER_A_TRY: &str = r#"error Oops:
+    code: int
+
+error Shut:
+    name: str
+
+struct Door:
+    name: str
+
+def opened(name: str, stdout: Stdout) -> with Door:
+    door = Door(name=name)
+    lend door except:
+        stdout.print("failed", name)
+    stdout.print("closed", name)
+
+def stuck(name: str, stdout: Stdout) -> with Door fails Shut:
+    door = Door(name=name)
+    lend door
+    stdout.print("closing", name)
+    fail Shut(name=name)
+
+def held_stuck(name: str, stdout: Stdout) -> Iterator[int] fails Shut:
+    with stuck(name, stdout)? as door:
+        yield 1
+        yield 2
+
+def named(name: str, stdout: Stdout) -> str:
+    stdout.print("naming")
+    return name
+
+def load(stdout: Stdout) -> list[str] fails Shut:
+    stdout.print("loading")
+    return ["a", "b"]
+
+def words(items: list[str]) -> Iterator[str]:
+    for item in items:
+        yield item
+
+def zipped(stdout: Stdout) fails Oops | Shut:
+    with opened("outer", stdout) as door:
+        for step, word in zip(held_stuck(NAME, stdout)?, words(load(stdout)?)):
+            fail Oops(code=90 + step + len(word))
+
+def main(stdout: Stdout):
+    zipped(stdout) except why:
+        stdout.print(why, why.notes())
+"#;
 
 const GENERATORS_ZIPPED_BOTH: &str = r#"error Shut:
     name: str
@@ -19029,6 +19186,29 @@ def main(stdout: Stdout):
     stdout.print(renamed.name, renamed.items)
 "#,
     )
+}
+
+/// A loop over a list read out of a variable's field, a field two deep, a list's item or a dict's
+/// value, with the variable given anew in the loop, walks the list it was given to the end. The
+/// list was borrowed from the variable, and the copy the loop walks stood for it without an owner,
+/// so giving the variable anew let go of the list while the loop still read it: a read of freed
+/// memory, which a plain runtime's table hid, and in two of these a segmentation fault (#2763). It
+/// prints what the reference evaluator prints, in a dev build, a release one and one checking
+/// proofs, with nothing left; CI's sanitizer job runs it against the instrumented runtime too.
+#[test]
+fn a_loop_walks_the_list_it_was_given_when_its_variable_is_given_anew() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let (name, source) =
+        ("loop_over_a_place_given_anew", include_str!("fixtures/loop_over_a_place_given_anew.fen"));
+    prints_built_checking_proofs_too(
+        name,
+        source,
+        include_str!("fixtures/loop_over_a_place_given_anew.out"),
+    )?;
+    assert!(counts_of(name, source)?.ends_with(" live 0"), "{name}");
+    Ok(())
 }
 
 #[test]

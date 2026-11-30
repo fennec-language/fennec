@@ -278,12 +278,9 @@ impl Interp {
         };
         let full = self.disk(span, |disk| disk.absolute(&text))?;
         let Some(folder) = folders.iter().find(|folder| full.starts_with(folder)) else {
-            let listed: Vec<String> = self.disk(span, |disk| {
-                Ok(folders.iter().map(|folder| format!("`{}`", disk.shown(folder))).collect())
-            })?;
-            let listed = if listed.is_empty() { "nothing".to_owned() } else { listed.join(" or ") };
-            let reason = format!("it's outside what this Fs can reach: {listed}");
-            return Err(Flow::Fail(io_error("PermissionDenied", &text, &reason), span));
+            // As the runtime says it: the folders it may reach are whole paths, so they aren't named.
+            let reason = "it's outside what this Fs can reach";
+            return Err(Flow::Fail(io_error("PermissionDenied", &text, reason), span));
         };
         holding_nul(&text, span)?;
         let inside = full.get(folder.len()..).unwrap_or_default().to_vec();

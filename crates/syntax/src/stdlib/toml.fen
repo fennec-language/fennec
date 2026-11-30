@@ -1216,7 +1216,9 @@ struct TomlWriter:
     def none(ref self):
         # The checker lets a `None` through only as a field's value, so this is a field's.
         if not self._field_value:
-            stop("TOML has no None, so it can write one only as a field's value, by leaving its key out")
+            stop(
+                "TOML has no None, so it can write one only as a field's value, by leaving its key out",
+            )
         self._field_value = False
         self._left_out = True
 

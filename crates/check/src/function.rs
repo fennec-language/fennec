@@ -14,7 +14,7 @@ use crate::infer::{Hole, unsettled};
 use crate::loops::{blocks, exprs};
 use crate::messages::not_mut;
 use crate::stmt::{not_none, path};
-use crate::types::Type;
+use crate::types::{Type, a};
 
 #[derive(Clone, Debug)]
 pub(crate) struct Binding {
@@ -376,6 +376,7 @@ impl<'c> FnCx<'c> {
             cx.declare_as(&param.name, param.ty.clone(), param.is_mut, Origin::Param, written.span);
         }
         cx.main_is_given_capabilities(params, def);
+        cx.main_gives_back_an_exit_code(def);
         cx.self_locked(params, def);
         cx.tail = if cx.generator || cx.lends.is_some() { None } else { cx.declared.clone() };
         let flow = cx.stmts(&def.body, cx.lends.is_none());
@@ -451,7 +452,7 @@ impl<'c> FnCx<'c> {
             return;
         }
         let at = def.body.last().map_or(def.span, |last| last.span);
-        let declared = crate::types::a(declared);
+        let declared = a(declared);
         self.error(
             Diagnostic::new(
                 format!("`{}` returns {declared}, but its last line gives back nothing", self.name),
@@ -467,7 +468,7 @@ impl<'c> FnCx<'c> {
         if let Some(joined) = self.checker.join_all(types) {
             return joined;
         }
-        let kinds: Vec<String> = types.iter().map(|ty| crate::types::a(&self.checker.settled(ty))).collect();
+        let kinds: Vec<String> = types.iter().map(|ty| a(&self.checker.settled(ty))).collect();
         let mut distinct = kinds.clone();
         distinct.dedup();
         self.error(
@@ -541,15 +542,15 @@ impl<'c> FnCx<'c> {
             if !self.checker.fits(&Type::result(declared.clone(), own.clone()), &actual) {
                 let message = match &actual {
                     Type::Result(_, error) if !self.checker.fits(&own, error) => {
-                        let (own, error) = (crate::types::a(&own), crate::types::a(error));
+                        let (own, error) = (a(&own), a(error));
                         format!("`{}` says it fails with {own}, but this fails with {error}", self.name)
                     }
                     _ => format!(
                         "`{}` returns {} or fails with {}, but this is {}",
                         self.name,
-                        crate::types::a(declared),
-                        crate::types::a(&own),
-                        crate::types::a(&actual)
+                        a(declared),
+                        a(&own),
+                        a(&actual)
                     ),
                 };
                 self.error(
@@ -564,7 +565,7 @@ impl<'c> FnCx<'c> {
         }
         let diagnostic = if actual == Type::None && !declared.maybe_none() {
             // Python's `return None` from a function that gives back a plain value.
-            let shown = crate::types::a(declared);
+            let shown = a(declared);
             Diagnostic::new(format!("`{}` gives back {shown}, which can't be `None`", self.name), span)
                 .with_help(format!("write `-> {declared}?` to give back `None` when there's nothing"))
         } else if actual.maybe_none() && !declared.maybe_none() {
@@ -572,7 +573,7 @@ impl<'c> FnCx<'c> {
         } else if matches!(actual, Type::Result(..)) {
             crate::messages::unhandled_result(span)
         } else {
-            let (declared, actual) = (crate::types::a(declared), crate::types::a(&actual));
+            let (declared, actual) = (a(declared), a(&actual));
             Diagnostic::new(format!("`{}` returns {declared}, but this is {actual}", self.name), span)
                 .with_help(format!("return {declared}, or change the return type"))
         };
@@ -660,6 +661,28 @@ impl<'c> FnCx<'c> {
             let help = "`main` can take `stdout: Stdout`, `stderr: Stderr`, `stdin: Stdin`, `args: Args`, `fs: Fs`, `clock: Clock`, `process: Process`, `entropy: Entropy`, `net: Net`, `env: Env` and `signals: Signals`, in any order";
             self.error(Diagnostic::new(message, written.span).with_help(help));
         }
+    }
+
+    /// Refuses a program's `main` giving back anything but nothing or an `int`, its exit code: a
+    /// program ends with a number, and there's nothing to give anything else to (#2819).
+    fn main_gives_back_an_exit_code(&mut self, def: &FnDef) {
+        if self.key != "main" {
+            return;
+        }
+        let (Some(written), Some(declared)) = (crate::program::written_ret(def), self.declared.clone())
+        else {
+            return;
+        };
+        let declared = self.checker.settled(&declared);
+        if matches!(declared, Type::Int | Type::Unit | Type::Unknown) {
+            return;
+        }
+        let message = format!(
+            "`main` gives back an `int`, the program's exit code, or nothing, but this is {}",
+            a(&declared)
+        );
+        let help = "give back the exit code as an `int`, or print what it has and give back nothing";
+        self.error(Diagnostic::new(message, written.span).with_help(help));
     }
 
     pub(crate) fn check_test(checker: &'c mut Checker, test: &TestDef) {
@@ -1488,13 +1511,12 @@ impl<'c> FnCx<'c> {
         match &settled {
             Type::Union(members) if members.contains(&wanted) => {}
             Type::Union(_) => {
-                let message = format!("`{member}` isn't one of the types in {}", crate::types::a(&settled));
+                let message = format!("`{member}` isn't one of the types in {}", a(&settled));
                 self.error(Diagnostic::new(message, at));
             }
             Type::Unknown => {}
             other => {
-                let message =
-                    format!("this is always {}, so `is {member}` says nothing", crate::types::a(other));
+                let message = format!("this is always {}, so `is {member}` says nothing", a(other));
                 self.error(
                     Diagnostic::new(message, value.span).with_help("`is` tells apart the types in a union"),
                 );
@@ -1562,7 +1584,7 @@ fn ref_in_a_generator(param: &fennec_syntax::Param) -> Diagnostic {
 }
 
 fn none_for_plain_type(name: &str, ty: &Type, written: Span, default: Span) -> Diagnostic {
-    let shown = crate::types::a(ty);
+    let shown = a(ty);
     Diagnostic::new(format!("`{name}` is {shown}, which can't be `None`"), default).with_hint(
         format!("write `{name}: {ty}? = None` to let it be left out"),
         Span { start: written.end, end: written.end },

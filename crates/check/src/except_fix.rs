@@ -18,6 +18,7 @@ use fennec_syntax::{
     Diagnostic, Edit, Expr, ExprKind, FnDef, Item, Module, Sources, Span, Stmt, StmtKind, TokenKind,
 };
 
+use crate::builtins::reserved_name;
 use crate::types::Type;
 
 /// The fixes that move a program to the forms of 2026-11-11, for `fennec fix --migrate`.
@@ -793,45 +794,6 @@ impl<'a> Text<'a> {
     }
 }
 
-/// Whether a local can't take `name`: a builtin's, a built-in type's, or `case`.
-pub fn reserved_name(name: &str) -> bool {
-    RESERVED.contains(&name)
-}
-
-/// The names a local can't take: the builtins and the built-in types, and `case`, which starts an
-/// arm under `except why:`.
-const RESERVED: [&str; 29] = [
-    "len",
-    "abs",
-    "sum",
-    "sorted",
-    "min",
-    "max",
-    "range",
-    "enumerate",
-    "zip",
-    "int",
-    "float",
-    "bool",
-    "str",
-    "bytes",
-    "list",
-    "dict",
-    "set",
-    "array",
-    "i8",
-    "i16",
-    "i32",
-    "i64",
-    "u8",
-    "u16",
-    "u32",
-    "u64",
-    "f32",
-    "f64",
-    "case",
-];
-
 /// The forms of before 2026-11-11 that a program checked as it was written still has, refused
 /// with what to write: `else` on a call that can fail, `else as why:` among them, `lend x else:`, a
 /// `def`'s value on its last line without `return`, and a local named after a builtin. `checked`
@@ -843,7 +805,7 @@ pub(crate) fn old_forms(module: &Module, checked: &crate::Checked) -> Vec<Diagno
     found.extend(methods_for_builtins(module, checked));
     found.extend(nested_matches(module));
     for (span, name, _) in checked.types.functions.values().flat_map(crate::Body::names) {
-        if RESERVED.contains(&name) && by_hand(span) {
+        if reserved_name(name) && by_hand(span) {
             let (what, instead) = local_instead_of(name);
             found.push(
                 Diagnostic::new(
@@ -1071,7 +1033,7 @@ pub(crate) fn reserved_definitions(module: &Module) -> Vec<Diagnostic> {
         };
         // A dependency's names have its kit's name in front of them in a merged module.
         let written = name.rsplit(fennec_syntax::KIT_MARK).next().unwrap_or(name);
-        if RESERVED.contains(&written) && by_hand(span) {
+        if reserved_name(written) && by_hand(span) {
             found.push(
                 Diagnostic::new(format!("`{written}` is a builtin's name, which {what} can't take"), span)
                     .with_help(format!(

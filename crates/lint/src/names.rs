@@ -20,30 +20,6 @@ const WORDS: [&str; 18] = [
     "we",
 ];
 
-/// The builtins a local could hide.
-const BUILTINS: [&str; 20] = [
-    "all",
-    "any",
-    "bytes",
-    "copy",
-    "enumerate",
-    "float",
-    "int",
-    "list",
-    "max",
-    "min",
-    "parallel",
-    "range",
-    "replace",
-    "reversed",
-    "round",
-    "set",
-    "sorted",
-    "str",
-    "sum",
-    "zip",
-];
-
 /// What a name names, which decides how it's written.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Kind {
@@ -60,8 +36,6 @@ struct Named<'m> {
     name: &'m str,
     kind: Kind,
     span: Span,
-    /// Whether it's bound inside a function, where it could hide a builtin.
-    local: bool,
     /// The name of the type it's written with, for a parameter: `fs: Fs` names what it holds.
     written_type: Option<&'m str>,
     /// Whether it's a parameter, which may be one of `calls::PLACEHOLDERS`, as in `dot(a, b)`.
@@ -103,7 +77,6 @@ fn block_names<'m>(stmts: &'m [Stmt], found: &mut Vec<Named<'m>>) {
         name,
         kind: Kind::Value,
         span,
-        local: true,
         written_type: None,
         parameter: false,
     };
@@ -155,7 +128,6 @@ fn top_level<'m>(module: &'m Module, found: &mut Vec<Named<'m>>) {
         name,
         kind,
         span,
-        local: false,
         written_type: None,
         parameter: false,
     };
@@ -186,7 +158,7 @@ fn top_level<'m>(module: &'m Module, found: &mut Vec<Named<'m>>) {
 
 /// What's wrong with a name, if anything.
 fn judge(named: &Named<'_>) -> Option<Lint> {
-    let Named { name, kind, span, local, written_type, parameter } = *named;
+    let Named { name, kind, span, written_type, parameter } = *named;
     // An operator method's name, like `+` or `[]`, isn't a name to judge.
     if name == "_" || !name.chars().all(|ch| ch.is_alphanumeric() || ch == '_') {
         return None;
@@ -197,9 +169,8 @@ fn judge(named: &Named<'_>) -> Option<Lint> {
     // first, as in `dot(a, b)`, so such a parameter's name is short enough.
     let placeholder = parameter && crate::calls::PLACEHOLDERS.contains(&name);
     let too_short = short.chars().count() == 1 || (short.chars().count() == 2 && !WORDS.contains(&short));
-    let (rule, message) = if local && BUILTINS.contains(&name) {
-        ("shadowed-builtin", format!("`{name}` hides the builtin of that name: call it something else"))
-    } else if too_short && !SHORT_ENOUGH.contains(&name) && !named_for_its_type && !placeholder {
+    let (rule, message) = if too_short && !SHORT_ENOUGH.contains(&name) && !named_for_its_type && !placeholder
+    {
         ("short-name", format!("`{name}` is too short to say what it is: write a word"))
     } else {
         let (written, how) = match kind {
@@ -280,7 +251,6 @@ pub(crate) fn of(module: &Module, sources: &Sources) -> Vec<Lint> {
                 name: &param.name,
                 kind: Kind::Value,
                 span: param.span,
-                local: true,
                 written_type: param.ty.as_ref().map(|ty| ty.name.as_str()),
                 parameter: true,
             })
@@ -292,7 +262,6 @@ pub(crate) fn of(module: &Module, sources: &Sources) -> Vec<Lint> {
             name,
             kind: Kind::Value,
             span: *span,
-            local: true,
             written_type: None,
             parameter: false,
         }));

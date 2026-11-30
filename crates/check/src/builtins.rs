@@ -50,6 +50,47 @@ const BUILTINS: [(&str, usize, usize); 33] = [
     ("zip", 2, 2),
 ];
 
+/// Whether nothing a program declares can take `name`: see [`RESERVED`].
+pub fn reserved_name(name: &str) -> bool {
+    RESERVED.contains(&name)
+}
+
+/// The names nothing a program declares can take, a local, a parameter, a function, a type or a
+/// constant: the builtins a program reaches for most, the built-in types with the sized numbers,
+/// and `case`, which starts an arm under `except why:`. Each is refused with a name to take
+/// instead. The builtins that are plain words, as `round` and `all`, stay free (#2819).
+const RESERVED: [&str; 29] = [
+    "len",
+    "abs",
+    "sum",
+    "sorted",
+    "min",
+    "max",
+    "range",
+    "enumerate",
+    "zip",
+    "int",
+    "float",
+    "bool",
+    "str",
+    "bytes",
+    "list",
+    "dict",
+    "set",
+    "array",
+    "i8",
+    "i16",
+    "i32",
+    "i64",
+    "u8",
+    "u16",
+    "u32",
+    "u64",
+    "f32",
+    "f64",
+    "case",
+];
+
 /// The names of the functions the language provides everywhere, called bare, as `round` and `len`.
 pub(crate) fn names() -> impl Iterator<Item = &'static str> {
     ["len", "abs"].into_iter().chain(BUILTINS.iter().map(|(name, ..)| *name))
@@ -1327,5 +1368,31 @@ mod declared {
             }
         }
         assert!(wrong.is_empty(), "declarations that aren't what the checker has:\n{}", wrong.join("\n"));
+    }
+}
+
+#[cfg(test)]
+mod tiers {
+    use super::{RESERVED, names};
+
+    /// The builtins a program may name its own things after, as `for round in range(3):`: plain words,
+    /// which a local hides only in its own function.
+    const FREE: [&str; 7] = ["all", "any", "copy", "parallel", "repr", "reversed", "round"];
+
+    /// Names from before, known only to say what's written now: `copy` for `replace`, and a
+    /// failure handled at its call for `Ok` and `Err`.
+    const GONE: [&str; 3] = ["replace", "Ok", "Err"];
+
+    /// Every builtin is reserved, free or gone, and none is two of them, so one added later has
+    /// to be put in one, and `docs/language.md` lists both.
+    #[test]
+    fn every_builtin_is_reserved_or_free() {
+        for name in names() {
+            let tiers = [RESERVED.contains(&name), FREE.contains(&name), GONE.contains(&name)];
+            assert_eq!(tiers.iter().filter(|tier| **tier).count(), 1, "`{name}` is in {tiers:?}");
+        }
+        for name in FREE {
+            assert!(names().any(|builtin| builtin == name), "`{name}` isn't a builtin");
+        }
     }
 }

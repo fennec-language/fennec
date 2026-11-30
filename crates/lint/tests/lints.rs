@@ -55,7 +55,7 @@ fn found(source: &str) -> Result<Vec<Lint>, String> {
 }
 
 /// The rules about names, which most tests' short names would set off: `name_rules` has them.
-const NAME_RULES: [&str; 3] = ["short-name", "naming-case", "shadowed-builtin"];
+const NAME_RULES: [&str; 2] = ["short-name", "naming-case"];
 
 /// The rule about parameters, which most tests' small functions would set off: `fixed_params`
 /// makes its fixes.
@@ -1236,13 +1236,15 @@ fn a_parameter_saying_only_which_comes_first_is_short_enough() {
     assert_eq!(name_rules("def area(e: int) -> int:\n    return e\n"), ["short-name"], "nor is any letter");
 }
 
+/// A builtin's name the checker leaves free, as `round` or `all`, is a name like any other: the
+/// checker refuses the reserved ones, and lint has no list of its own (#2819).
 #[test]
-fn a_local_named_like_a_builtin_is_flagged() {
-    assert_eq!(
-        name_rules("def count_them(items: list[int]) -> int:\n    sum = 0\n    return sum\n"),
-        ["shadowed-builtin"]
-    );
-    assert_eq!(name_rules("def count_them(range: int) -> int:\n    return range\n"), ["shadowed-builtin"]);
+fn a_local_named_after_a_free_builtin_is_a_name_like_any_other() {
+    for name in ["all", "any", "copy", "parallel", "repr", "reversed", "round"] {
+        let source =
+            format!("def count_them(items: list[int]) -> int:\n    {name} = len(items)\n    return {name}\n");
+        assert_eq!(name_rules(&source), Vec::<&str>::new(), "{name}");
+    }
 }
 
 #[test]

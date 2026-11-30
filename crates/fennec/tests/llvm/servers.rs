@@ -522,13 +522,13 @@ def main(net: Net, stdout: Stdout):
 
 /// The address this machine would send from to reach the network: one of its own that isn't
 /// loopback. A UDP socket's `connect` only picks the route, and sends nothing.
-fn this_machines_other_address() -> std::net::IpAddr {
-    let socket = std::net::UdpSocket::bind(("0.0.0.0", 0)).unwrap();
+fn this_machines_other_address() -> std::io::Result<std::net::IpAddr> {
+    let socket = std::net::UdpSocket::bind(("0.0.0.0", 0))?;
     // 192.0.2.1 is kept for documentation (RFC 5737), so nothing's there to hear it.
-    socket.connect(("192.0.2.1", 9)).expect("this machine has no route to the network");
-    let address = socket.local_addr().unwrap().ip();
+    socket.connect(("192.0.2.1", 9))?;
+    let address = socket.local_addr()?.ip();
     assert!(!address.is_loopback() && !address.is_unspecified(), "no address but loopback: {address}");
-    address
+    Ok(address)
 }
 
 /// A UDP socket on port 0 is a client, bound to every address: it sends to this machine's
@@ -542,7 +542,7 @@ fn a_udp_client_reaches_the_network_and_a_udp_server_only_this_machine_natively(
     if !ready() {
         return Ok(());
     }
-    let other = this_machines_other_address().to_string();
+    let other = this_machines_other_address()?.to_string();
     let port = std::net::UdpSocket::bind(("0.0.0.0", 0))?.local_addr()?.port().to_string();
     let source = "from std.net import NetError, UdpSocket
 

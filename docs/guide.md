@@ -86,7 +86,7 @@ def main(stdout: Stdout, fs: Fs, args: Args):
     stdout.print(f"saving {folder}")
 ```
 
-There's no global `print`, and no way to reach the disk or the network without being handed `Fs` or `Net`. The others are `Clock`, `Entropy`, `Stdin`, `Env` and `Process`. Tests get fakes of each, below.
+There's no global `print`, and no way to reach the disk or the network without being handed `Fs` or `Net`. The others are `Stderr`, `Stdin`, `Env`, `Clock`, `Entropy`, `Process` and `Signals`. Tests get fakes of each, below.
 
 When a function deep in a program starts needing one, write it by its usual name, like `fs`, and run `fennec fix`. It gives that function an `fs: Fs` parameter, passes `fs` at each call, and does the same for each caller, up to the first one that already has an `Fs`, or a test. It changes nothing when a function in the chain is a method or is passed around as a value, and leaves the error for you.
 
@@ -131,7 +131,7 @@ def main(net: Net, env: Env, entropy: Entropy, stdout: Stdout) fails NetError:
 - **Settings are plain values.** Each `main` reads what it needs, from `Env`, literals or a file, and builds a `Config` it hands down. Nothing below `main` reads `Env`, and a test builds a `Config` itself.
 - **A program is only a `main`.** There's no conditional compilation of any kind: no `cfg`, no feature flags, no profiles, nothing that picks code for a place. What's checked while you edit is what ships.
 
-Not built yet: today a kit has one `main`, in `src/main.fen`.
+Not built yet: `entries/`, and `kit.lock`'s record of what each program takes. Until they are, a kit has one program, `src/main.fen`.
 
 `main` ends the program. Failing out of it prints the failure to stderr and exits with code 1, and `def main(...) -> int:` exits with the `int` it gives back. There's no `exit()`.
 
@@ -270,7 +270,7 @@ def hash_of(index: shared dict[str, Entry], path: str) -> str?:
 - `lock x as s:` reads, and `lock x as ref s:` changes. Any way out of the block releases it.
 - A crash inside `lock x as ref` puts back what the block changed, so nobody sees half a change.
 - Don't wait inside a lock, on the network or a channel. Wait first, then lock.
-- Two values locked together go in one `lock`: `lock source, target as ref payer, ref payee:`. A `lock` inside another is refused for now.
+- Two values locked together go in one `lock`: `lock source, target as ref payer, ref payee:`. A `lock` inside another is a compile error, however many calls down it's taken: take them together in one.
 - There's no global state. A `shared` value is made in a function, usually `main`, as `shared index = dict[str, Entry]()`.
 
 ## `parallel` over data
@@ -487,7 +487,7 @@ test "a hash names its content" for text: str:
 
 | Command | What it does |
 |---|---|
-| `fennec run` | Runs the tests a change affects, then the kit's `main`. Arguments after the path go to `main`: `fennec run . src`. `fennec run seed` runs `entries/seed.fen`, once that's built |
+| `fennec run` | Runs the tests a change affects, then the kit's `main`. Arguments after the path go to `main`: `fennec run . src`. |
 | `fennec run --no-test` | Runs it without the tests first |
 | `fennec test` | Runs the kit's tests, skipping unchanged ones that passed. `--all` runs every one |
 | `fennec build` | Makes a native program. `--release` optimizes the whole program as one, and `-o hoard` names it |

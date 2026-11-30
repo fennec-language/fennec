@@ -16,7 +16,7 @@ description: What Fennec does today, what's being built next, and the design que
 - `fennec test`, which skips tests that passed and whose code hasn't changed, with property tests and fake capabilities. `fennec bench` for `bench` blocks.
 - `fennec new`, `fennec init`, `fennec fmt`, `fennec check`, `fennec lint` and `fennec fix`, with JSON output for agents, and a language server.
 - On Linux, `fennec build --release` makes one static program that needs nothing from the machine.
-- Kits: a folder with a `kit.toml`, whose files import from each other.
+- Kits: a folder with a `kit.toml`, whose files import from each other and from the kits it depends on, from git or a path.
 
 **The language**
 
@@ -59,16 +59,15 @@ description: What Fennec does today, what's being built next, and the design que
 
 ## Next up
 
-- **More game math.** 32-bit math types, and `Simd` for when a loop must use vectors.
+- **`Simd`,** for when a loop must use vectors.
 - **Wrapped C libraries for games.** Windows, input, audio and graphics, wrapped by the Fennec project behind safe APIs. Your own code never needs `unsafe`, because there isn't any.
 - **Debug info and stack traces,** so a failure shows the calls that led to it.
 - **The rest of the sized numbers:** a `u64` literal above the largest `int`, and packed layout.
-- **Kit dependencies and [the Den](/den/),** Fennec's registry for kits. Kits from git or a path are already pinned in `kit.lock` by `fennec update`, and importing from them is next.
+- **[The Den](/den/),** Fennec's registry for kits. Kits from git or a path already work, pinned in `kit.lock` by `fennec update`.
 - **Cross-compiling and WebAssembly.**
 
 ## Next: speed and builds
 
-- Everything on LLVM, and the JIT and the interpreter are gone. What didn't build natively is at zero, the test fake network is in the runtime, constants have a small evaluator in the compiler, fuzzing checks against pinned outputs and native builds, and the commit before removal has a tag. The JIT is gone, native programs carry no interpreter, and `fennec` runs nothing on one. The interpreter's code is deleted too. The website's playground is removed for now, and returns once the self-hosted compiler can compile in the browser.
 - Every kernel at 110% of its hand-written Rust twin. The [benchmarks](/benchmarks/) show where each one stands.
 - A shared cache that only trusted builds can write to, checked by a clean rebuild in CI.
 - `math.fma(a, b, c)`, rounded once. Float sums and `math.dot` already add in one fixed pattern.

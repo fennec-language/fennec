@@ -303,6 +303,7 @@ jobs:
       TEST: ${{ inputs.test }}
       OS: ${{ inputs.os }}
       TIMES: ${{ inputs.times }}
+      SHARES: ${{ inputs.shares }}
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -310,6 +311,14 @@ jobs:
           path: shares
       - name: Add up every share's runs
         run: |
+          # Several artifacts come down each in a folder of its own name, but just one comes down
+          # straight into shares/, so that one is put in a folder like the rest. Which share it
+          # was is known only when there was one.
+          if [ -f shares/counts ]; then
+            mv shares one
+            mkdir shares
+            if [ "$SHARES" -eq 1 ]; then mv one shares/repeat-1; else mv one shares/repeat-only; fi
+          fi
           ran=0
           failed=0
           for counts in shares/*/counts; do

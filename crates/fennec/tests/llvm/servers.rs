@@ -505,14 +505,14 @@ def heard(net: Net, host: str) -> str fails NetError:
                 return line else \"nothing\"
 
 def main(net: Net, stdout: Stdout):
-    for host in [\"127.0.0.1\", \"0.0.0.0\", \"192.0.2.1\"]:
+    for host in [\"127.0.0.1\", \"localhost\", \"0.0.0.0\", \"192.0.2.1\"]:
         said = heard(net, host) except why: why.message()
         stdout.print(f\"{host}: {said}\")
 ";
     prints_in_both_builds(
         "listen_host",
         source,
-        "127.0.0.1: hi\n0.0.0.0: hi\n192.0.2.1: `192.0.2.1` isn't an address of this machine\n",
+        "127.0.0.1: hi\nlocalhost: hi\n0.0.0.0: hi\n192.0.2.1: `192.0.2.1` isn't an address of this machine\n",
     )
 }
 

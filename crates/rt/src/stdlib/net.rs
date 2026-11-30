@@ -416,8 +416,11 @@ impl Fake {
                 listen_address(host, span)?;
                 self.listen(port_of(*port, span)?, has_certificate(certificate, span)?)
             }
-            ("_udp", []) => self.udp(0),
-            ("_udp", [Value::Int(port)]) => self.udp(port_of(*port, span)?),
+            ("_udp", [Value::Int(port), Value::Str(host)]) => {
+                let port = port_of(*port, span)?;
+                listen_address(host, span)?;
+                self.udp(port)
+            }
             ("_connect" | "_listen" | "_udp" | "script" | "requests", _) => return Err(wrong(method, span)),
             _ => return Err(no_method(&Value::Capability(Capability::Net), method, span)),
         };
@@ -867,10 +870,11 @@ pub(crate) fn real_net(
                 Err(failure) => Err(failure),
             }
         }
-        ("_udp", []) => udp(0),
-        // Native code keeps a named argument on the method's name.
-        ("_udp" | "_udp.port", [Value::Int(port)]) => udp(port_of(*port, span)?),
-        ("_connect" | "_connect.tls" | "_listen" | "_listen.tls" | "_udp" | "_udp.port", _) => {
+        ("_udp", [Value::Int(port), Value::Str(host)]) => {
+            let port = port_of(*port, span)?;
+            udp(port, listen_address(host, span)?)
+        }
+        ("_connect" | "_connect.tls" | "_listen" | "_listen.tls" | "_udp", _) => {
             return Err(wrong(method, span));
         }
         _ => return Err(no_method(&Value::Capability(Capability::Net), method, span)),
@@ -1155,7 +1159,7 @@ fn in_order<'a>(name: &'a str, args: &[Value]) -> (&'a str, Vec<Value>) {
     let params: &[&str] = match method {
         "_connect" => &["host", "port", "tls"],
         "_listen" => &["port", "host", "tls"],
-        "_udp" => &["port"],
+        "_udp" => &["port", "host"],
         _ => &[],
     };
     for param in params.iter().skip(plain.len()) {
@@ -1764,11 +1768,14 @@ fn bound(address: std::net::SocketAddr) -> std::io::Result<TcpListener> {
     Ok(socket.into())
 }
 
-/// The address a server listens on, from `host=`: `127.0.0.1`, this machine only, unless the
-/// program says otherwise, as `0.0.0.0` for every address it has (decided 2026-11-30). A name,
-/// even `localhost`, isn't one: what it stands for is up to the system, and could be an address
-/// the program didn't mean to open.
+/// The address a server or a UDP socket binds, from `host=`: `127.0.0.1`, this machine only,
+/// unless the program says otherwise, as `0.0.0.0` for every address it has (decided 2026-11-30).
+/// `localhost` is `127.0.0.1`, as people write it. Any other name isn't taken: what it stands for
+/// is up to the system, and could be an address the program didn't mean to open.
 fn listen_address(host: &str, span: Span) -> Result<std::net::IpAddr, Diagnostic> {
+    if host.eq_ignore_ascii_case("localhost") {
+        return Ok(std::net::Ipv4Addr::LOCALHOST.into());
+    }
     host.parse().map_err(|_| {
         Diagnostic::new(
             format!(
@@ -2125,7 +2132,7 @@ pub(crate) fn accepted_within(server: i64, limit: Option<Duration>) -> Result<i6
 /// A UDP socket on a port of its own: its handle and port.
 #[cfg(test)]
 pub(crate) fn udp_bound() -> (i64, u16) {
-    handle_and_port(&udp(0).ok().unwrap())
+    handle_and_port(&udp(0, std::net::Ipv4Addr::LOCALHOST.into()).ok().unwrap())
 }
 
 /// The next packet on a UDP socket, waiting no longer than `limit`.
@@ -2966,9 +2973,12 @@ pub(crate) fn drain_on_stop(server: i64) -> Option<u64> {
     })))
 }
 
-fn udp(port: u16) -> Result<Made, Failure> {
-    let socket = UdpSocket::bind(("0.0.0.0", port)).map_err(|error| match error.kind() {
+fn udp(port: u16, address: std::net::IpAddr) -> Result<Made, Failure> {
+    let socket = UdpSocket::bind((address, port)).map_err(|error| match error.kind() {
         ErrorKind::AddrInUse => Failure::Other(format!("port {port} is already in use")),
+        ErrorKind::AddrNotAvailable => {
+            Failure::Other(format!("`{address}` isn't an address of this machine"))
+        }
         _ => Failure::Other(error.to_string()),
     })?;
     let port = socket.local_addr().map_or(port, |address| address.port());
@@ -3463,13 +3473,24 @@ pub(crate) mod tests {
         address
     }
 
-    /// A server listens on `127.0.0.1` unless it's given `host=` (decided 2026-11-30): from
-    /// another address of this machine nothing reaches it, and with `host="0.0.0.0"` that address
-    /// does. A name, even `localhost`, isn't an address, and stops the program; an address that
-    /// isn't this machine's fails, saying so.
+    /// A server and a UDP socket bind `127.0.0.1` unless they're given `host=` (decided
+    /// 2026-11-30): from another address of this machine nothing reaches them, and with
+    /// `host="0.0.0.0"` that address does. `localhost` is `127.0.0.1`, any other name stops the
+    /// program, and an address that isn't this machine's fails, saying so.
     #[test]
     fn a_server_listens_on_this_machine_only_unless_its_given_a_host() {
         let other = this_machines_other_address();
+        let heard = |host: &str| {
+            let address = super::listen_address(host, Span::default()).unwrap();
+            let (handle, port) = super::handle_and_port(&udp(0, address).unwrap());
+            let sender = std::net::UdpSocket::bind(("0.0.0.0", 0)).unwrap();
+            sender.send_to(b"hi", (other, port)).unwrap();
+            let got = receive(handle, Some(std::time::Duration::from_secs(1))).is_ok();
+            close(handle);
+            got
+        };
+        assert!(!heard("127.0.0.1"), "a UDP socket on the default heard {other}");
+        assert!(heard("0.0.0.0"), "a UDP socket on `0.0.0.0` didn't hear {other}");
         let reached = |host: &str| {
             let address = super::listen_address(host, Span::default()).unwrap();
             let (handle, port) = super::handle_and_port(&super::listen(0, address, None).unwrap());
@@ -3487,10 +3508,11 @@ pub(crate) mod tests {
             (true, true),
             "with `host=\"0.0.0.0\"`, from {other} and from 127.0.0.1"
         );
-        let named = super::listen_address("localhost", Span::default()).unwrap_err();
+        assert_eq!(reached("localhost"), (false, true), "`localhost`, from {other} and from 127.0.0.1");
+        let named = super::listen_address("example.com", Span::default()).unwrap_err();
         assert_eq!(
             named.message,
-            "`localhost` isn't an address to listen on: give one like `\"127.0.0.1\"`, this machine only, or `\"0.0.0.0\"`, every address it has"
+            "`example.com` isn't an address to listen on: give one like `\"127.0.0.1\"`, this machine only, or `\"0.0.0.0\"`, every address it has"
         );
         let elsewhere = super::listen(0, "192.0.2.1".parse().unwrap(), None).map(drop);
         assert_eq!(elsewhere, Err(Failure::Other("`192.0.2.1` isn't an address of this machine".to_owned())));

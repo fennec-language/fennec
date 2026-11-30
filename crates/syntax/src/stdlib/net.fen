@@ -1,7 +1,7 @@
 ## `std.net`: the network, through the `Net` capability, which `main` names like `Fs`. Every
 ## call waits until it's done, with no `async`: a server gives each connection its own
 ## `parallel` task. `net.connect(host, port)` gives a `Connection` and `net.listen(port)` a
-## `Server`, on `127.0.0.1` unless `host="0.0.0.0"` opens it to the network, and
+## `Server`, on `127.0.0.1` unless `host="0.0.0.0"` opens it to the network, as for `net.udp`, and
 ## `server.serve(respond)` answers HTTP with a function. Connecting gives up after
 ## 30 seconds unless `timeout=` says otherwise.
 ##
@@ -235,8 +235,8 @@ export struct Net:
     ## and closed when it ends. It listens on `host`, an address of this machine: `127.0.0.1` by
     ## default, so only programs on this machine reach it. `host="0.0.0.0"` opens it to every
     ## address the machine has, which a server in a container, or behind a proxy on another machine,
-    ## needs. A name, even `"localhost"`, isn't an address, and stops the program. With `tls=`, each
-    ## connection is TLS, shown by that certificate.
+    ## needs. `"localhost"` is `127.0.0.1`, and any other name, which isn't an address, stops the
+    ## program. With `tls=`, each connection is TLS, shown by that certificate.
     ## Connections wait for the server to take them in a queue as long as the system allows:
     ## 4,096 by default on Linux, where connections past it wait, and may time out, until there's
     ## room, but 128 on macOS, where they're reset. `sudo sysctl kern.ipc.somaxconn=4096` raises
@@ -253,9 +253,11 @@ export struct Net:
         server.close()
 
     ## A UDP socket on `port`, or on a port the system picks for 0, lent for a `with` block and
-    ## closed when it ends.
-    def udp(self, port = 0) -> with UdpSocket fails NetError:
-        socket = self._udp(port=port)?
+    ## closed when it ends. It's bound to `host` as a server is: `127.0.0.1` by default, so it hears
+    ## only programs on this machine, and sends only to them. `host="0.0.0.0"` opens it to the
+    ## network, both ways.
+    def udp(self, port = 0, host = "127.0.0.1") -> with UdpSocket fails NetError:
+        socket = self._udp(port, host)?
         lend socket except:
             socket.close()
         socket.close()

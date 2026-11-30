@@ -75,7 +75,10 @@ test "narrowing an Fs again stays inside the first folder"(fs: Fs):
         "`saves/b.txt`: it's outside",
     )
     escaped = fs.only("saves").only("other")
-    assert io_failure(() => escaped.write_text("other/c.txt", "c")?).endswith("reach: nothing")
+    assert (
+        io_failure(() => escaped.write_text("other/c.txt", "c")?)
+        == "`other/c.txt`: it's outside what this Fs can reach"
+    )
 
 def main(stdout: Stdout, process: Process):
     echo = process.only("echo")

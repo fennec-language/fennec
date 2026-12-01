@@ -262,10 +262,22 @@ impl<'a> Analyzer<'_, 'a> {
         }
     }
 
-    /// Whether the `(` at `at` holds an arrow function's parameters: names up to the first `)`,
-    /// then `=>`.
+    /// Whether the `(` at `at` holds an arrow function's parameters: `=>` straight after the `)`
+    /// that closes it. Not after the first `)`: in `(() => 1,)`, that closes the arrow function's
+    /// own `()`, and the outer `(` is a tuple's.
     fn closes_before_arrow(&self, at: usize) -> bool {
-        let close = self.toks.iter().skip(at).position(|tok| tok.text == ")");
+        let mut depth = 0_usize;
+        let close = self.toks.iter().skip(at).position(|tok| {
+            if tok.kind != TokenKind::Punct {
+                return false;
+            }
+            match tok.text {
+                "(" | "[" | "{" => depth += 1,
+                ")" | "]" | "}" => depth = depth.saturating_sub(1),
+                _ => return false,
+            }
+            depth == 0
+        });
         close.is_some_and(|length| self.tok(at + length + 1).is_some_and(|next| next.text == "=>"))
     }
 

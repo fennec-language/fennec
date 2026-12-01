@@ -28,7 +28,23 @@ fn check_errors(source: &str, shown_as: &str) -> Option<String> {
         Ok(module) => module,
         Err(diagnostic) => return Some(diagnostic.render(shown_as, source)),
     };
-    let diagnostics = fennec_check::check_and_resolve(&mut module).err()?;
+    let diagnostics = if let Err(diagnostics) = fennec_check::check_and_resolve(&mut module) {
+        diagnostics
+    } else {
+        // Beside the checker's own, `fennec check` and a build hold a program to the rule on
+        // same-typed arguments side by side (`copy_rule`), so an example that breaks it doesn't
+        // build, whatever its `.err` says it does when it runs (fennec#2939).
+        let mut sources = fennec_syntax::Sources::new();
+        sources.add(shown_as, source);
+        let refused: Vec<fennec_syntax::Diagnostic> = fennec_lint::positional_arguments(&module, &sources)
+            .into_iter()
+            .map(|lint| fennec_syntax::Diagnostic { message: lint.message().to_owned(), ..lint.diagnostic })
+            .collect();
+        if refused.is_empty() {
+            return None;
+        }
+        refused
+    };
     let rendered: Vec<String> =
         diagnostics.iter().map(|diagnostic| diagnostic.render(shown_as, source)).collect();
     Some(rendered.join("\n"))

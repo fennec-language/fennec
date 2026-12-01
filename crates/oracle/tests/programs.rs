@@ -587,6 +587,32 @@ fn except_handles_the_failure_of_its_call() {
     );
 }
 
+/// A key a dict doesn't have stops the program with what compiled code says, wherever it's read,
+/// popped or changed in place, naming the key as it shows inside a collection.
+#[test]
+fn a_missing_key_says_the_dict_has_no_key() {
+    for (body, said_first) in [
+        ("ages = {'ann': 3}\n    stdout.print(ages['bo'])", "error: the dict has no key \"bo\"\n --> test.fen:3:18"),
+        (
+            "mut ages = {'ann': 3}\n    stdout.print(ages.pop('bo'))",
+            "error: the dict has no key \"bo\"\n --> test.fen:3:18",
+        ),
+        (
+            "mut ages = {'ann': 3}\n    ages['bo'] += 1\n    stdout.print(ages)",
+            "error: the dict has no key \"bo\"\n --> test.fen:3:5",
+        ),
+        (
+            "ages = {(1, 'a'): 3}\n    stdout.print(ages[(2, 'b')])",
+            "error: the dict has no key (2, \"b\")\n --> test.fen:3:18",
+        ),
+    ] {
+        let (printed, ended) = ran(&format!("def main(stdout: Stdout):\n    {body}\n"));
+        assert_eq!(printed, "", "{body}");
+        let Ended::Stopped(said) = ended else { panic!("{body}: {ended:?}") };
+        assert!(said.starts_with(said_first), "{body}: {said}");
+    }
+}
+
 #[test]
 fn a_failure_out_of_main_stops_the_program_with_exit_code_1() {
     let (printed, ended) = ran("

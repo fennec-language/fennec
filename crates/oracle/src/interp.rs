@@ -1416,7 +1416,7 @@ fn step_into<'v>(value: &'v Value, step: &Step, span: Span) -> Run<Reached<'v>> 
                 .get(at)
                 .map(|(_, value)| Reached::Inside(value))
                 .map_or_else(|| unsupported("a key"), Ok),
-            None => crash(format!("{} isn't a key here", plain_key(key)), span),
+            None => show::missing_key(key, span),
         },
         (Value::Cap(Cap::Args(given)), Step::At(Value::Int(at))) => {
             let at = position(*at, given.len(), span)?;
@@ -1451,7 +1451,7 @@ fn step_into_mut<'v>(value: &'v mut Value, step: &Step, span: Span, adding: bool
                     pairs.push((key.clone(), Value::Unit));
                     pairs.len() - 1
                 }
-                None => return crash(format!("{} isn't a key here", plain_key(key)), span),
+                None => return show::missing_key(key, span),
             };
             pairs.get_mut(at).map(|(_, value)| value).map_or_else(|| unsupported("a key"), Ok)
         }
@@ -1474,15 +1474,6 @@ pub(crate) fn find_key(pairs: &[(Value, Value)], key: &Value) -> Run<Option<usiz
         }
     }
     Ok(None)
-}
-
-/// A key as a message names it.
-fn plain_key(key: &Value) -> String {
-    match key {
-        Value::Str(text) => crate::text::quoted(text),
-        Value::Int(n) => n.to_string(),
-        other => other.kind().to_owned(),
-    }
 }
 
 /// Whether a loop's generator is made for the loop: a call's, as `for x in counts()?:` makes one,

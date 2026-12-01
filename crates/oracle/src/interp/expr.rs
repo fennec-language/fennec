@@ -651,7 +651,7 @@ impl Interp {
                     .nth(at)
                     .map(|(_, value)| value)
                     .map_or_else(|| crash("no key", span), Ok),
-                None => crash(format!("{} isn't a key here", self.repr(&key)?), span),
+                None => super::show::missing_key(&key, span),
             },
             // A type's own `def []`, read for its value: the `ref` form for an int position where
             // it has one, and otherwise the plain form, which may take another kind of key.

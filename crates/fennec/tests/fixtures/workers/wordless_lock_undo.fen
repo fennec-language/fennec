@@ -1,0 +1,70 @@
+# Under `lock ... as ref`, a list of structs with no fields is appended to, extended, inserted into
+# and more, then the block fails, or its task crashes: the list is as long as it was. Its items take
+# no words, and putting it back measured it by its words, so an append, an extend and an insert
+# stayed, 4, 6 and 7 items where it had 3, and turn after turn more (#2911).
+from std.concurrent import Crashed
+
+struct Marker:
+    pass
+
+struct Shelf:
+    marks: list[Marker]
+    turns: int
+
+error Stop:
+    which: int
+
+def changed(shelf: shared Shelf, which: int, limits: list[int]) fails Stop:
+    lock shelf as ref held:
+        held.turns += 1
+        match which:
+            case 0:
+                held.marks.append(Marker())
+            case 1:
+                held.marks.extend([Marker(), Marker()])
+            case 2:
+                held.marks.insert(1, Marker())
+            case 3:
+                _ = held.marks.pop()
+            case 4:
+                _ = held.marks.pop(0)
+            case 5:
+                held.marks.clear()
+            case 6:
+                held.marks = held.marks + [Marker()]
+            case 7:
+                for _ in range(40):
+                    held.marks.append(Marker())
+            case _:
+                held.marks.append(Marker())
+                held.marks.insert(0, Marker())
+                held.marks.extend(held.marks[1:])
+        # With `limits` of one item, this is past its end, and the task stops here.
+        held.turns += limits[1]
+        fail Stop(which=which)
+
+def runs(shelf: shared Shelf, which: int, limits: list[int]):
+    changed(shelf, which=which, limits=limits) except Stop():
+        return
+    return
+
+def in_a_task(shelf: shared Shelf, which: int) fails Crashed:
+    limits = [1]
+    with launch(() => runs(shelf, which=which, limits=limits))?:
+        pass
+    return
+
+def main(stdout: Stdout):
+    shared shelf = Shelf(marks=[Marker(), Marker(), Marker()], turns=0)
+    for which in range(9):
+        changed(shelf, which=which, limits=[1, 2]) except Stop():
+            lock shelf as held:
+                stdout.print("failed", which, len(held.marks), held.turns)
+    mut crashed = 0
+    for turn in range(60):
+        in_a_task(shelf, which=turn % 9) except Crashed():
+            crashed += 1
+    lock shelf as ref held:
+        stdout.print("crashed", crashed, len(held.marks), held.turns)
+        _ = held.marks.pop(0)
+        stdout.print("then", len(held.marks), held.marks)

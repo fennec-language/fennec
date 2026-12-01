@@ -71,6 +71,13 @@ pub fn hidden(field: &str) -> bool {
     field == LOCK || field == NOTES
 }
 
+/// Whether a struct's or a case's field is shown when the value is printed: not one the layout
+/// keeps for itself, and not a `_` one, private to its type's file, which printing would show to
+/// code anywhere.
+pub fn shown(field: &str) -> bool {
+    !hidden(field) && !field.starts_with('_')
+}
+
 impl Element {
     /// How many words one item takes.
     pub fn words(&self) -> usize {

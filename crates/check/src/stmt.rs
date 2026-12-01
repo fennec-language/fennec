@@ -262,6 +262,9 @@ impl FnCx<'_> {
             Some(fails) => self.expr_as(error, &fails),
             None => self.expr(error),
         };
+        // A failure leaves every block it's made in, so what a `with` lends can't go in one
+        // (fennec#2832).
+        self.lent_not_given(error, &ty, "fails with");
         if self.checker.is_error_type(&ty) || matches!(ty, Type::Errors(_)) {
             self.errors.push(ty);
         } else if ty != Type::Unknown {
@@ -437,6 +440,8 @@ impl FnCx<'_> {
             self.no_failing_generator_apart(&item, items.span);
             self.set_apart();
         }
+        // A `for ref` over text written in the source gives only such text (`literal.rs`).
+        let item = if is_mut && self.items_literal(iter) { Type::LiteralStr } else { item };
         self.bind_names(names, &item, is_mut, (iter.span, span));
         self.lent_loop(names, iter);
         self.stmts(body, false);
@@ -535,6 +540,7 @@ impl FnCx<'_> {
             self.item_type(&ty, items.span)
         };
         self.record(iter.span, &Type::iterator(Type::Tuple(vec![Type::Int, item_ty.clone()])));
+        let item_ty = if self.items_literal(items) { Type::LiteralStr } else { item_ty };
         self.forget_changed_in(body);
         let before = self.snapshot();
         self.push(false);

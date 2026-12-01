@@ -1358,11 +1358,8 @@ impl FnCx<'_> {
                     .with_help("write a loop, or give a value after `else`"),
             );
         }
-        if except && !matches!(self.checker.settled(&value), Type::Result(..) | Type::Unknown) {
-            self.nothing_to_except(&value, value_expr);
-        }
         if except {
-            self.not_after_a_call(value_expr, &value);
+            self.what_except_follows(&value, value_expr);
         }
         if except
             && let Type::Result(made, _) = self.checker.settled(&value)

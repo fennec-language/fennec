@@ -521,18 +521,7 @@ impl FnCx<'_> {
             if let (None, Some((_, param))) = (&arg.name, found)
                 && param.default.is_some()
             {
-                let message = format!("`{}` has a default, so it's passed by name", param.name);
-                let given = fennec_syntax::short_text(&arg.value).unwrap_or_else(|| "...".to_owned());
-                let start = Span { start: arg.value.span.start, end: arg.value.span.start };
-                self.error(
-                    Diagnostic::new(message, arg.value.span)
-                        .with_help(format!("write `{}={given}`", param.name))
-                        .with_hint(
-                            format!("write `{}=` before it", param.name),
-                            start,
-                            format!("{}=", param.name),
-                        ),
-                );
+                self.error(passed_by_name(&param.name, &arg.value));
             }
             // An arrow function passed for a function parameter receives its parameters' types,
             // as it does for a union's one function member.
@@ -1966,4 +1955,14 @@ fn sends(ty: &Type, method: &str) -> bool {
 /// Whether a method is one the language gives every error that doesn't write its own.
 pub(crate) fn is_errors_own(method: &str) -> bool {
     matches!(method, "message" | "notes" | "add_note" | "with_note")
+}
+
+/// An argument given by place for a parameter with a default, which is passed by name: said with
+/// the argument, as `times=3`, with the change that names it.
+fn passed_by_name(name: &str, given: &Expr) -> Diagnostic {
+    let shown = fennec_syntax::short_text(given).unwrap_or_else(|| "...".to_owned());
+    let start = Span { start: given.span.start, end: given.span.start };
+    Diagnostic::new(format!("`{name}` has a default, so it's passed by name"), given.span)
+        .with_help(format!("write `{name}={shown}`"))
+        .with_hint(format!("write `{name}=` before it"), start, format!("{name}="))
 }

@@ -26,6 +26,15 @@ impl FnCx<'_> {
         }
     }
 
+    /// What `except` follows, of type `ty`: something that can fail, or it's told it has nothing to
+    /// handle, and a call, or it's told where `except` goes.
+    pub(crate) fn what_except_follows(&mut self, ty: &Type, value: &Expr) {
+        if !matches!(self.checker.settled(ty), Type::Result(..) | Type::Unknown) {
+            self.nothing_to_except(ty, value);
+        }
+        self.not_after_a_call(value, ty);
+    }
+
     /// `except` after what isn't a call, as `total + f() except why:`, which can fail: it goes
     /// right after the call. What can't fail at all is told that instead, by `nothing_to_except`.
     pub(crate) fn not_after_a_call(&mut self, value: &Expr, ty: &Type) {
@@ -43,16 +52,14 @@ impl FnCx<'_> {
     /// Checks `value except ...` for what's only `except`'s, before its block is checked as an
     /// `else` block is.
     pub(crate) fn except_rules(&mut self, value: &Expr, handler: &Expr) {
-        match &value.kind {
-            ExprKind::Call { .. } => {}
-            ExprKind::Else { .. } => self.error(
+        // `except` after what isn't a call is said once its value is known, by `not_after_a_call`:
+        // what can't fail is told only that.
+        if let ExprKind::Else { .. } = &value.kind {
+            self.error(
                 Diagnostic::new("`except` and `else` don't go on one line", value.span).with_help(
                     "handle the failure on a line of its own, as `found = f() except why:`, then the `None`, as `x = found else ...`",
                 ),
-            ),
-            // Said once its value is known, by `not_after_a_call`: what can't fail is told only
-            // that.
-            _ => {}
+            );
         }
         let Some((name, body)) = handler.failure_named() else { return };
         if let Some((subject, arms)) = arms_under(name, body) {

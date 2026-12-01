@@ -1156,6 +1156,43 @@ fn cased_param<'p>(arg: &Arg, params: &'p [Type], position: &mut usize) -> Optio
     params.get(*position - 1).filter(|param| cased || sized(param))
 }
 
+/// A built-in method called with too many or too few arguments: how many it takes, and, for one
+/// that takes none, the call without them, with the change that takes them off.
+fn method_arity(
+    (object, name): (&Expr, &str),
+    (least, most): (usize, usize),
+    args: &[Arg],
+    span: Span,
+) -> Diagnostic {
+    let words = |n: usize| match n {
+        0 => "no".to_owned(),
+        1 => "one".to_owned(),
+        2 => "two".to_owned(),
+        3 => "three".to_owned(),
+        n => n.to_string(),
+    };
+    let takes = match (least, most) {
+        (0, 0) => "takes no arguments".to_owned(),
+        (1, 1) => "takes one argument".to_owned(),
+        (0, 1) => "takes up to one argument".to_owned(),
+        (least, most) if least == most => format!("takes {} arguments", words(least)),
+        (0, most) => format!("takes up to {} arguments", words(most)),
+        (least, most) => format!("takes {} to {} arguments", words(least), words(most)),
+    };
+    let found = Diagnostic::new(format!("`{name}` {takes}"), span);
+    let given = args.first().zip(args.last()).filter(|_| args.iter().all(|arg| arg.name.is_none()));
+    match (most, fennec_syntax::short_text(object), given) {
+        (0, Some(shown), Some((opening, closing))) => {
+            found.with_help(format!("write `{shown}.{name}()`")).with_hint(
+                "take the arguments off",
+                Span { start: opening.value.span.start, end: closing.value.span.end },
+                "",
+            )
+        }
+        _ => found,
+    }
+}
+
 #[cfg(test)]
 mod declared {
     //! What std declares the engines provide, held to the checker's tables, so a method's
@@ -1371,42 +1408,5 @@ mod declared {
             }
         }
         assert!(wrong.is_empty(), "declarations that aren't what the checker has:\n{}", wrong.join("\n"));
-    }
-}
-
-/// A built-in method called with too many or too few arguments: how many it takes, and, for one
-/// that takes none, the call without them, with the change that takes them off.
-fn method_arity(
-    (object, name): (&Expr, &str),
-    (least, most): (usize, usize),
-    args: &[Arg],
-    span: Span,
-) -> Diagnostic {
-    let words = |n: usize| match n {
-        0 => "no".to_owned(),
-        1 => "one".to_owned(),
-        2 => "two".to_owned(),
-        3 => "three".to_owned(),
-        n => n.to_string(),
-    };
-    let takes = match (least, most) {
-        (0, 0) => "takes no arguments".to_owned(),
-        (1, 1) => "takes one argument".to_owned(),
-        (0, 1) => "takes up to one argument".to_owned(),
-        (least, most) if least == most => format!("takes {} arguments", words(least)),
-        (0, most) => format!("takes up to {} arguments", words(most)),
-        (least, most) => format!("takes {} to {} arguments", words(least), words(most)),
-    };
-    let found = Diagnostic::new(format!("`{name}` {takes}"), span);
-    let given = args.first().zip(args.last()).filter(|_| args.iter().all(|arg| arg.name.is_none()));
-    match (most, fennec_syntax::short_text(object), given) {
-        (0, Some(shown), Some((first, last))) => {
-            found.with_help(format!("write `{shown}.{name}()`")).with_hint(
-                "take the arguments off",
-                Span { start: first.value.span.start, end: last.value.span.end },
-                "",
-            )
-        }
-        _ => found,
     }
 }

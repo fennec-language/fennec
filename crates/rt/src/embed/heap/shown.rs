@@ -317,7 +317,7 @@ fn enum_case(
         out.push(')');
     } else {
         let _ = write!(out, "{}.{case}", shown_type_name(type_name(name)));
-        if fields.iter().any(|(field, _)| !crate::packed::hidden(field)) {
+        if fields.iter().any(|(field, _)| crate::packed::shown(field)) {
             named_fields(state, fields, words, out);
         }
     }
@@ -328,8 +328,9 @@ fn named_fields(state: &State, fields: &Fields, words: &mut dyn Iterator<Item = 
     out.push('(');
     let mut first = true;
     for (field, element) in fields {
-        // A field the layout keeps for itself, like an error's notes, is passed over unseen.
-        if crate::packed::hidden(field) {
+        // A field the layout keeps for itself, like an error's notes, and a `_` one are passed
+        // over unseen.
+        if !crate::packed::shown(field) {
             (&mut *words).take(element.words()).for_each(drop);
             continue;
         }

@@ -262,6 +262,9 @@ impl FnCx<'_> {
             Some(fails) => self.expr_as(error, &fails),
             None => self.expr(error),
         };
+        // A failure leaves every block it's made in, so what a `with` lends can't go in one
+        // (fennec#2832).
+        self.lent_not_given(error, &ty, "fails with");
         if self.checker.is_error_type(&ty) || matches!(ty, Type::Errors(_)) {
             self.errors.push(ty);
         } else if ty != Type::Unknown {

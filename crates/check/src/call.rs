@@ -574,7 +574,7 @@ impl FnCx<'_> {
             if param.is_mut && arg.is_mut {
                 // What it was declared to hold, however it's narrowed here: the checker takes back
                 // what it knows of it after the call (`narrow_after_ref`).
-                let declared = self.declared_place(&arg.value).unwrap_or_else(|| ty.clone());
+                let declared = self.declared_ref(&arg.value).unwrap_or_else(|| ty.clone());
                 self.check_ref_holds_the_same(function, param, &declared, arg.value.span);
             }
         }
@@ -642,6 +642,13 @@ impl FnCx<'_> {
             }
             (false, false) => {}
         }
+    }
+
+    /// What a place passed with `ref` was declared to hold, as `declared_place` says, or a
+    /// `list[LiteralStr]`, as a `Template`'s pieces are, which a function taking a `list[str]`
+    /// could put any text in (`literal.rs`).
+    fn declared_ref(&mut self, place: &Expr) -> Option<Type> {
+        self.declared_place(place).or_else(|| self.stored_type(place).filter(Type::has_literal))
     }
 
     /// Checks an argument's type fits its parameter.
@@ -1324,6 +1331,15 @@ impl FnCx<'_> {
     fn call_method(&mut self, call: &MethodCall<'_>, receiver: &Type, method_key: (&str, bool)) -> Type {
         let MethodCall { object, method, types, args, span } = *call;
         let (key, takes_self) = method_key;
+        // A `ref self` method on a `list[LiteralStr]`, as `extend`, puts in only what the list
+        // was declared to hold (`literal.rs`), though reading it gives a `list[str]`.
+        let changes =
+            self.checker.program.functions.get(key).is_some_and(|entry| {
+                entry.def.params.first().is_some_and(|param| param.is_self && param.is_mut)
+            });
+        let stored = if changes { self.stored_type(object).filter(Type::has_literal) } else { None };
+        let stored = stored.map(|stored| self.checker.settled(&stored));
+        let receiver = stored.as_ref().unwrap_or(receiver);
         self.note_lock_call(key, method, span);
         self.locks_again(object, receiver, &format!("calling `{method}`"));
         self.method_on_holder(object, receiver, method);

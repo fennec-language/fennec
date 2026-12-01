@@ -172,6 +172,10 @@ pub(crate) struct Shared {
     /// Whether standard error is left unwritten, as it is on every run but the first of a
     /// program whose tasks' messages are tried in each order.
     pub(crate) quiet: std::sync::atomic::AtomicBool,
+    /// The arguments the program was given, without its own name.
+    pub(crate) args: Arc<[String]>,
+    /// Its standard input, and how much of it has been read.
+    pub(crate) stdin: Mutex<(Arc<[u8]>, usize)>,
 }
 
 impl Shared {
@@ -199,6 +203,8 @@ impl Shared {
             slept: AtomicU64::new(0),
             sched: actors::Sched::default(),
             quiet: std::sync::atomic::AtomicBool::new(false),
+            args: Arc::clone(&workdir.args),
+            stdin: Mutex::new((Arc::clone(&workdir.stdin), 0)),
         }
     }
 
@@ -375,14 +381,15 @@ impl Interp {
         }
     }
 
-    /// Runs `main`, with standard output, empty arguments and input, and the file system.
+    /// Runs `main`, with standard output, the arguments and input the run was given, and the
+    /// file system.
     pub(crate) fn run_main(&mut self) -> MainEnded {
         let main = self.program.main;
         let mut given = Vec::new();
         for param in &main.params {
             let cap = match param.ty.as_ref().map(|ty| ty.name.as_str()) {
                 Some("Stdout") => Cap::Stdout,
-                Some("Args") => Cap::Args,
+                Some("Args") => Cap::Args(Arc::clone(&self.shared.args)),
                 Some("Stdin") => Cap::Stdin,
                 Some("Fs") => Cap::Fs(Reach { folders: None, read_only: false }),
                 Some("Stderr") => Cap::Stderr,
@@ -1369,9 +1376,9 @@ fn step_into<'v>(value: &'v Value, step: &Step, span: Span) -> Run<Reached<'v>> 
                 .map_or_else(|| unsupported("a key"), Ok),
             None => crash(format!("{} isn't a key here", plain_key(key)), span),
         },
-        (Value::Cap(Cap::Args), Step::At(Value::Int(at))) => {
-            position(*at, 0, span)?;
-            unsupported("an argument")
+        (Value::Cap(Cap::Args(given)), Step::At(Value::Int(at))) => {
+            let at = position(*at, given.len(), span)?;
+            Ok(Reached::Made(Value::Str(given.get(at).cloned().map(Text::from).unwrap_or_default())))
         }
         (Value::Table(table), Step::At(Value::Id(id))) => {
             match table.find(*id).and_then(|at| table.slots.get(at)).and_then(|slot| slot.item.as_ref()) {

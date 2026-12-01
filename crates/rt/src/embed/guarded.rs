@@ -673,6 +673,9 @@ pub(super) fn free_table(state: &mut State, cell: u64) {
         },
         Held::Taken => return,
     };
+    if state.heap.counting() || super::aot::auditing() {
+        super::aot::left_in_a_table(cell, &unreached(state, &table, vec![cell]));
+    }
     let mut handles = Vec::new();
     for block in table.into_blocks() {
         let mut places = Vec::new();
@@ -686,6 +689,29 @@ pub(super) fn free_table(state: &mut State, cell: u64) {
     for handle in handles {
         release_handle(state, handle);
     }
+}
+
+/// The blocks in a `shared` value's table that nothing reaches from `roots`: its own block. Each is a block the value no longer holds that was
+/// never freed. The table goes whole, so without this, what it was left holding would go unseen, by
+/// the run's counts and its heap audit alike, however much it grew while the value lived (#2768).
+fn unreached(state: &State, table: &Table, roots: Vec<u64>) -> Vec<u64> {
+    let mut reached = std::collections::HashSet::new();
+    let mut walk = roots;
+    // What freeing a block lets go of, as the heap audit reads it: strings a struct holds in its
+    // header words too, which a copy's places leave out.
+    while let Some(address) = walk.pop() {
+        if !reached.insert(address) {
+            continue;
+        }
+        let Some(block) = usize::try_from(address).ok().and_then(|at| table.get(at)) else { continue };
+        super::heap::children_into(state, block, &mut walk);
+    }
+    table
+        .all()
+        .filter(|block| !super::heap::is_never_freed(block))
+        .map(|block| block.as_ptr().addr() as u64)
+        .filter(|address| !reached.contains(address))
+        .collect()
 }
 
 /// Forgets each `shared` value whose table goes with this heap, at the end of a run whose heap is freed

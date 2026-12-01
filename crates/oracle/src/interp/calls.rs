@@ -551,6 +551,33 @@ impl Interp {
         }
     }
 
+    /// `pack.Unpacker.of(data)`: a function, or a case, of a type named through the module it's
+    /// from, run from its own source, as `Unpacker.of(data)` is when the type is imported by name.
+    /// `None` when `object` isn't such a type.
+    fn module_type_target(&self, object: &'static Expr, name: &str) -> Run<Option<Target>> {
+        let ExprKind::Attr { object: module, name: ty, optional: false } = &object.kind else {
+            return Ok(None);
+        };
+        let ExprKind::Name(module) = &module.kind else { return Ok(None) };
+        if self.is_bound(module) {
+            return Ok(None);
+        }
+        let Some(from) = self.program.imported.get(module, object.span) else { return Ok(None) };
+        let Some(owner) = self.program.from_std.get(&format!("{from}.{ty}")).cloned() else {
+            return Ok(None);
+        };
+        let Some(declared) = self.program.types.get(owner.as_str()) else { return Ok(None) };
+        if declared.def.cases.iter().any(|case| case.name == name) {
+            return Ok(Some(Target::Construct { ty: owner, case: Some(name.to_owned()) }));
+        }
+        match self.program.method(&owner, name) {
+            Some(def) if !def.takes_self() => {
+                Ok(Some(Target::Def { def, parent: None, receiver: None, types: Bound::new() }))
+            }
+            _ => unsupported(format!("`{module}.{ty}.{name}`")),
+        }
+    }
+
     /// `object.name(...)`: a method, a type's own function or case, or `None` when `object` is a
     /// missing value in a chain an `else` ends, so nothing's called.
     fn attr_target(
@@ -611,24 +638,8 @@ impl Interp {
             }
             return unsupported(format!("`{owner}.{name}`"));
         }
-        // `pack.Unpacker.of(data)`: a function of a type named through the module it's from, run
-        // from its own source, as `Unpacker.of(data)` is when the type is imported by name.
-        if let ExprKind::Attr { object: module, name: ty, optional: false } = &object.kind
-            && let ExprKind::Name(module) = &module.kind
-            && !self.is_bound(module)
-            && let Some(from) = self.program.imported.get(module, object.span)
-            && let Some(owner) = self.program.from_std.get(&format!("{from}.{ty}")).cloned()
-            && let Some(declared) = self.program.types.get(owner.as_str())
-        {
-            if declared.def.cases.iter().any(|case| case.name == name) {
-                return Ok(Some(Target::Construct { ty: owner, case: Some(name.to_owned()) }));
-            }
-            return match self.program.method(&owner, name) {
-                Some(def) if !def.takes_self() => {
-                    Ok(Some(Target::Def { def, parent: None, receiver: None, types: Bound::new() }))
-                }
-                _ => unsupported(format!("`{module}.{ty}.{name}`")),
-            };
+        if let Some(target) = self.module_type_target(object, name)? {
+            return Ok(Some(target));
         }
         // `std.collections.Deque()`, through `import std.collections`, which binds `std`.
         if let Some(dotted) = dotted(object)

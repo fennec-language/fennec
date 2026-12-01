@@ -195,10 +195,13 @@ impl<'a> Analyzer<'_, 'a> {
     }
 
     /// Whether a name is acting as a soft keyword: `case` in a match, `where` after a
-    /// field's type, or `match` starting a match.
+    /// field's type, `match` starting a match, or `fails` after a value.
     fn soft_keyword(&self, at: usize, word: &str, after_operand: bool, block: BlockKind) -> bool {
         match word {
             "case" => at == 0 && block == BlockKind::MatchBody,
+            // After a value, `fails` says what an assert's call fails with, or a function's type
+            // what it fails with, so a variant after it, `fails .Missing(...)`, is no field of it.
+            "fails" => after_operand,
             "where" => after_operand && self.stack.is_empty() && block == BlockKind::TypeBody,
             // As the parser has it: a match starts only where a whole expression does, so after an
             // operator, as in `a == match[i]`, it's a name.

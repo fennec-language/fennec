@@ -15,7 +15,7 @@
 from std import json
 from std.concurrent import Worded
 from std.crypto import Secret
-from std.intrinsics import report, stop, text_byte, text_part, text_same_at, text_size
+from std.intrinsics import bytes_push_bytes, report, stop, text_byte, text_part, text_same_at, text_size
 from std.log import Log
 from std.url import decode_query, unquote
 
@@ -668,10 +668,8 @@ enum BodyRead:
     Read(body: bytes)
     Refused(status: int, reason: str)
 
-## A request's body, as long as its `content-length`, `written`, says. It's read whole into room
-## made once at its size, after taking its share of the room every server's bodies have: past
-## 256 MiB held at once it's refused unread, so many clients each sending a big body at once can't
-## take the program's memory.
+## A request's body, as long as its `content-length`, `written`, says, read a piece at a time
+## under the room every server's bodies have, as `read_pieces` reads it.
 def read_body(connection: Connection, written: str, timeout: Duration) -> BodyRead fails NetError:
     if not only_digits(written):
         return .Refused(status=400, reason="the content length isn't a number")
@@ -680,14 +678,49 @@ def read_body(connection: Connection, written: str, timeout: Duration) -> BodyRe
         reason="the content length isn't a number",
     )
     if length > MOST_BODY: return .Refused(status=413, reason="the body is too big")
-    if not connection._room_for_body(length):
-        return .Refused(
-            status=503,
-            reason="the server is reading as many bodies as it holds at once: try again",
-        )
-    body = connection._body(length, timeout=timeout)?
-    if len(body) < length: return .Refused(status=400, reason="the body ended early")
-    return .Read(body=body)
+    mut body = bytes([])
+    pieces = read_pieces(connection, ref body, length, timeout)?
+    match pieces:
+        case .All:
+            return .Read(body=body)
+        case .NoRoom:
+            return .Refused(status=503, reason=NO_ROOM_FOR_BODY)
+        case .Ended:
+            return .Refused(status=400, reason="the body ended early")
+
+## The most of a body read at once, and so the most room it takes for bytes that haven't come.
+BODY_PIECE = 65_536
+
+## What a body is refused with when the room every server's bodies have is taken.
+NO_ROOM_FOR_BODY = "the server is reading as many bodies as it holds at once: try again"
+
+## How reading part of a body went: all of it read, the room every server's bodies have taken
+## first, or the client stopped sending first.
+enum Pieces:
+    All
+    NoRoom
+    Ended
+
+## Reads `size` more bytes of a request's body onto `body`, a `BODY_PIECE` at a time. Before each
+## piece it takes room for the body so far and that piece, among every server's bodies: past
+## 256 MiB held at once it stops, so many clients each sending a big body at once can't take the
+## program's memory. The room counts what a client has sent, not what its head says is coming, so
+## heads that only name big lengths take next to none of it.
+def read_pieces(
+    connection: Connection,
+    ref body: bytes,
+    size: int,
+    timeout: Duration,
+) -> Pieces fails NetError:
+    mut left = size
+    while left > 0:
+        piece = min(left, BODY_PIECE)
+        if not connection._room_for_body(len(body) + piece): return .NoRoom
+        data = connection._body(piece, timeout=timeout)?
+        bytes_push_bytes(ref body, data)
+        if len(data) < piece: return .Ended
+        left -= piece
+    return .All
 
 ## The runtime's words for a line ended by a bare line feed, which it won't read.
 BARE_LINE_FEED = "a line ended without a carriage return"

@@ -4601,7 +4601,6 @@ pub(crate) mod tests {
         /// `net.get(timeout=3s)` took 32 s), and the server's against a client that does.
         #[test]
         fn a_handshake_that_drips_ends_at_its_timeout_on_either_side() {
-            use super::super::TlsServer as _;
             let timeout = Duration::from_secs(1);
             let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
             let port = listener.local_addr().unwrap().port();

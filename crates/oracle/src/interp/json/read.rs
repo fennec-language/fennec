@@ -12,7 +12,7 @@ use std::collections::HashMap;
 use fennec_check::Type;
 use fennec_syntax::{Expr, Span};
 
-use super::parse::{self, Entry, Node, cut_input, holds_too_big, is_float_text};
+use super::parse::{self, Entry, Node, cut_input, grouped, holds_too_big, is_float_text};
 use super::{Names, Options, SavedField, article, parse_error, spelled_as, type_name};
 use crate::interp::calls::ArgVal;
 use crate::interp::{Flow, Interp, Run, unsupported};
@@ -178,6 +178,13 @@ impl Interp {
                 }
             }
             (Type::Sized(fennec_check::Num::F32), _) => Err(reading.misfit("f32", node)),
+            (Type::Sized(fennec_check::Num::U64), _) => read_u64(node, reading, in_key),
+            // Read as an `int`, as std's `deserialize` for one does, and then it has to fit.
+            (Type::Sized(num), _) => {
+                let read = read_int(node, reading, in_key)?;
+                crate::interp::saving::sized_fits(*num, i128::from(read))
+                    .map_err(|message| says(format!("{} {message}", reading.here())))
+            }
             (Type::Bool, Node::Bool(truth)) => Ok(Value::Bool(*truth)),
             (Type::Bool, _) => Err(reading.misfit("bool", node)),
             (Type::Str | Type::LiteralStr, Node::Str(text)) => Ok(Value::Str(Text::from(text.clone()))),
@@ -662,7 +669,7 @@ fn wanted(ty: &Type) -> Run<String> {
     Ok(match ty {
         Type::Int | Type::Id(_) => "int".to_owned(),
         Type::Float => "float".to_owned(),
-        Type::Sized(fennec_check::Num::F32) => "f32".to_owned(),
+        Type::Sized(num) => num.name().to_owned(),
         Type::Bool => "bool".to_owned(),
         Type::Str | Type::LiteralStr => "str".to_owned(),
         Type::List(inner) => format!("list[{}]", type_name(inner)),
@@ -679,6 +686,36 @@ fn not_a_pair(reading: &Reading) -> Flow {
 }
 
 /// An int, written as one, or for a dict's key in quotes, as its plain digits.
+/// A u64, as std's `JsonReader.u64` reads one: plain digits, 19 or more of them and not starting
+/// with 0, read past the largest `int`; anything else read as an `int`, which says what's wrong
+/// with it, and then it can't be negative.
+fn read_u64(node: &Node, reading: &Reading, in_key: bool) -> Run<Value> {
+    let doesnt_fit = |shown: &str| {
+        says(format!("{} {shown} doesn't fit in u64, which holds 0 to 18446744073709551615", reading.here()))
+    };
+    if let Node::Number(number) = node
+        && number.len() >= 19
+        && !number.starts_with('0')
+        && number.bytes().all(|b| b.is_ascii_digit())
+    {
+        return match number.parse::<u64>() {
+            Ok(n) => Ok(Value::Sized(fennec_check::Num::U64, i128::from(n))),
+            // Only digits, but as many as it likes: past 40, its first 20 and its length.
+            Err(_) if number.len() > 40 => Err(doesnt_fit(&format!(
+                "{}… ({} digits)",
+                number.chars().take(20).collect::<String>(),
+                grouped(number.len())
+            ))),
+            Err(_) => Err(doesnt_fit(number)),
+        };
+    }
+    let n = read_int(node, reading, in_key)?;
+    if n < 0 {
+        return Err(doesnt_fit(&n.to_string()));
+    }
+    Ok(Value::Sized(fennec_check::Num::U64, i128::from(n)))
+}
+
 fn read_int(node: &Node, reading: &Reading, in_key: bool) -> Run<i64> {
     match node {
         // One too big for an int fails the read, and the text is said to be wrong for it.

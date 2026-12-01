@@ -1,0 +1,7 @@
+from std import toml
+
+struct Counter:
+    total: u64
+
+def main(stdout: Stdout):
+    stdout.print(toml.dumps(Counter(total=u64(7))))

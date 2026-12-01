@@ -701,11 +701,9 @@ fn read_u64(node: &Node, reading: &Reading, in_key: bool) -> Run<Value> {
         return match number.parse::<u64>() {
             Ok(n) => Ok(Value::Sized(fennec_check::Num::U64, i128::from(n))),
             // Only digits, but as many as it likes: past 40, its first 20 and its length.
-            Err(_) if number.len() > 40 => Err(doesnt_fit(&format!(
-                "{}… ({} digits)",
-                &number[..20],
-                grouped(number.len())
-            ))),
+            Err(_) if number.len() > 40 => {
+                Err(doesnt_fit(&format!("{}… ({} digits)", &number[..20], grouped(number.len()))))
+            }
             Err(_) => Err(doesnt_fit(number)),
         };
     }

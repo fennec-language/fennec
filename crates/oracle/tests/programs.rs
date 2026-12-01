@@ -214,7 +214,7 @@ fn a_case_with_ref_changes_the_field_it_names() {
 /// name a parameter the place reads has too, a guard reading a `ref` name, and a body that changes
 /// an index of the place. The compiled program put several of these back wrong, or stopped
 /// building, until the checker lane's fix; these are its programs, and what it prints now
-/// (`llvm::a_ref_case_is_put_back_where_it_matched_however_it_s_written`).
+/// (`llvm::refs::a_ref_case_is_put_back_where_it_matched_however_it_s_written`).
 #[test]
 fn a_ref_case_is_put_back_where_it_matched_however_it_s_written() {
     prints(
@@ -603,7 +603,7 @@ fn a_channels_end_given_a_wider_type_is_refused_before_it_runs() {
 }
 
 /// A function that can't fail, given where one that `fails E` goes, runs as itself, as compiled
-/// code runs it (`llvm::a_function_that_cant_fail_runs_where_one_that_fails_goes`).
+/// code runs it (`llvm::failures::a_function_that_cant_fail_runs_where_one_that_fails_goes`).
 #[test]
 fn a_function_that_cant_fail_runs_where_one_that_fails_goes() {
     let outcome = run_source_in(
@@ -2712,7 +2712,7 @@ fn pack_writes_the_headers_docs_pack_md_pins() {
 }
 
 /// An `f32` saves as itself in JSON, `std.pack` and TOML, as the compiled program prints it in
-/// `llvm::an_f32_saves_as_itself_in_json_pack_and_toml`.
+/// `llvm::saving::an_f32_saves_as_itself_in_json_pack_and_toml`.
 #[test]
 fn an_f32_saves_as_itself() {
     let (printed, ended) = ran(include_str!("../../fennec/tests/fixtures/f32_saved.fen"));
@@ -3155,6 +3155,52 @@ fn what_is_indexed_is_read_before_its_index() {
 /// right, as a method the program writes does (`a_call_reads_what_it_is_made_on_before_its_arguments`):
 /// a dict's `get`, a list's `count` and a string's `split`, each given an argument that changes
 /// what it's called on, see it as it was. What it prints is what the compiled program printed.
+/// `title` and `capitalize` as `std`'s `str.fen` writes them: a letter after another is lower,
+/// and one starting a word is in title case, which for `ß` is `Ss` and for `ǆ` is `ǅ`. Before,
+/// each ended the run as one the oracle doesn't model (#2826). What it prints is what the
+/// compiled program printed.
+#[test]
+fn title_and_capitalize_start_each_word_or_the_text_in_title_case() {
+    prints(
+        "
+        def main(stdout: Stdout):
+            stdout.print('red fox-s den'.title(), 'fOX'.capitalize(), 'ßa ǆx 3d'.title())
+            stdout.print('['+ ''.capitalize() + ']', 'ǉubav'.capitalize())
+        ",
+        "Red Fox-S Den Fox Ssa ǅx 3D\n[] ǈubav\n",
+    );
+}
+
+/// `main` is given the arguments and standard input the run is, as a compiled run is: `args`
+/// without the program's name, and each line of input without its `\n` and a `\r` before it.
+/// Before, both were always empty, so no program that reads them was compared (#2826).
+#[test]
+fn main_is_given_the_arguments_and_input_the_run_is() {
+    let given = Workdir::current().given(
+        vec!["north".to_owned(), "two words".to_owned()],
+        b"first\r\nsecond\nlast, with no end".to_vec(),
+    );
+    let (printed, ended) = ran_in(
+        "
+        def main(stdout: Stdout, stdin: Stdin, args: Args):
+            stdout.print(len(args), args[0], args[-1])
+            for arg in args:
+                stdout.print(f'arg {arg}')
+            stdout.print(stdin.read_line()? else 'none')
+            stdout.print(stdin.read_chunk(3)?)
+            for line in stdin.lines():
+                stdout.print(f'line {line}')
+            stdout.print(stdin.read_line()? else 'none', len(stdin.read_chunk(5)?))
+        ",
+        given,
+    );
+    assert_eq!(ended, Ended::Exited(0), "it printed:\n{printed}");
+    assert_eq!(
+        printed,
+        "2 north two words\narg north\narg two words\nfirst\nbytes([115, 101, 99])\nline ond\nline last, with no end\nnone 0\n"
+    );
+}
+
 #[test]
 fn a_built_in_method_that_only_reads_reads_what_it_is_called_on_first() {
     prints(
@@ -3775,9 +3821,67 @@ fn an_f32_is_rounded_after_each_step_and_prints_shortest() {
     );
 }
 
+/// An `f32`'s `//`, `%` and `**` are worked as a float's, on the floats the `f32`s are, and
+/// rounded to an `f32`, as `docs/language.md` says of every operation; and a format spec gives
+/// the float's digits with places and the `f32`'s shortest text without. Before, each ended the
+/// run as one the oracle doesn't model (#2826). What it prints is what the compiled program
+/// printed.
+#[test]
+fn an_f32_floor_divides_takes_a_remainder_and_a_power_and_formats_by_a_spec() {
+    prints(
+        "
+        def main(stdout: Stdout):
+            speed: f32 = 7.5
+            step: f32 = 2.0
+            tenth: f32 = 0.1
+            big: f32 = 1234567.5
+            stdout.print(speed // step, speed % step, speed ** step, -speed // step, -speed % step)
+            stdout.print(tenth % f32(0.03), tenth ** f32(0.5))
+            stdout.print(f'{speed:.2f} {speed:,} {speed:,.2f} {speed:.0f} {tenth:.10f} {tenth:f} {big:,} {big:,.1f}')
+        ",
+        "3.0 1.5 56.25 -4.0 0.5\n\
+         0.0100000035 0.31622776\n\
+         7.50 7.5 7.50 8 0.1000000015 0.1 1,234,567.5 1,234,567.5\n",
+    );
+}
+
+/// `//` and `%` on floats and the smallest int's `% -1`, as the compiled program runs them in
+/// `llvm::a_float_floor_division_agrees_with_its_remainder` (#2823): the same fixture, as it's
+/// written, printing the same lines. Before, the oracle's `1.0 // 0.1` was 10.0 and the smallest
+/// int's `% -1` stopped (#2826).
+#[test]
+fn floor_division_prints_what_the_compiled_fixture_does() {
+    let outcome = run_source_in(
+        include_str!("../../fennec/tests/fixtures/floor_division.fen"),
+        "floor_division.fen",
+        Workdir::current(),
+    );
+    let printed = String::from_utf8_lossy(&outcome.stdout).into_owned();
+    assert_eq!(outcome.ended, Ended::Exited(0), "it printed:\n{printed}");
+    assert_eq!(printed, include_str!("../../fennec/tests/fixtures/floor_division.out"));
+}
+
+/// A float's `//` is the floor of the true quotient, worked from the exact remainder as Python
+/// works it, so `(a // b) * b + a % b` is `a`; and `%` is exact, with the sign of `b`. Before,
+/// both were made from the floor of `a / b`, which rounds: `1.0 // 0.1` was 10.0, `1.0 % 0.1`
+/// 0.0 and `1.0 % inf` nan (#2826). Each answer here is Python's.
+#[test]
+fn a_float_floor_division_is_the_floor_of_the_true_quotient_and_agrees_with_its_remainder() {
+    prints(
+        "
+        from std.math import INFINITY
+
+        def main(stdout: Stdout):
+            stdout.print(1.0 // 0.1, 1.0 % 0.1, 0.5 // 0.1, 3.0 // 0.2, 1e23 // 1e22, 5e-324 // -2.5)
+            stdout.print(-7.5 // 2.0, -7.5 % 2.0, 7.5 % -2.0, 1.0 % 5e-324, 1.0 % INFINITY, -1.0 % INFINITY)
+        ",
+        "9.0 0.09999999999999995 4.0 14.0 9.0 -1.0\n-4.0 0.5 -0.5 0.0 1.0 inf\n",
+    );
+}
+
 /// A number written out after `else` takes the size of the optional it stands in for where the
 /// optional is a name known to be `None` (#2588), as compiled code works it out
-/// (`llvm::an_else_default_takes_the_size_of_a_name_known_to_be_none`).
+/// (`llvm::failures::an_else_default_takes_the_size_of_a_name_known_to_be_none`).
 #[test]
 fn an_else_default_takes_the_size_of_a_name_known_to_be_none() {
     prints(
@@ -3838,6 +3942,29 @@ fn f32_parse_rounds_once() {
 /// field left out takes its default, an optional one is `None`, a `@skip` field keeps its
 /// default, and a missing field, a value of the wrong type, a key given twice and a key no field
 /// has each fail as the reader says. What it prints is what the compiled program printed.
+/// A tuple saves through a format's own `Serializer` as `items`, each `item` and `end_items`, and
+/// loads back through its `Deserializer` the same way, as the `deserialize` the checker writes
+/// for one does: through `std.pack` and TOML, as JSON already did. Before, loading one ended the
+/// run as what the oracle doesn't model (#2826). What it prints is what the compiled program
+/// printed.
+#[test]
+fn a_tuple_loads_back_through_pack_and_toml() {
+    prints(
+        "
+        from std import pack, toml
+
+        struct Holder:
+            pair: (int, str)
+
+        def main(stdout: Stdout):
+            stdout.print(pack.loads[(int, str)](pack.dumps((1, 'a')))?)
+            stdout.print(pack.loads[(str, None)](pack.dumps(('c', None)))?)
+            stdout.print(toml.loads[Holder](toml.dumps(Holder(pair=(2, 'b'))))?.pair)
+        ",
+        "(1, \"a\")\n(\"c\", None)\n(2, \"b\")\n",
+    );
+}
+
 #[test]
 fn toml_loads_runs_std_tomls_own_reader_through_each_types_deserialize() {
     prints(
@@ -5329,6 +5456,45 @@ fn a_json_load_that_fails_says_what_and_where_as_std_json_does() {
     );
 }
 
+/// A dict whose keys are text or ints is always a JSON object, as std's `JsonKey` has it, so an
+/// array of pairs for one is refused, as `[]` for a `dict[str, int]` is; one with other keys may
+/// be pairs. And bytes are text in base64, written and read as `std.base64` does. Before, `[]`
+/// loaded as an empty dict and bytes ended the run as what the oracle doesn't model (#2826).
+/// What it prints is what the compiled program printed.
+#[test]
+fn json_holds_a_dict_with_text_keys_to_an_object_and_bytes_to_base64() {
+    prints(
+        "
+        from std import json
+
+        struct Blob:
+            data: bytes
+
+        def why[T](run: () -> T fails ParseError) -> str:
+            _ = run() except problem:
+                return problem.message
+            return 'read'
+
+        def main(stdout: Stdout):
+            stdout.print(why(() => json.loads[dict[str, int]]('[]')?))
+            stdout.print(why(() => json.loads[dict[int, int]]('[[1, 2]]')?))
+            stdout.print(json.loads[dict[(int, int), int]]('[[[1, 2], 3]]')?)
+            saved = json.dumps(Blob(data=bytes([104, 105, 63, 255])))
+            stdout.print(saved, json.loads[Blob](saved)?.data == bytes([104, 105, 63, 255]))
+            for text in ['[1, 2]', '\\'aGl=\\'', '\\'aGk/\\'', '\\'aGk\\'']:
+                stdout.print(text, why(() => json.loads[bytes](text)?))
+        ",
+        "the text should be a dict[str, int], but it's a list\n\
+         the text should be a dict[int, int], but it's a list\n\
+         {(1, 2): 3}\n\
+         {\"data\": \"aGk//w==\"} True\n\
+         [1, 2] the text should be a bytes, but it's a list\n\
+         \"aGl=\" the text should be bytes, written in base64\n\
+         \"aGk/\" read\n\
+         \"aGk\" the text should be bytes, written in base64\n",
+    );
+}
+
 #[test]
 fn a_json_enum_with_a_key_after_its_case_fails_once_its_fields_have_read() {
     prints(
@@ -5941,6 +6107,38 @@ fn a_lock_changes_the_one_cell_every_copy_reaches_and_a_failure_undoes_it() {
     );
 }
 
+/// A collection or a channel of `shared` values is made with `shared` in its brackets, as
+/// `list[shared Room]()`, the type a name is written with (fennec#2887). What it prints is what
+/// the compiled program printed.
+#[test]
+fn a_collection_of_shared_values_is_made_with_shared_in_its_brackets() {
+    prints(
+        "
+        from std.concurrent import Closed, channel
+
+        struct Room:
+            count = 0
+
+        def main(stdout: Stdout) fails Closed:
+            shared hall = Room()
+            mut rooms = list[shared Room]()
+            rooms.append(hall)
+            mut by_name = dict[str, shared Room]()
+            by_name['hall'] = hall
+            lock hall as ref room:
+                room.count += 1
+            lock by_name['hall'] as room:
+                stdout.print(len(rooms), room.count)
+            mut maybe = list[shared Room?]()
+            maybe.append(None)
+            stdout.print(len(maybe))
+            with channel[shared Room](size=4) as sent:
+                sent.send(hall)?
+        ",
+        "1 1\n1\n",
+    );
+}
+
 /// `==` on two `shared` values compares what they hold, as decided on 2026-11-14, not which cell
 /// they are: two cells holding equal values are equal, a cell is equal to itself and to a copy
 /// of itself, and a change through one cell is seen by the next comparison.
@@ -6045,6 +6243,33 @@ fn a_none_put_in_an_optional_of_an_optional_is_held_apart() {
             probe(3, stdout)
         ",
         "False True False\nFalse True\nTrue\nFalse\nFalse True False\nFalse False\nTrue\nFalse\n",
+    );
+}
+
+/// A generic function given only a `None` for its type parameter runs with it standing for
+/// nothing, as native code builds it (#2842).
+#[test]
+fn a_generic_given_only_none_for_its_type_runs() {
+    prints(
+        r#"
+        def same[T](item: T) -> T:
+            return item
+
+        def kept[T](item: T) -> T?:
+            return item
+
+        def count[T](items: list[T]) -> int:
+            return len(items)
+
+        def or_else[T](item: T?, otherwise: T) -> T:
+            return item else otherwise
+
+        def main(stdout: Stdout):
+            held: int? = same(None)
+            stdout.print(same(None), held, kept(None) is None, count([None, None]))
+            stdout.print(or_else(None, otherwise=5) + 1, or_else(None, otherwise="five"))
+        "#,
+        "None None True 2\n6 five\n",
     );
 }
 

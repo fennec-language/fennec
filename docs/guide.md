@@ -1,6 +1,6 @@
 # Building a program in Fennec
 
-A practical guide to writing a real program today, using a small version of Hoard, a source control tool, as the example. Every sample here compiles and passes its tests on main, and a test checks it: the samples that are files of Hoard are put together as the kit, checked and tested. Anything that doesn't compile yet is marked **planned**, with what to write until it lands. `docs/language.md` is the full language on one page.
+A practical guide to writing a real program today, using a small version of Hoard, a source control tool, as the example. Every sample here compiles and passes its tests on main, and a test checks it: the samples that are files of Hoard are put together as the kit, checked and tested. Anything that doesn't compile yet is marked **planned**, with what to write until it lands. `docs/language.md` is the full language on one page. The standard library's types, functions and methods, each with an example, are on [the API pages](https://fennec-lang.dev/std/), written from std's own source.
 
 ## Start a kit
 
@@ -87,6 +87,17 @@ def main(stdout: Stdout, fs: Fs, args: Args):
 ```
 
 There's no global `print`, and no way to reach the disk or the network without being handed `Fs` or `Net`. The others are `Stderr`, `Stdin`, `Env`, `Clock`, `Entropy`, `Process` and `Signals`. Tests get fakes of each, below.
+
+`stdout.print(...)` can't fail. Standard error is a stream that can be closed under a program, so `stderr.write_line(text)?` can, with an `IoError`. `Args` is what the program was given, without its own name: `len(args)`, `args[0]` and `list(args)` read it. `main` gives back the exit code when it says `-> int`:
+
+```fennec
+def main(stdout: Stdout, stderr: Stderr, args: Args) -> int fails IoError:
+    if len(args) == 0:
+        stderr.write_line("usage: hoard <folder>")?
+        return 2
+    stdout.print(f"saving {args[0]}")
+    return 0
+```
 
 When a function deep in a program starts needing one, write it by its usual name, like `fs`, and run `fennec fix`. It gives that function an `fs: Fs` parameter, passes `fs` at each call, and does the same for each caller, up to the first one that already has an `Fs`, or a test. It changes nothing when a function in the chain is a method or is passed around as a value, and leaves the error for you.
 
@@ -461,7 +472,7 @@ def hash_of(fs: Fs, path: str) -> str? fails SqlError:
 
 ## Tests
 
-A test sits beside the code it tests, and names the capabilities it needs, as `main` does. It gets fakes: an in-memory `Fs`, a fixed `Clock`, captured `Stdout` and a `Net` that works in memory. Each test starts with nothing.
+A test sits beside the code it tests, and names the capabilities it needs, as `main` does. It gets fakes: an in-memory `Fs`, a fixed `Clock`, a `Stdout` and a `Stderr` that keep what's written, for `stdout.captured()`, and a `Net` that works in memory. Each test starts with nothing. A test can't take `Args` or `Stdin`, so keep `main` thin: it reads its arguments and hands them, as a `list[str]`, to a function the tests call.
 
 ```fennec src/store.fen
 test "what's saved loads back"(fs: Fs):
@@ -492,9 +503,11 @@ test "a hash names its content" for text: str:
 | `fennec test` | Runs the kit's tests, skipping unchanged ones that passed. `--all` runs every one |
 | `fennec build` | Makes a native program. `--release` optimizes the whole program as one, and `-o hoard` names it |
 | `fennec check` | Type-checks without running anything |
-| `fennec lint` | What the checker and the linter find. `--json` for tools |
+| `fennec lint` | What the checker finds, and the linter's rules on top. A kit is done when it passes. `--json` for tools |
 | `fennec fix` | Makes the fixes that can't change what the program does |
 | `fennec fmt` | Formats the kit in the one style |
+
+`fennec lint` has no settings and no off switch. Beyond the checker, it refuses a name too short to say what it is: one or two letters, but for `i`, `j`, `k`, `n`, `x`, `y`, `z`, `w`, `dt`, `id`, `db` and `tx`, a two-letter word like `at` or `to`, and a name that's its type's own, in lowercase. Its `hint:` lines never fail it: they say where code allocates or copies, for when speed matters.
 
 Builds go through LLVM a function at a time and are cached, so an edit rebuilds only what changed. Where LLVM can't build something yet, `fennec run` and `fennec build` say why.
 

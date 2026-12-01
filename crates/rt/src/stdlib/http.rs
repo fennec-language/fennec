@@ -225,7 +225,17 @@ pub(crate) fn send(request: &Request) -> Result<Answer, Failure> {
         let Some((_, location)) = answer.headers.iter().find(|(name, _)| name == "location") else {
             return Ok(answer);
         };
-        url = redirected(&at, location);
+        let from = std::mem::replace(&mut url, redirected(&at, location));
+        // A request asked over TLS stays over it: a redirect to plain http would send the rest,
+        // a 307's body too, in clear (TLS audit, 2026-11-30). A program that wants that asks the
+        // second address itself.
+        if at.secure && !parse_url(&url)?.secure {
+            return Err(Failure::Tls(format!(
+                "`{}` redirects to `{}`, which isn't https, so it isn't followed",
+                without_password(&from),
+                without_password(&url),
+            )));
+        }
         if !matches!(answer.status, 307 | 308) && method != "HEAD" {
             "GET".clone_into(&mut method);
             body = &[];
@@ -335,7 +345,11 @@ fn once<'h>(
     let mut request = head.into_bytes();
     request.extend_from_slice(body);
     stream.write_all_by(&request, (deadline, timeout), parks)?;
-    read_answer(&mut stream, method, (deadline, timeout), most_body, parks)
+    let answer = read_answer(&mut stream, method, (deadline, timeout), most_body, parks)?;
+    if let Stream::Secure(secured) = &mut stream {
+        secured.say_closing();
+    }
+    Ok(answer)
 }
 
 /// Whether `name` is a header the client writes itself, in any case: `content-length`,
@@ -392,6 +406,10 @@ trait Secure: Read + Write + Send {
     fn wants_write(&self) -> bool {
         false
     }
+
+    /// Tells the server the connection's closing (TLS's `close_notify`), with what room the socket
+    /// has for it now: it's closed anyway, so it never waits.
+    fn say_closing(&mut self) {}
 }
 
 /// Puts TLS over a connection, once something has said it's wanted. A program that makes no
@@ -866,6 +884,29 @@ pub(crate) mod tls {
         fn wants_write(&self) -> bool {
             self.conn.wants_write()
         }
+
+        fn say_closing(&mut self) {
+            // One that blocks is made not to, as it's closed right after.
+            if self.sock.set_nonblocking(true).is_ok() {
+                say_closing(&mut self.conn, &mut self.sock);
+            }
+        }
+    }
+
+    /// Tells the other side of `connection` it's closing (`close_notify`), and sends what that
+    /// leaves to send through `socket`, as far as the socket takes it: a client that reads to the
+    /// end then sees the end as meant, not as cut short. It stops where the socket has no more
+    /// room, or fails.
+    pub(crate) fn say_closing<C>(connection: &mut C, socket: &mut TcpStream)
+    where
+        C: std::ops::DerefMut<Target = rustls::ConnectionCommon<<C as Handshaking>::Data>> + Handshaking,
+    {
+        connection.send_close_notify();
+        while connection.wants_write() {
+            if !matches!(connection.write_tls(socket), Ok(sent) if sent > 0) {
+                return;
+            }
+        }
     }
 
     /// For tests: what connections to a test's own server are made with in place of what the
@@ -976,6 +1017,7 @@ pub(crate) mod tls {
     impl<C: Send> SecureStream for Buffered<C>
     where
         StreamOwned<C, TcpStream>: Read + Write,
+        C: std::ops::DerefMut<Target = rustls::ConnectionCommon<<C as Handshaking>::Data>> + Handshaking,
     {
         fn socket(&self) -> &TcpStream {
             &self.0.get_ref().sock
@@ -983,6 +1025,11 @@ pub(crate) mod tls {
 
         fn holds_unread(&self) -> bool {
             !self.0.buffer().is_empty()
+        }
+
+        fn say_closing(&mut self) {
+            let StreamOwned { conn, sock } = self.0.get_mut();
+            say_closing(conn, sock);
         }
     }
 
@@ -1131,6 +1178,10 @@ pub(crate) mod tls {
         fn wants_write(&self) -> bool {
             self.0.wants_write()
         }
+
+        fn say_closing(&mut self) {
+            self.0.send_close_notify();
+        }
     }
 
     /// Drives a handshake on a blocking socket, in at most `timeout`, leaving it with no timeouts.
@@ -1258,8 +1309,8 @@ pub(crate) mod tls {
         Failure::Tls(words)
     }
 
-    /// What a connection's handshake needs to know of it.
-    trait Handshaking {
+    /// What a connection's handshake, and its close, need to know of it.
+    pub(crate) trait Handshaking {
         type Data;
     }
 

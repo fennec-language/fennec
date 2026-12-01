@@ -437,6 +437,8 @@ impl FnCx<'_> {
             self.no_failing_generator_apart(&item, items.span);
             self.set_apart();
         }
+        // A `for ref` over text written in the source gives only such text (`literal.rs`).
+        let item = if is_mut && self.items_literal(iter) { Type::LiteralStr } else { item };
         self.bind_names(names, &item, is_mut, (iter.span, span));
         self.lent_loop(names, iter);
         self.stmts(body, false);
@@ -535,6 +537,7 @@ impl FnCx<'_> {
             self.item_type(&ty, items.span)
         };
         self.record(iter.span, &Type::iterator(Type::Tuple(vec![Type::Int, item_ty.clone()])));
+        let item_ty = if self.items_literal(items) { Type::LiteralStr } else { item_ty };
         self.forget_changed_in(body);
         let before = self.snapshot();
         self.push(false);
@@ -853,13 +856,14 @@ fn items_of(iter: &Expr) -> Option<&Expr> {
     (name == "items" && args.is_empty()).then_some(object.as_ref())
 }
 
-/// Each `?` a `for` over `iter` loops over right there: `iter` itself, as in
-/// `for x in made()?`, or each argument of an `enumerate` or `zip` it is.
+/// What a `for` over `iter` loops over right there: `iter` itself when it's a `?`, as in
+/// `for x in made()?`, and each argument of an `enumerate` or `zip` it is, as a named generator
+/// that can fail, or `made()?`, is.
 fn looped_here(iter: &Expr) -> Vec<Span> {
     let wrapped = |expr: &Expr| matches!(expr.kind, ExprKind::Try { .. }).then_some(expr.span);
     match &iter.kind {
         ExprKind::Call { callee, args } if matches!(&callee.kind, ExprKind::Name(name) if name == "enumerate" || name == "zip") => {
-            args.iter().filter_map(|arg| wrapped(&arg.value)).collect()
+            args.iter().map(|arg| arg.value.span).collect()
         }
         _ => wrapped(iter).into_iter().collect(),
     }

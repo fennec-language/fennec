@@ -43,9 +43,13 @@ struct Request {
     body: Vec<u8>,
 }
 
+/// The `content-type` of plain text, as `text_response` writes it.
+const TEXT: &str = "text/plain; charset=utf-8";
+
 struct Response {
     status: u16,
-    json: bool,
+    /// Its `content-type`, as `http.fen`'s `text_response` and `json_response` write one.
+    content_type: Option<&'static str>,
     body: Vec<u8>,
 }
 
@@ -80,12 +84,12 @@ fn dumps<T: Serialize>(value: &T) -> String {
 }
 
 fn answer(status: u16, body: String) -> Response {
-    Response { status, json: true, body: body.into_bytes() }
+    Response { status, content_type: Some("application/json"), body: body.into_bytes() }
 }
 
 fn user(id: &str) -> Response {
     let Ok(number) = id.parse::<i64>() else {
-        return Response { status: 404, json: false, body: b"there's nothing here".to_vec() };
+        return Response { status: 404, content_type: None, body: b"there's nothing here".to_vec() };
     };
     let made = User { id: number, name: format!("user {number}"), active: number % 2 == 0 };
     answer(200, dumps(&made))
@@ -93,7 +97,7 @@ fn user(id: &str) -> Response {
 
 fn placed(request: &Request) -> Response {
     let Ok(wanted) = serde_json::from_slice::<Order>(&request.body) else {
-        return Response { status: 400, json: false, body: b"that isn't an order".to_vec() };
+        return Response { status: 400, content_type: Some(TEXT), body: b"that isn't an order".to_vec() };
     };
     let total = wanted.count.checked_mul(PRICE).expect("a total in range");
     let made = Placed { item: wanted.item, count: wanted.count, total };
@@ -102,13 +106,13 @@ fn placed(request: &Request) -> Response {
 
 fn respond(router: &matchit::Router<Route>, request: &Request) -> Response {
     let Ok(found) = router.at(&request.path) else {
-        return Response { status: 404, json: false, body: b"there's nothing here".to_vec() };
+        return Response { status: 404, content_type: None, body: b"there's nothing here".to_vec() };
     };
     match (*found.value, request.method.as_str()) {
-        (Route::Hello, "GET") => Response { status: 200, json: false, body: b"hello".to_vec() },
+        (Route::Hello, "GET") => Response { status: 200, content_type: Some(TEXT), body: b"hello".to_vec() },
         (Route::User, "GET") => user(found.params.get("id").unwrap_or("")),
         (Route::Orders, "POST") => placed(request),
-        _ => Response { status: 405, json: false, body: b"not allowed".to_vec() },
+        _ => Response { status: 405, content_type: None, body: b"not allowed".to_vec() },
     }
 }
 
@@ -160,8 +164,8 @@ fn answer_all(stream: TcpStream, router: &matchit::Router<Route>) -> io::Result<
     while let Some((request, keep)) = request_from(&mut reader)? {
         let response = respond(router, &request);
         let mut out = format!("HTTP/1.1 {} {}\r\n", response.status, reason(response.status));
-        if response.json {
-            out.push_str("content-type: application/json\r\n");
+        if let Some(kind) = response.content_type {
+            out.push_str(&format!("content-type: {kind}\r\n"));
         }
         out.push_str(&format!("content-length: {}\r\n", response.body.len()));
         if !keep {

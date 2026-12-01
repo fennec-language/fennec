@@ -1,5 +1,6 @@
 //! `unused-param`: a parameter the function never reads. The fix removes it, and the argument
-//! for it at every call. Only a function whose every call it can see is touched: a top-level
+//! for it at every call, when each of those is a literal or a plain name: one that does more, as a
+//! call that prints does, keeps the lint with no fix. Only a function whose every call it can see is touched: a top-level
 //! function that isn't exported, so no other kit calls it, isn't `main`, which the program is
 //! started with, and is never used except by calling it by name, so no one holds it as a value
 //! that has to take the parameter. Methods are left alone, since an interface may need the
@@ -58,6 +59,25 @@ enum AtCall {
     Nothing,
     /// The argument's source can't be found, so the call can't be changed safely.
     Unknown,
+    /// The argument does something when it's worked out, as a call that prints or changes a
+    /// value through `ref` does, so taking it out would change what the program does. The lint
+    /// stays, with no fix.
+    DoesSomething,
+}
+
+/// Whether working out an argument does nothing but give its value: a literal or a plain name.
+fn only_a_value(kind: &ExprKind) -> bool {
+    matches!(
+        kind,
+        ExprKind::Int(_)
+            | ExprKind::Float(_)
+            | ExprKind::Duration(_)
+            | ExprKind::Str(_)
+            | ExprKind::Bool(_)
+            | ExprKind::None
+            | ExprKind::Name(_)
+            | ExprKind::Variant(_)
+    )
 }
 
 /// What becomes of a call when the parameter at `index`, named `name`, goes.
@@ -73,6 +93,9 @@ fn at_call(args: &[Arg], index: usize, name: &str, sources: &Sources) -> AtCall 
     } else {
         args.iter().position(|arg| arg.name.as_deref() == Some(name))
     };
+    if at.and_then(|at| args.get(at)).is_some_and(|arg| !only_a_value(&arg.value.kind)) {
+        return AtCall::DoesSomething;
+    }
     match at.map(|at| without(&items, at)) {
         Some(Some(edit)) => AtCall::Remove(edit),
         Some(None) => AtCall::Unknown,
@@ -122,20 +145,27 @@ pub(crate) fn of(module: &Module, sources: &Sources) -> Vec<Lint> {
         let Some(removed) = without(&params, index) else { continue };
         let mut edits = vec![removed];
         let mut ok = true;
+        let mut fixable = true;
         for args in calls {
             match at_call(&args, index, &param.name, sources) {
                 AtCall::Remove(edit) => edits.push(edit),
                 AtCall::Nothing => {}
                 AtCall::Unknown => ok = false,
+                AtCall::DoesSomething => fixable = false,
             }
         }
         if !ok {
             continue;
         }
         let message = format!("`{}` never reads `{}`", def.name, param.name);
-        let mut diagnostic =
-            Diagnostic::new(message, param.span).with_help("take it out, and its argument at every call");
-        for edit in edits {
+        let help = if fixable {
+            "take it out, and its argument at every call"
+        } else {
+            "take it out, and its argument at every call, keeping what an argument does that's more than a value, as a call that prints"
+        };
+        let mut diagnostic = Diagnostic::new(message, param.span).with_help(help);
+        // An argument that does something, taken out, would take what it does out of the program.
+        for edit in edits.into_iter().filter(|_| fixable) {
             diagnostic = diagnostic.with_fix(edit, "");
         }
         found.push(Lint::new("unused-param", diagnostic));

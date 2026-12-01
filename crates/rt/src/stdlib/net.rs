@@ -148,6 +148,10 @@ pub(crate) trait SecureStream: BufRead + Write + Send {
 
     /// Whether it holds bytes read from the socket that haven't been read from it yet.
     fn holds_unread(&self) -> bool;
+
+    /// Tells the other side it's closing (TLS's `close_notify`), and sends that as far as the
+    /// socket takes it: on a socket that blocks, by its write timeout.
+    fn say_closing(&mut self);
 }
 
 /// What a TLS session reads from and writes to: a socket that doesn't block.
@@ -179,6 +183,8 @@ pub(crate) trait ServerSession: Send {
     fn write_some(&mut self, socket: &mut dyn Transport, data: &[u8]) -> std::io::Result<usize>;
     /// Whether it has something to send before anything else can happen.
     fn wants_write(&self) -> bool;
+    /// Has it tell the other side it's closing (TLS's `close_notify`), which then wants to be sent.
+    fn say_closing(&mut self);
 }
 
 /// A server's TLS, what `net.listen(port, tls=...)` proves itself with.
@@ -456,7 +462,7 @@ impl Fake {
                 or_timed_out(self.read_line(handle, *crlf, span), timeout)?
             }
             ("Connection", "_read_head", given) if let Some(limits) = head::Limits::of(given) => {
-                head::read(limits, || {
+                head::read(limits, |_most| {
                     let line = or_timed_out(self.read_line(handle, true, span), timeout)?;
                     Ok(line.map(|line| match line {
                         Value::Str(text) => Some(text.to_string()),
@@ -921,8 +927,8 @@ pub(crate) fn real_connection(
             read_line_crlf(handle, timeout, *crlf).map(|line| line_value(line.as_deref()))
         }
         ("_read_head", given) if let Some(limits) = head::Limits::of(given) => {
-            head::read_lines(limits, || {
-                let line = read_line_crlf(handle, timeout, true)?;
+            head::read_lines(limits, |most| {
+                let line = read_line_within(handle, timeout, true, most)?;
                 Ok(line.map(|line| String::from_utf8_lossy(trim_line(&line)).into_owned()))
             })
         }
@@ -1797,8 +1803,10 @@ const MOST_READ_AT_ONCE: usize = 64 * 1024;
 
 /// The most bytes of request bodies the program's servers hold at once, as they read them and
 /// answer. A body is at most 10 MiB (`MOST_BODY` in `std.net`), so it's room for 25 of the biggest
-/// at once. One that would go past it is answered 503 without being read, so many clients each
-/// sending a big body at once can't take a server's memory (runtime exhaustion audit, 2026-11-20).
+/// at once. `std.net` takes a body's room a piece at a time as its bytes come, so it counts what
+/// clients have sent, not what their heads say (HTTP audit, 2026-11-29), and one that would go past
+/// it is answered 503, so many clients each sending a big body at once can't take a server's memory
+/// (runtime exhaustion audit, 2026-11-20).
 pub(crate) const MOST_BODIES_HELD: usize = 256 * 1024 * 1024;
 
 /// The bytes of request bodies the program's servers hold now, out of `MOST_BODIES_HELD`.
@@ -1896,13 +1904,26 @@ fn read_line(handle: i64, timeout: Option<Duration>) -> Result<Option<Vec<u8>>, 
 /// `read_line`, which with `crlf` fails on a line ended by a bare `\n`. A line longer than
 /// `MOST_LINE_BYTES` fails too.
 fn read_line_crlf(handle: i64, timeout: Option<Duration>, crlf: bool) -> Result<Option<Vec<u8>>, Failure> {
+    read_line_within(handle, timeout, crlf, MOST_LINE_BYTES)
+}
+
+/// `read_line_crlf`, failing as too long once the line, with its ending, is past `most` bytes or
+/// `MOST_LINE_BYTES`, whichever is fewer: as a request's head reads each line, with what's left of
+/// its room.
+fn read_line_within(
+    handle: i64,
+    timeout: Option<Duration>,
+    crlf: bool,
+    most: usize,
+) -> Result<Option<Vec<u8>>, Failure> {
+    let most = most.min(MOST_LINE_BYTES);
     let stream = stream(handle)?;
     let mut line = std::mem::take(&mut *stream.partial_line.lock().unwrap_or_else(PoisonError::into_inner));
     let between = line.is_empty() && !stream.read_since_write.load(Ordering::SeqCst);
     // What a read cut short by having to wait got is kept in `line`, and the next adds to it. It
     // reads at most what's left of the most a line may hold, and one more to tell it's too long.
     let read = reading(&stream, timeout, between, |reader| {
-        let left = (MOST_LINE_BYTES + 1).saturating_sub(line.len());
+        let left = (most + 1).saturating_sub(line.len());
         let mut limited = reader.take(u64::try_from(left).unwrap_or(u64::MAX));
         limited.read_until(b'\n', &mut line)
     });
@@ -1912,6 +1933,9 @@ fn read_line_crlf(handle: i64, timeout: Option<Duration>, crlf: bool) -> Result<
     }
     if read? > 0 {
         stream.read_since_write.store(true, Ordering::SeqCst);
+    }
+    if line.len() > most {
+        return Err(Failure::Other(line_too_long()));
     }
     if let Some(why) = line_refused(&line, crlf) {
         return Err(Failure::Other(why));
@@ -3076,13 +3100,14 @@ fn close(handle: i64) {
     if let Some(Socket::Stream(stream)) = &closed {
         stream.closed.store(true, Ordering::SeqCst);
         stream.body_held.give_back();
+        // A task that can park lingers parked, on a socket that doesn't block, as it reads and
+        // writes. It used to hand the wait to a blocking thread, for up to `LINGER` a close, so a
+        // few closes at once held every one of them.
+        if stream.served && task_parks() {
+            let _ = never_blocking(stream);
+        }
+        say_closing(stream);
         if stream.served {
-            // A task that can park lingers parked, on a socket that doesn't block, as it reads
-            // and writes. It used to hand the wait to a blocking thread, for up to `LINGER` a
-            // close, so a few closes at once held every one of them.
-            if task_parks() {
-                let _ = never_blocking(stream);
-            }
             linger(stream);
         }
         // It may be closed already from the other side, which is what closing wanted.
@@ -3106,6 +3131,23 @@ fn close(handle: i64) {
             let _ = crate::embed::serve::close_served(handle);
         }
     }
+}
+
+/// Tells the other side of a TLS connection that's closing so (`close_notify`), so one that reads
+/// to the end sees the end as meant, not as cut short. A socket that doesn't block sends it if
+/// there's room now; one that blocks waits for room for `LINGER_QUIET` at most, as a client
+/// that's stopped reading would otherwise hold the close. A connection whose reader is busy, read
+/// from on another thread, is closed without it: the shutdown that follows ends that read, and the
+/// close can't wait on it.
+fn say_closing(stream: &Stream) {
+    let Ok(mut reader) = stream.reader.try_lock() else { return };
+    let Reading::Tls(secured) = &mut *reader else { return };
+    if !stream.never_blocks.load(Ordering::SeqCst)
+        && secured.socket().set_write_timeout(Some(LINGER_QUIET)).is_err()
+    {
+        return;
+    }
+    secured.say_closing();
 }
 
 /// How long a connection a server took reads what the other side still sends, as it closes.
@@ -4402,6 +4444,50 @@ pub(crate) mod tests {
             (port, trusting)
         }
 
+        /// A server on a port of its own, with the tests' certificate for `localhost`, that takes
+        /// one connection, reads lines until `ping` or a head's blank line, answers with `answer`,
+        /// and reads on until the client's gone. What its thread gives back is whether the client
+        /// said it was closing first (`close_notify`): without it, the end reads as cut short.
+        /// Connections to its port trust the tests' authority while the third thing it gives lives.
+        pub(crate) fn hearing_the_close(
+            answer: &'static [u8],
+        ) -> (u16, std::thread::JoinHandle<bool>, http::tls::TrustedByTests) {
+            use std::io::Read as _;
+            let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+            let port = listener.local_addr().unwrap().port();
+            let trusting = trusting_the_tests(&listener);
+            let server = std::thread::spawn(move || {
+                let chain: Vec<CertificateDer<'static>> =
+                    CertificateDer::pem_slice_iter(CHAIN).map(Result::unwrap).collect();
+                let config = ServerConfig::builder_with_provider(provider())
+                    .with_safe_default_protocol_versions()
+                    .unwrap()
+                    .with_no_client_auth()
+                    .with_single_cert(chain, PrivateKeyDer::from_pem_slice(KEY).unwrap())
+                    .unwrap();
+                let (tcp, _) = listener.accept().unwrap();
+                tcp.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+                let connection = ServerConnection::new(Arc::new(config)).unwrap();
+                let mut reader = BufReader::new(StreamOwned::new(connection, tcp));
+                loop {
+                    let mut line = String::new();
+                    if reader.read_line(&mut line).unwrap_or(0) == 0 {
+                        return false;
+                    }
+                    if line == "ping\n" || line == "\r\n" {
+                        break;
+                    }
+                }
+                let secured = reader.get_mut();
+                if secured.write_all(answer).and_then(|()| secured.flush()).is_err() {
+                    return false;
+                }
+                let mut rest = Vec::new();
+                reader.read_to_end(&mut rest).is_ok()
+            });
+            (port, server, trusting)
+        }
+
         /// A TLS connection's handle, to a server that answers its one line only once `ready` is
         /// set, for a test that a read waiting for it parks.
         pub(crate) fn connected_once_ready(ready: &'static std::sync::atomic::AtomicBool) -> i64 {
@@ -4462,9 +4548,10 @@ pub(crate) mod tests {
         }
 
         /// `net.listen(port, tls=...)` and `server.accept()`: the connection it gives reads and
-        /// writes through TLS.
+        /// writes through TLS, and closed, it tells the client so first (`close_notify`).
         #[test]
-        fn a_server_listening_with_a_certificate_accepts_over_tls() {
+        fn a_server_listening_with_a_certificate_accepts_over_tls_and_says_when_it_closes() {
+            use std::io::Read as _;
             http::use_tls();
             let span = Span::default();
             let listened = real_net("_listen.tls", &[Value::Int(0), certificate()], None, span).unwrap();
@@ -4489,6 +4576,10 @@ pub(crate) mod tests {
             let mut back = String::new();
             secured.read_line(&mut back).unwrap();
             assert_eq!(back, "pong\n");
+            secured.socket().set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+            let mut rest = Vec::new();
+            let ended = secured.read_to_end(&mut rest);
+            assert!(ended.is_ok(), "the server's close read as cut short: {ended:?}");
             assert_eq!(serving.join().unwrap(), (true, true));
             close(server);
         }
@@ -4629,6 +4720,68 @@ pub(crate) mod tests {
             assert_eq!(back.ok().flatten().as_deref(), Some(&b"pong\n"[..]));
             close(handle);
             assert_eq!(server.join().unwrap().unwrap(), "ping\n");
+        }
+
+        /// A TLS connection closed here tells the other side so first (`close_notify`), so the end
+        /// doesn't read as cut short there.
+        #[test]
+        fn a_tls_connection_closed_here_says_so_first() {
+            let (port, server, _trusting) = hearing_the_close(b"pong\n");
+            let tcp = connected_to(port);
+            let secured = handshake(
+                tcp.try_clone().unwrap(),
+                "localhost",
+                Duration::from_secs(10),
+                client_config(),
+                None,
+            );
+            let Ok(secured) = secured else { panic!("the handshake failed") };
+            let handle = keep_stream(tcp, "server".to_owned(), Some(secured)).ok().unwrap();
+            assert!(write(handle, b"ping\n").is_ok());
+            let back = read_line(handle, Some(Duration::from_secs(10)));
+            assert_eq!(back.ok().flatten().as_deref(), Some(&b"pong\n"[..]));
+            close(handle);
+            assert!(server.join().unwrap(), "the server heard the connection end with no close_notify");
+        }
+
+        /// A request over TLS, once it has its answer, tells the server the connection's closing.
+        #[test]
+        fn a_request_over_tls_says_its_closing_once_its_answered() {
+            http::use_tls();
+            let (port, server, _trusting) =
+                hearing_the_close(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok");
+            let url = format!("https://localhost:{port}/");
+            let asked = http::asked("GET", &url, Vec::new(), Duration::from_secs(10));
+            assert_eq!(asked.ok(), Some((200, b"ok".to_vec())));
+            assert!(server.join().unwrap(), "the server heard the request end with no close_notify");
+        }
+
+        /// An https request isn't followed to plain http, so a 307 doesn't send a POST's body on in
+        /// clear (TLS audit, 2026-11-30). The plain server is never connected to, and the failure
+        /// names both addresses.
+        #[test]
+        fn a_redirect_from_https_to_http_is_refused() {
+            http::use_tls();
+            let plain = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+            let plain_port = plain.local_addr().unwrap().port();
+            let moved = format!(
+                "HTTP/1.1 307 Temporary Redirect\r\nLocation: http://127.0.0.1:{plain_port}/next\r\n\
+                 Content-Length: 0\r\n\r\n"
+            );
+            let (port, server, _trusting) = hearing_the_close(moved.leak().as_bytes());
+            let url = format!("https://localhost:{port}/up");
+            let asked = http::asked("POST", &url, b"hello".to_vec(), Duration::from_secs(10));
+            let Err(Failure::Tls(reason)) = &asked else { panic!("the redirect wasn't refused: {asked:?}") };
+            assert_eq!(
+                reason,
+                &format!(
+                    "`https://localhost:{port}/up` redirects to `http://127.0.0.1:{plain_port}/next`, \
+                     which isn't https, so it isn't followed"
+                )
+            );
+            let _ = server.join();
+            plain.set_nonblocking(true).unwrap();
+            assert_eq!(plain.accept().err().map(|error| error.kind()), Some(std::io::ErrorKind::WouldBlock));
         }
 
         /// The certificate is for `localhost`, so a connection that asked for anything else fails:

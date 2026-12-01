@@ -64,6 +64,7 @@ game.fen
 game_math.fen
 game_math_f32.fen
 generators.fen
+generators_failing_pipeline.fen
 generators_fused.fen
 generic_methods.fen
 graph.fen
@@ -85,6 +86,7 @@ json_ids.fen
 json_names.fen
 json_reads_start_fresh.fen
 json_rules.fen
+json_unions.fen
 list_building.fen
 list_loops.fen
 list_values.fen

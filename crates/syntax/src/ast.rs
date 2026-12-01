@@ -181,9 +181,12 @@ pub struct Field {
 }
 
 impl Field {
-    /// Whether `@skip` leaves the field out when a value is saved.
+    /// Whether the field is left out when a value is saved, and given its default when one is
+    /// loaded: one with `@skip`, and a `_` one, private to its type's file, which what the
+    /// language writes for a type reads and sets no more than code in another file may. Saving
+    /// it would show it, and loading it would let any text set it.
     pub fn is_skipped(&self) -> bool {
-        self.annotations.iter().any(|annotation| annotation.name == "skip")
+        self.name.starts_with('_') || self.annotations.iter().any(|annotation| annotation.name == "skip")
     }
 
     /// The name `@serialize(name=...)` gives the field when a value is saved, if it has one.
@@ -932,6 +935,22 @@ mod tests {
             let written = value(text).as_type().unwrap();
             let back = written.as_expr(Span { start: 0, end: 0 }).unwrap().as_type().unwrap();
             assert_eq!(shape(&back), shape(&written), "{text}");
+        }
+    }
+
+    /// A type in brackets in code takes `shared`, as one written on a name does: `list[shared Room]()`
+    /// and `channel[shared Room](size=4)` name the type `rooms: list[shared Room]` does (fennec#2887).
+    #[test]
+    fn a_type_in_brackets_takes_shared_as_a_written_one_does() {
+        for text in
+            ["list[shared Room]", "dict[str, shared Room]", "list[shared Room?]", "list[shared list[int]]"]
+        {
+            let module = crate::parse(&format!("def f(x: {text}):\n    pass\n")).unwrap();
+            let Some(Item::Function(def)) = module.items.first() else { panic!("{module:?}") };
+            let on_a_name = def.params.first().and_then(|param| param.ty.as_ref()).map(shape);
+            let in_code = value(&format!("{text}()"));
+            let super::ExprKind::Call { callee, .. } = &in_code.kind else { panic!("{in_code:?}") };
+            assert_eq!(callee.as_type().as_ref().map(shape), on_a_name, "{text}");
         }
     }
 

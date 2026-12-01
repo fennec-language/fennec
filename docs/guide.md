@@ -1,6 +1,6 @@
 # Building a program in Fennec
 
-A practical guide to writing a real program today, using a small version of Hoard, a source control tool, as the example. Every sample here compiles and passes its tests on main, and a test checks it: the samples that are files of Hoard are put together as the kit, checked and tested. Anything that doesn't compile yet is marked **planned**, with what to write until it lands. `docs/language.md` is the full language on one page.
+A practical guide to writing a real program today, using a small version of Hoard, a source control tool, as the example. Every sample here compiles and passes its tests on main, and a test checks it: the samples that are files of Hoard are put together as the kit, checked and tested. Anything that doesn't compile yet is marked **planned**, with what to write until it lands. `docs/language.md` is the full language on one page. The standard library's types, functions and methods, each with an example, are on [the API pages](https://fennec-lang.dev/std/), written from std's own source.
 
 ## Start a kit
 
@@ -507,7 +507,7 @@ test "a hash names its content" for text: str:
 | `fennec fix` | Makes the fixes that can't change what the program does |
 | `fennec fmt` | Formats the kit in the one style |
 
-`fennec lint` has no settings and no off switch. Beyond the checker, it refuses a name too short to say what it is: one or two letters, but for `i`, `j`, `k`, `n`, `x`, `y`, `z`, `w`, `dt`, `id`, `db` and `tx`, a two-letter word like `at` or `to`, and a name that's its type's own, in lowercase. Its `hint:` lines never fail it: they say where code allocates or copies, for when speed matters.
+`fennec lint` has no settings and no off switch. Beyond the checker, it refuses a name too short to say what it is: one or two letters, but for `i`, `j`, `k`, `n`, `x`, `y`, `z`, `w`, `dt`, `id`, `db` and `tx`, a two-letter word like `at` or `to`, and a name that's its type's own, in lowercase. It refuses everything `fennec check` does first. Its hints never fail it. Where code allocates or copies, for when speed matters, it only counts in one line, and `fennec lint --hints` shows each. Its last line says how it went.
 
 Builds go through LLVM a function at a time and are cached, so an edit rebuilds only what changed. Where LLVM can't build something yet, `fennec run` and `fennec build` say why.
 

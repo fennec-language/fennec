@@ -1,0 +1,9 @@
+def label(score: int) -> str:
+    if score > 10:
+        return "high"
+    else:
+        if score > 5: return "middle"
+        return "low"
+
+def main(stdout: Stdout):
+    stdout.print(label(12), label(7), label(3))

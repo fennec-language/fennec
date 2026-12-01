@@ -166,6 +166,27 @@ impl FnCx<'_> {
         true
     }
 
+    /// A type with a `_` field, which isn't saved, and no default for it, which a load would give
+    /// it: it can't be loaded, unless it loads itself.
+    fn private_without_default(
+        &self,
+        format: &str,
+        name: &str,
+        (span, field): (Span, Option<&str>),
+    ) -> Result<(), Diagnostic> {
+        let private = self.checker.program.type_info(name).and_then(|info| {
+            crate::saving::private_without_default(&info.def).map(|field| field.name.clone())
+        });
+        let Some(private) = private.filter(|_| self.checker.program.method(name, "deserialize").is_none())
+        else {
+            return Ok(());
+        };
+        let what = format!("`{name}`, whose `{private}` is {}", crate::saving::PRIVATE_WITHOUT_DEFAULT);
+        Err(Diagnostic::new(cant_hold(format, field, &what), span).with_help(format!(
+            "give `{private}` a default, which a load gives it, or write `def serialize` and `def deserialize` for `{name}`"
+        )))
+    }
+
     /// Whether a format can hold values of a type. `field` is the struct field the value is
     /// in, if any, as `Type.field`, which a message names. `loading` says it's being read, where
     /// a `Secret` may go though it's never written. `seen` are the structs being looked at, so a
@@ -184,6 +205,7 @@ impl FnCx<'_> {
                 .with_help("a `shared` value is reached inside a `lock`: save what it holds, read there"));
         }
         match ty {
+            Type::Sized(crate::types::Num::U64) if format == "TOML" => Err(toml_u64(field, span)),
             // `bytes` are written as base64 text, and an `Id` as its slot and generation, whatever
             // it's for.
             Type::Unknown
@@ -192,7 +214,7 @@ impl FnCx<'_> {
             | Type::Bool
             | Type::Int
             | Type::Float
-            | Type::Sized(crate::types::Num::F32)
+            | Type::Sized(_)
             | Type::Str
             | Type::Bytes
             | Type::Id(_) => Ok(()),
@@ -250,6 +272,7 @@ impl FnCx<'_> {
                     return Ok(());
                 }
                 seen.push(key);
+                self.private_without_default(format, name, (span, field))?;
                 for (case, own) in self.fields_of(name) {
                     let given = self.checker.program.type_args(ty);
                     let field_type = self.checker.field_type(name, case.as_deref(), &own).substitute(&given);
@@ -313,6 +336,14 @@ pub(crate) fn formats_at_calls(checker: &mut Checker) {
 /// The interface a value is written through, and the one it's read through.
 const WRITES: &str = "Serializable";
 const READS: &str = "Deserializable";
+
+/// That TOML can't hold a `u64`: its integers stop at the largest `int`, and past it a document
+/// isn't TOML.
+fn toml_u64(field: Option<&str>, span: Span) -> Diagnostic {
+    Diagnostic::new(cant_hold("TOML", field, "a u64"), span).with_help(
+        "TOML's integers stop at the largest int, 9223372036854775807: save it as JSON or `std.pack`, or as an `int`",
+    )
+}
 
 /// That a format can't hold `what`, naming the field it's in, if there is one.
 fn cant_hold(format: &str, field: Option<&str>, what: &str) -> String {

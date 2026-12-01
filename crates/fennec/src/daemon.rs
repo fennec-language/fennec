@@ -354,14 +354,15 @@ mod unix {
         owned_privately(&folder, home, true)?;
         let noted = folder.join(format!("{}.daemon", std::process::id()));
         std::fs::write(&noted, format!("{}\n", socket.display())).ok()?;
-        keep_under_cap(&folder, &noted, home);
+        keep_under_cap(&folder, (&noted, socket), home);
         Some(noted)
     }
 
     /// Stops the daemons noted in `folder` but `own`, those used longest ago first, until no more
     /// than `MOST_DAEMONS` are running, `own`'s included. A note whose daemon can't be reached, as
-    /// one killed leaves, goes.
-    fn keep_under_cap(folder: &Path, own: &Path, home: &Path) {
+    /// one killed leaves, goes, and so does one that names this daemon's own socket: a daemon killed
+    /// there noted it, and this one has taken its place, so stopping that one would stop this.
+    fn keep_under_cap(folder: &Path, (own, own_socket): (&Path, &Path), home: &Path) {
         let Ok(listing) = std::fs::read_dir(folder) else { return };
         let mut others = Vec::new();
         for entry in listing.flatten() {
@@ -371,7 +372,7 @@ mod unix {
             }
             let socket =
                 std::fs::read_to_string(&path).ok().and_then(|text| text.lines().next().map(PathBuf::from));
-            match socket.filter(|socket| connect(socket, home).is_some()) {
+            match socket.filter(|socket| socket != own_socket && connect(socket, home).is_some()) {
                 Some(socket) => {
                     let used = entry.metadata().and_then(|metadata| metadata.modified()).ok();
                     others.push((used, socket));
@@ -598,19 +599,16 @@ mod unix {
         // Its owner is whom the socket's folder has to belong to.
         let _ = std::fs::create_dir_all(home);
         let Some(socket) = socket_path(home, true) else { return ExitCode::FAILURE };
-        // A daemon of its own already listening. A socket that isn't the user's is removed below,
-        // from the folder that is, and this daemon listens in its place.
-        if connect(&socket, home).is_some() {
-            return ExitCode::SUCCESS;
-        }
-        let listener = socket
-            .parent()
-            .map_or(Ok(()), std::fs::create_dir_all)
-            .and_then(|()| match std::fs::remove_file(&socket) {
-                Err(err) if err.kind() != ErrorKind::NotFound => Err(err),
-                _ => UnixListener::bind(&socket),
-            })
-            .and_then(|listener| listener.set_nonblocking(true).map(|()| listener))
+        // The socket is this daemon's only if it binds it: one of the user's listening there
+        // already, or one that binds it first, serves instead, and this one goes.
+        let listener = match claim(&socket, home) {
+            Claim::Ours(listener) => listener,
+            Claim::Answered => return ExitCode::SUCCESS,
+            Claim::Failed => return ExitCode::FAILURE,
+        };
+        let listener = listener
+            .set_nonblocking(true)
+            .map(|()| listener)
             // Its owner's alone too, where the system looks at a socket's own permissions.
             .and_then(|listener| {
                 use std::os::unix::fs::PermissionsExt as _;
@@ -626,14 +624,10 @@ mod unix {
                 let _ = std::fs::remove_file(noted);
             }
         };
-        // Which socket is this daemon's: another daemon started at the same moment binds the
-        // same path after it, and then this one can't be reached, so it goes.
-        let bound =
-            std::fs::symlink_metadata(&socket).map(|found| std::os::unix::fs::MetadataExt::ino(&found)).ok();
-        let replaced = || {
-            std::fs::symlink_metadata(&socket).map(|found| std::os::unix::fs::MetadataExt::ino(&found)).ok()
-                != bound
-        };
+        // Which socket is this daemon's: should another daemon take its path, as one that found
+        // it not answering would, this one can't be reached, so it goes.
+        let bound = inode(&socket);
+        let replaced = || inode(&socket) != bound;
         // Each build keeps what it loaded for the next.
         *crate::aot::KEPT_LOAD.lock().unwrap_or_else(PoisonError::into_inner) =
             Some(fennec_kit::KeptLoad::default());
@@ -662,13 +656,111 @@ mod unix {
             gone(&noted);
             return ExitCode::SUCCESS;
         }
-        let _ = std::fs::remove_file(&socket);
+        let_go(&socket, bound);
         gone(&noted);
         // The short folder under `/tmp`, once no daemon of another build is listening in it.
         if let Some(folder) = socket.parent().filter(|folder| folder.parent() == Some(Path::new("/tmp"))) {
             let _ = std::fs::remove_dir(folder);
         }
         ExitCode::SUCCESS
+    }
+
+    /// What came of a daemon claiming its socket.
+    enum Claim {
+        /// It's this daemon's to listen at.
+        Ours(UnixListener),
+        /// Another of the user's daemons listens there, and serves instead.
+        Answered,
+        /// It can't be bound, so no daemon serves, and commands do their work themselves.
+        Failed,
+    }
+
+    /// Claims the daemon's socket at `socket`. Binding it is the claim, and only one process can
+    /// bind a path, so of two daemons starting at once, one listens and the other finds it and
+    /// goes. Once, the look for a daemon listening came before the bind, with what was there taken
+    /// away between: two that started at once could both look and find none, and the second then
+    /// took away the socket the first had bound and bound its own. Commands that had reached the
+    /// first, and what it held for them, went on in a daemon that held nothing, on the same cache.
+    ///
+    /// A socket there that nothing answers at is one a daemon that was killed left, or another
+    /// user's. It's taken away, and the path bound, with the socket's folder locked, as a daemon
+    /// going takes its own away (`let_go`). So the one taken away is the one found not answering,
+    /// which nothing could bind over while it was there, never one another daemon has just bound.
+    fn claim(socket: &Path, home: &Path) -> Claim {
+        let Some(folder) = socket.parent() else { return Claim::Failed };
+        if std::fs::create_dir_all(folder).is_err() {
+            return Claim::Failed;
+        }
+        #[cfg(debug_assertions)]
+        wait_before_claiming(home);
+        match UnixListener::bind(socket) {
+            Ok(listener) => return Claim::Ours(listener),
+            Err(err) if err.kind() != ErrorKind::AddrInUse => return Claim::Failed,
+            Err(_) => {}
+        }
+        let found = inode(socket);
+        if connect(socket, home).is_some() {
+            return Claim::Answered;
+        }
+        let Some(_locked) = locked(folder) else { return Claim::Failed };
+        let now = inode(socket);
+        // Another socket there now, or that one answering after all: another daemon's, which
+        // serves.
+        if now.is_some() && (now != found || connect(socket, home).is_some()) {
+            return Claim::Answered;
+        }
+        if now.is_some() {
+            match std::fs::remove_file(socket) {
+                Err(err) if err.kind() != ErrorKind::NotFound => return Claim::Failed,
+                _ => {}
+            }
+        }
+        match UnixListener::bind(socket) {
+            Ok(listener) => Claim::Ours(listener),
+            // Bound meanwhile by a daemon that found nothing there, which needs no lock.
+            Err(err) if err.kind() == ErrorKind::AddrInUse => Claim::Answered,
+            Err(_) => Claim::Failed,
+        }
+    }
+
+    /// Takes the daemon's socket away as it goes, if it's still the one it bound, with the folder
+    /// locked as `claim` takes one away. Unlocked, a daemon going could take away the socket
+    /// another had just bound in place of its own.
+    fn let_go(socket: &Path, bound: Option<u64>) {
+        let Some(_locked) = socket.parent().and_then(locked) else { return };
+        if bound.is_some() && inode(socket) == bound {
+            let _ = std::fs::remove_file(socket);
+        }
+    }
+
+    /// The socket's folder, locked until what's given back goes, so one daemon at a time takes a
+    /// socket away. The folder is locked, not a file in it, so nothing is left behind.
+    fn locked(folder: &Path) -> Option<std::fs::File> {
+        let file = std::fs::File::open(folder).ok()?;
+        file.lock().ok()?;
+        Some(file)
+    }
+
+    /// Which file `path` is, not followed if it's a link, to tell a socket from one bound in its
+    /// place.
+    fn inode(path: &Path) -> Option<u64> {
+        std::fs::symlink_metadata(path).map(|found| std::os::unix::fs::MetadataExt::ino(&found)).ok()
+    }
+
+    /// For the test of two daemons starting at once (`cli::two_daemons_started_at_once_leave_one`):
+    /// with `test-claim-waits` in the Fennec folder, the first daemon to start takes it, as
+    /// `test-claim-held`, and waits before it claims its socket until the test takes that away,
+    /// for a minute at most. Only a build with debug assertions looks, so a release never does.
+    #[cfg(debug_assertions)]
+    fn wait_before_claiming(home: &Path) {
+        let held = home.join("test-claim-held");
+        if std::fs::rename(home.join("test-claim-waits"), &held).is_err() {
+            return;
+        }
+        let until = Instant::now() + Duration::from_mins(1);
+        while held.exists() && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(10));
+        }
     }
 
     /// How a daemon's serving ended: another daemon took its socket's path, and the socket is

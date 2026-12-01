@@ -45,6 +45,16 @@ pub const HANDLE_OWNER: u64 = 0xFFFE;
 /// would count a lent block in place, as its own, while another thread did the same.
 pub const LENT_OWNER: u64 = 0xFFFC;
 
+/// The number a thread goes by while it holds a lock to write and another to read, which no block
+/// carries. The table it reads and the one it writes hold blocks of the same owner,
+/// [`GUARDED_OWNER`], so by that number native code counted a block of the table being read in
+/// place, as its own. Other threads may be reading that table, and nothing released the count, as
+/// what's kept past a read lock is copied out: a value given a list it read kept its original in
+/// the other value's table for good (#2815). By this number every count goes to the runtime, which
+/// counts a block of a table it writes in place and leaves one of a table it reads alone, as a
+/// read lock's own counts are.
+pub const READING_WHILE_WRITING_OWNER: u64 = 0xFFFB;
+
 /// Where a `shared` value's table is.
 enum Held {
     /// With nobody holding it. Boxed, so taking it moves a pointer.
@@ -673,6 +683,9 @@ pub(super) fn free_table(state: &mut State, cell: u64) {
         },
         Held::Taken => return,
     };
+    if state.heap.counting() || super::aot::auditing() {
+        super::aot::left_in_a_table(cell, &unreached(state, &table, vec![cell]));
+    }
     let mut handles = Vec::new();
     for block in table.into_blocks() {
         let mut places = Vec::new();
@@ -686,6 +699,29 @@ pub(super) fn free_table(state: &mut State, cell: u64) {
     for handle in handles {
         release_handle(state, handle);
     }
+}
+
+/// The blocks in a `shared` value's table that nothing reaches from `roots`: its own block. Each is a block the value no longer holds that was
+/// never freed. The table goes whole, so without this, what it was left holding would go unseen, by
+/// the run's counts and its heap audit alike, however much it grew while the value lived (#2768).
+fn unreached(state: &State, table: &Table, roots: Vec<u64>) -> Vec<u64> {
+    let mut reached = std::collections::HashSet::new();
+    let mut walk = roots;
+    // What freeing a block lets go of, as the heap audit reads it: strings a struct holds in its
+    // header words too, which a copy's places leave out.
+    while let Some(address) = walk.pop() {
+        if !reached.insert(address) {
+            continue;
+        }
+        let Some(block) = usize::try_from(address).ok().and_then(|at| table.get(at)) else { continue };
+        super::heap::children_into(state, block, &mut walk);
+    }
+    table
+        .all()
+        .filter(|block| !super::heap::is_never_freed(block))
+        .map(|block| block.as_ptr().addr() as u64)
+        .filter(|address| !reached.contains(address))
+        .collect()
 }
 
 /// Forgets each `shared` value whose table goes with this heap, at the end of a run whose heap is freed

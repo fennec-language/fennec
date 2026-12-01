@@ -1,0 +1,9 @@
+5 Pair(mark=Marker(), n=5) 3 trailing 3, a name long enough for a block
+4 20 4 24 [Pair(mark=Marker(), n=0), Pair(mark=Marker(), n=1), Pair(mark=Marker(), n=20), Pair(mark=Marker(), n=3)]
+5 Marker() Marker() True
+4 Holder(mark=Marker()) 4
+101 renamed, long enough to need a block of its own -1 0
+False True 3
+11 ending 2, a name long enough for a block Ending(n=0, name="ending 0, a name long enough for a block", mark=Marker())
+1014 28 4 Pair(mark=Marker(), n=21)
+12 kept in a dict, a name long enough for a block {1: Ending(n=12, name="kept in a dict, a name long enough for a block", mark=Marker())}

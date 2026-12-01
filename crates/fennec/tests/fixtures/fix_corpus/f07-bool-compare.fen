@@ -1,0 +1,9 @@
+def check(ready: bool, stdout: Stdout):
+    if ready == True:
+        stdout.print("go")
+    if ready == False:
+        stdout.print("wait")
+
+def main(stdout: Stdout):
+    check(True, stdout)
+    check(False, stdout)

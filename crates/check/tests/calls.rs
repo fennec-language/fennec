@@ -88,7 +88,7 @@ fn arguments_have_the_parameters_types() {
     );
     assert_eq!(
         helps("def f(n: float):\n    n\n\ndef g():\n    f(1)\n"),
-        ["write it with a decimal point, like `1.0`, or convert it with float(...)"]
+        ["write a whole number with a decimal point, as `2.0` for `2`, or convert it with `float(...)`"]
     );
 }
 
@@ -258,11 +258,11 @@ fn builtin_methods_take_the_right_arguments() {
     assert_eq!(
         in_main(program),
         [
-            "`append` was called with the wrong arguments @ items.append(1, 2)",
-            "`insert` was called with the wrong arguments @ items.insert(1)",
+            "`append` takes one argument @ items.append(1, 2)",
+            "`insert` takes two arguments @ items.insert(1)",
             "`pop` doesn't take `key` @ items.pop(key=1)",
             "`count` has no parameter called `by` @ 1",
-            "`split` was called with the wrong arguments @ 'a b'.split(' ', 1)".replace('\'', "\"").as_str(),
+            "`split` takes up to one argument @ 'a b'.split(' ', 1)".replace('\'', "\"").as_str(),
         ]
     );
 }
@@ -284,7 +284,7 @@ fn builtins_take_the_right_arguments() {
     assert_eq!(
         in_main(program),
         [
-            "`len` was called with the wrong arguments @ [1].len(2)",
+            "`len` takes no arguments @ [1].len(2)",
             "`sorted` has no parameter called `reverse` @ True",
             "`sum` doesn't take `key` @ sum([1], key=n => n)",
             "`range` was called with the wrong arguments @ range(1, 2, 3, 4)",

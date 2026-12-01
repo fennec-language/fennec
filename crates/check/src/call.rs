@@ -10,7 +10,7 @@ use crate::expr::Member;
 use crate::function::{FnCx, Origin};
 use crate::generic::Chosen;
 use crate::infer::Hole;
-use crate::messages::{mismatch, no_method, unhandled_result};
+use crate::messages::{mismatch, no_method};
 use crate::program::TypeKind;
 use crate::types::{Type, a};
 
@@ -522,8 +522,16 @@ impl FnCx<'_> {
                 && param.default.is_some()
             {
                 let message = format!("`{}` has a default, so it's passed by name", param.name);
+                let given = fennec_syntax::short_text(&arg.value).unwrap_or_else(|| "...".to_owned());
+                let start = Span { start: arg.value.span.start, end: arg.value.span.start };
                 self.error(
-                    Diagnostic::new(message, arg.value.span).with_help(format!("write `{}=...`", param.name)),
+                    Diagnostic::new(message, arg.value.span)
+                        .with_help(format!("write `{}={given}`", param.name))
+                        .with_hint(
+                            format!("write `{}=` before it", param.name),
+                            start,
+                            format!("{}=", param.name),
+                        ),
                 );
             }
             // An arrow function passed for a function parameter receives its parameters' types,
@@ -891,7 +899,7 @@ impl FnCx<'_> {
                 self.expect_reason(args, span);
                 value.as_ref().clone()
             }
-            Type::Result(..) => self.unusable(unhandled_result(object.span), args),
+            Type::Result(..) => self.unusable(crate::messages::result_used(object, ty), args),
             Type::Named(name) | Type::Generic(name, _) if self.checker.program.type_info(name).is_some() => {
                 self.receive_from_every(object, method, span);
                 match self.checker.program.method(name, method) {

@@ -204,8 +204,13 @@ fn except_drops_no_failure_without_a_word() {
         "{declared}def f(n: int) -> int:\n    x = maybe(n) except why:\n        return 1\n    return 0\n"
     ));
     assert!(optional.iter().any(|help| help.contains("takes `else`")), "{optional:?}");
+    // What can't fail is told only that, and what can, but isn't a call, where `except` goes.
+    assert_eq!(
+        body("x = n except why:\n        return len(why.notes())"),
+        ["this can't fail, so `except` has nothing to handle"]
+    );
     assert!(
-        body("x = n except why:\n        return len(why.notes())")
+        body("x = (load(n) if n > 0 else load(1)) except why:\n        return len(why.notes())")
             .contains(&"`except` goes right after the call it handles".to_owned())
     );
 }
@@ -801,13 +806,7 @@ fn else_as_is_for_what_can_fail_and_its_block_leaves() {
     let found = problems(
         "def main(stdout: Stdout):\n    held: int? = None\n    value = held except failure:\n        stdout.print(failure)\n        return\n    stdout.print(value)\n",
     );
-    assert_eq!(
-        found,
-        [
-            "`except` goes right after the call it handles @ held",
-            "this can't fail, so `except` has nothing to handle @ held"
-        ]
-    );
+    assert_eq!(found, ["this can't fail, so `except` has nothing to handle @ held"]);
     let ends_on_nothing = problems(
         "error Oops:\n    pass\n\ndef risky() -> int fails Oops:\n    fail Oops()\n\ndef main(stdout: Stdout):\n    value = risky() except failure:\n        stdout.print(failure)\n    stdout.print(value)\n",
     );

@@ -96,7 +96,41 @@ pub(crate) fn might_be_none(span: Span) -> Diagnostic {
 /// A field or method of something that might be None, which a chain ending in `else` can read.
 pub(crate) fn missing_step(span: Span) -> Diagnostic {
     Diagnostic::new("this might be None", span)
-        .with_help("end the chain with `else` and a default, like `x.name else \"\"`, or check with `if x is None:` first")
+        .with_help("end the chain with `else` and a default, or check with `if ... is None:` first")
+}
+
+/// `object.name`, read from what might be None, of a field of type `field`: the help says it with
+/// the code, and where the field's type has a plain default, gives the change that adds it.
+///
+/// `checked` says `object` is a name or a chain of fields, which an `if` can check: a call, as
+/// `events.popleft()`, would be called again.
+pub(crate) fn missing_field(
+    (object, checked): (&str, bool),
+    name: &str,
+    field: &Type,
+    span: Span,
+) -> Diagnostic {
+    let default = match field {
+        Type::Str | Type::LiteralStr => Some("\"\""),
+        Type::Int => Some("0"),
+        Type::Float => Some("0.0"),
+        Type::Bool => Some("False"),
+        _ => None,
+    };
+    let found = Diagnostic::new("this might be None", span);
+    let or_check =
+        if checked { format!(", or check with `if {object} is None:` first") } else { String::new() };
+    let Some(default) = default else {
+        return found
+            .with_help(format!("end it with `else` and a default, as `{object}.{name} else ...`{or_check}"));
+    };
+    found
+        .with_help(format!("end it with `else` and a default, as `{object}.{name} else {default}`{or_check}"))
+        .with_hint(
+            format!("write ` else {default}` after it"),
+            Span { start: span.end, end: span.end },
+            format!(" else {default}"),
+        )
 }
 
 /// A chain ending in `else` that goes through a call that can fail, at that call: `else` is for a
@@ -112,12 +146,29 @@ pub(crate) fn else_through_failure(call: Span) -> Diagnostic {
 }
 
 /// What to do with a failure nothing handles, in the forms of 2026-11-11.
-const HANDLE_IT: &str = "handle the failure with `except why:`, give a value for the cases it fails with, as `x = f() except Missing(): 0`, or pass it up with `?` from a function that says `fails`";
+const HANDLE_IT: &str = "pass the failure up with `?` from a function that says `fails`, or handle it with `except why:` and a block that uses `why`";
 
 pub(crate) fn unhandled_result(span: Span) -> Diagnostic {
     Diagnostic::new("this is the result of something that can fail", span).with_help(
-        "handle the failure where it's made: `x = f()?` passes it up, `x = f() except Missing(): 0` gives a value instead, and `x = f() except why:` handles it in a block",
+        "handle the failure where it's made, on a line of its own: pass it up with `?`, or handle it with `except why:` and a block that uses `why`",
     )
+}
+
+/// A method called on what can fail, as `parse("12").upper()`: said with the call and what it
+/// fails with.
+pub(crate) fn result_used(called: &fennec_syntax::Expr, ty: &Type) -> Diagnostic {
+    let found = Diagnostic::new("this is the result of something that can fail", called.span);
+    let (Some(written), Type::Result(_, error)) = (fennec_syntax::short_text(called), ty) else {
+        return found.with_help("handle the failure where it's made, on a line of its own: pass it up with `?`, or handle it with `except`");
+    };
+    let error = match error.as_ref() {
+        Type::Errors(names) => Some(names.join(" | ")),
+        other => other.source(),
+    };
+    let fails = error.map_or_else(String::new, |error| format!(" with `{error}`"));
+    found.with_help(format!(
+        "`{written}` can fail{fails}: write `{written}?` to pass it up, from a function that says `fails`, or give it a line of its own with `except`"
+    ))
 }
 
 pub(crate) fn dropped_failure(span: Span) -> Diagnostic {
@@ -132,7 +183,7 @@ pub(crate) fn unhandled(expr: &fennec_syntax::Expr, ty: Option<&Type>) -> Diagno
 
 /// A condition that isn't a bool: Fennec has no truthiness. A bool from something that can fail,
 /// like `fs.exists(path)`, gets `?` from `fennec fix`, which passes the failure up.
-pub(crate) fn not_bool(keyword: &str, ty: &Type, span: Span) -> Diagnostic {
+pub(crate) fn not_bool(keyword: &str, ty: &Type, (cond, span): (&fennec_syntax::Expr, Span)) -> Diagnostic {
     if let Type::Result(value, _) = ty
         && **value == Type::Bool
     {
@@ -140,15 +191,25 @@ pub(crate) fn not_bool(keyword: &str, ty: &Type, span: Span) -> Diagnostic {
             .with_help("pass the failure up with `?`, or handle it with `except why:` first")
             .with_fix(Span { start: span.end, end: span.end }, "?");
     }
-    let help = if ty.is_collection() {
-        "Fennec has no truthiness: write `len(x) > 0`"
-    } else if ty.maybe_none() {
-        "Fennec has no truthiness: write `x is None` or `x is not None`"
-    } else {
-        "Fennec has no truthiness: compare explicitly, like `count > 0`"
+    let said =
+        Diagnostic::new(format!("`{keyword}` needs a bool, but this is {}", article(&ty.kind())), span);
+    // Said with what's tested, as `len(items) > 0`, with the change that writes it.
+    let written = fennec_syntax::short_text(cond);
+    let test = match &written {
+        Some(shown) if ty.is_collection() => Some(format!("len({shown}) > 0")),
+        Some(shown) if ty.maybe_none() => Some(format!("{shown} is not None")),
+        _ => None,
     };
-    Diagnostic::new(format!("`{keyword}` needs a bool, but this is {}", article(&ty.kind())), span)
-        .with_help(help)
+    match test {
+        Some(test) => said.with_help(format!("Fennec has no truthiness: write `{test}`")).with_hint(
+            format!("write `{test}`"),
+            cond.span,
+            test,
+        ),
+        None if ty.is_collection() => said.with_help("Fennec has no truthiness: write `len(...) > 0`"),
+        None if ty.maybe_none() => said.with_help("Fennec has no truthiness: write `... is not None`"),
+        None => said.with_help("Fennec has no truthiness: compare explicitly, like `count > 0`"),
+    }
 }
 
 /// How Fennec formats text, for Python's `%` and `.format()`.
@@ -162,6 +223,9 @@ pub(crate) fn no_method(ty: &Type, method: &str, span: Span) -> Diagnostic {
         "trim" => diagnostic.with_help("use `strip()`"),
         "toUpperCase" | "to_uppercase" => diagnostic.with_help("use `upper()`"),
         "toLowerCase" | "to_lowercase" => diagnostic.with_help("use `lower()`"),
+        "print" if *ty == Type::named("Stderr") => diagnostic.with_help(
+            "`Stderr` writes a line with `write_line`, which can fail: `stderr.write_line(...)?`, from a function that says `fails IoError`",
+        ),
         "log" | "println" => diagnostic.with_help("use `stdout.print(...)`"),
         "copy" | "clone" => diagnostic.with_help("a plain `=` makes a copy already: `kept = value`"),
         "format" if matches!(ty, Type::Str | Type::LiteralStr) => diagnostic.with_help(F_STRINGS),
@@ -272,9 +336,15 @@ pub(crate) fn mismatch(what: &str, expected: &Type, actual: &Type, span: Span) -
             a(expected),
             a(actual)
         )),
-        (Type::Float, Type::Int) => {
-            diagnostic.with_help("write it with a decimal point, like `1.0`, or convert it with float(...)")
-        }
+        (Type::Float, Type::Int) => diagnostic
+            .with_help("write a whole number with a decimal point, as `2.0` for `2`, or convert it with `float(...)`")
+            .with_hint_edits(
+                "write `float(...)` around it",
+                vec![
+                    fennec_syntax::Edit { span: Span { start: span.start, end: span.start }, text: "float(".to_owned() },
+                    fennec_syntax::Edit { span: Span { start: span.end, end: span.end }, text: ")".to_owned() },
+                ],
+            ),
         (Type::Int, Type::Float) => {
             diagnostic.with_help("convert it with int(...), round(...) or math.floor(...)")
         }

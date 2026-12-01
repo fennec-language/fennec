@@ -475,7 +475,7 @@ impl FnCx<'_> {
         if name == "run" && *ty == Type::named("Process") {
             // Checked by `process_run_given`, above.
         } else if plain.len() < method.arity.0 || plain.len() > method.arity.1 {
-            self.error(wrong_args(name, span));
+            self.error(method_arity((object, name), method.arity, args, span));
         }
         // `Fs` takes a file's path as a `Path` or as text.
         let path = *ty == Type::named("Fs");
@@ -1371,5 +1371,42 @@ mod declared {
             }
         }
         assert!(wrong.is_empty(), "declarations that aren't what the checker has:\n{}", wrong.join("\n"));
+    }
+}
+
+/// A built-in method called with too many or too few arguments: how many it takes, and, for one
+/// that takes none, the call without them, with the change that takes them off.
+fn method_arity(
+    (object, name): (&Expr, &str),
+    (least, most): (usize, usize),
+    args: &[Arg],
+    span: Span,
+) -> Diagnostic {
+    let words = |n: usize| match n {
+        0 => "no".to_owned(),
+        1 => "one".to_owned(),
+        2 => "two".to_owned(),
+        3 => "three".to_owned(),
+        n => n.to_string(),
+    };
+    let takes = match (least, most) {
+        (0, 0) => "takes no arguments".to_owned(),
+        (1, 1) => "takes one argument".to_owned(),
+        (0, 1) => "takes up to one argument".to_owned(),
+        (least, most) if least == most => format!("takes {} arguments", words(least)),
+        (0, most) => format!("takes up to {} arguments", words(most)),
+        (least, most) => format!("takes {} to {} arguments", words(least), words(most)),
+    };
+    let found = Diagnostic::new(format!("`{name}` {takes}"), span);
+    let given = args.first().zip(args.last()).filter(|_| args.iter().all(|arg| arg.name.is_none()));
+    match (most, fennec_syntax::short_text(object), given) {
+        (0, Some(shown), Some((first, last))) => {
+            found.with_help(format!("write `{shown}.{name}()`")).with_hint(
+                "take the arguments off",
+                Span { start: first.value.span.start, end: last.value.span.end },
+                "",
+            )
+        }
+        _ => found,
     }
 }

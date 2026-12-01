@@ -471,6 +471,11 @@ fn report_counts(counts: &heap::Counts, live: usize) {
         0 => said,
         writes => format!("{said} connection_writes {writes}"),
     };
+    // Listeners of channels to `.Every` given out, and let go of when done (#2920).
+    let said = match super::channels::listens() {
+        (0, _) => said,
+        (listened, unlistened) => format!("{said} listened {listened} unlistened {unlistened}"),
+    };
     let said = match heap::strays() {
         0 => said,
         strays => format!("{said} stray_frees {strays}"),

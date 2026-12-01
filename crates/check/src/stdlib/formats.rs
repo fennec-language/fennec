@@ -184,12 +184,7 @@ impl FnCx<'_> {
                 .with_help("a `shared` value is reached inside a `lock`: save what it holds, read there"));
         }
         match ty {
-            // TOML's integers stop at the largest `int`, and past it a document isn't TOML.
-            Type::Sized(crate::types::Num::U64) if format == "TOML" => {
-                Err(Diagnostic::new(cant_hold(format, field, "a u64"), span).with_help(
-                    "TOML's integers stop at the largest int, 9223372036854775807: save it as JSON or `std.pack`, or as an `int`",
-                ))
-            }
+            Type::Sized(crate::types::Num::U64) if format == "TOML" => Err(toml_u64(field, span)),
             // `bytes` are written as base64 text, and an `Id` as its slot and generation, whatever
             // it's for.
             Type::Unknown
@@ -319,6 +314,14 @@ pub(crate) fn formats_at_calls(checker: &mut Checker) {
 /// The interface a value is written through, and the one it's read through.
 const WRITES: &str = "Serializable";
 const READS: &str = "Deserializable";
+
+/// That TOML can't hold a `u64`: its integers stop at the largest `int`, and past it a document
+/// isn't TOML.
+fn toml_u64(field: Option<&str>, span: Span) -> Diagnostic {
+    Diagnostic::new(cant_hold("TOML", field, "a u64"), span).with_help(
+        "TOML's integers stop at the largest int, 9223372036854775807: save it as JSON or `std.pack`, or as an `int`",
+    )
+}
 
 /// That a format can't hold `what`, naming the field it's in, if there is one.
 fn cant_hold(format: &str, field: Option<&str>, what: &str) -> String {

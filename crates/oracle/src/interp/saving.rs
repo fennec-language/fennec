@@ -62,10 +62,9 @@ impl Interp {
             (Type::Sized(fennec_check::Num::F32), Value::F32(_)) => {
                 self.tell(out, "f32", vec![value.clone()], Vec::new(), span)
             }
-            (Type::Sized(fennec_check::Num::U64), Value::Sized(fennec_check::Num::U64, _)) => {
-                self.tell(out, "u64", vec![value.clone()], Vec::new(), span)
+            (Type::Sized(num), Value::Sized(held, n)) if num == held => {
+                self.serialize_sized(*num, *n, out, span)
             }
-            (Type::Sized(num), Value::Sized(held, n)) if num == held => self.serialize_sized(*n, out, span),
             (Type::Bool, Value::Bool(_)) => self.tell(out, "bool", vec![value.clone()], Vec::new(), span),
             (Type::Str | Type::LiteralStr, Value::Str(_)) => {
                 self.tell(out, "text", vec![value.clone()], Vec::new(), span)
@@ -456,8 +455,12 @@ impl Interp {
         }
     }
 
-    /// A sized integer, saved as the `int` it widens to, as std's `serialize` for one does.
-    fn serialize_sized(&mut self, n: i128, out: &Place, span: Span) -> Run<()> {
+    /// A sized integer, as std's `serialize` for one saves it: a u64 as itself, through `u64`, and
+    /// another size as the `int` it widens to.
+    fn serialize_sized(&mut self, num: fennec_check::Num, n: i128, out: &Place, span: Span) -> Run<()> {
+        if num == fennec_check::Num::U64 {
+            return self.tell(out, "u64", vec![Value::Sized(num, n)], Vec::new(), span);
+        }
         let Ok(n) = i64::try_from(n) else { return unsupported("a sized integer past the largest int") };
         self.tell(out, "int", vec![Value::Int(n)], Vec::new(), span)
     }

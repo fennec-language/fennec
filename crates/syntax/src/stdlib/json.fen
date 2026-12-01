@@ -1622,8 +1622,9 @@ struct JsonReader:
         for saved, own in fields:
             if spelled_as(own, self._names) == key:
                 if saved == "":
+                    why = "is private" if own.startswith("_") else "has `@skip`"
                     return ParseError(
-                        message=f"{owner} doesn't save `{own}`, which has `@skip`, but {where} has it",
+                        message=f"{owner} doesn't save `{own}`, which {why}, but {where} has it",
                         line=0,
                         column=0,
                     )

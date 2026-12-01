@@ -742,6 +742,74 @@ fn only_text_written_in_the_source_is_a_literal_str() {
     );
 }
 
+/// A `list[LiteralStr]` takes only text written in the source at every store, though reading an
+/// item gives a `str`: an item set or changed with `+=`, `append`, `insert`, `extend`, a `for ref`
+/// over it, a local `ref` into it, and passing it by `ref` where a `list[str]` goes. Text written
+/// in the source goes in each way.
+#[test]
+fn a_literal_str_list_takes_only_literal_text_at_every_store() {
+    let program = |change: &str| {
+        problems(&format!(
+            "def grow(ref items: list[str], text: str):\n    items.append(text)\n\n\
+             def main(stdout: Stdout, args: Args):\n    text = 'run' if len(args) > 0 else 'time'\n    \
+             mut parts: list[LiteralStr] = ['select ', ' from players']\n{change}    stdout.print(parts[0] + text)\n"
+        ))
+    };
+    let literal = "`part` holds a LiteralStr, so it can't be given a str";
+    for (change, refused) in [
+        ("    parts[0] = text\n", "this should be a LiteralStr, but this is a str @ text".to_owned()),
+        ("    parts[0] += text\n", "this should be a LiteralStr, but this is a str @ text".to_owned()),
+        ("    parts.append(text)\n", "`append`'s argument should be a LiteralStr, but this is a str @ text".to_owned()),
+        ("    parts.insert(0, text)\n", "`insert`'s argument should be a LiteralStr, but this is a str @ text".to_owned()),
+        ("    parts.extend([text])\n", "this holds a LiteralStr, not a str @ text".to_owned()),
+        ("    for ref part in parts:\n        part = text\n", format!("{literal} @ part")),
+        ("    ref first = parts[0]\n    first = text\n", "`first` holds a LiteralStr, so it can't be given a str @ first".to_owned()),
+        (
+            "    grow(ref parts, text)\n",
+            "`grow` changes `items`, a list[str], so it could put in what this, a list[LiteralStr], can't hold @ parts".to_owned(),
+        ),
+    ] {
+        assert_eq!(program(change), [refused], "{change}");
+    }
+    let written = "    parts[0] = 'select name'\n    parts[1] += ' where id = 1'\n    parts.append(' limit 1')\n    \
+                   parts.insert(0, '')\n    parts.extend([';'])\n    for ref part in parts:\n        part = 'x'\n    \
+                   ref first = parts[0]\n    first = 'y'\n";
+    assert_eq!(program(written), Vec::<String>::new());
+}
+
+/// A `Template`'s pieces are fixed once it's made: outside the standard library, nothing changes
+/// its fields, by any store, so its text is only what a t-string wrote. A new one is made instead.
+#[test]
+fn a_templates_pieces_are_fixed_when_its_made() {
+    let program = |change: &str| {
+        problems(&format!(
+            "def grow(ref items: list[str], text: str):\n    items.append(text)\n\n\
+             def main(stdout: Stdout, args: Args):\n    text = 'run' if len(args) > 0 else 'time'\n    \
+             mut query: Template[int | str] = t'select name from players where id = {{1}}'\n{change}    stdout.print(len(query.values))\n"
+        ))
+    };
+    let fixed = |field: &str, at: &str| {
+        format!("a `Template`'s pieces are fixed when it's made, so its `{field}` can't change @ {at}")
+    };
+    for (change, at) in [
+        ("    query.strings[0] = 'select 1'\n", "query.strings[0]"),
+        ("    query.strings[0] += text\n", "query.strings[0]"),
+        ("    query.strings.append(text)\n", "query.strings"),
+        ("    query.strings.insert(0, text)\n", "query.strings"),
+        ("    query.strings.extend([text])\n", "query.strings"),
+        ("    for ref piece in query.strings:\n        piece = text\n", "query.strings"),
+        ("    ref first = query.strings[0]\n    first = text\n", "query.strings[0]"),
+        ("    query.strings = ['select 2']\n", "query.strings"),
+    ] {
+        let found = program(change);
+        assert!(found.first().is_some_and(|first| *first == fixed("strings", at)), "{change}: {found:?}");
+    }
+    let found = program("    grow(ref query.strings, text)\n");
+    assert!(found.contains(&fixed("strings", "query.strings")), "{found:?}");
+    assert_eq!(program("    query.values[0] = 2\n"), [fixed("values", "query.values[0]")]);
+    assert_eq!(program("    query = t'select name from players where id = {2}'\n"), Vec::<String>::new());
+}
+
 /// `t"..."` builds a `Template`, its values checked against what the template's `T` is where it
 /// goes, and its text `LiteralStr`s: an f-string is never a `Template`, and one built by hand
 /// can't take text made while running.

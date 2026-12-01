@@ -3,7 +3,7 @@
 //! fields can all be saved. It only happens in a program that uses saving, so others check as if
 //! it weren't there. A type that writes either one keeps what it wrote.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::fmt::Write;
 
 use fennec_syntax::{Expr, ExprKind, Field, Item, Module, Pattern, TypeDef};
@@ -121,23 +121,15 @@ pub(crate) fn generate(module: &mut Module) {
             break;
         }
     }
-    let mut unions = Unions::default();
     let mut written = Written::default();
     let mut made = Vec::new();
     let made_for = types.iter().filter(|def| generated.contains(&def.name) || load_only.contains(&def.name));
     for (number, def) in made_for.enumerate() {
         let saves = generated.contains(&def.name);
-        if let Some(items) = pair_for((&mut checker, &mut unions, &mut written), (number, saves), def) {
+        if let Some(items) = pair_for((&mut checker, &mut written), (number, saves), def) {
             made.extend(items);
         }
     }
-    if !unions.text.is_empty()
-        && let Ok(parsed) = fennec_syntax::parse_prelude(&unions.text)
-    {
-        made.extend(parsed.items);
-    }
-    // Every slot is put in at once, since a type's pair names the functions its unions are saved
-    // through, which are written last.
     if written.fill(&mut made).is_some() {
         module.items.extend(made);
     }
@@ -327,8 +319,9 @@ pub(crate) fn saved(checker: &Checker, ty: &Type, generated: &BTreeSet<String>) 
         | Type::Bytes
         | Type::Param(_)
         | Type::Id(_) => true,
-        // A union is saved through a type made for it, which a set's items and a dict's keys
-        // can't be changed to and from.
+        // A union in a set's items or a dict's keys isn't saved: they were changed to and from a
+        // type made for the union when a field's union was, which they couldn't be, and they
+        // stay refused until launch's freeze ends (#2326).
         Type::Set(inner) | Type::Table(inner) if holds_union(inner) => false,
         Type::Dict(key, _) if holds_union(key) => false,
         // `null` can't tell `None` from an optional holding `None`.
@@ -475,7 +468,8 @@ impl Written {
 }
 
 /// One field to read: the slot standing for its type, and whether it holds an optional already.
-/// One that holds a union is saved as what `Unions` makes for its type.
+/// One that holds a union is saved as the union is anywhere, tagged with its member, through the
+/// pair `tuple_lowering` writes for the union's type.
 struct Read<'f> {
     field: &'f Field,
     /// The local holding its value.
@@ -484,138 +478,14 @@ struct Read<'f> {
     /// Its type made optional, when it isn't one already.
     or_none: String,
     optional: bool,
-    union: Option<Changed>,
+    /// Whether it's a union, or holds one.
+    union: bool,
 }
 
 impl Read<'_> {
-    /// The field's value as it's saved.
-    fn saved(&self, value: &str) -> String {
-        match &self.union {
-            Some(changed) => format!("saved_union__{}({value})", changed.helper),
-            None => value.to_owned(),
-        }
-    }
-
     /// Reads the field's value.
     fn read(&self) -> String {
-        match &self.union {
-            Some(changed) => {
-                format!("loaded_union__{}(src__.value[{}]()?)", changed.helper, changed.saved_as)
-            }
-            None => format!("src__.value[{}]()?", self.ty),
-        }
-    }
-}
-
-/// A type that holds a union, as it's saved: `saved_as`, the type it's changed to, by the
-/// functions numbered `helper`.
-#[derive(Clone)]
-struct Changed {
-    saved_as: String,
-    helper: usize,
-}
-
-/// What a program's unions are saved through: for each union, a struct holding one, which saves
-/// it tagged with its member, and for each type holding one, functions to change it to and from
-/// the type it's saved as.
-#[derive(Default)]
-struct Unions {
-    text: String,
-    wrappers: BTreeMap<String, usize>,
-    helpers: BTreeMap<String, Changed>,
-}
-
-impl Unions {
-    /// How a value of `ty` is saved, when it holds a union.
-    fn change(&mut self, written: &mut Written, ty: &Type) -> Option<Changed> {
-        if !holds_union(ty) {
-            return None;
-        }
-        let key = ty.to_string();
-        if let Some(changed) = self.helpers.get(&key) {
-            return Some(changed.clone());
-        }
-        let (saved_as, saving, loading) = match ty {
-            Type::Union(members) => {
-                let wrapper = self.wrapper(written, ty, members)?;
-                (wrapper.clone(), format!("return {wrapper}(value=x__)"), "return x__.value".to_owned())
-            }
-            Type::Optional(inner) => {
-                let Changed { saved_as, helper } = self.change(written, inner)?;
-                let saving = format!("y__ = x__ else return None\n    return saved_union__{helper}(y__)");
-                let loading = format!("y__ = x__ else return None\n    return loaded_union__{helper}(y__)");
-                (format!("{saved_as}?"), saving, loading)
-            }
-            Type::List(inner) => {
-                let Changed { saved_as, helper } = self.change(written, inner)?;
-                let each = |way: &str| format!("return [{way}_union__{helper}(item__) for item__ in x__]");
-                (format!("list[{saved_as}]"), each("saved"), each("loaded"))
-            }
-            Type::Dict(key, value) => {
-                let Changed { saved_as, helper } = self.change(written, value)?;
-                let each = |way: &str| {
-                    format!(
-                        "return {{key__: {way}_union__{helper}(value__) for key__, value__ in x__.items()}}"
-                    )
-                };
-                (format!("dict[{}, {saved_as}]", written.ty(key)), each("saved"), each("loaded"))
-            }
-            _ => return None,
-        };
-        let helper = self.helpers.len();
-        let source = written.ty(ty);
-        let _ = writeln!(
-            self.text,
-            "def saved_union__{helper}(x__: {source}) -> {saved_as}:\n    {saving}\n\ndef loaded_union__{helper}(x__: {saved_as}) -> {source}:\n    {loading}\n"
-        );
-        let changed = Changed { saved_as, helper };
-        self.helpers.insert(key, changed.clone());
-        Some(changed)
-    }
-
-    /// The struct a union is saved through: its member, by the member's type's name and where it
-    /// is among the members, in the union's own order, then the member's own value.
-    fn wrapper(&mut self, written: &mut Written, ty: &Type, members: &[Type]) -> Option<String> {
-        let key = ty.to_string();
-        let number = match self.wrappers.get(&key) {
-            Some(&number) => return Some(format!("SavedUnion__{number}")),
-            None => self.wrappers.len(),
-        };
-        self.wrappers.insert(key, number);
-        let name = format!("SavedUnion__{number}");
-        // Each member is saved under its name as the program writes it.
-        let shown: Vec<String> = members
-            .iter()
-            .map(|member| member.source().map(|source| fennec_syntax::rename::shown_key(&source)))
-            .collect::<Option<_>>()?;
-        let listed: Vec<String> = shown.iter().map(|member| written.text(member)).collect();
-        let mut saving = String::new();
-        let mut loading = format!("        at__ = src__.member([{}])?\n", listed.join(", "));
-        for (at, (member, shown)) in members.iter().zip(&shown).enumerate() {
-            let member = written.ty(member);
-            let shown = written.text(shown);
-            // Each test on its own, so each sees every member.
-            let _ = writeln!(
-                saving,
-                "        if self.value is {member}:\n            out__.member({shown}, {at})\n            out__.value(self.value)"
-            );
-            let read = format!(
-                "value__ = src__.value[{member}]()?\n            src__.end_member()?\n            return {name}(value=value__)"
-            );
-            if at + 1 < members.len() {
-                let _ = writeln!(loading, "        if at__ == {at}:\n            {read}");
-            } else {
-                let read = read.replace("\n    ", "\n");
-                let _ = writeln!(loading, "        {read}");
-            }
-        }
-        let _ = writeln!(saving, "        out__.end_member()");
-        let _ = writeln!(
-            self.text,
-            "struct {name}:\n    value: {}\n\nextend {name}:\n    def serialize(self, ref out__: Serializer):\n{saving}\n    def deserialize(ref src__: Deserializer) -> {name} fails ParseError:\n{loading}",
-            written.ty(ty)
-        );
-        Some(name)
+        format!("src__.value[{}]()?", self.ty)
     }
 }
 
@@ -645,7 +515,7 @@ pub(crate) fn tested_by_name(member: &Type) -> bool {
 type Fields<'f> = (Vec<Read<'f>>, Vec<(&'f Field, Option<String>)>);
 
 fn reads<'f>(
-    (checker, unions, written): (&mut Checker, &mut Unions, &mut Written),
+    (checker, written): (&mut Checker, &mut Written),
     owner: &str,
     case: Option<&str>,
     fields: &'f [Field],
@@ -659,7 +529,7 @@ fn reads<'f>(
         } else {
             held.source()?;
             let optional = matches!(held, Type::Optional(_));
-            let union = unions.change(written, &held);
+            let union = holds_union(&held);
             let or_none = written.ty(&Type::or_none(held.clone()));
             let ty = written.ty(&held);
             let local = written.field(&field.name);
@@ -673,7 +543,7 @@ fn reads<'f>(
 /// by `written` once every type's are written.
 /// `saves` says whether the type is saved too, or only loaded, as one holding a `Secret` is.
 fn pair_for(
-    (checker, unions, written): (&mut Checker, &mut Unions, &mut Written),
+    (checker, written): (&mut Checker, &mut Written),
     (number, saves): (usize, bool),
     def: &TypeDef,
 ) -> Option<Vec<Item>> {
@@ -682,7 +552,7 @@ fn pair_for(
     let shown = written.text(name);
     let mut text = String::new();
     let (saving, loading) = if def.cases.is_empty() {
-        let fields = reads((checker, unions, written), name, None, &def.fields)?;
+        let fields = reads((checker, written), name, None, &def.fields)?;
         let list = field_list(written, &def.fields);
         let _ = writeln!(text, "{} = [{list}]\n", constant(number, None));
         let saving = save_struct(written, &shown, &fields.0);
@@ -703,7 +573,7 @@ fn pair_for(
         let mut saving = String::from("        match self:\n");
         let mut loading = format!("        match src__.enum_case({shown}, {})?:\n", constant(number, None));
         for (at, case) in def.cases.iter().enumerate() {
-            let fields = reads((checker, unions, written), name, Some(&case.name), &case.fields)?;
+            let fields = reads((checker, written), name, Some(&case.name), &case.fields)?;
             save_case(written, &mut saving, &shown, (at, &case.name), &fields.0);
             load_case(
                 written,
@@ -780,7 +650,7 @@ fn save_fields(
     value: impl Fn(&Read<'_>) -> String,
 ) {
     for read in fields {
-        let saved = read.saved(&value(read));
+        let saved = value(read);
         let _ = match renamed(read.field) {
             Some(shown) => writeln!(out, "{indent}out__.renamed({}, {saved})", written.text(shown)),
             None => writeln!(out, "{indent}out__.field({}, {saved})", written.text(&read.field.name)),
@@ -868,7 +738,7 @@ fn load_fields(
                 "{indent}mut {local}: {} = DEFAULT_{local}\n{indent}if seen_{local}: {local} = read_{local}",
                 read.ty
             );
-        } else if read.field.default.is_some() && read.union.is_some() {
+        } else if read.field.default.is_some() && read.union {
             // A default that's one of a union's members is given as the union.
             let _ = writeln!(
                 out,

@@ -3455,6 +3455,46 @@ fn lint_reports_and_fix_fixes_and_hints_dont_fail() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// Every hint a lint shows has a place in the program's text. What the compiler writes in for
+/// a `with launch` that runs a function that may fail has none, and it isn't the program's to
+/// change, so it isn't shown, as the standard library's isn't.
+#[test]
+fn every_lint_hint_has_a_place_in_the_program() {
+    let dir = scratch("lint-hint-places").unwrap();
+    let program = dir.join("serve.fen");
+    let path = program.to_string_lossy().into_owned();
+    let source = "from std.concurrent import Crashed
+from std.net import Connection, NetError
+
+def greets(conn: Connection) fails NetError:
+    conn.write(\"hello\\n\")?
+
+def launches(conn: Connection) fails NetError | Crashed:
+    with launch(() => greets(conn)?, stop_after=100ms)?:
+        conn.write(\"served\\n\")?
+
+def serves(conn: Connection) fails NetError:
+    conn.write(f\"serving {conn.peer}\\n\")?
+
+def main(net: Net, stdout: Stdout) -> int:
+    with net.listen(0)? as server:
+        for conn in server:
+            serves(conn) except why:
+                stdout.print(why)
+            launches(conn) except why:
+                stdout.print(why)
+    return 0
+";
+    std::fs::write(&program, source).unwrap();
+    let hinted = fennec(&["lint", "--hints", &path], "").unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+    let shown = text(&hinted.stdout);
+    assert!(hinted.status.success(), "{}", text(&hinted.stderr));
+    let serving = "allocates: this f-string may allocate; this runs each time `main` calls it from a loop";
+    let hints: Vec<&str> = shown.lines().filter(|line| line.starts_with("hint: ")).collect();
+    assert_eq!(hints, [format!("hint: {path}:12:16: {serving}")], "{shown}");
+}
+
 /// `fennec fix` makes the fixes of what `fennec check` refuses, the same-typed arguments side by
 /// side among them, so the program it leaves checks and prints what it did.
 #[test]

@@ -592,7 +592,10 @@ fn except_handles_the_failure_of_its_call() {
 #[test]
 fn a_missing_key_says_the_dict_has_no_key() {
     for (body, said_first) in [
-        ("ages = {'ann': 3}\n    stdout.print(ages['bo'])", "error: the dict has no key \"bo\"\n --> test.fen:3:18"),
+        (
+            "ages = {'ann': 3}\n    stdout.print(ages['bo'])",
+            "error: the dict has no key \"bo\"\n --> test.fen:3:18",
+        ),
         (
             "mut ages = {'ann': 3}\n    stdout.print(ages.pop('bo'))",
             "error: the dict has no key \"bo\"\n --> test.fen:3:18",
@@ -2985,6 +2988,49 @@ fn a_value_packed_loads_back() {
             stdout.print(other.count)
         ",
         "a [\"x\", \"y\"] Mood.Busy(level=3)\nrefused\n",
+    );
+}
+
+/// `std.pack`'s `Packer` and `Unpacker`, named through the module as `pack.Unpacker.of(data)`:
+/// values packed one after another read back in turn, a `Table` packed exactly keeps only what's
+/// in it, and a stream fed a byte at a time gives each value once all of it has come, `None`
+/// before. From Fable's std examples, as the compiled program printed them.
+#[test]
+fn a_packer_and_an_unpacker_named_through_the_module() {
+    prints(
+        "
+        from std import pack
+        from std.collections import Table
+
+        def main(stdout: Stdout) fails ParseError:
+            mut out = pack.Packer()
+            for word in ['a', 'b']:
+                out.add(word)
+            mut src = pack.Unpacker.of(out.bytes())
+            while True:
+                word = src.next[str]()? else break
+                stdout.print(word)
+            mut names = Table[str]()
+            gone = names.add('gone')
+            _ = names.add('kept')
+            _ = names.remove(gone)
+            mut exact = pack.Packer.exact()
+            exact.add(names)
+            mut kept = pack.Unpacker.of(exact.bytes())
+            back = kept.next[Table[str]]()? else Table[str]()
+            stdout.print(back.values(), len(back))
+            mut numbers = pack.Packer()
+            numbers.add(1)
+            numbers.add(2)
+            mut stream = pack.Unpacker.stream()
+            stdout.print(stream.next[int]()?)
+            for byte in numbers.bytes():
+                stream.feed(bytes([byte]))
+                while True:
+                    number = stream.next[int]()? else break
+                    stdout.print(number)
+        ",
+        "a\nb\n[\"kept\"] 1\nNone\n1\n2\n",
     );
 }
 

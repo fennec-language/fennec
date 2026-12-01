@@ -611,6 +611,25 @@ impl Interp {
             }
             return unsupported(format!("`{owner}.{name}`"));
         }
+        // `pack.Unpacker.of(data)`: a function of a type named through the module it's from, run
+        // from its own source, as `Unpacker.of(data)` is when the type is imported by name.
+        if let ExprKind::Attr { object: module, name: ty, optional: false } = &object.kind
+            && let ExprKind::Name(module) = &module.kind
+            && !self.is_bound(module)
+            && let Some(from) = self.program.imported.get(module, object.span)
+            && let Some(owner) = self.program.from_std.get(&format!("{from}.{ty}")).cloned()
+            && let Some(declared) = self.program.types.get(owner.as_str())
+        {
+            if declared.def.cases.iter().any(|case| case.name == name) {
+                return Ok(Some(Target::Construct { ty: owner, case: Some(name.to_owned()) }));
+            }
+            return match self.program.method(&owner, name) {
+                Some(def) if !def.takes_self() => {
+                    Ok(Some(Target::Def { def, parent: None, receiver: None, types: Bound::new() }))
+                }
+                _ => unsupported(format!("`{module}.{ty}.{name}`")),
+            };
+        }
         // `std.collections.Deque()`, through `import std.collections`, which binds `std`.
         if let Some(dotted) = dotted(object)
             && let Some((root, _)) = dotted.split_once('.')

@@ -826,7 +826,12 @@ impl Interp {
     /// `assert load(text) fails Oops(line=3)`: the call has to fail, with what the pattern
     /// matches. One that gives a value, or fails with something else, stops the program as the
     /// compiled program does, at the asserted expression.
-    pub(crate) fn assert_fails(&mut self, value: &'static Expr, pattern: &'static Pattern, span: Span) -> Run<()> {
+    pub(crate) fn assert_fails(
+        &mut self,
+        value: &'static Expr,
+        pattern: &'static Pattern,
+        span: Span,
+    ) -> Run<()> {
         let ran = match &value.kind {
             ExprKind::Call { callee, args } => self.call_direct(value, callee, args),
             _ => self.eval(value),

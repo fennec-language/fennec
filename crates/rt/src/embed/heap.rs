@@ -1619,9 +1619,16 @@ impl Heap {
         self.owner_bits
     }
 
-    /// The number native code knows this thread by now.
+    /// The number native code knows this thread by now: while it holds a lock to read with one to
+    /// write, one no block carries, so native code counts nothing in place
+    /// ([`super::guarded::READING_WHILE_WRITING_OWNER`]).
     pub(super) fn owner_number(&self) -> i64 {
-        i64::try_from(self.owner_bits >> OWNER_SHIFT).unwrap_or(0)
+        let owner = if self.behind.is_empty() || self.reading.is_empty() {
+            self.owner_bits >> OWNER_SHIFT
+        } else {
+            super::guarded::READING_WHILE_WRITING_OWNER
+        };
+        i64::try_from(owner).unwrap_or(0)
     }
 
     /// Whether `block`, the block at `address`, has one owner and is this thread's to change: a

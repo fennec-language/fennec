@@ -36,7 +36,8 @@ struct Lost<'a> {
     body: Option<&'a Body>,
     /// The locals that count, with what each started as.
     locals: HashMap<&'a str, &'a Expr>,
-    /// The names a nested function reads, which it can do at any time.
+    /// The names a nested function reads: a change to one before it is what it holds, and one
+    /// after it is refused (`loops.rs`).
     captured: HashSet<String>,
     /// What's live where `break` and `continue` go, innermost loop last.
     loops: Vec<(Live, Live)>,

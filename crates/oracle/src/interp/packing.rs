@@ -171,11 +171,10 @@ impl Interp {
     fn layout_into(&self, ty: &Type, open: &mut Vec<String>, words: &mut Vec<String>) -> Run<()> {
         let mut word = |text: &str| words.push(text.to_owned());
         match ty {
-            Type::Int => word("i"),
-            Type::Float => word("f"),
             Type::Sized(fennec_check::Num::F32) => word("g"),
             // A sized integer saves as the `int` it widens to.
-            Type::Sized(_) => word("i"),
+            Type::Int | Type::Sized(_) => word("i"),
+            Type::Float => word("f"),
             Type::Bool => word("b"),
             Type::Str => word("s"),
             Type::Bytes => word("y"),

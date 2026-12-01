@@ -53,11 +53,10 @@ impl Context<'_> {
             out.push(' ');
         };
         match ty {
-            Type::Int => word("i"),
-            Type::Float => word("f"),
             Type::Sized(Num::F32) => word("g"),
             // A sized integer saves as the `int` it widens to.
-            Type::Sized(_) => word("i"),
+            Type::Int | Type::Sized(_) => word("i"),
+            Type::Float => word("f"),
             Type::Bool => word("b"),
             Type::Str => word("s"),
             Type::Bytes => word("y"),

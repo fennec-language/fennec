@@ -62,13 +62,7 @@ impl Interp {
             (Type::Sized(fennec_check::Num::F32), Value::F32(_)) => {
                 self.tell(out, "f32", vec![value.clone()], Vec::new(), span)
             }
-            // A sized integer saves as the `int` it widens to, as std's `serialize` for one does.
-            (Type::Sized(num), Value::Sized(held, n)) if num == held => {
-                let Ok(n) = i64::try_from(*n) else {
-                    return unsupported("saving a u64 past the largest int");
-                };
-                self.tell(out, "int", vec![Value::Int(n)], Vec::new(), span)
-            }
+            (Type::Sized(num), Value::Sized(held, n)) if num == held => self.serialize_sized(*n, out, span),
             (Type::Bool, Value::Bool(_)) => self.tell(out, "bool", vec![value.clone()], Vec::new(), span),
             (Type::Str | Type::LiteralStr, Value::Str(_)) => {
                 self.tell(out, "text", vec![value.clone()], Vec::new(), span)
@@ -456,6 +450,12 @@ impl Interp {
             Value::Int(tag) => u64::try_from(tag).map_or_else(|_| unsupported("a negative tag"), Ok),
             other => unsupported(format!("a tag that's a {}", other.kind())),
         }
+    }
+
+    /// A sized integer, saved as the `int` it widens to, as std's `serialize` for one does.
+    fn serialize_sized(&mut self, n: i128, out: &Place, span: Span) -> Run<()> {
+        let Ok(n) = i64::try_from(n) else { return unsupported("saving a u64 past the largest int") };
+        self.tell(out, "int", vec![Value::Int(n)], Vec::new(), span)
     }
 
     /// A sized integer, as std's `deserialize` for one reads it: an `int`, which fails to load

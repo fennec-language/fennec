@@ -396,6 +396,17 @@ def read_value[T: Deserializable](ref src: PackReader) -> T fails ParseError:
 ## The top bit of an int cleared, for a shift by 1 that goes down as an unsigned number would.
 LOW_63 = 9223372036854775807
 
+## A u64's 64 bits as an `int`'s, which is negative from 2**63 up, for writing as a varint.
+def u64_bits(value: u64) -> int:
+    top_bit = u64(LOW_63) + 1
+    if value < top_bit: return int(value)
+    return int(value - top_bit) | (1 << 63)
+
+## The u64 with an `int`'s 64 bits, as `u64_bits` gave them.
+def u64_of_bits(bits: int) -> u64:
+    if bits >= 0: return u64(bits)
+    return u64(bits & LOW_63) + u64(LOW_63) + 1
+
 ## Writes what a value's `serialize` gives it as bytes.
 struct PackWriter:
     ## What's written so far, in a builder with room to grow.
@@ -443,6 +454,10 @@ struct PackWriter:
     def int(ref self, value: int):
         # Zigzag: small numbers either side of 0 take one byte.
         self._varint((value << 1) ^ (value >> 63))
+
+    def u64(ref self, value: u64):
+        # Unsigned, with no zigzag: it's never negative.
+        self._varint(u64_bits(value))
 
     def float(ref self, value: float):
         # Every NaN is written as one, the quiet NaN with no sign and no payload: which bits a NaN
@@ -757,6 +772,9 @@ struct PackReader:
         z = self._varint()?
         return ((z >> 1) & LOW_63) ^ (0 - (z & 1))
 
+    def u64(ref self) -> u64 fails ParseError:
+        return u64_of_bits(self._varint()?)
+
     def float(ref self) -> float fails ParseError:
         return float_of_bits(self._word()?)
 
@@ -948,6 +966,7 @@ struct PackReader:
 INT = 105
 FLOAT = 102
 F32 = 103
+U64 = 110
 BOOL = 98
 TEXT = 115
 BYTES = 121
@@ -1081,6 +1100,7 @@ struct PackByName:
             self._names[node].append(self._word()?)
         elif (
             kind != INT
+            and kind != U64
             and kind != FLOAT
             and kind != F32
             and kind != BOOL
@@ -1106,6 +1126,7 @@ struct PackByName:
         if kind == INT or kind == ID: return "an int"
         if kind == FLOAT: return "a float"
         if kind == F32: return "an f32"
+        if kind == U64: return "a u64"
         if kind == BOOL: return "a bool"
         if kind == TEXT: return "text"
         if kind == BYTES: return "bytes"
@@ -1137,7 +1158,7 @@ struct PackByName:
     def _skip(ref self, node: int) fails ParseError:
         self._raw._deeper()?
         kind = self._kinds[node]
-        if kind == INT:
+        if kind == INT or kind == U64:
             _ = self._raw._varint()?
         elif kind == FLOAT:
             _ = self._raw._word()?
@@ -1190,6 +1211,14 @@ struct PackByName:
         kind = self._kind()
         if kind != INT and kind != ID: fail self._was("an int")
         return self._raw.int()?
+
+    def u64(ref self) -> u64 fails ParseError:
+        kind = self._kind()
+        if kind == U64: return self._raw.u64()?
+        if kind != INT: fail self._was("a u64")
+        # An int field that's a u64 now reads as one, when it isn't negative.
+        n = self._raw.int()?
+        return u64.from(n) except why: fail self.here(why.message)
 
     def float(ref self) -> float fails ParseError:
         kind = self._kind()

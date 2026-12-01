@@ -11,7 +11,7 @@ const LIMITS: Limits = Limits { bytes: 40, lines: 3, blank: 2 };
 fn read_from(limits: Limits, lines: &[&str]) -> (Head, usize) {
     let mut given = lines.iter();
     let mut taken = 0;
-    let mut line = || {
+    let mut line = |_room: usize| {
         let next = given.next().map(|line| (*line).to_owned());
         taken += usize::from(next.is_some());
         Ok::<_, ()>(Ok(next))
@@ -78,10 +78,26 @@ fn a_head_over_the_bytes_or_header_lines_is_too_big_where_it_crosses() {
 #[test]
 fn a_line_that_fails_fails_the_head_and_a_call_that_fails_stops_it() {
     let mut given = [Ok(Some("GET / HTTP/1.1".to_owned())), Err(Failure::Closed)].into_iter();
-    let mut line = || Ok::<_, ()>(given.next().unwrap_or(Ok(None)));
+    let mut line = |_room: usize| Ok::<_, ()>(given.next().unwrap_or(Ok(None)));
     assert!(matches!(head(LIMITS, &mut line), Err(Stopped::Failed(Failure::Closed))));
-    let mut never = || Err::<Result<Option<String>, Failure>, &str>("waits forever");
+    let mut never = |_room: usize| Err::<Result<Option<String>, Failure>, &str>("waits forever");
     assert!(matches!(head(LIMITS, &mut never), Err(Stopped::Call("waits forever"))));
+}
+
+/// Each line is read with what's left of the head's room, and two bytes for its ending, so a line
+/// with no end is refused once it's past the head's room, not held to the line reader's own limit.
+#[test]
+fn each_line_is_read_with_whats_left_of_the_heads_room() {
+    let mut given = ["", "GET / HTTP/1.1", "host: here", ""].into_iter();
+    let mut rooms = Vec::new();
+    let mut line = |room: usize| {
+        rooms.push(room);
+        Ok::<_, ()>(Ok(given.next().map(str::to_owned)))
+    };
+    assert!(matches!(head(LIMITS, &mut line), Ok(Head::Lines(_))));
+    // A blank line and the request line may each take the whole 40, then a header what the request
+    // line's 14 left, then the blank line what both left.
+    assert_eq!(rooms, [42, 42, 28, 18]);
 }
 
 #[test]
@@ -102,7 +118,7 @@ fn a_line_too_long_to_read_is_long_first_or_too_big_by_where_it_is() {
     let gave = |given: Vec<Result<Option<String>, Failure>>| {
         let mut given = given.into_iter();
         let mut taken = 0;
-        let mut line = || {
+        let mut line = |_room: usize| {
             taken += 1;
             Ok::<_, ()>(given.next().unwrap_or(Ok(None)))
         };

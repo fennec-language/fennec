@@ -3414,13 +3414,21 @@ fn lint_reports_and_fix_fixes_and_hints_dont_fail() {
     let path = program.to_string_lossy().into_owned();
     let hinted = "def main(stdout: Stdout):\n    mut items = [1]\n    held = items\n    items.append(2)\n    stdout.print(len(held), len(items))\n";
     std::fs::write(&program, hinted).unwrap();
+    // A plain lint counts what copies in one line, and its last line says how it went.
     let clean = fennec(&["lint", &path], "").unwrap();
     assert!(clean.status.success(), "{}", text(&clean.stderr));
-    assert!(text(&clean.stdout).contains("hint: "), "{}", text(&clean.stdout));
+    assert_eq!(
+        text(&clean.stdout),
+        format!("1 allocation hint: `fennec lint --hints` shows them\nno problems found in {path}\n")
+    );
+    let hinted = fennec(&["lint", "--hints", &path], "").unwrap();
+    assert!(hinted.status.success(), "{}", text(&hinted.stderr));
+    assert!(text(&hinted.stdout).contains("hint: "), "{}", text(&hinted.stdout));
     assert!(
-        text(&clean.stdout).contains("`items` is copied here, since `held` still holds it and is used again"),
+        text(&hinted.stdout)
+            .contains("`items` is copied here, since `held` still holds it and is used again"),
         "{}",
-        text(&clean.stdout)
+        text(&hinted.stdout)
     );
 
     let lints =
@@ -3444,6 +3452,29 @@ fn lint_reports_and_fix_fixes_and_hints_dont_fail() {
 
     std::fs::write(&program, "x = 1 + \"a\"\n").unwrap();
     assert_eq!(fennec(&["lint", &path], "").unwrap().status.code(), Some(1));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// `fennec fix` makes the fixes of what `fennec check` refuses, the same-typed arguments side by
+/// side among them, so the program it leaves checks and prints what it did.
+#[test]
+fn fix_names_an_argument_beside_one_of_its_type() {
+    let dir = scratch("fix_positional").unwrap();
+    let program = dir.join("area.fen");
+    let path = program.to_string_lossy().into_owned();
+    std::fs::write(
+        &program,
+        "def area(width: int, height: int) -> int:\n    return width * height\n\ndef main(stdout: Stdout):\n    \
+         stdout.print(area(3, 4))\n",
+    )
+    .unwrap();
+    assert_eq!(fennec(&["check", &path], "").unwrap().status.code(), Some(1));
+    let fixed = fennec(&["fix", &path], "").unwrap();
+    assert!(fixed.status.success(), "{}", text(&fixed.stderr));
+    let after = std::fs::read_to_string(&program).unwrap();
+    assert!(after.contains("area(3, height=4)"), "{after}");
+    assert!(fennec(&["check", &path], "").unwrap().status.success());
+    assert_eq!(text(&fennec(&["run", "--no-test", &path], "").unwrap().stdout), "12\n");
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -8727,7 +8758,7 @@ fn a_copy_each_time_round_a_loop_is_a_hint_and_a_hot_path_refuses_it() {
     std::fs::write(&program, format!("def main(stdout: Stdout):\n{body}")).unwrap();
     let output = fennec(&["run", program.to_str().unwrap()], "").unwrap();
     assert_eq!(text(&output.stdout), "2 3\n3 4\n4 5\n", "{}", text(&output.stderr));
-    let linted = fennec(&["lint", program.to_str().unwrap()], "").unwrap();
+    let linted = fennec(&["lint", "--hints", program.to_str().unwrap()], "").unwrap();
     assert!(linted.status.success(), "{}", text(&linted.stderr));
     assert!(text(&linted.stdout).contains(said), "{}", text(&linted.stdout));
     std::fs::write(
@@ -8739,6 +8770,11 @@ fn a_copy_each_time_round_a_loop_is_a_hint_and_a_hot_path_refuses_it() {
     assert!(!output.status.success());
     let refused = "`seen` is copied here, since `kept` still holds it";
     assert!(text(&output.stderr).contains(refused), "{}", text(&output.stderr));
+    // A lint refuses all a check does, as an error, and its JSON counts it as one.
+    let linted = fennec(&["lint", program.to_str().unwrap()], "").unwrap();
+    assert!(!linted.status.success() && text(&linted.stderr).contains(refused), "{}", text(&linted.stderr));
+    let report = text(&fennec(&["lint", "--json", program.to_str().unwrap()], "").unwrap().stdout);
+    assert!(!report.contains("\"errors\":0") && report.contains(refused), "{report}");
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -9856,7 +9892,7 @@ fn a_copy_names_the_item_it_is_in() -> std::io::Result<()> {
                  stdout.print(held.tags, at)\n"
             ),
         )?;
-        let linted = fennec(&["lint", &program.to_string_lossy()], "")?;
+        let linted = fennec(&["lint", "--hints", &program.to_string_lossy()], "")?;
         let told = text(&linted.stdout);
         assert!(told.contains(&format!("`{said}` is copied each time round the loop")), "{told}");
     }

@@ -3385,6 +3385,29 @@ fn lint_reports_and_fix_fixes_and_hints_dont_fail() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// `fennec fix` makes the fixes of what `fennec check` refuses, the same-typed arguments side by
+/// side among them, so the program it leaves checks and prints what it did.
+#[test]
+fn fix_names_an_argument_beside_one_of_its_type() {
+    let dir = scratch("fix_positional").unwrap();
+    let program = dir.join("area.fen");
+    let path = program.to_string_lossy().into_owned();
+    std::fs::write(
+        &program,
+        "def area(width: int, height: int) -> int:\n    return width * height\n\ndef main(stdout: Stdout):\n    \
+         stdout.print(area(3, 4))\n",
+    )
+    .unwrap();
+    assert_eq!(fennec(&["check", &path], "").unwrap().status.code(), Some(1));
+    let fixed = fennec(&["fix", &path], "").unwrap();
+    assert!(fixed.status.success(), "{}", text(&fixed.stderr));
+    let after = std::fs::read_to_string(&program).unwrap();
+    assert!(after.contains("area(3, height=4)"), "{after}");
+    assert!(fennec(&["check", &path], "").unwrap().status.success());
+    assert_eq!(text(&fennec(&["run", "--no-test", &path], "").unwrap().stdout), "12\n");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// Every command the guidance tells an agent to run has to exist.
 #[test]
 fn the_guidance_names_only_commands_there_are() {

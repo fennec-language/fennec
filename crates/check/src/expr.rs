@@ -1272,6 +1272,27 @@ impl FnCx<'_> {
         matches!(sized, Type::Sized(_)).then_some(sized)
     }
 
+    /// The value after `else` that isn't a block. `speed else 0.5` on an `f32?`: a number written
+    /// out takes the size it stands in for.
+    fn default_value(&mut self, value: &Type, value_expr: &Expr, default: &Expr) -> Type {
+        match self.checker.settled(value) {
+            Type::Optional(inner) | Type::Result(inner, _)
+                if crate::expect::number_literal(default)
+                    && matches!(self.checker.settled(&inner), Type::Sized(_)) =>
+            {
+                self.expr_as(default, &inner)
+            }
+            // A name known to be `None` here, as `found: f32? = None` is, still stands for what
+            // it was declared to hold, so the number takes that size, as it would with nothing
+            // known.
+            Type::None if crate::expect::number_literal(default) => match self.declared_sized(value_expr) {
+                Some(sized) => self.expr_as(default, &sized),
+                None => self.expr(default),
+            },
+            _ => self.expr(default),
+        }
+    }
+
     /// `value else default`: what's inside the value, or the default, or nothing more if the default
     /// leaves.
     fn else_value(&mut self, value: &Expr, default: &Expr, except: bool, span: Span) -> Type {
@@ -1329,25 +1350,7 @@ impl FnCx<'_> {
                 }
                 given
             }
-            // `speed else 0.5` on an `f32?`: a number written out takes the size it stands in for.
-            None => match self.checker.settled(&value) {
-                Type::Optional(inner) | Type::Result(inner, _)
-                    if crate::expect::number_literal(default)
-                        && matches!(self.checker.settled(&inner), Type::Sized(_)) =>
-                {
-                    self.expr_as(default, &inner)
-                }
-                // A name known to be `None` here, as `found: f32? = None` is, still stands for what
-                // it was declared to hold, so the number takes that size, as it would with nothing
-                // known.
-                Type::None if crate::expect::number_literal(default) => {
-                    match self.declared_sized(value_expr) {
-                        Some(sized) => self.expr_as(default, &sized),
-                        None => self.expr(default),
-                    }
-                }
-                _ => self.expr(default),
-            },
+            None => self.default_value(&value, value_expr, default),
         };
         if gives_nothing {
             return Type::Unit;

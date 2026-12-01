@@ -433,7 +433,7 @@ pub(crate) fn escaped(text: &str) -> String {
 }
 
 /// A count with a comma between each group of three digits.
-fn grouped(count: usize) -> String {
+pub(crate) fn grouped(count: usize) -> String {
     let digits = count.to_string();
     let mut out = String::new();
     for (at, c) in digits.chars().enumerate() {

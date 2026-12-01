@@ -500,12 +500,9 @@ impl Interp {
         if !matches!(loading.node, Node::Object(_) | Node::Array(_)) {
             return unsupported("a map read from what's neither an object nor an array");
         }
+        // Every pair as the text gives it, a key given twice too, as json.fen's `map` reads them:
+        // what the pairs are made into decides which one holds, as `SortedMap.of` keeps the last.
         let pairs = self.read_entries(&loading.node, (key_ty, value_ty), &mut loading.reading)?;
-        for (at, (key, _)) in pairs.iter().enumerate() {
-            if crate::interp::find_key(pairs.get(..at).unwrap_or_default(), key)?.is_some() {
-                return unsupported("a map read with a key given twice");
-            }
-        }
         Ok(Value::List(
             pairs.into_iter().map(|(key, value)| Value::Tuple(Held::new(vec![key, value]))).collect(),
         ))

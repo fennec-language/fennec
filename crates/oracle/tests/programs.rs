@@ -3282,6 +3282,26 @@ fn a_json_null_is_a_value_and_never_a_field_left_out() {
     );
 }
 
+/// A type's own `deserialize` reading `src.map` gets every pair as the text gives it, a key given
+/// twice too, and tuple keys through the format's `Deserializer`: `SortedMap.of` keeps the last.
+#[test]
+fn a_sorted_map_loads_every_pair_as_given_with_tuple_keys_too() {
+    prints(
+        r#"
+        from std import json
+        from std.collections import SortedMap
+
+        def main(stdout: Stdout) fails ParseError:
+            stdout.print(json.loads[SortedMap[str, int]]("{\"a\": 1, \"a\": 2}")?)
+            stdout.print(json.loads[SortedMap[(int, int), str]]("[[[2, 1], \"b\"], [[0, 5], \"a\"]]")?)
+            stdout.print(json.loads[SortedMap[float, int]]("[[1.5, 2], [1.5, 3]]")?)
+        "#,
+        "SortedMap({\"a\": 2})\n\
+         SortedMap({(0, 5): \"a\", (2, 1): \"b\"})\n\
+         SortedMap({1.5: 3})\n",
+    );
+}
+
 #[test]
 fn json_writes_floats_to_read_back_the_same_and_escapes_only_what_it_must() {
     prints(

@@ -462,11 +462,28 @@ fn url_parts(url: &str) -> Option<(bool, String, u16, String)> {
     Some((secure, host.to_owned(), port, target))
 }
 
-/// Where a redirect from `(host, port, target)` to `location` goes, as the client works it out.
+/// Where a redirect from `(host, port, target)` to `location` goes, as the client works it out
+/// since #2860: a URL reference, whose fragment isn't sent and whose bytes past 127 are escaped. It
+/// names a whole URL only where it starts with a scheme, a letter then letters, digits, `+`, `-` or
+/// `.`, before its `://`, and `//host/path` is another host on this scheme. Anything else is a path,
+/// as `0http://...` is (#2900).
 fn redirected((host, port, target): (&str, u16, &str), location: &str) -> String {
-    if location.contains("://") {
-        return location.to_owned();
+    let location = location.split_once('#').map_or(location, |(before, _)| before);
+    let location: String = location
+        .bytes()
+        .map(|byte| if byte > 127 { format!("%{byte:02X}") } else { char::from(byte).to_string() })
+        .collect();
+    let scheme_named = location.split_once("://").is_some_and(|(scheme, _)| {
+        scheme.starts_with(|first: char| first.is_ascii_alphabetic())
+            && scheme.chars().all(|part| part.is_ascii_alphanumeric() || matches!(part, '+' | '-' | '.'))
+    });
+    if scheme_named {
+        return location;
     }
+    if location.starts_with("//") {
+        return format!("http:{location}");
+    }
+    let host = if host.contains(':') { format!("[{host}]") } else { host.to_owned() };
     let base = format!("http://{host}:{port}");
     if location.starts_with('/') {
         return format!("{base}{location}");
@@ -884,8 +901,8 @@ fn written(flags: u8, split: u16, answer: &[u8]) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::{
-        Asked, Ends, NEXT_SERVER, Outcome, Sent, http_client_scripts, http_client_splits, placed, script,
-        split_places, wanted, written,
+        Asked, Ends, NEXT_SERVER, Outcome, Sent, http_client_scripts, http_client_splits, placed, redirected,
+        script, split_places, wanted, written,
     };
 
     const OK: &[u8] = b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhello";
@@ -1051,6 +1068,20 @@ mod tests {
         assert_eq!(outcome(0, 0, &ten), Outcome::Fails("Other"));
         // A redirect with no `Location` is the answer.
         assert_eq!(outcome(0, 0, b"HTTP/1.1 302 Found\r\nContent-Length: 2\r\n\r\nhi"), read(302, b"hi"));
+        // A `://` after what isn't a scheme is a path, as the client reads it since #2860: `0` then
+        // `@self` asks the same server again, until the eleventh is refused (#2900).
+        let (got, asked_on) = followed(0, 0, &servers(&[&redirect(307, "0@self"), OK]));
+        assert_eq!((got, asked_on.len()), (Outcome::Fails("Other"), 11));
+        assert!(asked_on.iter().all(|asked| asked.server == 0), "{asked_on:?}");
+        // `//host:port/path` is another server on this scheme, a fragment isn't sent, and a byte
+        // past 127 is escaped.
+        assert_eq!(redirected(("127.0.0.1", 1, "/a/b"), "//localhost:2/p#f"), "http://localhost:2/p");
+        assert_eq!(redirected(("127.0.0.1", 1, "/a/b"), "c#f"), "http://127.0.0.1:1/a/c");
+        assert_eq!(redirected(("127.0.0.1", 1, "/a/b"), "/caf\u{e9}"), "http://127.0.0.1:1/caf%C3%A9");
+        assert_eq!(
+            redirected(("127.0.0.1", 1, "/a"), "/c?next=http://x/"),
+            "http://127.0.0.1:1/c?next=http://x/"
+        );
     }
 
     /// The client asks a server answering each way, sent whole, dripped and split, and closing,

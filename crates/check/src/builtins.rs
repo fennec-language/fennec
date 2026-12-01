@@ -449,6 +449,13 @@ impl FnCx<'_> {
         if let Some(refused) = self.refused_method(ty, name, span) {
             return self.unusable(refused, args);
         }
+        // What changes a `list[LiteralStr]` takes only text written in the source, as the list
+        // does (`literal.rs`), though reading it gives a `list[str]`.
+        let stored = if method.changes { self.stored_type(object) } else { None };
+        let method = match stored.map(|stored| self.checker.settled(&stored)) {
+            Some(stored) if stored.has_literal() => self::method(&stored, name).unwrap_or(method),
+            _ => method,
+        };
         self.note_capability_wait(ty, name, span);
         if method.changes {
             self.mut_place(object, &format!("`{name}` changes it, so call it on something held in a mut name, like `items.{name}(...)`"));
@@ -1153,7 +1160,9 @@ fn cased_param<'p>(arg: &Arg, params: &'p [Type], position: &mut usize) -> Optio
     *position += 1;
     let cased = crate::expect::leading_dot(&arg.value) || crate::expect::written_with_cases(&arg.value);
     let sized = |param: &&Type| matches!(param, Type::Sized(_)) && crate::expect::number_literal(&arg.value);
-    params.get(*position - 1).filter(|param| cased || sized(param))
+    // Text written in the source stays a `LiteralStr` where one is asked for, as what goes in a
+    // `list[LiteralStr]` (`literal.rs`).
+    params.get(*position - 1).filter(|param| cased || sized(param) || param.has_literal())
 }
 
 #[cfg(test)]

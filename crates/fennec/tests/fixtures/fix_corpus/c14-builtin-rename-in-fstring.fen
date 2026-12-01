@@ -1,0 +1,3 @@
+def main(stdout: Stdout):
+    min = 2
+    stdout.print(f"at least {min}", min + 1)

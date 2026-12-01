@@ -480,9 +480,8 @@ fn report_counts(counts: &heap::Counts, live: usize) {
         0 => said,
         strays => format!("{said} stray_frees {strays}"),
     };
-    // What `shared` values' tables were left holding, said apart from `live` until the two leaks
-    // still known in them are fixed (#2815, #2816): every test fails on it all the same, but the
-    // tests of those two, held to what they leave now.
+    // What `shared` values' tables were left holding, said apart from `live`: every test fails on
+    // it all the same, as no program is known to leave any now (#2815, #2816).
     let said = match left_in_tables() {
         0 => said,
         left => format!("{said} left_in_tables {left}"),

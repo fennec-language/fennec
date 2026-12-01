@@ -137,7 +137,7 @@ def main(stdout: Stdout):
 
 - A literal default is an `int`, `float`, `str` or `bool`, or an enum case. Writing `limit: int = 8` is an error whose fix drops the `: int`. The type is written when the default is `None`, as in `target: Unit? = None`.
 - An empty collection's default is its constructor: `items = list[str]()`. Inside a function body, `items = []` is fine.
-- Positional calls that are easy to get backwards are compile errors: a bare `True` or `False`, and neighboring arguments of the same type, which could be swapped and still compile. The error says which one to name. The first argument and `self` are exempt.
+- Positional calls that are easy to get backwards are compile errors: a bare `True` or `False`, and neighboring arguments of the same type, which could be swapped and still compile. The error says which one to name. The first argument and `self` are exempt, and so are arguments each written as their parameter's name, as `spawn(count, seed)`.
 
 ```fennec
 struct Account:

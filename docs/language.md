@@ -809,7 +809,7 @@ copy_file(source, destination=backup, overwrite=True)
 ```
 
 - A parameter with a default is passed by name only, and a literal default gives it its type. An empty collection's default is its constructor: `items = list[str]()`.
-- Some positional arguments are a compile error whose fix names them: a bare `True` or `False`, neighboring arguments of the same type, and three or more unless no two neighbors could be swapped and still compile. The first argument and `self` are exempt.
+- Some positional arguments are a compile error whose fix names them: a bare `True` or `False`, and neighboring arguments of the same type. The first argument and `self` are exempt, and so are parameters named `a`, `b`, `c` and `d`, as in `dot(a, b)`, and neighbors each written as its own parameter's name, as `spawn(count, seed)` for `spawn(count: int, seed: int)`.
 
 ## Operators
 

@@ -154,6 +154,61 @@ fn the_fix_for_a_name_depends_on_where_it_came_from() {
     );
 }
 
+/// A nested `def` holds what it reads from around it as it is where it's written, so a name it
+/// reads can't change after it: a new value, a change through a method, a `for ref` or a `ref`
+/// argument (fennec#2827). One written on each turn of a loop reads what the turn's changes left,
+/// and a change before it, or to a name it doesn't read, is fine.
+#[test]
+fn a_name_a_nested_function_reads_doesnt_change_after_it() {
+    let after = |change: &str| {
+        in_main(&format!(
+            "
+        mut count = 1
+        mut names = [\"ana\"]
+        def get() -> int:
+            return count + len(names)
+        {change}
+        stdout.print(get())
+    "
+        ))
+    };
+    let said = |name: &str, at: &str| {
+        vec![format!("this changes `{name}` after `get` is written, and `get` reads it @ {at}")]
+    };
+    assert_eq!(after("count = 2"), said("count", "count"));
+    assert_eq!(after("count += 1"), said("count", "count"));
+    assert_eq!(after("names.append(\"bo\")"), said("names", "names.append(\"bo\")"));
+    assert_eq!(after("for ref name in names:\n            name += \"!\""), said("names", "names"));
+    assert_eq!(after("if count > 0:\n            names = []"), said("names", "names"));
+    let in_loop = "
+        mut total = 0
+        def double() -> int:
+            return total * 2
+        for turn in range(3):
+            total += turn + 1
+            stdout.print(double())
+    ";
+    assert_eq!(
+        in_main(in_loop),
+        ["this changes `total` after `double` is written, and `double` reads it @ total"]
+    );
+    let fine = "
+        mut total = 0
+        mut other = 0
+        for turn in range(3):
+            total += turn + 1
+            def double() -> int:
+                return total * 2
+            other += double()
+            stdout.print(double())
+        def bump(total: int) -> int:
+            return total + 1
+        total = bump(total)
+        stdout.print(other, total)
+    ";
+    assert_eq!(in_main(fine), Vec::<String>::new());
+}
+
 #[test]
 fn functions_cannot_change_the_names_around_them() {
     let program = "

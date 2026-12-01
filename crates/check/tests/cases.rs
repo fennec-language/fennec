@@ -99,3 +99,37 @@ fn a_guarded_case_handles_nothing() {
     ";
     assert_eq!(with_shapes(program), ["this `match` doesn't handle `Shape.Circle` @ shape"]);
 }
+
+/// A `match` over what has no cases to list takes every value of it, or the program would stop at
+/// one no case takes (fennec#2831): a bool needs both, and a number, text, a tuple or an optional
+/// a case that takes anything. A guarded case covers nothing.
+#[test]
+fn a_match_on_a_bool_a_number_or_text_takes_every_value() {
+    let refused = |subject: &str, ty: &str, cases: &str| {
+        problems(&format!("def name(value: {ty}) -> str:\n    match {subject}:\n{cases}    return \"\"\n"))
+    };
+    let arm = |pattern: &str| format!("        case {pattern}:\n            return \"taken\"\n");
+    assert_eq!(refused("value", "bool", &arm("True")), ["this `match` doesn't handle `False` @ value"]);
+    assert_eq!(refused("value", "int", &arm("0")), ["this `match` doesn't handle every int @ value"]);
+    assert_eq!(refused("value", "float", &arm("0.5")), ["this `match` doesn't handle every float @ value"]);
+    assert_eq!(
+        refused("value", "str", &format!("{}{}", arm("\"a\""), arm("other if len(other) > 3"))),
+        ["this `match` doesn't handle every str @ value"]
+    );
+    assert_eq!(
+        refused("value", "(int, int)", &arm("(low, high) if low < high")),
+        ["this `match` doesn't handle every (int, int) @ value"]
+    );
+    assert_eq!(
+        refused("value", "int?", &format!("{}{}", arm("None"), arm("3"))),
+        ["this `match` doesn't handle every int? @ value"]
+    );
+    let none: [&str; 0] = [];
+    assert_eq!(refused("value", "bool", &format!("{}{}", arm("True"), arm("False"))), none);
+    assert_eq!(refused("value", "int", &format!("{}{}", arm("0"), arm("_"))), none);
+    assert_eq!(refused("value", "(int, int)", &arm("(low, high)")), none);
+    assert_eq!(refused("value", "int?", &format!("{}{}", arm("None"), arm("other"))), none);
+    // A failure of a type parameter's type, taken whole.
+    let generic = "def ran[T, E](make: () -> T fails E) -> str:\n    _ = make() except E():\n        return \"failed\"\n    return \"made\"\n";
+    assert_eq!(problems(generic), none);
+}

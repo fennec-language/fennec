@@ -462,7 +462,7 @@ impl Fake {
                 or_timed_out(self.read_line(handle, *crlf, span), timeout)?
             }
             ("Connection", "_read_head", given) if let Some(limits) = head::Limits::of(given) => {
-                head::read(limits, || {
+                head::read(limits, |_most| {
                     let line = or_timed_out(self.read_line(handle, true, span), timeout)?;
                     Ok(line.map(|line| match line {
                         Value::Str(text) => Some(text.to_string()),
@@ -927,8 +927,8 @@ pub(crate) fn real_connection(
             read_line_crlf(handle, timeout, *crlf).map(|line| line_value(line.as_deref()))
         }
         ("_read_head", given) if let Some(limits) = head::Limits::of(given) => {
-            head::read_lines(limits, || {
-                let line = read_line_crlf(handle, timeout, true)?;
+            head::read_lines(limits, |most| {
+                let line = read_line_within(handle, timeout, true, most)?;
                 Ok(line.map(|line| String::from_utf8_lossy(trim_line(&line)).into_owned()))
             })
         }
@@ -1803,8 +1803,10 @@ const MOST_READ_AT_ONCE: usize = 64 * 1024;
 
 /// The most bytes of request bodies the program's servers hold at once, as they read them and
 /// answer. A body is at most 10 MiB (`MOST_BODY` in `std.net`), so it's room for 25 of the biggest
-/// at once. One that would go past it is answered 503 without being read, so many clients each
-/// sending a big body at once can't take a server's memory (runtime exhaustion audit, 2026-11-20).
+/// at once. `std.net` takes a body's room a piece at a time as its bytes come, so it counts what
+/// clients have sent, not what their heads say (HTTP audit, 2026-11-29), and one that would go past
+/// it is answered 503, so many clients each sending a big body at once can't take a server's memory
+/// (runtime exhaustion audit, 2026-11-20).
 pub(crate) const MOST_BODIES_HELD: usize = 256 * 1024 * 1024;
 
 /// The bytes of request bodies the program's servers hold now, out of `MOST_BODIES_HELD`.
@@ -1902,13 +1904,26 @@ fn read_line(handle: i64, timeout: Option<Duration>) -> Result<Option<Vec<u8>>, 
 /// `read_line`, which with `crlf` fails on a line ended by a bare `\n`. A line longer than
 /// `MOST_LINE_BYTES` fails too.
 fn read_line_crlf(handle: i64, timeout: Option<Duration>, crlf: bool) -> Result<Option<Vec<u8>>, Failure> {
+    read_line_within(handle, timeout, crlf, MOST_LINE_BYTES)
+}
+
+/// `read_line_crlf`, failing as too long once the line, with its ending, is past `most` bytes or
+/// `MOST_LINE_BYTES`, whichever is fewer: as a request's head reads each line, with what's left of
+/// its room.
+fn read_line_within(
+    handle: i64,
+    timeout: Option<Duration>,
+    crlf: bool,
+    most: usize,
+) -> Result<Option<Vec<u8>>, Failure> {
+    let most = most.min(MOST_LINE_BYTES);
     let stream = stream(handle)?;
     let mut line = std::mem::take(&mut *stream.partial_line.lock().unwrap_or_else(PoisonError::into_inner));
     let between = line.is_empty() && !stream.read_since_write.load(Ordering::SeqCst);
     // What a read cut short by having to wait got is kept in `line`, and the next adds to it. It
     // reads at most what's left of the most a line may hold, and one more to tell it's too long.
     let read = reading(&stream, timeout, between, |reader| {
-        let left = (MOST_LINE_BYTES + 1).saturating_sub(line.len());
+        let left = (most + 1).saturating_sub(line.len());
         let mut limited = reader.take(u64::try_from(left).unwrap_or(u64::MAX));
         limited.read_until(b'\n', &mut line)
     });
@@ -1918,6 +1933,9 @@ fn read_line_crlf(handle: i64, timeout: Option<Duration>, crlf: bool) -> Result<
     }
     if read? > 0 {
         stream.read_since_write.store(true, Ordering::SeqCst);
+    }
+    if line.len() > most {
+        return Err(Failure::Other(line_too_long()));
     }
     if let Some(why) = line_refused(&line, crlf) {
         return Err(Failure::Other(why));
@@ -4779,6 +4797,34 @@ pub(crate) mod tests {
             let asked = http::asked("GET", &url, Vec::new(), Duration::from_secs(10));
             assert_eq!(asked.ok(), Some((200, b"ok".to_vec())));
             assert!(server.join().unwrap(), "the server heard the request end with no close_notify");
+        }
+
+        /// An https request isn't followed to plain http, so a 307 doesn't send a POST's body on in
+        /// clear (TLS audit, 2026-11-30). The plain server is never connected to, and the failure
+        /// names both addresses.
+        #[test]
+        fn a_redirect_from_https_to_http_is_refused() {
+            http::use_tls();
+            let plain = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+            let plain_port = plain.local_addr().unwrap().port();
+            let moved = format!(
+                "HTTP/1.1 307 Temporary Redirect\r\nLocation: http://127.0.0.1:{plain_port}/next\r\n\
+                 Content-Length: 0\r\n\r\n"
+            );
+            let (port, server, _trusting) = hearing_the_close(moved.leak().as_bytes());
+            let url = format!("https://localhost:{port}/up");
+            let asked = http::asked("POST", &url, b"hello".to_vec(), Duration::from_secs(10));
+            let Err(Failure::Tls(reason)) = &asked else { panic!("the redirect wasn't refused: {asked:?}") };
+            assert_eq!(
+                reason,
+                &format!(
+                    "`https://localhost:{port}/up` redirects to `http://127.0.0.1:{plain_port}/next`, \
+                     which isn't https, so it isn't followed"
+                )
+            );
+            let _ = server.join();
+            plain.set_nonblocking(true).unwrap();
+            assert_eq!(plain.accept().err().map(|error| error.kind()), Some(std::io::ErrorKind::WouldBlock));
         }
 
         /// The certificate is for `localhost`, so a connection that asked for anything else fails:

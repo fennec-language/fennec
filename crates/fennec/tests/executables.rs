@@ -903,8 +903,24 @@ fn failing_examples_fail_the_same_way_as_executables() {
     // For each that built, what was wrong with it, if anything.
     let found = at_once(&paths, |_, path| {
         let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
-        // Most error examples are mistakes the checker catches, which don't build.
-        let Ok(executable) = build(path, &work)? else { return Ok(None) };
+        // Most error examples are mistakes the checker catches, which don't build: their build
+        // fails with the mistake their `.err` starts with (`examples.rs` holds the rest of it).
+        // One that fails for anything else is an example of a run-time failure that no longer
+        // builds, whose `.err` would otherwise go untested (fennec#2939).
+        let executable = match build(path, &work)? {
+            Ok(executable) => executable,
+            Err(built) => {
+                let expected = fs::read_to_string(path.with_extension("err"))?;
+                let mistake = expected.lines().next().unwrap_or_default();
+                let said = String::from_utf8_lossy(&built.stderr);
+                if said.contains(mistake) {
+                    return Ok(None);
+                }
+                return Ok(Some(Some(format!(
+                    "{name} doesn't build, for another reason than its `.err`'s `{mistake}`:\n{said}"
+                ))));
+            }
+        };
         let ran = run(&executable)?;
         // An executable's failure is held to its `.err`, with the path it was built from.
         let theirs = fs::read_to_string(path.with_extension("err"))?

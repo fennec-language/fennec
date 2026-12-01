@@ -574,12 +574,7 @@ impl FnCx<'_> {
             if param.is_mut && arg.is_mut {
                 // What it was declared to hold, however it's narrowed here: the checker takes back
                 // what it knows of it after the call (`narrow_after_ref`).
-                // A `list[LiteralStr]`, as a `Template`'s pieces are, is what it was declared,
-                // which a function taking a `list[str]` could put any text in (`literal.rs`).
-                let declared = self
-                    .declared_place(&arg.value)
-                    .or_else(|| self.stored_type(&arg.value).filter(Type::has_literal))
-                    .unwrap_or_else(|| ty.clone());
+                let declared = self.declared_ref(&arg.value).unwrap_or_else(|| ty.clone());
                 self.check_ref_holds_the_same(function, param, &declared, arg.value.span);
             }
         }
@@ -647,6 +642,13 @@ impl FnCx<'_> {
             }
             (false, false) => {}
         }
+    }
+
+    /// What a place passed with `ref` was declared to hold, as `declared_place` says, or a
+    /// `list[LiteralStr]`, as a `Template`'s pieces are, which a function taking a `list[str]`
+    /// could put any text in (`literal.rs`).
+    fn declared_ref(&mut self, place: &Expr) -> Option<Type> {
+        self.declared_place(place).or_else(|| self.stored_type(place).filter(Type::has_literal))
     }
 
     /// Checks an argument's type fits its parameter.

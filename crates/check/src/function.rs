@@ -403,8 +403,11 @@ impl<'c> FnCx<'c> {
             cx.passes_up_unmarked(last, &flow.ty);
         }
         if !flow.exits && bare {
-            if let (Type::Result(..), Some(last)) = (cx.checker.settled(&flow.ty), def.body.last()) {
-                cx.error(crate::messages::unhandled(last.span));
+            let ty = cx.checker.settled(&flow.ty);
+            if let (Type::Result(..), Some(StmtKind::Expr(last))) =
+                (&ty, def.body.last().map(|stmt| &stmt.kind))
+            {
+                cx.error(crate::messages::unhandled(last, Some(&ty)));
             }
             values.push(Type::Unit);
         } else if !flow.exits {

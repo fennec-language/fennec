@@ -3615,7 +3615,7 @@ fn fix_leaves_a_fix_that_may_change_what_a_program_does_to_be_made_by_hand() {
     assert_eq!(after, source, "the source is left as it was");
     assert!(!output.status.success());
     let said = text(&output.stderr);
-    assert!(said.contains("= fix: declare it `mut people`"), "{said}");
+    assert!(said.contains("= change: declare it `mut people`"), "{said}");
     assert!(said.contains("left to be made by hand"), "{said}");
     assert!(json.contains(r#""fixes":[],"hint":{"says":"declare it `mut people`","edits":[{"#), "{json}");
     assert!(json.contains(r#""line":2,"column":5,"end_line":2,"end_column":5"#), "{json}");

@@ -500,9 +500,18 @@ impl FnCx<'_> {
         }
         // `get` has no default of its own, since an optional's `else` says it.
         if let (Type::Dict(_, value), "get", [(_, key), (_, default)]) = (ty, name, plain.as_slice()) {
+            // In brackets, as the fix writes it: `else` takes all that follows it, so
+            // `counts.get("a") else 0 + 1` would add the 1 only to the default.
+            let written = match (fennec_syntax::short_text(object), args) {
+                (Some(table), [key, default]) => fennec_syntax::short_text(&key.value)
+                    .zip(fennec_syntax::short_text(&default.value))
+                    .map(|(key, default)| format!("({table}.get({key}) else {default})")),
+                _ => None,
+            };
+            let written = written.unwrap_or_else(|| "(table.get(key) else default)".to_owned());
             self.error(
                 Diagnostic::new("`get` takes only a key", *default)
-                    .with_help("write `table.get(key) else default`")
+                    .with_help(format!("write `{written}`, in brackets: `fennec fix` makes this change"))
                     .with_fix(Span { start: span.start, end: span.start }, "(")
                     .with_fix(Span { start: key.end, end: default.start }, ") else "),
             );

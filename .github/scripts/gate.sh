@@ -309,10 +309,10 @@ examples() {
     done
   done
   # The oracle (crates/oracle) runs each example a second way, from its source, as CI does. One it
-  # runs has to print what the example's `.out` says and end with 0. One it doesn't model, which
-  # it says in the file `--not-modeled` names, has to be listed, with why, in crates/oracle's
-  # never.txt, excluded.txt or gaps.txt, and one listed there that it runs has to come off. A
-  # difference is named `oracle:<path>`.
+  # runs has to print what the example's `.out` says and end with 0. One it gives no answer for,
+  # not modeled or past its budget, has to be listed, with why, in crates/oracle's never.txt,
+  # excluded.txt or gaps.txt, and one listed there that it runs has to come off. One that doesn't
+  # check, or that the oracle stops on, always fails. A difference is named `oracle:<path>`.
   cargo build --locked --quiet -p fennec-oracle || return 1
   unmodelled=$(sed -n 's/^\([^#][^ |]*\) |.*/examples\/\1/p' \
     crates/oracle/never.txt crates/oracle/excluded.txt crates/oracle/gaps.txt)
@@ -337,22 +337,35 @@ examples() {
 }
 
 # Whether the oracle, run on the program `$1`, agrees with the output `$2` it should print: it
-# prints that and ends with 0, or it doesn't model the program, which `$unmodelled` lists. Exit
-# code 3 alone doesn't say a program wasn't modeled, as its `main` may return 3: only the file
-# `--not-modeled` names, which a program can't write, says that.
+# prints that and ends with 0, or gives no answer for a program `$unmodelled` lists. How the run
+# ended is read from the verdict file, which a program can't write, never from exit code 3, which
+# its `main` may return. No verdict means the oracle never finished.
 oracle_agrees() {
-  local status=0 printed="$logs/oracle.txt" unmodeled="$logs/oracle-not-modeled.txt"
-  /bin/rm -f "$unmodeled"
-  .github/scripts/within.sh 120 ./target/debug/fennec-oracle run --not-modeled "$unmodeled" "$1" \
+  local status=0 printed="$logs/oracle.txt" verdict="$logs/oracle-verdict.txt" said
+  /bin/rm -f "$verdict"
+  .github/scripts/within.sh 120 ./target/debug/fennec-oracle run --verdict "$verdict" "$1" \
     < /dev/null > "$printed" 2> "$logs/oracle-said.txt" || status=$?
+  if [ ! -f "$verdict" ]; then
+    cat "$logs/oracle-said.txt" >&2
+    echo "the oracle never finished $1: it wrote no verdict, and ended with $status" >&2
+    return 1
+  fi
+  said=$(< "$verdict")
+  case "$said" in
+    "the oracle stopped"* | "doesn't check"*)
+      cat "$logs/oracle-said.txt" >&2
+      echo "the oracle on $1: $said" >&2
+      return 1
+      ;;
+  esac
   if grep -qxF "$1" <<< "$unmodelled"; then
-    [ -f "$unmodeled" ] && return 0
+    [ "$said" != ran ] && return 0
     echo "the oracle ran $1, which crates/oracle lists as one it doesn't model: take it off the list" >&2
     return 1
   fi
-  if [ -f "$unmodeled" ]; then
+  if [ "$said" != ran ]; then
     cat "$logs/oracle-said.txt" >&2
-    echo "the oracle doesn't model what $1 uses: model it, or list it, with why, in crates/oracle/gaps.txt" >&2
+    echo "the oracle gave no answer for $1 ($said): model it, or list it, with why, in crates/oracle/gaps.txt" >&2
     return 1
   fi
   if [ "$status" -ne 0 ]; then

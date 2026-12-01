@@ -209,8 +209,10 @@ fn oracle_share(args: &[&str]) -> Result<ExitCode, String> {
     let corpus = target.corpus(&repository());
     let count = if options.inputs == u64::MAX { 200 } else { options.inputs };
     let inputs = (0..count).map(|number| mutate::input(&corpus, target.tokens, options.seed, number));
-    println!("{}: {}", target.name, programs::oracle_share(inputs));
-    Ok(ExitCode::SUCCESS)
+    let share = programs::oracle_share(inputs);
+    println!("{}: {share}", target.name);
+    // The oracle stopping, or a written program that doesn't check, fails the count.
+    Ok(if share.broken.is_empty() { ExitCode::SUCCESS } else { ExitCode::FAILURE })
 }
 
 /// What `run` was asked to do.

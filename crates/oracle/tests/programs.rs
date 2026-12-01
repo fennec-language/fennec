@@ -486,7 +486,7 @@ fn a_value_nested_200000_deep_is_made_and_let_go_of() {
                 node = .Branch(label='a', children=[node])
             stdout.print(node)
         ");
-    assert_eq!(ended, Ended::Unsupported("ran too long: a value nested too deeply".to_owned()));
+    assert_eq!(ended, Ended::PastBudget("ran too long: a value nested too deeply".to_owned()));
 }
 
 #[test]
@@ -570,7 +570,7 @@ fn a_ref_argument_that_holds_less_is_refused_before_it_runs() {
         ");
     assert_eq!(printed, "");
     assert!(
-        matches!(&ended, Ended::Unsupported(said) if said.contains("so it could put in what this, a list[int], can't hold")),
+        matches!(&ended, Ended::Invalid(said) if said.contains("so it could put in what this, a list[int], can't hold")),
         "{ended:?}"
     );
 }
@@ -597,7 +597,7 @@ fn a_channels_end_given_a_wider_type_is_refused_before_it_runs() {
         ");
     assert_eq!(printed, "");
     assert!(
-        matches!(&ended, Ended::Unsupported(said) if said.contains("`out` should be a Sender[int?], but this is a Sender[int]")),
+        matches!(&ended, Ended::Invalid(said) if said.contains("`out` should be a Sender[int?], but this is a Sender[int]")),
         "{ended:?}"
     );
 }
@@ -2577,7 +2577,7 @@ fn what_it_doesnt_model_is_refused_by_name() {
 fn a_run_that_goes_on_too_long_is_stopped() {
     let source = "def main(stdout: Stdout):\n    mut n = 0\n    while True:\n        n = (n + 1) % 7\n";
     let outcome = run_source_within(source, "test.fen", 100_000, Workdir::current());
-    assert_eq!(outcome.ended, Ended::Unsupported("ran too long".to_owned()));
+    assert_eq!(outcome.ended, Ended::PastBudget("ran too long".to_owned()));
 }
 
 /// The runs of every order of a program's tasks' messages share one budget of steps, so a
@@ -2618,7 +2618,7 @@ fn the_orders_of_tasks_messages_share_one_budget_of_steps() {
     }
     assert_eq!(ran_within(&two, 1_000_000).ended, Ended::Exited(0));
     let ended = ran_within(&two, enough * 3 / 2).ended;
-    let Ended::Unsupported(why) = ended else { panic!("it ended {ended:?}") };
+    let Ended::PastBudget(why) = ended else { panic!("it ended {ended:?}") };
     assert!(
         why.starts_with("ran out of steps across ") && why.ends_with(" orders of its tasks' messages"),
         "{why}"
@@ -2914,7 +2914,7 @@ fn a_name_two_files_of_a_kit_define_is_refused() {
         ),
     ];
     let (_, ended) = kit_ran("two_areas", &files).unwrap();
-    let Ended::Unsupported(why) = ended else { panic!("it ended {ended:?}") };
+    let Ended::Invalid(why) = ended else { panic!("it ended {ended:?}") };
     assert!(why.contains("`area` is defined in `squares` and in `circles`"), "{why}");
 }
 

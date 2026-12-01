@@ -10,15 +10,21 @@ use std::time::{Duration, Instant};
 use fennec_oracle::{Ended, Outcome, Workdir, report};
 
 const USAGE: &str = "usage:
-  fennec-oracle run [--not-modeled FILE] <program.fen> [ARG...]
+  fennec-oracle run [--verdict FILE] <program.fen> [ARG...]
                                                      run it the oracle's way, given ARGs and standard input
   fennec-oracle compare <program.fen> [--fennec PATH]  hold the compiled program, debug and release, to the oracle
   fennec-oracle coverage [examples dir]              run the oracle over the examples, and say what it covers
 
 exit codes: run gives the program's own; compare gives 0 when they agree and 1 when they differ;
-3 means the oracle doesn't model something the program uses. A program's `main` can return 3 too,
-so `run --not-modeled FILE` also writes why to FILE, which mustn't be there yet, and only then: a
-program can't write it, as the oracle never writes the disk for one";
+3 means the oracle gave no answer. A program's `main` can return 3 too, so `run --verdict FILE`
+also writes how the run ended to FILE, which mustn't be there yet, as one line:
+  ran                      it ran, ending as the program says
+  not modeled: WHY         it uses something the oracle doesn't model
+  past its budget: WHICH   it went past one of the oracle's budgets
+  doesn't check: WHY       the checker refuses it
+  the oracle stopped       the oracle itself crashed, which is a bug in the oracle
+A program can't write FILE, as the oracle never writes the disk for one. No FILE means the oracle
+never finished";
 
 /// How much a step of a compare may take before it's stopped.
 ///
@@ -48,7 +54,7 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
     match words.as_slice() {
-        ["run", "--not-modeled", file, path, given @ ..] => run(path, given, Some(file)),
+        ["run", "--verdict", file, path, given @ ..] => run(path, given, Some(file)),
         ["run", path, given @ ..] => run(path, given, None),
         ["compare", path] => compare(path, None),
         ["compare", path, "--fennec", fennec] | ["compare", "--fennec", fennec, path] => {
@@ -78,14 +84,14 @@ fn say_err(text: &str) {
 /// whole first. Standard input that's a terminal gives it nothing, as the oracle isn't
 /// interactive: the program reads none.
 ///
-/// Given `not_modeled`, a run the oracle can't finish writes why to that file as well as ending
-/// with 3. Exit code 3 alone can't say it, as a program's `main` may return 3, nor can a line of
+/// Given `verdict`, how the run ended is written to that file, as `--verdict` says in `USAGE`.
+/// Exit code 3 alone can't say it, as a program's `main` may return 3, nor can a line of
 /// standard error, which the program writes to as well. The program can't write the file: what it
 /// writes is held in memory. The file mustn't be there before, so one left from another run
 /// can't say it either.
-fn run(path: &str, args: &[&str], not_modeled: Option<&str>) -> ExitCode {
+fn run(path: &str, args: &[&str], verdict: Option<&str>) -> ExitCode {
     use std::io::{IsTerminal as _, Read as _};
-    if let Some(file) = not_modeled
+    if let Some(file) = verdict
         && std::fs::symlink_metadata(file).is_ok()
     {
         say_err(&format!("{file} is there already: remove it, so only this run can write it"));
@@ -104,6 +110,12 @@ fn run(path: &str, args: &[&str], not_modeled: Option<&str>) -> ExitCode {
     let mut out = std::io::stdout().lock();
     let _ = out.write_all(&outcome.stdout);
     let _ = out.flush();
+    if let Some(file) = verdict
+        && let Err(err) = std::fs::write(file, format!("{}\n", verdict_of(&outcome.ended)))
+    {
+        say_err(&format!("couldn't write {file}: {err}"));
+        return ExitCode::from(2);
+    }
     match outcome.ended {
         Ended::Exited(code) => ExitCode::from(code),
         Ended::Stopped(said) => {
@@ -111,17 +123,38 @@ fn run(path: &str, args: &[&str], not_modeled: Option<&str>) -> ExitCode {
             let _ = err.write_all(said.as_bytes());
             ExitCode::from(1)
         }
-        Ended::Unsupported(why) => {
-            say_err(&format!("unsupported: {why}"));
-            if let Some(file) = not_modeled
-                && let Err(err) = std::fs::write(file, format!("{why}\n"))
-            {
-                say_err(&format!("couldn't write {file}: {err}"));
-                return ExitCode::from(2);
-            }
+        unanswered => {
+            say_err(&unanswered_said(&unanswered));
             ExitCode::from(UNSUPPORTED)
         }
     }
+}
+
+/// The line `--verdict` writes for how a run ended.
+fn verdict_of(ended: &Ended) -> String {
+    match ended {
+        Ended::Exited(_) | Ended::Stopped(_) => "ran".to_owned(),
+        Ended::Unsupported(why) => format!("not modeled: {}", first_line(why)),
+        Ended::PastBudget(which) => format!("past its budget: {}", first_line(which)),
+        Ended::Invalid(why) => format!("doesn't check: {}", first_line(why)),
+        Ended::OracleStopped => "the oracle stopped".to_owned(),
+    }
+}
+
+/// What the oracle says on standard error for a run it gave no answer for.
+fn unanswered_said(ended: &Ended) -> String {
+    match ended {
+        Ended::Unsupported(why) => format!("unsupported: {why}"),
+        Ended::PastBudget(which) => format!("past its budget: {which}"),
+        Ended::Invalid(why) => format!("it doesn't check: {why}"),
+        Ended::OracleStopped => "the oracle itself stopped, which is a bug in the oracle".to_owned(),
+        Ended::Exited(_) | Ended::Stopped(_) => String::new(),
+    }
+}
+
+/// The first line of a message, so a verdict is one line.
+fn first_line(text: &str) -> &str {
+    text.lines().next().unwrap_or_default()
 }
 
 fn coverage(dir: &str) -> ExitCode {
@@ -165,9 +198,7 @@ fn compare(path: &str, fennec: Option<&str>) -> ExitCode {
     let outcome = fennec_oracle::run_path_in(Path::new(path), path, Workdir::empty(&work));
     let Some((code, _)) = report::oracle_side(&outcome) else {
         let _ = std::fs::remove_dir_all(&work);
-        if let Ended::Unsupported(why) = &outcome.ended {
-            say_err(&format!("unsupported: {why}"));
-        }
+        say_err(&unanswered_said(&outcome.ended));
         return ExitCode::from(UNSUPPORTED);
     };
     let fennec = fennec.map_or_else(default_fennec, PathBuf::from);

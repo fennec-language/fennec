@@ -291,7 +291,7 @@ tables, SQLite's random and time functions, and a database through a narrowed `F
 ## Using it
 
 ```text
-fennec-oracle run [--not-modeled FILE] <program.fen> [ARG...]
+fennec-oracle run [--verdict FILE] <program.fen> [ARG...]
                                                      run it the oracle's way, given ARGs and standard input
 fennec-oracle compare <program.fen> [--fennec PATH]  hold the compiled program, debug and release, to it
 fennec-oracle coverage [examples dir]                run it over the examples, and say what it covers
@@ -304,14 +304,24 @@ compiled build in a fresh empty folder, made at one path in the temporary folder
 goes nowhere else, and the oracle as if in an empty folder at that path. It exits 0 when the
 compiled program and the oracle agree on standard output and exit code, and, for a program that
 stops, on what it says as it stops: the message, then the file's name, line and column it points
-at. It exits 1 when they don't. Both exit 3 when the program uses something the oracle doesn't
-model. Run every one of them under a time and memory limit, as any Fennec program is run.
+at. It exits 1 when they don't. Both exit 3 when the oracle gives no answer. Run every one of them under a time and memory limit, as any Fennec program is run.
 
-Exit code 3 alone doesn't say `run` didn't model a program, as a program's `main` may return 3, and
-neither does standard error, which the program writes to as well. So a harness gives `run` a file
-with `--not-modeled`, which mustn't be there yet: the oracle writes why to it when, and only when,
-it doesn't model the program. A program can't write it, as what a program writes is held in memory.
-The gate and CI read that file, so a program ending with 3 is compared like any other.
+Exit code 3 alone doesn't say how a run ended, as a program's `main` may return 3, and neither does
+standard error, which the program writes to as well. So a harness gives `run` a file with
+`--verdict`, which mustn't be there yet, and the oracle writes one line to it:
+
+| Line | What happened |
+|---|---|
+| `ran` | It ran, and ended as the program says, 3 included |
+| `not modeled: WHY` | The program uses something the oracle doesn't model |
+| `past its budget: WHICH` | It went past one of the oracle's budgets: steps, calls nested, sizes, what it prints, orders of its tasks' messages |
+| `doesn't check: WHY` | The checker refuses it, and the oracle runs only programs that check |
+| `the oracle stopped` | The oracle itself crashed: a bug in the oracle, never the program's |
+
+Each is typed where it's found, never read back from a message. A program can't write the file, as
+what a program writes is held in memory. No file means the oracle never finished. The gate, CI and
+the fuzzer read the outcome, so a program ending with 3 is compared like any other, and the last
+two always fail them.
 
 `coverage` says, for each example, whether it runs and prints its `.out` file, or why it's skipped.
 Two lists beside the crate set some apart. `never.txt` holds those the oracle can never model, as
@@ -323,9 +333,9 @@ report ends with how much of the useful set it runs, and names every other examp
 gap to build.
 
 CI's examples step runs the oracle over each example and holds it to that example's `.out` file.
-An example the oracle doesn't model, which `run` says in its `--not-modeled` file, has to be in one of the three
-lists, and one in a list that it runs has to come off it: no example goes uncompared without
-saying so.
+An example the oracle gives no answer for, not modeled or past its budget, has to be in one of the
+three lists, and one in a list that it runs has to come off it: no example goes uncompared without
+saying so. One that doesn't check, or that the oracle stops on, fails whatever the lists say.
 
 `runs.txt` lists the examples it runs, each held to its `.out` file by `tests/examples.rs`, and
 `gaps.txt` those it could model but doesn't yet, each with what stops it. Every example is in

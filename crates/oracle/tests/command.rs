@@ -1,5 +1,6 @@
-//! `fennec-oracle` as the gate and CI run it: what says a program wasn't modeled, so that one
-//! can't pass as compared, and so that a program the oracle runs is compared whatever it ends with.
+//! `fennec-oracle` as the gate and CI run it: the verdict file says how a run ended, so a program
+//! the oracle gave no answer for can't pass as compared, and a program the oracle runs is compared
+//! whatever it ends with.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
@@ -14,6 +15,10 @@ impl Folder {
         std::fs::create_dir_all(&path)?;
         Ok(Folder(path))
     }
+
+    fn verdict(&self) -> PathBuf {
+        self.0.join("verdict.txt")
+    }
 }
 
 impl Drop for Folder {
@@ -22,58 +27,87 @@ impl Drop for Folder {
     }
 }
 
-/// Runs `fennec-oracle run --not-modeled <said>` on `program`, written to `test.fen` in `folder`,
-/// in that folder, with nothing on standard input.
-fn run(folder: &Folder, program: &str, said: &Path) -> std::io::Result<Output> {
+/// Runs `fennec-oracle run --verdict <verdict.txt>` on `program`, written to `test.fen` in
+/// `folder`, in that folder, with nothing on standard input.
+fn run(folder: &Folder, program: &str) -> std::io::Result<Output> {
     let path = folder.0.join("test.fen");
     std::fs::write(&path, program)?;
     Command::new(env!("CARGO_BIN_EXE_fennec-oracle"))
-        .args(["run", "--not-modeled"])
-        .arg(said)
+        .args(["run", "--verdict"])
+        .arg(folder.verdict())
         .arg(&path)
         .current_dir(&folder.0)
         .stdin(Stdio::null())
         .output()
 }
 
-#[test]
-fn a_program_the_oracle_doesnt_model_writes_why_to_the_file_named() {
-    let folder = Folder::new("unmodeled").unwrap();
-    let said = folder.0.join("not-modeled.txt");
-    let process = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/std_process.fen");
-    let ran = run(&folder, &std::fs::read_to_string(process).unwrap(), &said).unwrap();
-    assert_eq!(ran.status.code(), Some(3), "{}", String::from_utf8_lossy(&ran.stderr));
-    let why = std::fs::read_to_string(&said).unwrap();
-    assert_ne!(why.trim(), "");
-    assert!(String::from_utf8_lossy(&ran.stderr).contains(why.trim()));
+/// Runs `program` in a folder of its own, giving its exit code, what it wrote to standard error,
+/// and its verdict.
+fn verdict_of(name: &str, program: &str) -> std::io::Result<(Option<i32>, String, String)> {
+    let folder = Folder::new(name)?;
+    let ran = run(&folder, program)?;
+    let verdict = std::fs::read_to_string(folder.verdict())?;
+    Ok((ran.status.code(), String::from_utf8_lossy(&ran.stderr).into_owned(), verdict))
 }
 
 #[test]
-fn a_program_ending_with_3_and_saying_unsupported_itself_writes_no_file() {
+fn a_program_the_oracle_doesnt_model_says_why_in_the_verdict() {
+    let process = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/std_process.fen");
+    let (code, said, verdict) = verdict_of("unmodeled", &std::fs::read_to_string(process).unwrap()).unwrap();
+    assert_eq!(code, Some(3), "{said}");
+    let why = verdict.strip_prefix("not modeled: ").unwrap_or_else(|| panic!("{verdict}"));
+    assert_ne!(why.trim(), "");
+    assert!(said.contains(why.trim()), "{said}");
+}
+
+#[test]
+fn a_program_ending_with_3_and_saying_unsupported_itself_ran() {
     let folder = Folder::new("forged").unwrap();
-    let said = folder.0.join("not-modeled.txt");
     let ran = run(
         &folder,
         "def main(stdout: Stdout, stderr: Stderr, fs: Fs) -> int:\n    \
          stdout.print(\"three\")\n    \
          stderr.write_line(\"unsupported: anything\")?\n    \
-         fs.write_text(\"not-modeled.txt\", \"anything\")?\n    \
+         fs.write_text(\"verdict.txt\", \"not modeled: anything\")?\n    \
          return 3\n",
-        &said,
     )
     .unwrap();
     assert_eq!(ran.status.code(), Some(3), "{}", String::from_utf8_lossy(&ran.stderr));
     assert_eq!(String::from_utf8_lossy(&ran.stdout), "three\n");
-    assert!(!said.exists(), "a program wrote the file that says it wasn't modeled");
+    assert_eq!(std::fs::read_to_string(folder.verdict()).unwrap(), "ran\n");
+}
+
+#[test]
+fn a_program_that_doesnt_check_is_said_so_not_as_one_not_modeled() {
+    let (code, said, verdict) =
+        verdict_of("invalid", "def main(stdout: Stdout):\n    stdout.print(1 + \"one\")\n").unwrap();
+    assert_eq!(code, Some(3), "{said}");
+    assert!(verdict.starts_with("doesn't check: "), "{verdict}");
+}
+
+#[test]
+fn a_program_past_a_budget_is_said_so_not_as_one_not_modeled() {
+    let (code, said, verdict) = verdict_of(
+        "budget",
+        "def deeper(n: int) -> int:\n    \
+         if n > 1000000:\n        \
+         return n\n    \
+         return deeper(n + 1)\n\n\
+         def main(stdout: Stdout):\n    \
+         stdout.print(deeper(0))\n",
+    )
+    .unwrap();
+    assert_eq!(code, Some(3), "{said}");
+    assert_eq!(verdict, "past its budget: ran too long: calls nested too deeply\n");
 }
 
 #[test]
 fn a_file_left_from_another_run_is_refused_before_this_one_runs() {
     let folder = Folder::new("left").unwrap();
-    let said = folder.0.join("not-modeled.txt");
-    std::fs::write(&said, "from before\n").unwrap();
-    let ran = run(&folder, "def main(stdout: Stdout):\n    stdout.print(\"ran\")\n", &said).unwrap();
+    std::fs::write(folder.verdict(), "ran\n").unwrap();
+    let ran = run(&folder, "def main(stdout: Stdout):\n    stdout.print(\"ran\")\n").unwrap();
     assert_eq!(ran.status.code(), Some(2));
     assert_eq!(String::from_utf8_lossy(&ran.stdout), "");
     assert!(String::from_utf8_lossy(&ran.stderr).contains("is there already"));
+    assert_eq!(std::fs::read_to_string(folder.verdict()).unwrap(), "ran\n");
 }

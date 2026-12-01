@@ -1,0 +1,8 @@
+def main(stdout: Stdout):
+    mut items = [1, 2]
+    mut step = 0
+    while step < len(items):
+        if len(items) < 4:
+            items.append(step)
+        step += 1
+    stdout.print(items)

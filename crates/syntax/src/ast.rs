@@ -935,6 +935,22 @@ mod tests {
         }
     }
 
+    /// A type in brackets in code takes `shared`, as one written on a name does: `list[shared Room]()`
+    /// and `channel[shared Room](size=4)` name the type `rooms: list[shared Room]` does (fennec#2887).
+    #[test]
+    fn a_type_in_brackets_takes_shared_as_a_written_one_does() {
+        for text in
+            ["list[shared Room]", "dict[str, shared Room]", "list[shared Room?]", "list[shared list[int]]"]
+        {
+            let module = crate::parse(&format!("def f(x: {text}):\n    pass\n")).unwrap();
+            let Some(Item::Function(def)) = module.items.first() else { panic!("{module:?}") };
+            let on_a_name = def.params.first().and_then(|param| param.ty.as_ref()).map(shape);
+            let in_code = value(&format!("{text}()"));
+            let super::ExprKind::Call { callee, .. } = &in_code.kind else { panic!("{in_code:?}") };
+            assert_eq!(callee.as_type().as_ref().map(shape), on_a_name, "{text}");
+        }
+    }
+
     /// An optional of an optional is written as two `?`, each after the first an optional of what's
     /// before it, and written back as it was.
     #[test]

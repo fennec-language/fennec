@@ -10,3 +10,4 @@ mutants.out/
 mutants.out.old/
 .wrangler/
 tools/ai-test/results/
+site/src/pages/std/

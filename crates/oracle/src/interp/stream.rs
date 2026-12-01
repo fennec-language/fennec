@@ -323,7 +323,9 @@ impl Interp {
             Value::Channel(crate::value::Channel { sends: false, number }) => {
                 return Ok(Items::Channel(number));
             }
-            Value::Cap(Cap::Args) => Vec::new().into_iter(),
+            Value::Cap(Cap::Args(given)) => {
+                given.iter().map(|arg| Value::Str(Text::from(arg.clone()))).collect::<Vec<_>>().into_iter()
+            }
             Value::Instance(instance) => match self.program.method(&instance.ty, "iter") {
                 Some(def) => {
                     let receiver = super::calls::Receiver::Value(Value::Instance(instance));

@@ -440,6 +440,8 @@ impl FnCx<'_> {
             self.no_failing_generator_apart(&item, items.span);
             self.set_apart();
         }
+        // A `for ref` over text written in the source gives only such text (`literal.rs`).
+        let item = if is_mut && self.items_literal(iter) { Type::LiteralStr } else { item };
         self.bind_names(names, &item, is_mut, (iter.span, span));
         self.lent_loop(names, iter);
         self.stmts(body, false);
@@ -538,6 +540,7 @@ impl FnCx<'_> {
             self.item_type(&ty, items.span)
         };
         self.record(iter.span, &Type::iterator(Type::Tuple(vec![Type::Int, item_ty.clone()])));
+        let item_ty = if self.items_literal(items) { Type::LiteralStr } else { item_ty };
         self.forget_changed_in(body);
         let before = self.snapshot();
         self.push(false);

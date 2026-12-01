@@ -80,3 +80,76 @@ fn every_example() -> Result<usize, String> {
     let _ = std::fs::remove_dir_all(&work);
     Ok(compared)
 }
+
+/// Every program in `fixtures/fix_corpus`, after `fennec fix`, checks, lints clean, prints exactly
+/// its `.out` file, and leaves a second `fennec fix` nothing to do. Each program trips one lint or
+/// one check error with a fix, some of them in a call that prints or changes a value through
+/// `ref`, or on floats, where a careless rewrite changes what the program does (fennec#2940).
+#[test]
+fn every_program_fennec_fix_fixes_checks_lints_clean_and_prints_the_same() {
+    if !crate::llvm::ready() {
+        return;
+    }
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/fix_corpus");
+    let mut programs: Vec<std::path::PathBuf> = std::fs::read_dir(&dir)
+        .unwrap()
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| path.extension().is_some_and(|extension| extension == "fen"))
+        .collect();
+    programs.sort();
+    assert!(programs.len() >= 80, "only {} programs in {}", programs.len(), dir.display());
+    let work =
+        fennec_temp::Temp::at(std::env::temp_dir().join(format!("fennec-fix-corpus-{}", std::process::id())));
+    let wrong = crate::executables::at_once(&programs, |worker, path| {
+        let folder = work.join(format!("worker-{worker}"));
+        std::fs::create_dir_all(&folder)?;
+        fixed_wrongly(path, &folder)
+    })
+    .unwrap();
+    let wrong: Vec<String> = wrong.into_iter().flatten().collect();
+    assert!(wrong.is_empty(), "{} of {} programs:\n\n{}", wrong.len(), programs.len(), wrong.join("\n\n"));
+}
+
+/// What went wrong with `path` once `fennec fix` fixed a copy of it in `folder`, if anything.
+fn fixed_wrongly(path: &Path, folder: &Path) -> std::io::Result<Option<String>> {
+    let name = path.file_stem().map_or_else(String::new, |stem| stem.to_string_lossy().into_owned());
+    let expected = std::fs::read_to_string(path.with_extension("out"))?;
+    let program = folder.join(format!("{name}.fen"));
+    std::fs::copy(path, &program)?;
+    let fennec = |args: &[&str]| {
+        crate::executables::fennec_command()
+            .args(args)
+            .arg(&program)
+            .env("FENNEC_HOME", folder.join("home"))
+            .output()
+    };
+    let said = |output: &std::process::Output| {
+        format!("{}{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr))
+    };
+    let fixed = fennec(&["fix"])?;
+    let after = std::fs::read_to_string(&program)?;
+    let wrong = |what: &str, output: &std::process::Output| {
+        Some(format!("{name}: {what}:\n{}\nfixed to:\n{after}", said(output)))
+    };
+    if !fixed.status.success() {
+        return Ok(wrong("`fennec fix` failed", &fixed));
+    }
+    let checked = fennec(&["check"])?;
+    if !checked.status.success() {
+        return Ok(wrong("what `fennec fix` left doesn't check", &checked));
+    }
+    let linted = fennec(&["lint"])?;
+    if !linted.status.success() {
+        return Ok(wrong("what `fennec fix` left doesn't lint clean", &linted));
+    }
+    let ran = fennec(&["run", "--no-test"])?;
+    if String::from_utf8_lossy(&ran.stdout) != expected {
+        return Ok(wrong(&format!("once fixed it prints something else than\n{expected}"), &ran));
+    }
+    let again = fennec(&["fix"])?;
+    if std::fs::read_to_string(&program)? != after {
+        return Ok(wrong("a second `fennec fix` changed it again", &again));
+    }
+    Ok(None)
+}

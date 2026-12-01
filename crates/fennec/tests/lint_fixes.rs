@@ -81,12 +81,14 @@ fn every_example() -> Result<usize, String> {
     Ok(compared)
 }
 
-/// Every program in `fixtures/fix_corpus`, after `fennec fix`, checks, lints clean, prints exactly
-/// its `.out` file, and leaves a second `fennec fix` nothing to do. Each program trips one lint or
+/// Every program in `fixtures/fix_corpus`, after `fennec fix`, checks, has no lint left with a fix,
+/// prints exactly its `.out` file, and leaves a second `fennec fix` nothing to do. A lint with no
+/// fix may stay, as `unused-param` does where taking out an argument would take out what it does,
+/// for a person to settle. Each program trips one lint or
 /// one check error with a fix, some of them in a call that prints or changes a value through
 /// `ref`, or on floats, where a careless rewrite changes what the program does (fennec#2940).
 #[test]
-fn every_program_fennec_fix_fixes_checks_lints_clean_and_prints_the_same() {
+fn every_program_fennec_fix_fixes_checks_and_prints_the_same_with_nothing_left_to_fix() {
     if !crate::llvm::ready() {
         return;
     }
@@ -139,9 +141,9 @@ fn fixed_wrongly(path: &Path, folder: &Path) -> std::io::Result<Option<String>> 
     if !checked.status.success() {
         return Ok(wrong("what `fennec fix` left doesn't check", &checked));
     }
-    let linted = fennec(&["lint"])?;
-    if !linted.status.success() {
-        return Ok(wrong("what `fennec fix` left doesn't lint clean", &linted));
+    let linted = fennec(&["lint", "--json"])?;
+    if !String::from_utf8_lossy(&linted.stdout).contains("\"fixable\":0") {
+        return Ok(wrong("what `fennec fix` left has a lint it could have fixed", &linted));
     }
     let ran = fennec(&["run", "--no-test"])?;
     if String::from_utf8_lossy(&ran.stdout) != expected {

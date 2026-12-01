@@ -333,9 +333,10 @@ fn loaded(checker: &Checker, ty: &Type, loadable: &BTreeSet<String>) -> bool {
 /// ask of what it stands for.
 pub(crate) fn saved(checker: &Checker, ty: &Type, generated: &BTreeSet<String>) -> bool {
     match ty {
+        // A sized number saves as itself, an integer loaded back only when it fits.
         Type::Int
         | Type::Float
-        | Type::Sized(crate::types::Num::F32)
+        | Type::Sized(_)
         | Type::Bool
         | Type::Str
         | Type::Bytes
@@ -968,7 +969,7 @@ fn field_stops(
     match ty {
         Type::Int
         | Type::Float
-        | Type::Sized(crate::types::Num::F32)
+        | Type::Sized(_)
         | Type::Bool
         | Type::Str
         | Type::Bytes

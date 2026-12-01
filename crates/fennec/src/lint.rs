@@ -1,9 +1,12 @@
-//! `fennec lint [--json] [path]`: what the checker and the linter find in a kit or a file, then
-//! hints about what may copy or allocate. Hints flag correct code, so only errors fail it.
+//! `fennec lint [--json | --hints] [path]`: everything `fennec check` refuses, then what the
+//! linter finds in a kit or a file, then hints. Hints flag correct code, so only errors fail it.
+//! What may allocate or copy is only counted, in one line, unless `--hints` asks for each. The
+//! last line says how it went.
 //!
 //! `fennec check [--json] [path]`: only what the checker finds, which is quicker.
 //!
-//! `--json` writes the same findings as JSON on standard output, as `report` describes.
+//! `--json` writes the same findings as JSON on standard output, as `report` describes, every
+//! hint among them.
 
 use std::collections::{HashMap, HashSet};
 use std::process::ExitCode;
@@ -11,11 +14,15 @@ use std::process::ExitCode;
 use crate::report::{self, Finding};
 
 pub(crate) fn lint(path: &str) -> ExitCode {
-    linted(path, false)
+    linted(path, false, false)
+}
+
+pub(crate) fn lint_hints(path: &str) -> ExitCode {
+    linted(path, false, true)
 }
 
 pub(crate) fn lint_json(path: &str) -> ExitCode {
-    linted(path, true)
+    linted(path, true, true)
 }
 
 pub(crate) fn check(path: &str) -> ExitCode {
@@ -85,6 +92,22 @@ fn what_a_run_rejects(
 
 fn checked(path: &str, json: bool) -> ExitCode {
     let Some(program) = loaded(path, json) else { return ExitCode::FAILURE };
+    if let Some(refused) = refused_as_checked(path, &program, json) {
+        return refused;
+    }
+    // One line when there's nothing to show, so a check that passed doesn't look like one that didn't
+    // run.
+    if !json {
+        println!("no problems found in {path}");
+    }
+    // With `--json`, a report of nothing found.
+    rejected(&program, &[], json)
+}
+
+/// What `fennec check` refuses, shown as asked, as how the command ends; or, when it refuses
+/// nothing, `None`, once its warnings are shown. `fennec lint` runs it first, so a program lint
+/// passes is one check passes too.
+fn refused_as_checked(path: &str, program: &fennec_kit::Program, json: bool) -> Option<ExitCode> {
     // As a run checks it: all of the program, and of the standard library just what it reaches,
     // since the library's own tests check the rest.
     let mut diagnostics = crate::copy_rule::check_to_run(&mut program.module.clone(), &program.sources)
@@ -92,22 +115,18 @@ fn checked(path: &str, json: bool) -> ExitCode {
         .unwrap_or_default();
     fennec_check::add_rename_fixes(&mut diagnostics, &program.module, &program.sources);
     fennec_check::add_pattern_fixes(&mut diagnostics, &program.sources);
-    if diagnostics.is_empty()
-        && let Some((run, diagnostics)) = what_a_run_rejects(path, &program)
-    {
-        return rejected(&run, &diagnostics, json);
+    if !diagnostics.is_empty() {
+        return Some(rejected(program, &diagnostics, json));
     }
-    if diagnostics.is_empty() && !json {
-        for problem in locked_layout_problems(&program) {
+    if let Some((run, diagnostics)) = what_a_run_rejects(path, program) {
+        return Some(rejected(&run, &diagnostics, json));
+    }
+    if !json {
+        for problem in locked_layout_problems(program) {
             eprintln!("warning: {problem}");
         }
     }
-    // One line when there's nothing to show, so a check that passed doesn't look like one that didn't
-    // run.
-    if diagnostics.is_empty() && !json {
-        println!("no problems found in {path}");
-    }
-    rejected(&program, &diagnostics, json)
+    None
 }
 
 /// Why a type the kit saves in `std.pack` can't load a layout `pack.lock` holds for it: data
@@ -538,8 +557,13 @@ fn shown_errors(mut errors: Vec<(u32, String, bool, String)>) -> String {
     format!("{}{}\n", shown.join("\n"), counted(shown.len(), fixable))
 }
 
-fn linted(path: &str, json: bool) -> ExitCode {
+fn linted(path: &str, json: bool, costs_shown: bool) -> ExitCode {
     let Some(program) = loaded(path, json) else { return ExitCode::FAILURE };
+    // Everything `fennec check` refuses fails a lint too, as errors: the rules a run holds a
+    // program to, `@hot`'s and the copy rule's among them, which checking to lower doesn't.
+    if let Some(refused) = refused_as_checked(path, &program, json) {
+        return refused;
+    }
     // Lowering takes the module with what checking works out written in, and the linter the
     // module as it's written, so checking writes into a copy. Of the standard library, only what
     // the program reaches is checked, with every type's fields for lowering: checking all of it
@@ -549,30 +573,41 @@ fn linted(path: &str, json: bool) -> ExitCode {
         Ok(signatures) => signatures,
         Err(diagnostics) => return rejected(&program, &diagnostics, json),
     };
-    if let Some((run, diagnostics)) = what_a_run_rejects(path, &program) {
-        return rejected(&run, &diagnostics, json);
-    }
     let found = lints_of(&program, true);
-    let costs = fennec_ir::costs(&fennec_ir::lower(&resolved, &signatures));
-    // A lint that's a hint flags correct code, so it's shown with the hints and fails nothing.
-    let (found, mut hints): (Vec<_>, Vec<_>) =
+    let costs = fennec_lint::costs(&fennec_ir::costs(&fennec_ir::lower(&resolved, &signatures)));
+    // A lint that's a hint flags correct code, so it's shown as a hint and fails nothing.
+    let (found, hints): (Vec<_>, Vec<_>) =
         found.into_iter().partition(|lint| lint.severity == fennec_lint::Severity::Error);
-    hints.extend(fennec_lint::costs(&costs));
     if json {
-        let shown: Vec<Finding<'_>> = found.iter().chain(&hints).map(Finding::linted).collect();
+        let shown: Vec<Finding<'_>> = found.iter().chain(&hints).chain(&costs).map(Finding::linted).collect();
         print!("{}", report::json(&program.sources, &shown));
     } else {
         let diagnostics: Vec<_> = found.iter().map(|lint| lint.diagnostic.clone()).collect();
         eprint!("{}", program.render(&diagnostics));
-        for hint in &hints {
+        // What allocates or copies is for when speed matters, so a plain lint only counts it: a
+        // first program has a few, and a page of them buried what the lint said.
+        let shown_costs = if costs_shown { costs.as_slice() } else { &[] };
+        for hint in hints.iter().chain(shown_costs) {
             println!("{}", report::hint_line(&program.sources, &Finding::linted(hint)));
         }
-        if !found.is_empty() {
+        if !costs_shown && !costs.is_empty() {
+            println!("{}", costs_counted(costs.len()));
+        }
+        // The last line says how it went.
+        if found.is_empty() {
+            println!("no problems found in {path}");
+        } else {
             let fixable = found.iter().filter(|lint| !lint.diagnostic.fixes.is_empty()).count();
             eprintln!("{}", counted(found.len(), fixable));
         }
     }
     if found.is_empty() { ExitCode::SUCCESS } else { ExitCode::FAILURE }
+}
+
+/// The line a plain lint ends its hints with, counting what allocates or copies.
+fn costs_counted(count: usize) -> String {
+    let hints = if count == 1 { "hint" } else { "hints" };
+    format!("{count} allocation {hints}: `fennec lint --hints` shows them")
 }
 
 #[cfg(test)]

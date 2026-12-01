@@ -3598,6 +3598,9 @@ const OWN_FORMAT: &str = "
             def f32(ref self, value: f32):
                 self.parts.append(str(value))
 
+            def u64(ref self, value: u64):
+                self.parts.append(str(value))
+
             def bool(ref self, value: bool):
                 self.parts.append('yes' if value else 'no')
 

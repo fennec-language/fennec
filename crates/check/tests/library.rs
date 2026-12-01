@@ -192,6 +192,25 @@ fn a_field_the_format_cant_hold_is_named() {
     );
 }
 
+/// A sized integer saves as the number it is, and loads back when it fits (#2926). A `u64` saves
+/// past the largest `int` too, which TOML's integers can't hold, so TOML refuses one.
+#[test]
+fn a_sized_integer_is_saved_and_toml_refuses_a_u64() {
+    let program = "
+        a = json.dumps(Pixel(red=1, tiny=-2, many=3))
+        b = json.loads[Pixel]('{}')
+        c = json.dumps(Counter(total=1))
+        d = toml.dumps(Pixel(red=1, tiny=-2, many=3))
+        e = toml.dumps(Counter(total=1))
+    ";
+    let declarations = "from std import json, toml\n\nstruct Pixel:\n    red: u8\n    tiny: i8\n    \
+                        many: u32\n\nstruct Counter:\n    total: u64\n";
+    assert_eq!(
+        with_imports(declarations, program),
+        ["TOML can't hold `Counter.total`, which is a u64 @ toml.dumps(Counter(total=1))"]
+    );
+}
+
 /// An optional of an optional can't be saved: `null` can't tell `None` from an optional holding
 /// `None`. That's so as a value and as a field.
 #[test]

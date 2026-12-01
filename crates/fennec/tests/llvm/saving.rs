@@ -2688,6 +2688,12 @@ struct Words:
             fail ParseError(message=f"`{word}` should be an f32", line=0, column=self.at)
         return x
 
+    def u64(ref self) -> u64 fails ParseError:
+        word = self.next()?
+        n = u64.parse(word) except InvalidValue():
+            fail ParseError(message=f"`{word}` should be a u64", line=0, column=self.at)
+        return n
+
     def bool(ref self) -> bool fails ParseError:
         return self.next()? == "yes"
 

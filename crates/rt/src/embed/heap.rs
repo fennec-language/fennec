@@ -208,6 +208,23 @@ pub(super) enum Freed {
     GivenBack,
 }
 
+/// What lets a channel's listener go, given by the first `listener_flag`, the one way a block or a
+/// handle comes to keep a listener. Called through this, not by name, a freed block doesn't take
+/// the channels' code into every program, but only into those that keep a listener (#2920).
+static UNLISTEN: std::sync::OnceLock<fn(i64)> = std::sync::OnceLock::new();
+
+/// Lets freed blocks and handles let go of the listeners they keep, through `unlisten`.
+pub(super) fn keep_listeners(unlisten: fn(i64)) {
+    UNLISTEN.get_or_init(|| unlisten);
+}
+
+/// Lets go of a kept listener, through what `keep_listeners` was given.
+pub(super) fn unlisten(listener: i64) {
+    if let Some(unlisten) = UNLISTEN.get() {
+        unlisten(listener);
+    }
+}
+
 /// Every worker's counts, kept for as long as the run, whether its thread has ended or is still
 /// running, as a server's or a pool's do, so a run's report holds what its tasks cost too.
 static WORKER_COUNTS: std::sync::Mutex<Vec<std::sync::Arc<std::sync::Mutex<Counts>>>> =
@@ -990,7 +1007,7 @@ impl Heap {
     fn unlisten_for(&mut self, block: &[u64]) {
         let address = u64::try_from(block.as_ptr().addr()).unwrap_or(0);
         if let Some(listener) = self.listening.remove(&address) {
-            super::channels::channel_unlisten(listener);
+            unlisten(listener);
         }
     }
 

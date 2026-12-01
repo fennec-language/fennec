@@ -680,7 +680,7 @@ pub(super) fn free_table(state: &mut State, cell: u64) {
     // Taken out of the tables once, so its listener's let go of once.
     let listener = slot.unlisten.load(Ordering::Acquire);
     if listener != 0 {
-        super::channels::channel_unlisten(listener);
+        super::heap::unlisten(listener);
     }
     let held =
         std::mem::replace(&mut *slot.held.write().unwrap_or_else(PoisonError::into_inner), Held::Taken);

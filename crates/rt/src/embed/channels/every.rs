@@ -20,7 +20,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use fennec_syntax::{Diagnostic, Span};
 
 use super::super::table::Table;
-use super::super::{State, attempt, guarded, with};
+use super::super::{State, attempt, guarded, heap, with};
 use super::{
     CLOSED, Channel, DONE, Message, NEXT, Queue, Side, TIMED_OUT, Waited, channels, deadline, find, wait,
 };
@@ -137,6 +137,7 @@ pub extern "C" fn channel_unlisten(listener: i64) {
 /// as `channel_unlisten` lets go of any: by doing nothing.
 pub extern "C" fn listener_flag(kept: i64, listener: i64) {
     let Ok(address) = u64::try_from(kept) else { return };
+    heap::keep_listeners(|listener| channel_unlisten(listener));
     if guarded::unlisten_when_gone(address, listener) {
         return;
     }

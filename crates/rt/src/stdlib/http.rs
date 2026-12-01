@@ -151,12 +151,19 @@ pub(crate) fn written(request: &Request) -> String {
     with_params(&request.url, &request.params)
 }
 
-/// Where a redirect goes: a whole URL, a path on this host, or a path from where this one is.
+/// Where a redirect goes: a whole URL, another host on this scheme as `//host/path` says, a path
+/// on this host, or a path from where this one is. Its fragment is the client's alone and isn't
+/// sent, and each byte past 127 is escaped, as a request line has none (HTTP audit, 2026-11-29).
 fn redirected(from: &Url, location: &str) -> String {
-    if location.contains("://") {
-        return location.to_owned();
+    let location = location.split_once('#').map_or(location, |(before, _)| before);
+    let location = escaped_past_ascii(location);
+    if has_scheme(&location) {
+        return location;
     }
     let scheme = if from.secure { "https" } else { "http" };
+    if location.starts_with("//") {
+        return format!("{scheme}:{location}");
+    }
     let host = if from.host.contains(':') { format!("[{}]", from.host) } else { from.host.clone() };
     let base = format!("{scheme}://{host}:{}", from.port);
     if location.starts_with('/') {
@@ -165,6 +172,28 @@ fn redirected(from: &Url, location: &str) -> String {
     let path = from.target.split_once('?').map_or(from.target.as_str(), |(path, _)| path);
     let folder = path.rsplit_once('/').map_or("", |(folder, _)| folder);
     format!("{base}{folder}/{location}")
+}
+
+/// Whether `location` starts with a scheme and `://`: a letter, then letters, digits, `+`, `-` or
+/// `.`. A `://` later on, as in a query's `?next=http://...`, doesn't make a path a whole URL.
+fn has_scheme(location: &str) -> bool {
+    location.split_once("://").is_some_and(|(scheme, _)| {
+        scheme.starts_with(|first: char| first.is_ascii_alphabetic())
+            && scheme.chars().all(|part| part.is_ascii_alphanumeric() || matches!(part, '+' | '-' | '.'))
+    })
+}
+
+/// `text` with each byte past 127 written as `%` and two hexadecimal digits, as a URL has it.
+fn escaped_past_ascii(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for byte in text.bytes() {
+        if byte > 127 {
+            let _ = write!(out, "%{byte:02X}");
+        } else {
+            out.push(char::from(byte));
+        }
+    }
+    out
 }
 
 /// Sends a request, following redirects, giving back the last answer.
@@ -196,7 +225,17 @@ pub(crate) fn send(request: &Request) -> Result<Answer, Failure> {
         let Some((_, location)) = answer.headers.iter().find(|(name, _)| name == "location") else {
             return Ok(answer);
         };
-        url = redirected(&at, location);
+        let from = std::mem::replace(&mut url, redirected(&at, location));
+        // A request asked over TLS stays over it: a redirect to plain http would send the rest,
+        // a 307's body too, in clear (TLS audit, 2026-11-30). A program that wants that asks the
+        // second address itself.
+        if at.secure && !parse_url(&url)?.secure {
+            return Err(Failure::Tls(format!(
+                "`{}` redirects to `{}`, which isn't https, so it isn't followed",
+                without_password(&from),
+                without_password(&url),
+            )));
+        }
         if !matches!(answer.status, 307 | 308) && method != "HEAD" {
             "GET".clone_into(&mut method);
             body = &[];
@@ -306,7 +345,11 @@ fn once<'h>(
     let mut request = head.into_bytes();
     request.extend_from_slice(body);
     stream.write_all_by(&request, (deadline, timeout), parks)?;
-    read_answer(&mut stream, method, (deadline, timeout), most_body, parks)
+    let answer = read_answer(&mut stream, method, (deadline, timeout), most_body, parks)?;
+    if let Stream::Secure(secured) = &mut stream {
+        secured.say_closing();
+    }
+    Ok(answer)
 }
 
 /// Whether `name` is a header the client writes itself, in any case: `content-length`,
@@ -363,6 +406,10 @@ trait Secure: Read + Write + Send {
     fn wants_write(&self) -> bool {
         false
     }
+
+    /// Tells the server the connection's closing (TLS's `close_notify`), with what room the socket
+    /// has for it now: it's closed anyway, so it never waits.
+    fn say_closing(&mut self) {}
 }
 
 /// Puts TLS over a connection, once something has said it's wanted. A program that makes no
@@ -837,6 +884,29 @@ pub(crate) mod tls {
         fn wants_write(&self) -> bool {
             self.conn.wants_write()
         }
+
+        fn say_closing(&mut self) {
+            // One that blocks is made not to, as it's closed right after.
+            if self.sock.set_nonblocking(true).is_ok() {
+                say_closing(&mut self.conn, &mut self.sock);
+            }
+        }
+    }
+
+    /// Tells the other side of `connection` it's closing (`close_notify`), and sends what that
+    /// leaves to send through `socket`, as far as the socket takes it: a client that reads to the
+    /// end then sees the end as meant, not as cut short. It stops where the socket has no more
+    /// room, or fails.
+    pub(crate) fn say_closing<C>(connection: &mut C, socket: &mut TcpStream)
+    where
+        C: std::ops::DerefMut<Target = rustls::ConnectionCommon<<C as Handshaking>::Data>> + Handshaking,
+    {
+        connection.send_close_notify();
+        while connection.wants_write() {
+            if !matches!(connection.write_tls(socket), Ok(sent) if sent > 0) {
+                return;
+            }
+        }
     }
 
     /// For tests: what connections to a test's own server are made with in place of what the
@@ -947,6 +1017,7 @@ pub(crate) mod tls {
     impl<C: Send> SecureStream for Buffered<C>
     where
         StreamOwned<C, TcpStream>: Read + Write,
+        C: std::ops::DerefMut<Target = rustls::ConnectionCommon<<C as Handshaking>::Data>> + Handshaking,
     {
         fn socket(&self) -> &TcpStream {
             &self.0.get_ref().sock
@@ -954,6 +1025,11 @@ pub(crate) mod tls {
 
         fn holds_unread(&self) -> bool {
             !self.0.buffer().is_empty()
+        }
+
+        fn say_closing(&mut self) {
+            let StreamOwned { conn, sock } = self.0.get_mut();
+            say_closing(conn, sock);
         }
     }
 
@@ -1102,6 +1178,10 @@ pub(crate) mod tls {
         fn wants_write(&self) -> bool {
             self.0.wants_write()
         }
+
+        fn say_closing(&mut self) {
+            self.0.send_close_notify();
+        }
     }
 
     /// Drives a handshake on a blocking socket, in at most `timeout`, leaving it with no timeouts.
@@ -1229,8 +1309,8 @@ pub(crate) mod tls {
         Failure::Tls(words)
     }
 
-    /// What a connection's handshake needs to know of it.
-    trait Handshaking {
+    /// What a connection's handshake, and its close, need to know of it.
+    pub(crate) trait Handshaking {
         type Data;
     }
 
@@ -1860,6 +1940,26 @@ mod tests {
         assert!(asked.get(2).unwrap().starts_with("GET /c "));
         // The same host keeps what says who's asking.
         assert!(asked.get(2).unwrap().contains("Authorization: secret"));
+    }
+
+    /// A redirect's `Location` is read as a URL reference: `//host/path` is another host on the same
+    /// scheme, a `://` in a query doesn't make a path a whole URL, a fragment isn't sent, and a byte
+    /// past 127 is escaped (HTTP audit, 2026-11-29). Before, `//host/path` was asked for as a path
+    /// on this host, and the rest went out as they were.
+    #[test]
+    fn a_redirect_goes_where_its_location_says() {
+        let from = parse_url("http://here:8/a/b?q=1").ok().unwrap();
+        let secure = parse_url("https://here/a").ok().unwrap();
+        for (location, wanted) in [
+            ("//there:9/p?x=1", "http://there:9/p?x=1"),
+            ("/c?next=http://evil/", "http://here:8/c?next=http://evil/"),
+            ("c#part", "http://here:8/a/c"),
+            ("/caf\u{e9}", "http://here:8/caf%C3%A9"),
+            ("https://other/x", "https://other/x"),
+        ] {
+            assert_eq!(redirected(&from, location), wanted, "{location}");
+        }
+        assert_eq!(redirected(&secure, "//there/p"), "https://there/p");
     }
 
     #[test]

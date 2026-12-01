@@ -1044,7 +1044,7 @@ def weather(net: Net, city: str) -> Weather fails NetError:
 ```
 - `net.post(url, json=value)` sends a value as JSON, and `body=` sends bytes. `headers=`, `params=`, `timeout=` and `most_body=`, the most a response's body can be, 64 MB unless given, work on every call.
 - A `Response` has `status`, `headers` and `body`, plus `text()`, `ok()` for a 2xx status, and `json[T]()`. A 404 is a response, not an error, since what it means is the caller's to say.
-- Redirects are followed, up to 10. TLS checks certificates, and there's no option to stop it: a test uses the fake instead.
+- Redirects are followed, up to 10, but never from https to plain http (TLS audit, 2026-11-30): a program that wants that asks the second address itself. TLS checks certificates, and there's no option to stop it: a test uses the fake instead.
 
 **Every call that waits takes `timeout=`, a `Duration`.** Connecting and HTTP requests stop after 30 seconds unless told otherwise, so nothing hangs forever by accident. Reads on an open connection wait as long as it takes unless given a timeout, since a server waits on idle clients.
 *Why:* Python's `requests` has no default timeout, and hung clients are among the most common bugs it causes.
@@ -1248,6 +1248,9 @@ The build lanes make this one general piece that undoes the writes in a block. O
 **`server.serve` takes one handler type, `(Request) -> Response fails E`.** A `Router` is served as `server.serve((request) => router.respond(request))`. This replaces `Router | (Request) -> Response`, the union `serve` took. A method given as a value, as `serve(router.respond)`, is for after launch. Chris decided this on 2026-11-28.
 *Why:* One type is one thing to learn and one thing for the checker and the compiler to carry. A union with a function member, passed on through a program's own functions, needed its own rules in both, for a shape a one-line arrow writes as well.
 
+**`std.net` builds a response with `text_response(text, status=200)` and `json_response(value, status=200)`.** Both are plain functions. `text_response` sends `text` as `text/plain; charset=utf-8`, and `json_response` writes `value` as `json.dumps` does, with `content-type: application/json`. They aren't methods called `Response.text` or `Response.json`, which already read a response's body. Chris decided this on 2026-11-29.
+*Why:* A handler's commonest answers each take one line, with the right `content-type`, rather than a `Response` with its headers and an `encode()` written out each time.
+
 **A crash in a server task stays in that task.** A runtime failure in a task of `parallel(server)` ends that task and closes its connection, and the server goes on, as under `std.net`. A crash inside a `ref` lock rolls back that lock's writes first, as under Concurrency.
 *Why:* One bad index in one request shouldn't drop every connection. Tasks don't share state a failure could corrupt, which makes containment unusually safe here.
 
@@ -1400,6 +1403,7 @@ total = sum(row.amount for row in rows)
 - Written right inside `sum`, `min`, `max`, `sorted`, `list`, `set`, `dict`, `any` or `all`, it runs in place, and may read anything, but it can't change the names around it, which is a compile error: use a loop for that. Built. This replaces the rule that such a generator can change the names around it.
 - `yield` is allowed inside `with`. A generator left partway closes what it holds when its owner goes away.
 - A failure comes out when the item that fails is asked for, and acts like a failure from a call: the loop exits, `with` blocks close, and it passes up. A generator that wants to go on past bad items yields errors as values. Getting one that can fail takes `?`, as in `for x in checked()?:`. What it fails with goes with it, so it's looped over in the function that got it, which passes the failure up: a written `Iterator[T]` can't fail, so passing one that can, giving it back, keeping it in a field, or using it inside a nested function is a compile error. Built.
+- A generator that can fail stays in the function that got it. There it can be named, built on by another generator, and looped over, `enumerate` and `zip` in a `for` loop's own included, as `for at, line in enumerate(lines):` with `lines` named. Chris decided this on 2026-11-29, folding the cases into one rule. `docs/generators.md` lists them.
 - Printing one shows `<Iterator[int]>` and doesn't use it.
 
 A stage used once becomes part of what uses it. A stage kept in a name that doesn't change moves to where it's used, leaving behind what it works out when it's made, and a `for` over a stage becomes a plain loop, with a yield function's body copied in. The order things happen in stays the same, so this is purely about speed. Anything that can't fuse, like a stage that's passed around, still works, by asking for each item.

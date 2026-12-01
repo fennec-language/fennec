@@ -83,12 +83,10 @@ impl Within for Command {
 const MAY_LEAVE_BLOCKS: &[&str] = &[];
 
 /// The programs known to leave blocks in a `shared` value's table, each with the most it leaves and
-/// the issue that fixes it, as its name starts: each fails once it leaves more. Every other program
-/// that ends normally has to leave none (#2768).
-const MAY_LEAVE_IN_TABLES: &[(&str, usize, &str)] = &[
-    // Six dict values counted twice by random crashes under a lock.
-    ("lock_undo_by_crash", 6, "#2816"),
-];
+/// the issue that fixes it, as its name starts: each fails once it leaves more. There are none, and
+/// every program that ends normally has to leave none (#2768). A new one isn't added here: it's a
+/// leak to fix.
+const MAY_LEAVE_IN_TABLES: &[(&str, usize, &str)] = &[];
 
 /// Has a built program count what it leaves, as every one a test runs does: its name, and whether
 /// the test asked for the counts itself. `None` for the compiler and for anything that isn't a

@@ -1468,14 +1468,6 @@ impl Heap {
         self.owner_bits = owner_bits;
     }
 
-    /// Every table this thread holds now: its current one, each behind it, and each it holds to
-    /// read.
-    pub(super) fn tables_held(&self) -> impl Iterator<Item = &super::table::Table> {
-        std::iter::once(&self.blocks)
-            .chain(self.behind.iter().map(|(table, _)| &**table))
-            .chain(self.reading.iter().map(|table| &**table))
-    }
-
     /// How many tables are behind the current one: one for each write lock held with a table.
     pub(super) fn tables_behind(&self) -> usize {
         self.behind.len()

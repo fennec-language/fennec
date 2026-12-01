@@ -471,13 +471,17 @@ fn report_counts(counts: &heap::Counts, live: usize) {
         0 => said,
         writes => format!("{said} connection_writes {writes}"),
     };
+    // Listeners of channels to `.Every` given out, and let go of when done (#2920).
+    let said = match super::channels::listens() {
+        (0, _) => said,
+        (listened, unlistened) => format!("{said} listened {listened} unlistened {unlistened}"),
+    };
     let said = match heap::strays() {
         0 => said,
         strays => format!("{said} stray_frees {strays}"),
     };
-    // What `shared` values' tables were left holding, said apart from `live` until the leak still
-    // known in them is fixed (#2816): every test fails on it all the same, but that one's test,
-    // held to what it leaves now.
+    // What `shared` values' tables were left holding, said apart from `live`: every test fails on
+    // it all the same, as no program is known to leave any now (#2815, #2816).
     let said = match left_in_tables() {
         0 => said,
         left => format!("{said} left_in_tables {left}"),
@@ -505,7 +509,7 @@ pub(super) fn left_in_a_table(cell: u64, left: &[u64]) {
     }
     LEFT_IN_TABLES.fetch_add(left.len(), std::sync::atomic::Ordering::Relaxed);
     #[cfg(feature = "audit")]
-    if std::env::var_os("FENNEC_AUDIT").is_some() {
+    if auditing() {
         let mut said = format!(
             "heap audit: the `shared` value at {cell:#x} went with {} blocks in its table that nothing in it held\n",
             left.len()
@@ -518,6 +522,20 @@ pub(super) fn left_in_a_table(cell: u64, left: &[u64]) {
     }
     #[cfg(not(feature = "audit"))]
     let _ = cell;
+}
+
+/// Whether this run is under `FENNEC_AUDIT`, read from the environment once: every `shared`
+/// value's free asks, and reading it each time cost a third more instructions to free them.
+#[cfg(feature = "audit")]
+pub(super) fn auditing() -> bool {
+    static AUDITING: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *AUDITING.get_or_init(|| std::env::var_os("FENNEC_AUDIT").is_some())
+}
+
+/// A runtime built without the heap audit audits nothing, whatever `FENNEC_AUDIT` says.
+#[cfg(not(feature = "audit"))]
+pub(super) const fn auditing() -> bool {
+    false
 }
 
 /// The line `report_counts` writes, given how many `parallel` calls native code made and how many

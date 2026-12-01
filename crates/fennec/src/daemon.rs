@@ -42,6 +42,9 @@
 //!   in the temp folder, and one starting past four stops the one used longest ago.
 //! - A test's daemons are kept apart in a folder of their own, `FENNEC_DAEMONS`, which also lets
 //!   one start for a Fennec folder in the temp folder.
+//! - Each runs in a process group of its own, so a Ctrl-C or a watchdog that ends the command
+//!   that started it doesn't end it while it answers another. So it ends by itself, within a
+//!   second, once its Fennec folder is gone, or its program is deleted or replaced.
 
 use std::path::Path;
 use std::process::ExitCode;
@@ -229,6 +232,7 @@ mod unix {
     use std::collections::HashMap;
     use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
     use std::os::unix::net::{UnixListener, UnixStream};
+    use std::os::unix::process::CommandExt as _;
     use std::path::{Path, PathBuf};
     use std::process::{ExitCode, Stdio};
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -593,7 +597,14 @@ mod unix {
         // build let go of back to the system at once: mimalloc otherwise does so only as later
         // allocations come, which an idle daemon never makes, and a 200k-line build left 2.2 GB held
         // through the idle half hour. That costs a build about 0.8% more instructions.
+        //
+        // It's in a process group of its own, so what ends the command that started it doesn't
+        // end it too: a Ctrl-C to a `fennec run` of a server, or a watchdog that ends the command's
+        // whole group, took the daemon with it, while it was answering another command, which
+        // then said "the build daemon gave no answer". It ends by itself instead: idle, replaced,
+        // or with its folder or its program gone (`serve_until`).
         let _daemon = std::process::Command::new(exe)
+            .process_group(0)
             .args(["daemon", "serve"])
             .env("MIMALLOC_PURGE_DELAY", "0")
             .stdin(Stdio::null())
@@ -612,6 +623,9 @@ mod unix {
 
     /// Serves requests until stopped or idle for too long.
     pub(super) fn serve(home: &Path) -> ExitCode {
+        // Which file its program is, seen first: before it's noted among the user's daemons, so
+        // an uninstall or a new build that comes as soon as it's there is still seen.
+        let program = Program::running();
         // Its builds go to processes of their own, whose memory goes when they end.
         crate::child::serving(home);
         // What each kit's runs found is held, for runs of the same files after.
@@ -668,7 +682,7 @@ mod unix {
             stopping: false,
             noted: noted.clone(),
         }));
-        let ended = listen(&listener, home, &state, &replaced);
+        let ended = listen(&listener, (home, &program), &state, &replaced);
         // What builds left to write is written before it goes, and what they used again of the
         // analyses kept is checked.
         crate::aot::later::finish(Duration::from_secs(60));
@@ -792,12 +806,40 @@ mod unix {
         Done,
     }
 
+    /// The file the daemon's program is, as it started: its path, and which file was there, so
+    /// one deleted, as an uninstall does, or replaced, as a new build or install does, is seen.
+    struct Program {
+        path: PathBuf,
+        file: Option<(u64, u64)>,
+    }
+
+    impl Program {
+        fn running() -> Self {
+            let path = std::env::current_exe().unwrap_or_default();
+            let file = file_at(&path);
+            Program { path, file }
+        }
+
+        /// Whether the file it started from is still at its path. One it couldn't see at the start
+        /// always is.
+        fn still_there(&self) -> bool {
+            self.file.is_none() || file_at(&self.path) == self.file
+        }
+    }
+
+    /// Which file is at `path`: its device and inode.
+    fn file_at(path: &Path) -> Option<(u64, u64)> {
+        use std::os::unix::fs::MetadataExt as _;
+        std::fs::metadata(path).ok().map(|metadata| (metadata.dev(), metadata.ino()))
+    }
+
     /// Answers each connection on a thread of its own, until the daemon is told to stop, has had
-    /// nothing to do for long enough, or another daemon has taken its socket's path (`replaced`).
-    /// While nothing else is going on, it keeps the cache under its cap.
+    /// nothing to do for long enough, another daemon has taken its socket's path (`replaced`), or
+    /// its Fennec folder or its program is gone. While nothing else is going on, it keeps the
+    /// cache under its cap.
     fn listen(
         listener: &UnixListener,
-        home: &Path,
+        (home, program): (&Path, &Program),
         state: &Arc<Mutex<State>>,
         replaced: &dyn Fn() -> bool,
     ) -> Ended {
@@ -825,6 +867,12 @@ mod unix {
                     ticks = ticks.wrapping_add(1);
                     if ticks.is_multiple_of(50) && replaced() {
                         return Ended::Replaced;
+                    }
+                    // And whether what it serves is gone: its Fennec folder, or the program it
+                    // runs, which no command of its build can start again. In a process group of
+                    // its own, nothing ends it with the command that started it, so it ends here.
+                    if ticks.is_multiple_of(50) && (!home.is_dir() || !program.still_there()) {
+                        return Ended::Done;
                     }
                     // The daemon owns the cache, so it keeps it under its cap, in time when
                     // nothing else is going on.

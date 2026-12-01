@@ -6245,7 +6245,7 @@ fn small_kit(name: &str) -> std::io::Result<(fennec_temp::Temp, PathBuf, PathBuf
 #[cfg(unix)]
 #[test]
 fn a_killed_daemon_leaves_no_output_behind() {
-    let dir = scratch("daemon_killed").unwrap();
+    let dir = scratch("daemon_killed_mid_command").unwrap();
     let home = dir.join("home");
     let _stopped = DaemonsStopped { home: &home };
     let kit = dir.join("k");
@@ -6287,6 +6287,100 @@ fn a_killed_daemon_leaves_no_output_behind() {
     assert!(swept, "a daemon that's gone left its output: {left:?}");
     assert!(running.exists(), "a running process's output went");
     with_daemon(&kit, &home, DAEMON_IDLE, &["daemon", "stop"]).unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// The daemon a command noted, waiting up to 5 seconds for its note.
+#[cfg(unix)]
+fn noted_daemon(home: &Path) -> Option<rustix::process::Pid> {
+    let noted = crate::executables::daemons_of(home);
+    let id = (0..250).find_map(|_| {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        std::fs::read_dir(&noted).ok()?.flatten().find_map(|entry| {
+            let path = entry.path();
+            (path.extension()? == "daemon").then(|| path.file_stem()?.to_str()?.parse::<i32>().ok())?
+        })
+    });
+    id.and_then(rustix::process::Pid::from_raw)
+}
+
+/// Whether the process `id` is gone within 5 seconds.
+#[cfg(unix)]
+fn gone_soon(id: rustix::process::Pid) -> bool {
+    (0..250).any(|_| {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        rustix::process::test_kill_process(id) == Err(rustix::io::Errno::SRCH)
+    })
+}
+
+/// A daemon runs in a process group of its own, so what ends the command that started it, a
+/// Ctrl-C or a watchdog ending the command's group, doesn't end it while it answers another. So
+/// nothing outside reaps it, and it ends by itself once its Fennec folder is gone.
+#[cfg(unix)]
+#[test]
+fn a_daemon_is_in_a_group_of_its_own_and_goes_with_its_folder() {
+    let dir = scratch("daemon_group").unwrap();
+    let home = dir.join("home");
+    let _stopped = DaemonsStopped { home: &home };
+    let kit = dir.join("k");
+    write_kit(&kit, "k", "", &[("main.fen", "def main(stdout: Stdout):\n    stdout.print(\"hi\")\n")])
+        .unwrap();
+    let ran = with_daemon(&kit, &home, DAEMON_IDLE, &["run"]).unwrap();
+    assert!(ran.status.success(), "{}", text(&ran.stderr));
+    let daemon = noted_daemon(&home).expect("no daemon was noted");
+    assert_eq!(rustix::process::getpgid(Some(daemon)), Ok(daemon), "the daemon shares a group");
+    std::fs::remove_dir_all(&home).unwrap();
+    assert!(gone_soon(daemon), "the daemon outlived its Fennec folder");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// A daemon ends by itself once its program is deleted, as an uninstall does, and once it's had
+/// nothing to do for `FENNEC_DAEMON_IDLE` seconds.
+#[cfg(unix)]
+#[test]
+fn a_daemon_goes_with_its_program_and_when_idle() {
+    let dir = scratch("daemon_goes").unwrap();
+    let serving = |program: &Path, home: &Path, idle: &str| {
+        std::process::Command::new(program)
+            .args(["daemon", "serve"])
+            .env("FENNEC_HOME", home)
+            .env("FENNEC_DAEMON_IDLE", idle)
+            .env_remove("FENNEC_NO_DAEMON")
+            .env("FENNEC_DAEMONS", crate::executables::daemons_of(home))
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap()
+    };
+    let ended_within = |daemon: &mut std::process::Child, seconds: u64| {
+        (0..seconds * 50).any(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            daemon.try_wait().ok().flatten().is_some()
+        })
+    };
+    // A copy of `fennec`, run from where it is and then deleted.
+    let copy = dir.join("fennec-copy");
+    std::fs::copy(crate::executables::fennec_command().get_program(), &copy).unwrap();
+    let home = dir.join("home-program");
+    std::fs::create_dir_all(&home).unwrap();
+    let mut daemon = serving(&copy, &home, DAEMON_IDLE);
+    assert!(noted_daemon(&home).is_some(), "no daemon was noted");
+    std::fs::remove_file(&copy).unwrap();
+    let gone = ended_within(&mut daemon, 5);
+    if !gone {
+        let _ = daemon.kill();
+    }
+    assert!(gone, "the daemon outlived its program");
+    // Given a second of nothing to do, it goes.
+    let home = dir.join("home-idle");
+    std::fs::create_dir_all(&home).unwrap();
+    let mut daemon = serving(Path::new(crate::executables::fennec_command().get_program()), &home, "1");
+    let gone = ended_within(&mut daemon, 10);
+    if !gone {
+        let _ = daemon.kill();
+    }
+    assert!(gone, "an idle daemon stayed");
     std::fs::remove_dir_all(&dir).unwrap();
 }
 

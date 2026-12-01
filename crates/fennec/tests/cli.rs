@@ -1620,12 +1620,16 @@ fn the_references_are_written_and_a_stale_decision_fails() {
     for name in ["str", "list", "dict", "set", "bytes", "int", "float", "bool", "optional", "sized"] {
         std::fs::write(stdlib.join(format!("{name}.fen")), "").unwrap();
     }
-    let page = dir.join("site/src/pages/reference.md");
+    let page = dir.join("site/src/pages/reference/syntax.md");
+    // The reference was one page once: a copy an older build left would take its address.
+    let one_page = dir.join("site/src/pages/reference.md");
+    std::fs::write(&one_page, "left by an older build").unwrap();
 
     assert!(fennec_in(&dir, &["dev", "reference", "--check"], "").unwrap().status.success());
     assert!(!page.exists(), "checking writes nothing");
     assert!(fennec_in(&dir, &["dev", "reference"], "").unwrap().status.success());
-    assert!(std::fs::read_to_string(&page).unwrap().contains("**A rule.**"));
+    assert!(std::fs::read_to_string(&page).unwrap().contains("## A rule."));
+    assert!(dir.join("site/src/pages/reference/index.md").is_file() && !one_page.exists());
     assert!(dir.join("site/src/pages/std/index.md").is_file(), "the API pages are written too");
 
     std::fs::write(dir.join("examples/one.fen"), "# decision: Another rule.\nx = 1\n").unwrap();

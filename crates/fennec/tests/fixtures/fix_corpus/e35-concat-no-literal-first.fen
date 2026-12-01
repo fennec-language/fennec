@@ -1,0 +1,4 @@
+def main(stdout: Stdout):
+    name = "ash"
+    count = 4
+    stdout.print(name + ": " + str(count * 2) + "!")

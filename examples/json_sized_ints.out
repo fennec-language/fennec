@@ -1,0 +1,25 @@
+200
+200 200
+refused the text 256 doesn't fit in u8, which holds 0 to 255
+{"red": 255, "tiny": -127, "wide": -32767, "count": 65535, "big": -2147483647, "many": 4294967295}
+Pixel(red=255, tiny=-127, wide=-32767, count=65535, big=-2147483647, many=4294967295)
+Pixel(red=255, tiny=-127, wide=-32767, count=65535, big=-2147483647, many=4294967295)
+red = 255
+tiny = -127
+wide = -32767
+count = 65535
+big = -2147483647
+many = 4294967295
+
+Pixel(red=255, tiny=-127, wide=-32767, count=65535, big=-2147483647, many=4294967295)
+[0, 1000, 65535] {"7": "seven", "255": "top"}
+[0, 1000, 65535] {7: "seven", 255: "top"}
+refused the text 256 doesn't fit in u8, which holds 0 to 255
+refused `red` 256 doesn't fit in u8, which holds 0 to 255
+refused `tiny` -129 doesn't fit in i8, which holds -128 to 127
+refused `many` -1 doesn't fit in u32, which holds 0 to 4294967295
+refused `red` should be an int, but it's a float
+refused `red` 300 doesn't fit in u8, which holds 0 to 255
+refused `red` -1 doesn't fit in u8, which holds 0 to 255
+refused `red` 300 doesn't fit in u8, which holds 0 to 255, at byte 24
+Narrow(red=255)

@@ -155,9 +155,11 @@ fn unused_names(stmts: &[Stmt], counts: &HashMap<String, i64>, found: &mut Vec<L
             && !name.starts_with('_')
             && counts.get(name).is_some_and(|reads| *reads <= 0)
         {
-            let prefix = Span { start: stmt.span.start, end: value.span.start };
-            let diagnostic =
-                Diagnostic::new(format!("nothing reads `{name}`"), target.span).with_fix(prefix, "");
+            // The value is kept, as `_ = ...`: working it out may do something, as a call that
+            // prints does, and a value that isn't used, left alone, doesn't compile.
+            let name_and_equals = Span { start: stmt.span.start, end: value.span.start };
+            let diagnostic = Diagnostic::new(format!("nothing reads `{name}`"), target.span)
+                .with_fix(name_and_equals, "_ = ");
             found.push(Lint::new("unused-name", diagnostic));
         }
         for block in blocks(stmt) {

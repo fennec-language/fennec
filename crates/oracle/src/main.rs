@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use fennec_oracle::{Ended, Outcome, Workdir, report};
 
 const USAGE: &str = "usage:
-  fennec-oracle run <program.fen>                    run it the oracle's way
+  fennec-oracle run <program.fen> [ARG...]           run it the oracle's way, given ARGs and standard input
   fennec-oracle compare <program.fen> [--fennec PATH]  hold the compiled program, debug and release, to the oracle
   fennec-oracle coverage [examples dir]              run the oracle over the examples, and say what it covers
 
@@ -45,7 +45,7 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
     match words.as_slice() {
-        ["run", path] => run(path),
+        ["run", path, given @ ..] => run(path, given),
         ["compare", path] => compare(path, None),
         ["compare", path, "--fennec", fennec] | ["compare", "--fennec", fennec, path] => {
             compare(path, Some(fennec))
@@ -70,8 +70,21 @@ fn say_err(text: &str) {
     let _ = writeln!(err, "{text}");
 }
 
-fn run(path: &str) -> ExitCode {
-    let outcome = fennec_oracle::run_path(Path::new(path), path);
+/// Runs the program at `path` given `args`, and what this was given on standard input, read
+/// whole first. Standard input that's a terminal gives it nothing, as the oracle isn't
+/// interactive: the program reads none.
+fn run(path: &str, args: &[&str]) -> ExitCode {
+    use std::io::{IsTerminal as _, Read as _};
+    let mut stdin = Vec::new();
+    let input = std::io::stdin();
+    if !input.is_terminal()
+        && let Err(err) = input.lock().read_to_end(&mut stdin)
+    {
+        say_err(&format!("couldn't read standard input: {err}"));
+        return ExitCode::from(2);
+    }
+    let args = args.iter().map(|arg| (*arg).to_owned()).collect();
+    let outcome = fennec_oracle::run_path_in(Path::new(path), path, Workdir::current().given(args, stdin));
     let mut out = std::io::stdout().lock();
     let _ = out.write_all(&outcome.stdout);
     let _ = out.flush();

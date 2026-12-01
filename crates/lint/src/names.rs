@@ -14,6 +14,10 @@ use crate::sizes::{blocks, functions};
 /// Short names that say enough, by long use.
 const SHORT_ENOUGH: [&str; 12] = ["i", "j", "k", "n", "x", "y", "z", "w", "dt", "id", "db", "tx"];
 
+/// What `short-name` says of the rule, so a name it refuses says why `x` is fine and `ch` isn't.
+const SHORT_RULE: &str =
+    "a name of one or two letters is for a counter like `i` or a coordinate like `x`, so write a word";
+
 /// Two-letter names that are words, not abbreviations.
 const WORDS: [&str; 18] = [
     "at", "by", "to", "of", "on", "in", "is", "it", "up", "go", "do", "no", "ok", "or", "as", "if", "be",
@@ -200,7 +204,7 @@ fn judge(named: &Named<'_>) -> Option<Lint> {
     let (rule, message) = if local && BUILTINS.contains(&name) {
         ("shadowed-builtin", format!("`{name}` hides the builtin of that name: call it something else"))
     } else if too_short && !SHORT_ENOUGH.contains(&name) && !named_for_its_type && !placeholder {
-        ("short-name", format!("`{name}` is too short to say what it is: write a word"))
+        ("short-name", format!("`{name}` is too short to say what it is: {SHORT_RULE}"))
     } else {
         let (written, how) = match kind {
             Kind::Value => (is_snake(name), "`snake_case`"),

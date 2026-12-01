@@ -4,6 +4,33 @@ from std.intrinsics import new_tag, stop, text_byte, text_of_code, text_part, te
 from std.json import IdsSeen, article, escape_of, float_text, tables_in
 from std.string import cut_input, quoted_input
 
+## `value`, a struct or a dict, as a TOML document: its plain keys first, then a table for each
+## struct or dict it holds, under a header naming its path.
+##
+## ```fennec
+## from std import toml
+##
+## struct Server:
+##     port: int
+##
+## assert toml.dumps(Server(port=80)) == "port = 80\n"
+## ```
+@intrinsic
+export def dumps[T: Serializable](value: T) -> str
+
+## The TOML document read as a `T`, a struct or a dict, which is written in brackets, as
+## `toml.loads[Settings](text)`. Text that isn't TOML, or doesn't fit `T`, fails with a
+## `ParseError` saying where, and so does a key `T` has no field for.
+##
+## ```fennec
+## from std import toml
+##
+## assert toml.loads[dict[str, int]]("port = 80")?["port"] == 80
+## assert toml.loads[dict[str, int]]("port = ") fails ParseError()
+## ```
+@intrinsic
+export def loads[T: Deserializable](text: str) -> T fails ParseError
+
 ## How deeply arrays and inline tables may nest, so bad input can't overflow the stack.
 TOML_MOST_DEEP = 500
 

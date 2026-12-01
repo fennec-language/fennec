@@ -1605,19 +1605,28 @@ fn the_language_reference_can_be_written() {
 }
 
 #[test]
-fn the_reference_is_written_and_a_stale_decision_fails() {
+fn the_references_are_written_and_a_stale_decision_fails() {
     let dir = scratch("reference").unwrap();
     for folder in ["docs", "examples", "site/src/pages"] {
         std::fs::create_dir_all(dir.join(folder)).unwrap();
     }
     std::fs::write(dir.join("docs/decisions.md"), "## Syntax\n\n**A rule.** Why.\n").unwrap();
     std::fs::write(dir.join("examples/one.fen"), "# decision: A rule.\nx = 1\n").unwrap();
+    // A standard library with no modules, and the built-in types' files, empty: the API pages
+    // are written from them.
+    let stdlib = dir.join("crates/syntax/src/stdlib");
+    std::fs::create_dir_all(&stdlib).unwrap();
+    std::fs::write(dir.join("crates/syntax/src/stdlib.rs"), "modules! {\n}\n").unwrap();
+    for name in ["str", "list", "dict", "set", "bytes", "int", "float", "bool", "optional", "sized"] {
+        std::fs::write(stdlib.join(format!("{name}.fen")), "").unwrap();
+    }
     let page = dir.join("site/src/pages/reference.md");
 
     assert!(fennec_in(&dir, &["dev", "reference", "--check"], "").unwrap().status.success());
     assert!(!page.exists(), "checking writes nothing");
     assert!(fennec_in(&dir, &["dev", "reference"], "").unwrap().status.success());
     assert!(std::fs::read_to_string(&page).unwrap().contains("**A rule.**"));
+    assert!(dir.join("site/src/pages/std/index.md").is_file(), "the API pages are written too");
 
     std::fs::write(dir.join("examples/one.fen"), "# decision: Another rule.\nx = 1\n").unwrap();
     for args in [&["dev", "reference"][..], &["dev", "reference", "--check"]] {
@@ -2648,9 +2657,13 @@ fn an_import_cant_take_a_builtins_name_with_as() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// The modules the program and the kit in the test below import, whose names they can't define too.
+const IMPORTED: [&str; 6] = ["collections", "json", "log", "net", "time", "toml"];
+
 /// Every name a program may define that the language or the standard library also has at the top
 /// level: each builtin function a program can name, and each of std's own functions and constants,
-/// read from std's files, so a name added later is covered too.
+/// read from std's files, so a name added later is covered too. A module the test imports is left
+/// out, as `math.log` is, since its name is the import's.
 fn names_std_has() -> Result<(Vec<String>, Vec<String>), String> {
     let mut functions = std::collections::BTreeSet::new();
     let mut constants = std::collections::BTreeSet::new();
@@ -2672,7 +2685,12 @@ fn names_std_has() -> Result<(Vec<String>, Vec<String>), String> {
             }
         }
     }
-    let free = |name: &String| !name.starts_with('_') && name != "main" && !fennec_check::reserved_name(name);
+    let free = |name: &String| {
+        !name.starts_with('_')
+            && name != "main"
+            && !fennec_check::reserved_name(name)
+            && !IMPORTED.contains(&name.as_str())
+    };
     let functions =
         functions.into_iter().filter(|name| free(name) && name.starts_with(|c: char| c.is_ascii_lowercase()));
     let constants =
@@ -2710,7 +2728,7 @@ fn a_program_or_kit_defining_every_builtin_name_changes_nothing_std_does() {
         functions.iter().any(|name| name == "round")
             && constants.iter().any(|name| name == "MOST_ROUTE_PARAMETERS")
     );
-    let imports = "from std import collections, json, log, net, time, toml\n";
+    let imports = format!("from std import {}\n", IMPORTED.join(", "));
     let std_says = STD_SAYS.replacen("def std_says", "## What std's code says.\nexport def std_says", 1);
     let logged = "    lines = log.Log(out=stdout, level=.Info)\n    lines.with_fields({\"user\": \"ann\"}).info(\"hello\")\n";
     let printed = |from: &str| {
@@ -6355,6 +6373,157 @@ fn the_daemon_starts_on_demand_and_keeps_runs_in_memory() {
     let again = with_daemon(&kit, &home, DAEMON_IDLE, &["dev", "changes"]).unwrap();
     assert_eq!(text(&again.stdout), "0 files parsed, 1 unchanged and not parsed again\nnothing changed\n");
     assert!(status().contains("2 requests served\n"), "{}", status());
+
+    let stop = with_daemon(&kit, &home, DAEMON_IDLE, &["daemon", "stop"]).unwrap();
+    assert_eq!(text(&stop.stdout), "stopped\n");
+    assert!(stops(&kit, &home), "the daemon didn't stop");
+    std::fs::remove_dir_all(kit.parent().unwrap()).unwrap();
+}
+
+/// A daemon a test started, killed if the test ends before it does.
+#[cfg(unix)]
+struct Started(std::process::Child);
+
+#[cfg(unix)]
+impl Drop for Started {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// Two daemons started at once leave one, which serves both their commands: binding the socket is
+/// the claim, so one listens and the other finds it and goes. The first is held just before it
+/// claims the socket while the second claims it and serves a command. Let go, the first finds the
+/// second listening and goes, and the second serves the next command too. Once, the first took
+/// away the second's socket and bound its own, and commands went on in a daemon that held none of
+/// what the second had found for them.
+#[cfg(unix)]
+#[test]
+fn two_daemons_started_at_once_leave_one() {
+    let (_folder, kit, home) = small_kit("daemon_claim").unwrap();
+    let _stopped = DaemonsStopped { home: &home };
+    let status = || text(&with_daemon(&kit, &home, DAEMON_IDLE, &["daemon", "status"]).unwrap().stdout);
+    // Started as a command starts one, in the environment `with_daemon` gives its commands, which
+    // names the socket.
+    let start = || {
+        Started(
+            crate::executables::fennec_command()
+                .args(["daemon", "serve"])
+                .current_dir(&kit)
+                .env("FENNEC_HOME", &home)
+                .env("FENNEC_DAEMON_IDLE", DAEMON_IDLE)
+                .env_remove("FENNEC_NO_DAEMON")
+                .env("FENNEC_DAEMONS", crate::executables::daemons_of(&home))
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .unwrap(),
+        )
+    };
+    let within = |seconds: u64, done: &dyn Fn() -> bool| {
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(seconds);
+        while !done() && std::time::Instant::now() < until {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        done()
+    };
+    // What `fennec daemon status` says of the daemon serving: its process, and how many requests
+    // it has served.
+    let serving = || {
+        let said = status();
+        let process =
+            said.split_once("process ").and_then(|(_, rest)| rest.split_once(',')).map(|(id, _)| id);
+        (process.and_then(|id| id.parse::<u32>().ok()), said)
+    };
+
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::write(home.join("test-claim-waits"), b"").unwrap();
+    let mut first = start();
+    assert!(
+        within(60, &|| home.join("test-claim-held").exists()),
+        "the first daemon never got to claiming its socket"
+    );
+    let second = start();
+    assert!(within(60, &|| status().starts_with("running: Fennec")), "the second daemon never listened");
+    let served = with_daemon(&kit, &home, DAEMON_IDLE, &["dev", "changes"]).unwrap();
+    assert_eq!(text(&served.stdout), "first run: hashed 1 files and 1 definitions\n");
+    let (process, said) = serving();
+    assert_eq!(process, Some(second.0.id()), "{said}");
+    assert!(said.contains("1 request served\n"), "{said}");
+
+    // Let go, the first finds the second listening, and goes.
+    std::fs::remove_file(home.join("test-claim-held")).unwrap();
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    let mut ended = None;
+    while ended.is_none() && std::time::Instant::now() < until {
+        ended = first.0.try_wait().unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert!(
+        ended.is_some_and(|status| status.success()),
+        "the first daemon didn't go once it found the second listening: {ended:?}"
+    );
+
+    let again = with_daemon(&kit, &home, DAEMON_IDLE, &["dev", "changes"]).unwrap();
+    assert_eq!(text(&again.stdout), "0 files parsed, 1 unchanged and not parsed again\nnothing changed\n");
+    let (process, said) = serving();
+    assert_eq!(process, Some(second.0.id()), "{said}");
+    assert!(said.contains("2 requests served\n"), "{said}");
+    let noted = std::fs::read_dir(crate::executables::daemons_of(&home))
+        .unwrap()
+        .flatten()
+        .filter(|entry| entry.path().extension().is_some_and(|extension| extension == "daemon"))
+        .count();
+    assert_eq!(noted, 1, "the daemons noted aren't one");
+
+    // Waited for as it ends, as the system waits for a daemon whose command has ended. Not waited
+    // for, it stayed this test's, a process still there to `daemon stop`, which waited out its
+    // minute for it.
+    let reaped = std::thread::spawn(move || {
+        let mut second = second;
+        second.0.wait().map(|status| status.success())
+    });
+    let stop = with_daemon(&kit, &home, DAEMON_IDLE, &["daemon", "stop"]).unwrap();
+    assert_eq!(text(&stop.stdout), "stopped\n", "{}", text(&stop.stderr));
+    assert!(stops(&kit, &home), "the daemon didn't stop");
+    assert!(reaped.join().unwrap().unwrap(), "the second daemon didn't end cleanly");
+    std::fs::remove_dir_all(kit.parent().unwrap()).unwrap();
+}
+
+/// A daemon killed leaves its socket, which nothing answers at: the next command's daemon takes it
+/// away, with the socket's folder locked, and listens in its place.
+#[cfg(unix)]
+#[test]
+fn a_killed_daemons_socket_is_taken_by_the_next() {
+    let (_folder, kit, home) = small_kit("daemon_killed").unwrap();
+    let _stopped = DaemonsStopped { home: &home };
+    let status = || text(&with_daemon(&kit, &home, DAEMON_IDLE, &["daemon", "status"]).unwrap().stdout);
+    let process = || {
+        let said = status();
+        said.split_once("process ").and_then(|(_, rest)| rest.split_once(',')).map(|(id, _)| id.to_owned())
+    };
+    let first = with_daemon(&kit, &home, DAEMON_IDLE, &["dev", "changes"]).unwrap();
+    assert_eq!(text(&first.stdout), "first run: hashed 1 files and 1 definitions\n");
+    let killed = process().unwrap();
+    // Where it noted its socket.
+    let noted = crate::executables::daemons_of(&home).join(format!("{killed}.daemon"));
+    let socket = PathBuf::from(std::fs::read_to_string(&noted).unwrap().trim_end());
+    let kill = std::process::Command::new("kill").args(["-9", &killed]).status().unwrap();
+    assert!(kill.success());
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while status() != "not running\n" && std::time::Instant::now() < until {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert_eq!(status(), "not running\n");
+    assert!(socket.exists(), "the killed daemon left no socket at {}", socket.display());
+
+    let again = with_daemon(&kit, &home, DAEMON_IDLE, &["dev", "changes"]).unwrap();
+    assert_eq!(text(&again.stdout), "0 files parsed, 1 unchanged and not parsed again\nnothing changed\n");
+    let serving = process();
+    assert!(serving.as_ref().is_some_and(|serving| *serving != killed), "{}", status());
+    assert!(status().contains("1 request served\n"), "{}", status());
 
     let stop = with_daemon(&kit, &home, DAEMON_IDLE, &["daemon", "stop"]).unwrap();
     assert_eq!(text(&stop.stdout), "stopped\n");

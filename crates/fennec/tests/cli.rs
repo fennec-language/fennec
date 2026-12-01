@@ -6310,6 +6310,157 @@ fn the_daemon_starts_on_demand_and_keeps_runs_in_memory() {
     std::fs::remove_dir_all(kit.parent().unwrap()).unwrap();
 }
 
+/// A daemon a test started, killed if the test ends before it does.
+#[cfg(unix)]
+struct Started(std::process::Child);
+
+#[cfg(unix)]
+impl Drop for Started {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// Two daemons started at once leave one, which serves both their commands: binding the socket is
+/// the claim, so one listens and the other finds it and goes. The first is held just before it
+/// claims the socket while the second claims it and serves a command. Let go, the first finds the
+/// second listening and goes, and the second serves the next command too. Once, the first took
+/// away the second's socket and bound its own, and commands went on in a daemon that held none of
+/// what the second had found for them.
+#[cfg(unix)]
+#[test]
+fn two_daemons_started_at_once_leave_one() {
+    let (_folder, kit, home) = small_kit("daemon_claim").unwrap();
+    let _stopped = DaemonsStopped { home: &home };
+    let status = || text(&with_daemon(&kit, &home, DAEMON_IDLE, &["daemon", "status"]).unwrap().stdout);
+    // Started as a command starts one, in the environment `with_daemon` gives its commands, which
+    // names the socket.
+    let start = || {
+        Started(
+            crate::executables::fennec_command()
+                .args(["daemon", "serve"])
+                .current_dir(&kit)
+                .env("FENNEC_HOME", &home)
+                .env("FENNEC_DAEMON_IDLE", DAEMON_IDLE)
+                .env_remove("FENNEC_NO_DAEMON")
+                .env("FENNEC_DAEMONS", crate::executables::daemons_of(&home))
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .unwrap(),
+        )
+    };
+    let within = |seconds: u64, done: &dyn Fn() -> bool| {
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(seconds);
+        while !done() && std::time::Instant::now() < until {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        done()
+    };
+    // What `fennec daemon status` says of the daemon serving: its process, and how many requests
+    // it has served.
+    let serving = || {
+        let said = status();
+        let process =
+            said.split_once("process ").and_then(|(_, rest)| rest.split_once(',')).map(|(id, _)| id);
+        (process.and_then(|id| id.parse::<u32>().ok()), said)
+    };
+
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::write(home.join("test-claim-waits"), b"").unwrap();
+    let mut first = start();
+    assert!(
+        within(60, &|| home.join("test-claim-held").exists()),
+        "the first daemon never got to claiming its socket"
+    );
+    let second = start();
+    assert!(within(60, &|| status().starts_with("running: Fennec")), "the second daemon never listened");
+    let served = with_daemon(&kit, &home, DAEMON_IDLE, &["dev", "changes"]).unwrap();
+    assert_eq!(text(&served.stdout), "first run: hashed 1 files and 1 definitions\n");
+    let (process, said) = serving();
+    assert_eq!(process, Some(second.0.id()), "{said}");
+    assert!(said.contains("1 request served\n"), "{said}");
+
+    // Let go, the first finds the second listening, and goes.
+    std::fs::remove_file(home.join("test-claim-held")).unwrap();
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    let mut ended = None;
+    while ended.is_none() && std::time::Instant::now() < until {
+        ended = first.0.try_wait().unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert!(
+        ended.is_some_and(|status| status.success()),
+        "the first daemon didn't go once it found the second listening: {ended:?}"
+    );
+
+    let again = with_daemon(&kit, &home, DAEMON_IDLE, &["dev", "changes"]).unwrap();
+    assert_eq!(text(&again.stdout), "0 files parsed, 1 unchanged and not parsed again\nnothing changed\n");
+    let (process, said) = serving();
+    assert_eq!(process, Some(second.0.id()), "{said}");
+    assert!(said.contains("2 requests served\n"), "{said}");
+    let noted = std::fs::read_dir(crate::executables::daemons_of(&home))
+        .unwrap()
+        .flatten()
+        .filter(|entry| entry.path().extension().is_some_and(|extension| extension == "daemon"))
+        .count();
+    assert_eq!(noted, 1, "the daemons noted aren't one");
+
+    // Waited for as it ends, as the system waits for a daemon whose command has ended. Not waited
+    // for, it stayed this test's, a process still there to `daemon stop`, which waited out its
+    // minute for it.
+    let reaped = std::thread::spawn(move || {
+        let mut second = second;
+        second.0.wait().map(|status| status.success())
+    });
+    let stop = with_daemon(&kit, &home, DAEMON_IDLE, &["daemon", "stop"]).unwrap();
+    assert_eq!(text(&stop.stdout), "stopped\n", "{}", text(&stop.stderr));
+    assert!(stops(&kit, &home), "the daemon didn't stop");
+    assert!(reaped.join().unwrap().unwrap(), "the second daemon didn't end cleanly");
+    std::fs::remove_dir_all(kit.parent().unwrap()).unwrap();
+}
+
+/// A daemon killed leaves its socket, which nothing answers at: the next command's daemon takes it
+/// away, with the socket's folder locked, and listens in its place.
+#[cfg(unix)]
+#[test]
+fn a_killed_daemons_socket_is_taken_by_the_next() {
+    let (_folder, kit, home) = small_kit("daemon_killed").unwrap();
+    let _stopped = DaemonsStopped { home: &home };
+    let status = || text(&with_daemon(&kit, &home, DAEMON_IDLE, &["daemon", "status"]).unwrap().stdout);
+    let process = || {
+        let said = status();
+        said.split_once("process ").and_then(|(_, rest)| rest.split_once(',')).map(|(id, _)| id.to_owned())
+    };
+    let first = with_daemon(&kit, &home, DAEMON_IDLE, &["dev", "changes"]).unwrap();
+    assert_eq!(text(&first.stdout), "first run: hashed 1 files and 1 definitions\n");
+    let killed = process().unwrap();
+    // Where it noted its socket.
+    let noted = crate::executables::daemons_of(&home).join(format!("{killed}.daemon"));
+    let socket = PathBuf::from(std::fs::read_to_string(&noted).unwrap().trim_end());
+    let kill = std::process::Command::new("kill").args(["-9", &killed]).status().unwrap();
+    assert!(kill.success());
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while status() != "not running\n" && std::time::Instant::now() < until {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert_eq!(status(), "not running\n");
+    assert!(socket.exists(), "the killed daemon left no socket at {}", socket.display());
+
+    let again = with_daemon(&kit, &home, DAEMON_IDLE, &["dev", "changes"]).unwrap();
+    assert_eq!(text(&again.stdout), "0 files parsed, 1 unchanged and not parsed again\nnothing changed\n");
+    let serving = process();
+    assert!(serving.as_ref().is_some_and(|serving| *serving != killed), "{}", status());
+    assert!(status().contains("1 request served\n"), "{}", status());
+
+    let stop = with_daemon(&kit, &home, DAEMON_IDLE, &["daemon", "stop"]).unwrap();
+    assert_eq!(text(&stop.stdout), "stopped\n");
+    assert!(stops(&kit, &home), "the daemon didn't stop");
+    std::fs::remove_dir_all(kit.parent().unwrap()).unwrap();
+}
+
 /// The build daemon holds what a kit's run found while the kit's files are the same, so the next
 /// run starts from it, and lets go of it when any of them changes: a file of the kit's own, a
 /// dependency's, `kit.toml`, `kit.lock`, and the toolchain `kit.lock` pins. Each such run is

@@ -539,6 +539,66 @@ fn every_listener_gets_every_message_sent_after_it_started_listening() {
     finish();
 }
 
+/// A listener let go of is forgotten by its channel and by `LISTENING`, as a listener's loop ends,
+/// holding nothing: a server's channel that every connection listened to kept two entries for each
+/// connection it had ever served, for as long as the channel lived, which grew a churning server's
+/// memory in steps, past 100 MB in 40 minutes, with nothing live (#2920). Ten thousand listeners,
+/// each sent messages holding blocks past the channel's size and receiving one, are let go of: the
+/// channel then has none, nothing's live but what it keeps, and a listener still listening gets
+/// what's sent. Letting go of one twice, of the channel's own number, of a number never given and
+/// of a listener of a freed channel changes nothing, and the totals `FENNEC_COUNTS` gives say so.
+#[test]
+fn a_listener_let_go_of_is_forgotten_and_holds_nothing() {
+    begin();
+    let before = blocks();
+    let (given_before, let_go_before) = every::listens();
+    let channel = channel_new_every(4);
+    let staying = channel_listen(channel, 1);
+    for round in 0..10_000 {
+        let listener = channel_listen(channel, 1);
+        assert_eq!(every::listeners_of(channel), (2, 2));
+        for _ in 0..3 {
+            let sent = list(&["a message holding a block of its own, long enough"]);
+            assert_eq!(channel_send(channel, sent, 1, FOREVER), DONE);
+            heap::free(sent);
+        }
+        if round % 2 == 0 {
+            let (got, received) = receive(listener, FOREVER);
+            assert_eq!(got, DONE);
+            with(|state| heap::release(state, u64::try_from(received).unwrap()));
+        }
+        channel_unlisten(listener);
+        assert_eq!(every::listeners_of(channel), (1, 1));
+        channel_unlisten(listener);
+    }
+    channel_unlisten(channel);
+    channel_unlisten(-7);
+    assert_eq!(every::listeners_of(channel), (1, 1));
+    // What's kept is the channel's last four messages, whoever has read them.
+    let kept = blocks() - before;
+    let last = list(&["the last, for the one still listening"]);
+    assert_eq!(channel_send(channel, last, 1, FOREVER), DONE);
+    heap::free(last);
+    assert_eq!(blocks() - before, kept);
+    let mut heard = 0;
+    while let (DONE, received) = receive(staying, MILLISECOND) {
+        heard += 1;
+        with(|state| heap::release(state, u64::try_from(received).unwrap()));
+    }
+    assert_eq!(heard, 4);
+    channel_free(channel);
+    assert_eq!(every::listeners_of(channel), (0, 0));
+    channel_unlisten(staying);
+    assert_eq!(blocks(), before);
+    // What `FENNEC_COUNTS` says: every listener given, and only those let go of by unlisten, not the
+    // one its channel's end forgot, nor any let go of twice or never given. Other tests listen at
+    // the same time, but none lets go.
+    let (given, let_go) = every::listens();
+    assert!(given - given_before >= 10_001, "{given} given, from {given_before}");
+    assert_eq!(let_go - let_go_before, 10_000);
+    finish();
+}
+
 /// A channel to `.Every` made, listened to and freed over and over, each time its listener the only
 /// one, while another thread receives from a plain channel: the plain receives skip the listeners'
 /// lock while there are none, and every listener still gets its messages, received on the thread

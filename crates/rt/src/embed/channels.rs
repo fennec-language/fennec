@@ -930,7 +930,8 @@ fn wake(waiting: Notes) {
 }
 
 mod every;
-pub use every::{channel_listen, channel_new_every};
+pub(crate) use every::listens;
+pub use every::{channel_listen, channel_new_every, channel_unlisten};
 mod words;
 pub(super) use words::Plan as MessagePlan;
 pub use words::{channel_receive_words, channel_send_words};

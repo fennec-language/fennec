@@ -2633,6 +2633,30 @@ export def builtins_say() -> list[str]:
     ]
 "#;
 
+/// An import can't take a builtin's name with `as`, as a local can't, or `abs(4.0)` after
+/// `from std.math import sqrt as abs` would call the import compiled and the builtin in the
+/// reference (fennec#2832). The names are the ones a local can't take, every one of them.
+#[test]
+fn an_import_cant_take_a_builtins_name_with_as() {
+    let dir = scratch("builtin_aliases").unwrap();
+    for name in ["len", "abs", "sorted", "min", "range", "int", "list", "u8"] {
+        let path = dir.join("main.fen");
+        std::fs::write(
+            &path,
+            format!("from std.math import sqrt as {name}\n\ndef main(stdout: Stdout):\n    stdout.print({name}(4.0))\n"),
+        )
+        .unwrap();
+        let checked = crate::executables::fennec_command().args(["check"]).arg(&path).output().unwrap();
+        assert!(!checked.status.success(), "`as {name}` was accepted");
+        assert!(
+            text(&checked.stderr).contains(&format!("`{name}` is a name the language provides everywhere")),
+            "{}",
+            text(&checked.stderr)
+        );
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// The modules the program and the kit in the test below import, whose names they can't define too.
 const IMPORTED: [&str; 6] = ["collections", "json", "log", "net", "time", "toml"];
 
@@ -2824,6 +2848,52 @@ fn another_kits_underscore_fields_are_out_of_reach() {
             text(&refused.stderr)
         );
     }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// What the language writes for a type reaches its `_` fields no more than a program depending on
+/// its kit may: printing it, `fields(T)`, saving it and loading it pass them over, so a program
+/// can't read another kit's private field or forge a value with one set by loading text that
+/// holds it (fennec#2829).
+#[test]
+fn another_kits_underscore_fields_arent_printed_saved_or_loaded() {
+    if !crate::llvm::ready() {
+        return;
+    }
+    let dir = scratch("underscore_saved").unwrap();
+    let tokens = "## A token.\nexport struct Token:\n    ## Whose it is.\n    owner: str\n    _checked = False\n\n\
+                  ## A checked token for `owner`.\nexport def issue(owner: str) -> Token:\n    \
+                  return Token(owner=owner, _checked=True)\n\n## Whether `token` was checked.\n\
+                  export def admin(token: Token) -> bool:\n    return token._checked\n";
+    write_kit(&dir.join("tokens"), "tokens", "", &[("lib.fen", tokens)]).unwrap();
+    let main = "from std import json\nimport tokens\n\ndef show[V](name: str, value: V, stdout: Stdout):\n    \
+                stdout.print(f\"{name} = {value}\")\n\ndef spill[T](value: T, stdout: Stdout):\n    \
+                for field in fields(T):\n        show(field.name, value=field.get(value), stdout=stdout)\n\n\
+                def main(stdout: Stdout):\n    issued = tokens.issue(\"me\")\n    stdout.print(issued)\n    \
+                spill(issued, stdout)\n    stdout.print(json.dumps(issued))\n    \
+                loaded = json.loads[tokens.Token](json.dumps(issued)) except why:\n        stdout.print(why)\n        return\n    \
+                stdout.print(tokens.admin(loaded))\n    \
+                forged = json.loads[tokens.Token](\"{\\\"owner\\\": \\\"me\\\", \\\"_checked\\\": true}\") except why:\n        \
+                stdout.print(why)\n        return\n    stdout.print(tokens.admin(forged))\n";
+    write_kit(
+        &dir.join("app"),
+        "app",
+        "[dependencies]\ntokens = { path = \"../tokens\" }\n",
+        &[("main.fen", main)],
+    )
+    .unwrap();
+    let run = crate::executables::fennec_command()
+        .args(["run", "--no-test"])
+        .current_dir(dir.join("app"))
+        .env("FENNEC_HOME", dir.join("home"))
+        .output()
+        .unwrap();
+    assert!(run.status.success(), "{}", text(&run.stderr));
+    assert_eq!(
+        text(&run.stdout),
+        "tokens\u{b7}Token(owner=\"me\")\nowner = me\n{\"owner\": \"me\"}\nFalse\n\
+         `tokens\u{b7}Token` doesn't save `_checked`, which is private, but the text has it\n"
+    );
     std::fs::remove_dir_all(&dir).unwrap();
 }
 

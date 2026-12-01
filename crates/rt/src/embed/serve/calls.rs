@@ -482,8 +482,8 @@ pub(in crate::embed) fn served_call(
             .map(|line| trimmed_line_value(line.as_deref())),
         // A served connection's line has its ending taken off already.
         ("_read_head", given) if let Some(limits) = crate::stdlib::net::head::Limits::of(given) => {
-            crate::stdlib::net::head::read_lines(limits, || {
-                let line = on(&conn, |conn| conn.read_line_crlf(timeout, true))?;
+            crate::stdlib::net::head::read_lines(limits, |most| {
+                let line = on(&conn, |conn| conn.read_line_within(timeout, true, most))?;
                 Ok(line.map(|line| String::from_utf8_lossy(&line).into_owned()))
             })
         }
@@ -574,8 +574,8 @@ pub(in crate::embed) fn served_head(
     timeout: Option<Duration>,
 ) -> Option<Result<crate::stdlib::net::head::Head, NetFailure>> {
     let conn = conn_of(handle)?;
-    Some(crate::stdlib::net::head::read_head(limits, || {
-        let line = on(&conn, |conn| conn.read_line_crlf(timeout, true))?;
+    Some(crate::stdlib::net::head::read_head(limits, |most| {
+        let line = on(&conn, |conn| conn.read_line_within(timeout, true, most))?;
         Ok(line.map(|line| String::from_utf8_lossy(&line).into_owned()))
     }))
 }

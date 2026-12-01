@@ -1182,6 +1182,23 @@ fn each_kind_of_name_is_written_its_own_way() {
     );
 }
 
+/// A short name refused says the rule, so whoever wrote it sees why `x` passes and `ch` doesn't. In
+/// the first hour's trial (2026-11-30), two agents met `short-name` with no rule to go by.
+#[test]
+fn a_short_name_refused_says_the_rule() {
+    let lints = found("def area(ch: int) -> int:\n    return ch\n").unwrap();
+    let said: Vec<_> = lints
+        .iter()
+        .filter(|lint| lint.rule == "short-name")
+        .map(|lint| lint.diagnostic.message.clone())
+        .collect();
+    assert_eq!(
+        said,
+        ["short-name: `ch` is too short to say what it is: a name of one or two letters is for a \
+             counter like `i` or a coordinate like `x`, so write a word"]
+    );
+}
+
 #[test]
 fn a_short_name_is_flagged_unless_it_says_enough() {
     assert_eq!(name_rules("def area(q: int) -> int:\n    return q\n"), ["short-name"]);

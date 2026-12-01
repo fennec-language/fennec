@@ -462,7 +462,7 @@ impl Interp {
             (Value::Str(a), Value::Int(times)) if op == BinOp::Mul => {
                 let times = usize::try_from(times).unwrap_or(0);
                 if a.len().saturating_mul(times) > MOST_ITEMS {
-                    return unsupported("ran too long: a string too long");
+                    return super::past_budget("ran too long: a string too long");
                 }
                 Ok(Value::Str(Text::from(a.repeat(times))))
             }
@@ -757,7 +757,7 @@ impl Interp {
                             return unsupported("a dict comprehension's pair");
                         };
                         let [key, made] = <[Value; 2]>::try_from(pair.into_inner())
-                            .map_err(|_| Flow::Unsupported("a dict comprehension's pair".to_owned()))?;
+                            .map_err(|_| Flow::Unsupported("a dict comprehension's pair".into()))?;
                         dict_insert(&mut pairs, key, made)?;
                     }
                     Ok(Value::Dict(Held::new(pairs)))
@@ -788,7 +788,7 @@ impl Interp {
                     _ => made.push(made_item),
                 }
                 if made.len() + pairs.len() > MOST_ITEMS {
-                    return unsupported("ran too long: a collection too big");
+                    return super::past_budget("ran too long: a collection too big");
                 }
             }
             Ok(())

@@ -923,7 +923,7 @@ impl Interp {
         }
         let made = ran.made;
         if made.len() > super::MOST_ITEMS {
-            return unsupported("ran too long: a collection too big");
+            return super::past_budget("ran too long: a collection too big");
         }
         Ok(made)
     }
@@ -978,7 +978,7 @@ impl Interp {
             Ok(tree) => added(start, &tree, span),
             Err((_, TreeFailure::Add(flow))) => Err(flow),
             Err((_, TreeFailure::Round)) => {
-                Err(stop.unwrap_or_else(|| Flow::Unsupported("a `parallel` call was lost".to_owned())))
+                Err(stop.unwrap_or_else(|| Flow::Unsupported("a `parallel` call was lost".into())))
             }
         }
     }

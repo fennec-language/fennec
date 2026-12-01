@@ -19,7 +19,7 @@ pub enum Verdict {
     Matches,
     /// It ran, and printed something else or stopped.
     Differs(String),
-    /// It reached something it doesn't model, named.
+    /// It reached something it doesn't model, or went past a budget, named.
     Skipped(String),
 }
 
@@ -59,12 +59,22 @@ pub fn judge(example: &Example) -> Verdict {
     let expected = std::fs::read(&example.expected).unwrap_or_default();
     match &outcome.ended {
         Ended::Unsupported(why) => Verdict::Skipped(first_line(why)),
+        Ended::PastBudget(which) => Verdict::Skipped(format!("past its budget: {}", first_line(which))),
+        // An example has to check, and the oracle stopping is its own bug: neither is a skip.
+        Ended::Invalid(why) => Verdict::Differs(format!("it doesn't check: {why}\n")),
+        Ended::OracleStopped => {
+            Verdict::Differs("the oracle itself stopped, which is a bug in the oracle\n".to_owned())
+        }
         Ended::Exited(0) if outcome.stdout == expected => Verdict::Matches,
         ended => {
             let mut said =
                 diff(&String::from_utf8_lossy(&expected), &String::from_utf8_lossy(&outcome.stdout));
             match ended {
-                Ended::Exited(0) | Ended::Unsupported(_) => {}
+                Ended::Exited(0)
+                | Ended::Unsupported(_)
+                | Ended::PastBudget(_)
+                | Ended::Invalid(_)
+                | Ended::OracleStopped => {}
                 Ended::Exited(code) => {
                     let _ = writeln!(said, "it exited with {code}");
                 }

@@ -183,6 +183,21 @@ fn a_long_assert_with_fails_breaks_in_its_brackets() {
     );
 }
 
+/// A variant named by its dot alone after `fails` keeps its space: `fails.Missing` would read it
+/// as a field of `fails`. A name `fails` is still a name, and a field named `fails` is a field.
+#[test]
+fn a_variant_after_fails_keeps_its_space() {
+    check(
+        "test \"missing\"(fs: Fs):\n    assert load(fs, \"nothing\") fails .Missing(hash=\"nothing\")\n",
+        "test \"missing\"(fs: Fs):\n    assert load(fs, \"nothing\") fails .Missing(hash=\"nothing\")\n",
+    );
+    check("def f() -> int fails E:\n    return 1\n", "def f() -> int fails E:\n    return 1\n");
+    check(
+        "def f():\n    fails = 1\n    g(fails, x.fails)\n",
+        "def f():\n    fails = 1\n    g(fails, x.fails)\n",
+    );
+}
+
 /// A long field constraint wraps what follows its `where` in parentheses, as an `if`'s condition
 /// is wrapped. Not the default and its `where` together, which don't parse in parentheses: the
 /// formatter once wrapped them so and then refused the file (fennec#2687).

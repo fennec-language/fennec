@@ -51,6 +51,7 @@ mod launch;
 mod lend;
 mod lend_lowering;
 mod lent;
+mod literal;
 mod lock;
 mod lock_lowering;
 mod loops;

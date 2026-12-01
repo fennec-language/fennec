@@ -150,7 +150,7 @@ impl Lowering<'_> {
         let mut written = Vec::with_capacity(args.len());
         for (position, arg) in args.iter().enumerate() {
             if arg.is_mut {
-                return Err(format!("its call to `{name}` has a `mut` argument"));
+                return Err(format!("its call to `{name}` has a `ref` argument"));
             }
             let value = match &arg.value.kind {
                 ExprKind::Lambda { params, body } if name == "Table.modify" => {

@@ -324,7 +324,7 @@ impl Lowering<'_> {
             // A nested function with a `ref` parameter is called by its name (`call_nested`), and
             // a closure's type takes none, so nothing passes one here.
             if arg.is_mut {
-                return Err("its call to a closure passes an argument with `mut`".to_owned());
+                return Err("its call to a closure passes an argument with `ref`".to_owned());
             }
             let param = params.get(*at).ok_or("an argument to a closure matches no parameter")?;
             let value = self.expr_where(&arg.value, param)?;

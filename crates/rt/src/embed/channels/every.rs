@@ -129,6 +129,24 @@ pub extern "C" fn channel_unlisten(listener: i64) {
     }
 }
 
+/// `fennec_listener_flag(kept, listener)`: the `shared` value `kept`, an `Inbox`'s, lets go of
+/// `listener` when it goes: its last handle, on whatever thread, with threads, and its block's free
+/// with plain locks, where a `shared` value is an ordinary block. An inbox is copied by value, into
+/// other tasks too, so only its last copy going says it's done; each copy holds the one `shared`
+/// value (#2920). A listener let go of already, or a work-queue channel's own number, is let go of
+/// as `channel_unlisten` lets go of any: by doing nothing.
+pub extern "C" fn listener_flag(kept: i64, listener: i64) {
+    let Ok(address) = u64::try_from(kept) else { return };
+    if guarded::unlisten_when_gone(address, listener) {
+        return;
+    }
+    with(|state| {
+        if state.heap.block(address).is_some() {
+            state.heap.listening.insert(address, listener);
+        }
+    });
+}
+
 /// The listeners a channel has, and those `LISTENING` names for it, for a test.
 #[cfg(test)]
 pub(super) fn listeners_of(channel: i64) -> (usize, usize) {

@@ -22,7 +22,7 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::hash::BuildHasherDefault;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, PoisonError, RwLock};
 
 use fennec_syntax::{Diagnostic, Span};
@@ -62,6 +62,8 @@ struct Slot {
     held: RwLock<Held>,
     /// How many handles there are to it.
     handles: AtomicU64,
+    /// A channel's listener its last handle lets go of, or 0: an `Inbox`'s kept listener (#2920).
+    unlisten: AtomicI64,
     /// Its name as a place where tasks meet, in a recording or a replay.
     replay: Option<Arc<str>>,
 }
@@ -116,6 +118,12 @@ pub(super) fn release_handle(state: &mut State, cell: u64) {
     if with_slot(cell, |slot| slot.handles.fetch_sub(1, Ordering::AcqRel)) == Some(1) {
         free_table(state, cell);
     }
+}
+
+/// Has the `shared` value at this address let go of a channel's listener when its last handle
+/// goes, whichever thread that's on. False, having done nothing, when it isn't a handle.
+pub(super) fn unlisten_when_gone(cell: u64, listener: i64) -> bool {
+    with_slot(cell, |slot| slot.unlisten.store(listener, Ordering::Release)).is_some()
 }
 
 /// Whether this address is a `shared` value's own block.
@@ -429,6 +437,7 @@ pub extern "C" fn shared_new(cell: i64) -> i64 {
         let slot = Slot {
             held: RwLock::new(Held::Free(table)),
             handles: AtomicU64::new(count),
+            unlisten: AtomicI64::new(0),
             replay: crate::replay::place("s"),
         };
         // A value kept at this address before, by a run that ended without letting go of it, has
@@ -658,6 +667,11 @@ pub extern "C" fn shared_wait() {
 pub(super) fn free_table(state: &mut State, cell: u64) {
     let Some(slot) = tables(|tables| tables.remove(&cell)) else { return };
     GONE.fetch_add(1, Ordering::Release);
+    // Taken out of the tables once, so its listener's let go of once.
+    let listener = slot.unlisten.load(Ordering::Acquire);
+    if listener != 0 {
+        super::channels::channel_unlisten(listener);
+    }
     let held =
         std::mem::replace(&mut *slot.held.write().unwrap_or_else(PoisonError::into_inner), Held::Taken);
     let table = match held {

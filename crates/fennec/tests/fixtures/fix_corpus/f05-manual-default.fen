@@ -1,0 +1,9 @@
+def find(names: list[str], wanted: str) -> str?:
+    for each in names:
+        if each == wanted: return each
+    return None
+
+def main(stdout: Stdout):
+    found = find(["ash", "vex"], wanted="vex")
+    missing = find(["ash"], wanted="kit")
+    stdout.print(found if found is not None else "none", missing if missing is not None else "none")

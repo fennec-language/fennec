@@ -1,0 +1,6 @@
+def doubled(number: int) -> int:
+    return number * 2
+
+def main(stdout: Stdout):
+    extra = doubled(4)
+    stdout.print("done")

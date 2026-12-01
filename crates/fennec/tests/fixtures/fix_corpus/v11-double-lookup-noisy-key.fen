@@ -1,0 +1,7 @@
+def key_of(stdout: Stdout) -> str:
+    stdout.print("made a key")
+    return "ash"
+
+def main(stdout: Stdout):
+    counts = {"ash": 2}
+    stdout.print(counts[key_of(stdout)] if key_of(stdout) in counts else 0)

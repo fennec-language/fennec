@@ -216,9 +216,9 @@ fn write_id_map(
     let ints = Rc::new(Element::Int);
     for (field, _) in fields {
         let word = match field.as_ref() {
-            "items" => super::super::lists::list_of_items(state, &item, &items),
+            "items" => super::super::lists::list_of_items(state, &item, (&items, map.slots.len())),
             // Each slot's tag, 0 for one whose item's taken out.
-            "slots" => super::super::lists::list_of_items(state, &ints, &tags),
+            "slots" => super::super::lists::list_of_items(state, &ints, (&tags, tags.len())),
             "live" => i64::try_from(live).ok()?,
             // Where to start looking for a free slot: from the first is always right.
             "free_from" => 0,

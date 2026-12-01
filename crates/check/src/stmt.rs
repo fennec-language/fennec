@@ -262,6 +262,9 @@ impl FnCx<'_> {
             Some(fails) => self.expr_as(error, &fails),
             None => self.expr(error),
         };
+        // A failure leaves every block it's made in, so what a `with` lends can't go in one
+        // (fennec#2832).
+        self.lent_not_given(error, &ty, "fails with");
         if self.checker.is_error_type(&ty) || matches!(ty, Type::Errors(_)) {
             self.errors.push(ty);
         } else if ty != Type::Unknown {
@@ -598,7 +601,17 @@ impl FnCx<'_> {
         ty: Option<&TypeExpr>,
     ) {
         self.note_arrow(target, value);
+        // A value given to `_` is kept apart by span, so an `except` block on it needn't give one.
+        let discarded = op.is_none()
+            && matches!(&target.kind, ExprKind::Name(name)
+                if name == "_" || name.starts_with(&format!("_{}", fennec_syntax::visit::HIDDEN)));
+        if discarded {
+            self.discarded.insert((value.span.start, value.span.end));
+        }
         self.assign(target, op, value, declare_mut, ty);
+        if discarded {
+            self.discarded.remove(&(value.span.start, value.span.end));
+        }
         self.keep_function_value(target, value);
     }
 

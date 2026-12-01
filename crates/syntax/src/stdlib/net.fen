@@ -266,7 +266,8 @@ export shared Server:
         out.write(f"Server(#{self._label})")
 
     ## The next connection, lent for a `with` block and closed when it ends. It waits for one as
-    ## long as it takes, or up to `timeout`.
+    ## long as it takes, or up to `timeout`. On a server with TLS, a client whose handshake fails is
+    ## closed, and it waits on for the next: that failure is the client's, not the server's.
     def accept(self, timeout: Duration? = None) -> with Connection fails NetError:
         conn = accepted(self, timeout=timeout)?
         lend conn except:
@@ -274,7 +275,8 @@ export shared Server:
         conn.close()
 
     ## Each connection as it arrives, until the server is closed or fails. Each is closed when the
-    ## loop goes on to the next.
+    ## loop goes on to the next. On a server with TLS, a client whose handshake fails is closed and
+    ## passed over, as `accept` passes it over, so a stranger can't end the loop.
     def iter(self) -> Iterator[Connection]:
         while True:
             conn = accepted(self, timeout=None) except .NotFound() | .Refused() | .TimedOut(

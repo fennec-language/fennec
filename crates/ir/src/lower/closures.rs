@@ -93,7 +93,7 @@ impl Lowering<'_> {
         let raw = context.signatures.get(&base).ok_or("a nested function has no signature")?;
         let signature = context.instantiate(raw, &self.subst);
         if signature.params.iter().any(|param| param.is_mut) {
-            return Err("it has a nested function with a `mut` parameter".to_owned());
+            return self.nested_by_name(def, (key, base), &signature.params);
         }
         let params = signature.params.iter().map(|param| param.ty.clone()).collect();
         let ty = Type::Arrow(params, Box::new(signature.returns.clone()));
@@ -120,6 +120,81 @@ impl Lowering<'_> {
         let local = self.declare(&def.name, ty);
         self.emit(InstKind::Copy { dest: local, value: Operand::Local(closure) }, span);
         Ok(())
+    }
+
+    /// A nested function with a `ref` parameter: a closure's type can't say which parameters
+    /// it changes, so it's lifted as any nested function is, what it captures first, and called by
+    /// its name, as a function at the top is, with what it changes put back after (#2935).
+    fn nested_by_name(
+        &mut self,
+        def: &FnDef,
+        (key, base): (String, String),
+        params: &[fennec_check::ParamType],
+    ) -> Lowered<()> {
+        let mut names = Vec::new();
+        let mut written = def.clone();
+        visit::in_function(&mut written, &mut |seen| {
+            if let ExprKind::Name(name) = &seen.kind {
+                names.push(name.clone());
+            }
+        });
+        if names.contains(&def.name) {
+            return Err("it has a nested function with a `ref` parameter that calls itself".to_owned());
+        }
+        let own: Vec<&str> = params.iter().map(|param| param.name.as_str()).collect();
+        let captures = self.captures(names, &own);
+        let held: Vec<(String, Type)> =
+            captures.iter().map(|(name, local)| (name.clone(), self.local_type(*local))).collect();
+        let instance = FunctionInstance { base, name: key.clone(), subst: self.subst.clone() };
+        self.lifted.extend(Lowering::function(&instance, def, self.context, (&held, None))?);
+        // What it captures comes first, as parameters no call names.
+        let taken = held.iter().map(|(name, ty)| fennec_check::ParamType {
+            name: format!("\0{name}"),
+            ty: ty.clone(),
+            is_mut: false,
+            default: None,
+        });
+        let params = taken.chain(params.iter().cloned()).collect();
+        self.nested_direct.push(NestedDirect { name: def.name.clone(), key, captures, params });
+        Ok(())
+    }
+
+    /// The nested function with a `ref` parameter that a call names, if it's one: not a name a
+    /// local has taken since.
+    pub(super) fn nested_called(&self, callee: &Expr) -> Option<NestedDirect> {
+        let ExprKind::Name(name) = &callee.kind else { return None };
+        if self.lookup(name).is_some() {
+            return None;
+        }
+        self.nested_direct.iter().rev().find(|nested| nested.name == *name).cloned()
+    }
+
+    /// A call to a nested function with a `ref` parameter, by its name: what it captures, then
+    /// its arguments in the order they're written, each where its parameter is, as a call to a
+    /// function at the top makes them; and what it changes is put back after.
+    pub(super) fn call_nested(
+        &mut self,
+        nested: &NestedDirect,
+        args: &[Arg],
+        keep: Option<Type>,
+        span: Span,
+    ) -> Lowered<Option<LocalId>> {
+        let mut reads = super::order::Reads::default();
+        for (_, local) in &nested.captures {
+            reads.add(self, Operand::Local(*local));
+        }
+        let first = nested.captures.len();
+        let args = super::calls::with_defaults(args, &nested.params, first);
+        let mut values: Vec<Option<Operand>> = vec![None; nested.params.len()];
+        let mut write_backs = Vec::new();
+        let receiver = (nested.key.as_str(), true, first, reads, None);
+        self.direct_args(receiver, &nested.params, &args, (&mut values, &mut write_backs), span)?;
+        let values: Option<Vec<Operand>> = values.into_iter().collect();
+        let args = values.ok_or("a parameter of a nested function has no argument")?;
+        let dest = keep.filter(|ty| *ty != Type::Unit).map(|ty| self.temporary(ty));
+        self.emit(InstKind::Call { dest, function: nested.key.clone(), args }, span);
+        self.write_back(write_backs, span)?;
+        Ok(dest)
     }
 
     /// Inside a nested function that names itself, its name holds a closure of itself.
@@ -246,8 +321,8 @@ impl Lowering<'_> {
         let closure = self.expr(callee)?;
         reads.add(self, closure);
         for (arg, at) in args.iter().zip(&slots) {
-            // A nested function with a `mut` parameter isn't lowered, and a closure's type takes
-            // none, so nothing passes one here.
+            // A nested function with a `ref` parameter is called by its name (`call_nested`), and
+            // a closure's type takes none, so nothing passes one here.
             if arg.is_mut {
                 return Err("its call to a closure passes an argument with `mut`".to_owned());
             }
@@ -314,4 +389,14 @@ impl Lowering<'_> {
         functions.extend(self.lifted);
         functions
     }
+}
+
+/// A nested function with a `ref` parameter, called by its name: the function lifted for it,
+/// what it captures, and its parameters, those it captures first.
+#[derive(Clone)]
+pub(super) struct NestedDirect {
+    name: String,
+    key: String,
+    captures: Vec<(String, LocalId)>,
+    params: Vec<fennec_check::ParamType>,
 }

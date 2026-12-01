@@ -1638,10 +1638,15 @@ fn the_references_are_written_and_a_stale_decision_fails() {
 }
 
 /// The tour says every sample not marked planned compiles, so each one is checked as it's shown.
+/// One that's a whole program, with a `main`, is built natively too, and run, unless it serves on
+/// the network: checking alone passed a sample that didn't build (#2935). One with no `main` has
+/// nothing a build reaches, so it's only checked.
 #[test]
 fn every_tour_sample_not_marked_planned_compiles() {
+    use crate::executables::Within as _;
     let tour = std::fs::read_to_string(repo().join("site/src/pages/tour.md")).unwrap();
     let dir = scratch("tour").unwrap();
+    let native = crate::llvm::ready();
     let mut checked = 0;
     let mut lines = tour.lines().enumerate();
     while let Some((at, line)) = lines.next() {
@@ -1661,6 +1666,28 @@ fn every_tour_sample_not_marked_planned_compiles() {
             text(&output.stderr)
         );
         checked += 1;
+        if !native || !sample.iter().any(|line| line.starts_with("def main(")) {
+            continue;
+        }
+        let executable = dir.join(format!("line_{}", at + 2));
+        let built =
+            fennec_in(&dir, &["build", "--llvm", &name, "-o", &executable.to_string_lossy()], "").unwrap();
+        assert!(
+            built.status.success(),
+            "the tour's sample at line {} doesn't build:\n{}",
+            at + 2,
+            text(&built.stderr)
+        );
+        if sample.iter().any(|line| line.contains(": Net")) {
+            continue;
+        }
+        let ran = std::process::Command::new(&executable).stdin(Stdio::null()).output_within().unwrap();
+        assert!(
+            ran.status.success(),
+            "the tour's sample at line {} doesn't run:\n{}",
+            at + 2,
+            text(&ran.stderr)
+        );
     }
     std::fs::remove_dir_all(&dir).unwrap();
     assert!(checked > 30, "found only {checked} samples in the tour");

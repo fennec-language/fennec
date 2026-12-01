@@ -362,6 +362,9 @@ impl Lowering<'_> {
         keep: Option<Type>,
         span: Span,
     ) -> Lowered<Option<LocalId>> {
+        if let Some(nested) = self.nested_called(callee) {
+            return self.call_nested(&nested, args, keep, span);
+        }
         if let Some(lowered) = self.special_call(callee, args, keep.as_ref(), span) {
             return lowered;
         }
@@ -520,7 +523,7 @@ impl Lowering<'_> {
     }
 
     /// Writes back what a call changed, saying which of those places can be taken out for it.
-    fn write_back(&mut self, write_backs: Vec<WriteBack>, span: Span) -> Lowered<()> {
+    pub(super) fn write_back(&mut self, write_backs: Vec<WriteBack>, span: Span) -> Lowered<()> {
         for (place, held, read) in write_backs {
             let ty = self.steps_type(&place)?;
             let value = self.coerce(Operand::Local(held), &ty, span)?;
@@ -874,7 +877,7 @@ impl Lowering<'_> {
 
     /// A plain call's arguments, in the order they're written, each put where its parameter is,
     /// after what the call is made on when `reads` holds that.
-    fn direct_args(
+    pub(super) fn direct_args(
         &mut self,
         (key, own, first, mut reads, changed_local): (
             &str,
@@ -1068,7 +1071,7 @@ fn read_twice(expr: &Expr) -> bool {
 }
 
 /// A call's arguments with the default of each parameter it leaves out, by name, after them.
-fn with_defaults(args: &[Arg], params: &[fennec_check::ParamType], first: usize) -> Vec<Arg> {
+pub(super) fn with_defaults(args: &[Arg], params: &[fennec_check::ParamType], first: usize) -> Vec<Arg> {
     let mut all = args.to_vec();
     let positional = args.iter().filter(|arg| arg.name.is_none()).count();
     for (at, param) in params.iter().enumerate().skip(first) {
@@ -1099,7 +1102,7 @@ const LOWERED: [&str; 6] = [
 ];
 
 /// The local a `ref self` method is called on by its name, and its name.
-type ChangedLocal<'a> = Option<(&'a str, LocalId)>;
+pub(super) type ChangedLocal<'a> = Option<(&'a str, LocalId)>;
 
 /// The local `value` reads when it names the one the method it's given to changes.
 fn given_what_changes(value: &Expr, changed: ChangedLocal<'_>) -> Option<LocalId> {

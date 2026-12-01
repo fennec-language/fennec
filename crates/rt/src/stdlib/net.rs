@@ -462,7 +462,7 @@ impl Fake {
                 or_timed_out(self.read_line(handle, *crlf, span), timeout)?
             }
             ("Connection", "_read_head", given) if let Some(limits) = head::Limits::of(given) => {
-                head::read(limits, || {
+                head::read(limits, |_most| {
                     let line = or_timed_out(self.read_line(handle, true, span), timeout)?;
                     Ok(line.map(|line| match line {
                         Value::Str(text) => Some(text.to_string()),
@@ -927,8 +927,8 @@ pub(crate) fn real_connection(
             read_line_crlf(handle, timeout, *crlf).map(|line| line_value(line.as_deref()))
         }
         ("_read_head", given) if let Some(limits) = head::Limits::of(given) => {
-            head::read_lines(limits, || {
-                let line = read_line_crlf(handle, timeout, true)?;
+            head::read_lines(limits, |most| {
+                let line = read_line_within(handle, timeout, true, most)?;
                 Ok(line.map(|line| String::from_utf8_lossy(trim_line(&line)).into_owned()))
             })
         }
@@ -1902,13 +1902,26 @@ fn read_line(handle: i64, timeout: Option<Duration>) -> Result<Option<Vec<u8>>, 
 /// `read_line`, which with `crlf` fails on a line ended by a bare `\n`. A line longer than
 /// `MOST_LINE_BYTES` fails too.
 fn read_line_crlf(handle: i64, timeout: Option<Duration>, crlf: bool) -> Result<Option<Vec<u8>>, Failure> {
+    read_line_within(handle, timeout, crlf, MOST_LINE_BYTES)
+}
+
+/// `read_line_crlf`, failing as too long once the line, with its ending, is past `most` bytes or
+/// `MOST_LINE_BYTES`, whichever is fewer: as a request's head reads each line, with what's left of
+/// its room.
+fn read_line_within(
+    handle: i64,
+    timeout: Option<Duration>,
+    crlf: bool,
+    most: usize,
+) -> Result<Option<Vec<u8>>, Failure> {
+    let most = most.min(MOST_LINE_BYTES);
     let stream = stream(handle)?;
     let mut line = std::mem::take(&mut *stream.partial_line.lock().unwrap_or_else(PoisonError::into_inner));
     let between = line.is_empty() && !stream.read_since_write.load(Ordering::SeqCst);
     // What a read cut short by having to wait got is kept in `line`, and the next adds to it. It
     // reads at most what's left of the most a line may hold, and one more to tell it's too long.
     let read = reading(&stream, timeout, between, |reader| {
-        let left = (MOST_LINE_BYTES + 1).saturating_sub(line.len());
+        let left = (most + 1).saturating_sub(line.len());
         let mut limited = reader.take(u64::try_from(left).unwrap_or(u64::MAX));
         limited.read_until(b'\n', &mut line)
     });
@@ -1918,6 +1931,9 @@ fn read_line_crlf(handle: i64, timeout: Option<Duration>, crlf: bool) -> Result<
     }
     if read? > 0 {
         stream.read_since_write.store(true, Ordering::SeqCst);
+    }
+    if line.len() > most {
+        return Err(Failure::Other(line_too_long()));
     }
     if let Some(why) = line_refused(&line, crlf) {
         return Err(Failure::Other(why));

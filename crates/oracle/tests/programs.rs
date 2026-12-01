@@ -2409,6 +2409,27 @@ fn a_source_used_twice_reads_each_union_member_it_is_given() {
     );
 }
 
+/// A nested `def` holds its own copy of each name around it that it reads, as the name is where
+/// it's written, as an arrow function does, and as the compiled program does (fennec#2827). One
+/// written on each turn of a loop and kept reads what the names held on its turn.
+#[test]
+fn a_nested_function_holds_what_it_reads_as_it_was_where_its_written() {
+    prints(
+        "
+        def main(stdout: Stdout):
+            mut getters: list[() -> int] = []
+            mut total = 0
+            for turn in range(3):
+                total += turn + 1
+                def get() -> int:
+                    return total
+                getters.append(get)
+            stdout.print([getter() for getter in getters])
+        ",
+        "[1, 3, 6]\n",
+    );
+}
+
 /// An error carries notes: `add_note` adds one and `notes()` reads them, and printing it shows
 /// none. A cleanup that fails for a failed block has its failure noted on the block's, as it
 /// prints, when it's a `fail` or a line whose whole value is a `?`, and the rest of the cleanup is
@@ -3937,6 +3958,42 @@ fn f32_parse_rounds_once() {
             stdout.print(once, twice, once == twice, bad, spaced)
         ",
         "\"1,5\" isn't a float\n1.0000001 1.0 False 0.0 -2000.0\n",
+    );
+}
+
+/// A `_` field is private to its type's file, so printing a value, which code anywhere can do,
+/// shows its public fields alone, saving leaves the `_` ones out, and loading gives them their
+/// defaults and fails on text that sets one (fennec#2829). What it prints is what the compiled
+/// program printed.
+#[test]
+fn printing_saving_and_loading_pass_over_underscore_fields() {
+    prints(
+        "
+        from std import json
+
+        struct Vault:
+            label: str
+            _code = 1234
+
+            def opens(self, code: int) -> bool:
+                return code == self._code
+
+        enum Kind:
+            Plain(_hidden: int = 3)
+            Shown(size: int, _hidden: int = 4)
+
+        def main(stdout: Stdout):
+            vault = Vault(label='v', _code=7)
+            stdout.print(vault, f'{vault}', json.dumps(vault))
+            back = json.loads[Vault](json.dumps(vault))?
+            stdout.print(back.opens(1234), [Kind.Plain(), Kind.Shown(size=2)])
+            forged = json.loads[Vault]('{\\\"label\\\": \\\"v\\\", \\\"_code\\\": 1}') except why:
+                stdout.print(why)
+                return
+            stdout.print(forged.opens(1))
+        ",
+        "Vault(label=\"v\") Vault(label=\"v\") {\"label\": \"v\"}\nTrue [Kind.Plain, Kind.Shown(size=2)]\n\
+         `Vault` doesn't save `_code`, which is private, but the text has it\n",
     );
 }
 

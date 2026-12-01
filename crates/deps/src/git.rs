@@ -242,8 +242,8 @@ impl Git {
             // Left to finish on its own: a git that's stopped closes the pipe.
             std::thread::spawn(move || stdin.write_all(input.as_bytes()));
         }
-        // Read on a thread of its own, which isn't waited for once git is stopped: a helper of
-        // git's that hasn't ended yet holds the pipe.
+        // Read on a thread of its own. Each helper git starts holds the pipe too, so it ends only
+        // once git and every helper have ended.
         let (said_to, said) = std::sync::mpsc::channel();
         if let Some(mut stderr) = child.stderr.take() {
             std::thread::spawn(move || {
@@ -288,6 +288,12 @@ impl Git {
             Err(stopped) => {
                 let _ = child.kill();
                 let _ = child.wait();
+                // A helper git started, as `index-pack` writing the pack, ends on its own once git
+                // has gone, but it can still be writing for a moment. Waiting for it keeps it from
+                // writing into the folder after the caller removes it. One stuck on a host that
+                // sends nothing is ended by `http.lowSpeedTime`, so this waits a stall at most; past
+                // that, the next fetch's sweep takes away what's left.
+                let _ = said.recv_timeout(bounds.stall + Duration::from_secs(1));
                 Err(stopped)
             }
         }

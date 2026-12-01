@@ -3217,6 +3217,45 @@ fn json_writes_a_value_as_its_type_saves_it_and_reads_it_back() {
     );
 }
 
+/// A JSON null is a value, never a field left out: JSON's `none_next` is always false (json.fen),
+/// so a field that isn't optional fails on a null rather than taking its default.
+#[test]
+fn a_json_null_is_a_value_and_never_a_field_left_out() {
+    prints(
+        r#"
+        from std import json
+
+        struct Settings:
+            port = 8080
+
+        struct Hint:
+            words: str
+            missing: bool
+
+            def serialize(self, ref out: Serializer):
+                out.text(self.words)
+
+            def deserialize(ref src: Deserializer) -> Hint fails ParseError:
+                missing = src.none_next()
+                if src.none()?: return Hint(words="no hint", missing=missing)
+                return Hint(words=src.text()?, missing=missing)
+
+        def main(stdout: Stdout):
+            for text in ["{\"port\": null}", "{}"]:
+                found = json.loads[Settings](text) except why:
+                    stdout.print(text, "->", why)
+                    continue
+                stdout.print(text, "->", found)
+            for text in ["null", "\"look\""]:
+                stdout.print(text, "->", json.loads[Hint](text)?)
+        "#,
+        "{\"port\": null} -> `port` should be an int, but it's null\n\
+         {} -> Settings(port=8080)\n\
+         null -> Hint(words=\"no hint\", missing=False)\n\
+         \"look\" -> Hint(words=\"look\", missing=False)\n",
+    );
+}
+
 #[test]
 fn json_writes_floats_to_read_back_the_same_and_escapes_only_what_it_must() {
     prints(

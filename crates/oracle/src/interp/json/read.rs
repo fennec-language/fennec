@@ -455,7 +455,9 @@ impl Interp {
         let reading = &mut loading.reading;
         match (name, args) {
             ("exact", []) => return Ok(Value::Bool(false)),
-            ("none_next", []) => return Ok(Value::Bool(matches!(loading.node, Node::Null))),
+            // JSON's reader never says a value is left out: a null is a value, so a field that
+            // isn't optional fails on it rather than taking its default (json.fen's `none_next`).
+            ("none_next", []) => return Ok(Value::Bool(false)),
             ("at_item", [Value::Int(at), Value::Str(message)]) => {
                 reading.path.push(format!("[{at}]"));
                 let here = reading.here();

@@ -1,0 +1,12 @@
+def is_even(number: int) -> bool:
+    if number % 2 == 0: return True
+    return False
+
+def is_odd(number: int) -> bool:
+    if number % 2 == 0:
+        return False
+    else:
+        return True
+
+def main(stdout: Stdout):
+    stdout.print(is_even(4), is_even(3), is_odd(4), is_odd(3))

@@ -444,6 +444,8 @@ fn call_in<M: Module>(word: i64, method: i64, (count, start, end): (i64, i64, i6
         }
         _ => live(),
     };
+    // A task that wrote to standard error waits here if its queue is full, as one that prints does.
+    super::writer::wait_for_room();
     attempt(|state: &mut State| result.map(|value| state.push(value)))
 }
 

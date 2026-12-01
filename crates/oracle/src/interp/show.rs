@@ -189,11 +189,14 @@ impl Interp {
             out.push('.');
             out.push_str(case);
         }
-        if instance.fields.is_empty() && instance.case.is_some() {
+        // A `_` field is private to its type's file, so printing, which code anywhere can do,
+        // passes it over.
+        let shown = instance.fields.iter().filter(|(field, _)| !field.starts_with('_'));
+        if shown.clone().next().is_none() && instance.case.is_some() {
             return Ok(());
         }
         out.push('(');
-        for (at, (field, value)) in instance.fields.iter().enumerate() {
+        for (at, (field, value)) in shown.enumerate() {
             if at > 0 {
                 out.push_str(", ");
             }

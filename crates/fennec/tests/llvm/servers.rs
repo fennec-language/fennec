@@ -191,6 +191,246 @@ fn a_server_on_the_plain_runtime_serving_until_signals_stops_when_asked() -> std
     Ok(())
 }
 
+/// A server that prints a line of 1,000 bytes for each client that says "print", and answers every
+/// line with how many ticks its ticker has made. The ticker prints nothing.
+#[cfg(unix)]
+const PRINTS_AND_TICKS: &str = r#"from std.concurrent import Crashed
+from std.net import Connection, NetError
+
+struct Ticks:
+    made = 0
+
+def ticks(clock: Clock, made: shared Ticks):
+    while True:
+        clock.sleep(5ms)
+        lock made as ref current:
+            current.made += 1
+
+def round(conn: Connection, made: shared Ticks, stdout: Stdout, line: str) fails NetError:
+    for asked in conn.lines()?:
+        if asked == "print":
+            stdout.print(line)
+        now = lock made as ref current:
+            current.made
+        conn.write(f"{now}\n")?
+
+def main(net: Net, clock: Clock, signals: Signals, stdout: Stdout, stderr: Stderr) fails NetError | Crashed | IoError:
+    mut line = ""
+    for _ in range(100):
+        line += "0123456789"
+    shared made = Ticks()
+    with net.listen(0)? as server:
+        server.stop_on(signals, grace=1s)
+        stderr.write_line(f"{server.port}")?
+        with launch(() => ticks(clock, made=made), stop_after=1s)?:
+            for conn in parallel(server):
+                round(conn, made=made, stdout=stdout, line=line) except why:
+                    stdout.print(f"dropped: {why}")
+                    continue
+"#;
+
+/// A connection to `port` that says `asked`, and the count of ticks it's answered with, or `None`
+/// if it isn't answered within `within`.
+#[cfg(unix)]
+fn ticks_said(port: u16, asked: &str, within: std::time::Duration) -> std::io::Result<Option<u64>> {
+    use std::io::{BufRead, Write};
+    let mut stream = std::net::TcpStream::connect(("127.0.0.1", port))?;
+    stream.set_read_timeout(Some(within))?;
+    stream.write_all(format!("{asked}\n").as_bytes())?;
+    let mut said = String::new();
+    match std::io::BufReader::new(stream).read_line(&mut said) {
+        Ok(_) => Ok(said.trim().parse().ok()),
+        Err(err) if matches!(err.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {
+            Ok(None)
+        }
+        Err(err) => Err(err),
+    }
+}
+
+/// The server on `port` is still ticking, as one that doesn't print sees it: two counts it answers
+/// with, the second higher.
+#[cfg(unix)]
+fn still_ticking(port: u16, when: &str) -> std::io::Result<()> {
+    let within = crate::executables::WALL_DEADLINE;
+    let first = ticks_said(port, "tick", within)?;
+    assert!(first.is_some(), "a client that doesn't print wasn't answered {when}");
+    let started = std::time::Instant::now();
+    loop {
+        if ticks_said(port, "tick", within)? > first {
+            return Ok(());
+        }
+        assert!(started.elapsed() < within, "the ticks stopped {when}");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
+/// A server printing as it serves, with its standard output a pipe nobody reads, keeps serving and
+/// ticking (#2919), on one worker and on four. When each thread wrote what it printed itself, the
+/// first write to find the pipe full held standard output, and every thread that had printed
+/// stopped at its next wait: with one worker, the 65th client was never answered. Now the lines
+/// wait in standard output's queue, and only once a megabyte is waiting does a task that prints
+/// wait for room. It parks, so its worker goes on: the ticker and a client that doesn't print are
+/// still served, on the one worker too.
+#[cfg(unix)]
+#[test]
+fn a_server_whose_output_nobody_reads_keeps_serving_and_ticking() -> std::io::Result<()> {
+    use std::io::{BufRead, Read, Write};
+    if !ready() {
+        return Ok(());
+    }
+    assert!(crate::executables::threads_runtime_built(), "couldn't build the runtime with threads");
+    let dir = folder("output_nobody_reads")?;
+    let program = dir.join("serve.fen");
+    std::fs::write(&program, PRINTS_AND_TICKS)?;
+    let executable = dir.join("serve");
+    let built = crate::executables::fennec_command()
+        .args(["build", "--llvm", &program.to_string_lossy(), "-o", &executable.to_string_lossy()])
+        .env("FENNEC_HOME", &dir)
+        .env("FENNEC_THREADS_RUNTIME", "1")
+        .output_before(FENNEC_DEADLINE)?;
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+    for threads in ["1", "4"] {
+        let mut server = Running(
+            Command::new(&executable)
+                .env("FENNEC_THREADS", threads)
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::piped())
+                .spawn()?,
+        );
+        // Standard output is never read, only kept open.
+        let _unread = server.0.stdout.take();
+        let mut said = std::io::BufReader::new(server.0.stderr.take().ok_or(std::io::ErrorKind::BrokenPipe)?);
+        let mut port = String::new();
+        said.read_line(&mut port)?;
+        let port: u16 = port.trim().parse().map_err(|_| std::io::ErrorKind::InvalidData)?;
+        // 1,050 lines of 1,000 bytes: well past what the pipe holds, all answered. A pipe holds
+        // 64 KB, so about a megabyte is now waiting in the queue.
+        for client in 0..1050 {
+            let answered = ticks_said(port, "print", crate::executables::WALL_DEADLINE)?;
+            assert!(answered.is_some(), "client {client} on {threads} threads wasn't answered");
+        }
+        still_ticking(port, &format!("with nothing read, on {threads} threads"))?;
+        // Past a megabyte, what prints waits for room, and nothing else does.
+        let mut printing = Vec::new();
+        for _ in 0..150 {
+            let mut stream = std::net::TcpStream::connect(("127.0.0.1", port))?;
+            stream.write_all(b"print\n")?;
+            printing.push(stream);
+        }
+        still_ticking(port, &format!("past a megabyte waiting, on {threads} threads"))?;
+        let mut answered = 0;
+        for stream in &mut printing {
+            stream.set_read_timeout(Some(std::time::Duration::from_millis(10)))?;
+            let mut heard = [0_u8; 32];
+            if stream.read(&mut heard).is_ok_and(|read| read > 0) {
+                answered += 1;
+            }
+        }
+        assert!(answered < printing.len(), "nothing that printed waited for room, on {threads} threads");
+        // It can't end with its output unread, as the rest waits to be written: `Running` kills it.
+        drop(server);
+    }
+    std::fs::remove_dir_all(&dir)?;
+    Ok(())
+}
+
+/// Prints 3,000 lines of 100 bytes from `main` and from a task, then ends as its argument says:
+/// `end` returns, `fail` fails, and `serve` serves until it's asked to stop.
+#[cfg(unix)]
+const PRINTS_THEN_ENDS: &str = r#"from std.concurrent import Crashed
+from std.net import NetError
+
+error Boom:
+    why: str
+
+def prints(stdout: Stdout, who: str):
+    mut pad = ""
+    for _ in range(8):
+        pad += "0123456789"
+    for at in range(1500):
+        stdout.print(f"{who} {at + 10000} {pad}")
+
+def main(net: Net, signals: Signals, args: Args, stdout: Stdout, stderr: Stderr) fails Boom | NetError | Crashed | IoError:
+    with launch(() => prints(stdout, who="task"))?:
+        prints(stdout, who="main")
+    if args[0] == "fail":
+        fail Boom(why="the end")
+    if args[0] == "serve":
+        with net.listen(0)? as server:
+            server.stop_on(signals, grace=1s)
+            stderr.write_line(f"{server.port}")?
+            for conn in parallel(server):
+                conn.write("hi\n") except why:
+                    stderr.write_line(f"{why}")?
+                    continue
+    stdout.print("last")
+"#;
+
+/// Everything a program printed comes out, in order, however it ends: returning, failing, and
+/// asked to stop with SIGTERM (#2919). Its reader waits a second before it reads, so most of the
+/// 300 KB is still in standard output's queue as the program ends, and the end writes it all
+/// before its last line or its error.
+#[cfg(unix)]
+#[test]
+fn everything_printed_comes_out_in_order_however_a_program_ends() -> std::io::Result<()> {
+    use std::io::{BufRead, Read};
+    if !ready() {
+        return Ok(());
+    }
+    assert!(crate::executables::threads_runtime_built(), "couldn't build the runtime with threads");
+    let dir = folder("printed_then_ends")?;
+    let program = dir.join("ends.fen");
+    std::fs::write(&program, PRINTS_THEN_ENDS)?;
+    let executable = dir.join("ends");
+    let built = crate::executables::fennec_command()
+        .args(["build", "--llvm", &program.to_string_lossy(), "-o", &executable.to_string_lossy()])
+        .env("FENNEC_HOME", &dir)
+        .env("FENNEC_THREADS_RUNTIME", "1")
+        .output_before(FENNEC_DEADLINE)?;
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+    let pad = "0123456789".repeat(8);
+    let printed = |who: &str| (10_000..11_500).map(|at| format!("{who} {at} {pad}")).collect::<Vec<_>>();
+    for (how, last, code) in [("end", "last", 0), ("fail", "", 1), ("serve", "last", 0)] {
+        let mut ending = Running(
+            Command::new(&executable)
+                .arg(how)
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::piped())
+                .spawn()?,
+        );
+        let mut out = ending.0.stdout.take().ok_or(std::io::ErrorKind::BrokenPipe)?;
+        let mut err = std::io::BufReader::new(ending.0.stderr.take().ok_or(std::io::ErrorKind::BrokenPipe)?);
+        if how == "serve" {
+            let mut port = String::new();
+            err.read_line(&mut port)?;
+            let port: u16 = port.trim().parse().map_err(|_| std::io::ErrorKind::InvalidData)?;
+            let mut hi = [0_u8; 3];
+            connected(port)?.read_exact(&mut hi)?;
+            terminate(&ending)?;
+        }
+        std::thread::sleep(std::time::Duration::from_secs(1));
+        let mut written = String::new();
+        out.read_to_string(&mut written)?;
+        let mut said = String::new();
+        err.read_to_string(&mut said)?;
+        assert_eq!(ending.0.wait()?.code(), Some(code), "{how}: {said}");
+        let lines: Vec<&str> = written.lines().collect();
+        for who in ["main", "task"] {
+            let theirs: Vec<&str> = lines.iter().copied().filter(|line| line.starts_with(who)).collect();
+            assert_eq!(theirs, printed(who), "{how}: {who}'s lines");
+        }
+        if last.is_empty() {
+            assert_eq!(lines.len(), 3000, "{how}");
+            assert!(said.contains("Boom"), "{how}: {said}");
+        } else {
+            assert_eq!(lines.last().copied(), Some(last), "{how}");
+            assert_eq!(lines.len(), 3001, "{how}");
+        }
+    }
+    std::fs::remove_dir_all(&dir)?;
+    Ok(())
+}
+
 /// What the next test builds: everything `std.postgres` does, against the server
 /// `FENNEC_TEST_POSTGRES` names, or, with none, against a port nothing listens on.
 const POSTGRES_SERVER: &str = r#"from std import postgres
@@ -548,16 +788,19 @@ def main(net: Net, stdout: Stdout):
     Ok(())
 }
 
-/// Every server's request bodies together have 256 MiB of room, so many clients each sending a big
-/// body at once can't take the program's memory (runtime exhaustion audit, 2026-11-20). Thirty
-/// clients each start a body of the most a body may be, 10 MiB: 25 fit, and the other 5 are
-/// answered 503 at once, unread. Once they've closed, the room's all back, and a request is answered.
-#[test]
-fn an_http_server_holds_no_more_than_its_room_for_bodies_at_once() -> std::io::Result<()> {
-    use std::io::{ErrorKind, Read, Write};
-    if !ready() {
-        return Ok(());
-    }
+/// The most a body may be, `MOST_BODY` in `std.net`.
+const MOST_BODY: usize = 10_485_760;
+
+/// What a server says to a body there's no room for.
+const BODY_BUSY: &str = "HTTP/1.1 503 Service Unavailable\r\ncontent-length: 67\r\nconnection: close\r\n\r\n\
+                         the server is reading as many bodies as it holds at once: try again";
+
+/// What the server says to a 3-byte body.
+const GOT_3: &str = "HTTP/1.1 200 OK\r\ncontent-length: 5\r\nconnection: close\r\n\r\ngot 3";
+
+/// A server answering each request with its body's length, built natively into a folder of its
+/// own, and the folder.
+fn body_room_server(name: &str) -> std::io::Result<(Running, u16, fennec_temp::Temp)> {
     let source = r#"from std.net import Request, Response
 
 def respond(request: Request) -> Response:
@@ -568,31 +811,56 @@ def main(net: Net, stdout: Stdout):
         stdout.print(server.port)
         server.serve(respond, timeout=20s)
 "#;
-    let dir = folder("http_server_body_room")?;
+    let dir = folder(&format!("body_room_{name}"))?;
     let program = dir.join("serve.fen");
     std::fs::write(&program, source)?;
-    let (program, executable) = (program.to_string_lossy().into_owned(), dir.join("serve"));
-    let built = fennec(&["build", "--llvm", &program, "-o", &executable.to_string_lossy()], &dir)?;
+    let executable = dir.join("serve");
+    let built =
+        fennec(&["build", "--llvm", &program.to_string_lossy(), "-o", &executable.to_string_lossy()], &dir)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let mut server = Running(Command::new(&executable).stdout(std::process::Stdio::piped()).spawn()?);
-    let port: u16 = server.first_line()?.trim().parse().map_err(|_| ErrorKind::InvalidData)?;
-    // Each starts the biggest body there may be, and sends a byte of it.
-    let mut started = Vec::new();
-    for _ in 0..30 {
-        let mut stream = std::net::TcpStream::connect(("127.0.0.1", port))?;
-        stream.write_all(b"POST /up HTTP/1.1\r\nContent-Length: 10485760\r\n\r\nx")?;
-        stream.set_read_timeout(Some(std::time::Duration::from_millis(100)))?;
-        started.push(stream);
+    let port: u16 = server.first_line()?.trim().parse().map_err(|_| std::io::ErrorKind::InvalidData)?;
+    Ok((server, port, dir))
+}
+
+/// A connection to the server on `port`, read from for no longer than a test may take.
+fn body_client(port: u16) -> std::io::Result<std::net::TcpStream> {
+    let stream = std::net::TcpStream::connect(("127.0.0.1", port))?;
+    stream.set_read_timeout(Some(crate::executables::WALL_DEADLINE))?;
+    Ok(stream)
+}
+
+/// A request with a 3-byte body, and what the server says to it.
+fn small_body(port: u16) -> std::io::Result<String> {
+    use std::io::{Read as _, Write as _};
+    let mut stream = body_client(port)?;
+    stream.write_all(b"POST /up HTTP/1.1\r\nContent-Length: 3\r\nconnection: close\r\n\r\nabc")?;
+    let mut heard = Vec::new();
+    let _ = stream.read_to_end(&mut heard);
+    Ok(String::from_utf8_lossy(&heard).into_owned())
+}
+
+/// Everything each of `streams` has said within `wait`, read without waiting on any one.
+fn said_within(
+    streams: &mut [std::net::TcpStream],
+    wait: std::time::Duration,
+) -> std::io::Result<Vec<String>> {
+    use std::io::Read as _;
+    let mut said = vec![String::new(); streams.len()];
+    for stream in streams.iter() {
+        stream.set_read_timeout(Some(std::time::Duration::from_millis(50)))?;
     }
-    // Those refused are answered at once; the rest wait for the rest of their bodies.
-    let mut refused = vec![String::new(); started.len()];
-    let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
-    while refused.iter().filter(|said| !said.is_empty()).count() < 5 && std::time::Instant::now() < until {
-        for (stream, said) in started.iter_mut().zip(refused.iter_mut()) {
+    let until = std::time::Instant::now() + wait;
+    while std::time::Instant::now() < until {
+        for (stream, said) in streams.iter_mut().zip(said.iter_mut()) {
             let mut heard = [0_u8; 512];
             match stream.read(&mut heard) {
                 Ok(read) => said.push_str(&String::from_utf8_lossy(heard.get(..read).unwrap_or_default())),
-                Err(err) if matches!(err.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {}
+                Err(err)
+                    if matches!(
+                        err.kind(),
+                        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                    ) => {}
                 Err(err) => {
                     said.push('[');
                     said.push_str(&err.to_string());
@@ -601,24 +869,117 @@ def main(net: Net, stdout: Stdout):
             }
         }
     }
-    let answered: Vec<&String> = refused.iter().filter(|said| !said.is_empty()).collect();
+    Ok(said)
+}
+
+/// Every server's request bodies together have 256 MiB of room, so many clients each sending a big
+/// body at once can't take the program's memory (runtime exhaustion audit, 2026-11-20), and the
+/// room counts what clients have sent, 64 KiB at a time, not what their heads say is coming (HTTP
+/// audit, 2026-11-29). Twenty-six clients each send only a head, 25 naming the biggest body there may be and one
+/// 6 MiB, 256 MiB in all, and a request with a body is still answered: before, those heads had
+/// every body answered 503. Then thirty clients each send all but the last byte of a body that big:
+/// some are answered 503, and the rest wait, so the room still holds now that it counts bytes sent.
+/// Once they've closed, the room's all back, and a request is answered.
+#[test]
+fn heads_naming_big_bodies_take_no_room_and_bodies_sent_do() -> std::io::Result<()> {
+    use std::io::Write as _;
+    if !ready() {
+        return Ok(());
+    }
+    let (server, port, dir) = body_room_server("heads")?;
+    let mut heads = Vec::new();
+    for head in 0..26 {
+        let mut stream = body_client(port)?;
+        let length = if head < 25 { MOST_BODY } else { 6_291_456 };
+        stream.write_all(format!("POST /up HTTP/1.1\r\nContent-Length: {length}\r\n\r\n").as_bytes())?;
+        heads.push(stream);
+    }
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    let beside_heads = small_body(port)?;
+    drop(heads);
+    // Each sends all of the biggest body there may be but its last byte, one after another.
+    let rest = vec![b'x'; MOST_BODY - 1];
+    let mut started = Vec::new();
+    for _ in 0..30 {
+        let mut stream = body_client(port)?;
+        stream.set_write_timeout(Some(std::time::Duration::from_secs(10)))?;
+        let head = format!("POST /up HTTP/1.1\r\nContent-Length: {MOST_BODY}\r\n\r\n");
+        // One that's refused may be closed before it's sent it all.
+        let _ = stream.write_all(head.as_bytes()).and_then(|()| stream.write_all(&rest));
+        started.push(stream);
+    }
+    // Those refused have been answered by now; the rest wait for their last bytes.
+    let said = said_within(&mut started, std::time::Duration::from_secs(3))?;
+    let refused: Vec<&String> = said.iter().filter(|said| !said.is_empty()).collect();
     drop(started);
     // The room's back once they've gone.
     std::thread::sleep(std::time::Duration::from_millis(500));
-    let mut after = std::net::TcpStream::connect(("127.0.0.1", port))?;
-    after.set_read_timeout(Some(crate::executables::WALL_DEADLINE))?;
-    after.write_all(b"POST /up HTTP/1.1\r\nContent-Length: 3\r\nconnection: close\r\n\r\nabc")?;
-    let mut heard = Vec::new();
-    let _ = after.read_to_end(&mut heard);
+    let after = small_body(port)?;
     drop(server);
     std::fs::remove_dir_all(&dir)?;
-    let busy = "HTTP/1.1 503 Service Unavailable\r\ncontent-length: 67\r\nconnection: close\r\n\r\n\
-                the server is reading as many bodies as it holds at once: try again";
-    assert_eq!(answered.len(), 5, "{answered:?}");
-    assert!(answered.iter().all(|said| said.as_str() == busy), "{answered:?}");
+    assert_eq!(beside_heads, GOT_3);
+    // At most 25 of the biggest fit, and those sent one after another fill it nearly in turn.
+    assert!((5..=10).contains(&refused.len()), "{refused:?}");
+    assert!(refused.iter().all(|said| said.as_str() == BODY_BUSY), "{refused:?}");
+    assert_eq!(after, GOT_3);
+    Ok(())
+}
+
+/// The server's resident memory, in KiB, as `ps` reads it.
+#[cfg(unix)]
+fn resident_kib(pid: u32) -> std::io::Result<u64> {
+    let ps = Command::new("ps").args(["-o", "rss=", "-p", &pid.to_string()]).output()?;
+    String::from_utf8_lossy(&ps.stdout).trim().parse().map_err(|_| std::io::ErrorKind::InvalidData.into())
+}
+
+/// Sixty-four clients at once each name the biggest body there may be, 640 MiB in all, send
+/// 256 KiB of it and stall. None is refused, since together they've sent 16 MiB, and a request
+/// beside them is answered. The server grows by under 128 MiB, a fifth of what they named, so it
+/// never makes room for what a head names. Before, 39 of them were answered 503. Then a client
+/// that names a big body, sends a little and stops sending is told its body ended early.
+#[cfg(unix)]
+#[test]
+fn many_stalled_bodies_hold_what_they_sent_not_what_they_named() -> std::io::Result<()> {
+    use std::io::{Read as _, Write as _};
+    if !ready() {
+        return Ok(());
+    }
+    let (server, port, dir) = body_room_server("stalled")?;
+    let pid = server.0.id();
+    // Settled after its first request.
+    let first = small_body(port)?;
+    let before = resident_kib(pid)?;
+    let sent = vec![b'x'; 256 * 1024];
+    let mut stalled = Vec::new();
+    for _ in 0..64 {
+        let mut stream = body_client(port)?;
+        stream.set_write_timeout(Some(std::time::Duration::from_secs(10)))?;
+        stream.write_all(format!("POST /up HTTP/1.1\r\nContent-Length: {MOST_BODY}\r\n\r\n").as_bytes())?;
+        stream.write_all(&sent)?;
+        stalled.push(stream);
+    }
+    let said = said_within(&mut stalled, std::time::Duration::from_secs(2))?;
+    let beside = small_body(port)?;
+    let during = resident_kib(pid)?;
+    drop(stalled);
+    // A body that stops short.
+    let mut short = body_client(port)?;
+    short.write_all(format!("POST /up HTTP/1.1\r\nContent-Length: {MOST_BODY}\r\n\r\nabc").as_bytes())?;
+    short.shutdown(std::net::Shutdown::Write)?;
+    let mut ended = Vec::new();
+    let _ = short.read_to_end(&mut ended);
+    drop(server);
+    std::fs::remove_dir_all(&dir)?;
+    assert_eq!(first, GOT_3);
+    let refused: Vec<&String> = said.iter().filter(|said| !said.is_empty()).collect();
+    assert!(refused.is_empty(), "{refused:?}");
+    assert_eq!(beside, GOT_3);
+    // 16 MiB sent, gathered with each connection's own stack and buffers: 36 MiB on a Mac.
+    let grew = during.saturating_sub(before);
+    assert!(grew < 128 * 1024, "the server grew by {grew} KiB, from {before} KiB");
     assert_eq!(
-        String::from_utf8_lossy(&heard),
-        "HTTP/1.1 200 OK\r\ncontent-length: 5\r\nconnection: close\r\n\r\ngot 3"
+        String::from_utf8_lossy(&ended),
+        "HTTP/1.1 400 Bad Request\r\ncontent-length: 20\r\nconnection: close\r\n\r\nthe body ended early"
     );
     Ok(())
 }

@@ -1015,6 +1015,41 @@ fn what_cant_be_saved_names_where_it_is_and_the_fixes() {
     );
 }
 
+/// A `_` field is private to its type's file, so what the language writes to save and load a
+/// type leaves it out, and a load gives it its default. One with no default can't be given a
+/// value, so the type can't be saved, through a bound or by a format, unless it loads itself.
+#[test]
+fn a_private_field_with_no_default_stops_a_type_being_saved() {
+    let types = "from std import json\n\nstruct Account:\n    owner: str\n    _balance: int\n\n    \
+                 def opened(owner: str) -> Account:\n        return Account(owner=owner, _balance=0)\n\n\
+                 struct Kept:\n    owner: str\n    _balance = 0\n\n\
+                 def loaded[T: Deserializable]() -> int:\n    return 1\n";
+    let empty: [&str; 0] = [];
+    assert_eq!(
+        crate::in_main_after(types, "stdout.print(loaded[Kept](), json.dumps(Kept(owner=\"me\")))\n"),
+        empty
+    );
+    assert_eq!(
+        crate::in_main_after(types, "stdout.print(loaded[Account]())\n"),
+        [
+            "`Account` isn't a `Deserializable`: `Account._balance` is private, with no default for a load to give it, so `Account` can't be saved @ loaded[Account]()"
+        ]
+    );
+    assert_eq!(
+        crate::in_main_after(types, "stdout.print(json.dumps(Account.opened(\"me\")))\n"),
+        [
+            "JSON can't hold `Account`, whose `_balance` is private, with no default for a load to give it @ json.dumps(Account.opened(\"me\"))"
+        ]
+    );
+    let helped = helps(&format!("{types}\ndef main(stdout: Stdout):\n    stdout.print(loaded[Account]())\n"));
+    assert_eq!(
+        helped,
+        [
+            "give `_balance` a default, which a load gives it, or write `def serialize` and `def deserialize` for `Account`"
+        ]
+    );
+}
+
 /// A union is saved tagged with its member, so each member has to be told apart by its type's
 /// name, and a set's items and a dict's keys can't hold one.
 #[test]

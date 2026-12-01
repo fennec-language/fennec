@@ -833,10 +833,10 @@ impl FnCx<'_> {
                 let held = fennec_syntax::short_text(&given.value)?;
                 let in_place = if name == "sorted" { "sort" } else { "reverse" };
                 let message = format!("`{name}` gives back a new list and leaves `{held}` as it is");
-                let help = format!(
+                let said = format!(
                     "use what it gives, as `{held} = {name}({held})` with `{held}` declared `mut`, or {in_place} it in place with `{held}.{in_place}()`"
                 );
-                Some((message, help))
+                Some((message, said))
             }
             // One that gives back text, as `upper` and `strip` do: `name = name.upper()` then fits.
             (ExprKind::Attr { object, name, .. }, _)
@@ -845,10 +845,10 @@ impl FnCx<'_> {
                 }) =>
             {
                 let held = fennec_syntax::short_text(object)?;
-                let call = fennec_syntax::short_text(stmt_expr(stmt)?)?;
+                let written = fennec_syntax::short_text(stmt_expr(stmt)?)?;
                 let message = format!("`{name}` gives back new text and leaves `{held}` as it is");
-                let help = format!("use what it gives, as `{held} = {call}` with `{held}` declared `mut`");
-                Some((message, help))
+                let said = format!("use what it gives, as `{held} = {written}` with `{held}` declared `mut`");
+                Some((message, said))
             }
             _ => None,
         }

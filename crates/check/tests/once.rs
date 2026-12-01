@@ -311,14 +311,13 @@ fn a_function_giving_back_a_failing_generator_can_t_go_where_its_result_is_worke
 }
 
 /// #2149's second shape: what's given isn't worked out until a later line, so it's judged once
-/// the function's types are. The arrow appended is also said, as the empty list's first use made
-/// its items arrows that can't fail.
+/// the function's types are. The arrow appended after the list's first use is fine: a list of
+/// arrows takes one that can fail (#2737).
 #[test]
 fn a_function_giving_back_a_failing_generator_is_judged_once_worked_out() {
     let rest = "def run_first[T](makers: list[() -> T fails Shut]) -> T fails Shut:\n    make = makers[0]\n    return make()?\n\ndef f(stdout: Stdout):\n    mut makers = []\n    for round in range(2):\n        if round == 1:\n            kept = run_first(makers) except why:\n                stdout.print(why)\n                return\n            stdout.print(sum(kept))\n        makers.append(() => first(\"a\")?)\n";
     let said = [
         "`makers` can't hold a function that gives back a generator that can fail: `run_first` works out what that function gives back, so it can't tell the generator's failure is still to come @ makers",
-        "this arrow function can fail, but where it's passed takes one that can't @ first(\"a\")?",
     ];
     assert_eq!(with_failing(rest), said, "{rest}");
 }

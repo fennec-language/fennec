@@ -29,6 +29,14 @@ const ALREADY_TLS: &str = "this connection already has TLS over it";
 /// The hosts a test's fake network has: its own, where its servers are.
 const FAKE_HOSTS: [&str; 2] = ["localhost", "127.0.0.1"];
 
+/// The port `url` asks for on one of `FAKE_HOSTS`, if it names one: `http://localhost:8080/notes`
+/// asks for 8080.
+fn local_port(url: &str) -> Option<i64> {
+    let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
+    let (host, port) = rest.split('/').next()?.rsplit_once(':')?;
+    FAKE_HOSTS.contains(&host).then(|| port.parse().ok())?
+}
+
 /// The most a UDP packet can hold.
 const MOST_IN_A_PACKET: usize = 65_507;
 
@@ -515,12 +523,23 @@ impl Fake {
         }
         let sent = format!("{} {}", request.method, http::written(request));
         self.requests.push(sent.clone());
-        match self.answers.get(&sent) {
-            Some(answer) => Value::Ok(Rc::new(answer.clone())),
-            None => failed(&Failure::Other(format!(
-                "the test's fake `Net` has no answer for `{sent}`: give it one with `net.script`"
-            ))),
+        if let Some(answer) = self.answers.get(&sent) {
+            return Value::Ok(Rc::new(answer.clone()));
         }
+        // A test's own server can't answer it: nothing else runs while a test waits, a task it
+        // launched included. A server is tested by calling its handler (fennec#2916).
+        let own =
+            local_port(&request.url).filter(|port| self.servers.values().any(|(taken, _)| taken == port));
+        failed(&Failure::Other(match own {
+            Some(port) => format!(
+                "`{sent}` is for the test's own server on port {port}, which can't answer it while the test \
+                 waits: test a server by calling its handler with a `Request`, and give a request to \
+                 anywhere else its answer with `net.script`"
+            ),
+            None => {
+                format!("the test's fake `Net` has no answer for `{sent}`: give it one with `net.script`")
+            }
+        }))
     }
 
     pub(crate) fn listen(&mut self, port: u16, tls: bool) -> Result<Made, Failure> {

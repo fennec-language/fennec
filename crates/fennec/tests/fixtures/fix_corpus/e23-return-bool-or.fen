@@ -1,0 +1,6 @@
+def outside(number: int) -> bool:
+    if number < 0 or number > 10: return False
+    return True
+
+def main(stdout: Stdout):
+    stdout.print(outside(5), outside(11))

@@ -374,15 +374,30 @@ jobs:
           done
 
           # The oracle (crates/oracle) runs each example a second way, from its source. One it runs
-          # has to print what the example's `.out` says and end with 0; one it doesn't model, which
-          # it says by ending with 3, is skipped. A difference fails the job unless main is known
-          # to have it, as `oracle:<path>`, which only warns.
+          # has to print what the example's `.out` says and end with 0. One it doesn't model, which
+          # it says by ending with 3, has to be listed, with why, in crates/oracle's never.txt,
+          # excluded.txt or gaps.txt, and one listed there that it runs has to come off: no
+          # example goes uncompared without saying so (#2826). A difference fails the job unless
+          # main is known to have it, as `oracle:<path>`, which only warns.
           cargo build --locked --quiet -p fennec-oracle
+          unmodelled=$(cat crates/oracle/never.txt crates/oracle/excluded.txt crates/oracle/gaps.txt \
+            | sed -n 's/^\([^#][^ |]*\) |.*/examples\/\1/p')
           differed=0
           for program in examples/*.fen; do
             status=0
-            .github/scripts/within.sh 120 ./target/debug/fennec-oracle run "$program" > "$printed" 2> "$said" || status=$?
-            [ "$status" = 3 ] && continue
+            .github/scripts/within.sh 120 ./target/debug/fennec-oracle run "$program" < /dev/null > "$printed" 2> "$said" || status=$?
+            if grep -qxF "$program" <<< "$unmodelled"; then
+              [ "$status" = 3 ] && continue
+              echo "::error::the oracle ran $program, which crates/oracle lists as one it doesn't model: take it off the list"
+              differed=1
+              continue
+            fi
+            if [ "$status" = 3 ]; then
+              cat "$said"
+              echo "::error::the oracle doesn't model what $program uses: model it, or list it, with why, in crates/oracle/gaps.txt"
+              differed=1
+              continue
+            fi
             if [ "$status" = 0 ] && diff --strip-trailing-cr "${program%.fen}.out" "$printed"; then
               continue
             fi

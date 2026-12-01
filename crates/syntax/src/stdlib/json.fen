@@ -4,6 +4,41 @@ from std.intrinsics import id_key, id_tag, new_tag, stop, text_byte, text_escape
 from std.io import Reader, Writer, read_all
 from std.string import cut_input, quoted_input
 
+## `value` as JSON text: a struct as an object of its fields, a list or a tuple as an array, an
+## optional's `None` as `null`, and `bytes` as base64 text. `indent=2` puts each item on a line of
+## its own, indented by that many spaces, and `names=` says how fields' names are spelled.
+##
+## ```fennec
+## from std import json
+##
+## struct Place:
+##     x: int
+##     y: int
+##
+## assert json.dumps(Place(x=1, y=2)) == "{\"x\": 1, \"y\": 2}"
+## assert json.dumps([1, 2]) == "[1, 2]"
+## ```
+@intrinsic
+export def dumps[T: Serializable](value: T, indent = -1, names: JsonNames? = None) -> str
+
+## The JSON text read as a `T`, which is written in brackets, as `json.loads[Settings](text)`. Text
+## that isn't JSON, or doesn't fit `T`, fails with a `ParseError` saying where. `names=` says how
+## the text spells fields' names, and `extra=JsonExtra.Ignore` passes over a key no field has,
+## which otherwise fails.
+##
+## ```fennec
+## from std import json
+##
+## assert json.loads[list[int]]("[1, 2]")? == [1, 2]
+## assert json.loads[int]("true") fails ParseError()
+## ```
+@intrinsic
+export def loads[T: Deserializable](
+    text: str,
+    names: JsonNames? = None,
+    extra: JsonExtra? = None,
+) -> T fails ParseError
+
 ## How field names are spelled in JSON, set with `names=`. `.SnakeCase` writes them as the
 ## program does. The keys of a dict are written as they are.
 ##
@@ -1587,8 +1622,9 @@ struct JsonReader:
         for saved, own in fields:
             if spelled_as(own, self._names) == key:
                 if saved == "":
+                    why = "is private" if own.startswith("_") else "has `@skip`"
                     return ParseError(
-                        message=f"{owner} doesn't save `{own}`, which has `@skip`, but {where} has it",
+                        message=f"{owner} doesn't save `{own}`, which {why}, but {where} has it",
                         line=0,
                         column=0,
                     )

@@ -143,6 +143,8 @@ impl Interp {
                 let name = super::read::member_name(member);
                 Saved::Map(vec![(Saved::Text(name), self.saved(held, member)?)])
             }
+            // As `std.base64.encode` writes it, as std's `JsonWriter.bytes` does.
+            (Type::Bytes, Value::Bytes(data)) => Saved::Text(crate::base64::encode(data)),
             (Type::Bytes, _) => return unsupported("saving bytes as JSON"),
             (ty, held) => return unsupported(format!("saving a {} as a {}", held.kind(), type_name(ty))),
         })

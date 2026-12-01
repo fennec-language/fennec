@@ -613,6 +613,33 @@ fn a_missing_key_says_the_dict_has_no_key() {
     }
 }
 
+/// `assert load(text) fails Oops(line=3)` holds when the call fails with what the pattern
+/// matches. One that gives a value or fails with something else stops the program at what's
+/// asserted, as a plain `assert` does, and as the built program does (`fixtures/assert_fails.fen`).
+#[test]
+fn an_assert_that_something_fails_holds_only_for_the_failure_its_pattern_matches() {
+    let program = "
+        error Oops:
+            line: int
+
+        def load(text: str) -> int fails Oops:
+            if text == 'bad': fail Oops(line=3)
+            return len(text)
+
+        def main(stdout: Stdout):
+        ";
+    let (printed, ended) = ran(&format!(
+        "{program}    assert load('bad') fails Oops(line=3)\n            assert load('bad') fails Oops()\n            stdout.print('held')\n"
+    ));
+    assert_eq!((printed.as_str(), ended), ("held\n", Ended::Exited(0)));
+    for asserted in ["load('good') fails Oops()", "load('bad') fails Oops(line=4)", "len('ab') == 3"] {
+        let (printed, ended) = ran(&format!("{program}    assert {asserted}\n"));
+        assert_eq!(printed, "", "{asserted}");
+        let Ended::Stopped(said) = ended else { panic!("{asserted}: {ended:?}") };
+        assert!(said.starts_with("error: this assertion failed\n --> test.fen:9:12"), "{asserted}: {said}");
+    }
+}
+
 #[test]
 fn a_failure_out_of_main_stops_the_program_with_exit_code_1() {
     let (printed, ended) = ran("

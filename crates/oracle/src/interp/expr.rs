@@ -823,6 +823,21 @@ impl Interp {
 
     /// Runs the first arm whose pattern fits and whose guard holds, giving its block's value.
     /// `place` is where the subject is, for a case with `ref`.
+    /// `assert load(text) fails Oops(line=3)`: the call has to fail, with what the pattern
+    /// matches. One that gives a value, or fails with something else, stops the program as the
+    /// compiled program does, at the asserted expression.
+    pub(crate) fn assert_fails(&mut self, value: &'static Expr, pattern: &'static Pattern, span: Span) -> Run<()> {
+        let ran = match &value.kind {
+            ExprKind::Call { callee, args } => self.call_direct(value, callee, args),
+            _ => self.eval(value),
+        };
+        match ran {
+            Err(Flow::Fail(why, _)) if self.fits(pattern, (&why, None), &mut Vec::new())? => Ok(()),
+            Ok(_) | Err(Flow::Fail(..)) => crash("this assertion failed", span),
+            Err(flow) => Err(flow),
+        }
+    }
+
     pub(crate) fn match_value(
         &mut self,
         subject: &Value,

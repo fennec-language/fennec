@@ -1,5 +1,6 @@
 # `names=` spells field names the way another program expects them, and `extra=.Ignore`
-# reads text that has keys no field has. Both apply at every level of the call.
+# reads text that has keys no field has. Both apply at every level of the call. A `_` field is
+# private to its file, so it isn't saved, and a load gives it its default.
 from std import json
 from std.json import JsonNames
 
@@ -28,11 +29,11 @@ def ash() -> Player:
 test "names are spelled the way the text expects":
     assert (
         json.dumps(ash())
-        == "{\"display_name\": \"Ash\", \"hit_points\": 12, \"main_weapon\": {\"damage_bonus\": 2, \"max_range\": 1.5}, \"_save_slot\": 0}"
+        == "{\"display_name\": \"Ash\", \"hit_points\": 12, \"main_weapon\": {\"damage_bonus\": 2, \"max_range\": 1.5}}"
     )
     assert (
         json.dumps(ash(), names=.CamelCase)
-        == "{\"displayName\": \"Ash\", \"hitPoints\": 12, \"mainWeapon\": {\"damageBonus\": 2, \"maxRange\": 1.5}, \"_saveSlot\": 0}"
+        == "{\"displayName\": \"Ash\", \"hitPoints\": 12, \"mainWeapon\": {\"damageBonus\": 2, \"maxRange\": 1.5}}"
     )
     assert (
         json.dumps(ash().main_weapon, names=.PascalCase)

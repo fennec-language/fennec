@@ -1127,6 +1127,7 @@ mod tls {
     use rustls::pki_types::pem::PemObject as _;
     use rustls::{ClientConfig, ClientConnection, RootCertStore, StreamOwned};
 
+    use super::super::Io;
     use super::{Conn, Handler, Listened, Served, Stopper, listener, serve};
     use crate::stdlib::http::tls::server;
 
@@ -1150,10 +1151,11 @@ mod tls {
 
     static ROUNDS: AtomicUsize = AtomicUsize::new(0);
 
-    /// Answers each line it's sent with the same line, and closes as a program's round does.
-    fn echo() -> Handler {
-        Arc::new(|conn: Conn| {
-            ROUNDS.fetch_add(1, Ordering::SeqCst);
+    /// Answers each line it's sent with the same line, and closes as a program's round does, counting
+    /// its rounds in `rounds`: each test its own, as they run side by side.
+    fn echo(rounds: &'static AtomicUsize) -> Handler {
+        Arc::new(move |conn: Conn| {
+            rounds.fetch_add(1, Ordering::SeqCst);
             while let Ok(Some(mut line)) = conn.read_line(Some(Duration::from_secs(10))) {
                 line.push(b'\n');
                 if conn.write(&line).is_err() {
@@ -1211,13 +1213,82 @@ mod tls {
             listening,
             pool,
             None,
-            &echo(),
+            &echo(&ROUNDS),
             (started, None, Listened { tls: Some(tls), stop: None, draining: Arc::default() }),
         );
         if let Ok(Err(panic)) = ran.recv() {
             std::panic::resume_unwind(panic);
         }
         assert_eq!(served.connections, 2);
+    }
+
+    static ENDED_ROUNDS: AtomicUsize = AtomicUsize::new(0);
+
+    /// A TLS connection ended to make room, waiting on its client for a next line, tells its client
+    /// it's closing (`close_notify`) before its file goes: read to the end, the connection ends as
+    /// meant, not cut short. Ended so it closes at once, so it's said with what room the socket has.
+    #[test]
+    fn a_tls_connection_ended_to_make_room_says_it_closes() {
+        let (listening, address) = listener();
+        let (sent, ran) = std::sync::mpsc::channel();
+        let pool = crate::embed::parallel::with_setup(1, &(Arc::new(|| {}) as Arc<dyn Fn() + Send + Sync>));
+        let started = move |stopper: Stopper| {
+            std::thread::spawn(move || {
+                // The pool isn't looked at after a panic, only the panic sent on.
+                let went = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    let tcp = std::net::TcpStream::connect(address).unwrap();
+                    tcp.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+                    let name = ServerName::try_from("localhost").unwrap();
+                    let connection = ClientConnection::new(client(), name).unwrap();
+                    let mut stream = BufReader::new(StreamOwned::new(connection, tcp));
+                    stream.get_mut().write_all(b"one\n").unwrap();
+                    stream.get_mut().flush().unwrap();
+                    let mut back = String::new();
+                    stream.read_line(&mut back).unwrap();
+                    assert_eq!(back, "one\n");
+                    // Its round now waits for a next line, which makes it idle once it's parked:
+                    // asked until there's one to end.
+                    let started = std::time::Instant::now();
+                    loop {
+                        let (told, ended) = std::sync::mpsc::channel();
+                        pool.run_on(
+                            0,
+                            Box::new(move |io: &mut Io| {
+                                let _ = told.send(io.end_longest_idle());
+                            }),
+                        );
+                        if ended.recv().unwrap() {
+                            break;
+                        }
+                        assert!(
+                            started.elapsed() < Duration::from_secs(10),
+                            "the connection never waited idle"
+                        );
+                        std::thread::sleep(Duration::from_millis(10));
+                    }
+                    let mut rest = Vec::new();
+                    let ended = std::io::Read::read_to_end(&mut stream, &mut rest);
+                    assert!(
+                        ended.is_ok(),
+                        "the close of a connection ended to make room read as cut short: {ended:?}"
+                    );
+                }));
+                stopper.stop();
+                let _ = sent.send(went);
+            });
+        };
+        let Ok(tls) = server(CHAIN, KEY) else { panic!("the certificate didn't load") };
+        let served: Served = serve(
+            listening,
+            pool,
+            None,
+            &echo(&ENDED_ROUNDS),
+            (started, None, Listened { tls: Some(tls), stop: None, draining: Arc::default() }),
+        );
+        if let Ok(Err(panic)) = ran.recv() {
+            std::panic::resume_unwind(panic);
+        }
+        assert_eq!(served.connections, 1);
     }
 
     #[test]
@@ -1275,6 +1346,20 @@ fn a_line_longer_than_the_most_a_line_may_hold_fails() {
     let conn = conn_sent(sent);
     let read = conn.read_line(Some(Duration::from_secs(10)));
     assert!(matches!(&read, Err(Failure::Other(why)) if why.contains("longer than")), "{read:?}");
+}
+
+/// A line read with a request head's room is refused once it's past that room, holding no more
+/// than the room and one read: before, the head's line reader held up to a mebibyte of a line with
+/// no end in sight before the head's 16,384 bytes refused it, so a hundred such connections held
+/// 112 MB.
+#[test]
+fn a_line_past_the_room_its_given_is_refused_holding_little_of_it() {
+    let conn = conn_sent(vec![b'x'; 1 << 20]);
+    let room = 16_384 + 2;
+    let read = conn.read_line_within(Some(Duration::from_secs(10)), true, room);
+    assert!(matches!(&read, Err(Failure::Other(why)) if why.contains("longer than")), "{read:?}");
+    let held = super::locked(&conn.ahead).len();
+    assert!(held <= room + super::READ_BYTES, "held {held} bytes of the line");
 }
 
 /// Asked for lines ended `\r\n`, a line ended by a bare `\n` fails, as HTTP has to refuse one.

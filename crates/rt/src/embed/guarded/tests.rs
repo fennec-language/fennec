@@ -575,3 +575,32 @@ fn a_block_another_thread_counts_waits_for_it_when_let_go_under_a_lock() {
     assert_eq!(with(|state| state.heap.live()), before, "it's freed once both let go");
     finish();
 }
+
+/// With plain locks, in a program with no other threads, a `shared` value is a block of its own
+/// shape. A copy of what holds it, as a message is copied for its receiver, holds that same block,
+/// with one more owner, and not a copy of it: a copy was a value of the receiver's own, and its
+/// writes never reached the sender (#2890). Letting go of both leaves nothing.
+#[test]
+fn a_copy_for_a_task_holds_a_plain_shared_value_as_it_is() {
+    let mut plain = tables();
+    plain.cells = vec![u64::try_from(LOG).unwrap()];
+    start(plain, crate::Inputs::default());
+    let before = with(|state| Some(state.heap.live())).unwrap();
+    let log = log_of(&["one"]);
+    let owner = heap::alloc(OWNER);
+    set_word(owner, FIELDS, log);
+    let address = u64::try_from(owner).unwrap();
+    let (copy, table) = with(|state| copied_for_task(state, address).ok()).unwrap();
+    with(|state| {
+        state.heap.adopt_made(table.into_blocks());
+        Some(())
+    });
+    let copy = i64::try_from(copy).unwrap();
+    assert_ne!(copy, owner, "what holds the value is copied");
+    assert_eq!(word(copy, FIELDS), word(owner, FIELDS), "the copy holds a value of its own");
+    assert_eq!(word(log, 0), 2, "the value has the copy as an owner too");
+    heap::free(copy);
+    heap::free(owner);
+    assert_eq!(with(|state| Some(state.heap.live())).unwrap(), before);
+    finish();
+}

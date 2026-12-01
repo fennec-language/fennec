@@ -119,7 +119,7 @@ def main(stdout: Stdout, fs: Fs):
 
 const REST_IN_PLACE_PRINTS: &str = r#"2 True 3
 a label long enough for a block 0 3
-3 {"t1": 1}
+4 {"t1": 1}
 a root long enough for a block: everything sees no-such-file-here: False
 a root long enough for a block: saves can't look at no-such-file-here
 a walk long enough for a block of its own 30

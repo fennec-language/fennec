@@ -275,6 +275,10 @@ struct SqlRowReader:
         if kind != 1: fail self._wrong(kind, "an int")
         return self._rows.ints[self._rows.at[self._here()?]]
 
+    def u64(ref self) -> u64 fails ParseError:
+        n = self.int()?
+        return u64.from(n) except why: fail self.here(why.message)
+
     def float(ref self) -> float fails ParseError:
         kind = self._kind()?
         at = self._rows.at[self._here()?]

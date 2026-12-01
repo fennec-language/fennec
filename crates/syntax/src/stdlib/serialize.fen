@@ -66,6 +66,13 @@ export interface Serializer:
     ## assert json.dumps(float(f32(0.1))) == "0.10000000149011612"
     ## ```
     def f32(ref self, value: f32)
+    ## A `u64`, which a format writes as the whole number it is, past the largest `int` too.
+    ##
+    ## ```fennec
+    ## from std import json
+    ## assert json.dumps(u64(9223372036854775807) * 2 + 1) == "18446744073709551615"
+    ## ```
+    def u64(ref self, value: u64)
     ## Writes a `bool`.
     ##
     ## ```fennec
@@ -718,6 +725,15 @@ export interface Deserializer:
     ## assert json.loads[f32](text)? != f32(json.loads[float](text)?)
     ## ```
     def f32(ref self) -> f32 fails ParseError
+    ## A `u64`, read as the whole number it is, from 0 to 18446744073709551615. Anything else
+    ## fails to load, saying what it was and what a u64 holds.
+    ##
+    ## ```fennec
+    ## from std import json
+    ## assert json.loads[u64]("18446744073709551615")? == u64(9223372036854775807) * 2 + 1
+    ## assert json.loads[u64]("-1") fails ParseError()
+    ## ```
+    def u64(ref self) -> u64 fails ParseError
     ## Reads a `bool`.
     ##
     ## ```fennec

@@ -1448,6 +1448,39 @@ def main(stdout: Stdout):
     Ok(())
 }
 
+/// `_ = f() except why:` keeps nothing, so its block needn't give a value: it runs where the call
+/// fails, and the value is dropped where it doesn't, inside another such block too (#2923).
+#[test]
+fn an_except_on_a_value_given_to_underscore_needs_no_value() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let printed = printed_by(
+        "discarded_except",
+        r#"error Shut:
+    pass
+
+def counted(n: int) -> int fails Shut:
+    if n > 2:
+        fail Shut()
+    return n
+
+def main(stdout: Stdout):
+    _ = counted(3) except why:
+        stdout.print("failed", why)
+    _ = counted(1) except why:
+        stdout.print("not reached", why)
+    _ = counted(4) except why:
+        stdout.print("outer", why)
+        _ = counted(5) except inner:
+            stdout.print("inner", inner)
+    stdout.print("done")
+"#,
+    )?;
+    assert_eq!(printed, "failed Shut()\nouter Shut()\ninner Shut()\ndone\n");
+    Ok(())
+}
+
 /// A key a dict of blocks doesn't have fails as pinned.
 #[test]
 fn a_missing_key_in_a_dict_of_lists_fails_as_pinned() -> std::io::Result<()> {

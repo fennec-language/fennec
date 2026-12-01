@@ -285,3 +285,13 @@ fn a_string_in_triple_quotes_is_kept_and_as_wide_as_its_first_line() {
         "def f():\n    x = \"\"\"\n     a  b\n    \"\"\"\n",
     );
 }
+
+/// An arrow function alone in a tuple keeps the tuple: the outer `(` is the tuple's, though the
+/// arrow function's own `()` closes before an `=>` (fennec#2767).
+#[test]
+fn an_arrow_function_alone_in_a_tuple_stays_one() {
+    check("def f():\n    x = (() => 1,)\n", "def f():\n    x = (() => 1,)\n");
+    check("def f():\n    x = ((n) => n,)\n", "def f():\n    x = ((n) => n,)\n");
+    check("def f():\n    x = ((n)=>n, 2)\n", "def f():\n    x = ((n) => n, 2)\n");
+    check("def f():\n    g((n) => n)\n", "def f():\n    g((n) => n)\n");
+}

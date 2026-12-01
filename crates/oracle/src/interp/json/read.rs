@@ -203,7 +203,11 @@ impl Interp {
             (Type::Named(name), _) => self.read_declared(node, name, &[], reading),
             (Type::Generic(name, args), _) => self.read_declared(node, name, args, reading),
             (Type::Union(members), _) => self.read_union(node, members, reading),
-            (Type::Bytes, _) => unsupported("loading bytes from JSON"),
+            // Text in base64, as std's `JsonReader.bytes` reads it.
+            (Type::Bytes, Node::Str(text)) => crate::base64::decode(text)
+                .map(Value::Bytes)
+                .ok_or_else(|| says(format!("{} should be bytes, written in base64", reading.here()))),
+            (Type::Bytes, _) => Err(reading.misfit("bytes", node)),
             (other, _) => unsupported(format!("loading a {} from JSON", type_name(other))),
         }
     }
@@ -297,7 +301,11 @@ impl Interp {
         reading: &mut Reading,
     ) -> Run<Vec<(Value, Value)>> {
         match node {
-            Node::Array(items) => self.read_pairs(items, (key_ty, value_ty), reading),
+            // Only a dict whose keys can't be an object's is written as `[key, value]` pairs, as
+            // std's `JsonKey` has it: one with text or int keys is always an object (#2826).
+            Node::Array(items) if !matches!(key_ty, Type::Str | Type::LiteralStr | Type::Int) => {
+                self.read_pairs(items, (key_ty, value_ty), reading)
+            }
             Node::Object(entries) => {
                 let mut pairs = Vec::with_capacity(entries.len());
                 for entry in entries {
@@ -716,7 +724,8 @@ fn unknown(key: &str, listed: &[(String, String)], (owner, here): (&str, &str), 
     for (saved, own) in listed {
         if spelled_as(own, names) == key {
             if saved.is_empty() {
-                return format!("`{owner}` doesn't save `{own}`, which has `@skip`, but {here} has it");
+                let why = if own.starts_with('_') { "is private" } else { "has `@skip`" };
+                return format!("`{owner}` doesn't save `{own}`, which {why}, but {here} has it");
             }
             return format!("`{owner}` saves `{own}` as \"{saved}\", but {here} has \"{key}\"");
         }

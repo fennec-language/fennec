@@ -272,7 +272,7 @@ impl Interp {
                 _ => &[],
             };
             let types = self.own_bound(def, name, args)?;
-            return Ok(Some(Target::Def { def, parent: None, receiver: None, types }));
+            return Ok(Some(Target::Def { def, parent: None, receiver: None, types, captured: Vec::new() }));
         }
         Ok(Some(Target::Deserialize(ty)))
     }
@@ -311,6 +311,7 @@ impl Interp {
                 Ok(Value::Set(Held::new(found)))
             }
             Type::Dict(key, held) => self.dict_from(key, held, src, span),
+            Type::Tuple(items) if items.len() > 1 => self.tuple_from(ty, items, src, span),
             Type::Union(members) => self.member_from(members, src, span),
             Type::Table(item) => self.table_from(item, src, span),
             Type::Id(item) => self.id_from(item, src, span),
@@ -320,6 +321,28 @@ impl Interp {
                 unsupported(format!("loading a {} through a format's own `Deserializer`", type_name(other)))
             }
         }
+    }
+
+    /// A tuple, as the `deserialize` the checker writes for one reads it: `src.items(name, count)`,
+    /// `name` the tuple's type as written, then each item through `src.item`, an item that's
+    /// always `None` read as an `int?`, then `src.end_items()`.
+    fn tuple_from(&mut self, ty: &Type, items: &[Type], src: &Place, span: Span) -> Run<Value> {
+        let Some(name) = ty.source() else {
+            return unsupported("a tuple whose type can't be written");
+        };
+        let count = Value::Int(i64::try_from(items.len()).unwrap_or(i64::MAX));
+        self.ask(src, "items", vec![Value::Str(Text::from(name)), count], Vec::new(), span)?;
+        let mut values = Vec::with_capacity(items.len());
+        for item in items {
+            if *item == Type::None {
+                self.ask(src, "item", Vec::new(), vec![Type::Optional(Box::new(Type::Int))], span)?;
+                values.push(Value::None);
+            } else {
+                values.push(self.ask(src, "item", Vec::new(), vec![item.clone()], span)?);
+            }
+        }
+        self.ask(src, "end_items", Vec::new(), Vec::new(), span)?;
+        Ok(Value::Tuple(Held::new(values)))
     }
 
     /// A `Table`, as std's `deserialize` for one reads it: slot for slot where the format saves

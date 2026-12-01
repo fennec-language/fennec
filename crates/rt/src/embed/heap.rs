@@ -1601,9 +1601,16 @@ impl Heap {
         self.owner_bits
     }
 
-    /// The number native code knows this thread by now.
+    /// The number native code knows this thread by now: while it holds a lock to read with one to
+    /// write, one no block carries, so native code counts nothing in place
+    /// ([`super::guarded::READING_WHILE_WRITING_OWNER`]).
     pub(super) fn owner_number(&self) -> i64 {
-        i64::try_from(self.owner_bits >> OWNER_SHIFT).unwrap_or(0)
+        let owner = if self.behind.is_empty() || self.reading.is_empty() {
+            self.owner_bits >> OWNER_SHIFT
+        } else {
+            super::guarded::READING_WHILE_WRITING_OWNER
+        };
+        i64::try_from(owner).unwrap_or(0)
     }
 
     /// Whether `block`, the block at `address`, has one owner and is this thread's to change: a
@@ -2017,7 +2024,7 @@ fn not_copied() -> Diagnostic {
 }
 
 /// Adds the addresses of a block's boxed fields to `found`.
-fn children_into(state: &State, block: &[u64], found: &mut Vec<u64>) {
+pub(super) fn children_into(state: &State, block: &[u64], found: &mut Vec<u64>) {
     let Some(shape) = shape_word(block) else { return };
     if shape == CAPABILITY_SHAPE {
         found.extend(block.get(3).copied().filter(|list| *list != 0));

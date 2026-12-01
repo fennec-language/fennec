@@ -724,7 +724,8 @@ fn unknown(key: &str, listed: &[(String, String)], (owner, here): (&str, &str), 
     for (saved, own) in listed {
         if spelled_as(own, names) == key {
             if saved.is_empty() {
-                return format!("`{owner}` doesn't save `{own}`, which has `@skip`, but {here} has it");
+                let why = if own.starts_with('_') { "is private" } else { "has `@skip`" };
+                return format!("`{owner}` doesn't save `{own}`, which {why}, but {here} has it");
             }
             return format!("`{owner}` saves `{own}` as \"{saved}\", but {here} has \"{key}\"");
         }

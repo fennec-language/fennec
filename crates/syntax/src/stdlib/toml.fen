@@ -893,6 +893,19 @@ struct TomlReader:
             case _:
                 fail self._misfit("int")
 
+    ## A u64: an int that isn't negative, or the quoted digits `TomlWriter.u64` writes past the
+    ## largest `int`.
+    def u64(ref self) -> u64 fails ParseError:
+        match self._here:
+            case .Int(n):
+                return u64.from(n) except why: fail self.here(why.message)
+            case .Text(text):
+                if text != "" and text.isdigit():
+                    return u64.parse(text) except why: fail self.here(why.message)
+                fail self._misfit("u64")
+            case _:
+                fail self._misfit("u64")
+
     def float(ref self) -> float fails ParseError:
         match self._here:
             case .Float(x):
@@ -1217,6 +1230,15 @@ struct TomlWriter:
 
     def int(ref self, value: int):
         self._done = .Int(n=value)
+
+    ## A u64, which the checker refuses to save as TOML, reached only through a type's own
+    ## `serialize`: an int where it fits, and its digits in quotes past the largest `int`, where a
+    ## TOML integer stops, so nothing is lost and `u64` reads it back.
+    def u64(ref self, value: u64):
+        if value <= u64(9223372036854775807):
+            self._done = .Int(n=int(value))
+            return
+        self._done = .Text(text=str(value))
 
     def float(ref self, value: float):
         self._done = .Float(x=value)

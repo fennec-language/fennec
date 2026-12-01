@@ -18,6 +18,8 @@ use crate::value::{Cap, Id, Text, Value};
 #[derive(Debug)]
 pub(crate) enum Saved {
     Int(i64),
+    /// A u64, which can be past the largest `int`.
+    U64(u64),
     Float(f64),
     F32(f32),
     Bool(bool),
@@ -88,10 +90,17 @@ impl Interp {
             (Type::Float, Value::Float(x)) => Saved::Float(*x),
             (Type::Float, Value::Int(n)) => Saved::Float(crate::text::int_as_float(*n)),
             (Type::Sized(fennec_check::Num::F32), Value::F32(x)) => Saved::F32(*x),
-            // A sized integer saves as the `int` it widens to.
+            // A u64 saves as the whole number it is, and another sized integer as the `int` it
+            // widens to.
+            (Type::Sized(fennec_check::Num::U64), Value::Sized(fennec_check::Num::U64, n)) => {
+                match u64::try_from(*n) {
+                    Ok(n) => Saved::U64(n),
+                    Err(_) => return unsupported("a u64 that isn't one"),
+                }
+            }
             (Type::Sized(num), Value::Sized(held, n)) if num == held => match i64::try_from(*n) {
                 Ok(n) => Saved::Int(n),
-                Err(_) => return unsupported("saving a u64 past the largest int"),
+                Err(_) => return unsupported("a sized integer past the largest int"),
             },
             (Type::Bool, Value::Bool(truth)) => Saved::Bool(*truth),
             (Type::Str | Type::LiteralStr, Value::Str(text)) => Saved::Text(text.as_str().to_owned()),
@@ -192,6 +201,7 @@ impl Interp {
             ("int", [held], _) => self.saved(held, &Type::Int)?,
             ("float", [held], _) => self.saved(held, &Type::Float)?,
             ("f32", [held], _) => self.saved(held, &Type::Sized(fennec_check::Num::F32))?,
+            ("u64", [held], _) => self.saved(held, &Type::Sized(fennec_check::Num::U64))?,
             ("bool", [held], _) => self.saved(held, &Type::Bool)?,
             ("text", [held], _) => self.saved(held, &Type::Str)?,
             ("none", [], _) => Saved::None,
@@ -297,6 +307,7 @@ fn has_ids(saved: &Saved) -> bool {
 fn key_text(key: &Saved) -> Option<String> {
     match key {
         Saved::Int(n) => Some(n.to_string()),
+        Saved::U64(n) => Some(n.to_string()),
         Saved::Text(text) => Some(text.clone()),
         _ => None,
     }
@@ -367,6 +378,7 @@ impl Writer {
     fn go(&mut self, saved: &Saved, optional: bool) {
         match saved {
             Saved::Int(n) => self.text.push_str(&n.to_string()),
+            Saved::U64(n) => self.text.push_str(&n.to_string()),
             Saved::Float(x) => self.text.push_str(&float_text(*x)),
             Saved::F32(x) => self.text.push_str(&exponent_written(crate::text::float32(*x))),
             Saved::Bool(truth) => self.text.push_str(if *truth { "true" } else { "false" }),

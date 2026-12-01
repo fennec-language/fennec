@@ -184,7 +184,12 @@ impl FnCx<'_> {
                 .with_help("a `shared` value is reached inside a `lock`: save what it holds, read there"));
         }
         match ty {
-            Type::Sized(num) if crate::saving::saved_size(*num) => Ok(()),
+            // TOML's integers stop at the largest `int`, and past it a document isn't TOML.
+            Type::Sized(crate::types::Num::U64) if format == "TOML" => {
+                Err(Diagnostic::new(cant_hold(format, field, "a u64"), span).with_help(
+                    "TOML's integers stop at the largest int, 9223372036854775807: save it as JSON or `std.pack`, or as an `int`",
+                ))
+            }
             // `bytes` are written as base64 text, and an `Id` as its slot and generation, whatever
             // it's for.
             Type::Unknown
@@ -193,6 +198,7 @@ impl FnCx<'_> {
             | Type::Bool
             | Type::Int
             | Type::Float
+            | Type::Sized(_)
             | Type::Str
             | Type::Bytes
             | Type::Id(_) => Ok(()),

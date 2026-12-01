@@ -443,6 +443,25 @@ extend u64:
             value = value * 10 + digit
         return value
 
+    ## Writes the u64 for `json.dumps`, `pack.dumps` and the rest, which call it: as the whole
+    ## number it is, past the largest `int` too.
+    ## ```fennec
+    ## from std import json
+    ## assert json.dumps(u64(7)) == "7"
+    ## ```
+    def serialize(self, ref out: Serializer):
+        out.u64(self)
+
+    ## Reads a u64 for `json.loads`, `pack.loads` and the rest, which call it: a whole number,
+    ## which fails to load when it's negative or past the largest u64, saying what it was.
+    ## ```fennec
+    ## from std import json
+    ## assert json.loads[u64]("7")? == u64(7)
+    ## assert json.loads[u64]("-1") fails ParseError()
+    ## ```
+    def deserialize(ref src: Deserializer) -> u64 fails ParseError:
+        return src.u64()?
+
     ## `self + other`, wrapping round past the end, as a u64's bits do.
     def wrapping_add(self, other: u64) -> u64:
         top = u64(9223372036854775807) * 2 + 1

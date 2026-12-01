@@ -172,7 +172,9 @@ impl Interp {
         let mut word = |text: &str| words.push(text.to_owned());
         match ty {
             Type::Sized(fennec_check::Num::F32) => word("g"),
-            // A sized integer saves as the `int` it widens to.
+            // A u64 is the whole number it is, past the largest `int` too.
+            Type::Sized(fennec_check::Num::U64) => word("n"),
+            // Another sized integer saves as the `int` it widens to.
             Type::Int | Type::Sized(_) => word("i"),
             Type::Float => word("f"),
             Type::Bool => word("b"),

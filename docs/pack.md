@@ -57,6 +57,8 @@ so bytes from another version of the type load by name. It's words apart by sing
   is an int, and loads back only when it fits. An `f32` is its 4 bytes, low first, and every `f32`
   NaN is the quiet NaN with no sign and no payload, `0x7FC00000`, as every float NaN is
   `0x7FF8000000000000`.
+- `n`: a u64, its 64 bits as an unsigned varint, with no zigzag. A u64 also loads from an `i`
+  that isn't negative, so an `int` field can become one.
 - `l` then the item: a list or a set. `m` then the key and the value: a dict. `o` then the item:
   an optional.
 - `t`, the count of items, then each item: a tuple.

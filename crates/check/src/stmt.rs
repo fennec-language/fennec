@@ -262,6 +262,9 @@ impl FnCx<'_> {
             Some(fails) => self.expr_as(error, &fails),
             None => self.expr(error),
         };
+        // A failure leaves every block it's made in, so what a `with` lends can't go in one
+        // (fennec#2832).
+        self.lent_not_given(error, &ty, "fails with");
         if self.checker.is_error_type(&ty) || matches!(ty, Type::Errors(_)) {
             self.errors.push(ty);
         } else if ty != Type::Unknown {
@@ -437,6 +440,8 @@ impl FnCx<'_> {
             self.no_failing_generator_apart(&item, items.span);
             self.set_apart();
         }
+        // A `for ref` over text written in the source gives only such text (`literal.rs`).
+        let item = if is_mut && self.items_literal(iter) { Type::LiteralStr } else { item };
         self.bind_names(names, &item, is_mut, (iter.span, span));
         self.lent_loop(names, iter);
         self.stmts(body, false);
@@ -535,6 +540,7 @@ impl FnCx<'_> {
             self.item_type(&ty, items.span)
         };
         self.record(iter.span, &Type::iterator(Type::Tuple(vec![Type::Int, item_ty.clone()])));
+        let item_ty = if self.items_literal(items) { Type::LiteralStr } else { item_ty };
         self.forget_changed_in(body);
         let before = self.snapshot();
         self.push(false);
@@ -595,7 +601,17 @@ impl FnCx<'_> {
         ty: Option<&TypeExpr>,
     ) {
         self.note_arrow(target, value);
+        // A value given to `_` is kept apart by span, so an `except` block on it needn't give one.
+        let discarded = op.is_none()
+            && matches!(&target.kind, ExprKind::Name(name)
+                if name == "_" || name.starts_with(&format!("_{}", fennec_syntax::visit::HIDDEN)));
+        if discarded {
+            self.discarded.insert((value.span.start, value.span.end));
+        }
         self.assign(target, op, value, declare_mut, ty);
+        if discarded {
+            self.discarded.remove(&(value.span.start, value.span.end));
+        }
         self.keep_function_value(target, value);
     }
 
@@ -853,13 +869,14 @@ fn items_of(iter: &Expr) -> Option<&Expr> {
     (name == "items" && args.is_empty()).then_some(object.as_ref())
 }
 
-/// Each `?` a `for` over `iter` loops over right there: `iter` itself, as in
-/// `for x in made()?`, or each argument of an `enumerate` or `zip` it is.
+/// What a `for` over `iter` loops over right there: `iter` itself when it's a `?`, as in
+/// `for x in made()?`, and each argument of an `enumerate` or `zip` it is, as a named generator
+/// that can fail, or `made()?`, is.
 fn looped_here(iter: &Expr) -> Vec<Span> {
     let wrapped = |expr: &Expr| matches!(expr.kind, ExprKind::Try { .. }).then_some(expr.span);
     match &iter.kind {
         ExprKind::Call { callee, args } if matches!(&callee.kind, ExprKind::Name(name) if name == "enumerate" || name == "zip") => {
-            args.iter().filter_map(|arg| wrapped(&arg.value)).collect()
+            args.iter().map(|arg| arg.value.span).collect()
         }
         _ => wrapped(iter).into_iter().collect(),
     }

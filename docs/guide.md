@@ -1,6 +1,6 @@
 # Building a program in Fennec
 
-A practical guide to writing a real program today, using a small version of Hoard, a source control tool, as the example. Every sample here compiles and passes its tests on main, and a test checks it: the samples that are files of Hoard are put together as the kit, checked and tested. Anything that doesn't compile yet is marked **planned**, with what to write until it lands. `docs/language.md` is the full language on one page.
+A practical guide to writing a real program today, using a small version of Hoard, a source control tool, as the example. Every sample here compiles and passes its tests on main, and a test checks it: the samples that are files of Hoard are put together as the kit, checked and tested. Anything that doesn't compile yet is marked **planned**, with what to write until it lands. `docs/language.md` is the full language on one page. The standard library's types, functions and methods, each with an example, are on [the API pages](https://fennec-lang.dev/std/), written from std's own source.
 
 ## Start a kit
 
@@ -46,9 +46,9 @@ tools = { path = "../tools" }
 ```
 
 - `fennec update` fetches each kit from git that isn't fetched yet and pins it in `kit.lock` by the hash of its files. It says what each moved pin changes, file by file. Nothing else changes `kit.lock`, and a `kit.toml` that names another commit than `kit.lock` pins is an error until you run it.
-- Fetching runs nothing: a kit has no install or build scripts, nothing is checked out, and only `kit.toml` and `src` are taken. A kit whose files come to more than 256 MiB, or with two names that differ only by case, is refused before any of it is read.
+- Fetching runs nothing: a kit has no install or build scripts, nothing is checked out, and only `kit.toml` and `src` are taken. From a host that allows it, as GitHub and GitLab do, nothing else is fetched. A fetch is stopped once it has taken more than 256 MiB, or when nothing has come for a minute, and what it left is taken away by the next. A kit whose files come to more than 256 MiB is refused before any of it is read, and so is one with two names that differ only by case, or with a module named outside ASCII, as Fennec's names are. Any other file under `src`, like data `embed_folder` takes, keeps its name as it is, and a kit whose names this machine wouldn't keep as they are, as a Mac takes two spellings of `été` as one, is refused when it's fetched.
 - Only `fennec update` and `fennec fetch` reach the network. `fennec fetch` gets each kit `kit.lock` pins that this machine hasn't got, as on a fresh clone. Checking, running, testing and the language server fetch nothing, and say to run `fennec fetch` when a kit is missing. `--offline` refuses to fetch at all.
-- A fetched kit is kept in `~/.fennec/kits/`, and checked against its pin each time it's loaded: one whose files changed since, by hand or by a tool, isn't built, and `fennec fetch` gets it again whole.
+- A fetched kit is kept in `~/.fennec/kits/`, under the address, commit and folder it was fetched from, so it's found only for a `kit.lock` line naming them. It's checked against its pin each time it's loaded: one whose files changed since, by hand or by a tool, isn't built, and `fennec fetch` gets it again whole.
 - A dependency can't be named `std`, `fennec`, `main`, `lib` or `test`.
 - A kit from a path isn't pinned, since it's work in progress. A kit from git can't name a path.
 
@@ -87,6 +87,17 @@ def main(stdout: Stdout, fs: Fs, args: Args):
 ```
 
 There's no global `print`, and no way to reach the disk or the network without being handed `Fs` or `Net`. The others are `Stderr`, `Stdin`, `Env`, `Clock`, `Entropy`, `Process` and `Signals`. Tests get fakes of each, below.
+
+`stdout.print(...)` can't fail. Standard error is a stream that can be closed under a program, so `stderr.write_line(text)?` can, with an `IoError`. `Args` is what the program was given, without its own name: `len(args)`, `args[0]` and `list(args)` read it. `main` gives back the exit code when it says `-> int`:
+
+```fennec
+def main(stdout: Stdout, stderr: Stderr, args: Args) -> int fails IoError:
+    if len(args) == 0:
+        stderr.write_line("usage: hoard <folder>")?
+        return 2
+    stdout.print(f"saving {args[0]}")
+    return 0
+```
 
 When a function deep in a program starts needing one, write it by its usual name, like `fs`, and run `fennec fix`. It gives that function an `fs: Fs` parameter, passes `fs` at each call, and does the same for each caller, up to the first one that already has an `Fs`, or a test. It changes nothing when a function in the chain is a method or is passed around as a value, and leaves the error for you.
 
@@ -461,7 +472,7 @@ def hash_of(fs: Fs, path: str) -> str? fails SqlError:
 
 ## Tests
 
-A test sits beside the code it tests, and names the capabilities it needs, as `main` does. It gets fakes: an in-memory `Fs`, a fixed `Clock`, captured `Stdout` and a `Net` that works in memory. Each test starts with nothing.
+A test sits beside the code it tests, and names the capabilities it needs, as `main` does. It gets fakes: an in-memory `Fs`, a fixed `Clock`, a `Stdout` and a `Stderr` that keep what's written, for `stdout.captured()`, and a `Net` that works in memory. Each test starts with nothing. A test can't take `Args` or `Stdin`, so keep `main` thin: it reads its arguments and hands them, as a `list[str]`, to a function the tests call.
 
 ```fennec src/store.fen
 test "what's saved loads back"(fs: Fs):
@@ -492,9 +503,11 @@ test "a hash names its content" for text: str:
 | `fennec test` | Runs the kit's tests, skipping unchanged ones that passed. `--all` runs every one |
 | `fennec build` | Makes a native program. `--release` optimizes the whole program as one, and `-o hoard` names it |
 | `fennec check` | Type-checks without running anything |
-| `fennec lint` | What the checker and the linter find. `--json` for tools |
+| `fennec lint` | What the checker finds, and the linter's rules on top. A kit is done when it passes. `--json` for tools |
 | `fennec fix` | Makes the fixes that can't change what the program does |
 | `fennec fmt` | Formats the kit in the one style |
+
+`fennec lint` has no settings and no off switch. Beyond the checker, it refuses a name too short to say what it is: one or two letters, but for `i`, `j`, `k`, `n`, `x`, `y`, `z`, `w`, `dt`, `id`, `db` and `tx`, a two-letter word like `at` or `to`, and a name that's its type's own, in lowercase. It refuses everything `fennec check` does first. Its hints never fail it. Where code allocates or copies, for when speed matters, it only counts in one line, and `fennec lint --hints` shows each. Its last line says how it went.
 
 Builds go through LLVM a function at a time and are cached, so an edit rebuilds only what changed. Where LLVM can't build something yet, `fennec run` and `fennec build` say why.
 

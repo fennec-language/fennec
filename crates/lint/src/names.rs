@@ -14,6 +14,9 @@ use crate::sizes::{blocks, functions};
 /// Short names that say enough, by long use.
 const SHORT_ENOUGH: [&str; 12] = ["i", "j", "k", "n", "x", "y", "z", "w", "dt", "id", "db", "tx"];
 
+/// What `short-name` says of the rule, so a name it refuses says why `x` is fine and `ch` isn't.
+const SHORT_RULE: &str = "a name of one or two letters is one of `i`, `j`, `k`, `n`, `x`, `y`, `z`, `w`, `dt`, `id`, `db` and `tx`, or a two-letter word like `to`, so write a word";
+
 /// Two-letter names that are words, not abbreviations.
 const WORDS: [&str; 18] = [
     "at", "by", "to", "of", "on", "in", "is", "it", "up", "go", "do", "no", "ok", "or", "as", "if", "be",
@@ -200,7 +203,7 @@ fn judge(named: &Named<'_>) -> Option<Lint> {
     let (rule, message) = if local && BUILTINS.contains(&name) {
         ("shadowed-builtin", format!("`{name}` hides the builtin of that name: call it something else"))
     } else if too_short && !SHORT_ENOUGH.contains(&name) && !named_for_its_type && !placeholder {
-        ("short-name", format!("`{name}` is too short to say what it is: write a word"))
+        ("short-name", format!("`{name}` is too short to say what it is: {SHORT_RULE}"))
     } else {
         let (written, how) = match kind {
             Kind::Value => (is_snake(name), "`snake_case`"),
@@ -306,4 +309,17 @@ pub(crate) fn of(module: &Module, sources: &Sources) -> Vec<Lint> {
         }
     }
     found
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{SHORT_ENOUGH, SHORT_RULE};
+
+    /// The rule's words name exactly the short names it allows, in order, so the two can't drift.
+    #[test]
+    fn the_short_name_rule_lists_every_name_it_allows() {
+        let listed: Vec<&str> =
+            SHORT_RULE.split('`').skip(1).step_by(2).take_while(|name| *name != "to").collect();
+        assert_eq!(listed, SHORT_ENOUGH);
+    }
 }

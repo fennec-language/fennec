@@ -8,7 +8,7 @@ use fennec_syntax::{Expr, ExprKind, Span};
 use super::calls::ArgVal;
 use super::expr::{set_insert, sized};
 use super::stream::Source;
-use super::{Flow, Interp, MOST_ITEMS, Run, as_int, crash, unsupported};
+use super::{Flow, Interp, MOST_ITEMS, Run, as_int, crash, past_budget, unsupported};
 use crate::text;
 use crate::value::{Cap, Held, Text, Value};
 
@@ -349,7 +349,7 @@ impl Interp {
             Value::List(items) | Value::Tuple(items) | Value::Set(items) => items.len(),
             Value::Dict(pairs) => pairs.len(),
             Value::Table(table) => table.len(),
-            Value::Cap(Cap::Args) => 0,
+            Value::Cap(Cap::Args(given)) => given.len(),
             Value::Instance(instance) => match self.program.method(&instance.ty, "len") {
                 Some(def) => {
                     let receiver = super::calls::Receiver::Value(Value::Instance(instance));
@@ -393,7 +393,7 @@ impl Interp {
         self.each_in(arg, span, &mut |_, item| {
             all.push(item);
             if all.len() > MOST_ITEMS {
-                return unsupported("ran too long: too many items");
+                return past_budget("ran too long: too many items");
             }
             Ok(true)
         })?;
@@ -595,7 +595,7 @@ fn range(first: i64, end: i64, by: i64, span: Span) -> Run<Value> {
     };
     let count = usize::try_from(count.max(0)).unwrap_or(usize::MAX);
     if count > MOST_ITEMS {
-        return unsupported("ran too long: a range too long");
+        return past_budget("ran too long: a range too long");
     }
     let mut items = Vec::with_capacity(count);
     let mut at = i128::from(first);

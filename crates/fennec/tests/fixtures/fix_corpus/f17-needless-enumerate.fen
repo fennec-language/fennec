@@ -1,0 +1,4 @@
+def main(stdout: Stdout):
+    names = ["ash", "vex"]
+    for at, name in enumerate(names):
+        stdout.print(name)

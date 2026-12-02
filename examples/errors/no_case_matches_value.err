@@ -1,7 +1,7 @@
-error: no case matches 3
+error: this `match` doesn't handle every int
  --> examples/errors/no_case_matches_value.fen:2:11
   |
 2 |     match 3:
   |           ^
   |
-  = help: add a case for it, or `case _:` for everything else
+  = help: add `case _:` for the values the cases leave out

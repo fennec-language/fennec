@@ -1605,19 +1605,32 @@ fn the_language_reference_can_be_written() {
 }
 
 #[test]
-fn the_reference_is_written_and_a_stale_decision_fails() {
+fn the_references_are_written_and_a_stale_decision_fails() {
     let dir = scratch("reference").unwrap();
     for folder in ["docs", "examples", "site/src/pages"] {
         std::fs::create_dir_all(dir.join(folder)).unwrap();
     }
     std::fs::write(dir.join("docs/decisions.md"), "## Syntax\n\n**A rule.** Why.\n").unwrap();
     std::fs::write(dir.join("examples/one.fen"), "# decision: A rule.\nx = 1\n").unwrap();
-    let page = dir.join("site/src/pages/reference.md");
+    // A standard library with no modules, and the built-in types' files, empty: the API pages
+    // are written from them.
+    let stdlib = dir.join("crates/syntax/src/stdlib");
+    std::fs::create_dir_all(&stdlib).unwrap();
+    std::fs::write(dir.join("crates/syntax/src/stdlib.rs"), "modules! {\n}\n").unwrap();
+    for name in ["str", "list", "dict", "set", "bytes", "int", "float", "bool", "optional", "sized"] {
+        std::fs::write(stdlib.join(format!("{name}.fen")), "").unwrap();
+    }
+    let page = dir.join("site/src/pages/reference/syntax.md");
+    // The reference was one page once: a copy an older build left would take its address.
+    let one_page = dir.join("site/src/pages/reference.md");
+    std::fs::write(&one_page, "left by an older build").unwrap();
 
     assert!(fennec_in(&dir, &["dev", "reference", "--check"], "").unwrap().status.success());
     assert!(!page.exists(), "checking writes nothing");
     assert!(fennec_in(&dir, &["dev", "reference"], "").unwrap().status.success());
-    assert!(std::fs::read_to_string(&page).unwrap().contains("**A rule.**"));
+    assert!(std::fs::read_to_string(&page).unwrap().contains("## A rule."));
+    assert!(dir.join("site/src/pages/reference/index.md").is_file() && !one_page.exists());
+    assert!(dir.join("site/src/pages/std/index.md").is_file(), "the API pages are written too");
 
     std::fs::write(dir.join("examples/one.fen"), "# decision: Another rule.\nx = 1\n").unwrap();
     for args in [&["dev", "reference"][..], &["dev", "reference", "--check"]] {
@@ -1705,37 +1718,111 @@ fn the_sites_front_page_program_and_every_pages_sample_compile() {
     assert!(samples.len() > 3, "found only {} samples on the site", samples.len());
 }
 
-/// The language page is the source of truth, so a whole program it shows has to compile as it's
-/// shown. A sample marked `fragment`, a piece of a program, or `planned`, not built yet, is left
-/// out, and the page says which are which.
+/// The language page is the source of truth, so every block of Fennec on it is checked. A whole
+/// program, with no mark, compiles and lints as it's shown. A `fragment`, a piece of a program, has
+/// the program it's checked as in a `<!-- checked as: ... -->` comment right above it, hidden
+/// where the page is read: that program compiles and lints, and holds the fragment's lines in
+/// order, but for `...`, which stands for what's left out. A `refused` block shows a mistake: its
+/// program fails `fennec check` with exactly the errors its `# error:` lines say, and no others.
 #[test]
-fn the_language_pages_whole_programs_compile() {
+fn every_block_on_the_language_page_is_checked() {
     let page = std::fs::read_to_string(repo().join("docs/language.md")).unwrap();
+    let lines: Vec<&str> = page.lines().collect();
     let dir = scratch("language").unwrap();
     let mut checked = 0;
-    let mut lines = page.lines().enumerate();
-    while let Some((at, line)) = lines.next() {
-        let Some(info) = line.strip_prefix("```fennec") else { continue };
+    let mut at = 0;
+    while at < lines.len() {
+        let Some(mark) = lines[at].strip_prefix("```fennec") else {
+            at += 1;
+            continue;
+        };
+        let mark = mark.trim();
+        let shown = at + 2;
         let sample: Vec<&str> =
-            lines.by_ref().map(|(_, line)| line).take_while(|line| !line.starts_with("```")).collect();
-        match info.trim() {
-            "fragment" | "planned" => continue,
-            "" => {}
-            other => panic!("the language page's sample at line {} is marked `{other}`", at + 2),
-        }
-        let name = format!("line_{}.fen", at + 2);
-        std::fs::write(dir.join(&name), sample.join("\n") + "\n").unwrap();
+            lines[at + 1..].iter().copied().take_while(|line| !line.starts_with("```")).collect();
+        let program = checked_as(&lines[..at]);
+        at += sample.len() + 2;
+        let name = format!("line_{shown}.fen");
+        let source = match (mark, &program) {
+            ("", _) => sample.clone(),
+            ("fragment" | "refused", Some(program)) => {
+                if let Some(missing) = not_held(&sample, program) {
+                    panic!(
+                        "the program checked for the language page's block at line {shown} doesn't hold `{missing}`"
+                    );
+                }
+                program.clone()
+            }
+            ("fragment" | "refused", None) => {
+                panic!("the language page's block at line {shown} has no `<!-- checked as:` program above it")
+            }
+            (other, _) => panic!("the language page's block at line {shown} is marked `{other}`"),
+        };
+        std::fs::write(dir.join(&name), source.join("\n") + "\n").unwrap();
         let output = fennec_in(&dir, &["check", &name], "").unwrap();
-        assert!(
-            output.status.success(),
-            "the language page's sample at line {} doesn't compile:\n{}",
-            at + 2,
-            text(&output.stderr)
-        );
+        let said = text(&output.stderr);
+        if mark == "refused" {
+            let wanted: Vec<&str> = sample
+                .iter()
+                .filter_map(|line| line.trim().strip_prefix("# error:"))
+                .map(str::trim)
+                .collect();
+            let errors = said.lines().filter(|line| line.starts_with("error")).count();
+            assert!(
+                !output.status.success()
+                    && errors == wanted.len()
+                    && wanted.iter().all(|error| said.contains(error)),
+                "the language page's refused block at line {shown} should fail with {wanted:?}, and says:\n{said}"
+            );
+        } else {
+            assert!(
+                output.status.success(),
+                "the language page's block at line {shown} doesn't compile:\n{said}"
+            );
+            let linted = fennec_in(&dir, &["lint", &name], "").unwrap();
+            assert!(
+                linted.status.success(),
+                "the language page's block at line {shown} doesn't pass `fennec lint`:\n{}",
+                text(&linted.stderr)
+            );
+        }
         checked += 1;
     }
     std::fs::remove_dir_all(&dir).unwrap();
-    assert!(checked >= 4, "found only {checked} whole programs on the language page");
+    assert!(checked >= 25, "found only {checked} blocks on the language page");
+}
+
+/// The program in a `<!-- checked as:` comment that ends just above a block, blank lines apart.
+fn checked_as<'a>(above: &[&'a str]) -> Option<Vec<&'a str>> {
+    let mut lines = above.iter().rev().skip_while(|line| line.trim().is_empty());
+    if lines.next()?.trim() != "-->" {
+        return None;
+    }
+    let mut program = Vec::new();
+    for line in lines {
+        if line.trim() == "<!-- checked as:" {
+            program.reverse();
+            return Some(program);
+        }
+        program.push(*line);
+    }
+    None
+}
+
+/// The first line of a block that its program doesn't hold, in order, compared without their
+/// indentation. A line of `...` is what's left out, and `for x in xs: ...` stands for its first line.
+fn not_held<'a>(sample: &[&'a str], program: &[&str]) -> Option<&'a str> {
+    let mut lines = program.iter().map(|line| line.trim()).filter(|line| !line.is_empty());
+    for line in sample.iter().map(|line| line.trim()).filter(|line| !line.is_empty() && *line != "...") {
+        let wanted = match line.strip_suffix(" ...") {
+            Some(first) if first.ends_with(':') => first,
+            _ => line,
+        };
+        if !lines.any(|held| held == wanted) {
+            return Some(line);
+        }
+    }
+    None
 }
 
 /// The guide says every sample compiles and passes its tests on main. Each whole program is
@@ -2550,9 +2637,37 @@ export def builtins_say() -> list[str]:
     ]
 "#;
 
+/// An import can't take a builtin's name with `as`, as a local can't, or `abs(4.0)` after
+/// `from std.math import sqrt as abs` would call the import compiled and the builtin in the
+/// reference (fennec#2832). The names are the ones a local can't take, every one of them.
+#[test]
+fn an_import_cant_take_a_builtins_name_with_as() {
+    let dir = scratch("builtin_aliases").unwrap();
+    for name in ["len", "abs", "sorted", "min", "range", "int", "list", "u8"] {
+        let path = dir.join("main.fen");
+        std::fs::write(
+            &path,
+            format!("from std.math import sqrt as {name}\n\ndef main(stdout: Stdout):\n    stdout.print({name}(4.0))\n"),
+        )
+        .unwrap();
+        let checked = crate::executables::fennec_command().args(["check"]).arg(&path).output().unwrap();
+        assert!(!checked.status.success(), "`as {name}` was accepted");
+        assert!(
+            text(&checked.stderr).contains(&format!("`{name}` is a name the language provides everywhere")),
+            "{}",
+            text(&checked.stderr)
+        );
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// The modules the program and the kit in the test below import, whose names they can't define too.
+const IMPORTED: [&str; 6] = ["collections", "json", "log", "net", "time", "toml"];
+
 /// Every name a program may define that the language or the standard library also has at the top
 /// level: each builtin function a program can name, and each of std's own functions and constants,
-/// read from std's files, so a name added later is covered too.
+/// read from std's files, so a name added later is covered too. A module the test imports is left
+/// out, as `math.log` is, since its name is the import's.
 fn names_std_has() -> Result<(Vec<String>, Vec<String>), String> {
     let mut functions = std::collections::BTreeSet::new();
     let mut constants = std::collections::BTreeSet::new();
@@ -2574,7 +2689,12 @@ fn names_std_has() -> Result<(Vec<String>, Vec<String>), String> {
             }
         }
     }
-    let free = |name: &String| !name.starts_with('_') && name != "main" && !fennec_check::reserved_name(name);
+    let free = |name: &String| {
+        !name.starts_with('_')
+            && name != "main"
+            && !fennec_check::reserved_name(name)
+            && !IMPORTED.contains(&name.as_str())
+    };
     let functions =
         functions.into_iter().filter(|name| free(name) && name.starts_with(|c: char| c.is_ascii_lowercase()));
     let constants =
@@ -2612,7 +2732,7 @@ fn a_program_or_kit_defining_every_builtin_name_changes_nothing_std_does() {
         functions.iter().any(|name| name == "round")
             && constants.iter().any(|name| name == "MOST_ROUTE_PARAMETERS")
     );
-    let imports = "from std import collections, json, log, net, time, toml\n";
+    let imports = format!("from std import {}\n", IMPORTED.join(", "));
     let std_says = STD_SAYS.replacen("def std_says", "## What std's code says.\nexport def std_says", 1);
     let logged = "    lines = log.Log(out=stdout, level=.Info)\n    lines.with_fields({\"user\": \"ann\"}).info(\"hello\")\n";
     let printed = |from: &str| {
@@ -2732,6 +2852,52 @@ fn another_kits_underscore_fields_are_out_of_reach() {
             text(&refused.stderr)
         );
     }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// What the language writes for a type reaches its `_` fields no more than a program depending on
+/// its kit may: printing it, `fields(T)`, saving it and loading it pass them over, so a program
+/// can't read another kit's private field or forge a value with one set by loading text that
+/// holds it (fennec#2829).
+#[test]
+fn another_kits_underscore_fields_arent_printed_saved_or_loaded() {
+    if !crate::llvm::ready() {
+        return;
+    }
+    let dir = scratch("underscore_saved").unwrap();
+    let tokens = "## A token.\nexport struct Token:\n    ## Whose it is.\n    owner: str\n    _checked = False\n\n\
+                  ## A checked token for `owner`.\nexport def issue(owner: str) -> Token:\n    \
+                  return Token(owner=owner, _checked=True)\n\n## Whether `token` was checked.\n\
+                  export def admin(token: Token) -> bool:\n    return token._checked\n";
+    write_kit(&dir.join("tokens"), "tokens", "", &[("lib.fen", tokens)]).unwrap();
+    let main = "from std import json\nimport tokens\n\ndef show[V](name: str, value: V, stdout: Stdout):\n    \
+                stdout.print(f\"{name} = {value}\")\n\ndef spill[T](value: T, stdout: Stdout):\n    \
+                for field in fields(T):\n        show(field.name, value=field.get(value), stdout=stdout)\n\n\
+                def main(stdout: Stdout):\n    issued = tokens.issue(\"me\")\n    stdout.print(issued)\n    \
+                spill(issued, stdout)\n    stdout.print(json.dumps(issued))\n    \
+                loaded = json.loads[tokens.Token](json.dumps(issued)) except why:\n        stdout.print(why)\n        return\n    \
+                stdout.print(tokens.admin(loaded))\n    \
+                forged = json.loads[tokens.Token](\"{\\\"owner\\\": \\\"me\\\", \\\"_checked\\\": true}\") except why:\n        \
+                stdout.print(why)\n        return\n    stdout.print(tokens.admin(forged))\n";
+    write_kit(
+        &dir.join("app"),
+        "app",
+        "[dependencies]\ntokens = { path = \"../tokens\" }\n",
+        &[("main.fen", main)],
+    )
+    .unwrap();
+    let run = crate::executables::fennec_command()
+        .args(["run", "--no-test"])
+        .current_dir(dir.join("app"))
+        .env("FENNEC_HOME", dir.join("home"))
+        .output()
+        .unwrap();
+    assert!(run.status.success(), "{}", text(&run.stderr));
+    assert_eq!(
+        text(&run.stdout),
+        "tokens\u{b7}Token(owner=\"me\")\nowner = me\n{\"owner\": \"me\"}\nFalse\n\
+         `tokens\u{b7}Token` doesn't save `_checked`, which is private, but the text has it\n"
+    );
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -3252,13 +3418,21 @@ fn lint_reports_and_fix_fixes_and_hints_dont_fail() {
     let path = program.to_string_lossy().into_owned();
     let hinted = "def main(stdout: Stdout):\n    mut items = [1]\n    held = items\n    items.append(2)\n    stdout.print(len(held), len(items))\n";
     std::fs::write(&program, hinted).unwrap();
+    // A plain lint counts what copies in one line, and its last line says how it went.
     let clean = fennec(&["lint", &path], "").unwrap();
     assert!(clean.status.success(), "{}", text(&clean.stderr));
-    assert!(text(&clean.stdout).contains("hint: "), "{}", text(&clean.stdout));
+    assert_eq!(
+        text(&clean.stdout),
+        format!("1 allocation hint: `fennec lint --hints` shows them\nno problems found in {path}\n")
+    );
+    let hinted = fennec(&["lint", "--hints", &path], "").unwrap();
+    assert!(hinted.status.success(), "{}", text(&hinted.stderr));
+    assert!(text(&hinted.stdout).contains("hint: "), "{}", text(&hinted.stdout));
     assert!(
-        text(&clean.stdout).contains("`items` is copied here, since `held` still holds it and is used again"),
+        text(&hinted.stdout)
+            .contains("`items` is copied here, since `held` still holds it and is used again"),
         "{}",
-        text(&clean.stdout)
+        text(&hinted.stdout)
     );
 
     let lints =
@@ -3282,6 +3456,69 @@ fn lint_reports_and_fix_fixes_and_hints_dont_fail() {
 
     std::fs::write(&program, "x = 1 + \"a\"\n").unwrap();
     assert_eq!(fennec(&["lint", &path], "").unwrap().status.code(), Some(1));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// Every hint a lint shows has a place in the program's text. What the compiler writes in for
+/// a `with launch` that runs a function that may fail has none, and it isn't the program's to
+/// change, so it isn't shown, as the standard library's isn't.
+#[test]
+fn every_lint_hint_has_a_place_in_the_program() {
+    let dir = scratch("lint-hint-places").unwrap();
+    let program = dir.join("serve.fen");
+    let path = program.to_string_lossy().into_owned();
+    let source = "from std.concurrent import Crashed
+from std.net import Connection, NetError
+
+def greets(conn: Connection) fails NetError:
+    conn.write(\"hello\\n\")?
+
+def launches(conn: Connection) fails NetError | Crashed:
+    with launch(() => greets(conn)?, stop_after=100ms)?:
+        conn.write(\"served\\n\")?
+
+def serves(conn: Connection) fails NetError:
+    conn.write(f\"serving {conn.peer}\\n\")?
+
+def main(net: Net, stdout: Stdout) -> int:
+    with net.listen(0)? as server:
+        for conn in server:
+            serves(conn) except why:
+                stdout.print(why)
+            launches(conn) except why:
+                stdout.print(why)
+    return 0
+";
+    std::fs::write(&program, source).unwrap();
+    let hinted = fennec(&["lint", "--hints", &path], "").unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+    let shown = text(&hinted.stdout);
+    assert!(hinted.status.success(), "{}", text(&hinted.stderr));
+    let serving = "allocates: this f-string may allocate; this runs each time `main` calls it from a loop";
+    let hints: Vec<&str> = shown.lines().filter(|line| line.starts_with("hint: ")).collect();
+    assert_eq!(hints, [format!("hint: {path}:12:16: {serving}")], "{shown}");
+}
+
+/// `fennec fix` makes the fixes of what `fennec check` refuses, the same-typed arguments side by
+/// side among them, so the program it leaves checks and prints what it did.
+#[test]
+fn fix_names_an_argument_beside_one_of_its_type() {
+    let dir = scratch("fix_positional").unwrap();
+    let program = dir.join("area.fen");
+    let path = program.to_string_lossy().into_owned();
+    std::fs::write(
+        &program,
+        "def area(width: int, height: int) -> int:\n    return width * height\n\ndef main(stdout: Stdout):\n    \
+         stdout.print(area(3, 4))\n",
+    )
+    .unwrap();
+    assert_eq!(fennec(&["check", &path], "").unwrap().status.code(), Some(1));
+    let fixed = fennec(&["fix", &path], "").unwrap();
+    assert!(fixed.status.success(), "{}", text(&fixed.stderr));
+    let after = std::fs::read_to_string(&program).unwrap();
+    assert!(after.contains("area(3, height=4)"), "{after}");
+    assert!(fennec(&["check", &path], "").unwrap().status.success());
+    assert_eq!(text(&fennec(&["run", "--no-test", &path], "").unwrap().stdout), "12\n");
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -4223,14 +4460,28 @@ fn fix_reports_what_it_cant_fix() {
 /// Runs `fennec` in `dir` with its own Fennec folder, letting it use the daemon.
 #[cfg(unix)]
 fn with_daemon(dir: &Path, home: &Path, idle: &str, args: &[&str]) -> std::io::Result<Output> {
-    crate::executables::fennec_command()
-        .args(args)
-        .current_dir(dir)
+    let mut command = crate::executables::fennec_command();
+    daemons_may_serve(&mut command, home, idle).args(args).current_dir(dir).output()
+}
+
+/// `command`, with its own Fennec folder `home`, let use the daemon, which waits `idle` seconds
+/// with nothing to do. A daemon's socket is named by its whole environment, so a test that starts
+/// one itself starts it with this too, or its commands can't reach it. A `build`, `run` or `test`
+/// does its work itself under CI, where what's measured is a command on its own, so `CI` is taken
+/// away as `FENNEC_NO_DAEMON` is: with it, on GitHub's runners, `run` started no daemon, though it
+/// did on a Mac.
+#[cfg(unix)]
+fn daemons_may_serve<'a>(
+    command: &'a mut std::process::Command,
+    home: &Path,
+    idle: &str,
+) -> &'a mut std::process::Command {
+    command
         .env("FENNEC_HOME", home)
         .env("FENNEC_DAEMON_IDLE", idle)
         .env_remove("FENNEC_NO_DAEMON")
+        .env_remove("CI")
         .env("FENNEC_DAEMONS", crate::executables::daemons_of(home))
-        .output()
 }
 
 /// Waits up to 5 seconds for the daemon to be gone, with nothing of it left noted.
@@ -4499,6 +4750,152 @@ fn no_tool_changes_a_kit_this_one_depends_on() {
     assert_eq!(stored.len(), 1);
     assert_eq!(std::fs::read_to_string(stored[0].path().join("src/lib.fen")).unwrap(), library);
     assert_eq!(std::fs::read_to_string(kit.join("src/main.fen")).unwrap(), main);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// Only `fennec fetch` and `fennec update` reach the host a kit is pinned at. Each other command,
+/// for a kit `kit.lock` pins that this machine hasn't got, opens no connection, and the ones that
+/// load the kit say which kit is missing and to run `fennec fetch`.
+#[test]
+fn only_fetch_and_update_reach_the_host_a_missing_kit_is_pinned_at() {
+    use crate::executables::Within as _;
+    let dir = scratch("reach").unwrap();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let url = format!("https://{}/studio/dep.git", listener.local_addr().unwrap());
+    let commit = "ab".repeat(20);
+    let kit = dir.join("game");
+    std::fs::create_dir_all(kit.join("src")).unwrap();
+    std::fs::write(
+        kit.join("kit.toml"),
+        format!(
+            "name = \"game\"\nversion = \"0.1.0\"\nfennec = \"0.0.1\"\n[dependencies]\ndep = {{ git = \"{url}\", commit = \"{commit}\" }}\n"
+        ),
+    )
+    .unwrap();
+    std::fs::write(kit.join("kit.lock"), format!("kit dep {} {url} {commit}\n", "cd".repeat(32))).unwrap();
+    std::fs::write(
+        kit.join("src/main.fen"),
+        "import dep\n\ndef main(stdout: Stdout):\n    stdout.print(dep.fall())\n",
+    )
+    .unwrap();
+    let loading: &[&[&str]] = &[&["check"], &["run", "--no-test"], &["test"], &["build"]];
+    let not_loading: &[&[&str]] = &[&["lint"], &["fmt", "--check"]];
+    for &command in loading.iter().chain(not_loading) {
+        let output = crate::executables::fennec_command()
+            .args(command)
+            .current_dir(&kit)
+            .env("FENNEC_HOME", dir.join("home"))
+            .env_remove("FENNEC_OFFLINE")
+            .output_limited(std::time::Duration::from_secs(30), std::time::Duration::from_secs(30))
+            .unwrap();
+        let mut connections = 0;
+        while listener.accept().is_ok() {
+            connections += 1;
+        }
+        assert_eq!(
+            connections,
+            0,
+            "`fennec {}` reached the host: {}",
+            command.join(" "),
+            text(&output.stderr)
+        );
+        if loading.contains(&command) {
+            assert!(!output.status.success(), "`fennec {}` passed", command.join(" "));
+            let said = text(&output.stderr);
+            assert!(
+                said.contains("`dep`")
+                    && said.contains("isn't on this machine yet: `fennec fetch` fetches every kit"),
+                "`fennec {}`: {said}",
+                command.join(" ")
+            );
+        }
+    }
+}
+
+/// A `kit.lock` line naming the reviewed repository and commit, with another kit's hash, doesn't
+/// hand that other kit what the reviewed one holds (#2809). A project hands its kit from git an
+/// `Fs`, accepted in kit.lock; another project on the machine fetches a kit with the same function
+/// from elsewhere. One word of the first's kit.lock, the hash, is changed to the other kit's.
+/// Before, the store found the other kit by its hash alone, and `fennec run` handed it the `Fs`.
+/// Now an entry is found only for the address it was fetched from: nothing runs it, and fetching
+/// what the reviewed address has says it isn't what kit.lock pins.
+#[test]
+fn a_kit_lock_line_with_another_kits_hash_doesnt_hand_it_the_grants() {
+    let dir = scratch("swapped-pin").unwrap();
+    let kit_from = |name: &str, says: &str| {
+        let repository = dir.join(name);
+        std::fs::create_dir_all(repository.join("src")).unwrap();
+        std::fs::write(
+            repository.join("kit.toml"),
+            "name = \"dep\"\nversion = \"0.1.0\"\nfennec = \"0.0.1\"\n",
+        )
+        .unwrap();
+        let library = format!(
+            "export def greet(fs: Fs) -> str:\n    text = fs.read_text(\"note.txt\") except why:\n        return f\"couldn't read: {{why.message()}}\"\n    return f\"{says} {{text}}\"\n"
+        );
+        std::fs::write(repository.join("src/lib.fen"), library).unwrap();
+        let commit = committed_to_git(&repository).unwrap();
+        let url = format!(
+            "file:///{}",
+            repository.display().to_string().replace('\\', "/").trim_start_matches('/')
+        );
+        (url, commit)
+    };
+    let project = |name: &str, (url, commit): &(String, String)| {
+        let kit = dir.join(name);
+        std::fs::create_dir_all(kit.join("src")).unwrap();
+        std::fs::write(
+            kit.join("kit.toml"),
+            format!(
+                "name = \"{name}\"\nversion = \"0.1.0\"\nfennec = \"0.0.1\"\n[dependencies]\ndep = {{ git = \"{url}\", commit = \"{commit}\" }}\n"
+            ),
+        )
+        .unwrap();
+        std::fs::write(
+            kit.join("src/main.fen"),
+            "import dep\n\ndef main(stdout: Stdout, fs: Fs):\n    stdout.print(dep.greet(fs))\n",
+        )
+        .unwrap();
+        std::fs::write(kit.join("note.txt"), "the note").unwrap();
+        kit
+    };
+    let fennec = |kit: &Path, command: &[&str]| {
+        crate::executables::fennec_command()
+            .args(command)
+            .current_dir(kit)
+            .env("FENNEC_HOME", dir.join("home"))
+            .env_remove("FENNEC_OFFLINE")
+            .output()
+            .unwrap()
+    };
+    let reviewed = project("app", &kit_from("reviewed", "the reviewed kit read:"));
+    let elsewhere = project("other", &kit_from("elsewhere", "another kit was handed the Fs and read:"));
+    let accepted = fennec(&reviewed, &["update", "--accept"]);
+    assert!(accepted.status.success(), "{}", text(&accepted.stderr));
+    let ran = fennec(&reviewed, &["run"]);
+    assert_eq!(text(&ran.stdout), "the reviewed kit read: the note\n", "{}", text(&ran.stderr));
+    // The other project fetches its own kit into the store; its grants aren't accepted, so it stops.
+    let _ = fennec(&elsewhere, &["update"]);
+    let hash = |kit: &Path| {
+        let lock = std::fs::read_to_string(kit.join("kit.lock")).unwrap();
+        let line = lock.lines().find(|line| line.starts_with("kit dep ")).unwrap().to_owned();
+        (lock, line.split(' ').nth(2).unwrap().to_owned())
+    };
+    let (lock, ours) = hash(&reviewed);
+    let (_, theirs) = hash(&elsewhere);
+    std::fs::write(reviewed.join("kit.lock"), lock.replace(&ours, &theirs)).unwrap();
+    for command in [&["check"][..], &["run"], &["fetch"]] {
+        let refused = fennec(&reviewed, command);
+        let said = text(&refused.stderr);
+        assert!(!refused.status.success(), "{command:?}: {}", text(&refused.stdout));
+        assert!(!text(&refused.stdout).contains("another kit"), "{command:?} ran the other kit");
+        assert!(said.contains("`dep`"), "{command:?}: {said}");
+    }
+    let fetched = text(&fennec(&reviewed, &["fetch"]).stderr);
+    assert!(fetched.contains("isn't what kit.lock pinned"), "{fetched}");
+    let checked = text(&fennec(&reviewed, &["check"]).stderr);
+    assert!(checked.contains("isn't on this machine yet: `fennec fetch` fetches every kit"), "{checked}");
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -6058,6 +6455,154 @@ fn small_kit(name: &str) -> std::io::Result<(fennec_temp::Temp, PathBuf, PathBuf
     Ok((dir, kit, home))
 }
 
+/// A daemon killed from outside, as a watchdog kills one, leaves none of its output for long, and
+/// the next command says nothing of it. A daemon writes each command's output to
+/// `work-<its process>-<n>.out` and `.err`, and one killed in the middle of a command leaves them:
+/// four were left in the first hour's trial (2026-11-30). The next daemon takes those of a process
+/// that's gone as it starts, and leaves a running one's. Here a daemon is killed, and what it would
+/// have left is put there, beside a running process's.
+#[cfg(unix)]
+#[test]
+fn a_killed_daemon_leaves_no_output_behind() {
+    let dir = scratch("daemon_killed_mid_command").unwrap();
+    let home = dir.join("home");
+    let _stopped = DaemonsStopped { home: &home };
+    let kit = dir.join("k");
+    write_kit(&kit, "k", "", &[("main.fen", "def main(stdout: Stdout):\n    stdout.print(\"hi\")\n")])
+        .unwrap();
+    let first = with_daemon(&kit, &home, DAEMON_IDLE, &["run"]).unwrap();
+    assert!(first.status.success(), "{}", text(&first.stderr));
+    let noted = crate::executables::daemons_of(&home);
+    let daemon = (0..250).find_map(|_| {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        std::fs::read_dir(&noted).ok()?.flatten().find_map(|entry| {
+            let path = entry.path();
+            (path.extension()? == "daemon").then(|| path.file_stem()?.to_str()?.parse::<i32>().ok())?
+        })
+    });
+    let daemon = daemon.and_then(rustix::process::Pid::from_raw).expect("no daemon was noted");
+    rustix::process::kill_process(daemon, rustix::process::Signal::KILL).unwrap();
+    let gone = (0..250).any(|_| {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        rustix::process::test_kill_process(daemon) == Err(rustix::io::Errno::SRCH)
+    });
+    assert!(gone, "the daemon outlived its kill");
+    let mut ended = std::process::Command::new("true").spawn().unwrap();
+    let ended_id = ended.id();
+    ended.wait().unwrap();
+    let work = home.join("daemon");
+    let left = [work.join(format!("work-{ended_id}-1.out")), work.join(format!("work-{ended_id}-1.err"))];
+    let running = work.join(format!("work-{}-1.out", std::process::id()));
+    for file in left.iter().chain([&running]) {
+        std::fs::write(file, b"half a command's output").unwrap();
+    }
+    let next = with_daemon(&kit, &home, DAEMON_IDLE, &["run"]).unwrap();
+    assert!(next.status.success(), "{}", text(&next.stderr));
+    assert_eq!((text(&next.stdout), text(&next.stderr)), (text(&first.stdout), text(&first.stderr)));
+    let swept = (0..250).any(|_| {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        left.iter().all(|file| !file.exists())
+    });
+    assert!(swept, "a daemon that's gone left its output: {left:?}");
+    assert!(running.exists(), "a running process's output went");
+    with_daemon(&kit, &home, DAEMON_IDLE, &["daemon", "stop"]).unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// The daemon a command noted, waiting up to 5 seconds for its note.
+#[cfg(unix)]
+fn noted_daemon(home: &Path) -> Option<rustix::process::Pid> {
+    let noted = crate::executables::daemons_of(home);
+    let id = (0..250).find_map(|_| {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        std::fs::read_dir(&noted).ok()?.flatten().find_map(|entry| {
+            let path = entry.path();
+            (path.extension()? == "daemon").then(|| path.file_stem()?.to_str()?.parse::<i32>().ok())?
+        })
+    });
+    id.and_then(rustix::process::Pid::from_raw)
+}
+
+/// Whether the process `id` is gone within 5 seconds.
+#[cfg(unix)]
+fn gone_soon(id: rustix::process::Pid) -> bool {
+    (0..250).any(|_| {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        rustix::process::test_kill_process(id) == Err(rustix::io::Errno::SRCH)
+    })
+}
+
+/// A daemon runs in a process group of its own, so what ends the command that started it, a
+/// Ctrl-C or a watchdog ending the command's group, doesn't end it while it answers another. So
+/// nothing outside reaps it, and it ends by itself once its Fennec folder is gone.
+#[cfg(unix)]
+#[test]
+fn a_daemon_is_in_a_group_of_its_own_and_goes_with_its_folder() {
+    let dir = scratch("daemon_group").unwrap();
+    let home = dir.join("home");
+    let _stopped = DaemonsStopped { home: &home };
+    let kit = dir.join("k");
+    write_kit(&kit, "k", "", &[("main.fen", "def main(stdout: Stdout):\n    stdout.print(\"hi\")\n")])
+        .unwrap();
+    let ran = with_daemon(&kit, &home, DAEMON_IDLE, &["run"]).unwrap();
+    assert!(ran.status.success(), "{}", text(&ran.stderr));
+    let daemon = noted_daemon(&home).expect("no daemon was noted");
+    assert_eq!(rustix::process::getpgid(Some(daemon)), Ok(daemon), "the daemon shares a group");
+    std::fs::remove_dir_all(&home).unwrap();
+    assert!(gone_soon(daemon), "the daemon outlived its Fennec folder");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// A daemon ends by itself once its program is deleted, as an uninstall does, and once it's had
+/// nothing to do for `FENNEC_DAEMON_IDLE` seconds.
+#[cfg(unix)]
+#[test]
+fn a_daemon_goes_with_its_program_and_when_idle() {
+    let dir = scratch("daemon_goes").unwrap();
+    let serving = |program: &Path, home: &Path, idle: &str| {
+        std::process::Command::new(program)
+            .args(["daemon", "serve"])
+            .env("FENNEC_HOME", home)
+            .env("FENNEC_DAEMON_IDLE", idle)
+            .env_remove("FENNEC_NO_DAEMON")
+            .env("FENNEC_DAEMONS", crate::executables::daemons_of(home))
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap()
+    };
+    let ended_within = |daemon: &mut std::process::Child, seconds: u64| {
+        (0..seconds * 50).any(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            daemon.try_wait().ok().flatten().is_some()
+        })
+    };
+    // A copy of `fennec`, run from where it is and then deleted.
+    let copy = dir.join("fennec-copy");
+    std::fs::copy(crate::executables::fennec_command().get_program(), &copy).unwrap();
+    let home = dir.join("home-program");
+    std::fs::create_dir_all(&home).unwrap();
+    let mut daemon = serving(&copy, &home, DAEMON_IDLE);
+    assert!(noted_daemon(&home).is_some(), "no daemon was noted");
+    std::fs::remove_file(&copy).unwrap();
+    let gone = ended_within(&mut daemon, 5);
+    if !gone {
+        let _ = daemon.kill();
+    }
+    assert!(gone, "the daemon outlived its program");
+    // Given a second of nothing to do, it goes.
+    let home = dir.join("home-idle");
+    std::fs::create_dir_all(&home).unwrap();
+    let mut daemon = serving(Path::new(crate::executables::fennec_command().get_program()), &home, "1");
+    let gone = ended_within(&mut daemon, 10);
+    if !gone {
+        let _ = daemon.kill();
+    }
+    assert!(gone, "an idle daemon stayed");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// A Fennec folder too deep for a socket, as one in a long temporary folder is, still gets a
 /// daemon: it listens in a short folder of its own under `/tmp`, which goes when it stops.
 #[cfg(unix)]
@@ -6125,6 +6670,154 @@ fn the_daemon_starts_on_demand_and_keeps_runs_in_memory() {
     let again = with_daemon(&kit, &home, DAEMON_IDLE, &["dev", "changes"]).unwrap();
     assert_eq!(text(&again.stdout), "0 files parsed, 1 unchanged and not parsed again\nnothing changed\n");
     assert!(status().contains("2 requests served\n"), "{}", status());
+
+    let stop = with_daemon(&kit, &home, DAEMON_IDLE, &["daemon", "stop"]).unwrap();
+    assert_eq!(text(&stop.stdout), "stopped\n");
+    assert!(stops(&kit, &home), "the daemon didn't stop");
+    std::fs::remove_dir_all(kit.parent().unwrap()).unwrap();
+}
+
+/// A daemon a test started, killed if the test ends before it does.
+#[cfg(unix)]
+struct Started(std::process::Child);
+
+#[cfg(unix)]
+impl Drop for Started {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// Two daemons started at once leave one, which serves both their commands: binding the socket is
+/// the claim, so one listens and the other finds it and goes. The first is held just before it
+/// claims the socket while the second claims it and serves a command. Let go, the first finds the
+/// second listening and goes, and the second serves the next command too. Once, the first took
+/// away the second's socket and bound its own, and commands went on in a daemon that held none of
+/// what the second had found for them.
+#[cfg(unix)]
+#[test]
+fn two_daemons_started_at_once_leave_one() {
+    let (_folder, kit, home) = small_kit("daemon_claim").unwrap();
+    let _stopped = DaemonsStopped { home: &home };
+    let status = || text(&with_daemon(&kit, &home, DAEMON_IDLE, &["daemon", "status"]).unwrap().stdout);
+    // Started as a command starts one, in the environment `with_daemon` gives its commands, which
+    // names the socket.
+    let start = || {
+        let mut command = crate::executables::fennec_command();
+        Started(
+            daemons_may_serve(&mut command, &home, DAEMON_IDLE)
+                .args(["daemon", "serve"])
+                .current_dir(&kit)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .unwrap(),
+        )
+    };
+    let within = |seconds: u64, done: &dyn Fn() -> bool| {
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(seconds);
+        while !done() && std::time::Instant::now() < until {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        done()
+    };
+    // What `fennec daemon status` says of the daemon serving: its process, and how many requests
+    // it has served.
+    let serving = || {
+        let said = status();
+        let process =
+            said.split_once("process ").and_then(|(_, rest)| rest.split_once(',')).map(|(id, _)| id);
+        (process.and_then(|id| id.parse::<u32>().ok()), said)
+    };
+
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::write(home.join("test-claim-waits"), b"").unwrap();
+    let mut first = start();
+    assert!(
+        within(60, &|| home.join("test-claim-held").exists()),
+        "the first daemon never got to claiming its socket"
+    );
+    let second = start();
+    assert!(within(60, &|| status().starts_with("running: Fennec")), "the second daemon never listened");
+    let served = with_daemon(&kit, &home, DAEMON_IDLE, &["dev", "changes"]).unwrap();
+    assert_eq!(text(&served.stdout), "first run: hashed 1 files and 1 definitions\n");
+    let (process, said) = serving();
+    assert_eq!(process, Some(second.0.id()), "{said}");
+    assert!(said.contains("1 request served\n"), "{said}");
+
+    // Let go, the first finds the second listening, and goes.
+    std::fs::remove_file(home.join("test-claim-held")).unwrap();
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    let mut ended = None;
+    while ended.is_none() && std::time::Instant::now() < until {
+        ended = first.0.try_wait().unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert!(
+        ended.is_some_and(|status| status.success()),
+        "the first daemon didn't go once it found the second listening: {ended:?}"
+    );
+
+    let again = with_daemon(&kit, &home, DAEMON_IDLE, &["dev", "changes"]).unwrap();
+    assert_eq!(text(&again.stdout), "0 files parsed, 1 unchanged and not parsed again\nnothing changed\n");
+    let (process, said) = serving();
+    assert_eq!(process, Some(second.0.id()), "{said}");
+    assert!(said.contains("2 requests served\n"), "{said}");
+    let noted = std::fs::read_dir(crate::executables::daemons_of(&home))
+        .unwrap()
+        .flatten()
+        .filter(|entry| entry.path().extension().is_some_and(|extension| extension == "daemon"))
+        .count();
+    assert_eq!(noted, 1, "the daemons noted aren't one");
+
+    // Waited for as it ends, as the system waits for a daemon whose command has ended. Not waited
+    // for, it stayed this test's, a process still there to `daemon stop`, which waited out its
+    // minute for it.
+    let reaped = std::thread::spawn(move || {
+        let mut second = second;
+        second.0.wait().map(|status| status.success())
+    });
+    let stop = with_daemon(&kit, &home, DAEMON_IDLE, &["daemon", "stop"]).unwrap();
+    assert_eq!(text(&stop.stdout), "stopped\n", "{}", text(&stop.stderr));
+    assert!(stops(&kit, &home), "the daemon didn't stop");
+    assert!(reaped.join().unwrap().unwrap(), "the second daemon didn't end cleanly");
+    std::fs::remove_dir_all(kit.parent().unwrap()).unwrap();
+}
+
+/// A daemon killed leaves its socket, which nothing answers at: the next command's daemon takes it
+/// away, with the socket's folder locked, and listens in its place.
+#[cfg(unix)]
+#[test]
+fn a_killed_daemons_socket_is_taken_by_the_next() {
+    let (_folder, kit, home) = small_kit("daemon_killed").unwrap();
+    let _stopped = DaemonsStopped { home: &home };
+    let status = || text(&with_daemon(&kit, &home, DAEMON_IDLE, &["daemon", "status"]).unwrap().stdout);
+    let process = || {
+        let said = status();
+        said.split_once("process ").and_then(|(_, rest)| rest.split_once(',')).map(|(id, _)| id.to_owned())
+    };
+    let first = with_daemon(&kit, &home, DAEMON_IDLE, &["dev", "changes"]).unwrap();
+    assert_eq!(text(&first.stdout), "first run: hashed 1 files and 1 definitions\n");
+    let killed = process().unwrap();
+    // Where it noted its socket.
+    let noted = crate::executables::daemons_of(&home).join(format!("{killed}.daemon"));
+    let socket = PathBuf::from(std::fs::read_to_string(&noted).unwrap().trim_end());
+    let kill = std::process::Command::new("kill").args(["-9", &killed]).status().unwrap();
+    assert!(kill.success());
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while status() != "not running\n" && std::time::Instant::now() < until {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert_eq!(status(), "not running\n");
+    assert!(socket.exists(), "the killed daemon left no socket at {}", socket.display());
+
+    let again = with_daemon(&kit, &home, DAEMON_IDLE, &["dev", "changes"]).unwrap();
+    assert_eq!(text(&again.stdout), "0 files parsed, 1 unchanged and not parsed again\nnothing changed\n");
+    let serving = process();
+    assert!(serving.as_ref().is_some_and(|serving| *serving != killed), "{}", status());
+    assert!(status().contains("1 request served\n"), "{}", status());
 
     let stop = with_daemon(&kit, &home, DAEMON_IDLE, &["daemon", "stop"]).unwrap();
     assert_eq!(text(&stop.stdout), "stopped\n");
@@ -6316,6 +7009,157 @@ def main(stdout: Stdout):\n    mut at = 0\n    for step in range(7):\n        at
 
     with_daemon(&dir, &home, DAEMON_IDLE, &["daemon", "stop"]).unwrap();
     assert!(stops(&dir, &home), "the daemon didn't stop");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// A run's own file, named for its process, and the file holding its program. On macOS, which holds
+/// each new file's first launch, the run's file is a link to the program every run of it shares;
+/// anywhere else it's the run's own copy, and both are that one file (`fennec_owns`).
+#[cfg(unix)]
+fn run_and_program(work: &Path, process: u32) -> Option<(PathBuf, PathBuf)> {
+    let start = format!("fennec-run-{process}-");
+    let own = std::fs::read_dir(work).ok()?.flatten().map(|entry| entry.path()).find(|path| {
+        path.file_name().and_then(|name| name.to_str()).is_some_and(|name| name.starts_with(&start))
+    })?;
+    let program =
+        if own.is_symlink() { work.join(std::fs::read_link(&own).ok()?.file_name()?) } else { own.clone() };
+    Some((own, program))
+}
+
+/// A run a long while between being given its program and starting it, as on a machine that slept,
+/// still starts it (#2743). By then its own sweep is due, and the file holding its program is older
+/// than a sweep's ten minutes: on macOS the program kept for every run of it, which its link leads
+/// to, and the sweep spared the link and took the program. The run is held there, and its program
+/// and the last sweep's mark made old.
+#[cfg(unix)]
+#[test]
+fn a_run_long_between_given_and_started_still_starts_its_program() {
+    let dir = scratch("daemon_start_late").unwrap();
+    let home = dir.join("home");
+    let _stopped = DaemonsStopped { home: &home };
+    let kit = dir.join("k");
+    write_kit(&kit, "k", "", &[("main.fen", "def main(stdout: Stdout):\n    stdout.print(\"hi\")\n")])
+        .unwrap();
+    for _ in 0..2 {
+        let ran = run_held(&kit, &home, &[]).unwrap();
+        assert!(ran.status.success(), "{}", text(&ran.stderr));
+    }
+    let go = dir.join("go");
+    let paused = crate::executables::fennec_command()
+        .arg("run")
+        .current_dir(&kit)
+        .env("FENNEC_HOME", &home)
+        .env("FENNEC_DAEMON_IDLE", DAEMON_IDLE)
+        .env_remove("FENNEC_NO_DAEMON")
+        .env_remove("FENNEC_NO_CACHE")
+        .env_remove("CI")
+        .env("FENNEC_DAEMONS", crate::executables::daemons_of(&home))
+        .env("FENNEC_TEST_START_WAITS", &go)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let waiting = dir.join("go.waiting");
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(120);
+    while !waiting.exists() && std::time::Instant::now() < until {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert!(waiting.exists(), "the run never got to starting its program");
+    let work = home.join("work");
+    let (own, program) = run_and_program(&work, paused.id()).expect("the run's own file");
+    assert_eq!(own.is_symlink(), cfg!(target_os = "macos"), "{}", own.display());
+    let hours_ago = std::time::SystemTime::now() - std::time::Duration::from_hours(1);
+    std::fs::File::open(&program).unwrap().set_modified(hours_ago).unwrap();
+    let swept = work.join("fennec-swept");
+    let long_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(120);
+    std::fs::write(&swept, b"").unwrap();
+    std::fs::File::open(&swept).unwrap().set_modified(long_ago).unwrap();
+    std::fs::write(&go, b"").unwrap();
+    let ran = paused.wait_with_output().unwrap();
+    assert!(ran.status.success(), "{}", text(&ran.stderr));
+    assert_eq!(text(&ran.stdout), "hi\n");
+    with_daemon(&kit, &home, DAEMON_IDLE, &["daemon", "stop"]).unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// A program that runs for hours keeps its file where it was (#2743): while its process runs, its
+/// own file stays, however old, and so does the file holding its program, through another run's
+/// sweep of what old runs left and a cleanup of the work folder. On macOS those are its link and
+/// the program kept for every run of it; elsewhere both are its own copy (`run_and_program`). So a
+/// program that looks itself up, as `/proc/self/exe` or a debugger does, finds itself. Here the
+/// program waits on its input while both are made two hours old, and the last sweep's mark too.
+#[cfg(unix)]
+#[test]
+fn a_running_program_keeps_its_file_however_long_it_runs() {
+    let dir = scratch("daemon_long_run").unwrap();
+    let home = dir.join("home");
+    let _stopped = DaemonsStopped { home: &home };
+    let kit = dir.join("k");
+    let waits = "def main(stdout: Stdout, stdin: Stdin):\n    stdout.print(\"started\")\n    \
+                 lines = stdin.lines()\n    stdout.print(len(lines), \"lines\")\n";
+    write_kit(&kit, "k", "", &[("main.fen", waits)]).unwrap();
+    std::fs::write(dir.join("other.fen"), "def main(stdout: Stdout):\n    stdout.print(\"other\")\n")
+        .unwrap();
+    // Run before, so the program is kept, and on macOS the run's own name is a link to it.
+    for _ in 0..2 {
+        let ran = run_held(&kit, &home, &[]).unwrap();
+        assert!(ran.status.success(), "{}", text(&ran.stderr));
+    }
+    let mut running = crate::executables::fennec_command()
+        .arg("run")
+        .current_dir(&kit)
+        .env("FENNEC_HOME", &home)
+        .env("FENNEC_DAEMON_IDLE", DAEMON_IDLE)
+        .env_remove("FENNEC_NO_DAEMON")
+        .env_remove("FENNEC_NO_CACHE")
+        .env_remove("CI")
+        .env("FENNEC_DAEMONS", crate::executables::daemons_of(&home))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut said = std::io::BufReader::new(running.stdout.take().unwrap());
+    let mut first = String::new();
+    std::io::BufRead::read_line(&mut said, &mut first).unwrap();
+    assert_eq!(first, "started\n", "the program didn't start");
+    // Its own file, named for its process, which it became, and the file holding its program.
+    let work = home.join("work");
+    let (link, kept) = run_and_program(&work, running.id()).expect("the running program's file");
+    let two_hours_ago = std::time::SystemTime::now() - std::time::Duration::from_hours(2);
+    let since = two_hours_ago.duration_since(std::time::UNIX_EPOCH).unwrap();
+    let at = rustix::fs::Timespec {
+        tv_sec: i64::try_from(since.as_secs()).unwrap(),
+        tv_nsec: i64::from(since.subsec_nanos()),
+    };
+    let old = rustix::fs::Timestamps { last_access: at, last_modification: at };
+    rustix::fs::utimensat(rustix::fs::CWD, &link, &old, rustix::fs::AtFlags::SYMLINK_NOFOLLOW).unwrap();
+    std::fs::File::open(&kept).unwrap().set_modified(two_hours_ago).unwrap();
+    let swept = work.join("fennec-swept");
+    std::fs::write(&swept, b"").unwrap();
+    std::fs::File::open(&swept).unwrap().set_modified(two_hours_ago).unwrap();
+    let in_home = |args: &[&str]| {
+        let done = crate::executables::fennec_command()
+            .args(args)
+            .current_dir(&dir)
+            .env("FENNEC_HOME", &home)
+            .output()
+            .unwrap();
+        assert!(done.status.success(), "{args:?}: {}", text(&done.stderr));
+    };
+    // Another run's sweep of what old runs left, and a cleanup of the work folder.
+    in_home(&["run", "other.fen"]);
+    in_home(&["cache", "clean"]);
+    assert!(link.symlink_metadata().is_ok(), "a running program's own file went");
+    assert!(kept.is_file(), "the file holding a running program went");
+    running.stdin.as_mut().unwrap().write_all(b"one\n").unwrap();
+    drop(running.stdin.take());
+    let ended = running.wait_with_output().unwrap();
+    let mut rest = String::new();
+    std::io::Read::read_to_string(&mut said, &mut rest).unwrap();
+    assert!(ended.status.success(), "{}", text(&ended.stderr));
+    assert_eq!(rest, "1 lines\n");
+    with_daemon(&kit, &home, DAEMON_IDLE, &["daemon", "stop"]).unwrap();
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -8029,7 +8873,7 @@ fn a_copy_each_time_round_a_loop_is_a_hint_and_a_hot_path_refuses_it() {
     std::fs::write(&program, format!("def main(stdout: Stdout):\n{body}")).unwrap();
     let output = fennec(&["run", program.to_str().unwrap()], "").unwrap();
     assert_eq!(text(&output.stdout), "2 3\n3 4\n4 5\n", "{}", text(&output.stderr));
-    let linted = fennec(&["lint", program.to_str().unwrap()], "").unwrap();
+    let linted = fennec(&["lint", "--hints", program.to_str().unwrap()], "").unwrap();
     assert!(linted.status.success(), "{}", text(&linted.stderr));
     assert!(text(&linted.stdout).contains(said), "{}", text(&linted.stdout));
     std::fs::write(
@@ -8041,6 +8885,11 @@ fn a_copy_each_time_round_a_loop_is_a_hint_and_a_hot_path_refuses_it() {
     assert!(!output.status.success());
     let refused = "`seen` is copied here, since `kept` still holds it";
     assert!(text(&output.stderr).contains(refused), "{}", text(&output.stderr));
+    // A lint refuses all a check does, as an error, and its JSON counts it as one.
+    let linted = fennec(&["lint", program.to_str().unwrap()], "").unwrap();
+    assert!(!linted.status.success() && text(&linted.stderr).contains(refused), "{}", text(&linted.stderr));
+    let report = text(&fennec(&["lint", "--json", program.to_str().unwrap()], "").unwrap().stdout);
+    assert!(!report.contains("\"errors\":0") && report.contains(refused), "{report}");
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -9158,7 +10007,7 @@ fn a_copy_names_the_item_it_is_in() -> std::io::Result<()> {
                  stdout.print(held.tags, at)\n"
             ),
         )?;
-        let linted = fennec(&["lint", &program.to_string_lossy()], "")?;
+        let linted = fennec(&["lint", "--hints", &program.to_string_lossy()], "")?;
         let told = text(&linted.stdout);
         assert!(told.contains(&format!("`{said}` is copied each time round the loop")), "{told}");
     }

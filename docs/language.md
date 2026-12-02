@@ -38,6 +38,50 @@ A local `ref target = units[target_id]` links a name to a place for several chan
 
 ## What you can declare
 
+<!-- checked as:
+from std.collections import Id
+
+struct Item:
+    name: str
+
+# a value
+struct Unit:
+    name: str
+    health = 100 where health >= 0
+
+# a value with cases
+enum Action:
+    Wait
+    Attack(target_id: Id[Unit])
+
+# a failure with cases
+error SellError:
+    NotFound(item: Item)
+    OutOfStock(item: Item)
+
+# what a type can do
+interface Shape:
+    def area(self) -> float
+
+struct Square:
+    side: float
+
+    def area(self) -> float:
+        return self.side * self.side
+
+def largest[S: Shape](shapes: list[S]) -> float:
+    return max(shape.area() for shape in shapes)
+
+def sold(item: Item) -> Item fails SellError:
+    fail .OutOfStock(item)
+
+def main(stdout: Stdout):
+    stdout.print(Unit(name="Ana"), Action.Wait, largest([Square(side=2.0)]))
+    got = sold(Item(name="bolt")) except why:
+        stdout.print(why)
+        return
+    stdout.print(got)
+-->
 ```fennec fragment
 # a value
 struct Unit:
@@ -63,27 +107,85 @@ There are no classes and no handle keyword. Nearly everything you write is a `st
 
 ## Mistakes the compiler stops
 
-```fennec fragment
+<!-- checked as:
+struct Unit:
+    health: int
+
+def hit(units: list[Unit], target_id: int):
+    target = units[target_id]
+    target.health -= 10
+    # error: `target` isn't mut
+    #        to change `units`: write to `units[target_id].health`
+
+def main(stdout: Stdout):
+    hit([Unit(health=5)], target_id=0)
+    stdout.print("done")
+-->
+```fennec refused
 target = units[target_id]
 target.health -= 10
 # error: `target` isn't mut
-#        to change the list: units[target_id].health -= 10
+#        to change `units`: write to `units[target_id].health`
+```
 
+<!-- checked as:
+struct Unit:
+    health: int
+
+def hit(units: list[Unit], target_id: int) -> int:
+    mut target = units[target_id]
+    target.health -= 10
+    # error: this changes your own copy of what's in `units`, and nothing reads it
+    return len(units)
+
+def main(stdout: Stdout):
+    stdout.print(hit([Unit(health=5)], target_id=0))
+-->
+```fennec refused
 mut target = units[target_id]
 target.health -= 10
-# error: this changes your own copy, and nothing reads it
+# error: this changes your own copy of what's in `units`, and nothing reads it
+```
 
+<!-- checked as:
+struct Unit:
+    health: int
+
+def wear(ref units: list[Unit]):
+    for unit in units:
+        units[0].health -= 1
+    # error: you can't change `units` while looping over it
+    #        use `for ref`, or loop over indexes
+
+def main(stdout: Stdout):
+    mut units = [Unit(health=5)]
+    wear(ref units)
+    stdout.print(units)
+-->
+```fennec refused
 for unit in units:
     units[0].health -= 1
-# error: you can't change a list while looping over it
+# error: you can't change `units` while looping over it
 #        use `for ref`, or loop over indexes
 ```
 
 `dict[str, int?]` is an error too: leave the key out, since not being in a dict already means missing. The same goes for optional keys and set items.
 
+A `match` takes every value of what it's over, or it's a compile error that says what's left: each case of an enum, an error or a union, both of a bool, and for a number, text, a tuple, an optional or a struct, a case that takes anything, as `case _:` or `case other:` does. A case with `if` might not be taken, so it covers nothing.
+
 A generator is used once. Passing it to a function that loops over it is its one use, and any use after that, on every way the code can go, is a compile error. A second use the compiler can't see, like one in a later round of a loop, stops the program instead.
 
-```fennec fragment
+<!-- checked as:
+def main(stdout: Stdout):
+    numbers = [1, 2, 3, 4]
+    found = (n for n in numbers if n % 2 == 0)
+    stdout.print(sum(found))
+    for even in found:
+    # error: this generator has already been used
+    #        a generator can be used once: `list(...)` keeps its items to use again
+        stdout.print(even)
+-->
+```fennec refused
 found = (n for n in numbers if n % 2 == 0)
 stdout.print(sum(found))
 for even in found:
@@ -91,7 +193,7 @@ for even in found:
 #        a generator can be used once: `list(...)` keeps its items to use again
 ```
 
-A generator that can fail, got with `?` as in `lines = file.lines()?`, is looped over in the function that got it, which passes its failure up. It can be named there and looped over later, but it can't be passed to a function, given back, kept in a field, used inside a nested function, an arrow function, a generator kept for later or a `parallel` body, or go into `enumerate` or `zip` anywhere but right in a `for` loop's own. Each is a compile error, since a written `Iterator[T]` can't fail, and `list(...)` keeps its items to use anywhere. The same goes for a list, a tuple, a union or a generic struct holding one, and for an arrow function's own parameter given one, as `sorted(held, key=gen => sum(gen))` would be; `parallel` can't go over such items either. A generator kept for later over items that are, or hold, generators that can fail fails as they do, and passes that failure up where it's looped over. `except` takes no generator that can fail out of a call: on a generator function's call it would never run, since making a generator runs none of its body, and on an arrow function's it would leave the failure its `?` counted with nowhere to go. Both are compile errors. A `def`'s call can have one, generic or not: what it gives back was made, and counted, where it was called from. A function giving back a generator that can fail, or giving back such a function, can't be given where what's called works out what that function gives back, as `make: () -> T` or a `Maker[T]` holding one, with `?` or `except`: code there can't tell a `T` is a generator, so it may handle the failure that function's `?` counted, or keep the generator where nothing counts it. A rule giving back a plain value, as `(int) -> bool`, is fine. That's looked at once the function's types are worked out, as are an arrow function's own parameter given one before its type is known and a name read from around that turns out to hold one. A name keeps one kind of failure, so a name given generators that fail in different ways, or one that can and one that can't, is a compile error too. An interface's method that gives a generator that can fail is a generator function in each type, failing just as the interface says. `? from` wraps a generator's failure only where a `for` loops over it right there, as `for line in file.lines()? from LoadError(...)`.
+A generator that can fail, got with `?` as in `lines = file.lines()?`, stays in the function that got it, which passes its failure up. There it can be named, built on by another generator, and looped over, `enumerate` and `zip` in a `for` loop's own included. Anywhere else it's a compile error, since a written `Iterator[T]` can't fail, and `list(...)` keeps its items to use anywhere. `docs/generators.md` lists each case.
 
 A generator function can't take a `ref` parameter, `ref self` included: it's a compile error. A generator runs a little at a time, after its call has given it back, so its `ref` would be held across every `yield` while the code that called it changes the same place by its own name. Take a copy, or give back a `list` of the items.
 
@@ -99,6 +201,33 @@ One silent mistake remains: changing a `mut` copy and then reading it, believing
 
 ## Loops
 
+<!-- checked as:
+from std.collections import Table
+
+struct Unit:
+    health: int
+
+def main(stdout: Stdout):
+    mut units = Table[Unit]()
+    _ = units.add(Unit(health=2))
+    names = ["Ana"]
+    mut scores = [1, 2]
+    for unit in units:
+        stdout.print(unit)
+    for ref unit in units:
+        unit.health += 1
+    for unit_id, unit in units.items():
+        stdout.print(unit_id, unit)
+    for unit_id, ref unit in units.items():
+        unit.health += 1
+        stdout.print(unit_id)
+
+    for at, name in enumerate(names):
+        stdout.print(at, name)
+    for at, ref score in enumerate(scores):
+        score += at
+    stdout.print(units, scores)
+-->
 ```fennec fragment
 for unit in units: ...
 for ref unit in units: ...
@@ -121,14 +250,44 @@ for at, ref score in enumerate(scores): ...
 
 ## Copies
 
+<!-- checked as:
+struct Person:
+    name: str
+
+def main(stdout: Stdout):
+    people = [Person(name="ana")]
+    uppercased = [copy(person, name=person.name.upper()) for person in people]
+    stdout.print(uppercased)
+-->
 ```fennec fragment
 uppercased = [copy(person, name=person.name.upper()) for person in people]
 ```
 
 `copy(x, field=...)` makes a changed copy and re-runs `where` rules. A plain `=` covers everything else, and the compiler skips the real copy when nobody can tell. A plain parameter can't change, so passing something huge costs nothing.
 
+A nested `def`, like an arrow function, holds its own copy of each name around it that it reads, as the name is where the function is written. So a change to a name it reads, after it in the block it's written in, is a compile error, which says to pass the name to it as a parameter or write the function after the change. One written in a loop is written again on each turn, with what the names hold then, and one handed on holds what it read, as any value does.
+
 ## Where rules
 
+<!-- checked as:
+struct Stats:
+    level: int where level >= 1
+
+def lowered(ref level: int, by: int):
+    # A plain int here: Stats's rule runs when it's given back.
+    level -= by
+
+def drained(ref stats: Stats, by: int):
+    # A Stats: its rule runs on this write.
+    stats.level -= by
+
+def main(stdout: Stdout):
+    mut stats = Stats(level=10)
+    drained(ref stats, by=2)
+    # Stops here, as the call ends, if `level` is left below 1.
+    lowered(ref stats.level, by=5)
+    stdout.print(stats)
+-->
 ```fennec fragment
 struct Stats:
     level: int where level >= 1
@@ -149,7 +308,34 @@ A `where` rule belongs to its struct, and runs on every write to its field throu
 
 ## Sized numbers
 
-```fennec fragment
+<!-- checked as:
+def main(stdout: Stdout, args: Args) fails InvalidValue:
+    small = 7
+    text = args[0] if len(args) > 0 else "9"
+    raw = 12
+    mut hash: u32 = 2166136261
+    # the everyday types stay as they are: int is i64, float is f64
+    count = 0
+    ratio = 0.5
+
+    # a literal takes the type it's going into, checked to fit
+    speed: f32 = 1.5
+    pixel: u8 = 255
+    # error: 300 doesn't fit in u8
+    bright: u8 = 300
+
+    # conversions are always written
+    # you know it fits: if it doesn't, that's a bug, so it stops
+    byte = u8(small)
+    # it came from outside: it may not fit, so it fails cleanly
+    level = u8.parse(text)?
+    volume = u8.from(raw)?
+
+    # overflow stops, as it does for int, unless you say otherwise
+    hash = hash.wrapping_mul(16777619)
+    stdout.print(count, ratio, speed, pixel, bright, byte, level, volume, hash)
+-->
+```fennec refused
 # the everyday types stay as they are: int is i64, float is f64
 count = 0
 ratio = 0.5
@@ -158,7 +344,7 @@ ratio = 0.5
 speed: f32 = 1.5
 pixel: u8 = 255
 # error: 300 doesn't fit in u8
-pixel: u8 = 300
+bright: u8 = 300
 
 # conversions are always written
 # you know it fits: if it doesn't, that's a bug, so it stops
@@ -174,6 +360,7 @@ hash = hash.wrapping_mul(16777619)
 - There are ten: `i8`, `i16`, `i32`, `i64`, `u8`, `u16`, `u32`, `u64`, `f32` and `f64`. `int` is `i64` and `float` is `f64`. There's no 128-bit type and no platform-sized one, since `int` already indexes.
 - A literal with nothing to go by is an `int` or a `float`, as today.
 - Mixing types, like `i32 + i64`, is a compile error that says to convert one side. Widening is written too, as `i64(small)`, and can't fail. `/` gives a `float` between integers of any one size, as between ints, and `//` keeps the size. Arithmetic is checked against each size, and `~` stays within an unsigned size's width. A `u64` is unsigned on all 64 bits, and an `f32` is rounded to 32 bits after each operation and prints as the shortest text that reads back as the same `f32`. `sum` of sized numbers gives one of their size, starting at its zero, and sets, dicts and tuples of them, literals included, hold each as its type. `u8.from(x)?` and `u8.parse(text)?` work for every integer size, and `u64.parse` reads past the largest `int`. Every integer size has `wrapping_add`, `wrapping_sub`, `wrapping_mul` and their `saturating_` twins. `examples/sized_numbers.fen` shows them. Not built yet: a `u64` literal above the largest `int`, and packed layout.
+- A sized integer saves as the number it is, through JSON, `std.pack` and TOML, and loads back only when the number fits: one that doesn't fails to load, naming the field, the number and what the size holds, as `` `red` 300 doesn't fit in u8, which holds 0 to 255``. A `u64` saves as the whole number it is, past the largest `int` too, through JSON and `std.pack`, and TOML, whose integers stop at the largest `int`, can't hold one.
 - Every sized type checks overflow, and a check is removed only where the compiler proves it can't fire. `wrapping_` and `saturating_` methods are for when you mean it.
 - `<<` is bit work, not arithmetic: it drops the bits shifted past the top on every integer type, with no check, so `200 << 1` on a `u8` is `144`. A count at or past the type's width stops the program, as any count outside 0 to 63 does on `int`.
 - Floats give the same bits on every platform. Arithmetic and `sqrt` are exact in IEEE 754, and `sin`, `cos`, `tan`, `acos`, `exp`, `log` and `**` are computed by one library, `libm`, on arm64, x86-64, Windows and WebAssembly alike, so replays and lockstep multiplayer agree. Each platform's own C library rounds some of these differently in the last bit. `round(x, places)` scales by a power of ten that's the same bits everywhere too: exact up to ten to the 22, and past that the float nearest it.
@@ -183,9 +370,24 @@ hash = hash.wrapping_mul(16777619)
 
 ## Fixed-size arrays
 
+<!-- checked as:
+struct Item:
+    name: str
+
+struct Mat4:
+    cells: array[float, 16]            # 16 floats, held inline
+
+struct Bag:
+    slots = array[Item?, 20]()         # every slot starts as None
+
+def main(stdout: Stdout):
+    identity: array[float, 4] = [1.0, 0.0, 0.0, 1.0]
+    matrix = Mat4(cells=array[float, 16]())
+    stdout.print(identity, len(matrix.cells), len(Bag().slots))
+-->
 ```fennec fragment
 struct Mat4:
-    m: array[float, 16]                # 16 floats, held inline
+    cells: array[float, 16]            # 16 floats, held inline
 
 struct Bag:
     slots = array[Item?, 20]()         # every slot starts as None
@@ -201,6 +403,27 @@ identity: array[float, 4] = [1.0, 0.0, 0.0, 1.0]
 
 ## Pointing at things: tables and Ids
 
+<!-- checked as:
+from std.collections import Id, Table
+
+struct Unit:
+    health: int
+    target_id: Id[Unit]? = None
+
+def hit(enemy: Unit, stdout: Stdout):
+    mut units = Table[Unit]()
+    unit_id = units.add(Unit(health=50))
+
+    # may have no target, or the target may be gone
+    target_id = enemy.target_id else return
+    target = units.get(target_id) else return
+    # sure: stops loudly if wrong
+    units[unit_id].health -= 1
+    stdout.print(target.health, units[unit_id].health)
+
+def main(stdout: Stdout):
+    hit(Unit(health=1), stdout)
+-->
 ```fennec fragment
 struct Unit:
     health: int
@@ -256,16 +479,18 @@ def best_of(scores: shared Scores, name: str) -> int:
 def main(stdout: Stdout):
     shared scores = Scores()
     record(scores, "Ana", points=10)
+    stdout.print(best_of(scores, "Ana"))
 ```
 
-- `shared T` is a type, so it goes in fields and collections too: `dict[str, shared Room]`. It works on any type, and there's no `shared Name:` declaration.
+- `shared T` is a type, so it goes in fields and collections too: `dict[str, shared Room]`. It works on any type.
 - Not built yet: a `shared` value of a type with a type parameter in it, as `shared list[T]` in a generic struct or function. It's a compile error that says so: write the type out, as `shared list[int]`, outside generic code, and pass the shared value to what needs it. A generic struct may still hold a `shared` value whose type is written out.
 - A `shared` value is made in a function, usually `main`, and passed to whoever needs it, like a capability. There's no top-level shared state, so a function's signature says what shared state it touches.
 - Making one from a plain value is written out, as `shared scores = Scores()`. A plain value never becomes `shared` at a call.
-- It's reached only inside `lock x as s:`, to read, or `lock x as ref s:`, to change. Any way out of the block releases it, `?`, `fail` and `return` included. Leaving with `return`, `break` or `continue` keeps the changes made so far, and a crash undoes them, below. A `fail` or `?` leaving `lock ... as ref` undoes them too.
+- It's reached only inside `lock x as s:`, to read, or `lock x as ref s:`, to change. Any way out of the block releases it, `?`, `fail` and `return` included. Leaving with `return`, `break` or `continue` keeps the changes made so far, and a crash, a `fail` or a `?` leaving `lock ... as ref` undoes them, as When tasks stop or crash says.
 - **No waiting inside a lock:** no channel sends or receives, pool takes, network calls, `clock.sleep`, `parallel`, a `lend`, or the end of a `with launch`. Printing and local files are fine. Wait first, then lock. It's a compile error, traced across the whole program through calls, methods and interfaces, however many calls down the wait is. A call through a function value is followed too: a function parameter called inside a lock, or handed on to one that is, is checked against what each caller passes for it, an arrow function by its body and a `def` by what it calls, and a function value whose source can't be known, like one taken from a list, is refused where it's called.
-- **Deadlocks can't compile.** Lock order is checked across the whole program, by where each `shared` value is made. Two values the compiler can't tell apart, like two accounts from one dict, are locked together in one statement: `lock accounts[from_id], accounts[to_id] as ref source, ref target:`. Naming the same value twice in one `lock` is a bug, as an index that isn't there is: it's a compile error where the checker can see both are the same value, through the same name or the same path, and otherwise it stops the program with exit code 1, saying the `lock` takes the same `shared` value twice.
+- **Deadlocks can't compile.** No `lock` is taken inside another, below, and a `lock` naming several values takes them in a fixed order. Two values the compiler can't tell apart, like two accounts from one dict, are locked together in one statement: `lock accounts[from_id], accounts[to_id] as ref source, ref target:`. Naming the same value twice in one `lock` is a bug, as an index that isn't there is: it's a compile error where the checker can see both are the same value, through the same name or the same path, and otherwise it stops the program with exit code 1, saying the `lock` takes the same `shared` value twice.
 - A `lock` inside another `lock` is a compile error, however many calls down it's taken: take them together in one.
+- The rounds of a `parallel` loop take a lock in no fixed order, so what they change under it should come out the same in any order, as a total does. A list each round appends to comes out in another order each run: append in a plain loop afterwards, or sort what's kept.
 - There's no `shared Name:` declaration, no `with` on a `shared` value and no `def del`: each is a compile error whose help says what to write, and `fennec fix` writes what's mechanical.
 - Interfaces and function values are traced across the whole program, which is always compiled together, so nothing needs a `locks` annotation. An error names the implementation that takes the lock.
 - A `shared` value holds plain values and other `shared` values, never something borrowed from a `with`. It never holds one of its own type, and never forms a cycle, so a tree uses a `Table` and `Id`s. It can't store a function that captures a `shared` value.
@@ -276,6 +501,18 @@ def main(stdout: Stdout):
 
 ### `with` and `lend`
 
+<!-- checked as:
+from std.net import NetError
+
+def send_save(fs: Fs, net: Net, host: str) fails IoError | NetError:
+    with fs.open("save.dat")? as file, net.connect(host, 9000)? as conn:
+        data = file.read_text()?
+        conn.write(data)?
+    # both are closed here, however the block ends
+
+def main(fs: Fs, net: Net) fails IoError | NetError:
+    send_save(fs, net, host="localhost")?
+-->
 ```fennec fragment
 with fs.open("save.dat")? as file, net.connect(host, 9000)? as conn:
     data = file.read_text()?
@@ -285,8 +522,8 @@ with fs.open("save.dat")? as file, net.connect(host, 9000)? as conn:
 
 The end of a `with` block is where what it lent finishes: a file closes and a transaction commits. A failure while finishing is the `with` statement's failure, covered by the `?` on its line, so `with fs.create(path)? as file:` covers both opening and finishing. `examples/sources.fen` writes sources of its own, and `examples/files.fen` uses files: a file written goes in beside its path, synced, and takes the path's place when the block ends, and a block that fails leaves the old file. `fs.create(path, durable=False)` skips the sync. In a task, a file's disk waits pause only that task. SQLite's transactions are sources too, in `std.sqlite`: `with db.transaction()? as tx:` commits at the block's end and rolls back if it fails.
 
-- `with` lends you something for the length of a block, then takes it back. It's the only way to open files, sockets, servers and transactions.
-- What it lends can't escape the block: it can't be returned, yielded, stored in a place made outside it, sent on a channel, put in a `shared`, or read by an arrow function kept outside it. Each is a compile error. A second name for it inside the block is fine, and so are reading it, handing it to a function and building values from what's read from it. This holds for a struct or an enum, or a value holding one: what a source can finish at the block's end. A number, text or bytes it lends, or a collection of them, is a copy and leaves as any value does. So does a channel's end, a `Channel`, `Sender` or `Inbox`, as the mailbox `with launch(...) as mailbox` lends: it's made to be handed to other tasks, and one used after its block fails with `Closed`.
+- `with` lends you something for the length of a block, then takes it back. It's the only way to hold a file, socket, server or transaction open across lines.
+- What it lends can't escape the block: it can't be returned, yielded, put in a failure, stored in a place made outside it, sent on a channel, put in a `shared`, or read by an arrow function kept outside it. Each is a compile error. A second name for it inside the block is fine, and so are reading it, handing it to a function and building values from what's read from it. This holds for a struct or an enum, or a value holding one: what a source can finish at the block's end. A number, text or bytes it lends, or a collection of them, is a copy and leaves as any value does. So does a channel's end, a `Channel`, `Sender` or `Inbox`, as the mailbox `with launch(...) as mailbox` lends: it's made to be handed to other tasks, and one used after its block fails with `Closed`.
 - A struct holding something borrowed is borrowed too, so a wrapper like `LineProtocol(conn=conn)` works inside the block and can't leak out.
 - Several handles in one `with` open left to right and finish innermost first, as one `with` inside another. If one fails to open, the ones already open run their `except:` cleanup.
 - `with conn.split() as reader, writer:` gives a connection's read and write sides, for one task reading while another writes. Several names split what a source lends as a tuple, `-> with (Reader, Writer)`, as `examples/with_several.fen` does. Not built yet: `conn.split()`; a connection gives `conn.reader()` and `conn.writer()` today.
@@ -294,6 +531,65 @@ The end of a `with` block is where what it lent finishes: a file closes and a tr
 
 Writing your own takes `-> with T` and one `lend`, outside any loop, that every way through it reaches unless it fails: a source that could finish without lending is a compile error, so once its call works, the caller's block runs. Setup goes above it and cleanup below:
 
+<!-- checked as:
+error DbError:
+    reason: str
+
+struct Order:
+    item: str
+
+struct Conn:
+    name: str
+
+    def begin(self) fails DbError:
+        pass
+
+    def rollback(self):
+        pass
+
+    def commit(self) fails DbError:
+        pass
+
+    def insert(self, order: Order) fails DbError:
+        pass
+
+struct Pool:
+    size: int
+
+    def take(self) -> with Conn fails DbError:
+        lend Conn(name="first")
+
+struct Transaction:
+    _conn: Conn
+
+    def insert(self, order: Order) fails DbError:
+        self._conn.insert(order)?
+
+struct Database:
+    _pool: Pool
+
+    def transaction(self) -> with Transaction fails DbError:
+        with self._pool.take()? as conn:
+            conn.begin()?
+            # the caller's block runs here, with the transaction lent to it
+            lend Transaction(_conn=conn) except:
+                # the caller's block failed or crashed
+                conn.rollback()
+            # the caller's block succeeded: a failure here is the `with` statement's own
+            conn.commit()?
+
+def save(db: Database, order: Order, fs: Fs, data: str) fails DbError | IoError:
+    # the `?` covers starting the transaction and committing it at the block's end
+    with db.transaction()? as tx:
+        tx.insert(order)?
+
+    # the `?` covers opening the file and finishing it at the block's end
+    with fs.create("save.dat")? as file:
+        file.write_text(data)?
+
+def main(fs: Fs) fails DbError | IoError:
+    save(Database(_pool=Pool(size=1)), order=Order(item="bolt"), fs=fs, data="saved")?
+-->
 ```fennec fragment
 def transaction(self) -> with Transaction fails DbError:
     with self._pool.take()? as conn:
@@ -319,7 +615,7 @@ A file or stream fails with an `IoError`, by case: `NotFound(path)` when nothing
 `fs.create` syncs the file to disk before putting it in place, and `file.sync()?` syncs at any other point. `fs.write_text` and `fs.write_bytes` do the same: the whole file is written beside the path, synced, and renamed into its place, and the rename is synced too, so neither a reader nor a crash finds half a file. `durable=False` skips both syncs, as `fs.create`'s does, for a file that doesn't matter if the power goes: a reader still never finds half of it. A device or a pipe is written where it is. A file in a folder the program can't add a file to fails with `PermissionDenied`, even where the file itself could be written, since written where it is, a full disk would leave half of it. A run killed partway leaves the file it was writing beside the path, hidden, and the next run to write in that folder clears it. Closing a writer flushes it, and a failed flush fails the `with` block. `std.io` has a `Writer` (`write`, `write_text`, `write_line`, `flush`) and a buffered `Reader` (`read_chunk`, `read_line`, `lines`), each failing with `IoError`. Files are both, a connection is both through `conn.writer()` and `conn.reader()`, which keep the network's words in a note, and `MemoryStream` is both in memory. `json`, `csv` and `pack` have `dump(value, ref out)` and `load(ref src)` beside `dumps` and `loads`. `stderr` is a `Writer` as it is, and standard output is one through `stdout.writer()`. Standard input is a `Reader` through `stdin.reader()`.
 
 - Code after `lend` runs when the caller's block succeeds, and it may fail. That failure becomes the `with` statement's failure. `return`, `break` and `continue` in the caller count as success, so an early `return` still runs the cleanup, and a failing cleanup makes the function fail.
-- `lend x except:` runs when the caller's block fails or crashes, and the block's own failure is the one that passes up. It's the one bare `except`, since cleanup doesn't handle the failure: the failure carries on up by itself, so there's nothing to name and nothing to lose. It's also the one `except` that runs for a bug, a crash, where everywhere else `except` means "failed". If the cleanup in `except:` fails too, its failure is attached to the block's as a note. With several handles, every one runs its cleanup, innermost first. A cleanup that fails is added to the block's failure as a note, and the rest of the cleanup is skipped. On a crash, the crash waits while the cleanups run, innermost first, and a cleanup that crashes too is said, with the first crash the one that goes on. On a crash, the cleanup runs as it's written, and any failure out of it is noted under the crash and ends it: a `?` anywhere, a `fail`, or a `with` inside it whose source fails. For a failed block, a cleanup's `x = f()?` is a note too, and the rest of the cleanup is skipped. A `?` deeper in a line, or on a `with` inside the cleanup, still replaces the block's failure there.
+- `lend x except:` runs when the caller's block fails or crashes, and the block's own failure is the one that passes up. It's the one bare `except`, since cleanup doesn't handle the failure: the failure carries on up by itself, so there's nothing to name and nothing to lose. It's also the one `except` that runs for a bug, a crash, where everywhere else `except` means "failed". With several handles, every one runs its cleanup, innermost first. A cleanup that fails is added to the block's failure as a note, and the rest of the cleanup is skipped. On a crash, the crash waits while the cleanups run, innermost first, and a cleanup that crashes too is said, with the first crash the one that goes on. On a crash, the cleanup runs as it's written, and any failure out of it is noted under the crash and ends it: a `?` anywhere, a `fail`, or a `with` inside it whose source fails. For a failed block, a cleanup's `x = f()?` is a note too, and the rest of the cleanup is skipped. A `?` deeper in a line, or on a `with` inside the cleanup, still replaces the block's failure there.
 - There's nothing for the caller to finish by hand, like a `commit()` or a `close()`, and nothing to forget.
 - An interface can have a source, as `def transaction(self) -> with Transaction fails SqlError`. A generic function using it, `def saved[D: Database](db: D)`, runs the source of the type it's called with. A method can't call one: as a method has no copy of its own for each type, calling one there is a compile error that shows the generic function to write, `def saved[D: Database](repo: Repo[D])`.
 - A source can't `lend` while it holds a lock it took. Opening a file inside a lock is fine.
@@ -328,6 +624,48 @@ A file or stream fails with an `IoError`, by case: `NotFound(path)` when nothing
 
 ### `launch` and channels
 
+<!-- checked as:
+from std.concurrent import Closed, Crashed, Inbox
+
+struct Speakers:
+    volume = 1.0
+
+    def play(self, name: str, volume: float):
+        pass
+
+    def stop_all(self):
+        pass
+
+struct Frame:
+    jumped: bool
+
+struct Input:
+    pressed = list[bool]()
+
+    def frames(self) -> list[Frame]:
+        return [Frame(jumped=pressed) for pressed in self.pressed]
+
+enum Sound:
+    Play(name: str, volume: float)
+    StopAll
+
+def audio(inbox: Inbox[Sound], speakers: Speakers):
+    for sound in inbox:
+        match sound:
+            case .Play(name, volume):
+                speakers.play(name, volume=volume)
+            case .StopAll:
+                speakers.stop_all()
+
+def play(speakers: Speakers, input: Input) fails Closed | Crashed:
+    with launch((inbox) => audio(inbox, speakers), stop_after=5s)? as sounds:
+        for frame in input.frames():
+            if frame.jumped:
+                sounds.send(.Play(name="jump", volume=0.8))?
+
+def main() fails Closed | Crashed:
+    play(Speakers(), input=Input(pressed=[True, False]))?
+-->
 ```fennec fragment
 enum Sound:
     Play(name: str, volume: float)
@@ -341,7 +679,7 @@ def audio(inbox: Inbox[Sound], speakers: Speakers):
             case .StopAll:
                 speakers.stop_all()
 
-def main(speakers: Speakers, input: Input):
+def play(speakers: Speakers, input: Input) fails Closed | Crashed:
     with launch((inbox) => audio(inbox, speakers), stop_after=5s)? as sounds:
         for frame in input.frames():
             if frame.jumped:
@@ -359,11 +697,29 @@ def main(speakers: Speakers, input: Input):
 
 ### Pools
 
+<!-- checked as:
+from std import postgres
+from std.concurrent import Timeout
+from std.net import NetError
+from std.sql import SqlError
+
+def take_orders(net: Net, entropy: Entropy) fails NetError | SqlError | Timeout:
+    with net.listen(9000)? as server:
+        with postgres.connect(net, entropy, "postgres://app@db.internal/shop?pool_size=20")? as db:
+            for conn in parallel(server):
+                item = conn.read_line()? else continue
+                with db.transaction()? as tx:
+                    _ = tx.execute(t"insert into orders (item) values ({item})")?
+
+def main(net: Net, entropy: Entropy) fails NetError | SqlError | Timeout:
+    take_orders(net, entropy)?
+-->
 ```fennec fragment
 with postgres.connect(net, entropy, "postgres://app@db.internal/shop?pool_size=20")? as db:
-    for request in parallel(server):
+    for conn in parallel(server):
+        item = conn.read_line()? else continue
         with db.transaction()? as tx:
-            tx.execute(t"insert into orders (item) values ({request.item})")?
+            _ = tx.execute(t"insert into orders (item) values ({item})")?
 ```
 
 - `postgres.connect` always lends a pool. `pool_size=10` and `wait=30s` unless given, as an argument or in the URL, and giving one in both is an error.
@@ -386,6 +742,30 @@ Not in the language: `del`, destructors, moves, lifetimes, `unsafe` and global s
 
 ## Unions
 
+<!-- checked as:
+struct Circle:
+    radius: float
+
+    def area(self) -> float:
+        return 3.14159 * self.radius * self.radius
+
+struct Square:
+    side: float
+
+    def area(self) -> float:
+        return self.side * self.side
+
+type Shape = Circle | Square
+
+def report(shapes: list[Shape], stdout: Stdout):
+    stdout.print(sum(shape.area() for shape in shapes))   # every member has area(), so Shape does
+    for shape in shapes:
+        if shape is Circle:
+            stdout.print(shape.radius)                     # a Circle here
+
+def main(stdout: Stdout):
+    report([Circle(radius=1.0), Square(side=2.0)], stdout)
+-->
 ```fennec fragment
 type Shape = Circle | Square
 
@@ -401,16 +781,35 @@ def report(shapes: list[Shape], stdout: Stdout):
 - `None` is never a member: `str | None` is an error whose fix writes `str?`, and an optional union is `(A | B)?`.
 - A `T??` never collapses into a `T?`. A `T?` given where a `T??` goes, by `return`, as an argument, into a field or to a local written as `T??`, is the one inside, so a `None` it holds is kept apart from the `T??`'s own `None`.
 - Failures stay separate: a function that can fail returns `-> T fails E`, never `-> T | E`.
-- A function that can fail says `fails` in its signature, so a reader sees how it can fail there. One that leaves it out is a compile error, and `fennec fix` writes it, as `-> str fails TooBig`, `fails IoError` for one that gives back nothing, or `fails ParseError | RangeError`. `main` doesn't say it, since nothing calls `main`.
-- A failure is always an `error` type, and `fail` takes one. There's no `Ok`, `Err` or `Result`: a failure is handled at the call, under Failures. Writing one is a compile error that says what to write instead, and `fennec fix` rewrites most of them.
+- A function that can fail says `fails` in its signature, so a reader sees how it can fail there. One that leaves it out is a compile error, and `fennec fix` writes it, as `-> str fails TooBig`, `fails IoError` for one that gives back nothing, or `fails ParseError | RangeError`. `main` may leave it out, since nothing calls `main`.
+- A failure is always an `error` type, and `fail` takes one. It's handled at the call, under Failures.
 
 ## Named arguments
 
+<!-- checked as:
+struct Row:
+    name: str
+
+def scan(rows: list[Row], limit=8) -> list[Row]:
+    return rows[:limit]
+
+def copy_file(source: str, destination: str, overwrite=False):
+    if source == destination and not overwrite:
+        return
+
+def main(stdout: Stdout):
+    rows = [Row(name="a")]
+    source = "a.txt"
+    backup = "b.txt"
+    found = scan(rows, limit=100)
+    copy_file(source, destination=backup, overwrite=True)
+    stdout.print(found)
+-->
 ```fennec fragment
 def scan(rows: list[Row], limit=8) -> list[Row]:
     ...
 
-scan(rows, limit=100)
+found = scan(rows, limit=100)
 copy_file(source, destination=backup, overwrite=True)
 ```
 
@@ -419,6 +818,44 @@ copy_file(source, destination=backup, overwrite=True)
 
 ## Operators
 
+<!-- checked as:
+struct Vec4:
+    x = 0.0
+
+struct Duration:
+    seconds: float
+
+struct Mat4:
+    columns: array[Vec4, 4]
+
+    def *(self, other: Mat4) -> Mat4:
+        return self
+
+    def *(self, point: Vec4) -> Vec4:
+        return point
+
+struct Time:
+    seconds: float
+
+    # two moments in time give the time between them
+    def -(self, other: Time) -> Duration:
+        return Duration(seconds=self.seconds - other.seconds)
+
+    # a moment minus a length of time gives an earlier moment
+    def -(self, length: Duration) -> Time:
+        return Time(seconds=self.seconds - length.seconds)
+
+def main(stdout: Stdout):
+    view = Mat4(columns=array[Vec4, 4]())
+    model = view
+    point = Vec4(x=1.0)
+    deadline = Time(seconds=10.0)
+    now = Time(seconds=4.0)
+    world = view * model
+    moved = model * point
+    remaining = deadline - now
+    stdout.print(len(world.columns), moved, remaining)
+-->
 ```fennec fragment
 struct Mat4:
     columns: array[Vec4, 4]
@@ -454,8 +891,75 @@ remaining = deadline - now
 
 ## Failures
 
-There are three outcomes. A missing value is `T?`, handled with `else`. A failure is `fails E`, passed up with `?` or handled with `except`. A bug stops the program. `else` on a call that can fail, and `else as why:`, are compile errors whose fix writes `except`.
+There are three outcomes. A missing value is `T?`, handled with `else`. A failure is `fails E`, passed up with `?` or handled with `except`. A bug stops the program.
 
+<!-- checked as:
+struct Item:
+    name: str
+
+error SellError:
+    NotFound(item: Item)
+    OutOfStock(item: Item)
+
+error LoadError:
+    Missing(path: str)
+    Damaged(path: str)
+
+struct Shop:
+    _items = dict[Item, int]()
+
+    def sell(ref self, item: Item) -> Item fails SellError:
+        count = self._items.get(item) else fail .NotFound(item)
+        if count == 0:
+            fail .OutOfStock(item)
+        self._items[item] = count - 1
+        return item
+
+def load(path: str) -> int fails LoadError:
+    if path == "":
+        fail .Missing(path)
+    return len(path)
+
+def load_score(fs: Fs, path: str) -> int fails LoadError:
+    text = fs.read_text(path) except why:
+        fail .Damaged(path)
+    return len(text)
+
+def start(fs: Fs, stdout: Stdout, path: str, text: str) fails LoadError:
+    filename = path
+    word = text
+    counts = {"a": 1}
+    items = [3, 4]
+    # pass the failure up
+    value = load(path)?
+    # a missing value's default
+    count = counts.get(word) else 0
+    # must be there: if it isn't, that's a bug, and the program stops
+    first = items[0]
+
+    # one case, on the line
+    port = int.parse(text) except InvalidValue(): 8080
+
+    # any failure, named: the block leaves or gives a value
+    saved = fs.read_text(filename) except why:
+        stdout.print(f"Couldn't read {filename}: {why}")
+        return
+
+    # several cases, as arms right under the name
+    score = load_score(fs, path) except why:
+        case .Missing(missing_path):
+            stdout.print(f"no save at {missing_path}, starting from 0")
+            0
+        case _:
+            fail why
+    stdout.print(value, count, first, port, saved, score)
+
+def main(fs: Fs, stdout: Stdout) fails LoadError | SellError:
+    mut shop = Shop()
+    sold = shop.sell(Item(name="bolt"))?
+    stdout.print(sold)
+    start(fs, stdout, path="save.json", text="80")?
+-->
 ```fennec fragment
 def sell(ref self, item: Item) -> Item fails SellError:
     count = self._items.get(item) else fail .NotFound(item)
@@ -475,7 +979,7 @@ first = items[0]
 port = int.parse(text) except InvalidValue(): 8080
 
 # any failure, named: the block leaves or gives a value
-text = fs.read_text(filename) except why:
+saved = fs.read_text(filename) except why:
     stdout.print(f"Couldn't read {filename}: {why}")
     return
 
@@ -496,8 +1000,8 @@ score = load_score(fs, path) except why:
 | Fail | `fail` | `raise` |
 | Bug | nothing: it stops | an uncaught exception |
 
-- A failing call is handled at the call. There's no `Ok`, `Err` or `Result`.
-- `except` covers only the call it follows. It comes after a whole right side, `x = f() except ...`, a bare call, `f() except ...`, or `return f() except ...`, and never inside a larger expression.
+- A failing call is handled at the call. There's no `Ok`, `Err` or `Result`: writing one is a compile error that says what to write instead, and `fennec fix` rewrites most of them.
+- `except` covers only the call it follows, which has a line of its own, below: `x = f() except ...`, `f() except ...` or `return f() except ...`.
 - **One case on the line**, `except InvalidValue(): 8080`, gives a value or leaves, as `except .Gone(): return` does. It must cover everything the call fails with, and an or-pattern can, as `except Closed() | Timeout(): 0`. When it leaves a case out, it's a compile error that names it and shows `except why:` with arms.
 - **Any failure**, `x = f() except why:`, names it. The block gives `x` a value, or leaves with `return`, `fail`, `break` or `continue`, each checked against the function's signature. On `_ = f() except why:` the block needn't give a value.
 - **`why` is used on every way out.** It's used when it's read into something that goes somewhere: an argument, an f-string, a field read, or `fail why`. Being the subject of a `match` or an `is` doesn't count, and neither does `_ = why`. A `fail` of a new error inside the block carries `why` along as a note, so it counts. Arms that name every case needn't read it.
@@ -505,9 +1009,38 @@ score = load_score(fs, path) except why:
 - **Several cases** are `case` arms directly under `except why:`, with no `match` inside. The arms cover every case. An arm wider than a named case, as `case _:` is, must use `why` or `fail`. In a later arm, `why` holds only what the earlier arms left: after `case Finished(at):`, `case _: fail why` passes up the rest, so the function needn't say it fails with `Finished`. An error with cases is left out once an arm has taken each of its cases, and a guarded arm takes nothing. `case other:` is refused there, since `why` already names the failure. An `except` block is all arms or all statements, never both.
 - **On an error with cases, the type-wide pattern is refused under `except`.** `except IoError(): ""` would drop every disk failure by naming the type, so it's a compile error that says to name the cases or write `except why:`. An error with no cases, as `InvalidValue()`, keeps it.
 - **Nothing is dropped without a word.** There's no bare `except:` after a call, no `except _:` and no `as _`. `_ = f()` on a call that can fail is a compile error, and `failure_of` is only for tests.
-- **`else` means "otherwise"**: `if`/`else`, `a if c else b`, and a missing value's default. After `else` comes a value or a statement that leaves: `else return`, `else fail E`, `else break` or `else continue`. `else` on a call that can fail is a compile error that shows `except`, and `except` on a plain optional is a compile error that shows `else`.
+- **`else` means "otherwise"**: `if`/`else`, `a if c else b`, and a missing value's default. After `else` comes a value or a statement that leaves: `else return`, `else fail E`, `else break` or `else continue`. `else` on a call that can fail, and `else as why:`, are compile errors whose fix writes `except`, and `except` on a plain optional is a compile error that shows `else`.
 - **On `T? fails E`**, `?` or `except` takes the failure off, and then `else` takes the `None` off: `user = db.find_user(name)? else return "Nobody here"`. An `else` for the call's own result on the same line as its `except` is refused, with the two-line form shown. An `else` inside the handler's value, as in `except InvalidValue(): 80 if secure else 8080`, is the conditional `else` and is fine.
 
+<!-- checked as:
+from std.log import Log
+
+struct User:
+    name: str
+
+error LookupError:
+    reason: str
+
+struct Users:
+    names = list[str]()
+
+    def find_user(self, name: str) -> User? fails LookupError:
+        if len(self.names) == 0:
+            fail LookupError(reason="no database")
+        if name in self.names:
+            return User(name=name)
+        return None
+
+def greet(db: Users, log: Log, name: str) -> str:
+    found = db.find_user(name) except why:
+        log.error(f"couldn't look up {name}: {why}")
+        return "Sorry, try again in a minute."
+    user = found else return f"Nobody here is called {name}."
+    return f"Hello, {user.name}."
+
+def main(stdout: Stdout):
+    stdout.print(greet(Users(names=["Ana"]), log=Log(out=stdout), name="Ana"))
+-->
 ```fennec fragment
 found = db.find_user(name) except why:
     log.error(f"couldn't look up {name}: {why}")
@@ -519,7 +1052,7 @@ user = found else return f"Nobody here is called {name}."
 - **A `with` or `for` line takes only `?`.** To handle a failed open or commit in place, put the `with` in a function of its own and handle that call.
 - `f().expect("reason")` crashes on purpose, with that reason, for a call that can't fail here. It's not a way to handle a failure: it says there isn't one. The reason has to say something: `.expect("")` is a compile error, "say why this can't fail".
 - `try` isn't a keyword. It's reserved only so `try:` can be a compile error that shows `except` after the call.
-- `T fails E` is made only by the runtime, as for the results of parallel work, and read only through `?` and `except`. What can fail is never a plain value: holding it in a name, printing it, comparing it, putting it in a collection or handing it on is a compile error, and `fennec fix` adds `?` where the function can pass the failure up. `.expect("reason")` and `assert ... fails` read it too, and an arrow function may pass it up with `?`, as `failure_of(() => load(path)?)` takes it.
+- `T fails E` is made only by the runtime, as for the results of parallel work, and read only through `?` and `except`. What can fail is never a plain value: holding it in a name, printing it, comparing it, putting it in a collection or handing it on is a compile error. `.expect("reason")` and `assert ... fails` read it too, and an arrow function may pass it up with `?`, as `failure_of(() => load(path)?)` takes it.
 - There's no `exit()`. `fail` out of `main` prints the failure to stderr and exits with code 1. `main` may also return an `int` as the exit code. Nothing else can end the process.
 - A failure passes up only with `?`, so every place one can is marked: `return load(path)` in a function that fails is a compile error, and `fennec fix` adds the `?`. An arrow function is held to it too: `failure_of(() => load(path)?)`, whose `?` passes the failure up as the arrow's own, not the function's around it. An arrow that can fail is refused where a builtin takes a function, as `sorted`'s `key=`, which nothing there expects to fail.
 - `?` means the same everywhere, `parallel` included: a failure in one round passes up out of the loop once the other rounds stop. To let one piece fail alone, handle it in the body with `except why:`. `break` stops new rounds from starting and lets the running ones finish, and a failure passing up cuts them short, like a failed `launch`. A `return` in a round, written as a statement or in an `except` arm, leaves the function, as from a plain loop. A `parallel` body or a server's round with a `return` in it runs its rounds one after another. Each connection a server lends closes when its round ends, however it ends. `server.serve(handler)` turns a handler's failure into a 500, in plain Fennec: the answer says only `the server couldn't answer this request`, and the connection and the server carry on. The failure, with the request's method and path, is an error in the server's `log=` when it's given one, and otherwise written to standard error as the runtime writes a crash's report, on one line, its control characters escaped and cut at about a thousand characters.
@@ -527,8 +1060,8 @@ user = found else return f"Nobody here is called {name}."
 - Ignoring a returned value is an error, with `_ = call()` to discard one.
 - `.Case` is required when the type is known, in values and in `case` patterns; `fennec fix` writes it.
 - When a union's types share a case name, as `IoError | NetError` both have `NotFound` and `Other`, `.NotFound` is a compile error that names both types, and the fix writes `IoError.NotFound()`. The help shows each type's form. Not built yet: the fix itself.
-- An error carries notes, a `list[str]`, as Python's exceptions do: `failure.add_note(text)` adds one, and `failure.notes()` reads them. When a block fails and its `lend x except:` cleanup fails too, the cleanup's failure becomes a note on the block's, so neither is lost, and `main` prints each note under its failure.
-- **Every error has words, `failure.message()`**, and so does a `fails A | B`, which gives the words of the one it holds. An error writes them with `def message(self) -> str`. One that doesn't gives the failure as it prints, as `SellError.OutOfStock(item="apple")`. They're made when they're asked for: nothing is kept in the failure for them. A field named `message` is an ordinary field. Every error and every `fails A | B` meets a bound asking for `def message(self) -> str`, or `def notes(self) -> list[str]`, whether it writes its own or has the language's. Every error in `std` writes `def message`, so printing one of them prints its words, as `"seven" isn't an int` for an `InvalidValue`. One with a `message` field gives that field.
+- An error carries notes, a `list[str]`, as Python's exceptions do: `failure.add_note(text)` adds one, and `failure.notes()` reads them. A `lend x except:` cleanup that fails as its block fails adds its failure to the block's as a note, as `with` and `lend` says, so neither is lost, and `main` prints each note under its failure.
+- **Every error has words, `failure.message()`**, and so does a `fails A | B`, which gives the words of the one it holds. An error writes them with `def message(self) -> str`. One that doesn't gives the failure as it prints, as `SellError.OutOfStock(item="apple")`. They're made when they're asked for: nothing is kept in the failure for them. A field named `message` is an ordinary field. Every error and every `fails A | B` meets a bound asking for `def message(self) -> str`, or `def notes(self) -> list[str]`, whether it writes its own or has the language's. Every error in `std` writes `def message`, so printing one of them prints its words, as `"seven" isn't an int` for an `InvalidValue`.
 - **Printing a failure prints its words**: `stdout.print(why)`, `f"{why}"` and `str(why)`. Inside another value, as a list, it shows as it is, and `repr(why)` always gives it as it is, as `repr(text)` gives text in quotes. When `main` fails, it prints the words, then the failure as it is on the next line, or the failure once when it has no words of its own. It points at where the failure started, the `fail` or the call into std that failed, and names the calls it passed up through to `main`, whether it was one error or one of a set.
 - **An error's words come only from `def message`.** A `def str` on an error is a compile error whose help writes `def message`, and a `def message` that takes more than `self`, or doesn't give back a `str`, is one too. `why.message` on an error with no field of that name is a compile error whose fix writes `why.message()`.
 - **A new failure raised inside `except` carries the words of the one handled as a note**, as Python's `raise ... from why` keeps its cause, and `notes()` reads it: under `except why:` and under `except Case():` alike. A failure is new unless it was made already: read from a name that holds one, or from one by a method of its own, as `why.with_note(...)` is. So `fail Wrapped(...)`, `fail Wrapped(...).with_note(...)`, a helper's result and `.Disk(why)` are new, and each side of `a if c else b` is judged on its own. `fail why` and `fail why.with_note(...)` raise the same failure, and carry what it had. A `fail` of a failure made already that isn't `why`, with `why` unused before it, is refused, as a `return` there is.
@@ -540,7 +1073,7 @@ user = found else return f"Nobody here is called {name}."
 - Taking from an empty collection gives `None`: `list.pop()` returns `T?`, as a queue's `pop` does, so draining one reads `next = todo.pop() else break`. `pop(at)` stops the program on a position that isn't there, like `items[at]`. A dict's `pop(key)` stops the program on a key that isn't there, like `ages[key]`, and `remove(key)` gives `V?` instead: the value, or `None`, so `if ages.remove(name) is None:` asks whether it was there. A list's and a set's `remove(item)` give `T?` the same way, never stopping on what isn't there. `discard(x)` takes it out if it's there and gives nothing, on all three, for a line that only takes something out: `items.remove(x)` on a line of its own is refused, since nothing uses what it gives back, and the fix writes `discard`. `items.get(at)` gives `T?` for a position that may not be there, counting from the end when it's negative as `items[at]` does. `items.insert(at, x)` counts the same way, so `-1` puts `x` before the last item, and a place before the first item or past the end stops the program.
 - `if x is not None:` lets `x` be read as what it holds, inside the block, and so does a field path, as `holder.cell`. A path stays checked until something could change it: an assignment to it or to what holds it, a `ref` call given what holds it, or a method taking `ref self` on it. A change inside it, as `holder.cell.health += 1`, or to a field beside it leaves it checked. Reading it as checked after it might have changed is refused, with a note pointing at the line. A lock, a `yield` or a task can't change it: nothing else can reach a local's fields, and a `shared` value's are reached only inside its lock.
 - `std`'s errors have cases wherever callers would treat them differently. `IoError` has `NotFound`, `PermissionDenied`, `AlreadyExists` and `Other`, built. When `std` finds itself comparing an `Other`'s text, it adds a case.
-- Text is read as a number with `int.parse(text)`, `float.parse(text)` and each sized number's own, as `f32.parse(text)` and `u8.parse(text)`, which fail with `InvalidValue`. `f32.parse` reads the text straight to the nearest `f32`, rounded once. A conversion `T(x)` never `fails`: `int("4")`, `float(text)` and `f32("1.5")` are compile errors whose fix writes `.parse`. A conversion that doesn't fit is still a bug that stops, as `u8(300)` does. `std.math.NAN` is the one NaN, and `std.math.INFINITY` infinity, for where one was made from text. `float.parse` reads `"nan"` and `"inf"` as Python's and Rust's do. `fennec fix` makes the fix for `int(text)` and `float(text)`, and the help for `f32(text)` and the sized ints shows their own `.parse`.
+- Text is read as a number with `int.parse(text)`, `float.parse(text)` and each sized number's own, as `f32.parse(text)` and `u8.parse(text)`, which fail with `InvalidValue`. `f32.parse` reads the text straight to the nearest `f32`, rounded once. A conversion `T(x)` never `fails`: `int("4")`, `float(text)` and `f32("1.5")` are compile errors that show `.parse`. A conversion that doesn't fit is still a bug that stops, as `u8(300)` does. `std.math.NAN` is the one NaN, and `std.math.INFINITY` infinity, for where one was made from text. `float.parse` reads `"nan"` and `"inf"` as Python's and Rust's do. `fennec fix` makes the fix for `int(text)` and `float(text)`, and the help for `f32(text)` and the sized ints shows their own `.parse`.
 
 ## Functions
 
@@ -558,11 +1091,36 @@ def describe(items: list[str]) -> str:
         case _:
             "many"
     return f"{size} ({len(items)})"
+
+def main(stdout: Stdout):
+    stdout.print(total([1.5, 2.5]), describe(["apple"]))
 ```
 
 - Every `def` that gives back a value says `return`. A bare value at the end of a `def` is a compile error, "a `def` gives its value with `return`", and `fennec fix` adds it. `return match x:` gives a `match`'s value, as `return f() except why:` does.
 - A block after `x =`, as `x = match`, `x = lock` and `x = f() except why:` are, ends with its value. A `return` in it leaves the function, so this compiles and skips the line after it whenever the types match:
 
+<!-- checked as:
+from std.log import Log
+from std.time import Instant
+
+struct Settings:
+    opened_at: Instant? = None
+
+def load_saved(fs: Fs) -> Settings fails IoError:
+    _ = fs.read_text("settings.json")?
+    return Settings()
+
+def load_settings(fs: Fs, log: Log, clock: Clock) -> Settings:
+    mut settings = load_saved(fs) except why:
+        log.warn(f"settings.json is damaged: {why}")
+        # meant: use the defaults and carry on, but this leaves the function
+        return Settings()
+    settings.opened_at = clock.now()
+    return settings
+
+def main(fs: Fs, clock: Clock, stdout: Stdout):
+    stdout.print(load_settings(fs, log=Log(out=stdout), clock=clock))
+-->
 ```fennec fragment
 def load_settings(fs: Fs, log: Log, clock: Clock) -> Settings:
     mut settings = load_saved(fs) except why:
@@ -577,7 +1135,7 @@ def load_settings(fs: Fs, log: Log, clock: Clock) -> Settings:
 - `len` is a builtin, like `sum` and `sorted`: `len(items)`, as in Python. `len(x)` calls a type's `def len(self) -> int`, as `str(x)` calls `def str` and `x in xs` calls `def in`. `x.len()` and `x.abs()` on a value are compile errors whose fix writes `len(x)` and `abs(x)`.
 - A value is shown by the name its type is written with, never with type arguments: a generic struct prints as `Holder(item=3)`, not `Holder[int](item=3)`, and a generic enum's case as `Choice.Picked(value=7)`, in `print`, an f-string, `str()` and a failed `assert`.
 - `abs` is a builtin the same way: `abs(x)` for the numeric types, and for any type with `def abs(self) -> Self`, which `abs(x)` calls. Not built yet: `abs(x)` on the sized numbers.
-- These names are reserved, and naming a local, a function, a type or a constant after one is a compile error that suggests another name: the builtins `len`, `abs`, `sum`, `sorted`, `min`, `max`, `range`, `enumerate` and `zip`, and the built-in types `int`, `float`, `bool`, `str`, `bytes`, `list`, `dict`, `set`, `array` and the ten sized numbers. That's the whole list: a builtin added later comes with a `fennec fix` rename. The error says a name to take instead, as `total` for `sum`, and `fennec fix` renames a local to it through its function. A parameter can't take one either, since inside its function it would hide the builtin. Fields and methods may, as they may use keywords.
+- These names are reserved, and naming a local, a function, a type, a constant, a type parameter or an import's `as` after one is a compile error that suggests another name: the builtins `len`, `abs`, `sum`, `sorted`, `min`, `max`, `range`, `enumerate` and `zip`, and the built-in types `int`, `float`, `bool`, `str`, `bytes`, `list`, `dict`, `set`, `array` and the ten sized numbers. That's the whole list: a builtin added later comes with a `fennec fix` rename. The error says a name to take instead, as `total` for `sum`, and `fennec fix` renames a local to it through its function. A parameter can't take one either, since inside its function it would hide the builtin. Fields and methods may, as they may use keywords.
 - A builtin that isn't reserved, like `round`, `copy` or `reversed`, can name a program's own function, and that function is the program's alone: the standard library's code and a dependency's still call the builtin. The standard library's own helpers and constants are its own too, so a program's `padding` or `MOST_ROUTE_PARAMETERS` changes nothing std does, and a program reaches std's exported constants, like `math.INFINITY`, only by importing them.
 - A name with two underscores in a row, like `conn__lend1`, is the compiler's: a name written by hand with them is a compile error that suggests it with one, wherever a name goes, an f-string's braces included. Text in a string is text. A program type's method, or a function written inside another, can't take a name the standard library's own functions have, like a `struct path`'s `is_device`.
 - `case` is reserved too, since it starts an arm under `except why:`.
@@ -586,24 +1144,41 @@ def load_settings(fs: Fs, log: Log, clock: Clock) -> Settings:
 ## Visibility
 
 ```fennec
+## A player's score.
 export struct Score:
+    ## Points so far.
     points = 0
-    _best = 0                  # seen only by code in this file
+    # seen only by code in this file
+    _best = 0
 
+## The highest of the scores.
 export def best(scores: list[Score]) -> int:
     return max(score.points for score in scores)
 ```
 
 - `export` marks what other kits can use, and goes on top-level types and functions only. Without it, a name is private to its kit, and inside a kit every file sees everything. There's no `pub`: a name is kit-private unless it's `export`ed.
-- A `_name` field or method of a type is private to the file that declares its type. Code written in that file reads, sets and calls it, builds the type with it and matches it in a `case`: the type's methods, the file's functions and other types, an `extend` written there and the tests written there. Code in any other file can't, in the same kit or another. Tests get no special access: a test in the file has the file's, and one anywhere else has none.
+- A `_name` field or method of a type is private to the file that declares its type. Code written in that file reads, sets and calls it, builds the type with it and matches it in a `case`: the type's methods, the file's functions and other types, an `extend` written there and the tests written there. Code in any other file can't, in the same kit or another. Tests get no special access: a test in the file has the file's, and one anywhere else has none. What the language writes for a type takes only its public fields, as code in another file would: printing it shows them alone, saving leaves `_` fields out and loading gives them their defaults, as `@skip` does, and `fields(T)` passes them over. A type with a `_` field and no default can't be loaded, unless it writes its own `deserialize`.
+- Everything exported has a `##` doc comment above it, its fields included: `fennec lint`, which has no off switch, says so where one is missing.
 - A top-level name never starts with `_`, since it's already private to its kit. That's a compile error, and `fennec fix` renames it everywhere. The standard library follows the same rule.
 - Other kits match an exported type's fields by name: `case Score(points=p)`, `case Point(x=a, y=_)`, or `case Score()` to match it without reading a field. Matching another kit's type by position is a compile error, and `fennec fix` adds the names. A kit's own code can still match by position, and cases with no fields, like `.Wait`, are unchanged.
-- Fields with defaults come after the ones without, in a `struct`, an `error` and an enum case, as parameters with defaults do. A field without one after a field with one is a compile error.
+- Fields with defaults come after the ones without, in a `struct`, an `error` and an enum case, as parameters with defaults do. A field without one after a field with one is a compile error. So is a default that builds its own type, as `next = Node()` in `struct Node`, or builds one whose default builds it back, since each value would need another made first: an optional field with `None` as its default ends it.
 - From outside a type's file, its automatic constructor sets the public fields, and values given by position go to those. `_` fields take their defaults. A `_` field with no default is set by a named constructor, a method without `self` that builds one, or by code in its file, which can always build it, as std's `channel()` builds a `Channel`.
 - So a kit can add a field with a default to a type it exports, and no other kit's code that builds or matches it breaks.
 
 ## Saving data
 
+<!-- checked as:
+from std import json
+
+struct World:
+    name = "home"
+
+def main(stdout: Stdout) fails ParseError:
+    world = World()
+    text = json.dumps(world)
+    back = json.loads[World](text)?
+    stdout.print(back)
+-->
 ```fennec fragment
 from std import json
 
@@ -633,13 +1208,33 @@ Loading is safe on untrusted input:
 - Untrusted input has depth and size limits, and a reader that meets bad input fails with something its caller can handle: it never stops the program, never takes time or memory past a constant times the input, and never gives a value the input doesn't say. Each reader is fuzzed against its own rules with inputs malformed, cut short, huge, deeply nested and not UTF-8. The limits:
   - `std.pack`: lists, dicts, structs and cases nest at most 64 deep, one text or `bytes` holds at most 16,000,000 bytes, a load reads at most 16,000,000 items in all, and at most 65,536 that take no bytes, like a struct with nothing saved in it, which would otherwise be made from nothing. A `pack.Limits` given to `loads` changes them.
   - JSON and TOML nest at most 500 deep. They don't limit the text's size, a string's length or a collection's length: what they make is never more than a few times the text, so the limit on what's read, as a server's on a body, bounds them.
-  - The HTTP server reads at most 8 blank lines before a request, a request line and headers of at most 16,384 bytes together, at most 100 headers and a body of at most 10,485,760 bytes, by its `content-length`: a chunked body is answered 501 for now. Past them it answers 414 for the request line, 431 for the headers and 413 for the body, and closes the connection. Each request has to come whole within the server's `timeout`, and each answer has to be taken whole within it too, or the connection's closed: a client that sends a byte at a time, or never reads, holds a connection and its answer's memory no longer than that. All the program's servers together hold at most 268,435,456 bytes (256 MiB) of request bodies at once, each counted from when its head says how long it is until its connection starts on a next request or closes: a body that would go past that is answered 503, unread, so many clients each sending a big body at once can't take the program's memory. Each body is read into room made once at its size, filled as it comes. A server that runs out of files to take a new connection with ends the connection that's waited longest for its next request, as if its client had closed it, and takes the new one. The worker taking connections ends its own longest-waiting one, and when it has none asks the other workers in turn, so it's the longest-waiting on one worker, not of all. On Linux the new connection waits for that room; macOS drops a connection that finds no file at once, so there the room goes to the next. A request's target is a path, `*` for `OPTIONS`, or a whole `http` or `https` URL, whose host then stands for the `host` header; anything else is a 400.
-  - The HTTP client reads at most 102,400 bytes in one line of a response's head, 1,048,576 in the status line and headers together, 1,000 headers, and a body of at most 67,108,864 bytes unless `most_body=` says otherwise, and follows at most 10 redirects. Past them the request fails. A caller's `host` header stands in for the URL's, and its `content-length`, `transfer-encoding` and `connection` are left out, since the client writes how the body's framed and that the connection closes: a request has one of each. A status is read only from a line that starts `HTTP/1.` and a digit, with three digits from 100 to 599 after it; any other first line fails the request.
+  - The HTTP server reads at most 8 blank lines before a request, a request line and headers of at most 16,384 bytes together, each line refused as it's read once it's past what's left of them, at most 100 headers and a body of at most 10,485,760 bytes, by its `content-length`: a chunked body is answered 501 for now. Past them it answers 414 for the request line, 431 for the headers and 413 for the body, and closes the connection. Each request has to come whole within the server's `timeout`, and each answer has to be taken whole within it too, or the connection's closed: a client that sends a byte at a time, or never reads, holds a connection and its answer's memory no longer than that. All the program's servers together hold at most 268,435,456 bytes (256 MiB) of request bodies at once, each counted as its bytes come, 64 KiB at a time, until its connection starts on a next request or closes: a body that would go past that is answered 503 and its connection closed, so many clients each sending a big body at once can't take the program's memory. Room is taken for what a client has sent, not for what its head says is coming, so clients that only name big lengths can't shut others out. A connection waits on its client when it's waiting for its next request, for its TLS handshake, or for room to write an answer its client isn't reading. A server keeps an eighth of the files the process may open, and at least 16, for what its handlers open: files, databases and connections of their own. The limit is read as the server starts, with the files the process holds then, the workers' polls among them, counted out; the Mac gives a process 25 files while its limit is 50 or under, whatever it says, and that's what's counted. Once the program's served connections reach the rest, each new one first ends the connection that's waited longest on its client. A connection ended so is closed, as if its client had closed it: a read ends, and a write or a handshake fails as `Closed`. With no connection waiting on its client, every one busy, the new one is taken anyway, and a handler's open can then fail with too many open files. A server that runs out of files to take a new connection with ends the longest-waiting one too, and takes the new one. The worker taking connections ends its own longest-waiting one, and when it has none asks the other workers in turn, so it's the longest-waiting on one worker, not of all. For that, the server keeps one file spare, which it lets go of to make the room at once. On Linux the new connection waits, and takes the spare's file; macOS drops a connection that finds no file at once, so there the spare's file goes to the next. The spare is kept again once a connection has closed. Windows has no such limit for sockets, so none is kept there. A request's target is a path, `*` for `OPTIONS`, or a whole `http` or `https` URL, whose host then stands for the `host` header; anything else is a 400.
+  - The HTTP client reads at most 102,400 bytes in one line of a response's head, 1,048,576 in the status line and headers together, 1,000 headers, and a body of at most 67,108,864 bytes unless `most_body=` says otherwise, and follows at most 10 redirects. Past them the request fails. A redirect from `https` to plain `http` isn't followed: the request fails with `NetError.Tls`, naming both addresses, so what follows, a 307's body too, never leaves in clear. A redirect's `location` is read as a URL reference: `//host/path` is another host on the same scheme, held to `net.hosts` as any is, its fragment isn't sent, and a byte past 127 in it is escaped. A caller's `host` header stands in for the URL's, and its `content-length`, `transfer-encoding` and `connection` are left out, since the client writes how the body's framed and that the connection closes: a request has one of each. A status is read only from a line that starts `HTTP/1.` and a digit, with three digits from 100 to 599 after it; any other first line fails the request.
   - `Time.parse` reads the years from 1678 to 2261 in UTC, the years a `Time` holds, and fails on a moment its offset takes past either end.
   - `int.parse`, `float.parse` and the sized ints' `parse` read text of any length, in time in proportion to it. A failure quotes text past 40 characters by its first 20 and its length, so a hostile number can't make a message as long as itself.
 
 ## Strings
 
+<!-- checked as:
+struct Visitor:
+    name: str
+
+def main(stdout: Stdout):
+    visitor = Visitor(name="Ana")
+    count = 3
+    usage = """
+        Usage: hoard [options] <path>
+
+          --dry-run    say what would change
+        """
+    # usage is "Usage: hoard [options] <path>\n\n  --dry-run    say what would change\n"
+
+    greeting = f"""
+        Hello, {visitor.name}!
+        You have {count} new messages.
+        """
+    stdout.print(usage, greeting)
+-->
 ```fennec fragment
 usage = """
     Usage: hoard [options] <path>
@@ -663,6 +1258,33 @@ greeting = f"""
 
 ## Templates
 
+<!-- checked as:
+from std import html, process, sqlite
+from std.html import HtmlError
+from std.process import ProcessError
+from std.sql import SqlError
+
+struct Player:
+    name: str
+
+struct Visitor:
+    name: str
+
+def show(fs: Fs, process: Process, stdout: Stdout) fails SqlError | HtmlError | ProcessError:
+    team = "red"
+    least = 10
+    visitor = Visitor(name="Ana")
+    author = "ana"
+    with sqlite.open(fs, "game.db")? as db:
+        # the literal pieces and the values stay apart
+        rows = db.query[Player](t"select name from players where team = {team} and score > {least}")?
+        page = html.render(t"<p>Hello, {visitor.name}</p>")?
+        result = process.run(t"git log --author={author}")?
+        stdout.print(rows, page, result)
+
+def main(fs: Fs, process: Process, stdout: Stdout) fails SqlError | HtmlError | ProcessError:
+    show(fs, process, stdout)?
+-->
 ```fennec fragment
 # the literal pieces and the values stay apart
 rows = db.query[Player](t"select name from players where team = {team} and score > {least}")?
@@ -672,20 +1294,27 @@ result = process.run(t"git log --author={author}")?
 
 - `std.sqlite` takes them: `db.execute(t"...")` and `db.query[T](t"...")`, with each value bound as a parameter and each row read into a `T` by its columns' names. In a test, each path is a real WAL database file of the test's own, so a test reads as a program does.
 - A SQLite `Database` reaches only its own file, as what it was opened through allows. It takes only what ordinary queries need: reading, inserting, updating and deleting rows, transactions and savepoints, functions, creating, changing and dropping tables, indexes, views and triggers in its own database, and temporary ones of the connection's own. Anything else fails with `SqlError`, as `ATTACH` of a file, `DETACH`, `VACUUM INTO`, `ANALYZE` and any pragma but the two `std.sqlite` runs itself do. SQLite's defensive mode is on, with the schema not trusted. A plain `VACUUM` still works.
-- `std.postgres` speaks Postgres's protocol in plain Fennec: its messages, signing in with SCRAM-SHA-256, and a query as the extended protocol's messages, its template's values bound apart and its rows read by column type into `sql.rows_as[T]`. `with postgres.connect(net, entropy, "postgres://app@db.internal/shop", password=secret)? as db:` lends a `PgPool`, a pool of connections through `std.net`, 10 unless `pool_size=` says. `with db.transaction()? as tx:` and `with db.borrow()? as conn:` each lend one connection to a block, with `execute` and `query[T]` as `std.sqlite` has, and wait up to `wait=`, `30s` unless it's set, then fail with `Timeout`. `pool_size` and `wait` can be in the URL too, as `?pool_size=20&wait=5s`, but not in both. A URL with a password in it has to be a `Secret`, as `env.secret("DATABASE_URL")?` reads one. A plain `str` URL with a password is refused, at compile time when it's written in the source, and otherwise the password goes in `password=`, a `Secret`. A failure shows the URL with its password as `****`. Its connections are TLS unless `tls=False` says otherwise, and a server that won't take TLS is refused rather than spoken to in the clear. Not built yet: TLS picked by host, in the clear for a loopback host and verified TLS for any other, with the URL's `sslmode=` taking `disable`, `require`, `verify-ca` or `verify-full`, and refusing `prefer` and `allow`; today the URL takes only `pool_size` and `wait`.
+- `std.postgres` speaks Postgres's protocol in plain Fennec: its messages, signing in with SCRAM-SHA-256, and a query as the extended protocol's messages, its template's values bound apart and its rows read by column type into `sql.rows_as[T]`. `with postgres.connect(net, entropy, "postgres://app@db.internal/shop", password=secret)? as db:` lends a `PgPool`, a pool of `pool_size=` connections through `std.net`. `with db.transaction()? as tx:` and `with db.borrow()? as conn:` each lend one connection to a block, with `execute` and `query[T]` as `std.sqlite` has, and wait up to `wait=`, then fail with `Timeout`. Their defaults are under Pools, and either can be in the URL instead, as `?pool_size=20&wait=5s`. A URL with a password in it has to be a `Secret`, as `env.secret("DATABASE_URL")?` reads one. A plain `str` URL with a password is refused, at compile time when it's written in the source, and otherwise the password goes in `password=`, a `Secret`. A failure shows the URL with its password as `****`. Its connections are TLS unless `tls=False` says otherwise, and a server that won't take TLS is refused rather than spoken to in the clear. Not built yet: TLS picked by host, in the clear for a loopback host and verified TLS for any other, with the URL's `sslmode=` taking `disable`, `require`, `verify-ca` or `verify-full`, and refusing `prefer` and `allow`; today the URL takes only `pool_size` and `wait`.
 - `t"..."` makes a `std` `Template`, as Python 3.14's t-strings do. It holds the literal pieces and the values separately, and the values' type comes from where it goes, as in `Template[SqlValue]`. A `Template[T]` has `strings`, one more than its `values`, plus each value's `expressions` as written and its `format_specs`, and `interpolations()` gives each value with both.
 - `html.render(t"...")` gives an `Html`, each value put in for where it is in the page, found from the text around it. Between tags and in a quoted attribute it's escaped. Where escaping isn't enough, inside a `<script>` or `<style>`, an `on...`, `style` or `srcdoc` attribute, an attribute without quotes, a name or a comment, the page fails with `HtmlError.Misplaced`, naming the value. So does a value in a link's attribute, like `href` or `src`, that would make the link anything but `http`, `https`, `mailto` or relative, like `javascript:`: nothing is put in its place silently, and a program that wants a fallback checks the URL first. An `Html` goes into another as it is, and `html.join` puts pieces one after another, so pages are built from pieces. An `Html` is never loaded from saved data.
 - `process.run(t"git log --author={author}")` runs what the template says, its words split at the spaces in the text written in the source. A value stays part of one argument whatever it holds, so it can't add an argument or start a command. A value that starts an argument with `-` fails with `ProcessError.LooksLikeAnOption`, naming the value, since the program would read it as an option, like git's `--upload-pack=`. A value later in an argument, like `--depth={depth}`, is fine, and so is one after an argument the template writes as `--`. `process.run("git", ["log"])` takes a program and a list of arguments too.
 - A program `process.run` starts is stopped if it's still running after `timeout=`, 10 minutes unless given, or writes more than `most_output=` bytes, 16 MB unless given, to its standard output or error. Each fails with a `ProcessError` case of its own, `TimedOut` or `TooMuchOutput`. It's waited on off the task's worker, so a program that hangs holds up nothing else. On Unix it runs in a process group of its own, and stopping it stops what it started too, as `sh -c` and `make` start programs, and the timeout covers its outputs closing.
-- `net.get`, `net.post` and `net.request` fail with `NetError.Other` once a response's body passes `most_body=` bytes, 64 MB unless given, however it comes: by its length, in chunks, or until the server hangs up. A length past it is refused before any of the body is read.
+- `net.get`, `net.post` and `net.request` fail with `NetError.Other` once a response's body passes `most_body=` bytes, the limit under Saving data unless given, however it comes: by its length, in chunks, or until the server hangs up. A length past it is refused before any of the body is read.
 - `compress.gunzip`, `unzlib` and `inflate` fail with an `InvalidValue` once what they give back would pass `most=` bytes, 64 MB unless given, so a small file can't fill memory.
 - `process.only("git")` lets a `Process` start only that program, by name. It's a guard against mistakes, not against code that means harm: the program it lets start can still be told to run another, as `git -c alias.x='!sh -c ...' x` does, and it gets this program's whole environment, so a `Process` reaches what `Env` holds.
 - `fs.read_only()` gives an `Fs` that reads and never changes anything: writing, making a folder, removing and creating a file fail with `IoError.PermissionDenied`, "`notes.txt`: this Fs only reads, so it can't change it". With `only`, either way round, it reads one folder.
+- On Windows an `Fs` narrowed with `only` refuses a path that means more there than its text says, with `IoError.PermissionDenied`: a `:` anywhere but a drive's letter in front, which names a stream of a file, so `config.toml::$DATA` is `config.toml` by another name; a part ending in `.` or a space, which Windows drops; a device's name, like `CON` or `nul.txt`; and a start of `\\?\` or `\\.\`.
 - `net.client()` gives a `Net` that only connects out, `net.server()` one that only listens, and `net.hosts(["api.example.com", "*.cdn.example.com", "10.0.0.5:5432"])` one that only connects out, to those hosts alone. A host is matched by its name as written in the URL or `connect`, in any case: `*.` covers the names under a domain but not the domain itself, an address matches itself, and `:port` holds it to one port. A request's redirects are held to the list too, and one elsewhere fails rather than being followed. A UDP socket, which could send anywhere, isn't opened. What's refused fails with `NetError.Denied`, saying why. Narrowing again, any of these, only takes more away. `hosts` holds where a kit may connect by name. It isn't a guard against a listed name that leads to a private address: that's a later `net.public()`.
 - A `str` is never a `Template`, so `db.query`, `html.render` and `process.run` can't be handed text built by joining strings, and SQL, HTML and shell injection can't be written. There are no per-library string prefixes.
-- `LiteralStr` is a string that came from the source code, as Python's `typing.LiteralString` is. Only a string literal, or literals joined with `+`, makes one. It goes anywhere a `str` goes, but a `str` is never a `LiteralStr`. A `Template`'s text pieces are `LiteralStr`, so building one from text read while the program runs is a compile error, and any function may ask for one. It's for strings only.
+- `LiteralStr` is a string that came from the source code, as Python's `typing.LiteralString` is. Only a string literal, literals joined with `+`, or a choice between literals makes one. It goes anywhere a `str` goes, but a `str` is never a `LiteralStr`. A `Template`'s text pieces are `LiteralStr`, so building one from text read while the program runs is a compile error, and any function may ask for one. A `list[LiteralStr]` takes only such text at every store: an item set or changed with `+=`, `append`, `insert`, `extend`, a `for ref` over it and a local `ref` into it, and it's never passed by `ref` where a `list[str]` goes. A `Template`'s pieces are fixed once it's made, so changing any of its fields is a compile error: a new one is made with a t-string. It's for strings only.
 
-```fennec fragment
+<!-- checked as:
+from std.net import Request
+
+enum SortBy:
+    Name
+    Score
+
 def order_column(sort_by: SortBy) -> LiteralStr:
     # user input picks between literals, so the result is still a LiteralStr
     match sort_by:
@@ -695,8 +1324,26 @@ def order_column(sort_by: SortBy) -> LiteralStr:
             return "score"
 
 def order_from(request: Request) -> LiteralStr:
-    # a compile error: text read while the program runs is a str, never a LiteralStr
+    # text read while the program runs is a str, never a LiteralStr
     return request.query["sort"]
+    # error: `order_from` returns a LiteralStr, but this is a str
+
+def main(stdout: Stdout):
+    stdout.print(order_column(.Name))
+-->
+```fennec refused
+def order_column(sort_by: SortBy) -> LiteralStr:
+    # user input picks between literals, so the result is still a LiteralStr
+    match sort_by:
+        case .Name:
+            return "name"
+        case .Score:
+            return "score"
+
+def order_from(request: Request) -> LiteralStr:
+    # text read while the program runs is a str, never a LiteralStr
+    return request.query["sort"]
+    # error: `order_from` returns a LiteralStr, but this is a str
 ```
 
 ## Calling C
@@ -727,6 +1374,8 @@ def main(stdout: Stdout, fs: Fs):
 A function reaches outside itself only through what's in its signature, so there's no global `print`. The error message has to teach this, since it's the first thing newcomers hit: calling `print`, or reading `stdout` or `fs` in a function that wasn't given it, says how to give it one, or what it's called there.
 
 What `stdout.print` prints goes out a line at a time to a terminal. To a pipe or a file it goes out in batches: the first line at once, then whenever 8 KB has been kept or the program is about to wait, and, once 100 ms has gone since the last write, at the next line the clock is read for. That's the 1st, 2nd, 4th, 8th and so on since the write: a program printing fast reads the clock a few times in 8 KB rather than at every line, and one printing a line now and then has each go out as it's printed. So a program killed partway loses only its last moment's lines. One case is left: lines printed just before a long stretch of work with no prints or waits stay kept until the next one, and a program killed during that stretch loses them. A recording and its replay write only at waits and at 8 KB, as both break the output in the same places whatever the clock says.
+
+A program with tasks hands what it prints to a writer, a thread of its own that writes standard output while the program goes on. Standard error has one too, and where the two go to the same place, as a terminal or one file, they share one, so they read there in the order they were said. A reader that's slow, as a busy disk or a stalled log collector is, holds nothing up: the lines wait for it. Once a megabyte is waiting, whatever prints next waits for room, a task parked so its thread goes on with others, and a task that prints nothing never waits on output. Inside a `lock`, a print that finds a megabyte waiting holds its thread, and the lock, until there's room. Nothing printed is dropped: a program that ends, fails, or is asked to stop writes everything waiting before its last line or its error, so one whose output is never read can't end. A program with no tasks writes as it prints, with nothing else to hold up.
 
 ## A whole program
 
@@ -801,7 +1450,7 @@ def main(net: Net, fs: Fs, clock: Clock, stdout: Stdout):
 
 - `fennec run` runs the tests a change affects, then the program, built through LLVM a function at a time and cached. Where LLVM can't build something yet, it says why, as `fennec build` does, and `fennec test` fails the tests that reach it. `fennec` has no interpreter and no JIT.
 - A native program is small: `fennec build` links one runtime, and the program's syntax isn't in the image, so a hello-world is about 1.1 MB.
-- The launcher runs the toolchain a kit asks for, `fennec = "0.4.2"` in `kit.toml`, pinned by its signed manifest's hash in `kit.lock`. It fetches one only when it's missing, and never with `--offline`, and only `fennec update` moves a pin. Not built yet: the release keys, so nothing it fetches verifies today.
+- The launcher runs the toolchain a kit asks for, `fennec = "0.0.1"` in `kit.toml`, pinned by its signed manifest's hash in `kit.lock`. It fetches one only when it's missing, and never with `--offline`, and only `fennec update` moves a pin. Not built yet: the release keys, so nothing it fetches verifies today.
 - A release's archives are the same bytes however often and wherever they're built, so anyone can build one again from its tag and check it against the signed manifest. CI builds each platform twice and compares them.
 - `fennec build` makes a native program through LLVM, and `fennec build --release` optimizes the whole program as one.
 - `embed_file("path")` gives a file's `bytes`, and `embed_folder("path")` a read-only map from relative path, always with `/`, to `bytes`, in sorted path order. Both are views into the program's read-only data, with no copy and nothing loaded at startup, and need no capability. A missing path, or anything above the folder holding the nearest `kit.toml` (a lone file's own folder when there's none), symlinks included, is a compile error. Hidden files are left out, and nothing is compressed. `embed_folder` gives a `std` type with `get(path) -> bytes?`, `len`, and `keys()`, `values()` and `items()` in sorted order. Not built yet: holding them in the program's read-only data, which the runtime can't read without `unsafe`. Today each file's bytes are copied from the program once, the first time any thread reaches them, and every thread reads that copy. An `embed_folder`'s two lists are made once on each thread that reaches them.

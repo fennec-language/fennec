@@ -308,13 +308,27 @@ examples() {
       fi
     done
   done
-  # The oracle (crates/oracle) runs each example a second way, from its source. One it runs has
-  # to print what the example's `.out` says and end with 0; one it doesn't model, which it says
-  # by ending with 3, is skipped. A difference is named `oracle:<path>`.
+  # The oracle (crates/oracle) runs each example a second way, from its source, as CI does. One it
+  # runs has to print what the example's `.out` says and end with 0. One it gives no answer for,
+  # not modeled or past its budget, has to be listed, with why, in crates/oracle's never.txt,
+  # excluded.txt or gaps.txt, and one listed there that it runs has to come off. One that doesn't
+  # check, or that the oracle stops on, always fails. A difference is named `oracle:<path>`.
   cargo build --locked --quiet -p fennec-oracle || return 1
+  unmodelled=$(sed -n 's/^\([^#][^ |]*\) |.*/examples\/\1/p' \
+    crates/oracle/never.txt crates/oracle/excluded.txt crates/oracle/gaps.txt)
   for program in examples/*.fen; do
     if ! oracle_agrees "$program" "${program%.fen}.out"; then
       echo "oracle:$program" >> "$names"
+      failed=1
+    fi
+  done
+  # The workflows' own checks that read them as text, as CI's workflow lint job runs them: every
+  # pipe with pipefail, and CI passed waiting on every job. #2857 added a pipe with none, and the
+  # gate passed it, as it ran neither.
+  for script in check-pipefail ok-needs; do
+    if ! ".github/scripts/$script.sh" > "$said" 2>&1; then
+      cat "$said"
+      echo "$script" >> "$names"
       failed=1
     fi
   done
@@ -323,12 +337,37 @@ examples() {
 }
 
 # Whether the oracle, run on the program `$1`, agrees with the output `$2` it should print: it
-# prints that and ends with 0, or it doesn't model the program and ends with 3.
+# prints that and ends with 0, or gives no answer for a program `$unmodelled` lists. How the run
+# ended is read from the verdict file, which a program can't write, never from exit code 3, which
+# its `main` may return. No verdict means the oracle never finished.
 oracle_agrees() {
-  local status=0 printed="$logs/oracle.txt"
-  .github/scripts/within.sh 120 ./target/debug/fennec-oracle run "$1" > "$printed" 2> "$logs/oracle-said.txt" \
-    || status=$?
-  [ "$status" -eq 3 ] && return 0
+  local status=0 printed="$logs/oracle.txt" verdict="$logs/oracle-verdict.txt" said
+  /bin/rm -f "$verdict"
+  .github/scripts/within.sh 120 ./target/debug/fennec-oracle run --verdict "$verdict" "$1" \
+    < /dev/null > "$printed" 2> "$logs/oracle-said.txt" || status=$?
+  if [ ! -f "$verdict" ]; then
+    cat "$logs/oracle-said.txt" >&2
+    echo "the oracle never finished $1: it wrote no verdict, and ended with $status" >&2
+    return 1
+  fi
+  said=$(< "$verdict")
+  case "$said" in
+    "the oracle stopped"* | "doesn't check"*)
+      cat "$logs/oracle-said.txt" >&2
+      echo "the oracle on $1: $said" >&2
+      return 1
+      ;;
+  esac
+  if grep -qxF "$1" <<< "$unmodelled"; then
+    [ "$said" != ran ] && return 0
+    echo "the oracle ran $1, which crates/oracle lists as one it doesn't model: take it off the list" >&2
+    return 1
+  fi
+  if [ "$said" != ran ]; then
+    cat "$logs/oracle-said.txt" >&2
+    echo "the oracle gave no answer for $1 ($said): model it, or list it, with why, in crates/oracle/gaps.txt" >&2
+    return 1
+  fi
   if [ "$status" -ne 0 ]; then
     echo "the oracle ran $1 and it ended with $status:" >&2
     cat "$logs/oracle-said.txt" >&2

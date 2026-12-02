@@ -482,6 +482,9 @@ struct Lowering<'a> {
     /// The failures `except name:` blocks being lowered name, innermost last: a new failure raised
     /// in one carries that one's words as a note.
     excepts: Vec<(String, LocalId)>,
+    /// Nested functions with a `ref` parameter, which a closure's type can't say, so each is called
+    /// by name rather than held as a closure: newest last.
+    nested_direct: Vec<closures::NestedDirect>,
 }
 
 /// The name a place is reached from: `text` for `text`, `self` for `self._text` or `self.parts[0]`.
@@ -640,6 +643,7 @@ impl<'a> Lowering<'a> {
             plain_rounds: 0,
             retyped: Vec::new(),
             excepts: Vec::new(),
+            nested_direct: Vec::new(),
         }
     }
 

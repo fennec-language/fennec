@@ -263,6 +263,11 @@ fi
 if gh run download "$run" --repo "$repository" --name big-codebase --dir "$work/big" > /dev/null 2>&1; then
   cat "$work/big/big-codebase.md" 2> /dev/null >> "$folder/nightly-proofs-$day.md" || true
 fi
+# The tests' fixtures and programs held to the oracle: how many agreed, and each kind of answer it
+# gave none for, with how many.
+if gh run download "$run" --repo "$repository" --name oracle-programs --dir "$work/oracle" > /dev/null 2>&1; then
+  cat "$work/oracle/oracle-programs.md" 2> /dev/null >> "$folder/nightly-proofs-$day.md" || true
+fi
 # The tests that failed, by name, so a failed night reads in one line, and under it each job and
 # step that failed.
 failed=$(sed -n 's/^Failed tests: //p' "$work/nightly.md" | head -n 1)

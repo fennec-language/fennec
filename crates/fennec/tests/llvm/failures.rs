@@ -1190,6 +1190,46 @@ def main(stdout: Stdout) fails Bad:
     )
 }
 
+/// An arrow function that can fail, appended to a list of them, is kept as one, natively: each
+/// passes its failure up when it's called, whether the list's type is written or worked out from
+/// a later use (#2730).
+#[test]
+fn a_failing_arrow_appended_to_a_list_of_them_fails_when_called() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    prints_in_both_builds(
+        "arrow_appended",
+        r#"error Shut:
+    name: str
+
+def number(name: str) -> int fails Shut:
+    if name == "":
+        fail Shut(name="empty")
+    return len(name)
+
+def total(makers: list[() -> int fails Shut]) -> int fails Shut:
+    mut sum_so_far = 0
+    for make in makers:
+        sum_so_far += make()?
+    return sum_so_far
+
+def main(stdout: Stdout):
+    mut written: list[() -> int fails Shut] = []
+    written.append(() => number("ab")?)
+    written.append(() => number("abc")?)
+    kept = total(written) except Shut(): -1
+    stdout.print(kept)
+    mut worked_out = []
+    worked_out.append(() => number("a")?)
+    worked_out.append(() => number("")?)
+    stopped = total(worked_out) except Shut(name): len(name)
+    stdout.print(stopped)
+"#,
+        "5\n5\n",
+    )
+}
+
 /// `except name:` gives the block what failed, and it still has to leave: by `return`, `continue`
 /// or `fail`, here with a failure that's counted, after a call that gives nothing and one that
 /// gives a value.
@@ -1445,6 +1485,39 @@ def main(stdout: Stdout):
 "#,
     )?;
     assert_eq!(printed, "named door\nlate\njammed\nwent through\n");
+    Ok(())
+}
+
+/// `_ = f() except why:` keeps nothing, so its block needn't give a value: it runs where the call
+/// fails, and the value is dropped where it doesn't, inside another such block too (#2923).
+#[test]
+fn an_except_on_a_value_given_to_underscore_needs_no_value() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let printed = printed_by(
+        "discarded_except",
+        r#"error Shut:
+    pass
+
+def counted(n: int) -> int fails Shut:
+    if n > 2:
+        fail Shut()
+    return n
+
+def main(stdout: Stdout):
+    _ = counted(3) except why:
+        stdout.print("failed", why)
+    _ = counted(1) except why:
+        stdout.print("not reached", why)
+    _ = counted(4) except why:
+        stdout.print("outer", why)
+        _ = counted(5) except inner:
+            stdout.print("inner", inner)
+    stdout.print("done")
+"#,
+    )?;
+    assert_eq!(printed, "failed Shut()\nouter Shut()\ninner Shut()\ndone\n");
     Ok(())
 }
 

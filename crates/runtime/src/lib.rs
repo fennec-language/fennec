@@ -351,6 +351,7 @@ export! {
     fennec_channel_new_every(a0: i64) -> i64 => channels::channel_new_every(a0);
     fennec_channel_listen(a0: i64, a1: i64) -> i64 => channels::channel_listen(a0, a1);
     fennec_channel_unlisten(a0: i64) => channels::channel_unlisten(a0);
+    fennec_listener_flag(a0: i64, a1: i64) => channels::listener_flag(a0, a1);
     fennec_crash_hold() -> i64 => cleanup::crash_hold();
     fennec_crash_resume(a0: i64) => cleanup::crash_resume(a0);
     fennec_crash_note(a0: i64, a1: i64) => cleanup::crash_note(a0, a1);

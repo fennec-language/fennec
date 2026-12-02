@@ -101,6 +101,33 @@ const LOCK_BLOCK_VALUE: &str = r#"def main(stdout: Stdout):
     stdout.print(kept)
 "#;
 
+/// A lock giving the `sum` of a locked dict's values, as the block's value and inside a changing
+/// lock beside a `sum` of a generator over its keys, of ints and of floats. It checked and didn't
+/// build: "it reads int as `Shared__dict_str__int_`", as the sum's item was read where the lock's
+/// handle is (#2988). It prints what the reference evaluator prints.
+#[test]
+fn a_lock_gives_the_sum_of_its_dict_s_values() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    prints_built_checking_proofs_too("lock_sums_values", LOCK_SUMS_VALUES, "7\n16 3.75\n")
+}
+
+const LOCK_SUMS_VALUES: &str = r#"def main(stdout: Stdout):
+    shared scores = {"a": 3, "b": 4}
+    total = lock scores as entries:
+        sum(entries.values())
+    stdout.print(total)
+    lock scores as ref entries:
+        entries["c"] = sum(entries.values()) + sum(len(name) for name in entries.keys())
+    named = lock scores as entries:
+        sum(entries.values())
+    shared prices = {"tea": 1.5, "cake": 2.25}
+    spent = lock prices as listed:
+        sum(listed.values())
+    stdout.print(named, spent)
+"#;
+
 /// A name a `lock` gives, named again inside its block by a loop, a case or an arrow function's
 /// parameter, is that one there, of the same type: not what's locked. Before, a loop's and a
 /// case's read what's locked, and an arrow function's was refused as taking the lock again, or
@@ -608,6 +635,24 @@ fn a_crash_in_a_lock_of_two_values_puts_both_back_whatever_their_order() -> std:
         "crash_in_a_lock_named_against_its_order",
         include_str!("../fixtures/workers/crash_in_a_lock_named_against_its_order.fen"),
         include_str!("../fixtures/workers/crash_in_a_lock_named_against_its_order.out"),
+    )
+}
+
+/// A list of structs with no fields, changed under `lock ... as ref` by an append, an extend, an
+/// insert, pops, a clear, a new list, 40 appends and several at once, then the block fails, or its
+/// task crashes: the list is as long as it was, 3, and then pops to 2. Its items take no words, and
+/// putting it back measured it by its words, so an append, an extend and an insert stayed: 4, 6 and
+/// 7 items where it had 3, and more each turn (#2911). It prints
+/// what the reference evaluator prints. CI's workers jobs run it at 1, 4 and 8 threads.
+#[test]
+fn a_list_of_structs_with_no_fields_is_put_back_by_a_failure_and_a_crash() -> std::io::Result<()> {
+    if !ready() || !crate::executables::threads_runtime_built() {
+        return Ok(());
+    }
+    prints_built_checking_proofs_too(
+        "wordless_lock_undo",
+        include_str!("../fixtures/workers/wordless_lock_undo.fen"),
+        include_str!("../fixtures/workers/wordless_lock_undo.out"),
     )
 }
 

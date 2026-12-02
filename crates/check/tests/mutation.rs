@@ -129,12 +129,15 @@ fn adding_mut_is_a_fix_to_make_by_hand() {
         helps("def main(stdout: Stdout):\n    a, b = (1, 2)\n    a = 3\n"),
         ["declare it with `mut a = ...` if it needs to change"]
     );
-    assert_eq!(helps("def main(stdout: Stdout):\n    n: int = 1\n    n += 2\n"), ["fix: declare it `mut n`"]);
+    assert_eq!(
+        helps("def main(stdout: Stdout):\n    n: int = 1\n    n += 2\n"),
+        ["change: declare it `mut n`"]
+    );
 }
 
 #[test]
 fn the_fix_for_a_name_depends_on_where_it_came_from() {
-    assert_eq!(helps("def main(stdout: Stdout):\n    x = 1\n    x = 2\n"), ["fix: declare it `mut x`"]);
+    assert_eq!(helps("def main(stdout: Stdout):\n    x = 1\n    x = 2\n"), ["change: declare it `mut x`"]);
     assert_eq!(
         helps("def heal(health: int):\n    health += 1\n"),
         [
@@ -533,7 +536,7 @@ fn a_plain_name_read_from_a_place_says_where_to_write() {
     ] {
         assert_eq!(help(body), [said], "{body}");
     }
-    assert_eq!(help("plain = Stats()\nplain.mana = 2\n"), ["fix: declare it `mut plain`"]);
+    assert_eq!(help("plain = Stats()\nplain.mana = 2\n"), ["change: declare it `mut plain`"]);
 }
 
 #[test]

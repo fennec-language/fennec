@@ -88,6 +88,26 @@ fn looped_over(iter: &Expr) -> Vec<(Place, &Expr)> {
     }
 }
 
+/// The help for a loop that changes what it walks, its size or its keys: loop over a copy, with
+/// the change that makes one, `list(...)` around what's looped over.
+fn loop_over_a_copy(found: Diagnostic, names: &[String], iter: &Expr) -> Diagnostic {
+    let copy = fennec_syntax::short_text(iter)
+        .map_or_else(|| "list(...)".to_owned(), |iter| format!("list({iter})"));
+    let edits = vec![
+        fennec_syntax::Edit {
+            span: Span { start: iter.span.start, end: iter.span.start },
+            text: "list(".to_owned(),
+        },
+        fennec_syntax::Edit { span: Span { start: iter.span.end, end: iter.span.end }, text: ")".to_owned() },
+    ];
+    found
+        .with_help(format!(
+            "a loop can't change what it walks: loop over a copy, as `for {} in {copy}:`, or collect the changes and make them after the loop",
+            names.join(", ")
+        ))
+        .with_hint_edits(format!("loop over `{copy}`"), edits)
+}
+
 /// What a function changes under each of its `mut` parameters: the places relative to the
 /// parameter, where an empty one is the whole parameter.
 type Summary = HashMap<String, Vec<Vec<Step>>>;
@@ -142,23 +162,26 @@ impl Loops<'_, '_> {
     /// Checks every loop in a block, and the loops inside them.
     fn loops_in(&mut self, stmts: &[Stmt], body: Option<&Body>) {
         for stmt in stmts {
-            if let StmtKind::For { iter, is_mut, body: block, .. } = &stmt.kind {
+            if let StmtKind::For { names, iter, is_mut, body: block } = &stmt.kind {
                 let changes = self.changes_in(block, body);
                 for (looped, written) in looped_over(iter) {
                     let shown = fennec_syntax::dotted(written).unwrap_or_else(|| "it".to_owned());
-                    // A `for mut` over a copy would write to the copy.
-                    let help = if *is_mut {
-                        "loop over indexes, or collect the changes and make them after the loop"
-                    } else {
-                        "use `for ref`, or loop over indexes"
-                    };
-                    for (_, span) in changes.iter().filter(|(changed, _)| changed.overlaps(&looped)) {
+                    for (changed, span) in changes.iter().filter(|(changed, _)| changed.overlaps(&looped)) {
                         let message = format!("you can't change `{shown}` while looping over it");
-                        self.problems.push(
-                            Diagnostic::new(message, *span)
-                                .with_help(help)
-                                .also_at_the(fennec_syntax::Also::Loop, written.span),
-                        );
+                        let found = Diagnostic::new(message, *span)
+                            .also_at_the(fennec_syntax::Also::Loop, written.span);
+                        // A change to an item, as `items[0] = 1`, is one `for ref` makes to each
+                        // item it gives. One to what's looped over itself, as `append`, `remove`
+                        // or a dict's new key, `for ref` can't make: a copy is looped over instead.
+                        // A `for mut` over a copy would write to the copy.
+                        let to_an_item = changed.steps.len() > looped.steps.len();
+                        self.problems.push(match (*is_mut, to_an_item) {
+                            (true, _) => found.with_help(
+                                "loop over indexes, or collect the changes and make them after the loop",
+                            ),
+                            (false, true) => found.with_help("use `for ref`, or loop over indexes"),
+                            (false, false) => loop_over_a_copy(found, names, iter),
+                        });
                     }
                 }
             }

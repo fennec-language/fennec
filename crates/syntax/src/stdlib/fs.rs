@@ -1,5 +1,5 @@
 //! `std.fs`: the `Fs` capability, which reads and writes files and folders, and the
-//! `Metadata` it gives. Its methods are written in Rust.
+//! `Metadata` it gives.
 
 use super::Module;
 

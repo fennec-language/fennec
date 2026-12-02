@@ -121,31 +121,31 @@ test "where escaping isn't enough, the value is refused, naming why"():
     for page, why in [
         (
             made(() => html.render(t"<a onclick=\"{BAD}\">x</a>")?),
-            "an `on...` attribute runs its value as a script"
+            "an `on...` attribute runs its value as a script",
         ),
         (
             made(() => html.render(t"<p style=\"{BAD}\">x</p>")?),
-            "a `style` attribute reads its value as CSS"
+            "a `style` attribute reads its value as CSS",
         ),
         (
             made(() => html.render(t"<iframe srcdoc=\"{BAD}\"></iframe>")?),
-            "a `srcdoc` attribute reads its value as a page"
+            "a `srcdoc` attribute reads its value as a page",
         ),
         (
             made(() => html.render(t"<p title={BAD}>x</p>")?),
-            "an attribute's value without quotes ends at a space"
+            "an attribute's value without quotes ends at a space",
         ),
         (
             made(() => html.render(t"<p {BAD}>x</p>")?),
-            "it would be part of a tag's or an attribute's name"
+            "it would be part of a tag's or an attribute's name",
         ),
         (
             made(() => html.render(t"<{BAD}>")?),
-            "it would be part of a tag's or an attribute's name"
+            "it would be part of a tag's or an attribute's name",
         ),
         (
             made(() => html.render(t"<style>{BAD}</style>")?),
-            "text inside a `<script>` or `<style>` is code"
+            "text inside a `<script>` or `<style>` is code",
         ),
     ]:
         assert page.find(why) is not None

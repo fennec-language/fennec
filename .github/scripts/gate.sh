@@ -66,6 +66,10 @@ export FENNEC_EXPECT_LLVM=1
 # Everything builds in its own process, as a first build and CI do, never through a build daemon
 # kept between commands: what's checked and timed is the build on its own.
 export FENNEC_NO_DAEMON=1
+# As on GitHub's runners, which set `CI` for every step: what reads it does here what it does
+# there. A `fennec run` under `CI` starts no daemon, so #2956's tests started none on Linux, where
+# a daemon was what they waited for, and passed here without it, and main went red.
+export CI=true
 # Every executable a build makes as a new file, a line each, which macOS may hold at its first
 # launch: counted for each step at the end.
 export FENNEC_NEW_EXECUTABLES="$logs/new-executables.txt"

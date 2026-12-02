@@ -1064,8 +1064,8 @@ fn player_of(log: &[u8]) -> Option<Player> {
             let entry = String::from_utf8_lossy(&payload).into_owned();
             let (lines, said) =
                 entry.split_once("\n\n").map_or((entry.as_str(), None), |(lines, said)| (lines, Some(said)));
-            player.deadlock = Some(lines.lines().map(str::to_owned).collect());
-            player.deadlock_said = said.map(str::to_owned);
+            player.deadlock = Some(lines.lines().map(|line| escaped(line, false)).collect());
+            player.deadlock_said = said.map(|said| escaped(said, true));
             continue;
         }
         if task.is_empty() && call == WORKERS {
@@ -1078,6 +1078,21 @@ fn player_of(log: &[u8]) -> Option<Player> {
     player.ordered =
         Ordered { output: player.streams.contains_key(OUTPUT), errors: player.streams.contains_key(ERRORS) };
     Some(player)
+}
+
+/// Text from a recording as a replay may say it: each control character escaped, an escape as
+/// `\u{1b}` and a line break as `\n` unless `lines` keeps them. A recording can then neither move,
+/// clear or color the terminal, nor start a line of its own in a name that reads as Fennec's.
+fn escaped(text: &str, lines: bool) -> String {
+    let mut shown = String::with_capacity(text.len());
+    for character in text.chars() {
+        if character.is_control() && !(lines && character == '\n') {
+            shown.extend(character.escape_default());
+        } else {
+            shown.push(character);
+        }
+    }
+    shown
 }
 
 /// Reads a log's entries in turn.
@@ -1093,10 +1108,11 @@ impl Entries<'_> {
         Some(got)
     }
 
-    /// A task's or a call's name, after its length as two bytes.
+    /// A task's or a call's name, after its length as two bytes. A replay says names, so any
+    /// control character in one is escaped, as a real name has none.
     fn name(&mut self) -> Option<String> {
         let length = usize::from(u16::from_le_bytes(self.bytes(2)?.try_into().ok()?));
-        Some(String::from_utf8_lossy(self.bytes(length)?).into_owned())
+        Some(escaped(&String::from_utf8_lossy(self.bytes(length)?), false))
     }
 
     /// What a call gave, after its length as four bytes.
@@ -1788,12 +1804,16 @@ impl Reader<'_> {
             }
             tag::LIST => Value::List(Rc::new(self.values()?)),
             tag::TUPLE => Value::Tuple(Rc::new(self.values()?)),
-            tag::SET => Value::Set(Rc::new(self.values()?)),
+            tag::SET => {
+                let items = self.values()?;
+                distinct(items.iter().map(|item| (item.clone(), Value::Unit)))?;
+                Value::Set(Rc::new(items))
+            }
             tag::DICT => {
                 let length = self.count()?;
                 let pairs: Option<Vec<(Value, Value)>> =
                     (0..length).map(|_| Some((self.value()?, self.value()?))).collect();
-                Value::Dict(Rc::new(crate::pairs::Pairs::from(pairs?)))
+                Value::Dict(Rc::new(distinct(pairs?)?))
             }
             tag::INSTANCE => {
                 let type_name = self.text()?;
@@ -1818,6 +1838,20 @@ impl Reader<'_> {
             _ => return None,
         })
     }
+}
+
+/// A dict's or a set's pairs, as a dict holds them: `None` if a key is repeated. No run records one
+/// that does, and the native dict it'd be written to would hold the key twice, its length, its loop
+/// and its lookups disagreeing with each other.
+fn distinct(pairs: impl IntoIterator<Item = (Value, Value)>) -> Option<crate::pairs::Pairs> {
+    let mut distinct = crate::pairs::Pairs::default();
+    for (key, value) in pairs {
+        if distinct.find(&key).is_some() {
+            return None;
+        }
+        distinct.set(key, value);
+    }
+    Some(distinct)
 }
 
 fn decode_result(payload: &[u8], span: Span) -> Option<Result<Value, Diagnostic>> {

@@ -100,9 +100,11 @@ pub(crate) enum Func {
     Named(String),
     /// A builtin, like `len` or `str`, passed as a value.
     Builtin(String),
-    /// A function written inside another, which reads the names of the call it was written in
-    /// while that call is still running.
-    Nested { def: &'static FnDef, frame: u64 },
+    /// A function written inside another, with the names around it that it reads copied where
+    /// it was written, as an arrow function's are. Any other name, as its own for a call of itself
+    /// or a function written after it, it reads from the call it was written in, while that call
+    /// is still running.
+    Nested { def: &'static FnDef, frame: u64, captured: Held<Vec<(String, Value)>> },
     /// An arrow function, with the names it reads copied when it was made.
     Lambda { params: Vec<String>, body: &'static Expr, captured: Held<Vec<(String, Value)>> },
 }
@@ -151,6 +153,9 @@ pub(crate) struct Stream {
     pub(crate) source: Arc<Mutex<Source>>,
     /// The type it prints as, like `Iterator[int]`, when that's known.
     pub(crate) shown: Option<String>,
+    /// Whether something has started going over it: a generator is used once, and a second use
+    /// stops the program, as in compiled code (`docs/language.md`, "A generator is used once").
+    pub(crate) used: Arc<AtomicBool>,
 }
 
 impl Value {

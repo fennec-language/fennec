@@ -33,7 +33,9 @@ on:
         description: The package the test is in
         default: fennec
       target:
-        description: Its test target, the name `--test` takes; empty for the package's own unit tests
+        # An empty input is taken as not given, so the default, which is why the unit tests have a
+        # name of their own here.
+        description: Its test target, the name `--test` takes; `lib` for the package's own unit tests
         default: fennec
       test:
         description: The test's whole name, as `cargo test` names it, or a filter when `exact` is off
@@ -122,7 +124,7 @@ jobs:
       - name: Build the test once
         shell: bash
         run: |
-          if [ -n "$TARGET" ]; then which=(--test "$TARGET"); else which=(--lib); fi
+          case "$TARGET" in '' | lib) which=(--lib) ;; *) which=(--test "$TARGET") ;; esac
           cargo test --locked -p "$PACKAGE" "${which[@]}" --no-run 2>&1 | tee built.txt
           # For the debugger, which starts the test's own binary as cargo does: from its package's
           # folder, which cargo names it by too.
@@ -186,7 +188,7 @@ jobs:
       - name: Run it, again and again
         shell: bash
         run: |
-          if [ -n "$TARGET" ]; then which=(--test "$TARGET"); else which=(--lib); fi
+          case "$TARGET" in '' | lib) which=(--lib) ;; *) which=(--test "$TARGET") ;; esac
           filter=("$TEST")
           [ "$EXACT" = true ] && filter+=(--exact)
           mkdir -p "repeat-$SHARE"

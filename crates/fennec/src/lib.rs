@@ -196,9 +196,9 @@ const COMMANDS: &[Command] = &[
     },
     Command {
         name: "lint",
-        lines: "  fennec lint [path]        what the checker and linter find, and hints about what may copy or allocate;
-                            add --json to either for JSON on standard output",
-        options: &["--json"],
+        lines: "  fennec lint [path]        what check refuses and the linter finds, counting what may allocate or copy;
+                            --hints shows each; add --json to check or lint for JSON on standard output",
+        options: &["--json", "--hints"],
         valued: &[],
         needs: None,
     },
@@ -355,10 +355,9 @@ fn command() -> ExitCode {
         [which @ ("update" | "fetch"), rest @ ..] => dependencies::named(which, rest),
         ["init"] => init(),
         ["fmt", rest @ ..] => fmt::fmt(rest),
-        ["lint"] => on_big_stack(lint::lint, "."),
-        ["lint", "--json"] => on_big_stack(lint::lint_json, "."),
-        ["lint", "--json", path] => on_big_stack(lint::lint_json, path),
-        ["lint", path] => on_big_stack(lint::lint, path),
+        ["lint", "--json", rest @ ..] if rest.len() <= 1 => on_big_stack(lint::lint_json, path_in(rest)),
+        ["lint", "--hints", rest @ ..] if rest.len() <= 1 => on_big_stack(lint::lint_hints, path_in(rest)),
+        ["lint", rest @ ..] if rest.len() <= 1 => on_big_stack(lint::lint, path_in(rest)),
         ["check"] => on_big_stack(lint::check, "."),
         ["check", "--json"] => on_big_stack(lint::check_json, "."),
         ["check", "--json", path] => on_big_stack(lint::check_json, path),
@@ -537,6 +536,11 @@ fn reference(check: bool) -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// The path a command's last word names, or this folder when it names none.
+fn path_in<'a>(rest: &[&'a str]) -> &'a str {
+    rest.first().copied().unwrap_or(".")
 }
 
 fn on_big_stack(command: fn(&str) -> ExitCode, path: &str) -> ExitCode {

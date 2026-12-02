@@ -1,5 +1,4 @@
-//! `std.postgres`: a Postgres database over `std.net`, written in Fennec, under `std.sql`. It has
-//! nothing written in Rust.
+//! `std.postgres`: a Postgres database over `std.net`, under `std.sql`, written in Fennec.
 
 use super::Module;
 

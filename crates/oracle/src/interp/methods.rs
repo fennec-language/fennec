@@ -6,7 +6,7 @@ use fennec_syntax::{Expr, Span};
 use super::builtins::{invalid, not_a_number};
 use super::calls::{ArgVal, Receiver};
 use super::expr::{dict_insert, set_insert, sized};
-use super::{Interp, MOST_ITEMS, Run, as_int, crash, position, unsupported};
+use super::{Interp, MOST_ITEMS, Run, as_int, crash, past_budget, position, unsupported};
 use crate::value::{Cap, Held, Instance, Text, Value};
 
 impl Interp {
@@ -870,7 +870,7 @@ fn changed_in_place(
 
 fn list_change(items: &mut Vec<Value>, name: &str, args: &mut Vec<Value>, span: Span) -> Option<Run<Value>> {
     let grown = |items: &Vec<Value>| -> Run<Value> {
-        if items.len() > MOST_ITEMS { unsupported("ran too long: a list too long") } else { Ok(Value::Unit) }
+        if items.len() > MOST_ITEMS { past_budget("ran too long: a list too long") } else { Ok(Value::Unit) }
     };
     Some(match (name, args.as_mut_slice()) {
         ("append", [item]) => {
@@ -923,7 +923,7 @@ fn dict_change(
     Some(match (name, &mut *args) {
         ("pop", [key]) => match found(pairs, key) {
             Ok(Some(at)) => Ok(pairs.remove(at).1),
-            Ok(None) => crash("the key to pop isn't in the dict", span),
+            Ok(None) => super::show::missing_key(key, span),
             Err(flow) => Err(flow),
         },
         ("remove", [key]) => match found(pairs, key) {

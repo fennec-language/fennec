@@ -392,7 +392,9 @@ impl Interp {
         run: impl FnOnce(&mut Interp) -> Run<()>,
     ) -> Run<()> {
         let file = Value::instance("File", None, vec![("_handle".to_owned(), Value::Int(handle))]);
-        let ran = self.lend_names(names, file, span).and_then(|()| run(self));
+        let mark = self.mark();
+        let ran = self.lend_names(names, file).and_then(|()| run(self));
+        self.restore(mark);
         match ran {
             Ok(()) => self.disk(span, |disk| disk.finish(handle)),
             Err(flow @ (Flow::Return(_) | Flow::Break | Flow::Continue)) => {

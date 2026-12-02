@@ -1,0 +1,4 @@
+def main(stdout: Stdout):
+    count = 3
+    name = "ash"
+    stdout.print("player " + name + " has " + str(count) + " lives")

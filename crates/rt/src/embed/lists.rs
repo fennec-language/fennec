@@ -1243,7 +1243,9 @@ pub extern "C" fn remove_at(list: i64, item: i64) {
 }
 
 /// Takes over a list's owner and gives back a list only that owner holds with a zeroed item at
-/// `at`, for native code to fill. Fails for a place that isn't in the list or just past its end.
+/// `at`, for native code to fill. A negative place counts from the end, as `[]`, `get`, `pop(at)`
+/// and `swap` do: `-1` goes before the last item. Fails for a place that isn't in the list or just
+/// past its end.
 pub extern "C" fn insert(list: i64, at: i64, start: i64, end: i64) -> i64 {
     insert_into("list", list, at, (start, end))
 }
@@ -1253,12 +1255,19 @@ pub extern "C" fn insert_buffer(list: i64, at: i64, start: i64, end: i64) -> i64
     insert_into("Buffer", list, at, (start, end))
 }
 
+/// Where `insert` puts an item asked for at `at` in a list `length` long: from the front, or from
+/// the end when it's negative, as `[]` counts. `None` for one before the front or past the end.
+fn inserting_at(at: i64, length: u64) -> Option<u64> {
+    let place = if at < 0 { i64::try_from(length).ok()?.checked_add(at)? } else { at };
+    u64::try_from(place).ok().filter(|place| *place <= length)
+}
+
 /// `insert`, failing with a message that names what's inserted into.
 fn insert_into(kind: &str, list: i64, at: i64, (start, end): (i64, i64)) -> i64 {
     attempt(|state: &mut State| {
         let block = u64::try_from(list).ok().and_then(|list| state.heap.block(list));
         let length = block.and_then(|block| block.get(2)).copied().unwrap_or(0);
-        let place = u64::try_from(at).ok().filter(|place| *place <= length);
+        let place = inserting_at(at, length);
         let Some(place) = place.and_then(|place| usize::try_from(place).ok()) else {
             let message = format!("can't insert at {at} in a {kind} of length {length}");
             return Err(Diagnostic::new(message, span(start, end)));

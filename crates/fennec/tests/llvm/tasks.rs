@@ -2048,6 +2048,46 @@ def main(stdout: Stdout):
     Ok(())
 }
 
+/// A pool's first `take(wait=10ms)` gets the value the pool opened, however slowly its tasks
+/// start: the pool is lent once they all have, so a wait counts only time a value could come free.
+/// It timed out while they were still starting, in a doc example on main's Windows run
+/// (2026-12-02). A hundred pools of one value and of four, on one thread and on four.
+#[test]
+fn a_pools_first_take_waits_only_while_a_value_could_come_free() -> std::io::Result<()> {
+    if !ready() || !crate::executables::threads_runtime_built() {
+        return Ok(());
+    }
+    let dir = folder("pool-first-take")?;
+    let program = dir.join("first_take.fen");
+    std::fs::write(
+        &program,
+        r#"from std.concurrent import Crashed, PoolError, pool
+
+struct Desk:
+    number: int
+
+    def reset(self) -> bool:
+        return True
+
+    def close(self):
+        pass
+
+def first_take(size: int) -> int fails PoolError | Crashed:
+    with pool[Desk, InvalidValue](open=() => Desk(number=size), size=size)? as desks:
+        with desks.take(wait=10ms)? as desk:
+            return desk.number
+    return 0
+
+def main(stdout: Stdout) fails PoolError | Crashed:
+    mut taken = 0
+    for turn in range(100):
+        taken += first_take(1 if turn % 2 == 0 else 4)?
+    stdout.print(taken)
+"#,
+    )?;
+    prints_with_nothing_left(&dir, &program, "250\n", &["1", "4"])
+}
+
 /// A channel's messages cross it as the runtime holds them, of each kind: a number, a string long
 /// enough for a block, a struct held in place, and a list. A `receive_within` or `send_within`
 /// that waits past its time fails as `Timeout`.

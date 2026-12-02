@@ -82,6 +82,23 @@ pub(crate) trait HoldsSpan {
     fn holds_span(&self, hit: &dyn Fn(Span) -> bool) -> bool;
 }
 
+/// Whether `span` is inside an arrow function's body in `def`. An arrow's body is typed in its
+/// function's, but a `?` there makes the arrow one that fails, which what it's given to doesn't
+/// take, so the fix that passes a failure up isn't made there.
+fn inside_an_arrow(def: &FnDef, span: Span) -> bool {
+    let mut def = def.clone();
+    let mut inside = false;
+    fennec_syntax::visit::in_function(&mut def, &mut |expr| {
+        if let ExprKind::Lambda { body, .. } = &expr.kind
+            && body.span.start <= span.start
+            && span.end <= body.span.end
+        {
+            inside = true;
+        }
+    });
+    inside
+}
+
 /// What holds no span.
 macro_rules! no_spans {
     ($($ty:ty),* $(,)?) => {
@@ -1671,7 +1688,11 @@ impl Checker {
             let def = &entry.def;
             let unwritten = def.ret.is_none()
                 && !matches!(self.states.get(&key), Some(State::Done(signature)) if signature.returns == Type::Unit);
-            if entry.prelude || crate::lend_lowering::not_written_by_hand(def.span) || unwritten {
+            if entry.prelude
+                || crate::lend_lowering::not_written_by_hand(def.span)
+                || unwritten
+                || inside_an_arrow(def, span)
+            {
                 continue;
             }
             if let Some(fails) = &def.fails {

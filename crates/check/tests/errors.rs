@@ -1157,6 +1157,12 @@ fn a_failure_nothing_handles_is_given_the_fix_that_passes_it_up() {
         fixed("def main(stdout: Stdout):\n    stdout.print(int.parse(\"1\"))\n"),
         "def main(stdout: Stdout):\n    stdout.print(int.parse(\"1\")?)\n"
     );
+    // Not inside an arrow function: a `?` there makes the arrow one that fails, which what it's
+    // given to doesn't take.
+    let arrow = "def each_twice(names: list[str], count: (str) -> int) -> int:\n    return sum([count(name) * 2 for name in names])\n\ndef total(names: list[str]) -> int:\n    return each_twice(names, name => int.parse(name) + 1)\n";
+    let module = fennec_syntax::parse(arrow).unwrap();
+    let diagnostics = fennec_check::check(&module).err().unwrap_or_default();
+    assert!(diagnostics.iter().all(|diagnostic| diagnostic.fixes.is_empty()), "{diagnostics:?}");
     // A call whose value nothing uses keeps it unused.
     assert_eq!(
         fixed("def main(stdout: Stdout):\n    int.parse(\"1\")\n    stdout.print(1)\n"),

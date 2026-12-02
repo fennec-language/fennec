@@ -1,3 +1,5 @@
-def main(net: Net, stdout: Stdout):
-    sent = net.post("https://example.com/tags", json={"fox", "den"})
-    stdout.print(sent is not None)
+from std.net import NetError
+
+def main(net: Net, stdout: Stdout) fails NetError:
+    sent = net.post("https://example.com/tags", json={"fox", "den"})?
+    stdout.print(sent.status)

@@ -1,5 +1,5 @@
 error: JSON can't hold a set
- --> examples/errors/net_json_set.fen:2:54
+ --> examples/errors/net_json_set.fen:4:54
   |
-2 |     sent = net.post("https://example.com/tags", json={"fox", "den"})
+4 |     sent = net.post("https://example.com/tags", json={"fox", "den"})?
   |                                                      ^^^^^^^^^^^^^^

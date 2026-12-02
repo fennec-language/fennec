@@ -398,6 +398,34 @@ fn a_quick_edit_keeps_what_other_files_show_and_lints_the_edited_one() {
     assert_eq!(codes(for_file(&published, "combat.fen").unwrap()), ["needless-pass"], "still kept");
 }
 
+/// A call whose positional arguments are easy to get backwards is refused by `fennec check`, so
+/// the editor marks it as an error too, with the fix that names them: after a quick edit to a body
+/// and on a whole check alike (#3002). The editor never marked it, and `fennec run` refused it.
+#[test]
+fn a_call_fennec_check_refuses_for_its_arguments_is_an_error_in_the_editor() {
+    let mut editor = Editor::new("positional").unwrap();
+    let combat = format!("{COMBAT}\ndef area(width: int, height: int) -> int:\n    return width * height\n");
+    std::fs::write(editor.dir.join("src/combat.fen"), &combat).unwrap();
+    let main = MAIN.replace("import Fighter, hit", "import Fighter, area, hit");
+    editor.open("src/main.fen", &main);
+    let swappable = main.replace("damage, SIZE)", "damage, SIZE, area(2, 3))");
+    let marked = |published: &[(String, Vec<Json>)]| {
+        for_file(published, "main.fen").unwrap_or(&[]).iter().any(|diagnostic| {
+            diagnostic.get("severity") == Some(&Json::number(1))
+                && diagnostic
+                    .get("message")
+                    .and_then(Json::as_str)
+                    .is_some_and(|message| message.contains("name it, as `height=`"))
+        })
+    };
+    let quick = editor.change("src/main.fen", &swappable);
+    assert!(marked(&quick), "after a quick edit: {quick:?}");
+    let mut whole = Editor::new("positional_whole").unwrap();
+    std::fs::write(whole.dir.join("src/combat.fen"), &combat).unwrap();
+    let opened = whole.open("src/main.fen", &swappable);
+    assert!(marked(&opened), "on opening: {opened:?}");
+}
+
 #[test]
 fn definitions_of_functions_locals_members_and_constants() {
     let mut editor = Editor::new("definitions").unwrap();

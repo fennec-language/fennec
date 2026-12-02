@@ -1546,3 +1546,59 @@ fn two_threads_writing_short_lines_to_one_connection_keep_each_whole() {
         .count();
     assert_eq!((wrote, lines.len(), cut), (vec![20_000, 20_000], 40_000, 0));
 }
+
+/// However many files the process may open, its servers hold no more than `MOST_CONNECTIONS` at
+/// once (#2999): a process allowed a million files ran out of memory first. Below that, the files
+/// it may open still bound the room, keeping an eighth for the servers' tasks.
+#[cfg(unix)]
+#[test]
+fn the_room_for_connections_is_what_the_files_leave_and_never_past_a_fixed_ceiling() {
+    use super::{FILES_KEPT, MOST_CONNECTIONS, room_for_files};
+    assert_eq!(room_for_files(1_048_576, 17), MOST_CONNECTIONS);
+    assert_eq!(room_for_files(524_288, 17), MOST_CONNECTIONS);
+    assert_eq!(room_for_files(1024, 17), 1024 - 17 - 128);
+    assert_eq!(room_for_files(64, 9), 64 - 9 - FILES_KEPT);
+    assert_eq!(room_for_files(20, 9), 0);
+}
+
+/// Which connection a server out of room ends for a new one (#2999): first any from an address
+/// holding more than its share; then the one waiting idle longest; then, with none idle, the
+/// message that's been arriving longest, once it has for `SLOW_MESSAGE`. A crowd sending heads a
+/// byte at a time is never idle, and held every place for its whole timeout.
+#[test]
+fn a_server_out_of_room_ends_a_crowded_address_first_then_the_longest_idle_then_the_slowest_message() {
+    use std::net::{IpAddr, Ipv4Addr};
+    use std::time::Instant;
+
+    use super::{Idle, SLOW_MESSAGE, over_share, to_end};
+    let now = Instant::now();
+    let slow = now - SLOW_MESSAGE - Duration::from_secs(1);
+    let slower = slow - Duration::from_secs(5);
+    let fresh = now - Duration::from_millis(100);
+    let (crowd, other) = (IpAddr::V4(Ipv4Addr::new(10, 0, 0, 1)), IpAddr::V4(Ipv4Addr::new(10, 0, 0, 2)));
+    let nobody_crowds = |_: IpAddr| false;
+    let crowd_is_over = |peer: IpAddr| peer == crowd;
+    // Idle before arriving, and the longest idle first.
+    let waits = [
+        (1, 1, Idle::Arriving(slower), Some(other)),
+        (2, 7, Idle::Reading, Some(other)),
+        (3, 4, Idle::Writing, Some(other)),
+    ];
+    assert_eq!(to_end(waits.into_iter(), nobody_crowds, now), Some(3));
+    // With none idle, the message arriving longest, but not one that's only just begun.
+    let arriving = [
+        (1, 1, Idle::Arriving(slow), Some(other)),
+        (2, 2, Idle::Arriving(slower), Some(other)),
+        (3, 3, Idle::Arriving(fresh), None),
+    ];
+    assert_eq!(to_end(arriving.into_iter(), nobody_crowds, now), Some(2));
+    assert_eq!(to_end([(3, 3, Idle::Arriving(fresh), Some(other))].into_iter(), nobody_crowds, now), None);
+    // An address over its share has its own ended first, even its slow message before another's idle one.
+    let crowded = [(1, 1, Idle::Reading, Some(other)), (2, 9, Idle::Arriving(slow), Some(crowd))];
+    assert_eq!(to_end(crowded.into_iter(), crowd_is_over, now), Some(2));
+    assert_eq!(to_end(std::iter::empty(), nobody_crowds, now), None);
+    // An address's share is an eighth of the room, and none is over it while the room isn't known.
+    assert!(!over_share(128, 1024));
+    assert!(over_share(129, 1024));
+    assert!(!over_share(10_000, 0));
+}

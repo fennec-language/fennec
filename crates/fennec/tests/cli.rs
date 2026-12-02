@@ -4416,14 +4416,28 @@ fn fix_reports_what_it_cant_fix() {
 /// Runs `fennec` in `dir` with its own Fennec folder, letting it use the daemon.
 #[cfg(unix)]
 fn with_daemon(dir: &Path, home: &Path, idle: &str, args: &[&str]) -> std::io::Result<Output> {
-    crate::executables::fennec_command()
-        .args(args)
-        .current_dir(dir)
+    let mut command = crate::executables::fennec_command();
+    daemons_may_serve(&mut command, home, idle).args(args).current_dir(dir).output()
+}
+
+/// `command`, with its own Fennec folder `home`, let use the daemon, which waits `idle` seconds
+/// with nothing to do. A daemon's socket is named by its whole environment, so a test that starts
+/// one itself starts it with this too, or its commands can't reach it. A `build`, `run` or `test`
+/// does its work itself under CI, where what's measured is a command on its own, so `CI` is taken
+/// away as `FENNEC_NO_DAEMON` is: with it, on GitHub's runners, `run` started no daemon, though it
+/// did on a Mac.
+#[cfg(unix)]
+fn daemons_may_serve<'a>(
+    command: &'a mut std::process::Command,
+    home: &Path,
+    idle: &str,
+) -> &'a mut std::process::Command {
+    command
         .env("FENNEC_HOME", home)
         .env("FENNEC_DAEMON_IDLE", idle)
         .env_remove("FENNEC_NO_DAEMON")
+        .env_remove("CI")
         .env("FENNEC_DAEMONS", crate::executables::daemons_of(home))
-        .output()
 }
 
 /// Waits up to 5 seconds for the daemon to be gone, with nothing of it left noted.
@@ -6586,14 +6600,11 @@ fn two_daemons_started_at_once_leave_one() {
     // Started as a command starts one, in the environment `with_daemon` gives its commands, which
     // names the socket.
     let start = || {
+        let mut command = crate::executables::fennec_command();
         Started(
-            crate::executables::fennec_command()
+            daemons_may_serve(&mut command, &home, DAEMON_IDLE)
                 .args(["daemon", "serve"])
                 .current_dir(&kit)
-                .env("FENNEC_HOME", &home)
-                .env("FENNEC_DAEMON_IDLE", DAEMON_IDLE)
-                .env_remove("FENNEC_NO_DAEMON")
-                .env("FENNEC_DAEMONS", crate::executables::daemons_of(&home))
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())

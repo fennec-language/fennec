@@ -707,22 +707,6 @@ impl Interp {
         Ok(captured)
     }
 
-    /// Copies of the names the statements `body` read that are bound here, leaving out `own`.
-    pub(crate) fn captured_by(&self, body: &[Stmt], own: &[String]) -> Run<Vec<(String, Value)>> {
-        let mut names = BTreeSet::new();
-        names_in_stmts(body, &mut names);
-        let mut captured = Vec::new();
-        for name in names {
-            if own.contains(&name) {
-                continue;
-            }
-            if let Some(value) = self.lookup(&name, Span::default())? {
-                captured.push((name, value));
-            }
-        }
-        Ok(captured)
-    }
-
     // Comprehensions.
 
     fn comprehension(

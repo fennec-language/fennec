@@ -89,9 +89,9 @@ fn a_ref_reaches_its_place_though_a_loop_names_something_the_same() {
 }
 
 /// A nested `def` copies the names it reads when it's written, as an arrow function does, so it
-/// runs after its call is over, and reads a name changed after it as it was (Fable's oracle
-/// audit, finding 7). Before, the oracle read the names of the call it was written in as they
-/// were when it ran, and refused one returned or kept past its loop's turn.
+/// runs after its call is over, kept past its loop's turn, calling itself, and in a method with
+/// `self` and a type parameter (Fable's oracle audit, finding 7). A change to a name it reads
+/// after it's written is refused in check, since #2877.
 #[test]
 fn a_nested_def_reads_the_names_around_it_as_they_were_when_written() {
     prints(
@@ -124,13 +124,9 @@ fn a_nested_def_reads_the_names_around_it_as_they_were_when_written() {
                     return n + turn * 10
                 last = shown
             stdout.print(last(1))
-            mut total = 1
-            def read() -> int:
-                return total
-            total = 2
-            stdout.print(read(), countdown(3), Box[str](item='x').doubled())
+            stdout.print(countdown(3), Box[str](item='x').doubled())
         ",
-        "7\n21\n1 [3, 2, 1, 0] [\"x\", \"x\"]\n",
+        "7\n21\n[3, 2, 1, 0] [\"x\", \"x\"]\n",
     );
 }
 
@@ -2645,6 +2641,27 @@ fn a_source_used_twice_reads_each_union_member_it_is_given() {
     );
 }
 
+/// A nested `def` holds its own copy of each name around it that it reads, as the name is where
+/// it's written, as an arrow function does, and as the compiled program does (fennec#2827). One
+/// written on each turn of a loop and kept reads what the names held on its turn.
+#[test]
+fn a_nested_function_holds_what_it_reads_as_it_was_where_its_written() {
+    prints(
+        "
+        def main(stdout: Stdout):
+            mut getters: list[() -> int] = []
+            mut total = 0
+            for turn in range(3):
+                total += turn + 1
+                def get() -> int:
+                    return total
+                getters.append(get)
+            stdout.print([getter() for getter in getters])
+        ",
+        "[1, 3, 6]\n",
+    );
+}
+
 /// An error carries notes: `add_note` adds one and `notes()` reads them, and printing it shows
 /// none. A cleanup that fails for a failed block has its failure noted on the block's, as it
 /// prints, when it's a `fail` or a line whose whole value is a `?`, and the rest of the cleanup is
@@ -2873,6 +2890,36 @@ fn a_buffer_is_held_as_the_list_it_prints_as() {
             stdout.print(len(buffer), buffer.remove(1), buffer.pop(), buffer)
         ",
         "3 3 4 [9]\n",
+    );
+}
+
+/// A struct with no fields is equal to every other of its type: a list with any of them holds one,
+/// at its front, a dict or a set keeps one key for them all, and two lists of them are equal when
+/// they're as long as each other. The compiled program is to print the same (#2854).
+#[test]
+fn a_struct_with_no_fields_equals_every_other_of_its_type() {
+    prints(
+        "
+        struct Marker:
+            pass
+
+        def main(stdout: Stdout):
+            markers = [Marker(), Marker()]
+            empty: list[Marker] = []
+            stdout.print(Marker() in markers, Marker() in empty, markers.index(Marker()) else -1)
+            mut taken = [Marker(), Marker()]
+            stdout.print(taken.remove(Marker()) is not None, len(taken), markers.count(Marker()))
+            stdout.print(markers == [Marker(), Marker()], markers == [Marker()], [Marker()] == empty)
+            mut kinds: dict[Marker, int] = {}
+            kinds[Marker()] = 1
+            kinds[Marker()] = 2
+            stdout.print(len(kinds), kinds[Marker()], Marker() in kinds)
+            mut seen: set[Marker] = set()
+            seen.add(Marker())
+            seen.add(Marker())
+            stdout.print(len(seen), Marker() in seen)
+        ",
+        "True False 0\nTrue 1 2\nTrue False False\n1 2 True\n1 True\n",
     );
 }
 
@@ -3915,6 +3962,9 @@ const OWN_FORMAT: &str = "
             def f32(ref self, value: f32):
                 self.parts.append(str(value))
 
+            def u64(ref self, value: u64):
+                self.parts.append(str(value))
+
             def bool(ref self, value: bool):
                 self.parts.append('yes' if value else 'no')
 
@@ -4272,6 +4322,42 @@ fn f32_parse_rounds_once() {
             stdout.print(once, twice, once == twice, bad, spaced)
         ",
         "\"1,5\" isn't a float\n1.0000001 1.0 False 0.0 -2000.0\n",
+    );
+}
+
+/// A `_` field is private to its type's file, so printing a value, which code anywhere can do,
+/// shows its public fields alone, saving leaves the `_` ones out, and loading gives them their
+/// defaults and fails on text that sets one (fennec#2829). What it prints is what the compiled
+/// program printed.
+#[test]
+fn printing_saving_and_loading_pass_over_underscore_fields() {
+    prints(
+        "
+        from std import json
+
+        struct Vault:
+            label: str
+            _code = 1234
+
+            def opens(self, code: int) -> bool:
+                return code == self._code
+
+        enum Kind:
+            Plain(_hidden: int = 3)
+            Shown(size: int, _hidden: int = 4)
+
+        def main(stdout: Stdout):
+            vault = Vault(label='v', _code=7)
+            stdout.print(vault, f'{vault}', json.dumps(vault))
+            back = json.loads[Vault](json.dumps(vault))?
+            stdout.print(back.opens(1234), [Kind.Plain(), Kind.Shown(size=2)])
+            forged = json.loads[Vault]('{\\\"label\\\": \\\"v\\\", \\\"_code\\\": 1}') except why:
+                stdout.print(why)
+                return
+            stdout.print(forged.opens(1))
+        ",
+        "Vault(label=\"v\") Vault(label=\"v\") {\"label\": \"v\"}\nTrue [Kind.Plain, Kind.Shown(size=2)]\n\
+         `Vault` doesn't save `_code`, which is private, but the text has it\n",
     );
 }
 

@@ -131,6 +131,7 @@ pub(crate) fn check_function(
     };
     loops.loops_in(&def.body, checker.typed.get(key));
     loops.local_refs_in(&def.body, checker.typed.get(key));
+    loops.nested_reads_in(&def.body, checker.typed.get(key));
     loops.arguments_changing_their_call(&def.body, checker.typed.get(key));
     loops.generators_in(&def.body, checker.typed.get(key));
     loops.problems
@@ -212,6 +213,56 @@ impl Loops<'_, '_> {
                     }
                 });
             }
+        }
+    }
+
+    /// Reports each change, after a nested function is written, to a name around it that the
+    /// function reads, in the rest of the block where it can be called by its name. The function
+    /// holds what it reads as it was where it's written, so a call after the change would read
+    /// what the name held before it (fennec#2827). A change before the function, on the turn of a
+    /// loop it's written in, is read by the function made on that turn, and one handed on holds
+    /// what it read, as any value does.
+    fn nested_reads_in(&mut self, stmts: &[Stmt], body: Option<&Body>) {
+        for (at, stmt) in stmts.iter().enumerate() {
+            // What a crash in a `with` block runs is the compiler's, made from a source's `except:`
+            // where it lends, and no program writes it.
+            if let StmtKind::Def(def) = &stmt.kind
+                && !def.name.starts_with(crate::lend_lowering::ON_CRASH)
+            {
+                self.changed_after(def, stmts.get(at + 1..).unwrap_or_default(), body);
+            }
+            let inner = blocks(stmt).into_iter().chain(exprs(stmt).into_iter().flat_map(arm_bodies));
+            for block in inner.collect::<Vec<_>>() {
+                self.nested_reads_in(block, body);
+            }
+        }
+    }
+
+    /// Reports the first change in `after` to each name around `def` that it reads.
+    fn changed_after(&mut self, def: &FnDef, after: &[Stmt], body: Option<&Body>) {
+        let mut reads = std::collections::BTreeSet::new();
+        fennec_syntax::read::in_function(def, &mut |seen| {
+            if let ExprKind::Name(name) = &seen.kind {
+                reads.insert(name.clone());
+            }
+        });
+        reads.remove(&def.name);
+        for param in &def.params {
+            reads.remove(&param.name);
+        }
+        let mut changes = self.changes_in(after, body);
+        given_new_values(after, &mut changes);
+        changes.sort_by_key(|(_, span)| span.start);
+        for (changed, span) in changes {
+            if !reads.remove(&changed.root) {
+                continue;
+            }
+            let (name, function) = (&changed.root, &def.name);
+            let message =
+                format!("this changes `{name}` after `{function}` is written, and `{function}` reads it");
+            self.problems.push(Diagnostic::new(message, span).with_help(format!(
+                "a nested function holds what it reads as it is where the function is written: pass `{name}` to `{function}` as a parameter, or write `{function}` after the last change to `{name}`"
+            )));
         }
     }
 
@@ -820,6 +871,42 @@ fn mentions(stmt: &Stmt, name: &str) -> bool {
         found |= matches!(&expr.kind, ExprKind::Name(named) if named == name);
     });
     found
+}
+
+/// The statements of each `match` arm written in an expression.
+fn arm_bodies(expr: &Expr) -> Vec<&[Stmt]> {
+    let mut found = Vec::new();
+    if let ExprKind::Match { arms, .. } = &expr.kind {
+        found.extend(arms.iter().map(|arm| arm.body.as_slice()));
+    }
+    for inner in crate::effects::children(expr) {
+        found.extend(arm_bodies(inner));
+    }
+    found
+}
+
+/// Each name some statements give a new value, as `count = 2` or `count += 1` does, as a place
+/// of the whole name, with where. A nested function's own statements are its own.
+fn given_new_values(stmts: &[Stmt], found: &mut Vec<(Place, Span)>) {
+    for stmt in stmts {
+        if let StmtKind::Assign { target, .. } = &stmt.kind
+            && stmt.kind.local_ref().is_none()
+        {
+            let targets = match &target.kind {
+                ExprKind::Tuple(items) => items.iter().collect(),
+                _ => vec![target],
+            };
+            for target in targets {
+                if let ExprKind::Name(name) = &target.kind {
+                    found.push((Place { root: name.clone(), steps: Vec::new() }, target.span));
+                }
+            }
+        }
+        let inner = blocks(stmt).into_iter().chain(exprs(stmt).into_iter().flat_map(arm_bodies));
+        for block in inner.collect::<Vec<_>>() {
+            given_new_values(block, found);
+        }
+    }
 }
 
 /// Each `ref name = place` in some statements, with the span of its place.

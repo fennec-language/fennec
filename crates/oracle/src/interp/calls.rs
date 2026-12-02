@@ -48,6 +48,8 @@ pub(crate) enum Target {
         receiver: Option<Receiver>,
         /// What its type parameters stand for at this call.
         types: Bound,
+        /// The names around a nested function that it reads, as they were where it was written.
+        captured: Vec<(String, Value)>,
     },
     /// `value.serialize(ref out)` of a value whose type has no `def serialize` of its own, which
     /// the oracle models from the type, as `saving.rs` says.
@@ -62,13 +64,6 @@ pub(crate) enum Target {
         params: Vec<String>,
         body: &'static Expr,
         captured: Vec<(String, Value)>,
-    },
-    /// A nested `def`, with the names it read when it was written.
-    Nested {
-        def: &'static FnDef,
-        captured: Vec<(String, Value)>,
-        owner: Option<String>,
-        types: Bound,
     },
     Construct {
         ty: String,
@@ -88,6 +83,14 @@ pub(crate) enum Target {
     },
     /// A value already worked out.
     Given(Value),
+}
+
+impl Target {
+    /// A call of a function the program wrote, with nothing it's called on, nothing its type
+    /// parameters are known to stand for yet, and nothing read from around it.
+    fn plain(def: &'static FnDef) -> Target {
+        Target::Def { def, parent: None, receiver: None, types: Bound::new(), captured: Vec::new() }
+    }
 }
 
 /// The built-in types' names, as `int.parse` names one.
@@ -310,7 +313,7 @@ impl Interp {
     /// A call of a function the program wrote, with what its type parameters stand for here, from
     /// the types where it's written.
     fn bound_target(&self, target: Target, callee: &Expr, args: &[Arg], expr: &Expr) -> Target {
-        let Target::Def { def, parent, receiver, .. } = target else { return target };
+        let Target::Def { def, parent, receiver, captured, .. } = target else { return target };
         let object = match &callee.kind {
             ExprKind::Attr { object, .. } => Some(&**object),
             ExprKind::Index { object: inner, .. } => match &inner.kind {
@@ -336,7 +339,7 @@ impl Interp {
                 }
             }
         }
-        Target::Def { def, parent, receiver, types }
+        Target::Def { def, parent, receiver, types, captured }
     }
 
     /// What `name[...](...)` calls, written with type arguments in brackets: `None` when it's a
@@ -479,7 +482,7 @@ impl Interp {
         }
         let name = &*self.type_named(name);
         if let Some(def) = self.program.function_at(name, span) {
-            return Ok(Target::Def { def, parent: None, receiver: None, types: Bound::new() });
+            return Ok(Target::plain(def));
         }
         if let Some(declared) = self.program.types.get(name) {
             if declared.kind == Kind::Enum || !declared.def.cases.is_empty() {
@@ -536,13 +539,17 @@ impl Interp {
         match value {
             Value::Func(func) => match *func {
                 Func::Named(name) => match self.program.functions.get(name.as_str()) {
-                    Some(def) => Ok(Target::Def { def, parent: None, receiver: None, types: Bound::new() }),
+                    Some(def) => Ok(Target::plain(def)),
                     None => unsupported(format!("calling `{name}`")),
                 },
                 Func::Builtin(name) => Ok(Target::Builtin(name)),
-                Func::Nested { def, captured, owner, types } => {
-                    Ok(Target::Nested { def, captured: captured.into_inner(), owner, types })
-                }
+                Func::Nested { def, frame, captured } => Ok(Target::Def {
+                    def,
+                    parent: Some(frame),
+                    receiver: None,
+                    types: Bound::new(),
+                    captured: captured.into_inner(),
+                }),
                 Func::Lambda { params, body, captured } => {
                     Ok(Target::Lambda { params, body, captured: captured.into_inner() })
                 }
@@ -571,9 +578,7 @@ impl Interp {
             return Ok(Some(Target::Construct { ty: owner, case: Some(name.to_owned()) }));
         }
         match self.program.method(&owner, name) {
-            Some(def) if !def.takes_self() => {
-                Ok(Some(Target::Def { def, parent: None, receiver: None, types: Bound::new() }))
-            }
+            Some(def) if !def.takes_self() => Ok(Some(Target::plain(def))),
             _ => unsupported(format!("`{module}.{ty}.{name}`")),
         }
     }
@@ -602,9 +607,7 @@ impl Interp {
                     return Ok(Some(Target::Construct { ty: owner.clone(), case: Some(name.to_owned()) }));
                 }
                 return match self.program.method(owner, name) {
-                    Some(def) if !def.takes_self() => {
-                        Ok(Some(Target::Def { def, parent: None, receiver: None, types: Bound::new() }))
-                    }
+                    Some(def) if !def.takes_self() => Ok(Some(Target::plain(def))),
                     _ => unsupported(format!("`{owner}.{name}`")),
                 };
             }
@@ -614,7 +617,7 @@ impl Interp {
             if BUILT_IN_TYPES.contains(&owner.as_str()) {
                 // `u64.parse(text)`, written in Fennec in the core.
                 if let Some(def) = self.program.method(owner, name).filter(|def| !def.takes_self()) {
-                    return Ok(Some(Target::Def { def, parent: None, receiver: None, types: Bound::new() }));
+                    return Ok(Some(Target::plain(def)));
                 }
                 return Ok(Some(Target::Static { ty: owner.clone(), name: name.to_owned() }));
             }
@@ -699,6 +702,7 @@ impl Interp {
                 parent: None,
                 receiver: Some(receiver),
                 types: Bound::new(),
+                captured: Vec::new(),
             }));
         }
         let buffer = matches!(self.program.type_at(object_span), Some(Type::Buffer(_)));
@@ -759,11 +763,8 @@ impl Interp {
     /// Calls what `prepare` worked out.
     pub(crate) fn invoke(&mut self, target: Target, given: Vec<ArgVal>, expr: &'static Expr) -> Run<Value> {
         match target {
-            Target::Def { def, parent, receiver, types } => {
-                self.call_def_bound((def, types), parent, receiver, given, expr.span)
-            }
-            Target::Nested { def, captured, owner, types } => {
-                self.call_nested(def, (captured, owner, types), given, expr.span)
+            Target::Def { def, parent, receiver, types, captured } => {
+                self.call_def_captured((def, types, captured), parent, receiver, given, expr.span)
             }
             Target::Deserialize(ty) => {
                 let [ArgVal::Ref(_, src)] = given.as_slice() else {
@@ -795,46 +796,6 @@ impl Interp {
         let target = self.func_target(func.clone())?;
         let given = values.into_iter().map(|value| ArgVal::Value(None, value)).collect();
         self.invoke(target, given, expr)
-    }
-
-    /// A nested `def` written here: its function, with copies of the names it reads that are
-    /// bound here, leaving out its parameters and its own name, which it reads as itself.
-    pub(crate) fn nested(&self, def: &'static FnDef) -> Run<Func> {
-        let mut own: Vec<String> = def.params.iter().map(|param| param.name.clone()).collect();
-        own.push(def.name.clone());
-        let captured = self.captured_by(&def.body, &own)?;
-        let frame = self.frame()?;
-        let (owner, types) = (frame.owner.clone(), frame.types.clone());
-        Ok(Func::Nested { def, captured: Held::new(captured), owner, types })
-    }
-
-    /// Calls a nested `def` with the names it copied when it was written, and its own name, as a
-    /// frame of their own around its call's.
-    pub(crate) fn call_nested(
-        &mut self,
-        def: &'static FnDef,
-        (captured, owner, types): (Vec<(String, Value)>, Option<String>, Bound),
-        given: Vec<ArgVal>,
-        span: Span,
-    ) -> Run<Value> {
-        let itself = Func::Nested {
-            def,
-            captured: Held::new(captured.clone()),
-            owner: owner.clone(),
-            types: types.clone(),
-        };
-        let mut vars: Vec<(String, Binding)> =
-            captured.into_iter().map(|(name, value)| (name, Binding::Value(value))).collect();
-        vars.push((def.name.clone(), Binding::Value(Value::Func(Box::new(itself)))));
-        let previous = self.push_frame(vars, None)?;
-        if let Ok(frame) = self.frame_mut() {
-            frame.owner = owner;
-            frame.types = types;
-        }
-        let parent = self.frame_id();
-        let called = self.call_def_bound((def, Bound::new()), Some(parent), None, given, span);
-        self.pop_frame(previous);
-        called
     }
 
     pub(crate) fn call_lambda(
@@ -893,10 +854,24 @@ impl Interp {
         given: Vec<ArgVal>,
         span: Span,
     ) -> Run<Value> {
+        self.call_def_captured((def, types, Vec::new()), parent, receiver, given, span)
+    }
+
+    /// `call_def_bound`, for a nested function with the names around it that it read where it was
+    /// written, which it holds as they were then.
+    pub(crate) fn call_def_captured(
+        &mut self,
+        (def, types, captured): (&'static FnDef, Bound, Vec<(String, Value)>),
+        parent: Option<u64>,
+        receiver: Option<Receiver>,
+        given: Vec<ArgVal>,
+        span: Span,
+    ) -> Run<Value> {
         if def.body.is_empty() {
             return unsupported(format!("the intrinsic `{}`", def.name));
         }
-        let mut vars = Vec::new();
+        let mut vars: Vec<(String, Binding)> =
+            captured.into_iter().map(|(name, value)| (name, Binding::Value(value))).collect();
         let mut params = def.params.iter().peekable();
         if let Some(param) = params.next_if(|param| param.is_self) {
             let binding = match receiver {

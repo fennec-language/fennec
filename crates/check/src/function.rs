@@ -188,6 +188,8 @@ pub(crate) struct FnCx<'c> {
     /// The fields and method calls in the chain before an `else`, which may be on a value
     /// that might be missing.
     pub(crate) else_chain: std::collections::HashSet<(u32, u32)>,
+    /// The values given to `_`, by span: an `except` block on one needn't give a value.
+    pub(crate) discarded: std::collections::HashSet<(u32, u32)>,
     /// The subjects of the `match`es `except` arms are written in as, by span, so a case they
     /// leave out is said to be the `except`'s.
     pub(crate) except_subjects: std::collections::HashSet<(u32, u32)>,
@@ -254,6 +256,7 @@ impl<'c> FnCx<'c> {
             loops: 0,
             arrows: 0,
             else_chain: std::collections::HashSet::new(),
+            discarded: std::collections::HashSet::new(),
             except_subjects: std::collections::HashSet::new(),
             except_refused: std::collections::HashSet::new(),
             fails: None,

@@ -1057,10 +1057,13 @@ fn local_instead_of(name: &str) -> (&'static str, &'static str) {
 
 /// Each top-level function, type or constant a program names after a builtin, as `def len` or
 /// `struct range`: it would hide the language's everywhere it's seen, a dependency's code
-/// included. A method or a field may take the name, as `len(x)` calls `x.len()`.
+/// included. A method or a field may take the name, as `len(x)` calls `x.len()`. A type
+/// parameter can't either, as `def same[int](value: int)`, where `int` would mean the builtin
+/// type all the same (fennec#2832).
 pub(crate) fn reserved_definitions(module: &Module) -> Vec<Diagnostic> {
     let mut found = Vec::new();
     for item in &module.items {
+        reserved_type_parameters(item, &mut found);
         let (name, span, what) = match item {
             Item::Function(def) => (&def.name, def.span, "a function"),
             Item::Struct(def) | Item::Enum(def) | Item::Error(def) => (&def.name, def.span, "a type"),
@@ -1081,6 +1084,29 @@ pub(crate) fn reserved_definitions(module: &Module) -> Vec<Diagnostic> {
         }
     }
     found
+}
+
+/// Each type parameter of an item, or of its methods, named after a builtin or a built-in type.
+fn reserved_type_parameters(item: &Item, found: &mut Vec<Diagnostic>) {
+    let (generics, methods): (&[fennec_syntax::Generic], &[FnDef]) = match item {
+        Item::Function(def) => (&def.generics, &[]),
+        Item::Struct(def) | Item::Enum(def) | Item::Error(def) => (&def.generics, &def.methods),
+        Item::Extend(extension) => (&extension.generics, &extension.methods),
+        _ => return,
+    };
+    let all = generics.iter().chain(methods.iter().flat_map(|method| &method.generics));
+    for generic in all.filter(|generic| !generic.is_hidden()) {
+        let name = generic.name.as_str();
+        if (RESERVED.contains(&name) || crate::provided_everywhere(name)) && by_hand(generic.span) {
+            found.push(
+                Diagnostic::new(
+                    format!("`{name}` is a builtin's name, which a type parameter can't take"),
+                    generic.span,
+                )
+                .with_help("name it for what it stands for, as `T` or `Item`"),
+            );
+        }
+    }
 }
 
 /// Whether a program wrote what's at `span`, rather than the library or a lowering.

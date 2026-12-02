@@ -100,16 +100,11 @@ pub(crate) enum Func {
     Named(String),
     /// A builtin, like `len` or `str`, passed as a value.
     Builtin(String),
-    /// A function written inside another, with the names it reads copied when it was written,
-    /// as an arrow function's are (`docs/decisions.md`: "An arrow function, or a nested `def`
-    /// that's passed, stored or returned, captures the names it reads by value"), and the type
-    /// `Self` names and what the type parameters stand for there.
-    Nested {
-        def: &'static FnDef,
-        captured: Held<Vec<(String, Value)>>,
-        owner: Option<String>,
-        types: Vec<(String, fennec_check::Type)>,
-    },
+    /// A function written inside another, with the names around it that it reads copied where
+    /// it was written, as an arrow function's are. Any other name, as its own for a call of itself
+    /// or a function written after it, it reads from the call it was written in, while that call
+    /// is still running.
+    Nested { def: &'static FnDef, frame: u64, captured: Held<Vec<(String, Value)>> },
     /// An arrow function, with the names it reads copied when it was made.
     Lambda { params: Vec<String>, body: &'static Expr, captured: Held<Vec<(String, Value)>> },
 }

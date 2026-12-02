@@ -490,18 +490,36 @@ impl TypeExpr {
     /// `Sender[Order](_channel=c)`: the other way from [`Expr::as_type`], built straight from it,
     /// with every part at `span`. `None` for a type an expression can't spell, like a function
     /// type.
+    #[must_use]
     pub fn as_expr(&self, span: Span) -> Option<Expr> {
+        self.spelled(span, false)
+    }
+
+    /// A type written in code's brackets, as `() -> int` in `list[() -> int]()`, spelled as
+    /// [`TypeExpr::as_expr`] spells one, a function type too: `->[int]`, its return type last,
+    /// which [`Expr::as_type`] reads back.
+    #[must_use]
+    pub fn as_bracketed(&self, span: Span) -> Option<Expr> {
+        self.spelled(span, true)
+    }
+
+    fn spelled(&self, span: Span, functions: bool) -> Option<Expr> {
         let at = |kind: ExprKind| Expr { kind, span };
         if self.optional {
             let inner = TypeExpr { optional: false, ..self.clone() };
-            return Some(at(ExprKind::Try { value: Box::new(inner.as_expr(span)?), context: None }));
+            return Some(at(ExprKind::Try {
+                value: Box::new(inner.spelled(span, functions)?),
+                context: None,
+            }));
         }
-        let all =
-            |items: &[TypeExpr]| items.iter().map(|item| item.as_expr(span)).collect::<Option<Vec<_>>>();
+        let all = |items: &[TypeExpr]| {
+            items.iter().map(|item| item.spelled(span, functions)).collect::<Option<Vec<_>>>()
+        };
         Some(match self.name.as_str() {
-            "->" | "fails" | "shared" | "with" => return None,
+            "shared" | "with" => return None,
+            "->" | "fails" if !functions => return None,
             OPTIONAL => {
-                let inner = self.args.first()?.as_expr(span)?;
+                let inner = self.args.first()?.spelled(span, functions)?;
                 at(ExprKind::Try { value: Box::new(inner), context: None })
             }
             "|" => {
@@ -515,7 +533,11 @@ impl TypeExpr {
             // type, not as the brackets' several.
             "tuple" => {
                 let later = Span { start: span.start + 1, end: span.end };
-                let items = self.args.iter().map(|item| item.as_expr(later)).collect::<Option<Vec<_>>>()?;
+                let items = self
+                    .args
+                    .iter()
+                    .map(|item| item.spelled(later, functions))
+                    .collect::<Option<Vec<_>>>()?;
                 Expr { kind: ExprKind::Tuple(items), span }
             }
             "None" if self.args.is_empty() => at(ExprKind::None),
@@ -1060,6 +1082,30 @@ mod tests {
             assert_eq!(value(text).shown().as_deref(), Some(text), "{text}");
         }
         assert_eq!(value("x if y else z").shown(), None);
+    }
+
+    /// A function type in a constructor's brackets reads as the same type written on a name
+    /// (fennec#2971).
+    #[test]
+    fn a_type_in_brackets_takes_a_function_type_as_a_written_one_does() {
+        for text in [
+            "list[() -> int]",
+            "dict[str, (int, str) -> bool]",
+            "list[(str) -> int fails ParseError]",
+            "list[(list[int]) -> (int) -> str?]",
+            "list[((int, int)) -> int]",
+        ] {
+            let module = crate::parse(&format!("def f(x: {text}):\n    pass\n")).unwrap();
+            let Some(Item::Function(def)) = module.items.first() else { panic!("{module:?}") };
+            let on_a_name = def.params.first().and_then(|param| param.ty.as_ref()).map(shape);
+            let in_code = value(&format!("{text}()"));
+            let super::ExprKind::Call { callee, .. } = &in_code.kind else { panic!("{in_code:?}") };
+            assert_eq!(callee.as_type().as_ref().map(shape), on_a_name, "{text}");
+        }
+        // A tuple in brackets is still a value.
+        let tuple = value("pairs[(1, 2)]");
+        let super::ExprKind::Index { index, .. } = &tuple.kind else { panic!("{tuple:?}") };
+        assert!(matches!(index.kind, super::ExprKind::Tuple(_)), "{index:?}");
     }
 
     /// An optional of an optional is written as two `?`, each after the first an optional of what's

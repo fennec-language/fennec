@@ -6591,6 +6591,45 @@ fn a_collection_of_shared_values_is_made_with_shared_in_its_brackets() {
     );
 }
 
+/// A function type in a constructor's brackets makes a collection of functions, as a field's default
+/// too, written in the form `fennec fmt` asks for (fennec#2971).
+#[test]
+fn a_collection_of_functions_is_made_with_a_function_type_in_its_brackets() {
+    prints(
+        "
+        error Unreadable:
+            NotANumber(text: str)
+
+        def twice(number: int) -> int:
+            return number * 2
+
+        def read(text: str) -> int fails Unreadable:
+            return int.parse(text) except InvalidValue(): fail .NotANumber(text)
+
+        struct Runner:
+            runs = list[() -> int]()
+
+        def main(stdout: Stdout):
+            mut runner = Runner()
+            runner.runs.append(() => 3)
+            runner.runs.append(() => twice(4))
+            for run in runner.runs:
+                stdout.print(run())
+            mut by_name = dict[str, (int) -> int]()
+            by_name['twice'] = twice
+            doubled = by_name['twice']
+            stdout.print(doubled(5))
+            mut readers = list[(str) -> int fails Unreadable]()
+            readers.append(read)
+            reader = readers[0]
+            for text in ['12', 'twelve']:
+                got = reader(text) except .NotANumber(): -1
+                stdout.print(got)
+        ",
+        "3\n8\n10\n12\n-1\n",
+    );
+}
+
 /// `==` on two `shared` values compares what they hold, as decided on 2026-11-14, not which cell
 /// they are: two cells holding equal values are equal, a cell is equal to itself and to a copy
 /// of itself, and a change through one cell is seen by the next comparison.

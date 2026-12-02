@@ -292,3 +292,32 @@ pub fn verified_by(
     }
     Ok(manifest)
 }
+
+#[cfg(test)]
+mod tests {
+    /// The key lines written into the install script at `path`, from the repository's root,
+    /// between the line `start` and the line `end`.
+    fn written_in(path: &str, start: &str, end: &str) -> Vec<String> {
+        let text = std::fs::read_to_string(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").join(path),
+        )
+        .unwrap_or_else(|err| panic!("couldn't read {path}: {err}"));
+        let mut lines = text.lines().skip_while(|line| *line != start);
+        assert_eq!(lines.next(), Some(start), "{path} has no `{start}` line");
+        lines
+            .take_while(|line| *line != end)
+            .filter(|line| !line.trim().is_empty())
+            .map(str::to_owned)
+            .collect()
+    }
+
+    /// The install scripts check a launcher's sums against the keys written into them, as the
+    /// launcher checks everything else against `RELEASE_KEYS`: the lists are the same, in order,
+    /// so a key added, removed or changed in one is in the others.
+    #[test]
+    fn the_install_scripts_trust_the_release_keys() {
+        let keys: Vec<String> = super::RELEASE_KEYS.iter().map(|key| (*key).to_owned()).collect();
+        assert_eq!(written_in("site/public/install.sh", "release_keys='", "'"), keys);
+        assert_eq!(written_in("site/public/install.ps1", "$releaseKeys = @'", "'@"), keys);
+    }
+}

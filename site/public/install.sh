@@ -2,8 +2,9 @@
 # Installs Fennec: curl -fsSL https://fennec-lang.dev/install.sh | sh
 #
 # It installs the launcher, `fennec`, into ~/.fennec/bin: the newest launcher release, or the one
-# FENNEC_LAUNCHER_VERSION names (like 0.1.0), checked against the release's SHA256SUMS. A launcher
-# installed already that's newer is kept. Then the launcher installs the newest Fennec, which it
+# FENNEC_LAUNCHER_VERSION names (like 0.1.0), checked against the release's SHA256SUMS, which two of
+# the release keys have to have signed, as they sign the launcher itself. A launcher installed
+# already that's newer is kept. Then the launcher installs the newest Fennec, which it
 # checks is signed by the release keys, unless one is installed already. From then on `fennec` runs
 # the version each kit's kit.toml pins, and installs one the first time a kit asks for it. Nothing
 # outside ~/.fennec is changed: it says what to add to PATH instead of editing a shell's profile.
@@ -26,6 +27,35 @@ fetch() {
   else
     fail "this needs curl or wget to download Fennec"
   fi
+}
+
+# The keys that sign releases, as `RELEASE_KEYS` in crates/dist/src/lib.rs holds them, an OpenSSH
+# public key line each: a test holds the two lists the same. There are none yet: until there are,
+# nothing verifies, so nothing is installed, as the launcher installs nothing.
+release_keys='
+'
+
+# Checks that two of the release keys signed the file $1, in the `fennec-launcher` namespace, as a
+# launcher release is signed, with the signatures in $2, one after another. OpenSSH's ssh-keygen
+# checks each, in the folder $3. Not the bucket's word, a mirror's or TLS's: only the keys'.
+signed() {
+  command -v ssh-keygen > /dev/null 2>&1 ||
+    fail "checking the launcher's signatures needs ssh-keygen, which comes with OpenSSH: install it, and run this again"
+  printf '%s\n' "$release_keys" |
+    awk 'NF { n++; printf "fennec-release-%d namespaces=\"fennec-launcher\" %s\n", n, $0 }' > "$3/allowed_signers"
+  [ -s "$3/allowed_signers" ] || fail "this installer trusts no release keys yet, so it installs nothing"
+  awk -v at="$3/signature." '/^-----BEGIN SSH SIGNATURE-----/ { n++ } n { print > (at n) }' "$2"
+  : > "$3/signers"
+  for signature in "$3"/signature.*; do
+    [ -f "$signature" ] || continue
+    signer=$(ssh-keygen -Y find-principals -s "$signature" -f "$3/allowed_signers" 2> /dev/null) || continue
+    if ssh-keygen -Y verify -f "$3/allowed_signers" -I "$signer" -n fennec-launcher -s "$signature" < "$1" > /dev/null 2>&1; then
+      echo "$signer" >> "$3/signers"
+    fi
+  done
+  count=$(sort -u "$3/signers" | grep -c .) || count=0
+  [ "$count" -ge 2 ] ||
+    fail "the launcher's SHA256SUMS is signed by $count of the $(grep -c . "$3/allowed_signers") release keys, and it needs 2, so nothing was installed"
 }
 
 # Whether version $1 comes before $2, both plain, as 0.4.2 before 0.4.10.
@@ -60,6 +90,9 @@ main() {
   say "downloading the Fennec launcher $version for $target"
   fetch "$dist/v$version/$archive" "$work/$archive" || fail "there's no launcher $version for $target"
   fetch "$dist/v$version/SHA256SUMS" "$work/SHA256SUMS" || fail "launcher $version has no SHA256SUMS to check it against"
+  fetch "$dist/v$version/SHA256SUMS.sig" "$work/SHA256SUMS.sig" ||
+    fail "launcher $version's SHA256SUMS has no SHA256SUMS.sig, so it isn't signed, and nothing was installed"
+  signed "$work/SHA256SUMS" "$work/SHA256SUMS.sig" "$work"
 
   expected=$(awk -v name="$archive" '$2 == name || $2 == "*" name { print $1 }' "$work/SHA256SUMS")
   [ -n "$expected" ] || fail "$archive isn't in the release's SHA256SUMS"

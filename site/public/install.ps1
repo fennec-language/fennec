@@ -2,8 +2,9 @@
 #
 # As install.sh does on macOS and Linux: it installs the launcher, `fennec`, into
 # %USERPROFILE%\.fennec\bin, the newest launcher release or the one FENNEC_LAUNCHER_VERSION names
-# (like 0.1.0), checked against the release's SHA256SUMS. A launcher installed already that's newer
-# is kept. Then the launcher installs the newest
+# (like 0.1.0), checked against the release's SHA256SUMS, which two of the release keys have to have
+# signed, as they sign the launcher itself. A launcher installed already that's newer is kept. Then
+# the launcher installs the newest
 # Fennec, which it checks is signed by the release keys, unless one is installed already. From then
 # on `fennec` runs the version each kit's kit.toml pins, and installs one the first time a kit asks
 # for it. Nothing outside .fennec is changed: it says what to add to PATH instead of changing it.
@@ -16,6 +17,56 @@ $ProgressPreference = 'SilentlyContinue'
 function Say([string] $said) { [Console]::Error.WriteLine("fennec: $said") }
 # Thrown, not `exit`: run through `iex`, an exit would close the person's own PowerShell window.
 function Fail([string] $said) { throw "fennec: $said" }
+
+# The keys that sign releases, as `RELEASE_KEYS` in crates/dist/src/lib.rs holds them, an OpenSSH
+# public key line each: a test holds the two lists the same. There are none yet: until there are,
+# nothing verifies, so nothing is installed, as the launcher installs nothing.
+$releaseKeys = @'
+'@
+
+# Checks that two of the release keys signed the file $file, in the `fennec-launcher` namespace, as
+# a launcher release is signed, with the signatures in $signatures, one after another. OpenSSH's
+# ssh-keygen checks each, in the folder $work. Not the bucket's word, a mirror's or TLS's: only
+# the keys'.
+function Assert-Signed([string] $file, [string] $signatures, [string] $work) {
+    $keygen = Get-Command ssh-keygen -ErrorAction SilentlyContinue
+    if (-not $keygen) { Fail "checking the launcher's signatures needs ssh-keygen, which comes with Windows' OpenSSH Client: add it, and run this again" }
+    $keys = @($releaseKeys -split "`r?`n" | Where-Object { $_.Trim() })
+    if ($keys.Count -eq 0) { Fail 'this installer trusts no release keys yet, so it installs nothing' }
+    $allowed = Join-Path $work 'allowed_signers'
+    $n = 0
+    $lines = foreach ($key in $keys) { $n++; "fennec-release-$n namespaces=`"fennec-launcher`" $($key.Trim())" }
+    Set-Content -Path $allowed -Value $lines -Encoding ascii
+    $blocks = @()
+    $block = $null
+    foreach ($line in Get-Content $signatures) {
+        if ($line -eq '-----BEGIN SSH SIGNATURE-----') {
+            if ($block) { $blocks += , $block }
+            $block = @()
+        }
+        if ($null -ne $block) { $block += $line }
+    }
+    if ($block) { $blocks += , $block }
+    $signers = @{}
+    $i = 0
+    foreach ($text in $blocks) {
+        $i++
+        $at = Join-Path $work "signature.$i"
+        Set-Content -Path $at -Value $text -Encoding ascii
+        $signer = & $keygen.Source -Y find-principals -s $at -f $allowed 2> $null
+        if ($LASTEXITCODE -ne 0 -or -not $signer) { continue }
+        $signer = "$signer".Trim()
+        # The file goes in as its bytes: piped from PowerShell, it would be text, and changed.
+        $quoted = @('-Y', 'verify', '-f', "`"$allowed`"", '-I', $signer, '-n', 'fennec-launcher', '-s', "`"$at`"")
+        $checked = Start-Process -FilePath $keygen.Source -ArgumentList $quoted -RedirectStandardInput $file `
+            -RedirectStandardOutput (Join-Path $work 'verified') -RedirectStandardError (Join-Path $work 'refused') `
+            -NoNewWindow -Wait -PassThru
+        if ($checked.ExitCode -eq 0) { $signers[$signer] = $true }
+    }
+    if ($signers.Count -lt 2) {
+        Fail "the launcher's SHA256SUMS is signed by $($signers.Count) of the $($keys.Count) release keys, and it needs 2, so nothing was installed"
+    }
+}
 
 # Everything is in `Install-Fennec`, called on the last line: a download cut short anywhere
 # defines functions and runs nothing.
@@ -48,6 +99,10 @@ function Install-Fennec {
         Say "downloading the Fennec launcher $version for $target"
         if (-not (Fetch "$dist/v$version/$archive" (Join-Path $work $archive))) { Fail "there's no launcher $version for $target" }
         if (-not (Fetch "$dist/v$version/SHA256SUMS" (Join-Path $work 'SHA256SUMS'))) { Fail "launcher $version has no SHA256SUMS to check it against" }
+        if (-not (Fetch "$dist/v$version/SHA256SUMS.sig" (Join-Path $work 'SHA256SUMS.sig'))) {
+            Fail "launcher $version's SHA256SUMS has no SHA256SUMS.sig, so it isn't signed, and nothing was installed"
+        }
+        Assert-Signed (Join-Path $work 'SHA256SUMS') (Join-Path $work 'SHA256SUMS.sig') $work
 
         $expected = $null
         foreach ($line in Get-Content (Join-Path $work 'SHA256SUMS')) {

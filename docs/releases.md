@@ -42,11 +42,11 @@ That's one for each YubiKey. The file it writes is only a handle: the key itself
 ssh-keygen -t ed25519 -C "fennec release, paper" -f fennec_release_paper
 ```
 
-Print the private key, then destroy the file. Each `.pub` file's line goes in `RELEASE_KEYS` in `crates/dist/src/lib.rs`. Until that's done, nothing verifies, so nothing can be installed. Nobody but the person signing ever sees a private key: not CI, not this repository, and not an agent.
+Print the private key, then destroy the file. Each `.pub` file's line goes in `RELEASE_KEYS` in `crates/dist/src/lib.rs`, and in the same order between `release_keys='` and `'` in `site/public/install.sh` and between `$releaseKeys = @'` and `'@` in `site/public/install.ps1`: a test fails until all three say the same. Until that's done, nothing verifies, so nothing can be installed. Nobody but the person signing ever sees a private key: not CI, not this repository, and not an agent.
 
 ## Signing a release
 
-1. Download `fennec-v0.4.2.manifest` and `fennec-launcher-v0.4.2.manifest` from the prerelease.
+1. Download `fennec-v0.4.2.manifest`, `fennec-launcher-v0.4.2.manifest` and `fennec-launcher-v0.4.2.SHA256SUMS` from the prerelease.
 2. Check that the release's `Built twice, the same` job passed. CI builds each archive twice, from checkouts in two places on two machines, and that job holds that both builds made the same bytes, on every platform. One script builds them, `.github/scripts/release-build.sh`, with the environment in `release-env.sh`. On Linux they're built in containers pinned by digest, with their compilers pinned by version in `release-container.sh`, and every Ubuntu package by its SHA-256 in `.github/release-debs.lock`, fetched from Launchpad, which keeps every version (`.github/scripts/release-debs.sh` writes it, and a bump is that one command and a review of the diff), so the same commit builds the same bytes off GitHub too: no path of the machine's, and no time but the commit's, goes in what's built.
 3. Build it again yourself, off GitHub, and sign only if it says every archive is the same:
 
@@ -71,9 +71,18 @@ Print the private key, then destroy the file. Each `.pub` file's line goes in `R
 
 A launcher release is signed the same way in the `fennec-launcher` namespace, by two of the keys. The two signatures go one after the other in one `.sig` file.
 
+So is its `fennec-launcher-v0.4.2.SHA256SUMS`, by the same two keys, in the same namespace, into `fennec-launcher-v0.4.2.SHA256SUMS.sig`. The launcher checks everything else, but the first launcher a person installs comes through `install.sh` or `install.ps1`, which check what they download against those sums. The manifest's BLAKE3 hashes are no help there, since no stock tool checks them, so the sums are signed too, and the scripts check the signatures with OpenSSH's `ssh-keygen -Y verify`, against the keys written into them. A test holds those keys the same as `RELEASE_KEYS`, so a key added there goes into both scripts too. Before uploading, check it as the scripts will:
+
+```bash
+printf 'k1 namespaces="fennec-launcher" %s\n' "$(cat ~/.ssh/fennec_release_1.pub)" > allowed_signers
+ssh-keygen -Y verify -f allowed_signers -I k1 -n fennec-launcher -s one.sig < fennec-launcher-v0.4.2.SHA256SUMS
+```
+
+with each signature in a file of its own, `one.sig` here, and each key's line in `allowed_signers`. Upload both `.sig` files to the release.
+
 ### Putting the launcher up
 
-Toolchains are fetched from the GitHub release. The launcher is fetched from the bucket `fennec-dl`, served at `https://dl.fennec-lang.dev`. Once `fennec-launcher-v0.4.2.manifest.sig` is on the release, start the release workflow by hand on the tag:
+Toolchains are fetched from the GitHub release. The launcher is fetched from the bucket `fennec-dl`, served at `https://dl.fennec-lang.dev`. Once `fennec-launcher-v0.4.2.manifest.sig` and `fennec-launcher-v0.4.2.SHA256SUMS.sig` are on the release, start the release workflow by hand on the tag:
 
 ```bash
 gh workflow run release.yml --ref v0.4.2
@@ -83,11 +92,12 @@ It builds the tag again, and its `upload` job waits for Chris to approve the `re
 - the release has the `.sig`;
 - the release keys built into `fennec-dist` signed the manifest as the launcher needs;
 - the manifest is the one this run built, byte for byte;
+- the release has the `SHA256SUMS` and its `.sig`, the sums are the archives this run built, and two of the keys written into `install.sh` signed them, checked as the install scripts check them;
 - the run's own `Built twice, the same` check and dry run passed.
 
 The archives it uploads are the ones that run built, kept 14 days for this, so approve it within 14 days. After that, the upload fails for want of them, uploading nothing, and a new run on the tag builds them again.
 
-It puts the archives, the manifest and its `.sig` under `launcher/v0.4.2/`, never replacing a file already there with other bytes. It moves `latest` last, and never to an older launcher. Then it reads both back from `https://dl.fennec-lang.dev`. Until there are release keys, nothing can verify, so it uploads nothing. The script is `.github/scripts/release-upload.sh`.
+It puts the archives, their `SHA256SUMS` and its `.sig`, the manifest and its `.sig` under `launcher/v0.4.2/`, never replacing a file already there with other bytes. It moves `latest` last, and never to an older launcher. Then it reads both back from `https://dl.fennec-lang.dev`. Until there are release keys, nothing can verify, so it uploads nothing. The script is `.github/scripts/release-upload.sh`.
 
 ### What the rebuild checks
 

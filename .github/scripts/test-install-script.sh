@@ -4,7 +4,11 @@
 # makes a toolchain when asked to install one. It installs a launcher and then Fennec; run again
 # when `latest` names an older launcher, it keeps the newer one there; what a stopped install or
 # remove left in `toolchains` isn't taken for Fennec installed; and cut short at any byte before
-# its last line, as a dropped download leaves it, it runs nothing.
+# its last line, as a dropped download leaves it, it runs nothing. Its SHA256SUMS has to be signed
+# by two of the release keys, here three made for the test and written into a copy of the script:
+# signed by one, by one twice, by a key it doesn't trust, in another namespace, or not at all, or
+# changed after it was signed, nothing is installed. With no keys written in, as now, it installs
+# nothing.
 set -u
 here="$(cd "$(dirname "$0")" && pwd)"
 script="$here/../../site/public/install.sh"
@@ -24,9 +28,34 @@ case "$(uname -s)-$(uname -m)" in
   *) echo "no release for this machine to test with" >&2; exit 1 ;;
 esac
 
-# A launcher release of version $1 in the folder `$work/dist`, with its SHA256SUMS.
+# Three release keys, and a fourth the script doesn't trust, made for the test.
+for key in 1 2 3 4; do
+  ssh-keygen -q -t ed25519 -N '' -C "throwaway test key $key" -f "$work/key$key"
+done
+# The script with keys 1 to 3 written in, as RELEASE_KEYS would be.
+keyed="$work/install.sh"
+cat "$work/key1.pub" "$work/key2.pub" "$work/key3.pub" > "$work/keys"
+sed "/^release_keys='\$/r $work/keys" "$script" > "$keyed"
+
+# Signs the file $1 with the keys numbered after it, in the namespace NAMESPACE or the launcher's,
+# the signatures one after another in $1.sig.
+sign() {
+  local file=$1
+  shift
+  : > "$file.sig"
+  for key in "$@"; do
+    cp "$file" "$work/signing"
+    ssh-keygen -q -Y sign -f "$work/key$key" -n "${NAMESPACE:-fennec-launcher}" "$work/signing"
+    cat "$work/signing.sig" >> "$file.sig"
+    rm -f "$work/signing" "$work/signing.sig"
+  done
+}
+
+# A launcher release of version $1 in the folder `$work/dist`, with its SHA256SUMS, signed by the
+# keys numbered after it: 1 and 2 if none are.
 release() {
   local version=$1 top="fennec-launcher-v$1-$target"
+  shift
   local folder="$work/dist/v$version"
   mkdir -p "$work/build/$top" "$folder"
   cat > "$work/build/$top/fennec" << EOF
@@ -42,12 +71,25 @@ EOF
   chmod 755 "$work/build/$top"/*
   tar -czf "$folder/$top.tar.gz" -C "$work/build" "$top"
   (cd "$folder" && { sha256sum "$top.tar.gz" 2> /dev/null || shasum -a 256 "$top.tar.gz"; } > SHA256SUMS)
+  if [ "$#" -eq 0 ]; then set -- 1 2; fi
+  sign "$folder/SHA256SUMS" "$@"
 }
 
-# Runs the script, as `sh` reads it from a pipe, with `latest` naming $1, into the home $2.
+# Runs the script with the test's keys written in, or the one SCRIPT names, as `sh` reads it from a
+# pipe, with `latest` naming $1, into the home $2.
 install() {
   echo "$1" > "$work/dist/latest"
-  env HOME="$work/user" FENNEC_HOME="$2" FENNEC_LAUNCHER_DIST="file://$work/dist" sh < "$script" > /dev/null 2> "$work/said"
+  env HOME="$work/user" FENNEC_HOME="$2" FENNEC_LAUNCHER_DIST="file://$work/dist" sh < "${SCRIPT:-$keyed}" > /dev/null 2> "$work/said"
+}
+
+# Installing $1 into a home of its own is refused, saying $2, and installs nothing.
+refused() {
+  local home="$work/refused-$1"
+  if install "$1" "$home"; then
+    fail "launcher $1 was installed: $(cat "$work/said")"
+  fi
+  grep -qF "$2" "$work/said" || fail "launcher $1 wasn't refused for what it should be: $(cat "$work/said")"
+  [ ! -e "$home/bin/fennec" ] || fail "launcher $1 was refused, but put in place"
 }
 
 mkdir -p "$work/user"
@@ -65,6 +107,29 @@ install 0.1.0 "$home" || fail "an install with an older latest failed: $(cat "$w
 grep -qF "the launcher installed, 0.2.0, is newer than 0.1.0, so it's kept" "$work/said" ||
   fail "keeping the newer launcher wasn't said: $(cat "$work/said")"
 grep -qF "Fennec is installed already" "$work/said" || fail "a toolchain installed was taken for none: $(cat "$work/said")"
+
+# Signed as it isn't enough: nothing is installed.
+release 0.3.1 1
+refused 0.3.1 "signed by 1 of the 3 release keys, and it needs 2"
+release 0.3.2 1 1
+refused 0.3.2 "signed by 1 of the 3 release keys, and it needs 2"
+release 0.3.3 1 4
+refused 0.3.3 "signed by 1 of the 3 release keys, and it needs 2"
+NAMESPACE=fennec-toolchain release 0.3.4 1 2
+refused 0.3.4 "signed by 0 of the 3 release keys, and it needs 2"
+release 0.3.5 1 2
+rm "$work/dist/v0.3.5/SHA256SUMS.sig"
+refused 0.3.5 "has no SHA256SUMS.sig, so it isn't signed"
+release 0.3.6 1 2
+# The bucket's own sums for another archive, put beside the signature for the first.
+printf 'tampered\n' >> "$work/build/fennec-launcher-v0.3.6-$target/fennec-fetch"
+tar -czf "$work/dist/v0.3.6/fennec-launcher-v0.3.6-$target.tar.gz" -C "$work/build" "fennec-launcher-v0.3.6-$target"
+(cd "$work/dist/v0.3.6" && { sha256sum ./*.tar.gz 2> /dev/null || shasum -a 256 ./*.tar.gz; } | sed 's# \./# #' > SHA256SUMS)
+refused 0.3.6 "signed by 0 of the 3 release keys, and it needs 2"
+release 0.3.7 2 3
+install 0.3.7 "$work/two-three" || fail "a launcher keys 2 and 3 signed wasn't installed: $(cat "$work/said")"
+# The script as it is, with no keys written in, installs nothing.
+SCRIPT=$script refused 0.3.7 "this installer trusts no release keys yet, so it installs nothing"
 
 # What a stopped install and a stopped remove leave: neither is Fennec installed.
 left="$work/left"

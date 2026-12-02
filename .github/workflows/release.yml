@@ -292,12 +292,15 @@ jobs:
           path: dist
           pattern: release-*
           merge-multiple: true
-      # Named as the archives are, by the version they build as.
+      # Named as the archives are, by the version they build as. The launcher's archives get a
+      # SHA256SUMS too, which the install scripts check what they download against, and which the
+      # signer signs with the manifest (docs/releases.md), sorted as `release-upload.sh` makes it.
       - run: |
           version="$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"$/\1/p' Cargo.toml)"
           mkdir manifest
           cargo run --release --locked -q -p fennec-dist -- manifest toolchain "$version" dist/fennec-v* > "manifest/fennec-v$version.manifest"
           cargo run --release --locked -q -p fennec-dist -- manifest launcher "$version" dist/fennec-launcher-v* > "manifest/fennec-launcher-v$version.manifest"
+          (cd dist && sha256sum fennec-launcher-v* | LC_ALL=C sort -k 2) > "manifest/fennec-launcher-v$version.SHA256SUMS"
           cat manifest/*
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -541,7 +544,8 @@ jobs:
         run: |
           mkdir signed
           gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --dir signed \
-            --pattern "fennec-launcher-$GITHUB_REF_NAME.manifest" --pattern "fennec-launcher-$GITHUB_REF_NAME.manifest.sig" || true
+            --pattern "fennec-launcher-$GITHUB_REF_NAME.manifest" --pattern "fennec-launcher-$GITHUB_REF_NAME.manifest.sig" \
+            --pattern "fennec-launcher-$GITHUB_REF_NAME.SHA256SUMS" --pattern "fennec-launcher-$GITHUB_REF_NAME.SHA256SUMS.sig" || true
           ls -l signed
       - name: Upload the launcher, if it's signed
         env:

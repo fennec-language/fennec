@@ -8,23 +8,27 @@
 #                                           before anything is published
 #   release-upload.sh upload VERSION BUILT SIGNED
 #
-# `upload` takes the launcher archives and manifest this run built from the tag in BUILT, and the
-# manifest and `.sig` the signer put on the GitHub release in SIGNED. It uploads nothing, and fails
-# saying why, unless:
+# `upload` takes the launcher archives and manifest this run built from the tag in BUILT, and what
+# the signer put on the GitHub release in SIGNED: the manifest and its `.sig`, and the archives'
+# SHA256SUMS and its `.sig`. It uploads nothing, and fails saying why, unless:
 #   - the release has a `.sig`, and its signatures are the ones the launcher needs, from the release
 #     keys built into `fennec-dist`: with none built in yet, nothing is ever uploaded;
 #   - the manifest signed is the manifest this run built, byte for byte, and each archive is the
 #     manifest's, so what's uploaded is what was rebuilt and signed;
+#   - the SHA256SUMS signed is the archives', and two of the release keys signed it, as the install
+#     scripts check it, against the keys written into `site/public/install.sh`;
 #   - the bucket's `latest` names no newer launcher.
-# Then it uploads the archives, a SHA256SUMS of them, which `install.sh` and `install.ps1` check what
-# they download against, the manifest and its `.sig` under `launcher/v<VERSION>/`, never
+# Then it uploads the archives, their SHA256SUMS and its `.sig`, which `install.sh` and
+# `install.ps1` check what they download against, the manifest and its `.sig` under
+# `launcher/v<VERSION>/`, never
 # replacing a file there with other bytes, and `latest` last, so `fennec self update` never sees a
 # version whose files aren't all there. It reads `latest` and the manifest back from the public
 # address.
 #
 # The bucket's token is R2_ACCOUNT_ID, R2_ACCESS_KEY_ID and R2_SECRET_ACCESS_KEY. RELEASE_UPLOAD_RCLONE
 # and RELEASE_UPLOAD_DIST name the rclone and fennec-dist to run, RELEASE_UPLOAD_BUCKET the bucket
-# (`r2:fennec-dl`) and RELEASE_UPLOAD_PUBLIC its public address for the launcher.
+# (`r2:fennec-dl`), RELEASE_UPLOAD_PUBLIC its public address for the launcher, and
+# RELEASE_UPLOAD_INSTALLER the install script whose keys SHA256SUMS is checked against.
 set -euo pipefail
 
 rclone_version=v1.76.0
@@ -33,10 +37,35 @@ rclone=${RELEASE_UPLOAD_RCLONE:-${RUNNER_TEMP:-/tmp}/rclone/rclone}
 dist=${RELEASE_UPLOAD_DIST:-target/release/fennec-dist}
 bucket=${RELEASE_UPLOAD_BUCKET:-r2:fennec-dl}
 public=${RELEASE_UPLOAD_PUBLIC:-https://dl.fennec-lang.dev/launcher}
+installer=${RELEASE_UPLOAD_INSTALLER:-site/public/install.sh}
 
 refuse() {
   echo "::error::release-upload: $*. Nothing was uploaded." >&2
   exit 1
+}
+
+# How many of the release keys signed the file $1 in the `fennec-launcher` namespace, with the
+# signatures in $2, one after another, said as `install.sh` would say it. Checked as `install.sh`
+# checks them, with ssh-keygen, against the keys written into it: what goes up is what an install
+# takes.
+signers() {
+  local folder signature signer count
+  folder=$(mktemp -d)
+  sed -n "/^release_keys='\$/,/^'\$/p" "$installer" | sed '1d;$d' |
+    awk 'NF { n++; printf "fennec-release-%d namespaces=\"fennec-launcher\" %s\n", n, $0 }' > "$folder/allowed_signers"
+  awk -v at="$folder/signature." '/^-----BEGIN SSH SIGNATURE-----/ { n++ } n { print > (at n) }' "$2"
+  : > "$folder/signers"
+  for signature in "$folder"/signature.*; do
+    [ -f "$signature" ] || continue
+    signer=$(ssh-keygen -Y find-principals -s "$signature" -f "$folder/allowed_signers" 2> /dev/null) || continue
+    if ssh-keygen -Y verify -f "$folder/allowed_signers" -I "$signer" -n fennec-launcher -s "$signature" < "$1" > /dev/null 2>&1; then
+      echo "$signer" >> "$folder/signers"
+    fi
+  done
+  count=$(sort -u "$folder/signers" | grep -c .) || count=0
+  echo "signed by $count of the $(grep -c . "$folder/allowed_signers" || true) release keys the install scripts trust"
+  rm -rf "$folder"
+  [ "$count" -ge 2 ]
 }
 
 # rclone reaches R2 as S3, configured here rather than in a file. The token is limited to the one
@@ -74,11 +103,14 @@ case "${1:-}" in
     built=${3:?and the folder of what this run built}
     signed=${4:?and the folder of what the signer put on the release}
     manifest="fennec-launcher-v$version.manifest"
+    sums="fennec-launcher-v$version.SHA256SUMS"
 
     [ -f "$built/$manifest" ] || refuse "this run built no $manifest"
     [ -f "$signed/$manifest.sig" ] ||
       refuse "launcher v$version isn't signed: the release has no $manifest.sig. It's uploaded only once it's been rebuilt and signed (docs/releases.md)"
     [ -f "$signed/$manifest" ] || refuse "the release has a $manifest.sig but no $manifest"
+    [ -f "$signed/$sums" ] && [ -f "$signed/$sums.sig" ] ||
+      refuse "launcher v$version's sums aren't signed: the release needs $sums and $sums.sig, which the install scripts check (docs/releases.md)"
     cmp -s "$built/$manifest" "$signed/$manifest" ||
       refuse "the manifest signed isn't the one this run built from the tag: $(diff "$signed/$manifest" "$built/$manifest" | head -n 10 | paste -s -d ' ' -)"
     if ! verdict=$("$dist" verify launcher "$signed/$manifest" "$signed/$manifest.sig" 2>&1); then
@@ -110,24 +142,39 @@ case "${1:-}" in
       refuse "the bucket's latest launcher is $live, newer than $version"
     fi
 
-    # What the installers check a launcher they download against, by each archive's name.
-    sums="$(mktemp -d)/SHA256SUMS"
+    # What the installers check a launcher they download against, by each archive's name: the
+    # archives' own, and signed as the installers check it.
+    made="$(mktemp -d)/SHA256SUMS"
     for archive in "${archives[@]}"; do
       if command -v sha256sum > /dev/null; then
         hash=$(sha256sum "$archive")
       else
         hash=$(shasum -a 256 "$archive")
       fi
-      printf '%s  %s\n' "${hash%% *}" "$(basename "$archive")" >> "$sums"
-    done
+      printf '%s  %s\n' "${hash%% *}" "$(basename "$archive")"
+    done | LC_ALL=C sort -k 2 > "$made"
+    cmp -s "$made" "$signed/$sums" ||
+      refuse "the $sums signed isn't the SHA-256 of the archives this run built: $(diff "$signed/$sums" "$made" | head -n 6 | paste -s -d ' ' -)"
+    if ! verdict=$(signers "$signed/$sums" "$signed/$sums.sig"); then
+      refuse "launcher v$version's $sums isn't signed as the install scripts need: it's $verdict, and they need 2"
+    fi
+    echo "release-upload: $sums is $verdict"
 
     # The version's files never change once they're up, so they're cached for good, and a file
     # already there with other bytes stops the upload.
-    for file in "${archives[@]}" "$sums" "$signed/$manifest" "$signed/$manifest.sig"; do
+    # Each file, and the name it goes up as: the sums as the installers fetch them.
+    files=()
+    for archive in "${archives[@]}"; do
+      files+=("$archive" "$(basename "$archive")")
+    done
+    files+=("$signed/$sums" SHA256SUMS "$signed/$sums.sig" SHA256SUMS.sig)
+    files+=("$signed/$manifest" "$manifest" "$signed/$manifest.sig" "$manifest.sig")
+    for ((at = 0; at < ${#files[@]}; at += 2)); do
+      file=${files[at]} name=${files[at + 1]}
       r2 copyto --immutable --header-upload "Cache-Control: public, max-age=31536000, immutable" \
-        "$file" "$bucket/launcher/v$version/$(basename "$file")" ||
-        refuse "$(basename "$file") couldn't be uploaded, or launcher/v$version/ already holds other bytes by that name. What went up before it is in the bucket, but latest still names ${live:-nothing}"
-      echo "release-upload: uploaded launcher/v$version/$(basename "$file")"
+        "$file" "$bucket/launcher/v$version/$name" ||
+        refuse "$name couldn't be uploaded, or launcher/v$version/ already holds other bytes by that name. What went up before it is in the bucket, but latest still names ${live:-nothing}"
+      echo "release-upload: uploaded launcher/v$version/$name"
     done
     latest=$(mktemp)
     echo "$version" > "$latest"

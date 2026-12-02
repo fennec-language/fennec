@@ -14,7 +14,8 @@
 #   names `https://fennec-lang.dev/`;
 # - the launcher it installs comes from a folder laid out as `https://dl.fennec-lang.dev/launcher`
 #   is, through `FENNEC_LAUNCHER_DIST`, the installer's own, with a SHA256SUMS beside it as the
-#   upload job writes one;
+#   upload job writes one, signed by two keys made for this run, which are written into a copy of
+#   the installer in place of the release keys, there being none yet;
 # - and until there are release keys, the toolchain is installed beforehand. The launcher installs
 #   only what the release keys signed, and there are none yet, so `dry_run`, the release's dry run's
 #   installer, lays the release out as the bucket is, signed with keys made for this run, and
@@ -96,6 +97,24 @@ rm -rf "${home:?}/bin"
     printf '%s  %s\n' "${hash%% *}" "$archive"
   done > SHA256SUMS
 )
+# Signed by two keys made for this run, as two of the release keys sign it, and the installer with
+# those keys written in, as `RELEASE_KEYS` will be.
+: > "$work/dist/launcher/v$version/SHA256SUMS.sig"
+for key in 1 2; do
+  ssh-keygen -q -t ed25519 -N '' -C "first hour's key $key" -f "$work/key$key"
+  cp "$work/dist/launcher/v$version/SHA256SUMS" "$work/signing"
+  ssh-keygen -q -Y sign -f "$work/key$key" -n fennec-launcher "$work/signing"
+  cat "$work/signing.sig" >> "$work/dist/launcher/v$version/SHA256SUMS.sig"
+  rm -f "$work/signing" "$work/signing.sig"
+  cat "$work/key$key.pub" >> "$work/keys"
+done
+mkdir -p "$work/site"
+if [ -n "$windows" ]; then
+  sed "/^\$releaseKeys = @'\r\{0,1\}\$/r $work/keys" "$repo/site/public/install.ps1" > "$work/site/install.ps1"
+else
+  sed "/^release_keys='\$/r $work/keys" "$repo/site/public/install.sh" > "$work/site/install.sh"
+fi
+grep -qF "$(head -c 40 "$work/key1.pub")" "$work/site/$installer" || fail "the run's keys weren't written into the installer"
 
 export HOME="$person"
 if [ -n "$windows" ]; then
@@ -110,7 +129,7 @@ if [ -n "$windows" ]; then
   # PowerShell fetches only over HTTP, so the two are served on this machine.
   served="$work/served"
   mkdir -p "$served"
-  cp "$repo/site/public/install.ps1" "$served/"
+  cp "$work/site/install.ps1" "$served/"
   cp -R "$work/dist/launcher" "$served/launcher"
   port=8611
   python -m http.server "$port" --bind 127.0.0.1 --directory "$(native "$served")" > "$work/served.log" 2>&1 &
@@ -125,7 +144,7 @@ if [ -n "$windows" ]; then
   limited 600 pwsh -NoProfile -Command "$install" 2> "$work/installed" || { cat "$work/installed" >&2; fail "the install failed"; }
 else
   export FENNEC_LAUNCHER_DIST="file://$work/dist/launcher"
-  install=${install//https:\/\/fennec-lang.dev\/$installer/file:\/\/$repo\/site\/public\/$installer}
+  install=${install//https:\/\/fennec-lang.dev\/$installer/file:\/\/$work\/site\/$installer}
   limited 600 bash -c "set -eo pipefail; $install" 2> "$work/installed" || { cat "$work/installed" >&2; fail "the install failed"; }
 fi
 cat "$work/installed"

@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Tries `release-upload.sh` against a bucket in a folder, with an rclone and a fennec-dist that
 # answer as theirs do: nothing goes up unless the release is signed, the manifest signed is the one
-# built, the archives are its own and `latest` names nothing newer; `latest` goes up last; a file
+# built, the archives are its own, their SHA256SUMS is theirs and two of the release keys signed
+# it, checked with ssh-keygen against throwaway keys written into a copy of `install.sh`, and
+# `latest` names nothing newer; `latest` goes up last; a file
 # already up never changes; and `check` writes nothing.
 set -u
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -76,6 +78,27 @@ esac
 EOF
 chmod +x "$work/bin/rclone" "$work/bin/fennec-dist"
 
+# Three release keys, made for the test, written into a copy of the install script, whose keys the
+# sums are checked against.
+for key in 1 2 3; do
+  ssh-keygen -q -t ed25519 -N '' -C "throwaway test key $key" -f "$work/key$key"
+done
+cat "$work/key1.pub" "$work/key2.pub" "$work/key3.pub" > "$work/keys"
+sed "/^release_keys='\$/r $work/keys" "$here/../../site/public/install.sh" > "$work/install.sh"
+
+# Signs the file $1 with the keys numbered after it, the signatures one after another in $1.sig.
+sign() {
+  local file=$1
+  shift
+  : > "$file.sig"
+  for key in "$@"; do
+    cp "$file" "$work/signing"
+    ssh-keygen -q -Y sign -f "$work/key$key" -n fennec-launcher "$work/signing"
+    cat "$work/signing.sig" >> "$file.sig"
+    rm -f "$work/signing" "$work/signing.sig"
+  done
+}
+
 # A release of launcher `$1`: what this run built, and what the signer put on the release.
 release() {
   rm -rf "$work/built" "$work/signed" "$work/wrote"
@@ -85,11 +108,13 @@ release() {
   "$work/bin/fennec-dist" manifest launcher "$1" "$work"/built/*.tar.gz > "$work/built/fennec-launcher-v$1.manifest"
   cp "$work/built/fennec-launcher-v$1.manifest" "$work/signed/"
   echo "signed by two of the release keys" > "$work/signed/fennec-launcher-v$1.manifest.sig"
+  (cd "$work/built" && shasum -a 256 fennec-launcher-v*.tar.gz | LC_ALL=C sort -k 2) > "$work/signed/fennec-launcher-v$1.SHA256SUMS"
+  sign "$work/signed/fennec-launcher-v$1.SHA256SUMS" 1 2
 }
 upload() {
   env PATH="$work/bin:$PATH" WORK="$work" R2_ACCOUNT_ID=account R2_ACCESS_KEY_ID=id R2_SECRET_ACCESS_KEY=secret \
     RELEASE_UPLOAD_RCLONE="$work/bin/rclone" RELEASE_UPLOAD_DIST="$work/bin/fennec-dist" \
-    RELEASE_UPLOAD_PUBLIC="file://$work/bucket/launcher" \
+    RELEASE_UPLOAD_PUBLIC="file://$work/bucket/launcher" RELEASE_UPLOAD_INSTALLER="$work/install.sh" \
     "$here/release-upload.sh" "$@" > "$work/said" 2>&1
 }
 # Nothing was written to the bucket.
@@ -138,12 +163,36 @@ rm "$work/built/fennec-launcher-v1.0.0-aarch64-unknown-linux-gnu.tar.gz"
 upload upload 1.0.0 "$work/built" "$work/signed" && fail "a release missing an archive was uploaded"
 untouched "a missing archive was refused"
 
+# Sums not signed, signed by one key, or not the archives' never go up.
+release 1.0.0
+rm "$work/signed/fennec-launcher-v1.0.0.SHA256SUMS.sig"
+upload upload 1.0.0 "$work/built" "$work/signed" && fail "sums with no signature were uploaded"
+untouched "unsigned sums were refused"
+grep -q "sums aren't signed: the release needs fennec-launcher-v1.0.0.SHA256SUMS and fennec-launcher-v1.0.0.SHA256SUMS.sig" "$work/said" ||
+  fail "it didn't say the sums aren't signed: $(cat "$work/said")"
+
+release 1.0.0
+sign "$work/signed/fennec-launcher-v1.0.0.SHA256SUMS" 3
+upload upload 1.0.0 "$work/built" "$work/signed" && fail "sums one key signed were uploaded"
+untouched "sums one key signed were refused"
+grep -q "isn't signed as the install scripts need: it's signed by 1 of the 3 release keys the install scripts trust, and they need 2" "$work/said" ||
+  fail "it didn't say the sums are signed by one key: $(cat "$work/said")"
+
+release 1.0.0
+echo "0000  fennec-launcher-v1.0.0-x86_64-pc-windows-gnullvm.zip" >> "$work/signed/fennec-launcher-v1.0.0.SHA256SUMS"
+sign "$work/signed/fennec-launcher-v1.0.0.SHA256SUMS" 1 2
+upload upload 1.0.0 "$work/built" "$work/signed" && fail "sums other than the archives' were uploaded"
+untouched "other sums were refused"
+grep -q "isn't the SHA-256 of the archives this run built" "$work/said" || fail "it didn't say the sums differ: $(cat "$work/said")"
+
 # A signed release goes up, `latest` last, and reads back.
 release 1.0.0
 upload upload 1.0.0 "$work/built" "$work/signed" || fail "a signed release wasn't uploaded: $(cat "$work/said")"
 [ "$(tail -n 1 "$work/wrote")" = launcher/latest ] || fail "latest didn't go up last: $(paste -s -d ' ' - < "$work/wrote")"
 uploads=$(wc -l < "$work/wrote")
-[ "${uploads// /}" = 6 ] || fail "it didn't upload two archives, their SHA256SUMS, the manifest, its .sig and latest: $(paste -s -d ' ' - < "$work/wrote")"
+[ "${uploads// /}" = 7 ] || fail "it didn't upload two archives, their SHA256SUMS and its .sig, the manifest, its .sig and latest: $(paste -s -d ' ' - < "$work/wrote")"
+cmp -s "$work/bucket/launcher/v1.0.0/SHA256SUMS" "$work/signed/fennec-launcher-v1.0.0.SHA256SUMS" || fail "the SHA256SUMS up isn't the one signed"
+cmp -s "$work/bucket/launcher/v1.0.0/SHA256SUMS.sig" "$work/signed/fennec-launcher-v1.0.0.SHA256SUMS.sig" || fail "the SHA256SUMS.sig up isn't the one signed"
 # What the installers check an archive against: each archive's SHA-256, by its name.
 for archive in "$work"/built/fennec-launcher-v1.0.0-*; do
   name=$(basename "$archive")

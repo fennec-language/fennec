@@ -13,7 +13,7 @@
 ## waits while it's empty. `send_within` and `receive_within` give up after a while, failing
 ## with `Timeout`. A channel closes when its `with` block ends: a send on it then fails with
 ## `Closed`, and a receive gives `None` once nothing's left in it.
-from std.intrinsics import channel_close, channel_free, channel_listen, channel_new, channel_new_every, channel_receive, channel_send, channel_keep_listener, stop
+from std.intrinsics import channel_close, channel_free, channel_keep_listener, channel_listen, channel_new, channel_new_every, channel_receive, channel_send, stop
 from std.time import Duration
 
 ## A send on a channel that's closed.

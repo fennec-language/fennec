@@ -92,7 +92,7 @@ impl<'a> Lowering<'a> {
         }
         for param in &signature.params {
             if param.is_mut {
-                return Err("a generator has a `mut` parameter".to_owned());
+                return Err("a generator has a `ref` parameter".to_owned());
             }
             params.push(lowering.declare(&super::declared_as(&param.name, &apart), param.ty.clone()));
         }

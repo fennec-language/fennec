@@ -148,6 +148,35 @@ fn held_by_itself(function: &Function) -> Vec<usize> {
         .collect()
 }
 
+/// The dict reads made to change what's read and put it back under the same key, as
+/// `counts[word] += 1` is: a read, an operation on it, and a put of what that gives, in one block.
+/// A key such a read doesn't find says how to start it (`dict_read`).
+fn reads_to_change(function: &Function) -> HashSet<LocalId> {
+    let mut found = HashSet::new();
+    for block in &function.blocks {
+        let insts: Vec<&InstKind> = block.insts.iter().map(|inst| &inst.kind).collect();
+        for (at, inst) in insts.iter().enumerate() {
+            let InstKind::GetIndex { dest: read, object: Operand::Local(dict), index } = inst else {
+                continue;
+            };
+            let rest = insts.iter().skip(at + 1);
+            let changed = rest.clone().find_map(|inst| match inst {
+                InstKind::Binary { dest, lhs: Operand::Local(lhs), .. } if lhs == read => Some(*dest),
+                _ => None,
+            });
+            let Some(changed) = changed else { continue };
+            let put_back = rest.into_iter().any(|inst| {
+                matches!(inst, InstKind::SetIndex { object, path, index: put, value: Operand::Local(value) }
+                    if object == dict && path.is_empty() && put == index && *value == changed)
+            });
+            if put_back {
+                found.insert(*read);
+            }
+        }
+    }
+    found
+}
+
 /// The first number a loop's metadata takes, past the unit's own (`METADATA`).
 const FIRST_LOOP: usize = 100;
 
@@ -1091,6 +1120,7 @@ impl<'p> Module<'_, 'p> {
             alone_in_block: HashSet::new(),
             alone_before_loops: HashMap::new(),
             alone_dicts: HashSet::new(),
+            reads_to_change: HashSet::new(),
             alone_fields: Vec::new(),
             taken_items: HashMap::new(),
             place_homes: HashMap::new(),
@@ -1275,6 +1305,8 @@ pub(crate) struct Emit<'e, 'w, 'p> {
     alone_before_loops: HashMap<usize, Vec<LocalId>>,
     /// Slots of dicts nothing else can hold, so a put into one needs no check that it's alone.
     pub(crate) alone_dicts: HashSet<String>,
+    /// The dict reads made to change what's read and put it back (see `reads_to_change`).
+    pub(crate) reads_to_change: HashSet<LocalId>,
     /// Field paths from locals whose blocks are known alone here.
     pub(crate) alone_fields: Vec<FieldPath>,
     /// Items taken out of a list to change: the list's local and field path, and the step to
@@ -1559,6 +1591,7 @@ impl Emit<'_, '_, '_> {
             let slot = self.slot(LocalId(local));
             self.alone_dicts.insert(slot);
         }
+        self.reads_to_change = reads_to_change(function);
         // What callers see to before calling.
         let reads = self.module.reads;
         if let Some(needs) = reads.needs(function.name.as_str()) {

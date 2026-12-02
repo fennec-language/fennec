@@ -1047,17 +1047,19 @@ impl Emit<'_, '_, '_> {
         self.line(&format!("br i1 {missing}, label %{absent}, label %{found}, !prof !0"));
         self.start_block(&absent);
         let (from, to) = self.place_in_source(span);
+        // Read to be changed and put back, as by `+=`, a key that isn't there says how to start it.
+        let changing = u8::from(self.reads_to_change.contains(&dest));
         if key_word == Word::Text {
             self.declare("declare void @fennec_dict_missing_header(ptr, i64, i64, i64, i8, i64, i64) #1");
             let [a, b, c] = [0, 1, 2].map(|at| self.header_word(&key, at));
             self.line(&format!(
-                "call void @fennec_dict_missing_header(ptr {dict}, i64 {a}, i64 {b}, i64 {c}, i8 0, i64 {from}, i64 {to})"
+                "call void @fennec_dict_missing_header(ptr {dict}, i64 {a}, i64 {b}, i64 {c}, i8 {changing}, i64 {from}, i64 {to})"
             ));
         } else {
             self.declare("declare void @fennec_dict_missing(ptr, i64, i8, i64, i64) #1");
             let shown = self.key_word(key_word, &key)?;
             self.line(&format!(
-                "call void @fennec_dict_missing(ptr {dict}, i64 {shown}, i8 0, i64 {from}, i64 {to})"
+                "call void @fennec_dict_missing(ptr {dict}, i64 {shown}, i8 {changing}, i64 {from}, i64 {to})"
             ));
         }
         let failed = self.failed_exit();

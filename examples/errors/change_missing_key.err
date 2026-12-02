@@ -3,3 +3,5 @@ error: the dict has no key "vex"
   |
 3 |     hp["vex"] += 5
   |     ^^^^^^^^^
+  |
+  = help: the key needs a value before it's changed: start a count with `d[k] = (d.get(k) else 0) + 1`, or count with a `Counter`

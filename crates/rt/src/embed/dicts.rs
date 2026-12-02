@@ -2078,11 +2078,12 @@ fn missing_words(dict: i64, key: &[u64], whose: Key, augmented: i8, (start, end)
         });
         let_go_of_key(state, at, key, whose);
         let failure = Diagnostic::new(message, span(start, end));
-        Err(if augmented == 0 {
-            failure.with_help("use `.get(key)`, which gives None instead")
+        // A key changed with `+=` and the like is counted or added to, and starts there.
+        Err(failure.with_help(if augmented == 0 {
+            "use `.get(key)`, which gives None instead"
         } else {
-            failure
-        })
+            "the key needs a value before it's changed: start a count with `d[k] = (d.get(k) else 0) + 1`, or count with a `Counter`"
+        }))
     });
 }
 

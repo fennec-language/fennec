@@ -878,10 +878,8 @@ fn work_dir(test: &str) -> std::io::Result<fennec_temp::Temp> {
 /// Error examples whose native program fails otherwise than its `.err` says, with what differs.
 /// Each must still differ, so the list only shrinks. The first is a check native code doesn't
 /// make yet: it runs on, where the `.err` stops.
-const FAILS_DIFFERENTLY: &[(&str, &str)] = &[
-    ("expect_without_reason.fen", "native code doesn't check `expect`'s reason isn't blank, and runs on"),
-    ("change_missing_key.fen", "native code adds a help line"),
-];
+const FAILS_DIFFERENTLY: &[(&str, &str)] =
+    &[("expect_without_reason.fen", "native code doesn't check `expect`'s reason isn't blank, and runs on")];
 
 #[test]
 #[cfg_attr(windows, ignore = "on Windows, `llvm.rs` builds and runs the examples")]

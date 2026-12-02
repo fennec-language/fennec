@@ -1,0 +1,8 @@
+# `+=` changes the value a key has, so a count's key needs one first: `.get(word) else 0` starts
+# it at nothing, or a `Counter` counts.
+def main(stdout: Stdout):
+    words = ["fox", "den", "fox"]
+    mut counts = dict[str, int]()
+    for word in words:
+        counts[word] += 1
+    stdout.print(counts)

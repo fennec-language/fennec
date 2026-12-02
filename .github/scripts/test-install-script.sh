@@ -124,6 +124,19 @@ printf 'fennec newest 9999\nexpires 2999-01-01\ntoolchain 0.9.0\nlauncher 0.2.0\
 refused 0.2.0 "older than number 9999 read before"
 rm -rf "$work/refused-0.2.0"
 
+# A version that isn't one, from `latest` or FENNEC_LAUNCHER_VERSION, and a mirror that isn't
+# HTTPS: nothing is fetched or installed.
+refused "0.2.0/../../elsewhere" "\`0.2.0/../../elsewhere\` isn't a version"
+for wrong in "../x" "0.2.0;x" "latest"; do
+  env HOME="$work/user" FENNEC_HOME="$work/not-a-version" FENNEC_LAUNCHER_DIST="file://$work/dist" \
+    FENNEC_LAUNCHER_VERSION="$wrong" sh < "$keyed" > /dev/null 2> "$work/said" && fail "version $wrong was installed"
+  grep -qF "isn't a version" "$work/said" || fail "version $wrong wasn't refused as one: $(cat "$work/said")"
+done
+env HOME="$work/user" FENNEC_HOME="$work/plain-http" FENNEC_LAUNCHER_DIST="http://127.0.0.1:9/launcher" \
+  sh < "$keyed" > /dev/null 2> "$work/said" && fail "a plain http mirror was taken"
+grep -qF "only an https:// address is taken" "$work/said" || fail "a plain http mirror wasn't refused: $(cat "$work/said")"
+[ ! -e "$work/not-a-version/bin" ] && [ ! -e "$work/plain-http/bin" ] || fail "something was installed from a refused run"
+
 # Signed as it isn't enough: nothing is installed.
 release 0.3.1 1
 refused 0.3.1 "signed by 1 of the 3 release keys, and it needs 2"

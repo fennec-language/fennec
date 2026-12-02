@@ -74,6 +74,11 @@ function Assert-Signed([string] $file, [string] $signatures, [string] $work, [st
 # defines functions and runs nothing.
 function Install-Fennec {
     $dist = if ($env:FENNEC_LAUNCHER_DIST) { $env:FENNEC_LAUNCHER_DIST } else { 'https://dl.fennec-lang.dev/launcher' }
+    # Over HTTPS only, as the launcher fetches: plain HTTP only from this machine itself, as a
+    # mirror served here for a test is.
+    if (-not ($dist -match '^https://' -or $dist -match '^http://(127\.0\.0\.1|localhost)(:\d+)?(/|$)')) {
+        Fail "FENNEC_LAUNCHER_DIST is ${dist}: only an https:// address is taken"
+    }
     $fennecHome = if ($env:FENNEC_HOME) { $env:FENNEC_HOME } else { Join-Path $env:USERPROFILE '.fennec' }
 
     # Windows on x86-64 is the one there's a release for; Arm Windows runs it too, translated.
@@ -101,7 +106,7 @@ function Install-Fennec {
             $said = Get-Content $newest
             $number = ($said | Select-String -Pattern '^fennec newest (\d+)$' | Select-Object -First 1).Matches.Groups[1].Value
             $expires = ($said | Select-String -Pattern '^expires (\d{4}-\d{2}-\d{2})$' | Select-Object -First 1).Matches.Groups[1].Value
-            $version = ($said | Select-String -Pattern '^launcher (\d[0-9A-Za-z.+-]*)$' | Select-Object -First 1).Matches.Groups[1].Value
+            $version = ($said | Select-String -Pattern '^launcher (.*)$' | Select-Object -First 1).Matches.Groups[1].Value
             if (-not $number -or -not $expires -or -not $version) {
                 Fail "$dist/newest doesn't say its number, the day it's good until and the newest launcher; set FENNEC_LAUNCHER_VERSION to the one you want"
             }
@@ -117,6 +122,10 @@ function Install-Fennec {
             }
         }
         $version = $version.TrimStart('v')
+        # A version as the launcher takes one, and nothing else: it goes into addresses and file
+        # names, so `latest`, a mirror's word, can't hold a `/` or `..` that takes the download
+        # elsewhere.
+        if ($version -notmatch '^[0-9][0-9A-Za-z.+-]{0,63}$') { Fail "``$version`` isn't a version, so nothing was installed" }
 
         $archive = "fennec-launcher-v$version-$target.zip"
         Say "downloading the Fennec launcher $version for $target"
@@ -159,7 +168,18 @@ function Install-Fennec {
             Say "the launcher installed, $installed, is newer than $version, so it's kept"
         } else {
             New-Item -ItemType Directory -Force -Path $bin | Out-Null
-            foreach ($program in $programs) { Copy-Item -Force (Join-Path $unpacked $program) (Join-Path $bin $program) }
+            # Each moved aside first, as `fennec self update` does: Windows won't let a program
+            # that's running be written over, but will let it be renamed, so a running `fennec.exe`
+            # doesn't stop the install partway with old and new programs mixed. What an earlier
+            # install moved aside goes now, when it's no longer running. `fennec-setup.exe` goes
+            # last, as in `self update`: its version says which launcher this is.
+            Get-ChildItem -Path $bin -Filter '.replaced.*' -ErrorAction SilentlyContinue |
+                ForEach-Object { Remove-Item -Force $_.FullName -ErrorAction SilentlyContinue }
+            foreach ($program in @('fennec-fetch.exe', 'fennec.exe', 'fennec-setup.exe')) {
+                $at = Join-Path $bin $program
+                if (Test-Path $at) { Rename-Item -Path $at -NewName ".replaced.$program.$PID" }
+                Copy-Item (Join-Path $unpacked $program) $at
+            }
             Say "installed the Fennec launcher $version in $bin"
         }
 

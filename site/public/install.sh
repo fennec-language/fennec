@@ -2,12 +2,13 @@
 # Installs Fennec: curl -fsSL https://fennec-lang.dev/install.sh | sh
 #
 # It installs the launcher, `fennec`, into ~/.fennec/bin: the newest launcher release, as two of the
-# release keys say in `newest`, or the one FENNEC_LAUNCHER_VERSION names (like 0.1.0), checked against the release's SHA256SUMS, which two of
-# the release keys have to have signed, as they sign the launcher itself. A launcher installed
-# already that's newer is kept. Then the launcher installs the newest Fennec, which it
-# checks is signed by the release keys, unless one is installed already. From then on `fennec` runs
-# the version each kit's kit.toml pins, and installs one the first time a kit asks for it. Nothing
-# outside ~/.fennec is changed: it says what to add to PATH instead of editing a shell's profile.
+# release keys say in `newest`, or the one FENNEC_LAUNCHER_VERSION names (like 0.1.0), checked
+# against the release's SHA256SUMS, which two of the release keys have to have signed, as they
+# sign the launcher itself. A launcher installed already that's newer is kept. Then the launcher
+# installs the newest Fennec, which it checks is signed by the release keys, unless one is
+# installed already. From then on `fennec` runs the version each kit's kit.toml pins, and installs
+# one the first time a kit asks for it. Nothing outside ~/.fennec is changed: it says what to add
+# to PATH instead of editing a shell's profile.
 #
 # FENNEC_HOME puts it somewhere other than ~/.fennec. FENNEC_LAUNCHER_DIST is where launcher
 # releases are fetched from, as `fennec self update` reads it, for a mirror or a test.
@@ -19,11 +20,14 @@ set -eu
 say() { printf 'fennec: %s\n' "$*" >&2; }
 fail() { say "$*"; exit 1; }
 
+# Fetches $1 into $2, over HTTPS only, as the launcher fetches: never plain HTTP, not even through
+# a redirect, so what's downloaded has at least TLS between it and the network. A `file://` folder
+# is taken too, for a mirror on this machine or a test.
 fetch() {
   if command -v curl > /dev/null 2>&1; then
-    curl -fsSL --retry 3 -o "$2" "$1"
+    curl --proto '=https,file' --proto-redir '=https' --tlsv1.2 -fsSL --retry 3 -o "$2" "$1"
   elif command -v wget > /dev/null 2>&1; then
-    wget -q -O "$2" "$1"
+    wget --https-only -q -O "$2" "$1"
   else
     fail "this needs curl or wget to download Fennec"
   fi
@@ -72,6 +76,10 @@ older() {
 
 main() {
   dist=${FENNEC_LAUNCHER_DIST:-https://dl.fennec-lang.dev/launcher}
+  case "$dist" in
+    https://* | file://*) ;;
+    *) fail "FENNEC_LAUNCHER_DIST is $dist: only an https:// address is taken, or a file:// folder" ;;
+  esac
   home=${FENNEC_HOME:-$HOME/.fennec}
 
   case "$(uname -s)-$(uname -m)" in
@@ -96,7 +104,8 @@ main() {
     signed "$work/newest" "$work/newest.sig" fennec-newest "what's newest"
     number=$(numbered "$work/newest")
     expires=$(sed -n 's/^expires \([0-9]\{4\}-[0-9]\{2\}-[0-9]\{2\}\)$/\1/p' "$work/newest" | head -n 1)
-    version=$(sed -n 's/^launcher \([0-9][0-9A-Za-z.+-]*\)$/\1/p' "$work/newest" | head -n 1)
+    # The whole line: what isn't a version is refused as one below.
+    version=$(sed -n 's/^launcher \(.*\)$/\1/p' "$work/newest" | head -n 1)
     [ -n "$number" ] && [ -n "$expires" ] && [ -n "$version" ] ||
       fail "$dist/newest doesn't say its number, the day it's good until and the newest launcher; set FENNEC_LAUNCHER_VERSION to the one you want"
     [ "$(date -u +%Y%m%d)" -le "$(printf '%s' "$expires" | tr -d -)" ] ||
@@ -107,6 +116,16 @@ main() {
       fail "what's newest at $dist/newest is number $number, older than number $known read before: a mirror behind the releases, or one holding Fennec back"
   fi
   version=${version#v}
+  # A version as the launcher takes one, and nothing else: it goes into addresses and file names,
+  # so `latest`, a mirror's word, can't hold a `/` or `..` that takes the download elsewhere.
+  case "$version" in
+    [0-9]*) ;;
+    *) fail "\`$version\` isn't a version, so nothing was installed" ;;
+  esac
+  case "$version" in
+    *[!0-9A-Za-z.+-]*) fail "\`$version\` isn't a version, so nothing was installed" ;;
+  esac
+  [ "${#version}" -le 64 ] || fail "\`$version\` is too long for a version, so nothing was installed"
 
   archive="fennec-launcher-v$version-$target.tar.gz"
   say "downloading the Fennec launcher $version for $target"

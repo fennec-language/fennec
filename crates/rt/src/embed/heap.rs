@@ -109,6 +109,10 @@ pub(crate) struct Heap {
     taken: Vec<Box<[u64]>>,
     /// A freed block's children, kept up to `SCRATCH_KEPT_WORDS` of room (see `emptied_if_small`).
     found: Vec<u64>,
+    /// `shared` values made with plain locks, ordinary blocks, that let go of a channel's listener
+    /// when they're freed, by address: an `Inbox`'s kept listener, whose last copy going is the
+    /// inbox done with (#2920). With threads a `shared` value is a handle, whose slot does this.
+    pub(super) listening: HashMap<u64, i64, BuildHasherDefault<AddressHasher>>,
     /// The `Value`s cells hold, by the number in each cell, and unused numbers.
     cells: Vec<Value>,
     spare_cells: Vec<usize>,
@@ -202,6 +206,23 @@ pub(super) enum Freed {
     Kept,
     /// Back to the allocator.
     GivenBack,
+}
+
+/// What lets a channel's listener go, given by the first `listener_flag`, the one way a block or a
+/// handle comes to keep a listener. Called through this, not by name, a freed block doesn't take
+/// the channels' code into every program, but only into those that keep a listener (#2920).
+static UNLISTEN: std::sync::OnceLock<fn(i64)> = std::sync::OnceLock::new();
+
+/// Lets freed blocks and handles let go of the listeners they keep, through `unlisten`.
+pub(super) fn keep_listeners(unlisten: fn(i64)) {
+    UNLISTEN.get_or_init(|| unlisten);
+}
+
+/// Lets go of a kept listener, through what `keep_listeners` was given.
+pub(super) fn unlisten(listener: i64) {
+    if let Some(unlisten) = UNLISTEN.get() {
+        unlisten(listener);
+    }
 }
 
 /// Every worker's counts, kept for as long as the run, whether its thread has ended or is still
@@ -955,6 +976,10 @@ impl Heap {
     /// made.
     #[inline]
     pub(super) fn recycle(&mut self, block: Box<[u64]>) {
+        // Every freed block comes here: a kept listener's lets its listener go.
+        if !self.listening.is_empty() {
+            self.unlisten_for(&block);
+        }
         // Under AddressSanitizer every freed block is given back, for it to watch.
         if cfg!(feature = "sanitize") || self.freed == Freed::GivenBack {
             return;
@@ -973,6 +998,16 @@ impl Heap {
             }
             Some(_) => {}
             None => self.recycle_first(block),
+        }
+    }
+
+    /// A freed block that kept a listener lets it go, once.
+    #[cold]
+    #[inline(never)]
+    fn unlisten_for(&mut self, block: &[u64]) {
+        let address = u64::try_from(block.as_ptr().addr()).unwrap_or(0);
+        if let Some(listener) = self.listening.remove(&address) {
+            unlisten(listener);
         }
     }
 

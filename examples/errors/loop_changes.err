@@ -4,5 +4,6 @@ error: you can't change `names` while looping over it
 4 |         names.append(name.upper())
   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^
   |
-  = help: use `for ref`, or loop over indexes
+  = help: a loop can't change what it walks: loop over a copy, as `for name in list(names):`, or collect the changes and make them after the loop
+  = change: loop over `list(names)`
   = note: the loop is at examples/errors/loop_changes.fen:3:17

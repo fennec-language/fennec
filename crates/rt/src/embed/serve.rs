@@ -956,13 +956,13 @@ fn spend_spare() -> bool {
 /// server starts: `MOST_CONNECTIONS`, or fewer where the files the process may open leave less
 /// (`room_for_files`). Windows' sockets don't count against a file limit, so there it's the
 /// ceiling alone, as it is where there's no limit.
-fn most_connections() -> Option<usize> {
+fn most_connections() -> usize {
     #[cfg(unix)]
     {
         let soft = rustix::process::getrlimit(rustix::process::Resource::Nofile)
             .current
             .and_then(|soft| usize::try_from(soft).ok());
-        let Some(soft) = soft else { return Some(MOST_CONNECTIONS) };
+        let Some(soft) = soft else { return MOST_CONNECTIONS };
         // The Mac gives a process 25 files while its limit is 50 or under, whatever the limit
         // says: an accept fails at the 26th, measured from 26 to 50. Above 50 it gives them all.
         #[cfg(target_os = "macos")]
@@ -970,10 +970,10 @@ fn most_connections() -> Option<usize> {
         // Each of the files open now is listed, with the one listing them. A server on four
         // threads holds 17 of them before its first client, the Mac's 25 all but 8.
         let held = std::fs::read_dir("/dev/fd").map_or(0, |files| files.count().saturating_sub(1));
-        Some(room_for_files(soft, held))
+        room_for_files(soft, held)
     }
     #[cfg(not(unix))]
-    Some(MOST_CONNECTIONS)
+    MOST_CONNECTIONS
 }
 
 /// The room a process that may open `soft` files and holds `held` has for connections: all but
@@ -2860,7 +2860,7 @@ pub(super) fn serve(
         tls,
         stop,
         draining,
-        most_connections: most_connections(),
+        most_connections: Some(most_connections()),
     });
     ROOM.store(server.most_connections.unwrap_or(0), Ordering::Relaxed);
     keep_spare();

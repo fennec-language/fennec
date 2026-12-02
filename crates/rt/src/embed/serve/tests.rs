@@ -1571,10 +1571,11 @@ fn a_server_out_of_room_ends_a_crowded_address_first_then_the_longest_idle_then_
     use std::time::Instant;
 
     use super::{Idle, SLOW_MESSAGE, over_share, to_end};
-    let now = Instant::now();
-    let slow = now - SLOW_MESSAGE - Duration::from_secs(1);
-    let slower = slow - Duration::from_secs(5);
-    let fresh = now - Duration::from_millis(100);
+    // Counted forward from when the slowest began, as an `Instant` can't go back past the start.
+    let slower = Instant::now();
+    let slow = slower + Duration::from_secs(5);
+    let now = slow + SLOW_MESSAGE + Duration::from_secs(1);
+    let fresh = now;
     let (crowd, other) = (IpAddr::V4(Ipv4Addr::new(10, 0, 0, 1)), IpAddr::V4(Ipv4Addr::new(10, 0, 0, 2)));
     let nobody_crowds = |_: IpAddr| false;
     let crowd_is_over = |peer: IpAddr| peer == crowd;

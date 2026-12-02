@@ -1,6 +1,6 @@
 # Building a program in Fennec
 
-A practical guide to writing a real program today, using a small version of Hoard, a source control tool, as the example. Every sample here compiles and passes its tests on main, and a test checks it: the samples that are files of Hoard are put together as the kit, checked and tested. Anything that doesn't compile yet is marked **planned**, with what to write until it lands. `docs/language.md` is the full language on one page. The standard library's types, functions and methods, each with an example, are on [the API pages](https://fennec-lang.dev/std/), written from std's own source.
+A practical guide to writing a real program today, using a small version of Hoard, a source control tool, as the example. Every sample here compiles and passes its tests on main, and a test checks it: the samples that are files of Hoard are put together as the kit, checked and tested. Anything that doesn't compile yet is marked **planned**, with what to write until it lands. The samples said to be one of Hoard's files, as "This is `src/store.fen`", make up the kit, and every other sample stands on its own. `docs/language.md` is the full language on one page: read its [Four rules](language.md#four-rules) first, since this guide uses `mut`, `ref`, `shared` and `with` without teaching them. The standard library's types, functions and methods, each with an example, are on [the API pages](https://fennec-lang.dev/std/), written from std's own source.
 
 ## Start a kit
 
@@ -29,6 +29,7 @@ fennec = "0.0.1"
 [dependencies]
 ```
 
+- `AGENTS.md` tells a coding agent how to write Fennec in this kit: the commands to run, and what the compiler expects.
 - `src/main.fen` holds `main`. Every other file under `src` is a module: `src/store.fen` is `store`, and `src/net/sync.fen` is `net.sync`.
 - `src/main.fen` and `src/greeting.fen` are a start to replace. Hoard's own `src/main.fen` comes later in this guide, and nothing in it uses `greeting`, so delete `src/greeting.fen`.
 - A file uses another's names only after importing them: `from store import save`, or `import store` and then `store.save(...)`.
@@ -87,9 +88,9 @@ def main(stdout: Stdout, fs: Fs, args: Args):
     stdout.print(f"saving {folder}")
 ```
 
-There's no global `print`, and no way to reach the disk or the network without being handed `Fs` or `Net`. The others are `Stderr`, `Stdin`, `Env`, `Clock`, `Entropy`, `Process` and `Signals`. Tests get fakes of each, below.
+There's no global `print`, and no way to reach the disk or the network without being handed `Fs` or `Net`. The others are `Stderr`, `Stdin`, `Env`, `Clock`, `Entropy`, `Process` and `Signals`. Tests get fakes of all but `Args` and `Stdin`, [below](#tests).
 
-`stdout.print(...)` can't fail. Standard error is a stream that can be closed under a program, so `stderr.write_line(text)?` can, with an `IoError`. `Args` is what the program was given, without its own name: `len(args)`, `args[0]` and `list(args)` read it. `main` gives back the exit code when it says `-> int`:
+`stdout.print(...)` can't fail. Standard error is a stream that can be closed under a program, so `stderr.write_line(text)?` can, with an `IoError`. `Args` is what the program was given, without its own name: `len(args)`, `args[0]` and `list(args)` read it, and [`std.cli`](https://fennec-lang.dev/std/cli/) reads flags and options from it. `main` gives back the exit code when it says `-> int`:
 
 ```fennec
 def main(stdout: Stdout, stderr: Stderr, args: Args) -> int fails IoError:
@@ -126,12 +127,12 @@ shop/
 
 ```fennec planned
 # entries/deploy.fen
+from std.net import NetError
 from app import Config, run
 
 def main(net: Net, env: Env, entropy: Entropy, stdout: Stdout) fails NetError:
     config = Config(port=8080, site=env.get("SITE") else "https://shop.example")
     run(config, net, entropy, stdout)?
-    return
 ```
 
 - **Its `main` is its grant.** What `main` takes is everything that program may do, and there's no second list of it to keep in step. A program run on a laptop and one deployed differ in what their `main`s take.
@@ -182,10 +183,10 @@ def load(fs: Fs, hash: str) -> bytes fails StoreError:
 ```
 
 - `error StoreError:` lists the ways it can fail, each with the data a caller needs.
-- `?` passes a failure up to the caller. It's only for failures, and a function using it must say `fails`.
+- `?` passes a failure up to the caller. It's only for failures, and a function using it must say `fails`, except `main`, since nothing calls it.
 - `fail .Missing(hash)` leaves with a failure of your own.
-- `except why:` handles a failure in a block, and `case` arms right under it handle each case. A `fail` inside it carries the failure it replaces along as a note, which counts as using `why`. There's no `Ok`, `Err` or `Result`: a failure is always handled at the call.
-- `else` is only for a missing value: a default, or leaving with `else return`, `else continue` or `else fail ...`.
+- `except why:` handles a failure in a block, and `case` arms right under it handle each case. `why` has to be used on every way out of the block, by reading it or with a `fail`, which carries the failure it replaces along as a note. Otherwise it's a compile error, since the failure would be dropped without a word. There's no `Ok`, `Err` or `Result`: a failure is always handled at the call.
+- `else` is only for a missing value: a default, or leaving with `else return`, `else break`, `else continue` or `else fail ...`.
 
 ```fennec fragment
 data = load(fs, hash) except why:
@@ -200,6 +201,32 @@ stdout.print(len(data), "bytes")
 
 Ignoring a returned value is a compile error. Write `_ = call()` when you mean to throw one away. On a call that can fail, `_ = f()` is a compile error, so handle the failure instead.
 
+## Tests
+
+A test sits beside the code it tests, and names the capabilities it needs, as `main` does. It gets fakes: an in-memory `Fs`, a fixed `Clock`, a `Stdout` and a `Stderr` that keep what's written, for `stdout.captured()`, and a `Net` that never touches the network and gives only the answers the test sets with `net.script`. Each test starts with nothing. A test can't take `Args` or `Stdin`, so keep `main` thin: it reads its arguments and hands them, as a `list[str]`, to a function the tests call.
+
+These two go in `src/store.fen`, below what's there. `"hello".encode()` gives the text's UTF-8 `bytes`:
+
+```fennec src/store.fen
+test "what's saved loads back"(fs: Fs):
+    hash = save(fs, "hello".encode())?
+    assert load(fs, hash)? == "hello".encode()
+
+test "a hash nothing was saved under is missing"(fs: Fs):
+    assert load(fs, "nothing") fails .Missing(hash="nothing")
+```
+
+`assert call fails pattern` checks that a call fails with what a `case` pattern matches. When it doesn't, it says what really happened: "it gave ..." or "it failed with ...".
+
+A property test takes its inputs after `for`. Fennec tries many random ones from a fixed seed, so a run repeats exactly, and shrinks a failing input to a small one:
+
+```fennec src/store.fen
+test "a hash names its content" for text: str:
+    assert name_of(text.encode()) == name_of(text.encode())
+```
+
+`fennec test --real` gives tests the real disk and network instead.
+
 ## Files
 
 Everything on disk goes through `fs`:
@@ -211,7 +238,7 @@ Everything on disk goes through `fs`:
 | `fs.exists(path)?` | Whether it's there, failing when it can't look |
 | `fs.metadata(path)?` | Its `size`, `is_file` and `is_dir` |
 | `fs.list_dir(path)?` | What's in a folder, sorted by name |
-| `fs.walk(path)?` | Everything under a folder, at any depth |
+| `fs.walk(path)?` | Everything under a folder, at any depth, as `Path`s: `path.text` is its text |
 | `fs.make_dir(path)?` | Make a folder and any missing parents |
 | `fs.remove(path)?` | Remove a file, or an empty folder |
 
@@ -247,8 +274,6 @@ def size_of(fs: Fs, path: str) -> int fails IoError:
 def note(fs: Fs, text: str) fails IoError:
     with fs.create(".hoard/last.log", durable=False)? as file:
         file.write_line(text)?
-        # or put what's written so far on the disk now
-        file.sync()?
 ```
 
 - `fs.create` writes into a file of its own beside the path, which takes the path's place only when the block ends, synced to the disk. A block that fails leaves the old file as it was, so there's never half a file.
@@ -280,8 +305,9 @@ def hash_of(index: shared dict[str, Entry], path: str) -> str?:
 ```
 
 - `lock x as s:` reads, and `lock x as ref s:` changes. Any way out of the block releases it.
-- A crash inside `lock x as ref` puts back what the block changed, so nobody sees half a change.
-- Don't wait inside a lock, on the network or a channel. Wait first, then lock.
+- A crash inside `lock x as ref`, or a `fail` or `?` leaving it, puts back what the block changed, so nobody sees half a change. `return`, `break` and `continue` keep it.
+- Waiting inside a lock, on the network, a channel, a pool or a `clock.sleep`, is a compile error, however many calls down it is. Wait first, then lock.
+- A `lock` gives a value, as `snapshot = lock index as entries:` with `entries` as its last line gives your own copy, so the lock ends before the copy is used.
 - Two values locked together go in one `lock`: `lock source, target as ref payer, ref payee:`. A `lock` inside another is a compile error, however many calls down it's taken: take them together in one.
 - There's no global state. A `shared` value is made in a function, usually `main`, as `shared index = dict[str, Entry]()`.
 
@@ -295,7 +321,11 @@ from store import save
 
 ## Saves every file under `folder` into the store, hashing them in parallel.
 def snapshot(fs: Fs, folder: str, index: shared dict[str, Entry]) -> int fails IoError:
-    paths = [path.text for path in fs.walk(folder)? if not fs.metadata(path)?.is_dir]
+    mut paths = list[str]()
+    for path in fs.walk(folder)?:
+        # the store's own files, under `.hoard`, aren't saved into it again
+        if ".hoard" not in path.text.split("/") and not fs.metadata(path)?.is_dir:
+            paths.append(path.text)
     # each file is read and hashed in its own task, and the results stay in order
     hashes = [save(fs, fs.read_bytes(path)?)? for path in parallel(paths)]
     for path, hash in zip(paths, hashes):
@@ -319,6 +349,26 @@ def main(stdout: Stdout, fs: Fs, args: Args):
 - `for ref x in parallel(xs):` changes each item where it is. A body changes only its own item.
 - `sum(f(x) for x in parallel(xs))` adds up in a fixed order, so a float total is the same on every run.
 - A failure in one round passes up out of the loop once the other rounds stop, as `?` does anywhere.
+
+A game changes every unit, then reads them all. `parallel(range(n))` splits a count the same way:
+
+```fennec
+struct Unit:
+    x: float
+    speed: float
+
+## Moves every unit a step, each in a round of its own, then gives the farthest along.
+def step(ref units: list[Unit], dt: float) -> float:
+    for ref unit in parallel(units):
+        unit.x += unit.speed * dt
+    return max(unit.x for unit in units)
+
+def main(stdout: Stdout):
+    mut units = [Unit(x=0.0, speed=1.0), Unit(x=5.0, speed=2.0)]
+    stdout.print(step(ref units, dt=0.5))
+    squares = [n * n for n in parallel(range(5))]
+    stdout.print(squares)
+```
 
 ## Servers
 
@@ -431,7 +481,7 @@ def main(stdout: Stdout) fails Crashed | Closed | Timeout:
     stdout.print("after")
 ```
 
-When the block ends, the task's inbox closes, the task sums what it was sent and prints `10`, and only then does `after` print. `stop_after=1s` is how long the block's end waits for the task: past it, every wait the task is in is cut short and the task ends quietly. Without it, the block waits as long as the task runs, so a task that never returns, like a server, holds the block for good. Channels are always bounded, so `send` waits when the task falls behind.
+When the block ends, the task's inbox closes, the task sums what it was sent and prints `10`, and only then does `after` print. `stop_after=1s` is how long the block's end waits for the task, a duration written with its unit, as `1s`, `500ms` or `1h30min`: past it, every wait the task is in is cut short and the task ends quietly. Without it, the block waits as long as the task runs, so a task that never returns, like a server, holds the block for good. Channels are always bounded, so `send` waits when the task falls behind.
 
 ## Hashing
 
@@ -443,7 +493,7 @@ When the block ends, the task's inbox closes, the task sums what it was sent and
 from std.crypto import blake3
 
 ## A file's hash, read 64 KB at a time.
-def hash_of(fs: Fs, path: str) -> str fails IoError:
+def file_hash(fs: Fs, path: str) -> str fails IoError:
     mut hash = ""
     with fs.open(path)? as file:
         hash = blake3(file.chunks(65536)?)
@@ -455,7 +505,7 @@ def hash_of(fs: Fs, path: str) -> str fails IoError:
 A t-string, `t"..."`, makes a `Template`, as in Python 3.14. It keeps the text you wrote apart from the values, so a value can never become part of a query, a page or a command:
 
 ```fennec
-type SqlValue = int | str
+from std.sql import SqlValue
 
 ## The query as a database receives it: the text with a `?` for each value.
 def placeholders(query: Template[SqlValue]) -> str:
@@ -489,26 +539,24 @@ def main(stdout: Stdout):
 from std import sqlite
 from std.sql import SqlError
 
-struct Entry:
+struct Row:
     path: str
     hash: str
 
-def record(fs: Fs, entries: list[Entry]) fails SqlError:
+def keep(fs: Fs, rows: list[Row]) fails SqlError:
     with sqlite.open(fs, ".hoard/index.db")? as db:
         _ = db.execute(
             t"create table if not exists entries (path text primary key, hash text not null)",
         )?
         # kept when the block ends, and none of it if the block fails
         with db.transaction()? as tx:
-            for entry in entries:
-                _ = tx.execute(
-                    t"insert or replace into entries values ({entry.path}, {entry.hash})",
-                )?
+            for row in rows:
+                _ = tx.execute(t"insert or replace into entries values ({row.path}, {row.hash})")?
 
-def hash_of(fs: Fs, path: str) -> str? fails SqlError:
-    mut found = list[Entry]()
+def kept_hash(fs: Fs, path: str) -> str? fails SqlError:
+    mut found = list[Row]()
     with sqlite.open(fs, ".hoard/index.db")? as db:
-        found = db.query[Entry](t"select path, hash from entries where path = {path}")?
+        found = db.query[Row](t"select path, hash from entries where path = {path}")?
     return found[0].hash if len(found) > 0 else None
 ```
 
@@ -517,30 +565,6 @@ def hash_of(fs: Fs, path: str) -> str? fails SqlError:
 - `execute` gives how many rows it changed. To learn the id a table gave a new row, ask for it with `returning`: `ids = db.query[int](t"insert into notes (title) values ({title}) returning id")?` gives it as `ids[0]`.
 - The database is in WAL mode, so reads go on while something writes. Tasks in a `parallel` loop can share one: each transaction gets a connection of its own and the database's one writer, and a task waiting for it pauses without holding a thread.
 - In a test, each path is a database of the test's own, fresh for each test, in a temporary folder. It behaves as a file does, so what passes in a test passes for real. `fennec test --real` uses the paths themselves.
-
-## Tests
-
-A test sits beside the code it tests, and names the capabilities it needs, as `main` does. It gets fakes: an in-memory `Fs`, a fixed `Clock`, a `Stdout` and a `Stderr` that keep what's written, for `stdout.captured()`, and a `Net` that never touches the network and gives only the answers the test sets with `net.script`. Each test starts with nothing. A test can't take `Args` or `Stdin`, so keep `main` thin: it reads its arguments and hands them, as a `list[str]`, to a function the tests call.
-
-```fennec src/store.fen
-test "what's saved loads back"(fs: Fs):
-    hash = save(fs, "hello".encode())?
-    assert load(fs, hash)? == "hello".encode()
-
-test "a hash nothing was saved under is missing"(fs: Fs):
-    assert load(fs, "nothing") fails .Missing(hash="nothing")
-```
-
-`assert call fails pattern` checks that a call fails with what a `case` pattern matches. When it doesn't, it says what really happened: "it gave ..." or "it failed with ...".
-
-A property test takes its inputs after `for`. Fennec tries many random ones from a fixed seed, so a run repeats exactly, and shrinks a failing input to a small one:
-
-```fennec src/store.fen
-test "a hash names its content" for text: str:
-    assert name_of(text.encode()) == name_of(text.encode())
-```
-
-`fennec test --real` gives tests the real disk and network instead.
 
 ## Commands
 

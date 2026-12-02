@@ -239,6 +239,7 @@ for at, ref score in enumerate(scores): ...
 ```
 
 - `enumerate` takes anything you can loop over and gives `(index, value)`. `for i, ref x in enumerate(xs)` needs `xs` to have positions, `len` and `[]`, as `for ref` does.
+- A tuple's items are read by position, `pair[0]`, or by taking it apart, `at, name = pair`. `pair.0` is refused, and its fix writes `pair[0]`.
 - `for unit_id, ref unit in units.items()` changes each item of a `Table`, or each value of a dict, where it is, with its `Id` or key, which isn't `ref`. The body can't change `units` itself. A `for ref` straight over a dict or a set is a compile error, since its keys and items are what find them.
 - A `for ref` body may read what it loops over, as in `unit.target = nearest(units, unit.at)`, and sees the item as it is now, changes made through the loop's name included. Not built yet for your own types with positions: it holds for lists, arrays and `Table`s. A `for ref` over `parallel(xs)` whose body reads `xs` runs its rounds one after another, as one with a `return` does, so each sees the items as they are now.
 - `ref` over a generator is a compile error, since its items are made one at a time and aren't anywhere to change.

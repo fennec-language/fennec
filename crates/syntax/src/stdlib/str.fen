@@ -47,11 +47,15 @@ extend str:
         size = len(self)
         return len(suffix) <= size and self[size - len(suffix):] == suffix
 
-    ## Whether the text is one or more of the digits 0 to 9.
+    ## Whether the text is one or more of the digits 0 to 9. For letters and other sets of
+    ## characters, `std.string` has `ASCII_LETTERS`, `DIGITS`, `PUNCTUATION` and `WHITESPACE`.
     ##
     ## ```fennec
+    ## from std import string
+    ##
     ## assert "2026".isdigit()
     ## assert not "-1".isdigit() and not "".isdigit()
+    ## assert all(letter in string.ASCII_LETTERS for letter in "Fox")
     ## ```
     def isdigit(self) -> bool:
         return len(self) > 0 and all(c >= "0" and c <= "9" for c in self)

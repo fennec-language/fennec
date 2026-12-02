@@ -162,7 +162,7 @@ def main(stdout: Stdout):
 | `str` | `"fennec"`, `f"{count} foxes"`, `r"\d+"` |
 | `bytes` | `bytes([137, 80])`, `"hi".encode()` |
 | `list`, `dict`, `set` | `[1, 2]`, `{"hp": 10}`, `{1, 2}` |
-| `tuple` | `(3, 4)` |
+| `tuple` | `(3, 4)`, read as `pair[0]` or `x, y = pair` |
 | `array[T, N]` | `array[float, 16]()`, held inline |
 | Durations | `30s`, `200ms`, `1h30min` |
 

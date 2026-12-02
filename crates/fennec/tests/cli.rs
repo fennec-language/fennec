@@ -1917,10 +1917,10 @@ fn not_held<'a>(sample: &[&'a str], program: &[&str]) -> Option<&'a str> {
 }
 
 /// The guide says every sample compiles and passes its tests on main. Each whole program is
-/// checked as it's shown. One whose fence names a file, as ```` ```fennec src/store.fen ````, is
-/// that file of Hoard, the kit the guide builds: they're put together, in order, as the kit, which
-/// is checked and linted, and tested where LLVM is here. A fence marked `fragment` or `planned` is
-/// left out.
+/// checked as it's shown, in the formatter's style. One whose fence names a file, as
+/// ```` ```fennec src/store.fen ````, is that file of Hoard, the kit the guide builds: they're put
+/// together, in order, as the kit, which is checked, formatted, linted, and tested where LLVM is
+/// here. A fence marked `fragment` or `planned` is left out.
 #[test]
 fn the_guides_samples_compile_and_its_kit_passes_its_tests() {
     let guide = std::fs::read_to_string(repo().join("docs/guide.md")).unwrap();
@@ -1956,6 +1956,13 @@ fn the_guides_samples_compile_and_its_kit_passes_its_tests() {
             at + 2,
             text(&output.stderr)
         );
+        let output = fennec_in(&dir, &["fmt", "--check", &name], "").unwrap();
+        assert!(
+            output.status.success(),
+            "the guide's sample at line {} isn't in the formatter's style: `fennec fmt` it\n{}",
+            at + 2,
+            text(&output.stdout) + &text(&output.stderr)
+        );
         checked += 1;
     }
     assert!(checked >= 8, "found only {checked} whole programs in the guide");
@@ -1969,6 +1976,12 @@ fn the_guides_samples_compile_and_its_kit_passes_its_tests() {
     }
     let checked = fennec_in(&kit, &["check"], "").unwrap();
     assert!(checked.status.success(), "the guide's kit doesn't compile:\n{}", text(&checked.stderr));
+    let formatted = fennec_in(&kit, &["fmt", "--check"], "").unwrap();
+    assert!(
+        formatted.status.success(),
+        "the guide's kit isn't in the formatter's style: `fennec fmt` it\n{}",
+        text(&formatted.stdout) + &text(&formatted.stderr)
+    );
     // The guide says a kit is done when `fennec lint` passes, so its own kit has to.
     let linted = fennec_in(&kit, &["lint"], "").unwrap();
     let said = text(&linted.stdout) + &text(&linted.stderr);

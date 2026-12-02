@@ -2048,20 +2048,23 @@ def main(stdout: Stdout):
     Ok(())
 }
 
-/// A pool's first `take(wait=10ms)` gets the value the pool opened, however slowly its tasks
-/// start: the pool is lent once they all have, so a wait counts only time a value could come free.
-/// It timed out while they were still starting, in a doc example on main's Windows run
-/// (2026-12-02). A hundred pools of one value and of four, on one thread and on four.
+/// A pool's wait counts only time a value could come free, however slowly the pool's own tasks
+/// start or hand a value over. A `take(wait=10ms)` just after a value was given back timed out on
+/// a busy Windows runner, in a doc example on main's Windows run (2026-12-02), as the ask went
+/// from the borrower to the dispatcher to the keeper and back. A wait of no time at all makes it
+/// sure: a first take, a take while a pool of four has values free, and a take just after the
+/// value was given back each get one, and only a take with none free times out, counted as 1000. A hundred pools of
+/// one value and of four, on one thread and on four.
 #[test]
-fn a_pools_first_take_waits_only_while_a_value_could_come_free() -> std::io::Result<()> {
+fn a_pools_wait_counts_only_time_a_value_could_come_free() -> std::io::Result<()> {
     if !ready() || !crate::executables::threads_runtime_built() {
         return Ok(());
     }
-    let dir = folder("pool-first-take")?;
-    let program = dir.join("first_take.fen");
+    let dir = folder("pool-wait")?;
+    let program = dir.join("pool_wait.fen");
     std::fs::write(
         &program,
-        r#"from std.concurrent import Crashed, PoolError, pool
+        r#"from std.concurrent import Crashed, Pool, PoolError, pool
 
 struct Desk:
     number: int
@@ -2072,20 +2075,40 @@ struct Desk:
     def close(self):
         pass
 
-def first_take(size: int) -> int fails PoolError | Crashed:
+def number_now(desks: Pool[Desk]) -> int fails PoolError:
+    with desks.take(wait=0ms)? as desk:
+        return desk.number
+    return 0
+
+## 1000 when no desk is free at once, as the pool has one only, and it's held.
+def none_free(desks: Pool[Desk]) -> int:
+    _ = number_now(desks) except why:
+        case .Timeout:
+            return 1000
+        case .Open:
+            return -1
+        case .Closed:
+            return -1
+    return -1
+
+def taken_from(size: int) -> int fails PoolError | Crashed:
     with pool[Desk, InvalidValue](open=() => Desk(number=size), size=size)? as desks:
-        with desks.take(wait=10ms)? as desk:
-            return desk.number
+        mut taken = 0
+        with desks.take(wait=0ms)? as held:
+            taken += held.number
+            if size == 1:
+                taken += none_free(desks)
+            else:
+                taken += number_now(desks)?
+        taken += number_now(desks)?
+        return taken
     return 0
 
 def main(stdout: Stdout) fails PoolError | Crashed:
-    mut taken = 0
-    for turn in range(100):
-        taken += first_take(1 if turn % 2 == 0 else 4)?
-    stdout.print(taken)
+    stdout.print(sum(taken_from(1 if turn % 2 == 0 else 4)? for turn in range(100)))
 "#,
     )?;
-    prints_with_nothing_left(&dir, &program, "250\n", &["1", "4"])
+    prints_with_nothing_left(&dir, &program, "50700\n", &["1", "4"])
 }
 
 /// A channel's messages cross it as the runtime holds them, of each kind: a number, a string long

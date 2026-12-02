@@ -1,0 +1,70 @@
+# A struct with no fields saves as an empty record, `{}` in JSON, and loads back from one, on its
+# own and as a field, through JSON, `std.pack` and TOML.
+from std import json, pack, toml
+
+struct Nothing:
+    pass
+
+struct Holder:
+    count: int
+    inner: Nothing
+
+def alone(stdout: Stdout):
+    text = json.dumps(Nothing())
+    stdout.print(text)
+    back = json.loads[Nothing](text) except why:
+        stdout.print("refused", why)
+        return
+    stdout.print(back)
+    packed = pack.loads[Nothing](pack.dumps(Nothing())) except why:
+        stdout.print("refused", why)
+        return
+    stdout.print(packed)
+    written = toml.dumps(Nothing())
+    stdout.print(written == "")
+    read = toml.loads[Nothing](written) except why:
+        stdout.print("refused", why)
+        return
+    stdout.print(read)
+
+def as_field(held: Holder, stdout: Stdout):
+    text = json.dumps(held)
+    stdout.print(text)
+    back = json.loads[Holder](text) except why:
+        stdout.print("refused", why)
+        return
+    stdout.print(back)
+    packed = pack.loads[Holder](pack.dumps(held)) except why:
+        stdout.print("refused", why)
+        return
+    stdout.print(packed)
+    written = toml.dumps(held)
+    stdout.print(written)
+    read = toml.loads[Holder](written) except why:
+        stdout.print("refused", why)
+        return
+    stdout.print(read)
+
+def in_a_list(stdout: Stdout):
+    many: list[Nothing?] = [Nothing(), None]
+    text = json.dumps(many)
+    stdout.print(text)
+    back = json.loads[list[Nothing?]](text) except why:
+        stdout.print("refused", why)
+        return
+    stdout.print(back)
+
+def from_text(text: str, stdout: Stdout):
+    read = json.loads[Nothing](text) except why:
+        stdout.print("refused", why)
+        return
+    stdout.print(read)
+
+def main(stdout: Stdout):
+    alone(stdout)
+    as_field(Holder(count=2, inner=Nothing()), stdout)
+    in_a_list(stdout)
+    from_text("{}", stdout)
+    from_text("{\"extra\": 1}", stdout)
+    from_text("[]", stdout)
+    from_text("null", stdout)

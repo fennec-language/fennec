@@ -637,7 +637,7 @@ interface Worded:
 ##         pass
 ##
 ## def seat_for(seats: Pool[Seat]) -> int fails PoolError:
-##     with seats.take(wait=50ms)? as seat:
+##     with seats.take(wait=1s)? as seat:
 ##         return seat.number
 ##     return 0
 ##
@@ -655,7 +655,7 @@ interface Worded:
 ##     assert asked(seats) == "seat 1"
 ##     with seats.take()? as taken:
 ##         assert taken.number == 1
-##         assert asked(seats) == "none came free in 50ms"
+##         assert asked(seats) == "none came free in 1s"
 ## ```
 export error PoolError:
     ## None came free within the pool's `wait`.
@@ -784,7 +784,7 @@ export struct Pool[T]:
     ##         pass
     ##
     ## def rings(phones: Pool[Phone]) -> bool fails PoolError:
-    ##     with phones.take(wait=10ms)? as phone:
+    ##     with phones.take(wait=1s)? as phone:
     ##         return phone.number > 0
     ##     return False
     ##

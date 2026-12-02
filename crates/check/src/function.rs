@@ -327,6 +327,15 @@ impl<'c> FnCx<'c> {
     }
 
     /// The type found for the expression written at a span, if it's been checked.
+    /// A function's last line that can fail and that nothing handles, when it gives back nothing.
+    fn unhandled_at_end(&mut self, last: Option<&Stmt>, ty: &Type) {
+        if let (ty @ Type::Result(..), Some(StmtKind::Expr(last))) =
+            (self.checker.settled(ty), last.map(|stmt| &stmt.kind))
+        {
+            self.error(crate::messages::unhandled(last, Some(&ty)));
+        }
+    }
+
     pub(crate) fn recorded(&self, span: Span) -> Option<Type> {
         self.exprs.iter().rev().find(|(at, _)| *at == span).map(|(_, ty)| ty.clone())
     }
@@ -406,9 +415,7 @@ impl<'c> FnCx<'c> {
             cx.passes_up_unmarked(last, &flow.ty);
         }
         if !flow.exits && bare {
-            if let (Type::Result(..), Some(last)) = (cx.checker.settled(&flow.ty), def.body.last()) {
-                cx.error(crate::messages::unhandled(last.span));
-            }
+            cx.unhandled_at_end(def.body.last(), &flow.ty);
             values.push(Type::Unit);
         } else if !flow.exits {
             values.push(flow.ty);

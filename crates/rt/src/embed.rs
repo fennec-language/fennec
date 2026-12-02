@@ -101,6 +101,10 @@ pub mod serve {
                 crate::stdlib::net::closed(conn);
                 break;
             }
+            if !crate::stdlib::net::shook_hands(conn) {
+                crate::stdlib::net::closed(conn);
+                continue;
+            }
             crate::stdlib::net::serving(Some(conn));
             let round = body(env, conn, 0);
             crate::stdlib::net::serving(None);

@@ -13,6 +13,7 @@ mod signing;
 mod launcher {
     use std::path::{Path, PathBuf};
 
+    use fennec_dist::newest::{Day, Newest};
     use fennec_dist::{Kind, Manifest, PublicKey};
     use fennec_launcher::{Launcher, PROGRAMS};
     use ring::signature::Ed25519KeyPair;
@@ -56,6 +57,41 @@ mod launcher {
     }
 
     use super::signing::sign;
+
+    /// A day far off, for a `newest` that doesn't expire in a test.
+    const GOOD: &str = "2999-01-01";
+
+    /// Writes `newest` into `folder`, numbered `number`, naming `toolchain` and `launcher` the
+    /// newest, withdrawing `withdrawn`, good until `expires`, signed in its namespace by each of
+    /// `signers`, one signature after another.
+    fn newest_in(
+        folder: &Path,
+        number: u64,
+        (toolchain, launcher): (&str, &str),
+        withdrawn: &[&str],
+        expires: &str,
+        signers: &[&Ed25519KeyPair],
+    ) {
+        let text = Newest {
+            number,
+            expires: Day::parse(expires).unwrap(),
+            toolchain: toolchain.to_owned(),
+            launcher: launcher.to_owned(),
+            withdrawn: withdrawn.iter().map(|version| (*version).to_owned()).collect(),
+        }
+        .write();
+        std::fs::create_dir_all(folder).unwrap();
+        std::fs::write(folder.join("newest"), &text).unwrap();
+        let signatures: String =
+            signers.iter().map(|pair| sign(pair, "fennec-newest", text.as_bytes())).collect();
+        std::fs::write(folder.join("newest.sig"), signatures).unwrap();
+    }
+
+    /// A number for each `newest` a test writes, each higher than the last.
+    fn next_number() -> u64 {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    }
 
     /// A key made for a test, and its public key as the launcher trusts one.
     fn key() -> (Ed25519KeyPair, PublicKey) {
@@ -763,15 +799,15 @@ mod launcher {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// `toolchain install --latest` asks what's newest, and installs only what the keys built in
-    /// signed: none yet. From a mirror's address, the launcher fetches through `fennec-fetch`,
-    /// beside it, which gets every file the asking needs, and says why one couldn't be fetched.
+    /// `toolchain install --latest` asks what's newest, which two of the keys built in have to have
+    /// signed: there are none yet, so it can't tell, wherever it would ask, and installs nothing.
     #[test]
     fn toolchain_install_latest_installs_only_a_signed_newest() {
         let dir = scratch("install-latest");
         let (pair, _) = key();
+        let (other, _) = key();
         release(&dir.join("dist"), "0.4.3", &pair);
-        std::fs::write(dir.join("dist/latest"), "0.4.3\n").unwrap();
+        newest_in(&dir.join("dist"), next_number(), ("0.4.3", "0.4.3"), &[], GOOD, &[&pair, &other]);
         let install = |dist: &str| {
             let output = std::process::Command::new(env!("CARGO_BIN_EXE_fennec-launcher"))
                 .args(["toolchain", "install", "--latest"])
@@ -783,19 +819,18 @@ mod launcher {
                 .unwrap();
             (output.status.success(), String::from_utf8_lossy(&output.stderr).into_owned())
         };
+        let cant = "trusts 0 release keys, and what's newest has to be signed by 2, so it can't tell what's newest yet";
         let (installed, said) = install(&dir.join("dist").display().to_string());
-        assert!(!installed && said.contains("signed by 0 of the 0 keys"), "{said}");
-        let mirror = serve(dir.join("dist"));
-        let (installed, said) = install(&mirror);
-        assert!(!installed && said.contains("signed by 0 of the 0 keys"), "{said}");
-        let (installed, said) = install(&format!("{mirror}/nothing-here"));
-        assert!(!installed && said.contains("404"), "{said}");
+        assert!(!installed && said.contains(cant), "{said}");
+        let (installed, said) = install(&serve(dir.join("dist")));
+        assert!(!installed && said.contains(cant), "{said}");
         assert!(!dir.join("home/toolchains/0.4.3").exists());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// A launcher release of `version` in `launchers`, laid out as the bucket is, signed in the
-    /// launcher's namespace by each of `signers`, one signature after another, and named the newest.
+    /// launcher's namespace by each of `signers`, one signature after another, and named the newest
+    /// in a `newest` they sign too.
     /// Its programs say which they are; `programs` picks which it holds.
     fn launcher_release(
         launchers: &Path,
@@ -824,7 +859,7 @@ mod launcher {
         let signatures: String =
             signers.iter().map(|pair| sign(pair, namespace, manifest.as_bytes())).collect();
         std::fs::write(folder.join(format!("{name}.sig")), signatures).unwrap();
-        std::fs::write(launchers.join("latest"), format!("{version}\n")).unwrap();
+        newest_in(launchers, next_number(), (version, version), &[], GOOD, signers);
     }
 
     /// One of a test's launcher release's programs: a script saying which it is.
@@ -936,7 +971,7 @@ mod launcher {
             "{said}"
         );
         let said = both.self_update(&nowhere, &running, "0.0.1").unwrap_err();
-        assert!(said.contains("couldn't read") && said.contains("latest"), "{said}");
+        assert!(said.contains("couldn't read") && said.contains("newest"), "{said}");
         // The launcher people install trusts the release keys alone, and there are none yet.
         let output = std::process::Command::new(env!("CARGO_BIN_EXE_fennec-launcher"))
             .args(["self", "update"])
@@ -1113,16 +1148,25 @@ mod launcher {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// What's newest is what two of the keys say in `newest`, and only `--latest` asks. A
+    /// `newest` signed by one key isn't taken, and the release it names has to be signed too. From
+    /// a mirror's address, it's fetched through `fennec-fetch`, beside the launcher, which says why
+    /// a file couldn't be fetched.
     #[test]
     fn only_latest_asks_whats_newest_and_the_answer_has_to_be_signed() {
         let dir = scratch("latest");
         let (pair, public) = key();
-        release(&dir.join("dist"), "0.4.2", &pair);
-        release(&dir.join("dist"), "0.4.3", &pair);
-        std::fs::write(dir.join("dist/latest"), "0.4.3\n").unwrap();
+        let (other, other_public) = key();
+        let dist = dir.join("dist");
+        release(&dist, "0.4.2", &pair);
+        release(&dist, "0.4.3", &pair);
+        newest_in(&dist, next_number(), ("0.4.3", "0.4.3"), &[], GOOD, &[&pair, &other]);
         let kit = kit(&dir, "0.4.2");
-        let fresh = launcher;
-        let launcher = fresh(&dir, &public);
+        let fresh = |dir: &Path| Launcher {
+            trusted: vec![public.clone(), other_public.clone()],
+            ..launcher(dir, &public)
+        };
+        let launcher = fresh(&dir);
         launcher.toolchain_for(&kit).unwrap();
         assert_eq!(launcher.latest().unwrap(), "0.4.3");
         // Asking moves nothing: the kit runs what it's pinned to until `fennec update --latest`.
@@ -1130,23 +1174,72 @@ mod launcher {
         assert_eq!(launcher.update(&kit, true).unwrap(), "kit.lock: Fennec 0.4.2 → 0.4.3\n");
         assert!(std::fs::read_to_string(kit.join("kit.toml")).unwrap().contains("fennec = \"0.4.3\"\n"));
         assert_eq!(ran(&launcher.toolchain_for(&kit).unwrap(), "x").0, "fennec 0.4.3: x\n");
-        let offline = Launcher { offline: true, ..fresh(&dir, &public) };
+        let offline = Launcher { offline: true, ..fresh(&dir) };
         assert!(offline.latest().unwrap_err().contains("--offline"));
-        // A newest release nobody trusted signed isn't one.
+        // One key isn't two, and a release nobody trusted signed isn't one, named newest or not.
+        newest_in(&dist, next_number(), ("0.4.3", "0.4.3"), &[], GOOD, &[&pair, &pair]);
+        assert!(launcher.latest().unwrap_err().contains("`newest` is signed by 1 of the 2 keys"));
         let (stranger, _) = key();
-        release(&dir.join("dist"), "0.5.0", &stranger);
-        std::fs::write(dir.join("dist/latest"), "0.5.0\n").unwrap();
+        release(&dist, "0.5.0", &stranger);
+        newest_in(&dist, next_number(), ("0.5.0", "0.5.0"), &[], GOOD, &[&pair, &other]);
         assert!(launcher.latest().unwrap_err().contains("signed by 0 of"));
-        let mirror = Launcher { dist: serve(dir.join("dist")), ..fresh(&dir, &public) };
+        let mirror = Launcher { dist: serve(dist.clone()), ..fresh(&dir) };
         assert!(mirror.latest().unwrap_err().contains("signed by 0 of"));
-        std::fs::write(dir.join("dist/latest"), "0.4.3\n").unwrap();
+        let nowhere = Launcher { dist: format!("{}/nothing-here", serve(dist.clone())), ..fresh(&dir) };
+        assert!(nowhere.latest().unwrap_err().contains("404"));
+        newest_in(&dist, next_number(), ("0.4.3", "0.4.3"), &[], GOOD, &[&pair, &other]);
         assert_eq!(mirror.latest().unwrap(), "0.4.3");
-        // A mirror can't roll a kit back by naming an older release the latest, signed as it is.
-        release(&dir.join("dist"), "0.4.1", &pair);
-        std::fs::write(dir.join("dist/latest"), "0.4.1\n").unwrap();
+        // Signed as newest, a release older than the kit's doesn't move it back.
+        release(&dist, "0.4.1", &pair);
+        newest_in(&dist, next_number(), ("0.4.1", "0.4.1"), &[], GOOD, &[&pair, &other]);
         let back = launcher.update(&kit, true).unwrap_err();
-        assert!(back.contains("0.4.1, is older than the 0.4.3"), "{back}");
+        assert!(back.contains("the newest release, 0.4.1, is older than the 0.4.3"), "{back}");
         assert!(std::fs::read_to_string(kit.join("kit.toml")).unwrap().contains("fennec = \"0.4.3\"\n"));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// `newest`'s number only goes up: one lower than the one read before is refused, so a mirror
+    /// can't hand back an older one. One past the day it's good for is refused by what asks what's
+    /// newest, so a mirror can't keep handing over the last it had, but what's installed runs. A
+    /// release it withdraws isn't installed, run or pinned, and is marked in the list.
+    #[test]
+    fn newest_only_rises_expires_and_withdraws() {
+        let dir = scratch("newest-signed");
+        let (pair, public) = key();
+        let (other, other_public) = key();
+        let dist = dir.join("dist");
+        for version in ["0.4.2", "0.4.3"] {
+            release(&dist, version, &pair);
+        }
+        let launcher = Launcher { trusted: vec![public.clone(), other_public], ..launcher(&dir, &public) };
+        let signed = [&pair, &other];
+        newest_in(&dist, 20, ("0.4.3", "0.4.3"), &[], GOOD, &signed);
+        assert_eq!(launcher.latest().unwrap(), "0.4.3");
+        newest_in(&dist, 19, ("0.4.2", "0.4.2"), &[], GOOD, &signed);
+        let older = launcher.latest().unwrap_err();
+        assert!(older.contains("`newest` given is number 19, older than number 20 read before"), "{older}");
+        let kit = kit(&dir, "0.4.2");
+        launcher.toolchain_for(&kit).unwrap();
+        newest_in(&dist, 21, ("0.4.3", "0.4.3"), &[], "2020-01-01", &signed);
+        let expired = launcher.latest().unwrap_err();
+        assert!(expired.contains("`newest` given, number 21, was good until 2020-01-01"), "{expired}");
+        assert_eq!(
+            ran(&launcher.toolchain_for(&kit).unwrap(), "x").0,
+            "fennec 0.4.2: x\n",
+            "what's installed runs"
+        );
+        // Still number 21 read: the one before it is refused.
+        newest_in(&dist, 20, ("0.4.3", "0.4.3"), &[], GOOD, &signed);
+        assert!(launcher.latest().unwrap_err().contains("older than number 21"));
+        newest_in(&dist, 22, ("0.4.3", "0.4.3"), &["0.4.2"], GOOD, &signed);
+        assert_eq!(launcher.latest().unwrap(), "0.4.3");
+        let withdrawn = "Fennec 0.4.2 is withdrawn: the release keys took it back, for a fault found in it, so it isn't installed, run or pinned; Fennec 0.4.3 is the newest, and `fennec update --latest` moves a kit to it";
+        assert_eq!(launcher.toolchain_for(&kit).unwrap_err(), withdrawn);
+        assert_eq!(launcher.update(&kit, false).unwrap_err(), withdrawn);
+        assert!(launcher.withdrawn("0.4.2") && !launcher.withdrawn("0.4.3"));
+        std::fs::remove_dir_all(dir.join("home/toolchains/0.4.2")).unwrap();
+        assert_eq!(launcher.install("0.4.2", None).unwrap_err(), withdrawn);
+        assert_eq!(launcher.update(&kit, true).unwrap(), "kit.lock: Fennec 0.4.2 → 0.4.3\n");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

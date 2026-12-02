@@ -9,7 +9,9 @@
 //! and an archive with the size and hash the manifest gives. A kit's `kit.lock` pins the hash of
 //! its toolchain's manifest, the first time it runs, and from then on nothing else is run for it:
 //! not a release made again under the same version, and not one installed by hand. Nothing here
-//! updates itself, or asks what's newest, unless asked.
+//! updates itself, or asks what's newest, unless asked. What's newest is what two of the release
+//! keys say in a file `newest` (see `fennec_dist::newest`), not what a mirror says: its number only
+//! rises, it expires, and a release it withdraws isn't installed, run or pinned.
 //!
 //! `fennec self update` replaces the launcher itself, with the newest launcher release, from
 //! `FENNEC_LAUNCHER_DIST` or the launcher's release folder. A launcher release has to be signed by
@@ -20,6 +22,7 @@ mod unpack;
 
 use std::path::{Path, PathBuf};
 
+use fennec_dist::newest::{self, Day, Newest};
 use fennec_dist::{Kind, PublicKey};
 
 /// The platform this launcher runs on, as a release's manifest names it.
@@ -28,6 +31,10 @@ pub const TARGET: &str = env!("FENNEC_TARGET");
 /// Where releases are fetched from, unless `FENNEC_DIST` says otherwise: each one's files are in
 /// `<dist>/v<version>/`.
 pub const RELEASES: &str = "https://github.com/fennec-language/fennec/releases/download";
+
+/// The file, beside the releases, that says which is newest, signed by the release keys, and where
+/// the one read last is kept in Fennec's folder (`fennec_dist::newest`).
+const NEWEST: &str = "newest";
 
 /// Where launcher releases come from, unless `FENNEC_LAUNCHER_DIST` says otherwise: `latest`, the
 /// newest one's version, and each one's files in `<dist>/v<version>/`.
@@ -534,6 +541,9 @@ impl Launcher {
         if !kit::plain_version(version) {
             return Err(format!("`{version}` isn't a version"));
         }
+        if let Some(said) = self.withdrawn_said(version) {
+            return Err(said);
+        }
         let Ok(manifest) = std::fs::read(self.folder(version).join("manifest")) else {
             return Ok(None);
         };
@@ -675,24 +685,14 @@ impl Launcher {
     }
 
     /// The newest release there is, checked as one to install would be: what `--latest` asks, and
-    /// the only thing that asks. The release page says by where its latest release redirects to,
-    /// and a mirror by a file `latest` holding the version.
+    /// the only thing that asks. The release keys say which, in `newest` (`newest_from`), not the
+    /// release page or a mirror.
     ///
     /// # Errors
     ///
     /// When it can't be found out, or the newest release isn't signed as it has to be.
     pub fn latest(&self) -> Result<String, String> {
-        if self.offline {
-            return Err("--offline says not to ask what's newest".to_owned());
-        }
-        let version = if self.dist == RELEASES {
-            let page = RELEASES.trim_end_matches("/download");
-            let tag = self.web.redirect(&format!("{page}/latest"))?;
-            let (_, version) = tag.rsplit_once("/tag/v").ok_or("the release page has no release yet")?;
-            version.to_owned()
-        } else {
-            self.latest_in(&self.dist)?
-        };
+        let version = self.newest_from(&self.dist)?.toolchain;
         if !kit::plain_version(&version) {
             return Err(format!("couldn't tell the newest release from `{version}`"));
         }
@@ -724,11 +724,10 @@ impl Launcher {
         let pin = kit::pinned(&lock)?;
         if latest {
             let newest = self.latest()?;
-            // A mirror can't roll a kit back to an older release, with bugs since fixed, by calling
-            // it the latest.
+            // Signed as newest, but older than the kit's: a kit never goes back by asking.
             if kit::plain_version(&version) && older(&newest, &version) {
                 return Err(format!(
-                    "the newest release the mirror names, {newest}, is older than the {version} kit.toml asks for already"
+                    "the newest release, {newest}, is older than the {version} kit.toml asks for already"
                 ));
             }
             if newest != version {
@@ -748,10 +747,93 @@ impl Launcher {
         })
     }
 
-    /// The version a mirror's file `latest` names, as it says it.
-    fn latest_in(&self, dist: &str) -> Result<String, String> {
-        let latest = self.read_from(dist, "latest", MOST_BYTES)?;
-        Ok(String::from_utf8_lossy(&latest).trim().to_owned())
+    /// What's newest, as two of the release keys signed it in `newest`, fetched from `dist`, a
+    /// folder or the address of one: the release page's latest release, or a mirror. Not a mirror's
+    /// word, and not where GitHub's page redirects: a mirror can only hand over a file the keys
+    /// signed. It's remembered, in Fennec's folder, and one numbered lower than the one remembered
+    /// is refused, so a mirror can't hand back an older one. And one past the day it's good for is
+    /// refused, so a mirror can't keep handing over the last one it had: one is signed at each
+    /// release. Only what asks what's newest reads it: what's installed runs as it is.
+    ///
+    /// # Errors
+    ///
+    /// When it can't be fetched or mayn't be, isn't signed as it has to be, is older than the one
+    /// remembered, or has expired.
+    fn newest_from(&self, dist: &str) -> Result<Newest, String> {
+        if self.offline {
+            return Err("--offline says not to ask what's newest".to_owned());
+        }
+        if self.trusted.len() < newest::NEEDS {
+            let keys = if self.trusted.len() == 1 { "key" } else { "keys" };
+            return Err(format!(
+                "this launcher trusts {} release {keys}, and what's newest has to be signed by {}, so it can't tell what's newest yet",
+                self.trusted.len(),
+                newest::NEEDS
+            ));
+        }
+        // The release page's is a file of its latest release, signed like any other.
+        let folder = if dist == RELEASES {
+            format!("{}/latest/download", RELEASES.trim_end_matches("/download"))
+        } else {
+            dist.to_owned()
+        };
+        let text = self.read_from(&folder, NEWEST, MOST_BYTES)?;
+        let signatures = String::from_utf8(self.read_from(&folder, &format!("{NEWEST}.sig"), MOST_BYTES)?)
+            .map_err(|_| "`newest`'s signatures aren't text".to_owned())?;
+        let given = newest::verified_by(&text, &signatures, &self.trusted)?;
+        match self.remembered() {
+            Some(known) if given.number < known.number => {
+                return Err(format!(
+                    "the `newest` given is number {}, older than number {} read before: a mirror behind the releases, or one holding Fennec back, so what's newest isn't taken from it",
+                    given.number, known.number
+                ));
+            }
+            Some(known) if given.number == known.number => {}
+            _ => self.remember(&text, &signatures)?,
+        }
+        if given.expired(Day::today()) {
+            return Err(format!(
+                "the `newest` given, number {}, was good until {}: one is signed at each release, so the mirror hasn't had a new one since, and what's newest can't be told from it",
+                given.number, given.expires
+            ));
+        }
+        Ok(given)
+    }
+
+    /// The `newest` read last, which was checked then: what's withdrawn, and the number below which
+    /// none is taken. None when none has been read.
+    fn remembered(&self) -> Option<Newest> {
+        Newest::parse(&std::fs::read_to_string(self.home.join(NEWEST)).ok()?).ok()
+    }
+
+    /// Keeps `newest`, checked, and its signatures in Fennec's folder, each written beside it and
+    /// moved there.
+    fn remember(&self, text: &[u8], signatures: &str) -> Result<(), String> {
+        fennec_dist::private_folder(&self.home).map_err(|refused| refused.0)?;
+        let failed =
+            |err: std::io::Error| format!("couldn't keep `newest` in {}: {err}", self.home.display());
+        for (name, bytes) in [(format!("{NEWEST}.sig"), signatures.as_bytes()), (NEWEST.to_owned(), text)] {
+            let partial = self.home.join(format!(".{name}.{}", std::process::id()));
+            std::fs::write(&partial, bytes).map_err(failed)?;
+            std::fs::rename(&partial, self.home.join(&name)).map_err(failed)?;
+        }
+        Ok(())
+    }
+
+    /// Whether the release keys withdrew Fennec `version`, as the `newest` read last says.
+    #[must_use]
+    pub fn withdrawn(&self, version: &str) -> bool {
+        self.remembered().is_some_and(|known| known.withdraws(version))
+    }
+
+    /// What's said of Fennec `version` when the release keys withdrew it, as the `newest` read last
+    /// says: it isn't installed, run or pinned.
+    fn withdrawn_said(&self, version: &str) -> Option<String> {
+        let known = self.remembered().filter(|known| known.withdraws(version))?;
+        Some(format!(
+            "Fennec {version} is withdrawn: the release keys took it back, for a fault found in it, so it isn't installed, run or pinned; Fennec {} is the newest, and `fennec update --latest` moves a kit to it",
+            known.toolchain
+        ))
     }
 
     /// Reads a file of `dist`, a folder or the address of one, taking in at most `most` bytes: an
@@ -812,18 +894,15 @@ impl Launcher {
                 bin.display()
             ));
         }
-        let newest = self.latest_in(launchers)?;
+        let newest = self.newest_from(launchers)?.launcher;
         if !kit::plain_version(&newest) {
             return Err(format!("couldn't tell the newest launcher from `{newest}`"));
         }
         match version_order(&newest).cmp(&version_order(this)) {
             std::cmp::Ordering::Equal => return Ok(format!("the launcher is {this}, the newest, already\n")),
-            // A mirror can't roll the launcher back to an older one, with bugs since fixed, by
-            // calling it the latest.
+            // Signed, but older than this one: a launcher never goes back.
             std::cmp::Ordering::Less => {
-                return Err(format!(
-                    "the newest launcher the mirror names, {newest}, is older than this one, {this}"
-                ));
+                return Err(format!("the newest launcher, {newest}, is older than this one, {this}"));
             }
             std::cmp::Ordering::Greater => {}
         }
@@ -884,6 +963,9 @@ impl Launcher {
         version: &str,
         pin: Option<fennec_blake3::Hash>,
     ) -> Result<fennec_blake3::Hash, String> {
+        if let Some(said) = self.withdrawn_said(version) {
+            return Err(said);
+        }
         let name = format!("fennec-v{version}.manifest");
         let text = self.fetch(version, &name)?;
         let signatures = self.fetch(version, &format!("{name}.sig"))?;

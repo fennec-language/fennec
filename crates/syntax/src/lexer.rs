@@ -693,7 +693,9 @@ impl Lexer<'_> {
         loop {
             match self.peek(0) {
                 None | Some('\n') => return Err(self.unterminated(start)),
-                Some('"') => return Err(self.quote_in_braces(expr_start).unwrap_or_else(|| self.unterminated(start))),
+                Some('"') => {
+                    return Err(self.quote_in_braces(expr_start).unwrap_or_else(|| self.unterminated(start)));
+                }
                 Some('(' | '[' | '{') => nesting += 1,
                 Some(')' | ']') => nesting = nesting.saturating_sub(1),
                 Some('}') if nesting == 0 => break,
@@ -767,13 +769,21 @@ impl Lexer<'_> {
                 span: Span::new(line_start, line_start).shifted(self.base),
                 text: format!("{indent}{name} = {written}\n"),
             },
-            Edit { span: Span::new(expr_start, expr_start + close).shifted(self.base), text: name.to_owned() },
+            Edit {
+                span: Span::new(expr_start, expr_start + close).shifted(self.base),
+                text: name.to_owned(),
+            },
         ];
         let quote = expr_start + rest.find('"')?;
         Some(
-            Diagnostic::new("a `\"` in an f-string's braces ends the string", Span::new(quote, quote + 1).shifted(self.base))
-                .with_help(format!("name the value on the line before, as `{name} = {written}`, and write `{{{name}}}`"))
-                .with_hint_edits(format!("name `{written}` on the line before"), edits),
+            Diagnostic::new(
+                "a `\"` in an f-string's braces ends the string",
+                Span::new(quote, quote + 1).shifted(self.base),
+            )
+            .with_help(format!(
+                "name the value on the line before, as `{name} = {written}`, and write `{{{name}}}`"
+            ))
+            .with_hint_edits(format!("name `{written}` on the line before"), edits),
         )
     }
 }

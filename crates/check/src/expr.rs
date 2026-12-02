@@ -331,7 +331,11 @@ impl FnCx<'_> {
     fn fix_threads(&self) -> &'static str {
         // A method's key, or a nested function's, is what it's in and its name, with a dot.
         let in_something = self.key.contains('.');
-        if self.key == "main" || self.in_a_test() || in_something { "" } else { crate::threading::FIX_THREADS }
+        if self.key == "main" || self.in_a_test() || in_something {
+            ""
+        } else {
+            crate::threading::FIX_THREADS
+        }
     }
 
     /// How to give the function being checked a parameter, written as `param`: in `main`'s

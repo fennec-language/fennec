@@ -199,7 +199,9 @@ impl Parser {
             return None;
         }
         let mut refused = Diagnostic::new("the cases after `except` aren't in brackets", open.span.to(close))
-            .with_help("a failure is one case or another, never a tuple: write the cases with `|` between them")
+            .with_help(
+                "a failure is one case or another, never a tuple: write the cases with `|` between them",
+            )
             .with_fix(open.span, "")
             .with_fix(close, "");
         for comma in commas {

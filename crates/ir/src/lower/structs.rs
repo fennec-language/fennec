@@ -13,13 +13,15 @@ use crate::{InstKind, LocalId, Operand, StructDef, Terminator, type_in};
 const MADE: &str = "`where` rules are checked whenever a value is made";
 
 /// The one `shared` type std ships laid out as a `shared` value, behind a handle, as a program's
-/// are: `concurrent.Kept`, whose last copy going is what lets a channel's listener go (#2920). Its
-/// other `shared` types are resources, with no lock: structs like any other.
-const KEPT_AS_SHARED: &str = "Kept";
+/// are: `concurrent.HeldListener`, whose last copy going is what lets a channel's listener go
+/// (#2920). Its other `shared` types are resources, with no lock: structs like any other. A
+/// program's type of the same name is named apart, so its name is one no program is likely to use.
+const SHARED_IN_STD: &str = "HeldListener";
 
-/// Whether a struct's laid out as a `shared` value: a program's `shared` type, or std's `Kept`.
+/// Whether a struct's laid out as a `shared` value: a program's `shared` type, or std's
+/// `HeldListener`.
 pub(super) fn laid_out_shared(def: &fennec_syntax::TypeDef) -> bool {
-    def.shared && (!def.span.in_prelude() || def.name == KEPT_AS_SHARED)
+    def.shared && (!def.span.in_prelude() || def.name == SHARED_IN_STD)
 }
 
 /// The module's structs the IR can hold: not generic ones.

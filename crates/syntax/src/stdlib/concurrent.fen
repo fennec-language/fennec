@@ -384,7 +384,7 @@ export struct Inbox[T]:
     ## What stops its listener listening, of a channel to `.Every`, once the last copy of the
     ## inbox goes, in whatever task. None for a task's own inbox, of a channel no one else
     ## listens to, which `with launch(...)` makes.
-    _kept: Kept? = None
+    _kept: HeldListener? = None
 
     ## The next message, waiting as long as there's none, or `None` once the channel is closed
     ## and nothing's left in it.
@@ -525,12 +525,12 @@ def sent_while_open(answer: int) fails Closed:
 ## as a server so keeps nothing for a loop or an inbox that's over (#2920). Declared `shared`, as
 ## a program no longer can, until lowering takes a std struct holding a `shared` value with no
 ## extra check round (#2991).
-shared Kept:
+shared HeldListener:
     listener: int
 
-## `listener` held as a `Kept`.
-def kept_listener(listener: int) -> Kept:
-    kept = Kept(listener=listener)
+## `listener` held as a `HeldListener`.
+def kept_listener(listener: int) -> HeldListener:
+    kept = HeldListener(listener=listener)
     channel_keep_listener(kept, listener)
     return kept
 

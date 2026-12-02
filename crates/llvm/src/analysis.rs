@@ -5207,7 +5207,7 @@ pub(crate) fn makes_no_bytes(function: &Function, args: &[Operand]) -> bool {
 
 /// Whether `function` can fail of itself, rather than by what it calls failing, in a program that
 /// uses the runtime's threads when `threads` says so. `cells` names the structs laid out as `shared`
-/// values: a program's `shared` types, and std's `Kept`.
+/// values: a program's `shared` types, and std's `HeldListener`.
 fn fails_itself(function: &Function, known: &Analysis, (threads, cells): (bool, &HashSet<&str>)) -> bool {
     // What's worked out for a local of a sized type is checked to fit it.
     let sized =

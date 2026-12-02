@@ -1433,7 +1433,7 @@ fn reachable(blocks: Vec<Open>) -> Vec<Block> {
 
 /// The `shared` types a module declares that take a lock. One the standard library ships, like a
 /// connection, is a resource: lowered like a struct around what it holds, with no lock, and a
-/// `with` on it runs its `del` when the block ends. std's `Kept` is the one that isn't
+/// `with` on it runs its `del` when the block ends. std's `HeldListener` is the one that isn't
 /// (`structs::laid_out_shared`).
 fn shared_types(module: &Module) -> Vec<String> {
     module

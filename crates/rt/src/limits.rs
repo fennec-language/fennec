@@ -1538,6 +1538,8 @@ mod tests {
         link("real", "narrowed");
         link("real", "whole");
         link("..\\..\\..", "up");
+        link("C:\\", "root");
+        link("real\\..\\..\\..", "sub");
         let fs = fs_in(&format!("{folder}/box"));
         let at = |rest: &str| Value::str(&format!("{folder}/box/{rest}"));
         assert_eq!(ok(call(&fs, "remove", &[at("narrowed")])), Value::Unit);
@@ -1547,12 +1549,18 @@ mod tests {
             assert!(std::fs::symlink_metadata(format!("{folder}/box/{name}")).is_err(), "{name} is left");
         }
         assert_eq!(std::fs::read_to_string(format!("{folder}/box/real/kept.txt")).unwrap(), "kept");
-        let through = call(&fs, "read_text", &[at("up/secret.txt")]);
-        let said = format!("{through:?}");
-        assert!(
-            matches!(through, Value::Err(_)) && said.contains("outside what this Fs can reach"),
-            "{said}"
-        );
+        // cap-std takes `..` alone as leading outside, and these as bad names.
+        for through in ["up/secret.txt", "root/x", "sub/up/secret.txt"] {
+            let read = call(&fs, "read_text", &[at(through)]);
+            let said = format!("{read:?}");
+            assert!(
+                matches!(read, Value::Err(_)) && said.contains("outside what this Fs can reach"),
+                "{through}: {said}"
+            );
+        }
+        // A bad name of the program's own, with no link to blame, is still one.
+        let named = format!("{:?}", call(&fs, "read_text", &[at("real/a<b")]));
+        assert!(named.contains("can't be a file's name"), "{named}");
         let _ = std::fs::remove_dir_all(&folder);
     }
 }

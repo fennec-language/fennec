@@ -783,6 +783,8 @@ pub(crate) fn beneath_with<D: Databases>(
         Ok(folder) => Arc::new(folder),
         Err(fail) => return Ok(at_path(io_failed(&fail), paths)),
     };
+    #[cfg(windows)]
+    let (looked_in, looked_at) = (Arc::clone(&folder), relative.to_path_buf());
     let io = Fail::from;
     let at = relative.to_path_buf();
     let done = match (method, paths) {
@@ -849,6 +851,8 @@ pub(crate) fn beneath_with<D: Databases>(
         // Wrong arguments, and a method that isn't the file system's, say so as the whole `Fs` does.
         _ => return real_fs_with::<D>(method, paths, span),
     };
+    #[cfg(windows)]
+    let done = leading_outside(done, &looked_in, &looked_at);
     Ok(at_path(done, paths))
 }
 
@@ -1341,6 +1345,59 @@ fn walk_beneath(
         }
     }
     Ok(())
+}
+
+/// On Windows, cap-std refuses a path through a link whose target climbs more than one folder, or
+/// is a whole path, as a bad name, where it refuses `..` alone as leading outside. Such a failure
+/// is said as it is on the other systems when a link on the path does lead outside (#2895).
+#[cfg(windows)]
+fn leading_outside(done: Value, folder: &cap_std::fs::Dir, at: &Path) -> Value {
+    let bad_name = in_own_words(std::io::ErrorKind::InvalidFilename);
+    let said_bad_name = matches!(&done, Value::Err(failure) if matches!(failure.as_ref(),
+        Value::Instance(error) if matches!(error.field("reason"), Some(Value::Str(reason)) if **reason == *bad_name)));
+    if !said_bad_name || !link_leads_outside(folder, at) {
+        return done;
+    }
+    let outside =
+        std::io::Error::new(std::io::ErrorKind::PermissionDenied, "a path led outside of the filesystem");
+    io_failed(&Fail::from(outside))
+}
+
+/// Whether a link on `at`, beneath `folder`, leads out of it: to a whole path, or up past the
+/// folder. Each link's target is followed by its words, from the folder the link is in.
+#[cfg(windows)]
+fn link_leads_outside(folder: &cap_std::fs::Dir, at: &Path) -> bool {
+    use std::path::Component;
+    // Takes one step from `inside`, saying whether it left the folder.
+    fn left(inside: &mut PathBuf, step: Component<'_>) -> bool {
+        match step {
+            Component::Normal(name) => inside.push(name),
+            Component::ParentDir => return !inside.pop(),
+            Component::CurDir => {}
+            Component::Prefix(_) | Component::RootDir => return true,
+        }
+        false
+    }
+    let mut inside = PathBuf::new();
+    for step in at.components() {
+        if left(&mut inside, step) {
+            return true;
+        }
+        let is_link = folder.symlink_metadata(&inside).is_ok_and(|found| found.file_type().is_symlink());
+        if !is_link {
+            continue;
+        }
+        let target = match folder.read_link(&inside) {
+            Ok(target) => target,
+            // cap-std refuses to read a link to a whole path, as leading outside.
+            Err(err) => return err.kind() == std::io::ErrorKind::PermissionDenied,
+        };
+        inside.pop();
+        if target.components().any(|step| left(&mut inside, step)) {
+            return true;
+        }
+    }
+    false
 }
 
 /// [`remove`], beneath `folder`.

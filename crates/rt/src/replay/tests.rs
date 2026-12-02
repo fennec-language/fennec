@@ -142,6 +142,33 @@ fn a_log_from_before_stops_were_recorded_still_reads() {
     assert!(!alone.has_tasks());
 }
 
+/// A recorded value with more items than `MOST_ITEMS` reads as damaged, rather than a replay
+/// holding a `Value` for each of the bytes it's given. Before, every item was read.
+#[test]
+fn a_recorded_value_with_more_items_than_the_most_reads_as_damaged() {
+    let units = |count: usize| {
+        let mut payload = vec![tag::LIST];
+        payload.extend(u32::try_from(count).unwrap().to_le_bytes());
+        payload.resize(payload.len() + count, tag::UNIT);
+        payload
+    };
+    assert!(decode_result(&units(1_000), Span::default()).is_some());
+    assert!(decode_result(&units(MOST_ITEMS + 1), Span::default()).is_none());
+}
+
+/// A recorded burst of standard output or error is a task's write and its length: one that isn't
+/// is damaged, rather than holding every task's output to the end of the replay. Before, it read.
+#[test]
+fn a_recorded_burst_that_isnt_a_tasks_write_and_its_length_is_damaged() {
+    let length = 5_u64.to_le_bytes();
+    assert!(player_of(&log_of(&[("out", "0 write", &length), ("err", "0.1 write", &length)])).is_some());
+    for (place, call, payload) in
+        [("out", "0 write", &length[..7]), ("out", "0 print", &length[..]), ("err", "0.1", &length[..])]
+    {
+        assert!(player_of(&log_of(&[(place, call, payload)])).is_none(), "{place} {call} read");
+    }
+}
+
 /// A recorded value nested deeper than anything a capability gives back reads as damaged, rather
 /// than taking `fennec replay` down with it.
 #[test]

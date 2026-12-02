@@ -2002,11 +2002,17 @@ fn says_where(line: &str) -> bool {
 const SERVER_STOPPED: &str = "replay: the recording ends here, so the server is stopped\n";
 
 /// What a run printed, what it said on standard error, and its exit code.
-type Ran = (Vec<u8>, String, Option<i32>);
+pub(crate) type Ran = (Vec<u8>, String, Option<i32>);
 
 /// Runs `executable` on `threads` threads with `variable` set to `log`, stopping it if it gets
 /// stuck, on the clock or by CPU time, or holds too much memory.
-fn ran(executable: &Path, work: &Path, threads: usize, variable: &str, log: &Path) -> Result<Ran, String> {
+pub(crate) fn ran(
+    executable: &Path,
+    work: &Path,
+    threads: usize,
+    variable: &str,
+    log: &Path,
+) -> Result<Ran, String> {
     let (out, err) = (work.join("stdout"), work.join("stderr"));
     let file = |path: &Path| std::fs::File::create(path).map_err(|err| format!("{}: {err}", path.display()));
     let mut command = Command::new(executable);

@@ -1068,6 +1068,12 @@ fn player_of(log: &[u8]) -> Option<Player> {
             player.deadlock_said = said.map(str::to_owned);
             continue;
         }
+        // What's written to standard output or error is held by the task that wrote it until its
+        // burst's turn: a burst that names no task's write, or no length, would hold every task's
+        // output to the end, unwritten.
+        if (task == OUTPUT || task == ERRORS) && (!call.ends_with(" write") || payload.len() != 8) {
+            return None;
+        }
         if task.is_empty() && call == WORKERS {
             let bytes: [u8; 8] = payload.as_slice().try_into().ok()?;
             player.workers = usize::try_from(u64::from_le_bytes(bytes)).ok();
@@ -1733,6 +1739,11 @@ struct Reader<'log> {
 /// How deep a recorded value may nest: far past anything a capability gives back.
 const DEEPEST: usize = 256;
 
+/// The most items a recorded list, tuple, set or dict, or a recorded instance's fields, may have.
+/// An item takes a byte in the log and a `Value` in memory, many times that, so a value with no
+/// limit could have a replay hold many times its recording's size.
+const MOST_ITEMS: usize = 16 << 20;
+
 impl Reader<'_> {
     fn byte(&mut self) -> Option<u8> {
         let byte = *self.bytes.get(self.at)?;
@@ -1741,7 +1752,7 @@ impl Reader<'_> {
     }
 
     fn take(&mut self, length: usize) -> Option<&[u8]> {
-        let taken = self.bytes.get(self.at..self.at + length)?;
+        let taken = self.bytes.get(self.at..self.at.checked_add(length)?)?;
         self.at += length;
         Some(taken)
     }
@@ -1754,13 +1765,18 @@ impl Reader<'_> {
         usize::try_from(u32::from_le_bytes(self.take(4)?.try_into().ok()?)).ok()
     }
 
+    /// How many items a value has, at most `MOST_ITEMS`.
+    fn items(&mut self) -> Option<usize> {
+        self.count().filter(|count| *count <= MOST_ITEMS)
+    }
+
     fn text(&mut self) -> Option<Rc<str>> {
         let length = self.count()?;
         Some(Rc::from(std::str::from_utf8(self.take(length)?).ok()?))
     }
 
     fn values(&mut self) -> Option<Vec<Value>> {
-        let length = self.count()?;
+        let length = self.items()?;
         (0..length).map(|_| self.value()).collect()
     }
 
@@ -1790,7 +1806,7 @@ impl Reader<'_> {
             tag::TUPLE => Value::Tuple(Rc::new(self.values()?)),
             tag::SET => Value::Set(Rc::new(self.values()?)),
             tag::DICT => {
-                let length = self.count()?;
+                let length = self.items()?;
                 let pairs: Option<Vec<(Value, Value)>> =
                     (0..length).map(|_| Some((self.value()?, self.value()?))).collect();
                 Value::Dict(Rc::new(crate::pairs::Pairs::from(pairs?)))
@@ -1800,7 +1816,7 @@ impl Reader<'_> {
                 let case = if self.byte()? == 1 { Some(self.text()?) } else { None };
                 let is_error = self.byte()? != 0;
                 let raised_from = if self.byte()? == 1 { Some(self.value()?) } else { None };
-                let length = self.count()?;
+                let length = self.items()?;
                 let fields: Option<Vec<(Rc<str>, Value)>> =
                     (0..length).map(|_| Some((self.text()?, self.value()?))).collect();
                 Value::Instance(Rc::new(Instance {

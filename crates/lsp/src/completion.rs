@@ -55,7 +55,7 @@ const BUILTINS: [&str; 20] = [
 
 /// The words the language keeps, with those that are keywords only where a statement or a
 /// declaration starts.
-const KEYWORDS: [&str; 40] = [
+const KEYWORDS: [&str; 45] = [
     "and",
     "as",
     "assert",
@@ -73,6 +73,7 @@ const KEYWORDS: [&str; 40] = [
     "export",
     "extend",
     "fail",
+    "fails",
     "False",
     "for",
     "from",
@@ -81,6 +82,8 @@ const KEYWORDS: [&str; 40] = [
     "in",
     "interface",
     "is",
+    "lend",
+    "lock",
     "match",
     "mut",
     "None",
@@ -93,6 +96,8 @@ const KEYWORDS: [&str; 40] = [
     "struct",
     "test",
     "True",
+    "type",
+    "where",
     "while",
     "with",
     "yield",
@@ -150,7 +155,7 @@ fn completing(text: &str, offset: usize) -> Option<(usize, usize, Completing)> {
     let word = |ch: char| ch.is_ascii_alphanumeric() || ch == '_';
     let before = text.get(..offset)?;
     let line = before.rsplit('\n').next().unwrap_or(before);
-    if line.contains('#') {
+    if in_a_comment(line) {
         return None;
     }
     let typed: usize = before.chars().rev().take_while(|ch| word(*ch)).map(char::len_utf8).sum();
@@ -163,6 +168,25 @@ fn completing(text: &str, offset: usize) -> Option<(usize, usize, Completing)> {
         None => Completing::Name,
     };
     Some((start, offset + rest, kind))
+}
+
+/// Whether the end of `line` is in a comment: after a `#` outside a string. One in a string, as
+/// `text.split("#")[0].`, turned completion off for the rest of its line (#3002).
+fn in_a_comment(line: &str) -> bool {
+    let mut quote = None;
+    let mut chars = line.chars();
+    while let Some(ch) = chars.next() {
+        match quote {
+            Some(_) if ch == '\\' => {
+                chars.next();
+            }
+            Some(open) if ch == open => quote = None,
+            None if ch == '"' || ch == '\'' => quote = Some(ch),
+            None if ch == '#' => return true,
+            _ => {}
+        }
+    }
+    false
 }
 
 /// The text with the word being typed mended, so it parses and checks, and how far that moved
@@ -496,6 +520,34 @@ pub(crate) fn offer(mend: &Mend, path: &str, known: &Known<'_>) -> Vec<Json> {
     offered.items()
 }
 
+/// A std module's top-level `name` in `source`, parsed as `parsed`: its first line as declared,
+/// and its `##` doc, when it has one.
+fn declared_in(source: &str, parsed: &Module, name: &str) -> (Option<String>, Option<String>) {
+    let span = parsed.items.iter().find_map(|item| match item {
+        Item::Function(def) if def.name == name => Some(def.span),
+        Item::Struct(def) | Item::Enum(def) | Item::Error(def) if def.name == name => Some(def.span),
+        Item::Const { name: declared, span, .. } if declared == name => Some(*span),
+        _ => None,
+    });
+    let Some(start) = span.and_then(|span| usize::try_from(span.start).ok()) else { return (None, None) };
+    let line_start =
+        source.get(..start).and_then(|before| before.rfind('\n')).map_or(0, |newline| newline + 1);
+    let first = source.get(line_start..).and_then(|rest| rest.lines().next());
+    let detail = first.map(|line| line.trim().trim_start_matches("export ").trim_end_matches(':').to_owned());
+    let doc: Vec<&str> = source
+        .get(..line_start)
+        .unwrap_or("")
+        .lines()
+        .rev()
+        // An annotation between the doc and the declaration, as `@intrinsic`, is passed over.
+        .skip_while(|line| line.trim_start().starts_with('@'))
+        .take_while(|line| line.trim_start().starts_with("##"))
+        .map(|line| line.trim_start().trim_start_matches("##").trim())
+        .collect();
+    let doc = (!doc.is_empty()).then(|| doc.into_iter().rev().collect::<Vec<_>>().join("\n"));
+    (detail, doc)
+}
+
 /// The name a type's members are declared under: a struct's own, or `str` for text.
 pub(crate) fn owner(ty: &Type) -> Option<&str> {
     Some(match ty {
@@ -552,9 +604,17 @@ fn members(offered: &mut Offered, known: &Known<'_>, at: u32) {
     match object(known, at) {
         Some(Object::Type(name)) => type_members(offered, known, name),
         Some(Object::Module(module)) => {
+            // Each with its first line as declared and its doc, from the module's own file, as
+            // the program's own names are (#3002).
+            let source =
+                fennec_syntax::prelude_files().find(|(file, _)| *file == module).map(|(_, text)| text);
+            let parsed = source.and_then(|source| fennec_syntax::parse(source).ok());
             for name in fennec_syntax::std_exports(module) {
                 let kind = if name.starts_with(char::is_uppercase) { CLASS } else { FUNCTION };
-                offered.add(name, kind, Some(format!("std.{module}")), None);
+                let (detail, doc) = source
+                    .zip(parsed.as_ref())
+                    .map_or((None, None), |(source, parsed)| declared_in(source, parsed, name));
+                offered.add(name, kind, detail.or_else(|| Some(format!("std.{module}"))), doc);
             }
         }
         Some(Object::Value(ty)) => {

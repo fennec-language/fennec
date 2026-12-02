@@ -923,6 +923,31 @@ fn the_serialization_hooks_are_offered_once_three_letters_are_typed() {
     }
 }
 
+/// Smaller completion gaps (#3002): a `#` in a string, as `text.split("#")[0].`, doesn't turn
+/// completion off for the rest of the line; `fails`, `where`, `lend`, `lock` and `type` are
+/// offered with the other keywords; and a std module's names after `json.` come with their first
+/// line as declared and their doc, as the program's own do.
+#[test]
+fn completion_reads_past_a_hash_in_a_string_and_describes_a_modules_names() {
+    let mut editor = Editor::new("small-completions").unwrap();
+    let text = "def main(stdout: Stdout):\n    text = \"a#b\"\n    first = text.split(\"#\")[0].\n    stdout.print(text)\n";
+    editor.open("src/main.fen", text);
+    let offered = labels(&editor.at("textDocument/completion", "src/main.fen", text, "[0].\n", 4));
+    assert!(offered.iter().any(|label| label == "upper"), "{offered:?}");
+    let keywords = labels(&editor.at("textDocument/completion", "src/main.fen", text, "first =", 0));
+    for keyword in ["fails", "where", "lend", "lock", "type"] {
+        assert!(keywords.iter().any(|label| label == keyword), "{keyword}: {keywords:?}");
+    }
+    let text = "from std import json\n\ndef main(stdout: Stdout):\n    stdout.print(json.)\n";
+    editor.change("src/main.fen", text);
+    let module = editor.at("textDocument/completion", "src/main.fen", text, "json.)", 5);
+    let items = module.get("items").and_then(Json::as_array).unwrap_or(&[]);
+    let dumps = items.iter().find(|item| item.get("label") == Some(&Json::string("dumps")));
+    let detail = dumps.and_then(|item| item.get("detail")?.as_str()).unwrap_or("");
+    assert!(detail.starts_with("def dumps["), "{detail}");
+    assert!(dumps.and_then(|item| item.at(&["documentation", "value"])).is_some(), "{dumps:?}");
+}
+
 #[test]
 fn completion_of_a_name_offers_whats_in_scope_first() {
     let mut editor = Editor::new("complete-names").unwrap();

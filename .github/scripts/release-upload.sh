@@ -153,8 +153,11 @@ case "${1:-}" in
       fi
       printf '%s  %s\n' "${hash%% *}" "$(basename "$archive")"
     done | LC_ALL=C sort -k 2 > "$made"
-    cmp -s "$made" "$signed/$sums" ||
-      refuse "the $sums signed isn't the SHA-256 of the archives this run built: $(diff "$signed/$sums" "$made" | head -n 6 | paste -s -d ' ' -)"
+    if ! cmp -s "$made" "$signed/$sums"; then
+      # diff says 1 when they differ, which is what's being said.
+      shown=$(diff "$signed/$sums" "$made" | head -n 6 | paste -s -d ' ' -) || true
+      refuse "the $sums signed isn't the SHA-256 of the archives this run built: $shown"
+    fi
     if ! verdict=$(signers "$signed/$sums" "$signed/$sums.sig"); then
       refuse "launcher v$version's $sums isn't signed as the install scripts need: it's $verdict, and they need 2"
     fi

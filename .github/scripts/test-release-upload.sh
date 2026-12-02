@@ -5,7 +5,7 @@
 # it, checked with ssh-keygen against throwaway keys written into a copy of `install.sh`, and
 # `latest` names nothing newer; `latest` goes up last; a file
 # already up never changes; and `check` writes nothing.
-set -u
+set -uo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT

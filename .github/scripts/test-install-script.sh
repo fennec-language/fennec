@@ -9,7 +9,7 @@
 # signed by one, by one twice, by a key it doesn't trust, in another namespace, or not at all, or
 # changed after it was signed, nothing is installed. With no keys written in, as now, it installs
 # nothing.
-set -u
+set -uo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 script="$here/../../site/public/install.sh"
 work="$(mktemp -d)"

@@ -171,6 +171,16 @@ fn a_recording_without_the_tests_first_replays_as_it_ran() -> std::io::Result<()
             .output_within()?,
     );
     assert_eq!((recorded.0.as_str(), recorded.2), ("ran\n", Some(0)), "{}", recorded.1);
+    // `--no-test` after the recording's file is the same: it was read as the program's path
+    // (fennec#2821).
+    let other_log = dir.join("untested-other-order.log");
+    let other_order = outcome(
+        &fennec_command()
+            .args(["run", "--record", &other_log.to_string_lossy(), "--no-test"])
+            .arg(&program)
+            .output_within()?,
+    );
+    assert_eq!((other_order.0.as_str(), other_order.2), ("ran\n", Some(0)), "{}", other_order.1);
     let replayed = outcome(&fennec_command().args(["replay", &log.to_string_lossy()]).output_within()?);
     assert_eq!(without_build_hints(replayed), without_build_hints(recorded));
     std::fs::remove_dir_all(&dir)?;

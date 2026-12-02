@@ -883,6 +883,101 @@ fn help_asked_for_shows_usage_and_succeeds() {
     }
 }
 
+/// `fennec help version` is how `version` is used, as `fennec help test` is how `test` is: it
+/// said "`version` isn't a command: did you mean `version`?" (fennec#2821). `fennec help help` is
+/// the whole usage, and a command there isn't is never offered as its own nearest.
+#[test]
+fn help_for_version_and_for_help_is_their_usage() {
+    let version = fennec(&["help", "version"], "").unwrap();
+    assert!(version.status.success(), "{}", text(&version.stderr));
+    assert_eq!(text(&version.stdout), "usage:\n  fennec --version          show the version\n");
+    let help = fennec(&["help", "help"], "").unwrap();
+    assert!(help.status.success() && text(&help.stdout).starts_with("usage:"), "{}", text(&help.stderr));
+    let said = text(&fennec(&["help", "versions"], "").unwrap().stderr);
+    assert!(said.starts_with("error: `versions` isn't a command: did you mean `version`?"), "{said}");
+}
+
+/// `fennec --help` lists the launcher's commands too, which Fennec as it's installed takes before
+/// any of the toolchain's: it listed none of them (fennec#2821). Both of `--version`'s uses are
+/// side by side, and `fennec update --help` says the launcher's `--latest`.
+#[test]
+fn the_whole_usage_lists_the_launchers_commands() {
+    let said = text(&fennec(&["--help"], "").unwrap().stdout);
+    for command in [
+        "fennec +<version> <command>",
+        "fennec --version <version> <command>",
+        "fennec default [<version>]",
+        "fennec toolchain list",
+        "fennec toolchain install <version>",
+        "fennec toolchain remove <version>",
+        "fennec toolchain link <name> <path>",
+        "fennec self update",
+        "`fennec --version` alone shows the version",
+    ] {
+        assert!(said.contains(command), "{command}: {said}");
+    }
+    let update = text(&fennec(&["update", "--help"], "").unwrap().stdout);
+    assert!(update.contains("fennec update --latest    the launcher's"), "{update}");
+}
+
+/// `build`, `check` and `lint` take their options on either side of the path, as `test` and `fmt`
+/// do: `check hello.fen --json` and `build -o out hello.fen` were refused for their order
+/// (fennec#2821). Two paths are still refused, saying how the command is used.
+#[test]
+fn options_go_on_either_side_of_the_path() {
+    let dir = scratch("either-side").unwrap();
+    std::fs::write(
+        dir.join("hello.fen"),
+        "def main(stdout: Stdout):\n    stdout.print(\"hi\")\n    return\n",
+    )
+    .unwrap();
+    for (before, after) in [
+        (&["check", "--json", "hello.fen"][..], &["check", "hello.fen", "--json"][..]),
+        (&["lint", "--json", "hello.fen"], &["lint", "hello.fen", "--json"]),
+        (&["lint", "--hints", "hello.fen"], &["lint", "hello.fen", "--hints"]),
+    ] {
+        let first = fennec_in(&dir, before, "").unwrap();
+        let second = fennec_in(&dir, after, "").unwrap();
+        assert!(first.status.success(), "{before:?}: {}", text(&first.stderr));
+        assert_eq!(
+            (text(&first.stdout), first.status.code()),
+            (text(&second.stdout), second.status.code()),
+            "{after:?}: {}",
+            text(&second.stderr)
+        );
+    }
+    // Built or not, a missing file is said as one, whichever side `-o` is on.
+    for args in [&["build", "-o", "out", "missing.fen"][..], &["build", "missing.fen", "-o", "out"]] {
+        let said = text(&fennec_in(&dir, args, "").unwrap().stderr);
+        assert!(said.contains("missing.fen") && !said.contains("isn't how"), "{args:?}: {said}");
+    }
+    for args in [&["check", "hello.fen", "other.fen"][..], &["build", "hello.fen", "-o", "a", "-o", "b"]] {
+        let refused = fennec_in(&dir, args, "").unwrap();
+        assert_eq!(refused.status.code(), Some(2), "{args:?}");
+        assert!(text(&refused.stderr).contains("that isn't how"), "{args:?}: {}", text(&refused.stderr));
+    }
+}
+
+/// `fennec update` says a problem the checker found with one `error:`, as `fennec check` does: it
+/// said "error: error: there's no module called `dep`" (fennec#2821).
+#[test]
+fn update_says_a_checker_error_once() {
+    let dir = scratch("update-error-once").unwrap();
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    std::fs::write(dir.join("kit.toml"), "name = \"game\"\nversion = \"0.1.0\"\nfennec = \"0.0.1\"\n")
+        .unwrap();
+    std::fs::write(
+        dir.join("src/main.fen"),
+        "import dep\n\ndef main(stdout: Stdout):\n    stdout.print(dep.one())\n    return\n",
+    )
+    .unwrap();
+    let updated = fennec_in(&dir, &["update"], "").unwrap();
+    let said = text(&updated.stderr);
+    assert!(!updated.status.success(), "{said}");
+    assert!(said.starts_with("error: there's no module called `dep`"), "{said}");
+    assert!(!said.contains("error: error:"), "{said}");
+}
+
 /// A fresh empty folder for one test.
 fn scratch(name: &str) -> std::io::Result<fennec_temp::Temp> {
     let dir =

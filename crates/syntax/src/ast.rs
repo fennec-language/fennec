@@ -770,6 +770,71 @@ pub enum BinOp {
 }
 
 impl Expr {
+    /// The expression as it's written, for a message saying what a `where` rule asks, as
+    /// `port >= 1`. `None` for a form it doesn't write out, which a message leaves unsaid.
+    #[must_use]
+    pub fn shown(&self) -> Option<String> {
+        let operand = |expr: &Expr| -> Option<String> {
+            let text = expr.shown()?;
+            Some(if matches!(expr.kind, ExprKind::Binary { .. } | ExprKind::Cond { .. }) {
+                format!("({text})")
+            } else {
+                text
+            })
+        };
+        Some(match &self.kind {
+            ExprKind::Int(value) => value.to_string(),
+            ExprKind::Float(value) => format!("{value:?}"),
+            ExprKind::Str(text) => format!("{text:?}"),
+            ExprKind::Bool(true) => "True".to_owned(),
+            ExprKind::Bool(false) => "False".to_owned(),
+            ExprKind::None => "None".to_owned(),
+            ExprKind::Name(name) => name.clone(),
+            ExprKind::Variant(name) => format!(".{name}"),
+            ExprKind::List(items) => {
+                format!("[{}]", items.iter().map(Expr::shown).collect::<Option<Vec<_>>>()?.join(", "))
+            }
+            ExprKind::Unary { op, expr } => {
+                let inner = operand(expr)?;
+                match op {
+                    UnaryOp::Neg => format!("-{inner}"),
+                    UnaryOp::Not => format!("not {inner}"),
+                    UnaryOp::BitNot => format!("~{inner}"),
+                }
+            }
+            ExprKind::Binary { op, lhs, rhs } => {
+                // A side binding tighter than the operator, or as tight on the left, reads without
+                // parentheses: `len(name) > 0 and len(name) <= 20`, `a - b - c`.
+                let side = |expr: &Expr, left: bool| match &expr.kind {
+                    ExprKind::Binary { op: inner, .. }
+                        if inner.binding() > op.binding() || (left && inner.binding() == op.binding()) =>
+                    {
+                        expr.shown()
+                    }
+                    _ => operand(expr),
+                };
+                format!("{} {} {}", side(lhs, true)?, op.symbol(), side(rhs, false)?)
+            }
+            ExprKind::Attr { object, name, optional } => {
+                format!("{}{}{name}", operand(object)?, if *optional { "?." } else { "." })
+            }
+            ExprKind::Index { object, index } => format!("{}[{}]", operand(object)?, index.shown()?),
+            ExprKind::Call { callee, args } => {
+                let mut shown = Vec::new();
+                for arg in args {
+                    let value = arg.value.shown()?;
+                    shown.push(match &arg.name {
+                        Some(name) => format!("{name}={value}"),
+                        None if arg.is_mut => format!("ref {value}"),
+                        None => value,
+                    });
+                }
+                format!("{}({})", operand(callee)?, shown.join(", "))
+            }
+            _ => return None,
+        })
+    }
+
     /// Whether this is what `else continue`, `else return`, `else fail` or an `else:` block parse
     /// to: it never gives a value, because it always leaves.
     pub fn leaves(&self) -> bool {
@@ -847,6 +912,32 @@ impl Expr {
 }
 
 impl BinOp {
+    /// How tightly the operator binds, as the parser reads it: `or` loosest, `**` tightest.
+    #[must_use]
+    pub fn binding(self) -> u8 {
+        match self {
+            BinOp::Or => 1,
+            BinOp::And => 2,
+            BinOp::Eq
+            | BinOp::NotEq
+            | BinOp::Lt
+            | BinOp::LtEq
+            | BinOp::Gt
+            | BinOp::GtEq
+            | BinOp::In
+            | BinOp::NotIn
+            | BinOp::Is
+            | BinOp::IsNot => 4,
+            BinOp::BitOr => 5,
+            BinOp::BitXor => 6,
+            BinOp::BitAnd => 7,
+            BinOp::ShiftLeft | BinOp::ShiftRight => 8,
+            BinOp::Add | BinOp::Sub => 9,
+            BinOp::Mul | BinOp::Div | BinOp::FloorDiv | BinOp::Mod => 10,
+            BinOp::Pow => 12,
+        }
+    }
+
     pub fn symbol(self) -> &'static str {
         match self {
             BinOp::Add => "+",
@@ -952,6 +1043,23 @@ mod tests {
             let super::ExprKind::Call { callee, .. } = &in_code.kind else { panic!("{in_code:?}") };
             assert_eq!(callee.as_type().as_ref().map(shape), on_a_name, "{text}");
         }
+    }
+
+    /// A `where` rule is written back as it reads, for a failure saying what the rule asks
+    /// (fennec#2917), and a form it doesn't write out gives nothing.
+    #[test]
+    fn a_rule_is_written_back_as_it_reads() {
+        for text in [
+            "port >= 1",
+            "len(name) > 0 and len(name) <= 20",
+            "not (low > high)",
+            "-5 < level",
+            "kind in [.Small, .Large]",
+            "name.startswith(\"a\") or ratio == 0.5",
+        ] {
+            assert_eq!(value(text).shown().as_deref(), Some(text), "{text}");
+        }
+        assert_eq!(value("x if y else z").shown(), None);
     }
 
     /// An optional of an optional is written as two `?`, each after the first an optional of what's

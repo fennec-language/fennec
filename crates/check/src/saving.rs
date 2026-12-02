@@ -601,7 +601,7 @@ fn pair_for(
             load_case(
                 written,
                 (&mut text, &mut loading),
-                (number, &owner),
+                (number, &owner, &shown),
                 (at, &case.name),
                 (&case.fields, &fields),
             );
@@ -792,6 +792,73 @@ fn given(written: &mut Written, all: &[Field]) -> String {
     all.iter().map(|field| format!("{0}={0}", written.field(&field.name))).collect::<Vec<_>>().join(", ")
 }
 
+/// Fails the load at the first field read that breaks its `where` rule, saying which, what was
+/// read and what the rule asks (fennec#2917), as "Unit.health is -1, which breaks its `where`
+/// rule `health >= 0`". `ruled` is the type's name as text and what follows it, as `.Case` for an
+/// enum's case, and each field's value is in the local named by its slot after `prefix`. A field
+/// left out takes its default, which the checker holds to its rule already.
+fn rule_checks(
+    written: &mut Written,
+    out: &mut String,
+    indent: &str,
+    (named, after): &(&str, String),
+    (reads, prefix): (&[Read<'_>], &str),
+) {
+    for read in reads.iter().filter(|read| read.field.rule.is_some()) {
+        let field = read.field;
+        let local = format!("{prefix}{}", read.local);
+        let asks =
+            field.rule.as_ref().and_then(Expr::shown).map(|rule| format!(" `{rule}`")).unwrap_or_default();
+        let message = if shows_its_value(field) {
+            let quote = if is_text(field) { "\"" } else { "" };
+            let before = written.text(&format!("{after}.{} is {quote}", field.name));
+            let tail = written.text(&format!("{quote}, which breaks its `where` rule{asks}"));
+            format!("{named} + {before} + str({local}) + {tail}")
+        } else {
+            let tail = written.text(&format!("{after}.{} breaks its `where` rule{asks}", field.name));
+            format!("{named} + {tail}")
+        };
+        let _ = writeln!(out, "{indent}if not RULE_{local}:\n{indent}    fail src__.rule({message})");
+    }
+}
+
+/// How a field's value is shown when a load finds it breaks its `where` rule: `None` when it
+/// isn't, `Some(true)` for text, in quotes, and `Some(false)` for a number or a bool. The reference
+/// evaluator words its failure the same way.
+#[must_use]
+pub fn rule_value_shown(field: &Field) -> Option<bool> {
+    shows_its_value(field).then(|| is_text(field))
+}
+
+/// Whether a field's value is shown when it breaks its rule: a number, a bool or text, whose
+/// value says what was wrong in a few characters.
+fn shows_its_value(field: &Field) -> bool {
+    let written = field.ty.as_ref().map(|ty| ty.name.as_str());
+    let plain = |name: &str| {
+        Type::plain(name).is_some_and(|ty| {
+            matches!(ty, Type::Int | Type::Float | Type::Bool | Type::Str | Type::LiteralStr | Type::Sized(_))
+        })
+    };
+    match (written, field.ty.as_ref().map(|ty| ty.optional)) {
+        (Some(name), Some(false)) => plain(name) && field.ty.as_ref().is_some_and(|ty| ty.args.is_empty()),
+        (Some(_), _) => false,
+        (None, _) => field.default.as_ref().is_some_and(|default| {
+            matches!(
+                default.kind,
+                ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Bool(_) | ExprKind::Str(_)
+            )
+        }),
+    }
+}
+
+/// Whether a field holds text, whose value is shown in quotes.
+fn is_text(field: &Field) -> bool {
+    match &field.ty {
+        Some(ty) => matches!(ty.name.as_str(), "str" | "LiteralStr"),
+        None => field.default.as_ref().is_some_and(|default| matches!(default.kind, ExprKind::Str(_))),
+    }
+}
+
 /// Gives back the value. One with a `where` rule fails to load when what was read breaks it.
 fn made(written: &mut Written, out: &mut String, indent: &str, make: &str, all: &[Field]) {
     let given = given(written, all);
@@ -810,8 +877,7 @@ fn load_in_order(
     out: &mut String,
     indent: &str,
     (shown, make, case): (&str, &str, bool),
-    all: &[Field],
-    fields: &Fields<'_>,
+    (all, fields, ruled): (&[Field], &Fields<'_>, &(&str, String)),
 ) {
     let (reads, left_out) = fields;
     let _ = writeln!(out, "{indent}if src__.ordered({shown})?:");
@@ -833,6 +899,7 @@ fn load_in_order(
             }
         })
         .collect();
+    rule_checks(written, out, &format!("{indent}    "), ruled, (reads, "in_"));
     if all.iter().all(|field| field.rule.is_none()) {
         let _ = writeln!(out, "{indent}    return {make}({})", given.join(", "));
         return;
@@ -848,9 +915,11 @@ fn load_struct(
     fields: &Fields<'_>,
 ) -> String {
     let mut out = String::new();
-    load_in_order(written, &mut out, "        ", (shown, "Self", false), all, fields);
+    let ruled = (shown, String::new());
+    load_in_order(written, &mut out, "        ", (shown, "Self", false), (all, fields, &ruled));
     let _ = writeln!(out, "        src__.record({shown})?");
     load_fields(written, &mut out, "        ", &constant(number, None), fields);
+    rule_checks(written, &mut out, "        ", &ruled, (&fields.0, ""));
     made(written, &mut out, "        ", "Self", all);
     out
 }
@@ -858,7 +927,7 @@ fn load_struct(
 fn load_case(
     written: &mut Written,
     (text, out): (&mut String, &mut String),
-    (number, owner): (usize, &str),
+    (number, owner, named): (usize, &str, &str),
     (at, case): (usize, &str),
     (all, fields): (&[Field], &Fields<'_>),
 ) {
@@ -871,10 +940,18 @@ fn load_case(
     let list = constant(number, Some(at));
     let _ = writeln!(text, "{list} = [{}]\n", field_list(written, all));
     let case_shown = written.text(case);
-    load_in_order(written, out, indent, (&case_shown, &format!("{owner}.{case}"), true), all, fields);
+    let ruled = (named, format!(".{case}"));
+    load_in_order(
+        written,
+        out,
+        indent,
+        (&case_shown, &format!("{owner}.{case}"), true),
+        (all, fields, &ruled),
+    );
     let _ = writeln!(out, "{indent}src__.record({case_shown})?");
     load_fields(written, out, indent, &list, fields);
     let _ = writeln!(out, "{indent}src__.end_case()?");
+    rule_checks(written, out, indent, &ruled, (&fields.0, ""));
     made(written, out, indent, &format!("{owner}.{case}"), all);
 }
 
@@ -884,6 +961,22 @@ fn fill_in(parsed: &mut Module, written: &Written, def: &TypeDef) {
         def.fields.iter().chain(def.cases.iter().flat_map(|case| &case.fields)).collect();
     fennec_syntax::visit::exprs_mut(parsed, &mut |expr: &mut Expr| {
         let ExprKind::Name(name) = &expr.kind else { return };
+        // A field's rule, read of the local holding what was loaded for it (`rule_checks`).
+        if let Some(local) = name.strip_prefix("RULE_") {
+            let slot = local.strip_prefix("in_").unwrap_or(local);
+            let Some((_, wanted)) = written.fields.iter().find(|(held, _)| held == slot) else { return };
+            let Some(field) = fields.iter().find(|field| field.name == *wanted) else { return };
+            let Some(rule) = &field.rule else { return };
+            let (held, local) = (field.name.clone(), local.to_owned());
+            let mut rule = rule.clone();
+            fennec_syntax::visit::in_expr(&mut rule, &mut |inner: &mut Expr| {
+                if matches!(&inner.kind, ExprKind::Name(name) if *name == held) {
+                    inner.kind = ExprKind::Name(local.clone());
+                }
+            });
+            *expr = rule;
+            return;
+        }
         let Some(slot) = name.strip_prefix("DEFAULT_") else { return };
         let Some((_, wanted)) = written.fields.iter().find(|(held, _)| held == slot) else { return };
         if let Some(default) =

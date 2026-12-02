@@ -919,7 +919,7 @@ There's no per-format override, like a `def json` method on a type; one `def ser
 
 **Unknown keys are an error when loading,** and `extra=.Ignore` skips them: `json.loads[T](text, extra=.Ignore)`. Against mass assignment, load a request body into a type that holds only the fields a caller may set.
 
-**Every field is serialized by default, private `_` fields included.** This replaces the rule that `_name` fields are skipped.
+**Every public field is serialized by default, and private `_` fields are left out.** A `_` field is private to its type's file, so what the language writes to save and load a type passes it over, as code in another file would, and a load gives it its default, as `@skip` does. A type with a `_` field and no default writes its own `deserialize` to be loaded.
 - `@skip` on a field leaves it out, and the field must have a default, so loading still builds a valid value. `@skip` on a field without a default is a compile error.
 - `where` rules run when a value is loaded, as on any write, so a bad save fails with a clear error.
 - `@skip` is for derived data. There's no after-load hook: derived data is built by the type's normal constructor from what was loaded, like `Map.from_data(json.loads[MapData](text))`, or computed when it's asked for.

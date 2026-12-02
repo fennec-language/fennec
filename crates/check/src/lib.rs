@@ -99,6 +99,7 @@ pub use messages::missing_method;
 pub use named::add_pattern_fixes;
 pub use privacy::add_rename_fixes;
 pub use results_fix::result_fixes;
+pub use saving::rule_value_shown;
 pub use tuple_lowering::saving_function;
 
 pub use reach::std_code;

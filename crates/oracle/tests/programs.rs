@@ -6084,7 +6084,7 @@ fn a_folder_is_listed_in_order_and_walked_a_folder_before_what_is_in_it() {
         ",
         "[\"game/Notes.txt\", \"game/main.fen\", \"game/world\"]\n\
          [\"game/Notes.txt\", \"game/main.fen\", \"game/world\", \"game/world/map.fen\"]\n\
-         Path(text=\"./game/Notes.txt\") True\n",
+         ./game/Notes.txt True\n",
     );
 }
 
@@ -6404,7 +6404,7 @@ fn a_path_is_its_text_and_its_methods_only_look_at_it() {
             fs.write_text(slot.name(), 'kept')?
             stdout.print(fs.read_text(Path('slot1.json'))?)
         ",
-        "Path(text=\"saves/slot1.json\") slot1.json slot1 json saves False\n\
+        "saves/slot1.json slot1.json slot1 json saves False\n\
          a/c /b /etc\n\
          www/css/site.css `../secret` would leave `www`\n\
          kept\n",
@@ -6498,7 +6498,7 @@ fn the_disk_is_looked_at_and_never_written() {
             stdout.print(fs.read_text('written-by-the-oracle.txt')?, fs.walk('made-by-the-oracle')?)
         ");
     assert_eq!(ended, Ended::Exited(0), "it printed:\n{printed}");
-    assert_eq!(printed, "True True False\nx [Path(text=\"made-by-the-oracle/inside\")]\n");
+    assert_eq!(printed, "True True False\nx [made-by-the-oracle/inside]\n");
     assert!(!std::path::Path::new("written-by-the-oracle.txt").exists());
     assert!(!std::path::Path::new("made-by-the-oracle").exists());
     let (_, ended) = ran("

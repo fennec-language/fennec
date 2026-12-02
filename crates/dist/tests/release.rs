@@ -179,7 +179,8 @@ mod release {
     }
 
     /// A hardware key made for a test: its public key line, and a signature of `message` in
-    /// `namespace` as the key would make it, with `flags` saying whether it was touched.
+    /// `namespace` as the key would make it, with `flags` saying whether it was touched (0x01) and
+    /// its PIN given (0x04).
     fn hardware_signature(namespace: &str, message: &[u8], flags: u8) -> (String, String) {
         let pair = Ed25519KeyPair::from_pkcs8(
             Ed25519KeyPair::generate_pkcs8(&SystemRandom::new()).unwrap().as_ref(),
@@ -215,23 +216,99 @@ mod release {
         (format!("sk-ssh-ed25519@openssh.com {} hardware test key", base64(&public)), armored)
     }
 
+    /// A hardware key's signature counts only when someone touched it and gave its PIN: one made
+    /// with a touch alone, as a key made without `-O verify-required` signs, doesn't.
     #[test]
-    fn a_hardware_key_signs_only_when_someone_touched_it() {
+    fn a_hardware_key_signs_only_when_someone_touched_it_and_gave_its_pin() {
         let text = fixture("toolchain.manifest");
-        let (line, touched) = hardware_signature("fennec-toolchain", text.as_bytes(), 0x01);
+        let (line, both) = hardware_signature("fennec-toolchain", text.as_bytes(), 0x05);
         let hardware = PublicKey::parse(&line).unwrap();
-        let taken = verified_by(text.as_bytes(), &touched, Kind::Toolchain, std::slice::from_ref(&hardware));
+        let taken = verified_by(text.as_bytes(), &both, Kind::Toolchain, std::slice::from_ref(&hardware));
         assert_eq!(taken.unwrap().version, "0.4.2");
-        let (line, untouched) = hardware_signature("fennec-toolchain", text.as_bytes(), 0x00);
-        let refused =
-            verified_by(text.as_bytes(), &untouched, Kind::Toolchain, &[PublicKey::parse(&line).unwrap()]);
-        assert!(refused.unwrap_err().contains("signed by 0 of"));
+        for flags in [0x01, 0x04, 0x00] {
+            let (line, short) = hardware_signature("fennec-toolchain", text.as_bytes(), flags);
+            let refused =
+                verified_by(text.as_bytes(), &short, Kind::Toolchain, &[PublicKey::parse(&line).unwrap()]);
+            assert!(refused.unwrap_err().contains("signed by 0 of"), "flags {flags:#04x} were taken");
+        }
+    }
+
+    /// A paper key made for a test, and its public key as a line, as `ssh-keygen` writes one.
+    fn paper_key() -> (Ed25519KeyPair, String) {
+        let pair = Ed25519KeyPair::from_pkcs8(
+            Ed25519KeyPair::generate_pkcs8(&SystemRandom::new()).unwrap().as_ref(),
+        )
+        .unwrap();
+        let mut public = Vec::new();
+        put(&mut public, b"ssh-ed25519");
+        put(&mut public, pair.public_key().as_ref());
+        let line = format!("ssh-ed25519 {} paper test key", base64(&public));
+        (pair, line)
+    }
+
+    /// The signature `ssh-keygen -Y sign` makes of `message` in `namespace` with the paper key
+    /// `pair`, whose public key is `line`.
+    fn paper_signature(pair: &Ed25519KeyPair, line: &str, namespace: &str, message: &[u8]) -> String {
+        let public = PublicKey::parse(line).unwrap();
+        let mut signed = b"SSHSIG".to_vec();
+        for part in [namespace.as_bytes(), b"", b"sha512", digest::digest(&digest::SHA512, message).as_ref()]
+        {
+            put(&mut signed, part);
+        }
+        let mut signature = Vec::new();
+        put(&mut signature, b"ssh-ed25519");
+        put(&mut signature, pair.sign(&signed).as_ref());
+        let mut wire = Vec::new();
+        put(&mut wire, b"ssh-ed25519");
+        put(&mut wire, pair.public_key().as_ref());
+        assert_eq!(PublicKey::parse(&format!("ssh-ed25519 {}", base64(&wire))).unwrap(), public);
+        let mut blob = b"SSHSIG".to_vec();
+        blob.extend_from_slice(&1u32.to_be_bytes());
+        for part in [&wire[..], namespace.as_bytes(), b"", b"sha512", &signature] {
+            put(&mut blob, part);
+        }
+        format!("-----BEGIN SSH SIGNATURE-----\n{}\n-----END SSH SIGNATURE-----\n", base64(&blob))
+    }
+
+    /// `newest` counts only with two of the keys trusted, each once, in its own namespace: a
+    /// launcher release's signatures, or one key's twice, don't make it.
+    #[test]
+    fn newest_takes_two_of_the_keys_in_its_own_namespace() {
+        let text = "fennec newest 3\nexpires 2027-06-01\ntoolchain 0.4.2\nlauncher 0.4.2\nwithdrawn 0.4.1\n";
+        let made: Vec<(Ed25519KeyPair, String)> = (0..3).map(|_| paper_key()).collect();
+        let trusted: Vec<PublicKey> = made.iter().map(|(_, line)| PublicKey::parse(line).unwrap()).collect();
+        let sign = |which: &[usize], namespace: &str| -> String {
+            which
+                .iter()
+                .map(|at| paper_signature(&made[*at].0, &made[*at].1, namespace, text.as_bytes()))
+                .collect()
+        };
+        let newest =
+            fennec_dist::newest::verified_by(text.as_bytes(), &sign(&[0, 2], "fennec-newest"), &trusted);
+        let newest = newest.unwrap();
+        assert_eq!((newest.number, newest.toolchain.as_str()), (3, "0.4.2"));
+        assert!(newest.withdraws("0.4.1"));
+        for (which, namespace, vouching) in [
+            (&[0][..], "fennec-newest", 1),
+            (&[0, 0][..], "fennec-newest", 1),
+            (&[0, 1][..], "fennec-launcher", 0),
+        ] {
+            let refused =
+                fennec_dist::newest::verified_by(text.as_bytes(), &sign(which, namespace), &trusted)
+                    .unwrap_err();
+            assert_eq!(
+                refused,
+                format!(
+                    "`newest` is signed by {vouching} of the 3 keys this build of Fennec trusts, and it needs 2"
+                )
+            );
+        }
     }
 
     #[test]
     fn a_launcher_takes_a_hardware_key_and_the_paper_one_together() {
         let text = fixture("launcher.manifest");
-        let (line, hardware) = hardware_signature("fennec-launcher", text.as_bytes(), 0x01);
+        let (line, hardware) = hardware_signature("fennec-launcher", text.as_bytes(), 0x05);
         let mut trusted = keys(&["first"]);
         trusted.push(PublicKey::parse(&line).unwrap());
         let both = format!("{hardware}{}", fixture("launcher.first.sig"));

@@ -18,7 +18,7 @@ The release workflow writes it from the archives it built, as `fennec-v0.4.2.man
 
 There are three release keys:
 
-- two hardware keys (YubiKeys), whose Ed25519 key never leaves the device and signs only when it's touched;
+- two hardware keys (YubiKeys), whose Ed25519 key never leaves the device and signs only when it's touched and its PIN given;
 - one key kept on paper, offline, for when a hardware key is lost.
 
 | release | signatures it needs | namespace |
@@ -36,7 +36,7 @@ With OpenSSH 8.2 or later, built with FIDO support (Homebrew's `openssh` is; the
 ssh-keygen -t ed25519-sk -O verify-required -O application=ssh:fennec-release -C "fennec release, YubiKey 1" -f ~/.ssh/fennec_release_1
 ```
 
-That's one for each YubiKey. The file it writes is only a handle: the key itself stays on the device. The paper key, on a machine that's never online:
+That's one for each YubiKey. The file it writes is only a handle: the key itself stays on the device. `-O verify-required` has it ask for its PIN as well as a touch, and say so in each signature: the launcher takes a hardware key's signature only when it says both, so a key made without it signs nothing the launcher takes. The paper key, on a machine that's never online:
 
 ```bash
 ssh-keygen -t ed25519 -C "fennec release, paper" -f fennec_release_paper

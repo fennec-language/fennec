@@ -692,7 +692,9 @@ export error PoolError:
 ## time by `take()`: `with pool[Db](size=10, open=() => connected(net))? as dbs:`. One value is
 ## opened now, so a pool that can't open any fails here, and the rest when they're first needed.
 ## Given `first`, an open value, the pool starts with it rather than opening one. A borrower
-## waits up to `wait` for one to come free, first come first served. A block that
+## waits up to `wait` for one to come free, first come first served, and only time a value could
+## come free counts: the pool's tasks have all started before it's lent, and a value that came
+## free in time is the borrower's, however slowly it's handed over. A block that
 ## fails or crashes hands its value back to be `reset()`, and one that can't be reset is closed
 ## and opened again when it's next needed, so the pool never shrinks. Values a task gives back are
 ## lent again in the order it gave them back; which value a `take()` gets while other tasks are
@@ -725,10 +727,13 @@ export def pool[T: Pooled, E: Worded](
     if started is None:
         started = opened(open)?
     begun = started else fail PoolError.Closed
-    with channel[PoolNote[T]](size=size * 4 + 16) as notes:
+    with channel[PoolNote[T]](size=size * 4 + 16) as notes, channel[Lent[T]](size=1) as all_started:
         inbox = notes.inbox()
         sender = notes.sender()
         with launch(() => run_pool(0, inbox, sender, size, open, begun)?)?:
+            # Lent once every keeper has said hello, so no borrower asks before the pool can answer.
+            told(sender, PoolNote[T](kind=STARTED, reply=all_started.sender()))
+            _ = all_started.receive()
             made = Pool[T](_notes=sender, _wait=wait)
             lend made except:
                 told(sender, PoolNote[T](kind=STOP))
@@ -821,15 +826,25 @@ export struct Pool[T]:
         with channel[Lent[T]](size=1) as reply:
             wanted = PoolNote[T](kind=WANT, reply=reply.sender())
             self._notes.send(wanted) except Closed(): fail .Closed
-            answered = reply.receive_within(waiting) except why:
-                gave_up[T](self._notes, reply, waiting)
-                fail .Timeout(waited=why.waited)
+            answered = self._lent_within(reply, waiting)?
             lent = answered else fail .Closed
             if lent.failure != "": fail .Open(reason=lent.failure)
             value = lent.value else fail .Closed
             back = lent.back else fail .Closed
             return Borrowed[T](value=value, _back=back, _notes=self._notes, _keeper=lent.keeper)
         fail .Closed
+
+    ## What a borrower is lent on `reply` within `wait`, or `None` once `reply` is closed. One that
+    ## gets nothing in time gives up, and fails with `Timeout` only when no value came free in
+    ## time. A value that came free in time is its own, however slowly it's handed over: a
+    ## `take(wait=10ms)` just after one was given back timed out on a busy Windows runner, as the
+    ## ask went from the borrower to the dispatcher to the keeper and back (main's Windows run,
+    ## 2026-12-02).
+    def _lent_within(self, reply: Channel[Lent[T]], wait: Duration) -> Lent[T]? fails PoolError:
+        answered = reply.receive_within(wait) except why:
+            late = gave_up[T](self._notes, reply) else fail .Timeout(waited=why.waited)
+            return late
+        return answered
 
 ## A value `Pool.borrowed()` gave, until it's given back.
 ##
@@ -916,17 +931,17 @@ struct Lent[T]:
     keeper = 0
 
 ## Tells the dispatcher a borrower gave up waiting, then takes the one answer its `reply` still
-## gets: word that it was dropped from the queue, or a value a keeper lent it meanwhile, which goes
-## straight back. So a reply is never left with a value no one takes, and no keeper waits on a
-## borrower that's gone. It waits for that answer no longer than `wait` again: a keeper that's
-## gone, as one whose task ended does, never sends one.
-def gave_up[T](notes: Sender[PoolNote[T]], reply: Channel[Lent[T]], wait: Duration):
-    notes.send(PoolNote[T](kind=GAVE_UP, reply=reply.sender())) except Closed(): return
-    answered: Lent[T]? = reply.receive_within(wait) except Timeout(): None
-    late = answered else return
-    back = late.back else return
-    value = late.value else return
-    handed_back[T](back, notes, late.keeper, Given[T](value=value, succeeded=True))
+## gets. Word that it was dropped from the queue, as none came free while it waited, is `None`.
+## Otherwise the dispatcher sent it a keeper before it heard the borrower give up, so a value came
+## free in time, and what that keeper lends is the borrower's. It waits for that answer as long as
+## it takes, since the dispatcher answers every borrower that gives up, and a keeper it sent
+## lends: so a reply is never left with a value no one takes, and no keeper waits on a borrower
+## that's gone.
+def gave_up[T](notes: Sender[PoolNote[T]], reply: Channel[Lent[T]]) -> Lent[T]?:
+    notes.send(PoolNote[T](kind=GAVE_UP, reply=reply.sender())) except Closed(): return None
+    answered = reply.receive() else return None
+    if answered.dropped: return None
+    return answered
 
 ## A value given back to its keeper, and whether the block that had it succeeded.
 struct Given[T]:
@@ -956,6 +971,8 @@ EMPTY = 3
 STOP = 4
 ## A borrower gave up waiting.
 GAVE_UP = 5
+## The pool waits to hear that every keeper has started.
+STARTED = 6
 
 ## What `open` gives, or its failure as a `PoolError`.
 def opened[T, E: Worded](open: () -> T fails E) -> T fails PoolError:
@@ -1044,6 +1061,7 @@ def run_pool[T: Pooled, E: Worded](
 ## value the pool opened, and counts as open before its hello comes: the first borrower to ask
 ## then waits for it, rather than going to a keeper that would open another, as which of the
 ## keepers' hellos and the first borrower's ask comes first isn't promised.
+## It tells the pool once every keeper has said hello, and the pool is lent then.
 def dispatch[T](notes: Inbox[PoolNote[T]], size: int):
     mut keepers: dict[int, Sender[KeeperOrder[T]]] = {}
     mut open_free: list[int] = []
@@ -1052,10 +1070,14 @@ def dispatch[T](notes: Inbox[PoolNote[T]], size: int):
     # Who waits for keeper 0's open value until its hello comes, and whether it's still to come.
     mut for_first: Sender[Lent[T]]? = None
     mut first_to_come = True
+    # Who waits to hear that every keeper has started.
+    mut on_started: Sender[Lent[T]]? = None
     mut stopping = False
     for note in notes:
         if note.kind == STOP:
             stopping = True
+        elif note.kind == STARTED:
+            on_started = note.reply
         elif note.kind == WANT:
             reply = note.reply else continue
             if len(open_free) > 0:
@@ -1069,7 +1091,7 @@ def dispatch[T](notes: Inbox[PoolNote[T]], size: int):
         elif note.kind == GAVE_UP:
             gone = note.reply else continue
             # Still queued, it's dropped and told so. Otherwise a keeper was sent to it already,
-            # and lends it the value, which it gives straight back.
+            # and lends it the value, which the borrower keeps, as one came free in time.
             mut queued = -1
             for at, wanted in enumerate(waiting):
                 if wanted._channel == gone._channel:
@@ -1100,6 +1122,10 @@ def dispatch[T](notes: Inbox[PoolNote[T]], size: int):
                 empty_free.append(keeper)
             else:
                 open_free.append(keeper)
+        # Every keeper has started, so the pool can answer: whoever waits to hear it is told, once.
+        if len(keepers) == size and on_started is not None:
+            told(on_started, Lent[T](value=None, back=None, failure=""))
+            on_started = None
         # Every keeper has to have started to be told to stop.
         if stopping and len(keepers) == size:
             for _, orders in keepers.items():

@@ -1701,23 +1701,42 @@ fn the_references_are_written_and_a_stale_decision_fails() {
 /// held to failing, so one that starts running is taken off.
 const TOUR_SAMPLES_WAITING: &[(&str, u32)] = &[(r#"scores.get("red").get("vex") else 0"#, 2913)];
 
-/// The tour says every sample not marked planned compiles, so each one is checked as it's shown.
-/// One with a `main` is run too, where LLVM is here, and has to end well with nothing for the
-/// linter to fail on: a reader runs what the page shows. A server, which listens until it's
-/// stopped, is only checked.
+/// The tour says every sample not marked planned compiles, so each one is checked as it's shown,
+/// in the formatter's style. Where LLVM is here each is run too, as a reader would: one with a
+/// `main` as it is, one with tests by `fennec test`, and any other with the `main` in a
+/// `<!-- runs as:` comment right above it, hidden where the page is read, which runs after the
+/// sample's own lines. Each has to end well with nothing for the linter to fail on. A server,
+/// which listens until it's stopped, is only checked.
 #[test]
-fn every_tour_sample_not_marked_planned_compiles_and_each_main_runs() {
+fn every_tour_sample_not_marked_planned_compiles_and_runs() {
     let tour = std::fs::read_to_string(repo().join("site/src/pages/tour.md")).unwrap();
     let dir = scratch("tour").unwrap();
     let runs = crate::llvm::ready();
     let mut checked = 0;
     let mut ran = 0;
+    let mut runs_as: Option<(usize, Vec<&str>)> = None;
     let mut lines = tour.lines().enumerate();
     while let Some((at, line)) = lines.next() {
-        let Some(info) = line.strip_prefix("```fennec") else { continue };
+        if line == "<!-- runs as:" {
+            let main = lines.by_ref().map(|(_, line)| line).take_while(|line| *line != "-->").collect();
+            runs_as = Some((at + 1, main));
+            continue;
+        }
+        let Some(info) = line.strip_prefix("```fennec") else {
+            if let Some((comment, _)) = runs_as {
+                panic!("the tour's `<!-- runs as:` comment at line {comment} isn't right above a sample");
+            }
+            continue;
+        };
         let sample: Vec<&str> =
             lines.by_ref().map(|(_, line)| line).take_while(|line| !line.starts_with("```")).collect();
+        let main = runs_as.take().map(|(_, main)| main);
         if info.contains("planned") {
+            assert!(
+                main.is_none(),
+                "the tour's planned sample at line {} has a `<!-- runs as:` main",
+                at + 2
+            );
             continue;
         }
         let name = format!("line_{}.fen", at + 2);
@@ -1729,50 +1748,165 @@ fn every_tour_sample_not_marked_planned_compiles_and_each_main_runs() {
             at + 2,
             text(&output.stderr)
         );
+        let output = fennec_in(&dir, &["fmt", "--check", &name], "").unwrap();
+        assert!(
+            output.status.success(),
+            "the tour's sample at line {} isn't in the formatter's style: `fennec fmt` it\n{}",
+            at + 2,
+            text(&output.stdout) + &text(&output.stderr)
+        );
         checked += 1;
         let has_main = sample.iter().any(|line| line.starts_with("def main("));
-        if !runs || !has_main || sample.iter().any(|line| line.contains("net.listen(")) {
+        let has_tests = sample.iter().any(|line| line.starts_with("test \""));
+        if sample.iter().any(|line| line.contains("net.listen(")) {
             continue;
         }
-        let output = fennec_in(&dir, &["run", "--no-test", &name], "").unwrap();
-        let said = text(&output.stderr);
-        let waiting = TOUR_SAMPLES_WAITING
-            .iter()
-            .find(|(shown, _)| sample.iter().any(|line| line.contains(shown)))
-            .map(|(_, issue)| issue);
-        if let Some(issue) = waiting {
-            assert!(
-                !output.status.success(),
-                "the tour's sample at line {} runs now: take #{issue} off TOUR_SAMPLES_WAITING",
-                at + 2
-            );
-            continue;
-        }
-        assert!(output.status.success(), "the tour's sample at line {} doesn't run:\n{said}", at + 2);
         assert!(
-            !said.contains("(`fennec lint` fails on this)"),
-            "the tour's sample at line {} has something the linter fails on:\n{said}",
+            has_main || has_tests || main.is_some(),
+            "the tour's sample at line {} has no `main` and no tests: give it a `<!-- runs as:` main",
             at + 2
         );
-        ran += 1;
+        if !runs {
+            continue;
+        }
+        if let Some(main) = main {
+            assert!(!has_main, "the tour's sample at line {} has a `main` and a `<!-- runs as:` one", at + 2);
+            let program = format!("{}\n\n{}\n", sample.join("\n"), main.join("\n"));
+            std::fs::write(dir.join(&name), program).unwrap();
+        }
+        if tour_sample_runs(&dir, &name, &sample, has_tests).unwrap() {
+            ran += 1;
+        }
     }
     std::fs::remove_dir_all(&dir).unwrap();
     assert!(checked > 30, "found only {checked} samples in the tour");
-    assert!(!runs || ran > 25, "ran only {ran} of the tour's samples");
+    assert!(!runs || ran > 40, "ran only {ran} of the tour's samples");
 }
 
-/// The front page's program is the first Fennec most visitors read, and each other page of the
-/// site shows samples too: each compiles as it's shown, as the tour's do, unless marked planned.
+/// The text the front page shows in a terminal right after `$ {command}`, up to the next prompt or
+/// the end of the block, as a reader sees it: its HTML tags taken off and its `&gt;` and the
+/// like read back.
+fn front_page_shows(front: &str, command: &str) -> Option<String> {
+    let after = front.split(&format!("<span class=\"c\">{command}</span>\n")).nth(1)?;
+    let shown = after.split("</pre>").next()?.split("<span class=\"p\">$</span>").next()?;
+    let mut text = String::new();
+    let mut in_tag = false;
+    for letter in shown.chars() {
+        match letter {
+            '<' => in_tag = true,
+            '>' if in_tag => in_tag = false,
+            _ if !in_tag => text.push(letter),
+            _ => {}
+        }
+    }
+    Some(text.replace("&gt;", ">").replace("&lt;", "<").replace("&amp;", "&").trim_end().to_owned())
+}
+
+/// Runs the tour's sample written to `name`, by `fennec test` if it has tests, and says whether it
+/// ran. One on `TOUR_SAMPLES_WAITING` is held to failing instead; any other has to end well, with
+/// nothing the linter fails on.
+fn tour_sample_runs(dir: &Path, name: &str, sample: &[&str], has_tests: bool) -> std::io::Result<bool> {
+    let command = if has_tests { ["test", "--all", name] } else { ["run", "--no-test", name] };
+    let output = fennec_in(dir, &command, "")?;
+    let said = text(&output.stdout) + &text(&output.stderr);
+    let waiting = TOUR_SAMPLES_WAITING
+        .iter()
+        .find(|(shown, _)| sample.iter().any(|line| line.contains(shown)))
+        .map(|(_, issue)| issue);
+    if let Some(issue) = waiting {
+        assert!(
+            !output.status.success(),
+            "the tour's sample {name} runs now: take #{issue} off TOUR_SAMPLES_WAITING"
+        );
+        return Ok(false);
+    }
+    assert!(output.status.success(), "the tour's sample {name} doesn't run:\n{said}");
+    assert!(
+        !said.contains("(`fennec lint` fails on this)"),
+        "the tour's sample {name} has something the linter fails on:\n{said}"
+    );
+    Ok(true)
+}
+
+/// The front page's samples are the first Fennec most visitors read. Each in `const samples`
+/// compiles as it's shown, and where the page shows one run or checked, it prints what the page
+/// says. `caps` is a kit's `main.fen` that imports another kit, so it's left to the kit tests;
+/// `dice` takes its seed from the machine, so only that it runs is held.
 #[test]
-fn the_sites_front_page_program_and_every_pages_sample_compile() {
-    let pages = repo().join("site/src/pages");
-    let front = std::fs::read_to_string(pages.join("index.astro")).unwrap();
+fn every_front_page_sample_compiles_and_prints_what_the_page_shows() {
+    let front = std::fs::read_to_string(repo().join("site/src/pages/index.astro")).unwrap();
     let program = front
         .split("const program = `")
         .nth(1)
         .and_then(|rest| rest.split("`;").next())
         .expect("the front page has its program in `const program`");
-    let mut samples = vec![("index.astro".to_owned(), program.to_owned())];
+    let block = front
+        .split("const samples = {\n")
+        .nth(1)
+        .and_then(|rest| rest.split("\n};").next())
+        .expect("the front page has its samples in `const samples`");
+    let mut samples: Vec<(&str, String)> = Vec::new();
+    let mut lines = block.lines();
+    while let Some(line) = lines.next() {
+        let (name, first) = line.trim().split_once(": ").expect("each sample starts `name: `");
+        if first == "program," {
+            samples.push((name, program.to_owned()));
+            continue;
+        }
+        let first = first.strip_prefix('`').expect("a sample is a template string");
+        let mut code = vec![first.to_owned()];
+        while !code.last().is_some_and(|last| last.ends_with("`,")) {
+            code.push(lines.next().expect("a sample ends with a backtick").to_owned());
+        }
+        let last = code.pop().unwrap();
+        code.push(last.trim_end_matches("`,").to_owned());
+        samples.push((name, code.join("\n").replace("\\`", "`")));
+    }
+    assert!(samples.len() >= 6, "found only {} samples on the front page", samples.len());
+    let dir = scratch("front").unwrap();
+    let runs = crate::llvm::ready();
+    for (name, code) in &samples {
+        if *name == "caps" {
+            continue;
+        }
+        let file = format!("{name}.fen");
+        std::fs::write(dir.join(&file), format!("{code}\n")).unwrap();
+        let checked = fennec_in(&dir, &["check", &file], "").unwrap();
+        if let Some(shown) = front_page_shows(&front, &format!("fennec check {file}")) {
+            let said = text(&checked.stderr);
+            assert!(
+                said.trim_end().starts_with(&shown),
+                "the front page shows `fennec check {file}` saying\n{shown}\nbut it says\n{said}"
+            );
+            continue;
+        }
+        assert!(
+            checked.status.success(),
+            "the front page's `{name}` doesn't compile:\n{}",
+            text(&checked.stderr)
+        );
+        if !runs {
+            continue;
+        }
+        let output = fennec_in(&dir, &["run", "--no-test", &file], "").unwrap();
+        assert!(output.status.success(), "the front page's `{name}` doesn't run:\n{}", text(&output.stderr));
+        if let Some(shown) = front_page_shows(&front, &format!("fennec run {file}")) {
+            assert_eq!(
+                text(&output.stdout).trim_end(),
+                shown,
+                "the front page's `{name}` prints something else"
+            );
+        }
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// Each other page of the site shows samples too: each compiles as it's shown, as the tour's do,
+/// unless marked planned.
+#[test]
+fn every_pages_sample_compiles() {
+    let pages = repo().join("site/src/pages");
+    let mut samples = Vec::new();
     let mut names: Vec<String> = std::fs::read_dir(&pages)
         .unwrap()
         .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
@@ -1806,7 +1940,7 @@ fn the_sites_front_page_program_and_every_pages_sample_compile() {
         );
     }
     std::fs::remove_dir_all(&dir).unwrap();
-    assert!(samples.len() > 3, "found only {} samples on the site", samples.len());
+    assert!(samples.len() >= 3, "found only {} samples on the site's pages", samples.len());
 }
 
 /// The language page is the source of truth, so every block of Fennec on it is checked. A whole
@@ -3557,7 +3691,9 @@ fn lint_reports_and_fix_fixes_and_hints_dont_fail() {
 
 /// Every hint a lint shows has a place in the program's text. What the compiler writes in for
 /// a `with launch` that runs a function that may fail has none, and it isn't the program's to
-/// change, so it isn't shown, as the standard library's isn't.
+/// change, so it isn't shown, as the standard library's isn't. A function holding a `with` is
+/// still the program's, so its own code is hinted: the f-string before `with launch`, and
+/// `main`'s, around `with net.listen`.
 #[test]
 fn every_lint_hint_has_a_place_in_the_program() {
     let dir = scratch("lint-hint-places").unwrap();
@@ -3570,6 +3706,7 @@ def greets(conn: Connection) fails NetError:
     conn.write(\"hello\\n\")?
 
 def launches(conn: Connection) fails NetError | Crashed:
+    conn.write(f\"launching {conn.peer}\\n\")?
     with launch(() => greets(conn)?, stop_after=100ms)?:
         conn.write(\"served\\n\")?
 
@@ -3590,9 +3727,17 @@ def main(net: Net, stdout: Stdout) -> int:
     std::fs::remove_dir_all(&dir).unwrap();
     let shown = text(&hinted.stdout);
     assert!(hinted.status.success(), "{}", text(&hinted.stderr));
-    let serving = "allocates: this f-string may allocate; this runs each time `main` calls it from a loop";
+    let from_main = "this runs each time `main` calls it from a loop";
+    let each_pass = "this runs on every pass of its loop";
     let hints: Vec<&str> = shown.lines().filter(|line| line.starts_with("hint: ")).collect();
-    assert_eq!(hints, [format!("hint: {path}:12:16: {serving}")], "{shown}");
+    let said = [
+        format!("hint: {path}:19:30: allocates: the call to `NetError.message` may allocate; {each_pass}"),
+        format!("hint: {path}:21:30: allocates: the call to `NetError.message` may allocate; {each_pass}"),
+        format!("hint: {path}:8:16: allocates: this f-string may allocate; {from_main}"),
+        format!("hint: {path}:9:17: allocates: this closure may allocate; {from_main}"),
+        format!("hint: {path}:13:16: allocates: this f-string may allocate; {from_main}"),
+    ];
+    assert_eq!(hints, said, "{shown}");
 }
 
 /// `fennec fix` makes the fixes of what `fennec check` refuses, the same-typed arguments side by
@@ -7939,10 +8084,13 @@ fn a_build_the_daemon_finds_wrong_later_is_taken_back() {
 /// while no cleanup has taken anything. Gone anyway, as deleted by hand, the link finds that and
 /// the build writes every unit again, saying so. A cleanup that took anything is counted, and
 /// the next build looks for every object again, writing only the units whose objects are gone.
+/// Only the daemon that made the last build knows its objects: one started since looks for every
+/// one, as after a cleanup. So one daemon serves every build here, and the test says so if not.
 #[cfg(unix)]
 #[test]
 fn a_daemon_build_knows_its_objects_till_a_cleanup_takes_any() {
     let (folder, kit, home) = small_kit("known-objects").unwrap();
+    let _stopped = DaemonsStopped { home: &home };
     let manifest =
         format!("name = \"demo\"\nversion = \"0.1.0\"\nfennec = \"{}\"\n", env!("CARGO_PKG_VERSION"));
     std::fs::write(kit.join("kit.toml"), manifest).unwrap();
@@ -7953,11 +8101,11 @@ fn a_daemon_build_knows_its_objects_till_a_cleanup_takes_any() {
         );
         std::fs::write(kit.join("src/main.fen"), source).unwrap();
         let mut command = crate::executables::fennec_command();
-        command.args(["run", "."]).current_dir(&kit).env("FENNEC_HOME", &home);
-        command.env("FENNEC_DAEMON_IDLE", "30").env_remove("CI").env_remove("FENNEC_NO_DAEMON");
-        // A test's own daemons, which start for a Fennec folder in the temp folder.
-        command.env("FENNEC_DAEMONS", crate::executables::daemons_of(&home));
-        let ran = command.output().unwrap();
+        let ran = daemons_may_serve(&mut command, &home, DAEMON_IDLE)
+            .args(["run", "."])
+            .current_dir(&kit)
+            .output()
+            .unwrap();
         assert_eq!(ran.status.code(), Some(0), "{}", text(&ran.stderr));
         assert!(text(&ran.stdout).ends_with(&format!("6\n{printed}\n")), "{}", text(&ran.stdout));
         text(&ran.stderr)
@@ -7983,7 +8131,23 @@ fn a_daemon_build_knows_its_objects_till_a_cleanup_takes_any() {
         (found, root)
     };
     let said = "wrote every function again";
+    // The daemon serving, and how many requests it has served, as `fennec daemon status` says.
+    let serving = || {
+        let status = text(&with_daemon(&kit, &home, DAEMON_IDLE, &["daemon", "status"]).unwrap().stdout);
+        let process = status
+            .split_once("process ")
+            .and_then(|(_, rest)| rest.split_once(','))
+            .map(|(id, _)| id.to_owned());
+        (process, status)
+    };
     build(1);
+    // A daemon that has served one request goes after a minute with nothing to do, whatever
+    // `FENNEC_DAEMON_IDLE` says: under two gates, the one that made the first build went before
+    // the second, at 30 seconds, and the one started then didn't know the objects. A second
+    // request has it wait `DAEMON_IDLE`.
+    with_daemon(&kit, &home, DAEMON_IDLE, &["dev", "changes"]).unwrap();
+    let (first, status) = serving();
+    assert!(first.is_some() && status.contains("2 requests served"), "{status}");
     // Gone by hand, with no cleanup counted: the link finds it, and every unit is written again.
     let (gone, root) = objects();
     assert!(!gone.is_empty(), "no objects in the cache");
@@ -7991,6 +8155,8 @@ fn a_daemon_build_knows_its_objects_till_a_cleanup_takes_any() {
         std::fs::remove_file(object).unwrap();
     }
     let stderr = build(2);
+    let (second, status) = serving();
+    assert_eq!(second, first, "the daemon that made the first build went before the second: {status}");
     assert!(stderr.contains(said), "{stderr}");
     // Gone with a cleanup counted: every object is looked for, and only the missing ones written.
     let (gone, _) = objects();
@@ -8003,7 +8169,7 @@ fn a_daemon_build_knows_its_objects_till_a_cleanup_takes_any() {
     std::fs::write(root.join("removals"), next.to_string()).unwrap();
     let stderr = build(3);
     assert!(!stderr.contains(said), "{stderr}");
-    with_daemon(&kit, &home, "30", &["daemon", "stop"]).unwrap();
+    with_daemon(&kit, &home, DAEMON_IDLE, &["daemon", "stop"]).unwrap();
     assert!(stops(&kit, &home), "the daemon didn't stop");
     std::fs::remove_dir_all(folder.join("kit")).unwrap();
 }
@@ -8042,7 +8208,7 @@ fn with_picked_checking(
     std::fs::write(kit.join("src/main.fen"), source)?;
     let mut command = crate::executables::fennec_command();
     command.args(args).current_dir(kit).env("FENNEC_HOME", home);
-    command.env("FENNEC_DAEMON_IDLE", "30").env("FENNEC_CHECK_WHOLE", "0");
+    command.env("FENNEC_DAEMON_IDLE", DAEMON_IDLE).env("FENNEC_CHECK_WHOLE", "0");
     command.env("FENNEC_KEPT_ANALYSIS_RULE_OFF", "ranges").env_remove("CI").env_remove("FENNEC_NO_DAEMON");
     command.env("FENNEC_DAEMONS", crate::executables::daemons_of(home));
     if checking {
@@ -8094,7 +8260,7 @@ fn a_kept_analysis_found_wrong_after_the_build_is_reported_and_let_go_of() {
     // `picked`'s analysis, kept for 2, is used for -2: the check after the build finds it, even
     // with the daemon stopped at once.
     assert_eq!(with_picked(&kit, &home, &build, -2).unwrap().0, Some(0));
-    with_daemon(&kit, &home, "30", &["daemon", "stop"]).unwrap();
+    with_daemon(&kit, &home, DAEMON_IDLE, &["daemon", "stop"]).unwrap();
     assert!(stops(&kit, &home), "the daemon didn't stop");
     assert!(kept_analysis_reported(&home, false), "the daemon ended without checking the build");
     // A release build of the same files, in a new daemon, says so.

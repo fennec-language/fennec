@@ -193,9 +193,7 @@ impl Walk<'_> {
                 .with_help("pass the failure up with `?`: `fennec fix` makes this change")
                 .with_fix(end, "?");
         }
-        said.with_help(
-            "handle the failure with `except why:`, give a value for the cases it fails with, as `x = f() except Missing(): 0`, or pass it up with `?` from a function that says `fails`",
-        )
+        said.with_help(handle_it(expr, self.typed.expr(expr.span)))
     }
 
     /// Whether `?` can pass a failure of type `error` up from here.
@@ -225,6 +223,37 @@ fn names<'a>(written: &'a TypeExpr, found: &mut Vec<&'a str>) {
     } else {
         found.push(written.name.as_str());
     }
+}
+
+/// What to do with the failure of `expr`, of type `ty`, said with the call and what it fails
+/// with, as `fs.write_text` and `IoError`, and offering a value in its place only when it gives one.
+pub(crate) fn handle_it(expr: &Expr, ty: Option<&Type>) -> String {
+    let called = match &expr.kind {
+        ExprKind::Call { callee, .. } => fennec_syntax::short_text(callee),
+        _ => None,
+    };
+    let Some(Type::Result(value, error)) = ty else {
+        return "pass the failure up with `?` from a function that says `fails`, or handle it with `except why:` and a block that uses `why`".to_owned();
+    };
+    let error = match error.as_ref() {
+        Type::Errors(names) => Some(names.join(" | ")),
+        other => other.source(),
+    };
+    let (what, fails) = match (called, error) {
+        (Some(called), Some(error)) => {
+            (format!("`{called}` can fail with `{error}`: "), format!("`fails {error}`"))
+        }
+        (None, Some(error)) => (format!("this can fail with `{error}`: "), format!("`fails {error}`")),
+        _ => (String::new(), "`fails`".to_owned()),
+    };
+    let instead = if matches!(value.as_ref(), Type::Unit) {
+        ""
+    } else {
+        ", or give a value in its place with `except`"
+    };
+    format!(
+        "{what}pass it up with `?` from a function that says {fails}, handle it with `except why:` and a block that uses `why`{instead}"
+    )
 }
 
 /// `_`, or a `_` given a name of its own before lowering.

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Tries `oracle-programs.sh` on a workspace of its own, with an oracle standing in that gives each
-# program the verdict its first line asks for. A program that agrees is counted against its floor;
+# program the verdict the test gives it. A program that agrees is counted against its floor;
 # one that differs fails unless `oracle-differs.txt` names it, and one named that agrees is said
 # so, and one held back isn't compared; the oracle stopping fails anywhere; a program the checker
 # refuses is only tallied, a pinned output beside it or not; a program that gives no verdict
@@ -19,35 +19,27 @@ fail() {
 root="$work/root"
 fixtures="$root/crates/fennec/tests/fixtures"
 mkdir -p "$fixtures/ranged" "$root/crates/thing/tests"
-program() {
-  printf '# want: %s\ndef main(stdout: Stdout):\n    stdout.print("hi")\n' "$1"
+# The verdict the stand-in oracle gives each program, by its file's name, a line each.
+want() {
+  grep -v "^$1 " "$work/wants" > "$work/wants.new" 2> /dev/null
+  echo "$1 $2" >> "$work/wants.new"
+  mv "$work/wants.new" "$work/wants"
 }
-program agrees > "$fixtures/agreeing.fen"
-program agrees > "$fixtures/ranged/agreeing_too.fen"
-program "doesn't check: a reason" > "$fixtures/refused.fen"
-program "not modeled: the network" > "$fixtures/network.fen"
-program "the oracle stopped" > "$fixtures/held.fen"
-cat > "$root/crates/thing/tests/things.rs" << 'EOF'
-// "# want: agrees\ndef main(stdout: Stdout):\n" in a comment is no program.
-#[test]
-fn one_that_agrees() {
-    run("# want: agrees\ndef main(stdout: Stdout):\n    stdout.print(\"one\")\n");
+# A fixture, a copy of `greets.fen` (as no script holds Fennec inline), given its verdict.
+fixture() {
+  cp "$programs/greets.fen" "$fixtures/$1"
+  want "$(basename "$1")" "$2"
 }
-
-#[test]
-fn two_that_differ() {
-    run("# want: differs\ndef main(stdout: Stdout):\n    stdout.print(\"two\")\n");
-    run(r#"# want: differs
-def main(stdout: Stdout):
-    stdout.print("three")
-"#);
-}
-
-#[test]
-fn a_template() {
-    run(&format!("# want: agrees\ndef main(stdout: Stdout):\n    stdout.print({{}})\n", 1));
-}
-EOF
+programs="$here/../programs"
+fixture agreeing.fen agrees
+fixture ranged/agreeing_too.fen agrees
+fixture refused.fen "doesn't check: a reason"
+fixture network.fen "not modeled: the network"
+fixture held.fen "the oracle stopped"
+cp "$programs/oracle-programs/things.rs" "$root/crates/thing/tests/things.rs"
+want thing__things__one_that_agrees.fen agrees
+want thing__things__two_that_differ.fen differs
+want thing__things__two_that_differ-2.fen differs
 cat > "$work/differs.txt" << 'EOF'
 # A comment.
 tests/thing__things__two_that_differ.fen | it prints the time
@@ -59,13 +51,13 @@ cat > "$work/floors.txt" << 'EOF'
 oracle-programs/fixtures 2 programs
 oracle-programs/tests    1 programs
 EOF
-# The stand-in oracle: `compare --verdict FILE --fennec FENNEC PATH`, writing what PATH's first
-# line asks for, or nothing for `none`.
-cat > "$work/oracle" << 'EOF'
+# The stand-in oracle: `compare --verdict FILE --fennec FENNEC PATH`, writing the verdict
+# `wants` gives PATH's file, or nothing for `none`.
+cat > "$work/oracle" << EOF
 #!/usr/bin/env bash
-file=$3 path=$6
-want=$(head -n 1 "$path" | sed 's/^# want: //')
-[ "$want" = none ] || echo "$want" > "$file"
+file=\$3 name=\$(basename "\$6")
+verdict=\$(sed -n "s/^\$name //p" "$work/wants")
+[ "\$verdict" = none ] || echo "\$verdict" > "\$file"
 EOF
 printf '#!/bin/sh\n' > "$work/fennec"
 chmod +x "$work/oracle" "$work/fennec"
@@ -100,25 +92,25 @@ grep -q '^::error::tests/thing__things__two_that_differ.fen: the compiled progra
   || fail "an unlisted difference wasn't named: $(cat "$work/said")"
 mv "$work/differs.txt.bak" "$work/differs.txt"
 
-program "doesn't check: a reason" > "$fixtures/refused.fen"
-program agrees > "$fixtures/refused.out"
+want refused.fen "doesn't check: a reason"
+cp "$programs/greets.fen" "$fixtures/refused.out"
 compare || fail "a fixture with a pinned output that doesn't check failed: $(cat "$work/said")"
 rm "$fixtures/refused.out"
 
-program "the oracle stopped" > "$fixtures/network.fen"
+want network.fen "the oracle stopped"
 compare
 [ $? -eq 1 ] || fail "the oracle stopping passed"
 grep -q '^::error::fixtures/network.fen: the oracle itself stopped' "$work/said" || fail "it wasn't named: $(cat "$work/said")"
 grep -q '^- fixtures/network.fen: the oracle itself stopped' "$work/out/oracle-programs.md" \
   || fail "the report doesn't say what failed: $(cat "$work/out/oracle-programs.md")"
 
-program none > "$fixtures/network.fen"
+want network.fen "none"
 compare
 [ $? -eq 1 ] || fail "a program with no verdict passed"
 grep -qx 'fixtures/network.fen: no verdict' "$work/out/verdicts.txt" || fail "no verdict wasn't said: $(cat "$work/out/verdicts.txt")"
-program "not modeled: the network" > "$fixtures/network.fen"
+want network.fen "not modeled: the network"
 
-program "not modeled: the network" > "$fixtures/agreeing.fen"
+want agreeing.fen "not modeled: the network"
 compare
 [ $? -eq 1 ] || fail "fixtures under their floor passed"
 grep -q '^::error::oracle-programs/fixtures did 1 programs, under its floor of 2' "$work/said" \

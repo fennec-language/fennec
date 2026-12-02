@@ -267,7 +267,7 @@ fn file_system_methods_give_back_their_types() {
         ]
     );
     let program = "def main(stdout: Stdout, fs: Fs):\n    stdout.print(fs.list_dir())";
-    assert_eq!(problems(program), ["`list_dir` was called with the wrong arguments @ fs.list_dir()"]);
+    assert_eq!(problems(program), ["`list_dir` takes 1 argument, but this gives it 0 @ fs.list_dir()"]);
 }
 
 #[test]

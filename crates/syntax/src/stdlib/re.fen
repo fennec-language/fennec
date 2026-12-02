@@ -65,6 +65,17 @@ export struct Match:
     groups: list[str?]
 
     ## Group `n`'s text: 0 for the whole match.
+    ##
+    ## ```fennec
+    ## from std.re import Regex
+    ##
+    ## found = Regex(r"(\d+)-(\d+)(x)?").search("pages 12-15")
+    ## if found is not None:
+    ##     stdout.print(found[0], found[1], found[2], found[3])
+    ## ```
+    ## ```output
+    ## 12-15 12 15 None
+    ## ```
     def [](self, n: int) -> str?:
         if n == 0: return self.text
         return self.groups[n - 1]

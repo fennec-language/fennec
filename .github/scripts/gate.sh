@@ -402,7 +402,9 @@ oracle_agrees() {
 #   git's own, as on CI's runners.
 quick() {
   local failed=0 program said="$logs/quick.txt"
-  if ! ./target/debug/fennec fmt --check examples crates/syntax/src/stdlib bench; then
+  # Not `examples/errors`: some of those don't parse on purpose, and `--check` fails on a file it
+  # skips. `fennec-fmt`'s own test holds each one that parses to the formatter.
+  if ! ./target/debug/fennec fmt --check examples/*.fen examples/projects examples/proof crates/syntax/src/stdlib bench; then
     echo "fennec fmt --check" >> "$names"
     failed=1
   fi

@@ -960,15 +960,93 @@ def main(stdout: Stdout, fs: Fs):
     stdout.print(fs.exists("saves")?, fs.list_dir(".")?)
 "#;
 
+/// The examples are formatted, as the gate and CI check them: all but `examples/errors`, where
+/// some don't parse on purpose. `--check` fails on a file it skips, since it can't vouch for one it
+/// couldn't read as code, and says why (#3003); `fennec-fmt`'s own test holds each error example
+/// that parses to the formatter.
 #[test]
 fn fmt_check_passes_on_the_examples() {
-    let output = fennec(&["fmt", "--check", "examples"], "").unwrap();
+    let mut paths: Vec<String> = std::fs::read_dir(repo().join("examples"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.extension().is_some_and(|extension| extension == "fen"))
+        .map(|path| path.strip_prefix(repo()).unwrap().display().to_string())
+        .collect();
+    paths.extend(["examples/projects".to_owned(), "examples/proof".to_owned()]);
+    let args: Vec<&str> = ["fmt", "--check"].into_iter().chain(paths.iter().map(String::as_str)).collect();
+    let output = fennec(&args, "").unwrap();
     assert!(output.status.success(), "{}{}", text(&output.stdout), text(&output.stderr));
     assert!(text(&output.stdout).ends_with(" files, all formatted\n"), "{}", text(&output.stdout));
-    assert!(text(&output.stderr).contains("raise.fen: it doesn't parse (2:5: Fennec doesn't have `raise`)"));
+    let errors = fennec(&["fmt", "--check", "examples/errors"], "").unwrap();
+    assert_eq!(errors.status.code(), Some(1), "{}", text(&errors.stderr));
+    let said = text(&errors.stderr);
     assert!(
-        text(&output.stderr).contains("tab_inside_line.fen: it doesn't parse (2:12: tabs aren't allowed)")
+        said.contains(
+            "raise.fen: it doesn't parse (2:5: Fennec doesn't have `raise`); `fennec check` says more"
+        ),
+        "{said}"
     );
+    assert!(said.contains("tab_inside_line.fen: it doesn't parse (2:12: tabs aren't allowed)"), "{said}");
+    assert!(
+        said.contains("files don't parse, so formatting can't be checked; `fennec check` says why"),
+        "{said}"
+    );
+    assert!(text(&errors.stdout).contains(" skipped\n"), "{}", text(&errors.stdout));
+}
+
+/// A file that doesn't parse is counted apart, as neither formatted nor found formatted, and
+/// `--check` fails on it: "3 files formatted, 0 changed" and exit 0 were said of one it skipped
+/// (#3003). `fennec fix` makes a file indented with tabs alone indented with four spaces each,
+/// which a newcomer from Go meets first, and then it formats.
+#[test]
+fn fmt_counts_a_skipped_file_apart_and_fix_turns_leading_tabs_into_spaces() {
+    let dir = scratch("fmt-skipped").unwrap();
+    std::fs::write(dir.join("fine.fen"), "def main(stdout: Stdout):\n    stdout.print(1)\n").unwrap();
+    std::fs::write(dir.join("tabbed.fen"), "def main(stdout: Stdout):\n\tif True:\n\t\tstdout.print(2)\n")
+        .unwrap();
+    let folder = dir.to_str().unwrap();
+    let formatted = fennec(&["fmt", folder], "").unwrap();
+    assert!(formatted.status.success(), "{}", text(&formatted.stderr));
+    assert_eq!(text(&formatted.stdout), "2 files: 1 formatted, 0 changed, 1 skipped\n");
+    assert!(
+        text(&formatted.stderr)
+            .contains("tabbed.fen: it doesn't parse (2:1: tabs aren't allowed); `fennec check` says more")
+    );
+    let check = fennec(&["fmt", "--check", folder], "").unwrap();
+    assert_eq!(check.status.code(), Some(1));
+    assert_eq!(text(&check.stdout), "2 files: 1 formatted, 1 skipped\n");
+    assert!(text(&check.stderr).contains("1 file doesn't parse, so formatting can't be checked"));
+    let tabbed = dir.join("tabbed.fen");
+    let fixed = fennec(&["fix", tabbed.to_str().unwrap()], "").unwrap();
+    assert!(fixed.status.success(), "{}", text(&fixed.stderr));
+    assert_eq!(
+        std::fs::read_to_string(&tabbed).unwrap(),
+        "def main(stdout: Stdout):\n    if True:\n        stdout.print(2)\n"
+    );
+    assert!(fennec(&["fmt", "--check", folder], "").unwrap().status.success());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// `fennec fmt` writes a file beside the one it formats and renames it into place, so a full disk
+/// or a kill partway leaves the file as it was (#3003). It keeps the file's permissions and
+/// leaves nothing beside it.
+#[cfg(unix)]
+#[test]
+fn fmt_writes_over_a_file_whole_keeping_its_permissions() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let dir = scratch("fmt-whole").unwrap();
+    let file = dir.join("main.fen");
+    std::fs::write(&file, "def main(stdout:Stdout):\n  stdout.print(1)\n").unwrap();
+    std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o640)).unwrap();
+    assert!(fennec(&["fmt", file.to_str().unwrap()], "").unwrap().status.success());
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "def main(stdout: Stdout):\n    stdout.print(1)\n");
+    assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o640);
+    let names: Vec<String> = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(names, ["main.fen"]);
+    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 #[test]

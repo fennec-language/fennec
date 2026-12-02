@@ -182,7 +182,7 @@ const COMMANDS: &[Command] = &[
     Command {
         name: "fmt",
         lines: "  fennec fmt [path...]      format files in place: a kit, a folder or a .fen file
-  fennec fmt --check        list the files that aren't formatted, and fail if any aren't",
+  fennec fmt --check        list the files that aren't formatted, and fail if any aren't or any don't parse",
         options: &["--check"],
         valued: &[],
         needs: None,

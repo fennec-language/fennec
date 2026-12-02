@@ -12,6 +12,16 @@ use crate::{InstKind, LocalId, Operand, StructDef, Terminator, type_in};
 /// The help under a broken `where` rule where a value is made.
 const MADE: &str = "`where` rules are checked whenever a value is made";
 
+/// The one `shared` type std ships laid out as a `shared` value, behind a handle, as a program's
+/// are: `concurrent.Kept`, whose last copy going is what lets a channel's listener go (#2920). Its
+/// other `shared` types are resources, with no lock: structs like any other.
+const KEPT_AS_SHARED: &str = "Kept";
+
+/// Whether a struct's laid out as a `shared` value: a program's `shared` type, or std's `Kept`.
+pub(super) fn laid_out_shared(def: &fennec_syntax::TypeDef) -> bool {
+    def.shared && (!def.span.in_prelude() || def.name == KEPT_AS_SHARED)
+}
+
 /// The module's structs the IR can hold: not generic ones.
 pub(super) fn definitions(modules: &[&Module], signatures: &Signatures) -> Vec<StructDef> {
     let mut seen = HashSet::new();
@@ -24,8 +34,7 @@ pub(super) fn definitions(modules: &[&Module], signatures: &Signatures) -> Vec<S
         .filter(|def| seen.insert(def.name.as_str()))
         .filter_map(|def| {
             let found = signatures.structure(&def.name)?;
-            // One the standard library ships is a resource, with no lock: a struct like any other.
-            let shared = def.shared && !def.span.in_prelude();
+            let shared = laid_out_shared(def);
             Some(StructDef { name: def.name.clone(), fields: found.fields.clone(), shared })
         })
         .collect()
@@ -64,10 +73,8 @@ pub(super) fn add_copies(
         }
         for (name, copy) in waiting {
             if let Some(found) = signatures.structure(&copy.base) {
-                let shared = context
-                    .generic_types
-                    .get(copy.base.as_str())
-                    .is_some_and(|def| def.shared && !def.span.in_prelude());
+                let shared =
+                    context.generic_types.get(copy.base.as_str()).is_some_and(|def| laid_out_shared(def));
                 structs.push(StructDef { name, fields: concrete(&found.fields, &copy.subst), shared });
             } else if let Some(found) = signatures.enumeration(&copy.base) {
                 let cases = found

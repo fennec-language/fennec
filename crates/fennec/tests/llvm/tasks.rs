@@ -2019,6 +2019,54 @@ fn a_channel_to_every_listener() -> std::io::Result<()> {
     Ok(())
 }
 
+/// Many short-lived listeners of one channel to `.Every` that lives the whole run, each leaving its
+/// loop another way: by `break`, by `return`, by a failure, and cut short by a stop while it waits.
+/// Each stops listening as it leaves, so a channel that lives as long as a server keeps nothing for
+/// a loop that's over: every listener `FENNEC_COUNTS` says was given out was unlistened, not left
+/// for the channel's freeing to forget (#2920). An inbox's goes with its last copy, here a task's.
+/// On 1 thread and on 4.
+#[test]
+fn listeners_of_a_long_lived_channel_stop_listening_however_their_loops_end() -> std::io::Result<()> {
+    if !ready() || !crate::executables::threads_runtime_built() {
+        return Ok(());
+    }
+    let dir = folder("listeners_let_go")?;
+    let program = dir.join("lets.fen");
+    std::fs::write(&program, include_str!("../fixtures/workers/listeners_let_go.fen"))?;
+    let executable = dir.join("lets");
+    let mut command = crate::executables::fennec_command();
+    command.args(["build", "--llvm", &program.to_string_lossy(), "-o", &executable.to_string_lossy()]);
+    let built = command
+        .env("FENNEC_HOME", &dir)
+        .env_remove("FENNEC_THREADS_RUNTIME")
+        .output_before(FENNEC_DEADLINE)?;
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+    for threads in ["1", "4"] {
+        let ran = Command::new(&executable)
+            .env("FENNEC_THREADS", threads)
+            .env("FENNEC_COUNTS", "1")
+            .current_dir(&dir)
+            .output_within()?;
+        let said = String::from_utf8_lossy(&ran.stderr).into_owned();
+        assert_eq!(
+            String::from_utf8_lossy(&ran.stdout),
+            include_str!("../fixtures/workers/listeners_let_go.out"),
+            "on {threads} threads: {said}"
+        );
+        let count = |word: &str| -> Option<u64> {
+            let mut words = said.split_whitespace();
+            words.by_ref().find(|seen| *seen == word)?;
+            words.next()?.parse().ok()
+        };
+        let (listened, unlistened) = (count("listened"), count("unlistened"));
+        // 40 loops each of four ways out, and 40 inboxes.
+        assert!(listened.is_some_and(|listened| listened >= 200), "on {threads} threads: {said}");
+        assert_eq!(listened, unlistened, "on {threads} threads: {said}");
+        assert!(said.contains(" live 0"), "on {threads} threads: {said}");
+    }
+    std::fs::remove_dir_all(&dir)
+}
+
 /// A generic function opens a channel of a generic struct of its own type parameter, as a pool
 /// of `T` does: `channel[Box[T]]` is written in once for each copy, of each kind.
 #[test]

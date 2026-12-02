@@ -387,6 +387,8 @@ impl<'a> Known<'a> {
             let methods = match item {
                 Item::Struct(def) | Item::Enum(def) | Item::Error(def) if def.name == owner => &def.methods,
                 Item::Extend(extension) if extension.name == owner => &extension.methods,
+                // A value typed by an interface has what the interface asks for (#3002).
+                Item::Interface(interface) if interface.name == owner => &interface.methods,
                 _ => continue,
             };
             found.extend(methods.iter().map(|method| (method, written)));
@@ -499,7 +501,10 @@ pub(crate) fn offer(mend: &Mend, path: &str, known: &Known<'_>) -> Vec<Json> {
 /// The name a type's members are declared under: a struct's own, or `str` for text.
 pub(crate) fn owner(ty: &Type) -> Option<&str> {
     Some(match ty {
+        // A value typed by an interface is a type parameter named for it, as `Shape'1`: its members
+        // are what the interface asks for (#3002).
         Type::Named(name) | Type::Generic(name, _) => name,
+        Type::Param(name) => name.split('\'').next().unwrap_or(name),
         Type::Str => "str",
         Type::Bytes => "bytes",
         Type::Int => "int",

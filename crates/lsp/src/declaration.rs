@@ -94,11 +94,18 @@ impl Found<'_> {
                 .map(|field| found.declared(field.span, name))
                 .collect(),
             Target::Member { object, name, function } => {
-                let owner = checked
-                    .and_then(|checked| checked.types.body(function)?.expr(*object))
-                    .and_then(type_name);
-                if let Some(owner) = owner {
+                let ty = checked.and_then(|checked| checked.types.body(function)?.expr(*object));
+                if let Some(owner) = ty.and_then(type_name) {
                     return found.of_type(&owner, name, MemberKind::Values);
+                }
+                // A value typed by an interface is a type parameter of that name, whose methods
+                // are what the interface asks for (#3002).
+                if let Some(Type::Param(param)) = ty {
+                    let interface = param.split('\'').next().unwrap_or(param);
+                    let asked = found.of_type(interface, name, MemberKind::Values);
+                    if !asked.is_empty() {
+                        return asked;
+                    }
                 }
                 let mut all: Vec<Declaration> =
                     found.types().flat_map(|def| found.members(def, name, MemberKind::Values)).collect();
@@ -140,6 +147,14 @@ impl<'a> Found<'a> {
     fn types(&self) -> impl Iterator<Item = &'a TypeDef> {
         self.module.items.iter().filter_map(|item| match item {
             Item::Struct(def) | Item::Enum(def) | Item::Error(def) => Some(def),
+            _ => None,
+        })
+    }
+
+    /// Every interface, as its name and the methods it asks for.
+    fn interfaces(&self) -> impl Iterator<Item = (&'a str, &'a [FnDef])> {
+        self.module.items.iter().filter_map(|item| match item {
+            Item::Interface(interface) => Some((interface.name.as_str(), interface.methods.as_slice())),
             _ => None,
         })
     }
@@ -259,6 +274,12 @@ impl<'a> Found<'a> {
             .collect();
         let extended = self.extensions().filter(|(extended, _)| *extended == owner);
         found.extend(extended.filter_map(|(_, methods)| self.method(methods, name)));
+        // A value typed by an interface has what the interface asks for: its method's line there
+        // is the declaration (#3002).
+        if kind != MemberKind::Cases {
+            let asked = self.interfaces().filter(|(interface, _)| *interface == owner);
+            found.extend(asked.filter_map(|(_, methods)| self.method(methods, name)));
+        }
         found
     }
 }

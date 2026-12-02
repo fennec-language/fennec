@@ -464,6 +464,19 @@ fn a_parameter_typed_by_an_interface_shows_the_interface() {
     assert_eq!(shown(&total), "```fennec\ndef total(shape: Shape) -> float\n```");
     let held = editor.at("textDocument/hover", "src/main.fen", text, "held.area", 0);
     assert_eq!(shown(&held), "```fennec\nheld: Shape\n```");
+    // What the interface asks for is a member of a value it types, for a hover, a definition,
+    // signature help and completion: none had it (#3002). In a function nothing calls, the value
+    // stays a `Shape`, where a call's own check makes it what it's given.
+    let alone = format!("{text}\ndef twice(shape: Shape) -> float:\n    return shape.area() * 2.0\n");
+    editor.change("src/main.fen", &alone);
+    let area = editor.at("textDocument/hover", "src/main.fen", &alone, "area() * 2.0", 0);
+    assert_eq!(shown(&area), "```fennec\ndef area(self) -> float\n```");
+    let defined = editor.at("textDocument/definition", "src/main.fen", &alone, "area() * 2.0", 0);
+    assert_eq!(line_of(&defined.as_array().unwrap()[0]), 1, "the interface's line");
+    let typing = alone.replace("    return shape.area() * 2.0\n", "    return shape.\n");
+    editor.change("src/main.fen", &typing);
+    let offered = labels(&editor.at("textDocument/completion", "src/main.fen", &typing, "shape.\n", 6));
+    assert!(offered.iter().any(|label| label == "area"), "{offered:?}");
 }
 
 #[test]

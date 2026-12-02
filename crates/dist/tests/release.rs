@@ -29,11 +29,26 @@ mod release {
 
     const ALL: [&str; 3] = ["first", "second", "third"];
 
+    /// A toolchain is taken signed by two of the keys trusted, and not by one: it runs with its
+    /// user's rights, so one stolen key mustn't be enough, as for a launcher.
     #[test]
-    fn a_toolchain_signed_by_a_key_it_trusts_is_taken() {
+    fn a_toolchain_signed_by_two_keys_it_trusts_is_taken() {
         let text = fixture("toolchain.manifest");
-        let manifest =
+        let one =
             verified_by(text.as_bytes(), &signatures(&["toolchain.first"]), Kind::Toolchain, &keys(&ALL));
+        assert_eq!(
+            one.unwrap_err(),
+            "the toolchain release is signed by 1 of the 3 keys this build of Fennec trusts, and it needs 2"
+        );
+        let (second, line) = paper_key();
+        let mut trusted = keys(&ALL);
+        trusted.push(PublicKey::parse(&line).unwrap());
+        let both = format!(
+            "{}{}",
+            fixture("toolchain.first.sig"),
+            paper_signature(&second, &line, "fennec-toolchain", text.as_bytes())
+        );
+        let manifest = verified_by(text.as_bytes(), &both, Kind::Toolchain, &trusted);
         let manifest = manifest.unwrap();
         assert_eq!((manifest.kind, manifest.version.as_str()), (Kind::Toolchain, "0.4.2"));
         let archive = manifest.archive("aarch64-apple-darwin").unwrap();
@@ -52,7 +67,7 @@ mod release {
         );
         assert_eq!(
             refused.unwrap_err(),
-            "the toolchain release is signed by 0 of the 2 keys this build of Fennec trusts, and it needs 1"
+            "the toolchain release is signed by 0 of the 2 keys this build of Fennec trusts, and it needs 2"
         );
     }
 
@@ -221,15 +236,17 @@ mod release {
     #[test]
     fn a_hardware_key_signs_only_when_someone_touched_it_and_gave_its_pin() {
         let text = fixture("toolchain.manifest");
+        // Beside the first paper key's signature, as a toolchain needs two.
+        let first = fixture("toolchain.first.sig");
         let (line, both) = hardware_signature("fennec-toolchain", text.as_bytes(), 0x05);
-        let hardware = PublicKey::parse(&line).unwrap();
-        let taken = verified_by(text.as_bytes(), &both, Kind::Toolchain, std::slice::from_ref(&hardware));
+        let trusted = [key("first"), PublicKey::parse(&line).unwrap()];
+        let taken = verified_by(text.as_bytes(), &format!("{first}{both}"), Kind::Toolchain, &trusted);
         assert_eq!(taken.unwrap().version, "0.4.2");
         for flags in [0x01, 0x04, 0x00] {
             let (line, short) = hardware_signature("fennec-toolchain", text.as_bytes(), flags);
-            let refused =
-                verified_by(text.as_bytes(), &short, Kind::Toolchain, &[PublicKey::parse(&line).unwrap()]);
-            assert!(refused.unwrap_err().contains("signed by 0 of"), "flags {flags:#04x} were taken");
+            let trusted = [key("first"), PublicKey::parse(&line).unwrap()];
+            let refused = verified_by(text.as_bytes(), &format!("{first}{short}"), Kind::Toolchain, &trusted);
+            assert!(refused.unwrap_err().contains("signed by 1 of"), "flags {flags:#04x} were taken");
         }
     }
 
@@ -412,16 +429,32 @@ mod release {
         let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
         let at = |name: &str| fixtures.join(name).display().to_string();
         let (manifest, signature) = (at("toolchain.manifest"), at("toolchain.first.sig"));
-        let (ok, said, _) = fennec_dist(&["verify", "toolchain", &manifest, &signature, &at("first.pub")]);
-        assert_eq!((ok, said.as_str()), (true, "fennec toolchain 0.4.2: signed as it needs to be\n"));
+        let (ok, _, why) = fennec_dist(&["verify", "toolchain", &manifest, &signature, &at("first.pub")]);
+        assert!(
+            !ok && why.contains("signed by 1 of the 1 key this build of Fennec trusts, and it needs 2"),
+            "{why}"
+        );
         let (ok, _, why) = fennec_dist(&["verify", "toolchain", &manifest, &signature]);
         assert_eq!(
             (ok, why.as_str()),
             (
                 false,
-                "error: the toolchain release is signed by 0 of the 0 keys this build of Fennec trusts, and it needs 1\n"
+                "error: the toolchain release is signed by 0 of the 0 keys this build of Fennec trusts, and it needs 2\n"
             )
         );
+        // Two keys' signatures, as a launcher has, are signed as they need to be.
+        let both = dir.join("launcher.sig");
+        std::fs::write(&both, fixture("launcher.first.sig") + &fixture("launcher.second.sig")).unwrap();
+        let keys_file = dir.join("keys");
+        std::fs::write(&keys_file, fixture("first.pub") + &fixture("second.pub")).unwrap();
+        let (ok, said, why) = fennec_dist(&[
+            "verify",
+            "launcher",
+            &at("launcher.manifest"),
+            &both.display().to_string(),
+            &keys_file.display().to_string(),
+        ]);
+        assert!(ok && said.ends_with(": signed as it needs to be\n"), "{said}{why}");
         let (ok, _, why) = fennec_dist(&["verify", "launcher", &manifest, &signature, &at("first.pub")]);
         assert!(!ok && why.contains("signed by 0 of the 1 key "), "{why}");
         std::fs::remove_dir_all(&dir).unwrap();

@@ -98,6 +98,13 @@ mod launcher {
         super::signing::made_key().unwrap()
     }
 
+    /// The other release key each test's toolchains are signed by and its launchers trust, beside
+    /// the test's own: a toolchain needs two of the keys.
+    fn other_key() -> &'static (Ed25519KeyPair, PublicKey) {
+        static OTHER: std::sync::OnceLock<(Ed25519KeyPair, PublicKey)> = std::sync::OnceLock::new();
+        OTHER.get_or_init(key)
+    }
+
     /// A tar's header for an entry.
     fn header(name: &str, size: usize, mode: u32, kind: u8) -> Vec<u8> {
         let mut header = vec![0u8; 512];
@@ -132,7 +139,7 @@ mod launcher {
         format!("#!/bin/sh\necho \"fennec {version}: $*\"\nexit 3\n").into_bytes()
     }
 
-    /// A release of `version` in `dist`, of the archive given, signed by `pair`.
+    /// A release of `version` in `dist`, of the archive given, signed by `pair` and `other_key`.
     fn release_of(dist: &Path, version: &str, archive: &[u8], pair: &Ed25519KeyPair) {
         release_as(dist, version, archive, "tar.gz", pair);
     }
@@ -149,7 +156,8 @@ mod launcher {
         std::fs::write(folder.join(&name), &manifest).unwrap();
         std::fs::write(
             folder.join(format!("{name}.sig")),
-            sign(pair, "fennec-toolchain", manifest.as_bytes()),
+            sign(pair, "fennec-toolchain", manifest.as_bytes())
+                + &sign(&other_key().0, "fennec-toolchain", manifest.as_bytes()),
         )
         .unwrap();
     }
@@ -170,7 +178,7 @@ mod launcher {
             home: dir.join("home"),
             dist: dir.join("dist").display().to_string(),
             offline: false,
-            trusted: vec![trusted.clone()],
+            trusted: vec![trusted.clone(), other_key().1.clone()],
             target: TARGET.to_owned(),
             web: Box::new(fennec_launcher::Helper(PathBuf::from(env!("CARGO_BIN_EXE_fennec-fetch")))),
         }
@@ -241,7 +249,9 @@ mod launcher {
         release(&dir.join("dist"), "0.4.2", &pair);
         let kit = kit(&dir, "0.4.2");
         let launcher = launcher(&dir, &trusted);
-        assert!(launcher.toolchain_for(&kit).unwrap_err().contains("signed by 0 of the 1 key "));
+        // Signed by a key it doesn't trust and the one other it does: one of two isn't enough.
+        let refused = launcher.toolchain_for(&kit).unwrap_err();
+        assert!(refused.contains("signed by 1 of the 2 keys") && refused.contains("it needs 2"), "{refused}");
         assert!(launcher.installed().is_empty() && !kit.join("kit.lock").exists());
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -957,7 +967,8 @@ mod launcher {
         let (_, two) = key();
         let running = installed_launcher(&dir.join("home"));
         let nowhere = dir.join("no launchers here").display().to_string();
-        let said = launcher(&dir, &one).self_update(&nowhere, &running, "0.0.1").unwrap_err();
+        let alone = Launcher { trusted: vec![one.clone()], ..launcher(&dir, &one) };
+        let said = alone.self_update(&nowhere, &running, "0.0.1").unwrap_err();
         assert!(said.contains("trusts 1 release key, and a new launcher has to be signed by 2"), "{said}");
         let both = Launcher { trusted: vec![one.clone(), two], ..launcher(&dir, &one) };
         let offline = Launcher { offline: true, ..both };
@@ -1163,7 +1174,7 @@ mod launcher {
         newest_in(&dist, next_number(), ("0.4.3", "0.4.3"), &[], GOOD, &[&pair, &other]);
         let kit = kit(&dir, "0.4.2");
         let fresh = |dir: &Path| Launcher {
-            trusted: vec![public.clone(), other_public.clone()],
+            trusted: vec![public.clone(), other_public.clone(), other_key().1.clone()],
             ..launcher(dir, &public)
         };
         let launcher = fresh(&dir);
@@ -1176,15 +1187,16 @@ mod launcher {
         assert_eq!(ran(&launcher.toolchain_for(&kit).unwrap(), "x").0, "fennec 0.4.3: x\n");
         let offline = Launcher { offline: true, ..fresh(&dir) };
         assert!(offline.latest().unwrap_err().contains("--offline"));
-        // One key isn't two, and a release nobody trusted signed isn't one, named newest or not.
+        // One key isn't two, and a release signed by a stranger and one key trusted isn't one,
+        // named newest or not.
         newest_in(&dist, next_number(), ("0.4.3", "0.4.3"), &[], GOOD, &[&pair, &pair]);
-        assert!(launcher.latest().unwrap_err().contains("`newest` is signed by 1 of the 2 keys"));
+        assert!(launcher.latest().unwrap_err().contains("`newest` is signed by 1 of the 3 keys"));
         let (stranger, _) = key();
         release(&dist, "0.5.0", &stranger);
         newest_in(&dist, next_number(), ("0.5.0", "0.5.0"), &[], GOOD, &[&pair, &other]);
-        assert!(launcher.latest().unwrap_err().contains("signed by 0 of"));
+        assert!(launcher.latest().unwrap_err().contains("toolchain release is signed by 1 of"));
         let mirror = Launcher { dist: serve(dist.clone()), ..fresh(&dir) };
-        assert!(mirror.latest().unwrap_err().contains("signed by 0 of"));
+        assert!(mirror.latest().unwrap_err().contains("toolchain release is signed by 1 of"));
         let nowhere = Launcher { dist: format!("{}/nothing-here", serve(dist.clone())), ..fresh(&dir) };
         assert!(nowhere.latest().unwrap_err().contains("404"));
         newest_in(&dist, next_number(), ("0.4.3", "0.4.3"), &[], GOOD, &[&pair, &other]);
@@ -1211,7 +1223,8 @@ mod launcher {
         for version in ["0.4.2", "0.4.3"] {
             release(&dist, version, &pair);
         }
-        let launcher = Launcher { trusted: vec![public.clone(), other_public], ..launcher(&dir, &public) };
+        let trusted = vec![public.clone(), other_public, other_key().1.clone()];
+        let launcher = Launcher { trusted, ..launcher(&dir, &public) };
         let signed = [&pair, &other];
         newest_in(&dist, 20, ("0.4.3", "0.4.3"), &[], GOOD, &signed);
         assert_eq!(launcher.latest().unwrap(), "0.4.3");

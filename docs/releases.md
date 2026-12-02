@@ -23,10 +23,10 @@ There are three release keys:
 
 | release | signatures it needs | namespace |
 |---|---|---|
-| a toolchain | 1 of the 3 keys | `fennec-toolchain` |
+| a toolchain | 2 of the 3, from different keys | `fennec-toolchain` |
 | the launcher | 2 of the 3, from different keys | `fennec-launcher` |
 
-The launcher is what checks everything else, so one stolen key can't replace it. Each kind is signed in its own namespace, so a toolchain's signature never counts for a launcher. **The 2-of-3 rule for the launcher is locked:** Chris decided it on 2026-11-08, along with CI never signing. It's one number in `crates/dist/src/lib.rs`.
+The launcher is what checks everything else, and a toolchain runs with its user's rights, so one stolen key can replace neither. Each kind is signed in its own namespace, so a toolchain's signature never counts for a launcher. **The 2-of-3 rule for the launcher is locked:** Chris decided it on 2026-11-08, along with CI never signing. It's one number in `crates/dist/src/lib.rs`. A toolchain needs 2 of 3 since 2026-12-02 (C3 of the Opus launcher audit, #2998), where it needed one.
 
 ## Making the keys, once
 

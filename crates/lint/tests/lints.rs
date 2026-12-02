@@ -285,6 +285,22 @@ fn a_parameter_nothing_reads_goes_with_its_arguments() {
     assert!(!all_rules(method).contains(&"unused-param"), "an interface may need it");
     let read_inside = "def f(n: int, scale: int) -> list[int]:\n    return [x * scale for x in range(n)]\n";
     assert!(!all_rules(read_inside).contains(&"unused-param"), "read in a comprehension");
+    // An argument that does something when it's worked out, as a call that prints or bumps a
+    // counter through `ref` does, isn't taken out: the lint stays, with no fix (fennec#2940).
+    for argument in ["counted(stdout)", "bump(ref counter)", "-1", "items[0]"] {
+        let does_something = format!(
+            "def f(n: int, unused: int) -> int:\n    return n\n\ndef g(stdout: Stdout) -> int:\n    return f(1, {argument})\n"
+        );
+        let lints = found(&does_something).unwrap_or_default();
+        let unused: Vec<_> = lints
+            .iter()
+            .filter(|lint| lint.diagnostic.message.contains("`f` never reads `unused`"))
+            .collect();
+        assert!(
+            unused.len() == 1 && unused.iter().all(|lint| lint.diagnostic.fixes.is_empty()),
+            "{argument}: {unused:?}"
+        );
+    }
 }
 
 /// What a kit is held to beyond `lint`.
@@ -976,7 +992,8 @@ fn a_name_in_an_fstring_or_a_type_is_a_use() {
 fn a_local_nothing_reads_keeps_what_its_value_does() {
     let source = "def f() -> int:\n    damage = attack()\n    return 1\n";
     assert_eq!(rules(source), ["unused-name"]);
-    assert_eq!(fixed(source), "def f() -> int:\n    attack()\n    return 1\n");
+    // As `_ = `: a value nobody uses, left on its own, doesn't compile (fennec#2940).
+    assert_eq!(fixed(source), "def f() -> int:\n    _ = attack()\n    return 1\n");
     let read = [
         "def f() -> int:\n    damage = attack()\n    return damage\n",
         "def f() -> int:\n    mut total = 0\n    total += 1\n    return 2\n",
@@ -1075,6 +1092,10 @@ fn a_loop_that_only_adds_is_a_sum() {
     );
     let uses_total = "def f(cart: list[I]) -> int:\n    mut total = 0\n    for item in cart:\n        total += total\n    return total\n";
     assert_eq!(rules(uses_total), NONE);
+    // `sum` adds floats in another order than the loop, which can give another result, so a float
+    // total stays a loop (fennec#2940).
+    let floats = "def f(values: list[float]) -> float:\n    mut total = 0.0\n    for value in values:\n        total += value\n    return total\n";
+    assert_eq!(rules(floats), NONE);
 }
 
 #[test]
@@ -1192,10 +1213,13 @@ fn a_short_name_refused_says_the_rule() {
         .filter(|lint| lint.rule == "short-name")
         .map(|lint| lint.diagnostic.message.clone())
         .collect();
+    // Each name it allows is listed, so `dx` and `vx` don't look as fine as `x` (first-hour trial
+    // 2, #8).
     assert_eq!(
         said,
-        ["short-name: `ch` is too short to say what it is: a name of one or two letters is for a \
-             counter like `i` or a coordinate like `x`, so write a word"]
+        ["short-name: `ch` is too short to say what it is: a name of one or two letters is one of \
+             `i`, `j`, `k`, `n`, `x`, `y`, `z`, `w`, `dt`, `id`, `db` and `tx`, or a two-letter word \
+             like `to`, so write a word"]
     );
 }
 

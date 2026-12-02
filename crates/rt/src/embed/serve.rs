@@ -265,6 +265,7 @@ impl Conn {
     /// Takes a connection, registering it with this thread's poll when this is an I/O worker.
     pub fn new(mut stream: TcpStream) -> Conn {
         crate::stdlib::net::bound_send_buffer(&stream);
+        OPEN.fetch_add(1, Ordering::Relaxed);
         let token = Token(NEXT_TOKEN.get());
         NEXT_TOKEN.set(token.0.wrapping_add(1) % CONNECTIONS);
         let home = REGISTRY.with_borrow(|registry| {
@@ -370,7 +371,18 @@ impl Conn {
                 Err(error) if error.kind() == ErrorKind::WouldBlock => {
                     let interest =
                         if session.wants_write() { Interest::WRITABLE } else { Interest::READABLE };
-                    self.wait(interest, until, "read")?;
+                    // Nothing of a request has come yet, so a handshake waiting on its client is
+                    // idle, as a read waiting for a next request is: running out of files ends the
+                    // longest such wait, and a server's drain ends it. Otherwise a crowd of silent
+                    // connections on a TLS port held their files for the whole of their timeout.
+                    PARKS_IDLE.set(Some(Idle::Reading));
+                    let waited = self.wait(interest, until, "read");
+                    // A wait that blocked its thread, rather than parking, didn't take it.
+                    PARKS_IDLE.set(None);
+                    if self.ended_idle() || self.draining() {
+                        return Err(Failure::Closed);
+                    }
+                    waited?;
                 }
                 Err(error) if error.kind() == ErrorKind::Interrupted => {}
                 Err(error) => return Err(Failure::of(&error)),
@@ -472,7 +484,19 @@ impl Conn {
 
     /// `read_line`, which with `crlf` fails on a line ended by a bare `\n`.
     pub fn read_line_crlf(&self, timeout: Option<Duration>, crlf: bool) -> Result<Option<Vec<u8>>, Failure> {
-        let most = crate::stdlib::net::MOST_LINE_BYTES;
+        self.read_line_within(timeout, crlf, crate::stdlib::net::MOST_LINE_BYTES)
+    }
+
+    /// `read_line_crlf`, failing as too long once the line, with its ending, is past `most` bytes or
+    /// `MOST_LINE_BYTES`, whichever is fewer: a request's head reads each line with what's left of
+    /// its room, so a line with no end is refused there, not held to a mebibyte first.
+    pub fn read_line_within(
+        &self,
+        timeout: Option<Duration>,
+        crlf: bool,
+        most: usize,
+    ) -> Result<Option<Vec<u8>>, Failure> {
+        let most = most.min(crate::stdlib::net::MOST_LINE_BYTES);
         let until = self.read_until(timeout);
         // Where in what's held the newline hasn't been looked for yet, so each byte is looked at
         // once however slowly the line comes: unless another reader has taken some since, when
@@ -542,6 +566,8 @@ impl Conn {
         // Closed by its round, so its body's let go of before it waits out what's still coming.
         self.body_held.give_back();
         if self.made_room.load(Ordering::Relaxed) {
+            // Its file is wanted at once, so it's said with what room the socket has now.
+            self.say_closing_now();
             self.read_away_what_came();
             return;
         }
@@ -581,6 +607,15 @@ impl Conn {
         }
     }
 
+    /// `say_closing`, sent with what room the socket has now, without waiting for more: for a
+    /// connection that closes at once, ended to make room or from another worker.
+    fn say_closing_now(&self) {
+        if let Some(session) = locked(&self.tls).as_mut() {
+            session.say_closing();
+            let _ = session.write_some(&mut *locked(&self.stream), &[]);
+        }
+    }
+
     /// For a connection ended to make room, which closes at once as its file is wanted: reads away
     /// what its client has sent that's here unread, without waiting, and no more than
     /// `MADE_ROOM_READ`. Closed with that unread, it would be reset, which throws away what the
@@ -604,10 +639,7 @@ impl Conn {
     /// then reads the end, and its client is told nothing more is coming.
     pub fn end(&self) {
         // Said with what room the socket has now: it can't wait for more here, on another worker.
-        if let Some(session) = locked(&self.tls).as_mut() {
-            session.say_closing();
-            let _ = session.write_some(&mut *locked(&self.stream), &[]);
-        }
+        self.say_closing_now();
         let _ = locked(&self.stream).shutdown(std::net::Shutdown::Both);
         self.body_held.give_back();
     }
@@ -754,6 +786,9 @@ impl Conn {
 
 impl Drop for Conn {
     fn drop(&mut self) {
+        OPEN.fetch_sub(1, Ordering::Relaxed);
+        #[cfg(unix)]
+        CLOSED.fetch_add(1, Ordering::Relaxed);
         if let Some(home) = &self.home {
             let _ = home.deregister(self.stream.get_mut().unwrap_or_else(PoisonError::into_inner));
         }
@@ -810,6 +845,89 @@ pub(in crate::embed) const ROUND_BROKE: i64 = 3;
 /// Numbers servers apart, for their listeners' tokens and their tasks.
 static NEXT_SERVER: AtomicU64 = AtomicU64::new(0);
 
+/// How many served connections are open now, in every server.
+static OPEN: AtomicUsize = AtomicUsize::new(0);
+
+/// The fewest files a server keeps for its tasks, below the most the process may open: a handler
+/// opening a file, a database or a connection of its own has these, however many clients hold
+/// connections.
+#[cfg(unix)]
+const FILES_KEPT: usize = 16;
+
+/// A file the process holds open only to let go of it when an accept finds no file, so there's
+/// room for a client while an idle connection is ended for it (the reserved file nginx and libev
+/// keep). Opened as a server starts, and again once a connection has closed since it was let go.
+#[cfg(unix)]
+static SPARE: Mutex<Option<std::fs::File>> = Mutex::new(None);
+
+/// Whether the spare file was let go and is to be opened again, so a turn of accepts locks
+/// nothing while it's held.
+#[cfg(unix)]
+static SPARE_SPENT: AtomicBool = AtomicBool::new(true);
+
+/// How many served connections have closed, in every server, so the spare is opened again only
+/// once one has: else, on the Mac, it took back the file it left for the next client.
+#[cfg(unix)]
+static CLOSED: AtomicU64 = AtomicU64::new(0);
+
+/// `CLOSED` when the spare file was let go; none for one never opened.
+#[cfg(unix)]
+static SPENT_AT: AtomicU64 = AtomicU64::new(u64::MAX);
+
+/// Opens the spare file again if it was let go, a connection has closed since, and the process has
+/// a file for it now.
+fn keep_spare() {
+    #[cfg(unix)]
+    if SPARE_SPENT.load(Ordering::Relaxed)
+        && CLOSED.load(Ordering::Relaxed) != SPENT_AT.load(Ordering::Relaxed)
+    {
+        let mut spare = SPARE.lock().unwrap_or_else(PoisonError::into_inner);
+        if spare.is_none() {
+            *spare = std::fs::File::open("/dev/null").ok();
+        }
+        SPARE_SPENT.store(spare.is_none(), Ordering::Relaxed);
+    }
+}
+
+/// Lets go of the spare file for an accept that found no file, giving whether it was held.
+fn spend_spare() -> bool {
+    #[cfg(unix)]
+    {
+        let mut spare = SPARE.lock().unwrap_or_else(PoisonError::into_inner);
+        let spent = spare.take().is_some();
+        if spent {
+            SPENT_AT.store(CLOSED.load(Ordering::Relaxed), Ordering::Relaxed);
+        }
+        SPARE_SPENT.store(true, Ordering::Relaxed);
+        spent
+    }
+    #[cfg(not(unix))]
+    false
+}
+
+/// How many connections the program's servers may hold before each new one makes room, from the
+/// most files the process may open, read as a server starts: all but those it holds already, the
+/// workers' polls among them, and an eighth of the most, or `FILES_KEPT` at least, kept for the
+/// servers' tasks. `None` where there's no such limit, or on Windows, whose sockets don't count
+/// against one.
+fn most_connections() -> Option<usize> {
+    #[cfg(unix)]
+    {
+        let soft = rustix::process::getrlimit(rustix::process::Resource::Nofile).current?;
+        let soft = usize::try_from(soft).ok()?;
+        // The Mac gives a process 25 files while its limit is 50 or under, whatever the limit
+        // says: an accept fails at the 26th, measured from 26 to 50. Above 50 it gives them all.
+        #[cfg(target_os = "macos")]
+        let soft = if soft <= 50 { soft.min(25) } else { soft };
+        // Each of the files open now is listed, with the one listing them. A server on four
+        // threads holds 17 of them before its first client, the Mac's 25 all but 8.
+        let held = std::fs::read_dir("/dev/fd").map_or(0, |files| files.count().saturating_sub(1));
+        Some(soft.saturating_sub(held).saturating_sub((soft / 8).max(FILES_KEPT)))
+    }
+    #[cfg(not(unix))]
+    None
+}
+
 /// One server, shared by every worker serving it.
 struct Server {
     id: u64,
@@ -835,6 +953,8 @@ struct Server {
     /// how long its rounds then have to finish.
     stop: Option<Duration>,
     draining: Arc<AtomicBool>,
+    /// How many connections may be open before a new one makes room (`most_connections`).
+    most_connections: Option<usize>,
 }
 
 /// A recorded round, replayed: what it runs with the handle of its connection.
@@ -1668,8 +1788,13 @@ impl Io {
     /// to the pool's workers, this one among them.
     fn accept(&mut self, id: u64) {
         let workers = self.pool.threads().max(1);
+        keep_spare();
+        // Whether this turn has let go of the spare file: only once a turn, so a run of failed
+        // accepts can't end a connection for each.
+        let mut spare_spent = false;
         loop {
             let Some(here) = self.servers.get(&id) else { return };
+            let room = here.server.most_connections;
             let stream = match here.listener.as_ref().map(TcpListener::accept) {
                 Some(Ok((stream, _))) => stream,
                 Some(Err(error)) => match accept_failed(&error) {
@@ -1678,6 +1803,18 @@ impl Io {
                     AfterAccept::Later => {
                         self.accept_later = Some(Instant::now() + ACCEPT_AGAIN);
                         return;
+                    }
+                    // The spare file is let go, an idle connection is ended for the room, and the
+                    // accept is tried again. Linux leaves the client waiting, which is taken now
+                    // with the spare's file. The Mac has dropped it, so its file is the next
+                    // client's, even before another worker has ended the idle one: else that
+                    // client found none too and was dropped as well.
+                    AfterAccept::EndIdle if !spare_spent && spend_spare() => {
+                        spare_spent = true;
+                        if !self.end_longest_idle() {
+                            self.end_idle_elsewhere();
+                        }
+                        continue;
                     }
                     AfterAccept::EndIdle => {
                         // Accepted again once the connection ended here has closed, as the next
@@ -1694,6 +1831,14 @@ impl Io {
                 },
                 None => return,
             };
+            // Near the most files the process may open, the new connection makes room first, as
+            // one that found no file does, so the server's tasks keep files of their own: else
+            // idle clients took every file a handler would open. With nothing idle it's taken
+            // anyway, and a handler's open can then fail for want of a file.
+            if room.is_some_and(|most| OPEN.load(Ordering::Relaxed) >= most) && !self.end_longest_idle() {
+                self.end_idle_elsewhere();
+            }
+            let Some(here) = self.servers.get(&id) else { return };
             // Its label is taken here, where connections are accepted one after another, so they're
             // numbered in the order they came, not the order the workers handed them start them.
             let label = crate::stdlib::net::next_label(0);
@@ -2093,6 +2238,19 @@ impl TurnPark {
     pub(crate) fn park(self, note: super::deadlock::Note) {
         let _ = park_through_a_stop(self.token, Some(note));
     }
+}
+
+/// Parks this task until what it hands out (`hand_out`) is called, from any thread: for a task
+/// waiting for room in its output's queue (see `writer`). Gives back false at once when it can't
+/// park, and true once it's woken, or once `hand_out` says there's no need to wait after all. What
+/// it waits for is a reader outside the program, so it leaves no note for the deadlock check, and a
+/// stop doesn't cut it short: what it printed still goes out.
+pub(crate) fn park_until_woken(hand_out: impl FnOnce(Box<dyn FnOnce() + Send>) -> bool) -> bool {
+    let Some(park) = TurnPark::here() else { return false };
+    if hand_out(park.waker()) {
+        let _ = park_through_a_stop(park.token, None);
+    }
+    true
 }
 
 /// Parks this task on `token` until `wake_token` is sent it, whatever it's told meanwhile: a stop
@@ -2577,7 +2735,9 @@ pub(super) fn serve(
         tls,
         stop,
         draining,
+        most_connections: most_connections(),
     });
+    keep_spare();
     // The worker that accepts joins last, so every other worker has joined before it hands one
     // a connection: each worker takes what it's given in turn.
     let mut listener = Some(listener);
@@ -2696,6 +2856,7 @@ pub(super) fn serve_replayed(
         tls: None,
         stop: None,
         draining: Arc::new(AtomicBool::new(false)),
+        most_connections: None,
     });
     for at in 0..workers {
         let joining = Arc::clone(&server);

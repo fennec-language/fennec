@@ -1,0 +1,15 @@
+def describe(level: int, kind: str) -> str:
+    if level == 1:
+        if kind == "a":
+            return "one-a"
+        elif kind == "b":
+            return "one-b"
+        else:
+            return "one"
+    elif level == 2:
+        return "two"
+    else:
+        return "many"
+
+def main(stdout: Stdout):
+    stdout.print(describe(1, kind="b"), describe(2, kind="a"), describe(3, kind="a"))

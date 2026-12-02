@@ -1601,9 +1601,16 @@ impl Heap {
         self.owner_bits
     }
 
-    /// The number native code knows this thread by now.
+    /// The number native code knows this thread by now: while it holds a lock to read with one to
+    /// write, one no block carries, so native code counts nothing in place
+    /// ([`super::guarded::READING_WHILE_WRITING_OWNER`]).
     pub(super) fn owner_number(&self) -> i64 {
-        i64::try_from(self.owner_bits >> OWNER_SHIFT).unwrap_or(0)
+        let owner = if self.behind.is_empty() || self.reading.is_empty() {
+            self.owner_bits >> OWNER_SHIFT
+        } else {
+            super::guarded::READING_WHILE_WRITING_OWNER
+        };
+        i64::try_from(owner).unwrap_or(0)
     }
 
     /// Whether `block`, the block at `address`, has one owner and is this thread's to change: a
@@ -2600,6 +2607,11 @@ fn same_here(state: &State, a: u64, b: u64, later: &mut Vec<(u64, u64)>) -> bool
         return super::dicts::equal(state, left, right, later);
     }
     if let Some(element) = super::lists::element_of(state, left) {
+        // As long as each other first: items of no words take no room, so two such lists' items
+        // are both empty whatever their lengths (#2854).
+        if left.get(2) != right.get(2) {
+            return false;
+        }
         // Items compare bit by bit, unless they hold floats or blocks.
         let stride = element.words();
         let (mine, theirs) = (super::lists::items(left, stride), super::lists::items(right, stride));

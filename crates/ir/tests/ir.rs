@@ -1580,7 +1580,10 @@ def g(args: Args, at: int) -> str:
 def h(data: bytes, at: int) -> int:
     return data[at]
 ";
-    assert!(printed(source, "f").unwrap().contains("= _0[_1]"));
+    // A tuple's items go in a list, indexed as any list is, which native code takes (#2988).
+    let tuple = printed(source, "f").unwrap();
+    assert!(tuple.contains("= _0.0") && tuple.contains("= _0.1") && tuple.contains("[_1]"), "{tuple}");
+    assert!(!tuple.contains("= _0[_1]"), "{tuple}");
     assert!(printed(source, "g").unwrap().contains("= _0[_1]"));
     assert!(printed(source, "h").unwrap().contains("= _0[_1]"));
 }

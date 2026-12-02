@@ -12,7 +12,7 @@ use crate::interp::stream::Source;
 mod held;
 mod text;
 pub(crate) use held::{Held, spend, spent};
-pub(crate) use text::{Text, live_bytes as live_text};
+pub(crate) use text::Text;
 
 /// A value while the program runs.
 #[derive(Clone, Debug)]

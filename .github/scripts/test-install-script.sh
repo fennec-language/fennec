@@ -10,7 +10,7 @@
 # changed after it was signed, nothing is installed. So with `newest`, which has to be signed by two
 # in its own namespace, unexpired, and numbered no lower than the one the launcher kept. With no
 # keys written in, as now, it installs nothing.
-set -u
+set -uo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 script="$here/../../site/public/install.sh"
 work="$(mktemp -d)"

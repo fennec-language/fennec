@@ -295,7 +295,9 @@ jobs:
       # Named as the archives are, by the version they build as. The launcher's archives get a
       # SHA256SUMS too, which the install scripts check what they download against, and which the
       # signer signs with the manifest (docs/releases.md), sorted as `release-upload.sh` makes it.
-      - run: |
+      # As `bash`, which GitHub runs with `pipefail`, so the sums' pipe keeps a failure.
+      - shell: bash
+        run: |
           version="$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"$/\1/p' Cargo.toml)"
           mkdir manifest
           cargo run --release --locked -q -p fennec-dist -- manifest toolchain "$version" dist/fennec-v* > "manifest/fennec-v$version.manifest"

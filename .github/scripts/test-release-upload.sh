@@ -6,7 +6,7 @@
 # `newest` names it, is signed as the launcher and the install scripts need, numbered above the
 # bucket's and naming nothing older; `newest` goes up last; a file
 # already up never changes; and `check` writes nothing.
-set -u
+set -uo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT

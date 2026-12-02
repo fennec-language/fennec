@@ -1,12 +1,12 @@
 # Installs Fennec on Windows, in PowerShell: irm https://fennec-lang.dev/install.ps1 | iex
 #
 # As install.sh does on macOS and Linux: it installs the launcher, `fennec`, into
-# %USERPROFILE%\.fennec\bin, the newest launcher release or the one FENNEC_LAUNCHER_VERSION names
-# (like 0.1.0), checked against the release's SHA256SUMS, which two of the release keys have to have
-# signed, as they sign the launcher itself. A launcher installed already that's newer is kept. Then
-# the launcher installs the newest
-# Fennec, which it checks is signed by the release keys, unless one is installed already. From then
-# on `fennec` runs the version each kit's kit.toml pins, and installs one the first time a kit asks
+# %USERPROFILE%\.fennec\bin: the newest launcher release, as two of the release keys say in
+# `newest`, or the one FENNEC_LAUNCHER_VERSION names (like 0.1.0), checked against the release's
+# SHA256SUMS, which two of the release keys have to have signed, as they sign the launcher itself.
+# A launcher installed already that's newer is kept. Then the launcher installs the newest Fennec,
+# which it checks is signed by the release keys, unless one is installed already. From then on
+# `fennec` runs the version each kit's kit.toml pins, and installs one the first time a kit asks
 # for it. Nothing outside .fennec is changed: it says what to add to PATH instead of changing it.
 #
 # FENNEC_HOME puts it somewhere other than .fennec. FENNEC_LAUNCHER_DIST is where launcher releases
@@ -24,18 +24,20 @@ function Fail([string] $said) { throw "fennec: $said" }
 $releaseKeys = @'
 '@
 
-# Checks that two of the release keys signed the file $file, in the `fennec-launcher` namespace, as
-# a launcher release is signed, with the signatures in $signatures, one after another. OpenSSH's
-# ssh-keygen checks each, in the folder $work. Not the bucket's word, a mirror's or TLS's: only
+# Checks that two of the release keys signed the file $file, in the namespace $namespace, with the
+# signatures in $signatures, one after another, said as $what if they didn't. OpenSSH's ssh-keygen
+# checks each, in a folder of its own in $work. Not the bucket's word, a mirror's or TLS's: only
 # the keys'.
-function Assert-Signed([string] $file, [string] $signatures, [string] $work) {
+function Assert-Signed([string] $file, [string] $signatures, [string] $work, [string] $namespace, [string] $what) {
     $keygen = Get-Command ssh-keygen -ErrorAction SilentlyContinue
     if (-not $keygen) { Fail "checking the launcher's signatures needs ssh-keygen, which comes with Windows' OpenSSH Client: add it, and run this again" }
     $keys = @($releaseKeys -split "`r?`n" | Where-Object { $_.Trim() })
     if ($keys.Count -eq 0) { Fail 'this installer trusts no release keys yet, so it installs nothing' }
+    $work = Join-Path $work "checking-$namespace"
+    New-Item -ItemType Directory -Force -Path $work | Out-Null
     $allowed = Join-Path $work 'allowed_signers'
     $n = 0
-    $lines = foreach ($key in $keys) { $n++; "fennec-release-$n namespaces=`"fennec-launcher`" $($key.Trim())" }
+    $lines = foreach ($key in $keys) { $n++; "fennec-release-$n namespaces=`"$namespace`" $($key.Trim())" }
     Set-Content -Path $allowed -Value $lines -Encoding ascii
     $blocks = @()
     $block = $null
@@ -57,14 +59,14 @@ function Assert-Signed([string] $file, [string] $signatures, [string] $work) {
         if ($LASTEXITCODE -ne 0 -or -not $signer) { continue }
         $signer = "$signer".Trim()
         # The file goes in as its bytes: piped from PowerShell, it would be text, and changed.
-        $quoted = @('-Y', 'verify', '-f', "`"$allowed`"", '-I', $signer, '-n', 'fennec-launcher', '-s', "`"$at`"")
+        $quoted = @('-Y', 'verify', '-f', "`"$allowed`"", '-I', $signer, '-n', $namespace, '-s', "`"$at`"")
         $checked = Start-Process -FilePath $keygen.Source -ArgumentList $quoted -RedirectStandardInput $file `
             -RedirectStandardOutput (Join-Path $work 'verified') -RedirectStandardError (Join-Path $work 'refused') `
             -NoNewWindow -Wait -PassThru
         if ($checked.ExitCode -eq 0) { $signers[$signer] = $true }
     }
     if ($signers.Count -lt 2) {
-        Fail "the launcher's SHA256SUMS is signed by $($signers.Count) of the $($keys.Count) release keys, and it needs 2, so nothing was installed"
+        Fail "$what is signed by $($signers.Count) of the $($keys.Count) release keys, and it needs 2, so nothing was installed"
     }
 }
 
@@ -89,9 +91,30 @@ function Install-Fennec {
 
         $version = $env:FENNEC_LAUNCHER_VERSION
         if (-not $version) {
-            if (-not (Fetch "$dist/latest" (Join-Path $work 'latest'))) { Fail "couldn't find the newest launcher at $dist/latest" }
-            $version = (Get-Content -Raw (Join-Path $work 'latest')).Trim()
-            if (-not $version) { Fail "$dist/latest names no launcher; set FENNEC_LAUNCHER_VERSION to the one you want" }
+            # Which launcher is newest is what two of the release keys say in `newest`, not the
+            # bucket's or a mirror's word, as the launcher itself reads it: its number never below
+            # one read before, as the launcher keeps the last it read, and not past its day.
+            $newest = Join-Path $work 'newest'
+            if (-not (Fetch "$dist/newest" $newest)) { Fail "couldn't find what's newest at $dist/newest" }
+            if (-not (Fetch "$dist/newest.sig" "$newest.sig")) { Fail "$dist/newest has no newest.sig, so it isn't signed, and nothing was installed" }
+            Assert-Signed $newest "$newest.sig" $work 'fennec-newest' "what's newest"
+            $said = Get-Content $newest
+            $number = ($said | Select-String -Pattern '^fennec newest (\d+)$' | Select-Object -First 1).Matches.Groups[1].Value
+            $expires = ($said | Select-String -Pattern '^expires (\d{4}-\d{2}-\d{2})$' | Select-Object -First 1).Matches.Groups[1].Value
+            $version = ($said | Select-String -Pattern '^launcher (\d[0-9A-Za-z.+-]*)$' | Select-Object -First 1).Matches.Groups[1].Value
+            if (-not $number -or -not $expires -or -not $version) {
+                Fail "$dist/newest doesn't say its number, the day it's good until and the newest launcher; set FENNEC_LAUNCHER_VERSION to the one you want"
+            }
+            if ((Get-Date).ToUniversalTime().ToString('yyyy-MM-dd') -gt $expires) {
+                Fail "what's newest at $dist/newest was good until ${expires}: one is signed at each release, so it hasn't had a new one since, and what's newest can't be told from it"
+            }
+            $kept = Join-Path $fennecHome 'newest'
+            if (Test-Path $kept) {
+                $known = (Get-Content $kept | Select-String -Pattern '^fennec newest (\d+)$' | Select-Object -First 1).Matches.Groups[1].Value
+                if ($known -and ([decimal] $number) -lt ([decimal] $known)) {
+                    Fail "what's newest at $dist/newest is number $number, older than number $known read before: a mirror behind the releases, or one holding Fennec back"
+                }
+            }
         }
         $version = $version.TrimStart('v')
 
@@ -102,7 +125,7 @@ function Install-Fennec {
         if (-not (Fetch "$dist/v$version/SHA256SUMS.sig" (Join-Path $work 'SHA256SUMS.sig'))) {
             Fail "launcher $version's SHA256SUMS has no SHA256SUMS.sig, so it isn't signed, and nothing was installed"
         }
-        Assert-Signed (Join-Path $work 'SHA256SUMS') (Join-Path $work 'SHA256SUMS.sig') $work
+        Assert-Signed (Join-Path $work 'SHA256SUMS') (Join-Path $work 'SHA256SUMS.sig') $work 'fennec-launcher' "the launcher's SHA256SUMS"
 
         $expected = $null
         foreach ($line in Get-Content (Join-Path $work 'SHA256SUMS')) {
@@ -121,7 +144,7 @@ function Install-Fennec {
         }
         $bin = Join-Path $fennecHome 'bin'
         # Never an older launcher over a newer one, as `fennec self update` never puts one: run again
-        # when `latest` names an older launcher, it keeps the one there. One too old to say its version
+        # when what's newest, or FENNEC_LAUNCHER_VERSION, names an older launcher, it keeps the one there. One too old to say its version
         # is older than any that can.
         $installed = $null
         $fennec = Join-Path $bin 'fennec.exe'

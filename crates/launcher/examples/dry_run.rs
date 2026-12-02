@@ -10,7 +10,7 @@
 //!
 //! The archives can have any names. Each is put in the dist folder as this build's version's
 //! release for this platform, laid out as the bucket is: `toolchain/` and `launcher/`, each with
-//! its `latest`, its `newest` naming this version, signed as two of the release keys sign it, and
+//! its `newest` naming this version, signed as two of the release keys sign it, and
 //! a folder for the version holding the archive, its manifest and the manifest's signatures. The launcher goes in as `fennec self update` puts one in, over an older one in
 //! `bin`, and the toolchain as a kit's first run installs it. `.github/scripts/release-dry-run.sh`
 //! runs this, then uses what it installed for everything a person would.
@@ -80,7 +80,7 @@ fn installed() -> Result<PathBuf, String> {
 }
 
 /// Puts `archive` in `mirror` as this version's release for this platform, signed by each of
-/// `signers`, one signature after another, and names it the newest.
+/// `signers`, one signature after another.
 fn released(kind: Kind, archive: &Path, mirror: &Path, signers: &[&Ed25519KeyPair]) -> Result<(), String> {
     let version = env!("CARGO_PKG_VERSION");
     let (name, namespace) = match kind {
@@ -100,8 +100,7 @@ fn released(kind: Kind, archive: &Path, mirror: &Path, signers: &[&Ed25519KeyPai
     write(&folder.join(&manifest_name), manifest.as_bytes())?;
     let signatures: String =
         signers.iter().map(|pair| signing::sign(pair, namespace, manifest.as_bytes())).collect();
-    write(&folder.join(format!("{manifest_name}.sig")), signatures.as_bytes())?;
-    write(&mirror.join("latest"), format!("{version}\n").as_bytes())
+    write(&folder.join(format!("{manifest_name}.sig")), signatures.as_bytes())
 }
 
 /// Puts a `newest` in `mirror` naming this version the newest toolchain and launcher, good for as

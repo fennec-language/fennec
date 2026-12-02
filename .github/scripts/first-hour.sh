@@ -14,8 +14,8 @@
 #   names `https://fennec-lang.dev/`;
 # - the launcher it installs comes from a folder laid out as `https://dl.fennec-lang.dev/launcher`
 #   is, through `FENNEC_LAUNCHER_DIST`, the installer's own, with a SHA256SUMS beside it as the
-#   upload job writes one, signed by two keys made for this run, which are written into a copy of
-#   the installer in place of the release keys, there being none yet;
+#   upload job writes one and a `newest` naming it, each signed by two keys made for this run, which
+#   are written into a copy of the installer in place of the release keys, there being none yet;
 # - and until there are release keys, the toolchain is installed beforehand. The launcher installs
 #   only what the release keys signed, and there are none yet, so `dry_run`, the release's dry run's
 #   installer, lays the release out as the bucket is, signed with keys made for this run, and
@@ -97,16 +97,22 @@ rm -rf "${home:?}/bin"
     printf '%s  %s\n' "${hash%% *}" "$archive"
   done > SHA256SUMS
 )
-# Signed by two keys made for this run, as two of the release keys sign it, and the installer with
-# those keys written in, as `RELEASE_KEYS` will be.
-: > "$work/dist/launcher/v$version/SHA256SUMS.sig"
+# Signed by two keys made for this run, as two of the release keys sign them: the sums, and the
+# `newest` the dry run wrote naming this launcher, which the installer reads in place of the
+# bucket's word. And the installer with those keys written in, as `RELEASE_KEYS` will be.
 for key in 1 2; do
   ssh-keygen -q -t ed25519 -N '' -C "first hour's key $key" -f "$work/key$key"
-  cp "$work/dist/launcher/v$version/SHA256SUMS" "$work/signing"
-  ssh-keygen -q -Y sign -f "$work/key$key" -n fennec-launcher "$work/signing"
-  cat "$work/signing.sig" >> "$work/dist/launcher/v$version/SHA256SUMS.sig"
-  rm -f "$work/signing" "$work/signing.sig"
   cat "$work/key$key.pub" >> "$work/keys"
+done
+for signed in "v$version/SHA256SUMS fennec-launcher" "newest fennec-newest"; do
+  read -r file namespace <<< "$signed"
+  : > "$work/dist/launcher/$file.sig"
+  for key in 1 2; do
+    cp "$work/dist/launcher/$file" "$work/signing"
+    ssh-keygen -q -Y sign -f "$work/key$key" -n "$namespace" "$work/signing"
+    cat "$work/signing.sig" >> "$work/dist/launcher/$file.sig"
+    rm -f "$work/signing" "$work/signing.sig"
+  done
 done
 mkdir -p "$work/site"
 if [ -n "$windows" ]; then

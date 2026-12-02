@@ -545,7 +545,8 @@ jobs:
           mkdir signed
           gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --dir signed \
             --pattern "fennec-launcher-$GITHUB_REF_NAME.manifest" --pattern "fennec-launcher-$GITHUB_REF_NAME.manifest.sig" \
-            --pattern "fennec-launcher-$GITHUB_REF_NAME.SHA256SUMS" --pattern "fennec-launcher-$GITHUB_REF_NAME.SHA256SUMS.sig" || true
+            --pattern "fennec-launcher-$GITHUB_REF_NAME.SHA256SUMS" --pattern "fennec-launcher-$GITHUB_REF_NAME.SHA256SUMS.sig" \
+            --pattern newest --pattern newest.sig || true
           ls -l signed
       - name: Upload the launcher, if it's signed
         env:

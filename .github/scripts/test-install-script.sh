@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
 # Tries `site/public/install.sh` against launcher releases in a folder, named by
 # FENNEC_LAUNCHER_DIST as a `file://` address, whose `fennec` is a script that says its version and
-# makes a toolchain when asked to install one. It installs a launcher and then Fennec; run again
-# when `latest` names an older launcher, it keeps the newer one there; what a stopped install or
+# makes a toolchain when asked to install one. It installs the launcher `newest` names and then
+# Fennec; run again when `newest` names an older launcher, it keeps the newer one there; what a stopped install or
 # remove left in `toolchains` isn't taken for Fennec installed; and cut short at any byte before
 # its last line, as a dropped download leaves it, it runs nothing. Its SHA256SUMS has to be signed
 # by two of the release keys, here three made for the test and written into a copy of the script:
 # signed by one, by one twice, by a key it doesn't trust, in another namespace, or not at all, or
-# changed after it was signed, nothing is installed. With no keys written in, as now, it installs
-# nothing.
+# changed after it was signed, nothing is installed. So with `newest`, which has to be signed by two
+# in its own namespace, unexpired, and numbered no lower than the one the launcher kept. With no
+# keys written in, as now, it installs nothing.
 set -u
 here="$(cd "$(dirname "$0")" && pwd)"
 script="$here/../../site/public/install.sh"
@@ -76,9 +77,14 @@ EOF
 }
 
 # Runs the script with the test's keys written in, or the one SCRIPT names, as `sh` reads it from a
-# pipe, with `latest` naming $1, into the home $2.
+# pipe, with a `newest` naming launcher $1, into the home $2. The `newest` is numbered one past the
+# last, good until EXPIRES or for long, and signed by NEWEST_KEYS, or keys 1 and 2.
+number=0
 install() {
-  echo "$1" > "$work/dist/latest"
+  number=$((number + 1))
+  printf 'fennec newest %s\nexpires %s\ntoolchain 0.9.0\nlauncher %s\n' "$number" "${EXPIRES:-2999-01-01}" "$1" > "$work/dist/newest"
+  # shellcheck disable=SC2086
+  NAMESPACE=fennec-newest sign "$work/dist/newest" ${NEWEST_KEYS:-1 2}
   env HOME="$work/user" FENNEC_HOME="$2" FENNEC_LAUNCHER_DIST="file://$work/dist" sh < "${SCRIPT:-$keyed}" > /dev/null 2> "$work/said"
 }
 
@@ -107,6 +113,16 @@ install 0.1.0 "$home" || fail "an install with an older latest failed: $(cat "$w
 grep -qF "the launcher installed, 0.2.0, is newer than 0.1.0, so it's kept" "$work/said" ||
   fail "keeping the newer launcher wasn't said: $(cat "$work/said")"
 grep -qF "Fennec is installed already" "$work/said" || fail "a toolchain installed was taken for none: $(cat "$work/said")"
+
+# What's newest signed by one key, expired, or numbered below the one the launcher kept: nothing is
+# installed.
+NEWEST_KEYS=1 refused 0.2.0 "what's newest is signed by 1 of the 3 release keys, and it needs 2"
+NEWEST_KEYS="1 4" refused 0.2.0 "what's newest is signed by 1 of the 3 release keys, and it needs 2"
+EXPIRES=2020-01-01 refused 0.2.0 "was good until 2020-01-01: one is signed at each release"
+mkdir -p "$work/refused-0.2.0"
+printf 'fennec newest 9999\nexpires 2999-01-01\ntoolchain 0.9.0\nlauncher 0.2.0\n' > "$work/refused-0.2.0/newest"
+refused 0.2.0 "older than number 9999 read before"
+rm -rf "$work/refused-0.2.0"
 
 # Signed as it isn't enough: nothing is installed.
 release 0.3.1 1

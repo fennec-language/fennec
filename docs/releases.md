@@ -80,6 +80,32 @@ ssh-keygen -Y verify -f allowed_signers -I k1 -n fennec-launcher -s one.sig < fe
 
 with each signature in a file of its own, `one.sig` here, and each key's line in `allowed_signers`. Upload both `.sig` files to the release. `ssh-keygen -Y verify` has no way to ask whether a hardware key's PIN was given, as the launcher asks, so the scripts take a hardware key's signature with a touch alone; they still need two keys.
 
+### Which is newest
+
+Which release is newest is what two of the keys say, in a file `newest`, not the release page or the bucket:
+
+```text
+fennec newest 7
+expires 2027-06-01
+toolchain 0.4.2
+launcher 0.4.2
+withdrawn 0.3.0
+```
+
+At each release, write one numbered one above the last, naming the new toolchain and launcher, with any release withdrawn, and sign it in its own namespace by two of the keys, one signature after the other in one `.sig`:
+
+```bash
+fennec-dist newest 8 0.4.2 0.4.2 0.3.0 > newest
+ssh-keygen -Y sign -f ~/.ssh/fennec_release_1 -n fennec-newest newest
+fennec-dist verify newest newest newest.sig
+```
+
+Upload `newest` and `newest.sig` to the release. `fennec toolchain install --latest`, `fennec update --latest` and `fennec --latest` read the latest release's, and the upload below puts them in the bucket, where `fennec self update` and the install scripts read them.
+
+- **Its number only rises.** A launcher keeps the last `newest` it read and refuses one numbered lower, so a mirror can't hand back an older one.
+- **It's good for 180 days** from the day `fennec-dist newest` writes it. Past that, the commands that ask what's newest refuse it, so a mirror can't keep handing over the last one it had. What's installed runs as it is. With no release in 180 days, sign the same again, numbered one higher, replace it on the latest release, and run the upload again on that release's tag.
+- **A release withdrawn**, for a fault found in it, is named on a `withdrawn` line. Signed in a `newest` numbered higher, it isn't installed, run or pinned anywhere once a launcher has read that file, and `fennec toolchain list` marks it.
+
 ### Putting the launcher up
 
 Toolchains are fetched from the GitHub release. The launcher is fetched from the bucket `fennec-dl`, served at `https://dl.fennec-lang.dev`. Once `fennec-launcher-v0.4.2.manifest.sig` and `fennec-launcher-v0.4.2.SHA256SUMS.sig` are on the release, start the release workflow by hand on the tag:
@@ -93,11 +119,12 @@ It builds the tag again, and its `upload` job waits for Chris to approve the `re
 - the release keys built into `fennec-dist` signed the manifest as the launcher needs;
 - the manifest is the one this run built, byte for byte;
 - the release has the `SHA256SUMS` and its `.sig`, the sums are the archives this run built, and two of the keys written into `install.sh` signed them, checked as the install scripts check them;
+- the release has `newest` and its `.sig`, naming this launcher, numbered no lower than the bucket's, and signed as the launcher and the install scripts each check it;
 - the run's own `Built twice, the same` check and dry run passed.
 
 The archives it uploads are the ones that run built, kept 14 days for this, so approve it within 14 days. After that, the upload fails for want of them, uploading nothing, and a new run on the tag builds them again.
 
-It puts the archives, their `SHA256SUMS` and its `.sig`, the manifest and its `.sig` under `launcher/v0.4.2/`, never replacing a file already there with other bytes. It moves `latest` last, and never to an older launcher. Then it reads both back from `https://dl.fennec-lang.dev`. Until there are release keys, nothing can verify, so it uploads nothing. The script is `.github/scripts/release-upload.sh`.
+It puts the archives, their `SHA256SUMS` and its `.sig`, the manifest and its `.sig` under `launcher/v0.4.2/`, never replacing a file already there with other bytes. It puts `newest` and its `.sig` up last, never naming an older launcher than the bucket's. Then it reads `newest` and the manifest back from `https://dl.fennec-lang.dev`. Until there are release keys, nothing can verify, so it uploads nothing. The script is `.github/scripts/release-upload.sh`.
 
 ### What the rebuild checks
 
@@ -115,4 +142,4 @@ CI's check builds each archive twice on two of GitHub's machines, so it shows a 
 
 Each Mac archive is built with one Xcode, named by its build number in `.github/scripts/release-env.sh`: 27.2 (27B52) for the Arm Mac, the signing Mac's own, and 26.3 (17C529) for the Intel Mac. Xcode's linker lays out a program differently from one version to the next, and GitHub's default Xcode moves between runs, so a build without its pinned Xcode stops rather than use another. **When the signing Mac's Xcode updates, the pin is moved first, in a pull request, and the rebuild has to match before the next signing,** so the two never drift apart unseen.
 
-`fennec self update` installs a launcher release. It reads `latest`, the newest launcher's version, then `v<version>/fennec-launcher-v<version>.manifest`, its `.sig` and the archive for its platform, from `https://dl.fennec-lang.dev/launcher` or `FENNEC_LAUNCHER_DIST`. The archive's one top folder, `fennec-launcher-v<version>-<platform>`, holds the launcher's three programs: `fennec`, `fennec-setup` and `fennec-fetch`. It replaces only the launcher installed as `~/.fennec/bin/fennec`, only with a newer version, and only one two of the keys signed. Until there are keys, it refuses before fetching anything.
+`fennec self update` installs a launcher release. It reads `newest`, which names the newest launcher, then `v<version>/fennec-launcher-v<version>.manifest`, its `.sig` and the archive for its platform, from `https://dl.fennec-lang.dev/launcher` or `FENNEC_LAUNCHER_DIST`. The archive's one top folder, `fennec-launcher-v<version>-<platform>`, holds the launcher's three programs: `fennec`, `fennec-setup` and `fennec-fetch`. It replaces only the launcher installed as `~/.fennec/bin/fennec`, only with a newer version, and only one two of the keys signed. Until there are keys, it refuses before fetching anything.

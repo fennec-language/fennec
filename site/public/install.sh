@@ -1,8 +1,8 @@
 #!/bin/sh
 # Installs Fennec: curl -fsSL https://fennec-lang.dev/install.sh | sh
 #
-# It installs the launcher, `fennec`, into ~/.fennec/bin: the newest launcher release, or the one
-# FENNEC_LAUNCHER_VERSION names (like 0.1.0), checked against the release's SHA256SUMS, which two of
+# It installs the launcher, `fennec`, into ~/.fennec/bin: the newest launcher release, as two of the
+# release keys say in `newest`, or the one FENNEC_LAUNCHER_VERSION names (like 0.1.0), checked against the release's SHA256SUMS, which two of
 # the release keys have to have signed, as they sign the launcher itself. A launcher installed
 # already that's newer is kept. Then the launcher installs the newest Fennec, which it
 # checks is signed by the release keys, unless one is installed already. From then on `fennec` runs
@@ -35,27 +35,34 @@ fetch() {
 release_keys='
 '
 
-# Checks that two of the release keys signed the file $1, in the `fennec-launcher` namespace, as a
-# launcher release is signed, with the signatures in $2, one after another. OpenSSH's ssh-keygen
-# checks each, in the folder $3. Not the bucket's word, a mirror's or TLS's: only the keys'.
+# Checks that two of the release keys signed the file $1, in the namespace $3, with the signatures in
+# $2, one after another, said as $4 if they didn't. OpenSSH's ssh-keygen checks each, in a folder of
+# its own in `$work`. Not the bucket's word, a mirror's or TLS's: only the keys'.
 signed() {
   command -v ssh-keygen > /dev/null 2>&1 ||
     fail "checking the launcher's signatures needs ssh-keygen, which comes with OpenSSH: install it, and run this again"
+  checking="$work/checking-$3"
+  mkdir -p "$checking"
   printf '%s\n' "$release_keys" |
-    awk 'NF { n++; printf "fennec-release-%d namespaces=\"fennec-launcher\" %s\n", n, $0 }' > "$3/allowed_signers"
-  [ -s "$3/allowed_signers" ] || fail "this installer trusts no release keys yet, so it installs nothing"
-  awk -v at="$3/signature." '/^-----BEGIN SSH SIGNATURE-----/ { n++ } n { print > (at n) }' "$2"
-  : > "$3/signers"
-  for signature in "$3"/signature.*; do
+    awk -v namespace="$3" 'NF { n++; printf "fennec-release-%d namespaces=\"%s\" %s\n", n, namespace, $0 }' > "$checking/allowed_signers"
+  [ -s "$checking/allowed_signers" ] || fail "this installer trusts no release keys yet, so it installs nothing"
+  awk -v at="$checking/signature." '/^-----BEGIN SSH SIGNATURE-----/ { n++ } n { print > (at n) }' "$2"
+  : > "$checking/signers"
+  for signature in "$checking"/signature.*; do
     [ -f "$signature" ] || continue
-    signer=$(ssh-keygen -Y find-principals -s "$signature" -f "$3/allowed_signers" 2> /dev/null) || continue
-    if ssh-keygen -Y verify -f "$3/allowed_signers" -I "$signer" -n fennec-launcher -s "$signature" < "$1" > /dev/null 2>&1; then
-      echo "$signer" >> "$3/signers"
+    signer=$(ssh-keygen -Y find-principals -s "$signature" -f "$checking/allowed_signers" 2> /dev/null) || continue
+    if ssh-keygen -Y verify -f "$checking/allowed_signers" -I "$signer" -n "$3" -s "$signature" < "$1" > /dev/null 2>&1; then
+      echo "$signer" >> "$checking/signers"
     fi
   done
-  count=$(sort -u "$3/signers" | grep -c .) || count=0
+  count=$(sort -u "$checking/signers" | grep -c .) || count=0
   [ "$count" -ge 2 ] ||
-    fail "the launcher's SHA256SUMS is signed by $count of the $(grep -c . "$3/allowed_signers") release keys, and it needs 2, so nothing was installed"
+    fail "$4 is signed by $count of the $(grep -c . "$checking/allowed_signers") release keys, and it needs 2, so nothing was installed"
+}
+
+# The number of the `newest` $1 says it is.
+numbered() {
+  sed -n 's/^fennec newest \([0-9][0-9]*\)$/\1/p' "$1" | head -n 1
 }
 
 # Whether version $1 comes before $2, both plain, as 0.4.2 before 0.4.10.
@@ -80,9 +87,24 @@ main() {
 
   version=${FENNEC_LAUNCHER_VERSION:-}
   if [ -z "$version" ]; then
-    fetch "$dist/latest" "$work/latest" || fail "couldn't find the newest launcher at $dist/latest"
-    version=$(tr -d '[:space:]' < "$work/latest")
-    [ -n "$version" ] || fail "$dist/latest names no launcher; set FENNEC_LAUNCHER_VERSION to the one you want"
+    # Which launcher is newest is what two of the release keys say in `newest`, not the bucket's or
+    # a mirror's word, as the launcher itself reads it: its number never below one read before, as
+    # the launcher keeps the last it read, and not past the day it's good for.
+    fetch "$dist/newest" "$work/newest" || fail "couldn't find what's newest at $dist/newest"
+    fetch "$dist/newest.sig" "$work/newest.sig" ||
+      fail "$dist/newest has no newest.sig, so it isn't signed, and nothing was installed"
+    signed "$work/newest" "$work/newest.sig" fennec-newest "what's newest"
+    number=$(numbered "$work/newest")
+    expires=$(sed -n 's/^expires \([0-9]\{4\}-[0-9]\{2\}-[0-9]\{2\}\)$/\1/p' "$work/newest" | head -n 1)
+    version=$(sed -n 's/^launcher \([0-9][0-9A-Za-z.+-]*\)$/\1/p' "$work/newest" | head -n 1)
+    [ -n "$number" ] && [ -n "$expires" ] && [ -n "$version" ] ||
+      fail "$dist/newest doesn't say its number, the day it's good until and the newest launcher; set FENNEC_LAUNCHER_VERSION to the one you want"
+    [ "$(date -u +%Y%m%d)" -le "$(printf '%s' "$expires" | tr -d -)" ] ||
+      fail "what's newest at $dist/newest was good until $expires: one is signed at each release, so it hasn't had a new one since, and what's newest can't be told from it"
+    known=""
+    if [ -f "$home/newest" ]; then known=$(numbered "$home/newest"); fi
+    [ -z "$known" ] || [ "$number" -ge "$known" ] ||
+      fail "what's newest at $dist/newest is number $number, older than number $known read before: a mirror behind the releases, or one holding Fennec back"
   fi
   version=${version#v}
 
@@ -92,7 +114,7 @@ main() {
   fetch "$dist/v$version/SHA256SUMS" "$work/SHA256SUMS" || fail "launcher $version has no SHA256SUMS to check it against"
   fetch "$dist/v$version/SHA256SUMS.sig" "$work/SHA256SUMS.sig" ||
     fail "launcher $version's SHA256SUMS has no SHA256SUMS.sig, so it isn't signed, and nothing was installed"
-  signed "$work/SHA256SUMS" "$work/SHA256SUMS.sig" "$work"
+  signed "$work/SHA256SUMS" "$work/SHA256SUMS.sig" fennec-launcher "the launcher's SHA256SUMS"
 
   expected=$(awk -v name="$archive" '$2 == name || $2 == "*" name { print $1 }' "$work/SHA256SUMS")
   [ -n "$expected" ] || fail "$archive isn't in the release's SHA256SUMS"
@@ -115,8 +137,8 @@ main() {
     [ -z "$(find "$home" -prune -perm -0002)" ] || fail "$home can be written by anyone, so what's in it may not be yours: \`chmod -R go-w $home\` fixes it, or remove it"
   fi
   # Never an older launcher over a newer one, as `fennec self update` never puts one: run again
-  # when `latest` names an older launcher, it keeps the one there. One too old to say its version
-  # is older than any that can.
+  # when what's newest, or FENNEC_LAUNCHER_VERSION, names an older launcher, it keeps the one there.
+  # One too old to say its version is older than any that can.
   installed=""
   if [ -x "$home/bin/fennec" ]; then
     installed=$(FENNEC_HOME="$home" "$home/bin/fennec" self version 2> /dev/null | tr -d '[:space:]') || installed=""

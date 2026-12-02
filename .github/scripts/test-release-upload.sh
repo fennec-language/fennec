@@ -3,7 +3,8 @@
 # answer as theirs do: nothing goes up unless the release is signed, the manifest signed is the one
 # built, the archives are its own, their SHA256SUMS is theirs and two of the release keys signed
 # it, checked with ssh-keygen against throwaway keys written into a copy of `install.sh`, and
-# `latest` names nothing newer; `latest` goes up last; a file
+# `newest` names it, is signed as the launcher and the install scripts need, numbered above the
+# bucket's and naming nothing older; `newest` goes up last; a file
 # already up never changes; and `check` writes nothing.
 set -u
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -71,6 +72,8 @@ case "$1" in
     done
     ;;
   verify)
+    # `newest` is checked by ssh-keygen too, against the test's keys, which this can't know.
+    if [ "$2" = newest ]; then echo "fennec newest: signed as it needs to be"; exit 0; fi
     grep -q 'two of the release keys' "$4" || { echo "error: the launcher release is signed by 0 of the 0 keys this build of Fennec trusts, and it needs 2" >&2; exit 1; }
     echo "fennec launcher: signed as it needs to be"
     ;;
@@ -86,17 +89,27 @@ done
 cat "$work/key1.pub" "$work/key2.pub" "$work/key3.pub" > "$work/keys"
 sed "/^release_keys='\$/r $work/keys" "$here/../../site/public/install.sh" > "$work/install.sh"
 
-# Signs the file $1 with the keys numbered after it, the signatures one after another in $1.sig.
+# Signs the file $1 with the keys numbered after it, in the namespace NAMESPACE or the launcher's,
+# the signatures one after another in $1.sig.
 sign() {
   local file=$1
   shift
   : > "$file.sig"
   for key in "$@"; do
     cp "$file" "$work/signing"
-    ssh-keygen -q -Y sign -f "$work/key$key" -n fennec-launcher "$work/signing"
+    ssh-keygen -q -Y sign -f "$work/key$key" -n "${NAMESPACE:-fennec-launcher}" "$work/signing"
     cat "$work/signing.sig" >> "$file.sig"
     rm -f "$work/signing" "$work/signing.sig"
   done
+}
+
+# What's newest, naming launcher $1, numbered $2, signed by the keys numbered after them, in the
+# release's folder.
+number=0
+newest() {
+  printf 'fennec newest %s\nexpires 2999-01-01\ntoolchain %s\nlauncher %s\n' "$2" "$1" "$1" > "$work/signed/newest"
+  shift 2
+  NAMESPACE=fennec-newest sign "$work/signed/newest" "$@"
 }
 
 # A release of launcher `$1`: what this run built, and what the signer put on the release.
@@ -110,6 +123,7 @@ release() {
   echo "signed by two of the release keys" > "$work/signed/fennec-launcher-v$1.manifest.sig"
   (cd "$work/built" && shasum -a 256 fennec-launcher-v*.tar.gz | LC_ALL=C sort -k 2) > "$work/signed/fennec-launcher-v$1.SHA256SUMS"
   sign "$work/signed/fennec-launcher-v$1.SHA256SUMS" 1 2
+  newest "$1" "$((number += 1))" 1 2
 }
 upload() {
   env PATH="$work/bin:$PATH" WORK="$work" R2_ACCOUNT_ID=account R2_ACCESS_KEY_ID=id R2_SECRET_ACCESS_KEY=secret \
@@ -185,12 +199,29 @@ upload upload 1.0.0 "$work/built" "$work/signed" && fail "sums other than the ar
 untouched "other sums were refused"
 grep -q "isn't the SHA-256 of the archives this run built" "$work/said" || fail "it didn't say the sums differ: $(cat "$work/said")"
 
-# A signed release goes up, `latest` last, and reads back.
+# What's newest, missing, naming another launcher, or signed by one key, never goes up.
+release 1.0.0
+rm "$work/signed/newest.sig"
+upload upload 1.0.0 "$work/built" "$work/signed" && fail "a release with no newest.sig was uploaded"
+untouched "a release with no newest.sig was refused"
+grep -q "the release has no newest and newest.sig" "$work/said" || fail "it didn't say newest is missing: $(cat "$work/said")"
+release 1.0.0
+newest 0.9.0 "$((number += 1))" 1 2
+upload upload 1.0.0 "$work/built" "$work/signed" && fail "a newest naming another launcher was uploaded"
+untouched "a newest naming another launcher was refused"
+grep -q "the release's newest names launcher 0.9.0, not 1.0.0" "$work/said" || fail "it didn't say newest names another: $(cat "$work/said")"
+release 1.0.0
+newest 1.0.0 "$((number += 1))" 3
+upload upload 1.0.0 "$work/built" "$work/signed" && fail "a newest one key signed was uploaded"
+untouched "a newest one key signed was refused"
+grep -q "the release's newest isn't signed as the install scripts need: it's signed by 1 of the 3" "$work/said" || fail "it didn't say newest is signed by one: $(cat "$work/said")"
+
+# A signed release goes up, `newest` last, and reads back.
 release 1.0.0
 upload upload 1.0.0 "$work/built" "$work/signed" || fail "a signed release wasn't uploaded: $(cat "$work/said")"
-[ "$(tail -n 1 "$work/wrote")" = launcher/latest ] || fail "latest didn't go up last: $(paste -s -d ' ' - < "$work/wrote")"
+[ "$(tail -n 1 "$work/wrote")" = launcher/newest ] || fail "newest didn't go up last: $(paste -s -d ' ' - < "$work/wrote")"
 uploads=$(wc -l < "$work/wrote")
-[ "${uploads// /}" = 7 ] || fail "it didn't upload two archives, their SHA256SUMS and its .sig, the manifest, its .sig and latest: $(paste -s -d ' ' - < "$work/wrote")"
+[ "${uploads// /}" = 8 ] || fail "it didn't upload two archives, their SHA256SUMS and its .sig, the manifest, its .sig, and newest and its .sig: $(paste -s -d ' ' - < "$work/wrote")"
 cmp -s "$work/bucket/launcher/v1.0.0/SHA256SUMS" "$work/signed/fennec-launcher-v1.0.0.SHA256SUMS" || fail "the SHA256SUMS up isn't the one signed"
 cmp -s "$work/bucket/launcher/v1.0.0/SHA256SUMS.sig" "$work/signed/fennec-launcher-v1.0.0.SHA256SUMS.sig" || fail "the SHA256SUMS.sig up isn't the one signed"
 # What the installers check an archive against: each archive's SHA-256, by its name.
@@ -200,7 +231,9 @@ for archive in "$work"/built/fennec-launcher-v1.0.0-*; do
   wanted=${wanted%% *}
   grep -qx "$wanted  $name" "$work/bucket/launcher/v1.0.0/SHA256SUMS" || fail "SHA256SUMS doesn't give $name its hash: $(cat "$work/bucket/launcher/v1.0.0/SHA256SUMS")"
 done
-[ "$(cat "$work/bucket/launcher/latest")" = 1.0.0 ] || fail "latest isn't 1.0.0"
+cmp -s "$work/bucket/launcher/newest" "$work/signed/newest" || fail "the bucket's newest isn't the one signed"
+cmp -s "$work/bucket/launcher/newest.sig" "$work/signed/newest.sig" || fail "the bucket's newest.sig isn't the one signed"
+[ ! -e "$work/bucket/launcher/latest" ] || fail "latest went up, which nothing reads now"
 for file in fennec-launcher-v1.0.0-aarch64-apple-darwin.tar.gz fennec-launcher-v1.0.0.manifest fennec-launcher-v1.0.0.manifest.sig; do
   cmp -s "$work/bucket/launcher/v1.0.0/$file" "$( [ -f "$work/built/$file" ] && echo "$work/built/$file" || echo "$work/signed/$file")" || fail "$file in the bucket isn't what was signed"
 done
@@ -212,20 +245,25 @@ rm -f "$work/wrote"
 echo "another build" > "$work/bucket/launcher/v1.0.0/fennec-launcher-v1.0.0-aarch64-apple-darwin.tar.gz"
 upload upload 1.0.0 "$work/built" "$work/signed" && fail "a file already up was replaced with other bytes"
 grep -q 'already holds other bytes' "$work/said" || fail "it didn't say a file up there differs: $(cat "$work/said")"
-grep -qs launcher/latest "$work/wrote" && fail "latest moved after a file failed to go up"
+grep -qs launcher/newest "$work/wrote" && fail "newest moved after a file failed to go up"
 
-# `latest` only moves on.
+# `newest` only moves on: to a newer launcher, and a higher number.
 release 1.1.0
 upload upload 1.1.0 "$work/built" "$work/signed" || fail "a newer release wasn't uploaded: $(cat "$work/said")"
-[ "$(cat "$work/bucket/launcher/latest")" = 1.1.0 ] || fail "latest didn't move to 1.1.0"
+grep -qx 'launcher 1.1.0' "$work/bucket/launcher/newest" || fail "newest didn't move to 1.1.0"
 release 1.0.1
-upload upload 1.0.1 "$work/built" "$work/signed" && fail "an older release moved latest back"
+upload upload 1.0.1 "$work/built" "$work/signed" && fail "an older release moved newest back"
 untouched "an older release was refused"
-grep -q 'latest launcher is 1.1.0, newer than 1.0.1' "$work/said" || fail "it didn't say latest is newer: $(cat "$work/said")"
+grep -q "bucket's newest launcher is 1.1.0, newer than 1.0.1" "$work/said" || fail "it didn't say newest is newer: $(cat "$work/said")"
 release 1.10.0
 upload upload 1.10.0 "$work/built" "$work/signed" || fail "1.10.0 was taken as older than 1.1.0: $(cat "$work/said")"
+release 1.12.0
+newest 1.12.0 1 1 2
+upload upload 1.12.0 "$work/built" "$work/signed" && fail "a newest numbered below the bucket's was uploaded"
+untouched "a newest numbered below the bucket's was refused"
+grep -q "the release's newest is number 1, below the bucket's" "$work/said" || fail "it didn't say the number is below: $(cat "$work/said")"
 
-# A bucket that can't be read isn't taken for one without `latest`.
+# A bucket that can't be read isn't taken for one without `newest`.
 release 1.11.0
 touch "$work/denied"
 upload upload 1.11.0 "$work/built" "$work/signed" && fail "a bucket that couldn't be read was uploaded to"

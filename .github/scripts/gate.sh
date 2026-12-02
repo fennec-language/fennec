@@ -70,6 +70,10 @@ export FENNEC_NO_DAEMON=1
 # there. A `fennec run` under `CI` starts no daemon, so #2956's tests started none on Linux, where
 # a daemon was what they waited for, and passed here without it, and main went red.
 export CI=true
+# But with `CI` set, cargo builds without incremental compilation, and the debug runtime a release
+# hello world links came out 64 KB bigger after dead-strip, past `linkage-check`'s budget, measured
+# from builds without it. So the builds stay incremental, as they were.
+export CARGO_INCREMENTAL=1
 # Every executable a build makes as a new file, a line each, which macOS may hold at its first
 # launch: counted for each step at the end.
 export FENNEC_NEW_EXECUTABLES="$logs/new-executables.txt"

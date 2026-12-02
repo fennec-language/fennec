@@ -41,8 +41,10 @@ fn it_writes_the_pages_and_fails_on_a_decision_that_isnt_there() {
     };
 
     assert!(run().status.success());
-    let page = std::fs::read_to_string(dir.join("site/src/pages/reference.md")).unwrap();
-    assert!(page.contains("**A rule.**"), "{page}");
+    let page = std::fs::read_to_string(dir.join("site/src/pages/reference/syntax.md")).unwrap();
+    assert!(page.contains("## A rule."), "{page}");
+    let contents = std::fs::read_to_string(dir.join("site/src/pages/reference/index.md")).unwrap();
+    assert!(contents.contains("- [Syntax](/reference/syntax/): 1 decision"), "{contents}");
     let dice = std::fs::read_to_string(dir.join("site/src/pages/std/dice.md")).unwrap();
     assert!(dice.contains("## `Die`\n\n```fennec\nstruct Die\n```\n\nA die."), "{dice}");
     assert!(dice.contains("`roll_all`: given by the compiler"), "{dice}");

@@ -574,7 +574,7 @@ fn linted(path: &str, json: bool, costs_shown: bool) -> ExitCode {
         Err(diagnostics) => return rejected(&program, &diagnostics, json),
     };
     let found = lints_of(&program, true);
-    let costs = fennec_lint::costs(&fennec_ir::costs(&fennec_ir::lower(&resolved, &signatures)));
+    let costs = own_costs(&resolved, &signatures);
     // A lint that's a hint flags correct code, so it's shown as a hint and fails nothing.
     let (found, hints): (Vec<_>, Vec<_>) =
         found.into_iter().partition(|lint| lint.severity == fennec_lint::Severity::Error);
@@ -602,6 +602,21 @@ fn linted(path: &str, json: bool, costs_shown: bool) -> ExitCode {
         }
     }
     if found.is_empty() { ExitCode::SUCCESS } else { ExitCode::FAILURE }
+}
+
+/// What may allocate or copy in the program's own text. Lowering places some of it in copies
+/// checking wrote in, as of a function for each place it's called from, so each is moved back to
+/// the text it was copied from. What the compiler writes in itself, as for a `with`, has no text
+/// to show and isn't the program's to change, so like the standard library's it's left out.
+fn own_costs(
+    resolved: &fennec_syntax::Module,
+    signatures: &fennec_check::Signatures,
+) -> Vec<fennec_lint::Lint> {
+    fennec_lint::costs(&fennec_ir::costs(&fennec_ir::lower(resolved, signatures)))
+        .into_iter()
+        .map(|cost| fennec_lint::Lint { diagnostic: cost.diagnostic.copied_from(&resolved.copied), ..cost })
+        .filter(|cost| cost.diagnostic.span.start < fennec_syntax::Span::WRITTEN)
+        .collect()
 }
 
 /// The line a plain lint ends its hints with, counting what allocates or copies.

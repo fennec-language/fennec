@@ -194,7 +194,9 @@ pub(crate) fn not_bool(keyword: &str, ty: &Type, (cond, span): (&fennec_syntax::
     let said =
         Diagnostic::new(format!("`{keyword}` needs a bool, but this is {}", article(&ty.kind())), span);
     // Said with what's tested, as `len(items) > 0`, with the change that writes it.
-    let written = fennec_syntax::short_text(cond);
+    // `if None:` has nothing to test, so it's told both ways to write one.
+    let written =
+        fennec_syntax::short_text(cond).filter(|_| !matches!(cond.kind, fennec_syntax::ExprKind::None));
     let test = match &written {
         Some(shown) if ty.is_collection() => Some(format!("len({shown}) > 0")),
         Some(shown) if ty.maybe_none() => Some(format!("{shown} is not None")),
@@ -206,8 +208,10 @@ pub(crate) fn not_bool(keyword: &str, ty: &Type, (cond, span): (&fennec_syntax::
             cond.span,
             test,
         ),
-        None if ty.is_collection() => said.with_help("Fennec has no truthiness: write `len(...) > 0`"),
-        None if ty.maybe_none() => said.with_help("Fennec has no truthiness: write `... is not None`"),
+        None if ty.is_collection() => said.with_help("Fennec has no truthiness: write `len(x) > 0`"),
+        None if ty.maybe_none() => {
+            said.with_help("Fennec has no truthiness: write `x is None` or `x is not None`")
+        }
         None => said.with_help("Fennec has no truthiness: compare explicitly, like `count > 0`"),
     }
 }

@@ -29,7 +29,16 @@
 #   .github/scripts/mutants-tests.sh fennec-ir
 #   .github/scripts/mutants-tests.sh --diff changes.diff
 #
-# With `--diff`, the packages are those whose files the diff changes.
+# With `--diff`, the packages are those whose files the diff changes, and a pull request's job,
+# which has two hours, gets a narrower set than the nightly, which tries every mutant of a crate in
+# slices with the whole set above:
+# - a mutant in `fennec-check` runs its unit tests, its test modules named for the changed files,
+#   and the sample `llvm::` has of the rest, not all 572 of its tests;
+# - `cli::`'s tests of what each kit holds run only when `holds.rs` changed;
+# - and when nothing that builds or runs a program changed (`fennec`, `fennec-ir`, `fennec-llvm`,
+#   `fennec-rt`, the runtime or `fennec-build`), `llvm::`'s sample is a third as big.
+# So #2888's 69 mutants in `fennec-check` and `fennec-lsp` run 305 tests and 454 s of test time
+# each, where they would have run 802 and 1,714 s, and fit its job (2026-12-02).
 #
 # `fennec-fuzz` is the tests' oracle, and its own tests are a mutant's whole set there: nothing
 # depends on it, so `fennec`'s tests can't catch one, and they aren't added for it. Its own tests
@@ -43,6 +52,11 @@
 set -euo pipefail
 here="$(cd "$(dirname "$0")/../.." && pwd)"
 fuzz='package(fennec-fuzz)'
+check='package(fennec-check)'
+# The sample of `llvm::`, by the last letter of a test's name, and whether `cli::`'s tests of what
+# each kit holds run: everything, unless a diff narrows them.
+llvm_sample=ghnowx
+kits=1
 if [ "${1:-}" = --diff ]; then
   # Each changed file of `fennec-fuzz`'s, as the module it's in: `http_rules.rs` and
   # `programs/ast.rs` are `http_rules` and `programs`.
@@ -61,6 +75,23 @@ if [ "${1:-}" = --diff ]; then
     # Only its kept inputs or tests changed.
     fuzz='(package(fennec-fuzz) & binary(kept))'
   fi
+  # A mutant in `fennec-check` runs its unit tests, the test modules named for each changed file,
+  # by how they start (`call.rs` is `calls::`, `generic.rs` `generics::`), and a sample of the
+  # rest, the one `llvm::` has. All of its tests, 572 of them, are 906 s of test time, so #2888's
+  # 69 mutants needed 271 minutes, and the job had 104: none was tried. The nightly runs them all.
+  # `lib.rs`, which every file is reached through, names no module, so it gets the sample.
+  changed=$(sed -n 's#^+++ b/crates/check/src/\([^/.]*\).*#\1#p' "$2" | { grep -vx lib || true; } | sort -u | paste -sd '|' -)
+  if [ -n "$changed" ]; then
+    check="(package(fennec-check) & (kind(lib) | test(/^($changed)[a-z_]*::/) | test(/[ghnowx]$/)))"
+  elif grep -q '^+++ b/crates/check/src/' "$2"; then
+    check='(package(fennec-check) & (kind(lib) | test(/[ghnowx]$/)))'
+  fi
+  # `cli::`'s tests of what each kit holds are there for `holds.rs` (below), and take 169 s.
+  grep -q '^+++ b/crates/check/src/holds\.rs' "$2" || kits=0
+  # A change to none of what builds or runs a program runs a third of the sample of `llvm::`: those
+  # that end in g or x, 25 tests and 74 s, where the whole sample was 93 and 462 s, one of them
+  # 136 s, more than a checker-sized change's mutant can take.
+  grep -qE '^\+\+\+ b/crates/(fennec|ir|llvm|rt|runtime|build)/' "$2" || llvm_sample=gx
   # A package is a folder under `crates/` with a `Cargo.toml`, named by its `name =`.
   # Read whole first: from `< <( )`, a diff that couldn't be read was lost, and gave no packages.
   folders=$(sed -n 's#^+++ b/crates/\([^/]*\)/.*#\1#p' "$2" | sort -u)
@@ -74,7 +105,7 @@ if [ "${1:-}" = --diff ]; then
 fi
 end_to_end='test(/^(newcomers|syntax_errors|hints|executables)::/)'
 end_to_end+=' | test(=examples::error_examples_the_checker_catches_fail_with_their_expected_message)'
-end_to_end+=' | test(/^llvm::.*[ghnowx]$/)'
+end_to_end+=" | test(/^llvm::.*[$llvm_sample]\$/)"
 end_to_end+=' | test(=llvm::lists::changing_an_item_doesnt_show_through_a_copy)'
 end_to_end+=' | test(=llvm::dicts::a_put_where_a_lookup_found_the_key_holds_nothing_more_kept_or_undone)'
 end_to_end+=' | test(=llvm::lists::a_big_array_behaves_as_a_small_one)'
@@ -84,21 +115,23 @@ end_to_end+=' | test(=llvm::locks::a_failure_out_of_a_lock_puts_back_an_enum_fie
 end_to_end+=' | test(=llvm::locks::a_failure_out_of_a_lock_puts_back_each_word_of_an_enum_holding_only_numbers)'
 end_to_end+=' | test(=llvm::locks::a_crash_in_a_lock_of_two_values_puts_both_back_whatever_their_order)'
 end_to_end+=' | test(=llvm::facts::a_planted_false_proof_stops_a_build_checking_proofs)'
-end_to_end+=' | test(=cli::a_dependency_handed_a_capability_stops_until_update_accepts_it)'
-end_to_end+=' | test(=cli::a_capability_smuggled_through_a_generic_is_found_in_every_kit_it_reaches)'
-end_to_end+=' | test(=cli::what_a_kit_gives_back_and_still_reaches_is_handed_to_it)'
-end_to_end+=' | test(=cli::what_a_kits_source_lends_comes_back_to_it_holding_what_was_put_in)'
-end_to_end+=' | test(=cli::a_shared_value_a_kit_gives_back_comes_back_to_it)'
-end_to_end+=' | test(=cli::what_a_kit_gives_back_inside_its_own_types_comes_back_to_it)'
-end_to_end+=' | test(=cli::what_a_kit_gives_back_to_another_kits_code_is_said_as_that_codes)'
-end_to_end+=' | test(=cli::a_generator_handed_to_a_kit_may_hold_anything_the_program_does)'
-end_to_end+=' | test(=cli::an_operator_on_a_kits_type_hands_it_what_is_on_the_right_there)'
-end_to_end+=' | test(=cli::a_kits_grants_belong_to_its_source_not_its_name)'
-end_to_end+=' | test(=cli::a_function_handed_to_a_dependency_holds_what_it_captures)'
-end_to_end+=' | test(=cli::what_goes_into_a_kits_value_after_its_built_is_handed_to_it)'
-end_to_end+=' | test(=cli::functions_handles_and_failures_a_kit_is_handed_count_whatever_holds_them)'
-end_to_end+=' | test(=cli::a_function_that_calls_itself_handed_to_a_kit_checks)'
-end_to_end+=' | test(=cli::update_narrows_and_only_update_accept_widens)'
+if [ "$kits" -eq 1 ]; then
+  end_to_end+=' | test(=cli::a_dependency_handed_a_capability_stops_until_update_accepts_it)'
+  end_to_end+=' | test(=cli::a_capability_smuggled_through_a_generic_is_found_in_every_kit_it_reaches)'
+  end_to_end+=' | test(=cli::what_a_kit_gives_back_and_still_reaches_is_handed_to_it)'
+  end_to_end+=' | test(=cli::what_a_kits_source_lends_comes_back_to_it_holding_what_was_put_in)'
+  end_to_end+=' | test(=cli::a_shared_value_a_kit_gives_back_comes_back_to_it)'
+  end_to_end+=' | test(=cli::what_a_kit_gives_back_inside_its_own_types_comes_back_to_it)'
+  end_to_end+=' | test(=cli::what_a_kit_gives_back_to_another_kits_code_is_said_as_that_codes)'
+  end_to_end+=' | test(=cli::a_generator_handed_to_a_kit_may_hold_anything_the_program_does)'
+  end_to_end+=' | test(=cli::an_operator_on_a_kits_type_hands_it_what_is_on_the_right_there)'
+  end_to_end+=' | test(=cli::a_kits_grants_belong_to_its_source_not_its_name)'
+  end_to_end+=' | test(=cli::a_function_handed_to_a_dependency_holds_what_it_captures)'
+  end_to_end+=' | test(=cli::what_goes_into_a_kits_value_after_its_built_is_handed_to_it)'
+  end_to_end+=' | test(=cli::functions_handles_and_failures_a_kit_is_handed_count_whatever_holds_them)'
+  end_to_end+=' | test(=cli::a_function_that_calls_itself_handed_to_a_kit_checks)'
+  end_to_end+=' | test(=cli::update_narrows_and_only_update_accept_widens)'
+fi
 built=()
 filters=()
 end_to_end_too=0
@@ -108,6 +141,11 @@ for package in "$@"; do
     fennec-fuzz)
       built+=(fennec-fuzz)
       filters+=("$fuzz")
+      ;;
+    fennec-check)
+      built+=(fennec-check)
+      filters+=("$check")
+      end_to_end_too=1
       ;;
     *)
       built+=("$package")

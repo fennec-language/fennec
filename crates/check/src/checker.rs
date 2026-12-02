@@ -548,6 +548,9 @@ pub(crate) struct Checker {
     /// Which types can cross to another task, once every function is checked.
     pub(crate) crossing: crate::Crossing,
     pub(crate) diagnostics: Vec<Diagnostic>,
+    /// Each statement that's a call nothing handles a failure of and nothing uses the value of:
+    /// passed up, its value is dropped with `_ =` too (`pass_failures_up`).
+    pub(crate) unused_failures: BTreeSet<(u32, u32)>,
 }
 
 /// How many times functions in a cycle of calls are checked again before the errors they
@@ -682,6 +685,7 @@ impl Checker {
             worked_out: BTreeMap::new(),
             crossing: crate::Crossing::default(),
             diagnostics,
+            unused_failures: BTreeSet::new(),
         }
     }
 
@@ -904,6 +908,8 @@ impl Checker {
         if self.in_library() || self.diagnostics.is_empty() {
             self.body_rules(scope);
         }
+        // After the body rules, which find a failure read as a plain value, so it has its fix too.
+        self.pass_failures_up();
         // A generic that comes back to itself with a bigger type each time can't be built.
         if self.in_library() || self.diagnostics.is_empty() {
             let growing = crate::copies::growing(&self);
@@ -1637,6 +1643,122 @@ impl Checker {
             );
         }
         self.diagnostics.extend(found);
+    }
+
+    /// Gives each failure nothing handles, in the program's own code, the fix that passes it up:
+    /// `?` after it, and, once in its function, the `fails` the signature then needs. `fennec fix`
+    /// makes them, so `return int.parse(text)` takes one run, not two rounds of errors. A caller
+    /// then left with a failure nothing handles gets its own fix in `fennec fix`'s next round, and
+    /// so on up to `main` and the tests, which need no `fails`. None where the failure's error
+    /// isn't known, where the function's type isn't written, which `missing_return_type` writes
+    /// `fails` into, or where it says `fails` and that doesn't name the error: whether to widen
+    /// it or fail with its own error is the writer's.
+    fn pass_failures_up(&mut self) {
+        // By function with no `fails`: its first such failure, which carries the `fails`, and the
+        // errors of all.
+        let mut by_function: BTreeMap<String, (usize, Vec<String>)> = BTreeMap::new();
+        for at in 0..self.diagnostics.len() {
+            let Some(diagnostic) = self.diagnostics.get(at) else { continue };
+            let message = diagnostic.message.as_str();
+            let unhandled =
+                message == crate::messages::UNHANDLED_RESULT || message == crate::messages::UNHANDLED;
+            let span = diagnostic.span;
+            if !unhandled || !diagnostic.fixes.is_empty() || span.in_prelude() {
+                continue;
+            }
+            let Some((key, failing, errors)) = self.failure_at(span) else { continue };
+            let Some(entry) = self.program.functions.get(&key) else { continue };
+            let def = &entry.def;
+            let unwritten = def.ret.is_none()
+                && !matches!(self.states.get(&key), Some(State::Done(signature)) if signature.returns == Type::Unit);
+            if entry.prelude || crate::lend_lowering::not_written_by_hand(def.span) || unwritten {
+                continue;
+            }
+            if let Some(fails) = &def.fails {
+                let named = match self.program.resolve(fails).map(|ty| self.settled(&ty)) {
+                    Ok(Type::Named(name)) => vec![name],
+                    Ok(Type::Errors(names)) => names,
+                    _ => continue,
+                };
+                if !errors.iter().all(|error| named.contains(error)) {
+                    continue;
+                }
+            }
+            let needs_fails = def.fails.is_none() && def.name != "main";
+            let unused = self.unused_failures.contains(&(span.start, span.end));
+            if let Some(diagnostic) = self.diagnostics.get_mut(at) {
+                // A statement whose value nothing uses keeps it unused, as `_ = risky(3)?`.
+                if unused {
+                    let start = Span { start: span.start, end: span.start };
+                    diagnostic.fixes.push(fennec_syntax::Edit { span: start, text: "_ = ".to_owned() });
+                }
+                for end in failing {
+                    let end = Span { start: end, end };
+                    diagnostic.fixes.push(fennec_syntax::Edit { span: end, text: "?".to_owned() });
+                }
+            }
+            if needs_fails {
+                let (_, all) = by_function.entry(key).or_insert((at, Vec::new()));
+                for error in errors {
+                    if !all.contains(&error) {
+                        all.push(error);
+                    }
+                }
+            }
+        }
+        for (key, (first, errors)) in by_function {
+            // A test takes any failure as its own, and has no signature to write it in.
+            if key.starts_with("test \"") || key.starts_with("test:") {
+                continue;
+            }
+            let Some(def) = self.program.functions.get(&key).map(|entry| &entry.def) else { continue };
+            let end = def.ret.as_ref().map_or(def.span.end, |ret| ret.span.end);
+            let edit = fennec_syntax::Edit {
+                span: Span { start: end, end },
+                text: format!(" fails {}", errors.join(" | ")),
+            };
+            if let Some(diagnostic) = self.diagnostics.get_mut(first) {
+                diagnostic.fixes.push(edit);
+            }
+        }
+    }
+
+    /// The function a failure nothing handles at `span` is in, by its typed body; where each `?`
+    /// goes, after each innermost thing in `span` that can fail, as after `port(text)` in
+    /// `return port(text) + 1`, never after the `1`; and the errors they can fail with, when
+    /// they're all known.
+    fn failure_at(&self, span: Span) -> Option<(String, Vec<u32>, Vec<String>)> {
+        let (key, body) =
+            self.typed.iter().find(|(_, body)| body.exprs.contains_key(&(span.start, span.end)))?;
+        let failing: Vec<((u32, u32), Type)> = body
+            .exprs
+            .iter()
+            .filter(|((start, end), _)| span.start <= *start && *end <= span.end)
+            .filter_map(|(at, ty)| match self.settled(ty) {
+                Type::Result(_, error) => Some((*at, self.settled(&error))),
+                _ => None,
+            })
+            .collect();
+        let inside = |(start, end): (u32, u32), (other_start, other_end): (u32, u32)| {
+            (start, end) != (other_start, other_end) && start <= other_start && other_end <= end
+        };
+        let innermost: Vec<&((u32, u32), Type)> =
+            failing.iter().filter(|(at, _)| !failing.iter().any(|(other, _)| inside(*at, *other))).collect();
+        let mut errors = Vec::new();
+        for (_, error) in &innermost {
+            let named = match error {
+                Type::Named(name) => vec![name.clone()],
+                Type::Errors(names) => names.clone(),
+                _ => return None,
+            };
+            for name in named {
+                if !errors.contains(&name) {
+                    errors.push(name);
+                }
+            }
+        }
+        let ends: Vec<u32> = innermost.iter().map(|((_, end), _)| *end).collect();
+        (!ends.is_empty()).then(|| (key.clone(), ends, errors))
     }
 
     /// Reports a `fails E` that doesn't name an error, or a body that can fail with an error

@@ -6,4 +6,4 @@ def parse(text: str) -> int fails InvalidValue | NotANumber:
     return int.parse(text)?
 
 def main(stdout: Stdout):
-    stdout.print(parse("12").bit_length())
+    stdout.print(parse("12").wrapping_add(1))

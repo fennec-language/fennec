@@ -114,8 +114,13 @@ pub(crate) fn else_through_failure(call: Span) -> Diagnostic {
 /// What to do with a failure nothing handles, in the forms of 2026-11-11.
 const HANDLE_IT: &str = "handle the failure with `except why:`, give a value for the cases it fails with, as `x = f() except Missing(): 0`, or pass it up with `?` from a function that says `fails`";
 
+/// What a failure nothing handles is told as, here and where it's given the fix that passes it
+/// up (`Checker::pass_failures_up`).
+pub(crate) const UNHANDLED_RESULT: &str = "this is the result of something that can fail";
+pub(crate) const UNHANDLED: &str = "this can fail, but nothing handles it";
+
 pub(crate) fn unhandled_result(span: Span) -> Diagnostic {
-    Diagnostic::new("this is the result of something that can fail", span).with_help(
+    Diagnostic::new(UNHANDLED_RESULT, span).with_help(
         "handle the failure where it's made: `x = f()?` passes it up, `x = f() except Missing(): 0` gives a value instead, and `x = f() except why:` handles it in a block",
     )
 }
@@ -126,8 +131,7 @@ pub(crate) fn dropped_failure(span: Span) -> Diagnostic {
 
 /// What can fail, of type `ty`, that nothing handles, with the help said from the call.
 pub(crate) fn unhandled(expr: &fennec_syntax::Expr, ty: Option<&Type>) -> Diagnostic {
-    Diagnostic::new("this can fail, but nothing handles it", expr.span)
-        .with_help(crate::plain::handle_it(expr, ty))
+    Diagnostic::new(UNHANDLED, expr.span).with_help(crate::plain::handle_it(expr, ty))
 }
 
 /// A condition that isn't a bool: Fennec has no truthiness. A bool from something that can fail,

@@ -10,8 +10,8 @@ const scout = (name: string) => `${base}brand/scout/scout-${name}.webp`;
 
 // Every sample and every line of output below was run with fennec on main; see the PR that added
 // this page for the run. A change here needs the same check.
-// The test the_sites_front_page_program_and_every_pages_sample_compile reads `program` and
-// checks it compiles as shown.
+// The test every_front_page_sample_compiles_and_prints_what_the_page_shows reads `samples`: each
+// compiles as shown, and each the page shows run prints what the page says it prints.
 const program = `struct Player:
     name: str
     health = 100 where health >= 0
@@ -39,7 +39,11 @@ def main(stdout: Stdout, entropy: Entropy):
     mut dice = Random(seed=entropy.seed())
     rolls = [dice.randint(1, high=6) for _ in range(5)]
     stdout.print(rolls)`,
-  values: `def step(ref particles: list[Particle], dt: float):
+  values: `struct Particle:
+    position: float
+    velocity: float
+
+def step(ref particles: list[Particle], dt: float):
     for ref particle in particles:
         particle.position += particle.velocity * dt
 
@@ -96,9 +100,12 @@ const wardrobe = [
         <p class="lede">
           Fennec reads like Python and compiles to native code through LLVM, with <b>no garbage collector</b> and <b>every safety check left on</b>. Its compiler tells people and coding agents exactly what's wrong and how to fix it, every dependency reaches only what it was handed, and a run can be recorded and replayed exactly.
         </p>
+        <p class="today">
+          Today it builds servers, command-line tools, simulations and game logic. Windows, input, audio and graphics are <a href={`${base}roadmap/`}>next</a>.
+        </p>
         <div class="actions">
-          <a class="button primary" href="#install">Install</a>
-          <a class="button" href={`${base}tour/`}>Take the tour</a>
+          <a class="button primary" href={`${base}tour/`}>Take the tour</a>
+          <a class="button" href="#install">Build from source</a>
           <a class="button" href={`${base}benchmarks/`}>Benchmarks</a>
         </div>
       </div>
@@ -186,7 +193,7 @@ kit.lock: `metrics` now holds `Net`, first handed over at src/main.fen:6:12
       </div>
       <div class="cell">
         <div class="big">0.9<small> MB</small></div>
-        <p>for a native hello-world on x86-64 Linux, 1.0 on Arm Linux and 1.3 on macOS, with one runtime linked in. CI holds each to a limit.</p>
+        <p>for a native hello-world built for release on x86-64 Linux and on macOS, and 1.0 on Arm Linux, with one runtime linked in. CI holds each to a limit.</p>
         <span class="src">The language · Building</span>
       </div>
     </div>
@@ -403,20 +410,27 @@ kit.lock: `metrics` now holds `Net`, first handed over at src/main.fen:6:12
   <section class="band" id="install">
     <div class="wrap">
       <div class="head">
-        <span class="eyebrow">Install · at first release</span>
+        <span class="eyebrow">Install</span>
         <h2>One command on your PATH. Every project pinned.</h2>
-        <p><code>fennec</code> is a small launcher. It runs the toolchain each project asks for, and fetches one only when it's missing.</p>
+        <p>There's no release yet, so today <code>fennec</code> is built from source, with Rust installed. From the first release it's a small launcher: it runs the toolchain each project asks for, and fetches one only when it's missing.</p>
       </div>
       <div class="install">
         <div class="readouts">
           <div class="readout">
-            <div class="cap"><span>terminal</span><span>macOS · Linux</span></div>
+            <div class="cap"><span>terminal · today</span><span>macOS · Linux</span></div>
+            <pre class="term"><span class="p">$</span> <span class="c">git clone https://github.com/fennec-language/fennec</span>
+<span class="p">$</span> <span class="c">cd fennec &amp;&amp; .github/scripts/install.sh</span>
+<span class="p">$</span> <span class="c">fennec new hello</span>
+<span class="p">$</span> <span class="c">cd hello &amp;&amp; fennec run</span></pre>
+          </div>
+          <div class="readout">
+            <div class="cap"><span>terminal · at first release</span><span>macOS · Linux</span></div>
             <pre class="term"><span class="p">$</span> <span class="c">curl -fsSL https://fennec-lang.dev/install.sh | sh</span>
 <span class="p">$</span> <span class="c">fennec new hello</span>
 <span class="p">$</span> <span class="c">cd hello &amp;&amp; fennec run</span></pre>
           </div>
           <div class="readout">
-            <div class="cap"><span>PowerShell</span><span>Windows</span></div>
+            <div class="cap"><span>PowerShell · at first release</span><span>Windows</span></div>
             <pre class="term"><span class="p">&gt;</span> <span class="c">irm https://fennec-lang.dev/install.ps1 | iex</span>
 <span class="p">&gt;</span> <span class="c">fennec new hello</span>
 <span class="p">&gt;</span> <span class="c">cd hello; fennec run</span></pre>
@@ -425,9 +439,8 @@ kit.lock: `metrics` now holds `Net`, first handed over at src/main.fen:6:12
             <div class="cap"><span>kit.toml</span><span>the pin</span></div>
             <pre class="term">name = "hello"
 version = "0.1.0"
-<span class="hl">fennec = "0.4.2"</span></pre>
+<span class="hl">fennec = "0.0.1"</span></pre>
           </div>
-          <p class="note">There's no release yet. Until then, build it from source, with Rust installed: <code>git clone https://github.com/fennec-language/fennec &amp;&amp; cd fennec &amp;&amp; .github/scripts/install.sh</code></p>
         </div>
         <ul class="facts">
           <li><b>Pinned per project</b><span>The version in <code>kit.toml</code> is the one that runs, and only <code>fennec update</code> moves it.</span></li>
@@ -517,6 +530,17 @@ version = "0.1.0"
   .hero .lede b {
     color: #eceaf2;
     font-weight: 550;
+  }
+
+  .hero .today {
+    margin: 0.75rem 0 0;
+    font-size: 0.95rem;
+    color: #b6b1c4;
+    max-width: 34em;
+  }
+
+  .hero .today a {
+    color: #eceaf2;
   }
 
   .hero .button:not(.primary) {
@@ -1142,16 +1166,6 @@ version = "0.1.0"
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(0, 0.8fr);
     gap: 2rem;
-  }
-
-  .note {
-    margin: 0.25rem 0 0;
-    color: var(--muted);
-    font-size: 0.88rem;
-  }
-
-  .note code {
-    word-break: break-all;
   }
 
   .facts {

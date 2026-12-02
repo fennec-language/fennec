@@ -6,7 +6,7 @@ use fennec_syntax::{Arg, Diagnostic, Expr, Span};
 
 use crate::function::FnCx;
 use crate::infer::Hole;
-use crate::messages::{mismatch, needless_mut, no_method, wrong_args};
+use crate::messages::{mismatch, needless_mut, no_method, signature_of, wrong_count};
 use crate::stdlib;
 use crate::types::{Type, a, article};
 use crate::{ParamType, Signature};
@@ -372,6 +372,27 @@ fn test_only(ty: &Type, name: &str) -> Option<&'static str> {
     })
 }
 
+/// The methods the engines give built-in types, as the checker's `method` knows them. Those
+/// written in Fennec come from the standard library's `extend` blocks instead.
+pub fn engine_methods(ty: &Type) -> &'static [&'static str] {
+    match ty {
+        // `len(x)` and `abs(x)` are builtins: `x.len()` and `x.abs()` are refused, so they're
+        // never offered.
+        Type::Str => &[
+            "upper", "lower", "strip", "lstrip", "rstrip", "split", "replace", "find", "join", "encode",
+            "code", "codes",
+        ],
+        Type::List(_) => &["append", "remove", "insert", "clear", "remove_where", "sort", "pop"],
+        Type::Set(_) => &["add", "discard", "remove", "clear"],
+        Type::Dict(..) => &["pop", "get", "keys", "values", "items", "clear"],
+        Type::Table(_) => {
+            &["add", "remove", "get", "modify", "remove_where", "values", "ids", "items", "clear"]
+        }
+        Type::Bytes => &["decode"],
+        _ => &[],
+    }
+}
+
 /// A method a built-in type doesn't have, with the name it has now if it was renamed: a table's
 /// `insert` is `add`. The name comes straight after the value and its dot, as `fennec fmt` writes it.
 fn renamed_method(object: &Expr, ty: &Type, name: &str, span: Span) -> Diagnostic {
@@ -425,6 +446,42 @@ impl FnCx<'_> {
         }
     }
 
+    /// What to call instead of a method a built-in type doesn't have: the one of its methods
+    /// spelled most like it, or, for a type with a few, each of them, as `Stderr`'s `write_line`
+    /// for a `print` it hasn't got. Its methods are found among the engines' and every method
+    /// name the standard library writes, asked of the type one by one.
+    fn methods_like(&self, ty: &Type, name: &str) -> Option<String> {
+        let program = &self.checker.program;
+        let written = program.functions.keys().filter_map(|key| key.rsplit('.').next());
+        let mut has: Vec<&str> = engine_methods(ty)
+            .iter()
+            .copied()
+            .chain(written)
+            .filter(|candidate| !candidate.starts_with('_') && *candidate != name)
+            .filter(|candidate| test_only(ty, candidate).is_none())
+            .filter(|candidate| {
+                method(ty, candidate).is_some()
+                    || ty.method_owner().is_some_and(|owner| program.method(owner, candidate).is_some())
+            })
+            .collect();
+        has.sort_unstable();
+        has.dedup();
+        if let Some(similar) = crate::messages::spelled_most_like(name, has.iter().copied()) {
+            return Some(format!("did you mean `{similar}`?"));
+        }
+        let shown = ty.type_name().map_or_else(|| ty.to_string(), str::to_owned);
+        match has.as_slice() {
+            [] => None,
+            [one] => Some(format!("`{shown}` has `{one}`")),
+            listed if listed.len() <= 6 => {
+                let (last, rest) = listed.split_last()?;
+                let rest: Vec<String> = rest.iter().map(|method| format!("`{method}`")).collect();
+                Some(format!("`{shown}`'s methods are {} and `{last}`", rest.join(", ")))
+            }
+            _ => None,
+        }
+    }
+
     /// Why a builtin method can't be called here, if it can't: it's private to the standard
     /// library, or it's for a test's own fakes and this isn't a test.
     fn refused_method(&self, ty: &Type, name: &str, span: Span) -> Option<Diagnostic> {
@@ -444,7 +501,13 @@ impl FnCx<'_> {
         span: Span,
     ) -> Type {
         let Some(method) = method(ty, name) else {
-            return self.unusable(renamed_method(object, ty, name, span), args);
+            let mut missing = renamed_method(object, ty, name, span);
+            if missing.help.is_none()
+                && let Some(help) = self.methods_like(ty, name)
+            {
+                missing = missing.with_help(help);
+            }
+            return self.unusable(missing, args);
         };
         if let Some(refused) = self.refused_method(ty, name, span) {
             return self.unusable(refused, args);
@@ -482,7 +545,8 @@ impl FnCx<'_> {
         if name == "run" && *ty == Type::named("Process") {
             // Checked by `process_run_given`, above.
         } else if plain.len() < method.arity.0 || plain.len() > method.arity.1 {
-            self.error(wrong_args(name, span));
+            let signature = signature_of(&format!("{ty}.{name}"), &method.params, method.arity);
+            self.error(wrong_count(name, &signature, method.arity, &plain, span));
         }
         // `Fs` takes a file's path as a `Path` or as text.
         let path = *ty == Type::named("Fs");
@@ -699,7 +763,7 @@ impl FnCx<'_> {
                 .map_or((0, 0), |(_, low, high)| (*low, *high)),
         };
         if plain.len() < low || plain.len() > high {
-            self.error(wrong_args(name, span));
+            self.error(wrong_count(name, &signature_of(name, &[], (low, high)), (low, high), &plain, span));
             return Type::Unknown;
         }
         if name == "sum" {
@@ -1034,7 +1098,7 @@ impl FnCx<'_> {
                     self.error(mismatch("the hex digits", &Type::Str, text, *at));
                 }
             }
-            _ => self.error(wrong_args("fromhex", span)),
+            _ => self.error(wrong_count("fromhex", "bytes.fromhex(str)", (1, 1), &plain, span)),
         }
         Type::result(Type::Bytes, Type::named("InvalidValue"))
     }
@@ -1048,7 +1112,7 @@ impl FnCx<'_> {
                     self.error(mismatch("the code", &Type::Int, code, *at));
                 }
             }
-            _ => self.error(wrong_args("from_code", span)),
+            _ => self.error(wrong_count("from_code", "str.from_code(int)", (1, 1), &plain, span)),
         }
         Type::result(Type::Str, Type::named("InvalidValue"))
     }

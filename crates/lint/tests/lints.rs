@@ -1213,10 +1213,13 @@ fn a_short_name_refused_says_the_rule() {
         .filter(|lint| lint.rule == "short-name")
         .map(|lint| lint.diagnostic.message.clone())
         .collect();
+    // Each name it allows is listed, so `dx` and `vx` don't look as fine as `x` (first-hour trial
+    // 2, #8).
     assert_eq!(
         said,
-        ["short-name: `ch` is too short to say what it is: a name of one or two letters is for a \
-             counter like `i` or a coordinate like `x`, so write a word"]
+        ["short-name: `ch` is too short to say what it is: a name of one or two letters is one of \
+             `i`, `j`, `k`, `n`, `x`, `y`, `z`, `w`, `dt`, `id`, `db` and `tx`, or a two-letter word \
+             like `to`, so write a word"]
     );
 }
 
@@ -1331,8 +1334,18 @@ fn std_exceptions() -> Vec<(&'static str, String, &'static str)> {
         }
     }
     // A workaround, not a need: a std module is one file, so a long one can't be split yet (#2241).
-    for file in ["collections.fen", "json.fen", "math.fen", "net.fen", "pack.fen", "postgres.fen", "toml.fen"]
-    {
+    for file in [
+        "collections.fen",
+        "concurrent.fen",
+        "json.fen",
+        "math.fen",
+        "net.fen",
+        "pack.fen",
+        "postgres.fen",
+        "serialize.fen",
+        "sized.fen",
+        "toml.fen",
+    ] {
         exceptions.push((
             file,
             "this file is ".to_owned(),

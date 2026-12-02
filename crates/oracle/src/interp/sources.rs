@@ -105,7 +105,7 @@ impl Interp {
         let Some(lending) = self.lends.pop() else { return unsupported("a `with` lost its source") };
         match ran {
             Err(Flow::Abandoned) => {
-                self.shared.refuse("a generator let go of inside a `with` block".to_owned());
+                self.shared.refuse("a generator let go of inside a `with` block".into());
                 Err(Flow::Abandoned)
             }
             Err(other) => Err(other),
@@ -170,7 +170,7 @@ impl Interp {
                 Err(Flow::Crash(message, crashed))
             }
             Err(Flow::Abandoned) => {
-                self.shared.refuse("a generator let go of inside a `with` block".to_owned());
+                self.shared.refuse("a generator let go of inside a `with` block".into());
                 Err(Flow::Abandoned)
             }
             Err(other) => Err(other),

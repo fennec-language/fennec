@@ -52,6 +52,9 @@ pub(crate) struct OracleShare {
     /// How many it refused for each reason, with the numbers in a reason left out, so each kind is
     /// counted once.
     refused: std::collections::BTreeMap<String, usize>,
+    /// The programs the oracle itself stopped on, or that didn't check, each of which is a bug: the
+    /// oracle's own, or the generator's, which writes only programs that check.
+    pub(crate) broken: Vec<String>,
 }
 
 /// Runs the program each input writes through the oracle alone, and counts how many it ran and
@@ -62,12 +65,14 @@ pub(crate) fn oracle_share(inputs: impl IntoIterator<Item = Vec<u8>>) -> OracleS
         let outcome = fennec_oracle::run_source(&written(&input), "programs.fen");
         share.programs += 1;
         match outcome.ended {
-            fennec_oracle::Ended::Unsupported(why) => {
+            fennec_oracle::Ended::Unsupported(why) | fennec_oracle::Ended::PastBudget(why) => {
                 let first = why.lines().next().unwrap_or_default();
                 let kind: String = first.chars().filter(|c| !c.is_ascii_digit()).collect();
                 *share.refused.entry(kind).or_default() += 1;
             }
             fennec_oracle::Ended::Exited(_) | fennec_oracle::Ended::Stopped(_) => share.ran += 1,
+            fennec_oracle::Ended::Invalid(why) => share.broken.push(format!("it doesn't check: {why}")),
+            fennec_oracle::Ended::OracleStopped => share.broken.push("the oracle itself stopped".to_owned()),
         }
     }
     share
@@ -82,6 +87,9 @@ impl std::fmt::Display for OracleShare {
         let said: Vec<String> = kinds.iter().map(|(why, count)| format!("{count} {why}")).collect();
         if !said.is_empty() {
             write!(f, "; refused: {}", said.join("; "))?;
+        }
+        if !self.broken.is_empty() {
+            write!(f, "; broken, each a bug: {}", self.broken.join("; "))?;
         }
         Ok(())
     }
@@ -243,6 +251,13 @@ fn agrees_with_the_evaluators(
     // generator's tree. Where it models everything the program does, the builds print what it
     // prints and end as it ends; where it doesn't, it says so, and there's nothing to compare.
     let oracle = fennec_oracle::run_source(source, "programs.fen");
+    // The oracle stopping is a bug in it, and a written program that doesn't check is one in the
+    // generator: neither is a refusal to pass over.
+    match &oracle.ended {
+        fennec_oracle::Ended::OracleStopped => return Err("the oracle itself stopped".to_owned()),
+        fennec_oracle::Ended::Invalid(why) => return Err(format!("the oracle says it doesn't check: {why}")),
+        _ => {}
+    }
     if let Some(code) = oracle.exit_code()
         && (oracle.stdout != dev.0 || (code == 0) != dev.2)
     {
@@ -296,6 +311,7 @@ mod tests {
         });
         let share = super::oracle_share(inputs);
         assert!(share.ran * 100 >= share.programs * ORACLE_RUNS_AT_LEAST, "{share}");
+        assert!(share.broken.is_empty(), "{share}");
     }
 
     /// Trees, `Node` and `Named`, are built, changed through `ref`, copied while they change,
@@ -1557,7 +1573,7 @@ mod tests {
             // A pool with many tasks may have more orders of their messages than it tries.
             let oracle = fennec_oracle::run_source(&source, "programs.fen");
             match &oracle.ended {
-                fennec_oracle::Ended::Unsupported(why)
+                fennec_oracle::Ended::Unsupported(why) | fennec_oracle::Ended::PastBudget(why)
                     if why.contains("a launched task or its `with` block")
                         || why.contains("orders of its tasks' messages") =>
                 {

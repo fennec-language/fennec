@@ -25,6 +25,7 @@ mod codec;
 mod constants;
 pub mod copies;
 mod crossing;
+mod defaults;
 mod effects;
 mod enumerate_lowering;
 mod every;
@@ -51,6 +52,7 @@ mod launch;
 mod lend;
 mod lend_lowering;
 mod lent;
+mod literal;
 mod lock;
 mod lock_lowering;
 mod loops;
@@ -90,6 +92,7 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use fennec_syntax::{Diagnostic, Expr, ExprKind, Item, Module, Span};
 
+pub use builtins::engine_methods;
 pub use except_fix::{
     add_reserved_rename_fixes, migration_fixes, reserved_name, std_migration_fixes, syntax_migration_fixes,
 };

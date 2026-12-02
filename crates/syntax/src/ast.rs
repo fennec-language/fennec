@@ -181,9 +181,12 @@ pub struct Field {
 }
 
 impl Field {
-    /// Whether `@skip` leaves the field out when a value is saved.
+    /// Whether the field is left out when a value is saved, and given its default when one is
+    /// loaded: one with `@skip`, and a `_` one, private to its type's file, which what the
+    /// language writes for a type reads and sets no more than code in another file may. Saving
+    /// it would show it, and loading it would let any text set it.
     pub fn is_skipped(&self) -> bool {
-        self.annotations.iter().any(|annotation| annotation.name == "skip")
+        self.name.starts_with('_') || self.annotations.iter().any(|annotation| annotation.name == "skip")
     }
 
     /// The name `@serialize(name=...)` gives the field when a value is saved, if it has one.

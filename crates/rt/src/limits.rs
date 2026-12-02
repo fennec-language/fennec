@@ -1520,4 +1520,47 @@ mod tests {
         assert_eq!(plain(std::path::Path::new("\\\\?\\C:\\Users\\a")), "C:/Users/a");
         assert!(inside("C:/x", "C:/"));
     }
+
+    /// On Windows, removing a link to a folder takes the link away and leaves the folder, by a
+    /// narrowed `Fs` and the whole one, as on the Mac and Linux, where it was refused as a file. A
+    /// path through a link leading up out of a narrowed `Fs`'s folder is refused for leading
+    /// outside, as it is on the others (#2895).
+    #[cfg(windows)]
+    #[test]
+    fn a_link_to_a_folder_on_windows_is_removed_and_one_leading_up_is_outside() {
+        let folder = scratch("windows-links");
+        std::fs::create_dir_all(format!("{folder}/box/real")).unwrap();
+        std::fs::write(format!("{folder}/box/real/kept.txt"), "kept").unwrap();
+        std::fs::write(format!("{folder}/secret.txt"), "outside").unwrap();
+        let link = |target: &str, name: &str| {
+            std::os::windows::fs::symlink_dir(target, format!("{folder}/box/{name}")).unwrap();
+        };
+        link("real", "narrowed");
+        link("real", "whole");
+        link("..\\..\\..", "up");
+        link("C:\\", "root");
+        link("real\\..\\..\\..", "sub");
+        let fs = fs_in(&format!("{folder}/box"));
+        let at = |rest: &str| Value::str(&format!("{folder}/box/{rest}"));
+        assert_eq!(ok(call(&fs, "remove", &[at("narrowed")])), Value::Unit);
+        let whole = crate::stdlib::fs::real_fs("remove", &[at("whole")], Span::default()).unwrap();
+        assert_eq!(ok(whole), Value::Unit);
+        for name in ["narrowed", "whole"] {
+            assert!(std::fs::symlink_metadata(format!("{folder}/box/{name}")).is_err(), "{name} is left");
+        }
+        assert_eq!(std::fs::read_to_string(format!("{folder}/box/real/kept.txt")).unwrap(), "kept");
+        // cap-std takes `..` alone as leading outside, and these as bad names.
+        for through in ["up/secret.txt", "root/x", "sub/up/secret.txt"] {
+            let read = call(&fs, "read_text", &[at(through)]);
+            let said = format!("{read:?}");
+            assert!(
+                matches!(read, Value::Err(_)) && said.contains("outside what this Fs can reach"),
+                "{through}: {said}"
+            );
+        }
+        // A bad name of the program's own, with no link to blame, is still one.
+        let named = format!("{:?}", call(&fs, "read_text", &[at("real/a<b")]));
+        assert!(named.contains("can't be a file's name"), "{named}");
+        let _ = std::fs::remove_dir_all(&folder);
+    }
 }

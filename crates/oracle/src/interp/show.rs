@@ -222,6 +222,14 @@ impl Interp {
             out.push_str(&shown);
             return Ok(());
         }
+        // std's `Path` prints as its text, as its own `str` in path.fen writes it: `saves/a.txt`.
+        if instance.ty == "Path" && !self.program.types.contains_key("Path") {
+            let text = instance.fields.iter().find(|(field, _)| field == "text");
+            if let Some((_, Value::Str(text))) = text {
+                out.push_str(text);
+                return Ok(());
+            }
+        }
         // A generic type's value prints with no type arguments, as it's written, `Holder(item=3)`,
         // whatever `T` is: decided 2026-11-14, after the compiled program was found printing
         // `Holder[int](item=3)` but `Holder(item="x")`.

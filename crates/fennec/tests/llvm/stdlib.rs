@@ -1886,6 +1886,40 @@ fn walking_a_folder_natively_matches_what_was_pinned() -> std::io::Result<()> {
     Ok(())
 }
 
+/// A `Path` prints as its text, as `list_dir` and `walk` give them: on its own, in an f-string,
+/// and in a list. It printed as `Path(text="saves/a.txt")`, which a newcomer listing a folder met
+/// first (2026-12-02).
+#[test]
+fn a_folders_paths_print_as_their_text_natively() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let dir = folder("paths_print")?;
+    std::fs::create_dir_all(dir.join("saves/old"))?;
+    std::fs::write(dir.join("saves/b.txt"), "")?;
+    std::fs::write(dir.join("saves/a.txt"), "")?;
+    let program = dir.join("program.fen");
+    std::fs::write(
+        &program,
+        "def main(stdout: Stdout, fs: Fs) fails IoError:\n    for found in fs.list_dir(\"saves\")?:\n        \
+         stdout.print(found, f\"<{found}>\", str(found) == found.text)\n    stdout.print(fs.walk(\"saves\")?)\n",
+    )?;
+    let executable = dir.join("program");
+    let path = |file: &Path| file.display().to_string();
+    let built = fennec(&["build", "--llvm", &path(&program), "-o", &path(&executable)], &dir)?;
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+    let ran = Command::new(&executable).current_dir(&dir).output_within()?;
+    std::fs::remove_dir_all(&dir)?;
+    assert_eq!(
+        String::from_utf8_lossy(&ran.stdout),
+        "saves/a.txt <saves/a.txt> True\nsaves/b.txt <saves/b.txt> True\nsaves/old <saves/old> True\n\
+         [saves/a.txt, saves/b.txt, saves/old]\n",
+        "{}",
+        String::from_utf8_lossy(&ran.stderr)
+    );
+    Ok(())
+}
+
 /// `process.run(t"...")` runs what the template says, its words split at the spaces in the text
 /// written in the source. A value is part of one argument however much it holds, so it can't add
 /// an argument or start a command. Text written beside a value is that argument too. What comes
@@ -1997,7 +2031,7 @@ def main(stdout: Stdout):
     )?;
     assert_eq!(
         printed,
-        "loaded refused loaded refused\nPath(text=\"../..\") Path(text=\"a/../..\") Path(text=\"a\")\nPath(text=\"static/a/b.txt\")\nPath(text=\"static/a.txt\")\nrefused\nrefused\nrefused\nrefused\nloaded refused refused refused\nrefused\naxxx xxxa xax\naxyx xyxa xyaxy\n"
+        "loaded refused loaded refused\n../.. a/../.. a\nstatic/a/b.txt\nstatic/a.txt\nrefused\nrefused\nrefused\nrefused\nloaded refused refused refused\nrefused\naxxx xxxa xax\naxyx xyxa xyaxy\n"
     );
     Ok(())
 }

@@ -6,5 +6,5 @@ assets/art/fox.tar.gz ["assets", "sprites", "..", "art", "fox.tar.gz"]
 . True notes.
 /home/ash/games/fox logs/today.txt
 /etc/hosts True False
-True Path(text="saves/slot1.json")
+True saves/slot1.json
 True False

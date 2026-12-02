@@ -85,7 +85,12 @@ export struct Fs:
     ## fs.make_dir("saves")?
     ## fs.write_text("saves/b.txt", "b")?
     ## fs.write_text("saves/a.txt", "a")?
-    ## assert [found.text for found in fs.list_dir("saves")?] == ["saves/a.txt", "saves/b.txt"]
+    ## for found in fs.list_dir("saves")?:
+    ##     stdout.print(found)
+    ## ```
+    ## ```output
+    ## saves/a.txt
+    ## saves/b.txt
     ## ```
     @intrinsic
     def list_dir(self, path: str) -> list[Path] fails IoError

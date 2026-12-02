@@ -906,7 +906,7 @@ fn fs_makes_lists_and_removes_files_and_folders() {
          [\"saves/slots/a.txt\", \"saves/slots/b.txt\"] ay\n\
          3 True False False True\n\
          a folder has to be empty to remove\n\
-         False [Path(text=\"./main.fen\")]\n"
+         False [./main.fen]\n"
     );
     std::fs::remove_dir_all(&dir).unwrap();
 }

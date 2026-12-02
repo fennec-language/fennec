@@ -6,7 +6,7 @@ one
 two
  True
 8 True
-[Path(text="native-capabilities/a.txt")]
+[native-capabilities/a.txt]
 one
 two
 

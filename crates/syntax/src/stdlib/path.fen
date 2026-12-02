@@ -11,6 +11,16 @@ from std.string import cut_input
 export struct Path:
     text: str
 
+    ## Its text, as `stdout.print(path)` and `f"{path}"` show it: `saves/slot1.json`.
+    ##
+    ## ```fennec
+    ## from std.path import Path
+    ## save = Path("saves") / "slot1.json"
+    ## assert str(save) == "saves/slot1.json" and f"{save}" == "saves/slot1.json"
+    ## ```
+    def str(self, ref out: StrWriter):
+        out.write(self.text)
+
     ## `Path("saves") / "slot1.json"` is the same as `.join`.
     ##
     ## ```fennec

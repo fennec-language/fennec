@@ -4,4 +4,4 @@ error: `name` isn't mut
 3 |     name = "Vex"
   |     ^^^^
   |
-  = fix: declare it `mut name`
+  = change: declare it `mut name`

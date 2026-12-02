@@ -1365,6 +1365,62 @@ def main(stdout: Stdout):
     Ok(())
 }
 
+/// A crash in a generator after a `yield` runs the `lend x except:` of each `with` source whose
+/// block is open there, innermost first. What marks a cleanup to run is the resume's own, and the
+/// generator went on from its `yield` in a later resume, which once started with none marked, so
+/// neither cleanup ran.
+#[test]
+fn a_crash_in_a_generator_after_a_yield_runs_its_open_blocks_cleanups() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let source = r#"
+def lent(stdout: Stdout, name: str) -> with int:
+    lend 1 except:
+        stdout.print(f"cleanup {name}")
+    stdout.print(f"done {name}")
+
+def counted(stdout: Stdout, crash_at: int) -> Iterator[int]:
+    with lent(stdout, "outer") as outer:
+        stdout.print("outer open")
+        with lent(stdout, "inner") as inner:
+            xs = [10, 20, 30]
+            for at in range(crash_at + 1):
+                yield xs[at] + outer + inner
+
+def main(stdout: Stdout):
+    for got in counted(stdout, crash_at=2):
+        stdout.print(got)
+    for got in counted(stdout, crash_at=3):
+        stdout.print(got)
+"#;
+    let dir = folder("generator_crash_cleanups")?;
+    let program = dir.join("counted.fen");
+    std::fs::write(&program, source)?;
+    let (program, output) = (program.to_string_lossy().into_owned(), dir.join("counted"));
+    let output = output.to_string_lossy().into_owned();
+    for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
+        let args: Vec<&str> = ["build"]
+            .into_iter()
+            .chain(how.iter().copied())
+            .chain([program.as_str(), "-o", &output])
+            .collect();
+        let built = fennec(&args, &dir)?;
+        assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+        let ran = Command::new(&output).output_within()?;
+        let (out, err) = (String::from_utf8_lossy(&ran.stdout), String::from_utf8_lossy(&ran.stderr));
+        assert_eq!(
+            out,
+            "outer open\n12\n22\n32\ndone inner\ndone outer\nouter open\n12\n22\n32\ncleanup inner\ncleanup outer\n",
+            "{how:?}: {err}"
+        );
+        assert!(!ran.status.success(), "{how:?}");
+        assert!(err.contains("index 3 is out of range for length 3"), "{err}");
+    }
+    std::fs::remove_dir_all(&dir)?;
+    Ok(())
+}
+
 /// A crash runs a cleanup with a `?` in it, wherever the `?` is, and stops it where one fails: a
 /// line of its own, a value kept, one deeper in a line, and a `fail` in a loop each end it, with the
 /// rest skipped, and its failure said under the crash as a note, while a `?` in a function written

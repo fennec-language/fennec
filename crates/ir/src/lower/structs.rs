@@ -16,7 +16,7 @@ const MADE: &str = "`where` rules are checked whenever a value is made";
 /// are: `concurrent.HeldListener`, whose last copy going is what lets a channel's listener go
 /// (#2920). Its other `shared` types are resources, with no lock: structs like any other. A
 /// program's type of the same name is named apart, so its name is one no program is likely to use.
-const SHARED_IN_STD: &str = "HeldListener";
+pub const SHARED_IN_STD: &str = "HeldListener";
 
 /// Whether a struct's laid out as a `shared` value: a program's `shared` type, or std's
 /// `HeldListener`.

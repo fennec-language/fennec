@@ -91,9 +91,17 @@ fn runs_beside(name: &str) -> bool {
     name.starts_with("parallel.") || name == "intrinsics.launch"
 }
 
-/// Whether a program has any `shared` type.
+/// Whether a program has any `shared` type: one of its own, or std's `HeldListener` where it makes
+/// one, as a loop over a channel or an inbox does (#2920). Every program has std's declared, and
+/// one that never makes it pays nothing for it: not every function counting as one a worker may
+/// run, and not a thread's number read again after each call.
 pub(crate) fn has_cells(program: &Program) -> bool {
-    program.structs.iter().any(|def| def.shared)
+    program.structs.iter().any(|def| def.shared && def.name != fennec_ir::SHARED_IN_STD)
+        || program.functions.iter().chain(&program.constants).any(|function| {
+            function.blocks.iter().flat_map(|block| &block.insts).any(|inst| {
+                matches!(&inst.kind, InstKind::Make { type_name, .. } if type_name == fennec_ir::SHARED_IN_STD)
+            })
+        })
 }
 
 /// The functions that can run on a thread `parallel` uses. A range is a closure, and anything

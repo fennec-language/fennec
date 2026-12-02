@@ -21,6 +21,7 @@ mod parallel;
 mod places;
 mod positions;
 mod structs;
+pub use structs::SHARED_IN_STD;
 mod tuples;
 mod words;
 

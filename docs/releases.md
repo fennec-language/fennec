@@ -105,6 +105,8 @@ Upload `newest` and `newest.sig` to the release. `fennec toolchain install --lat
 - **Its number only rises.** A launcher keeps the last `newest` it read and refuses one numbered lower, so a mirror can't hand back an older one.
 - **It's good for 180 days** from the day `fennec-dist newest` writes it. Past that, the commands that ask what's newest refuse it, so a mirror can't keep handing over the last one it had. What's installed runs as it is. With no release in 180 days, sign the same again, numbered one higher, replace it on the latest release, and run the upload again on that release's tag.
 - **A release withdrawn**, for a fault found in it, is named on a `withdrawn` line. Signed in a `newest` numbered higher, it isn't installed, run or pinned anywhere once a launcher has read that file, and `fennec toolchain list` marks it.
+- **A key known to be stolen is revoked** on a `revoked` line holding its public key: `fennec-dist newest ... --revoked <its .pub file>`. Signed by two of the other keys, in a `newest` numbered higher, it counts for nothing once a launcher has read that file: not for a toolchain, a launcher or the next `newest`. A launcher trusts the keys built into it for good, so this is how one stops counting. Releases it signed then need signing again by the keys left.
+- **The release workflow checks each night** that the `newest` in the bucket is good for more than 30 days, and fails saying so when it isn't (`.github/scripts/newest-expiry.sh`). That's the reminder to sign a new one.
 
 ### Putting the launcher up
 

@@ -475,6 +475,21 @@ jobs:
           exit "$differ"
 
   # Pushing a tag publishes it. A run started by hand on a tag that's published already doesn't.
+  # Each night, whatever else builds: the `newest` the bucket serves is signed again before it
+  # expires, or every update and first install stops. A month ahead, the night goes red.
+  newest-expiry:
+    name: newest is good for more than 30 days
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: .github/scripts/newest-expiry.sh
+
   publish:
     name: Publish the release
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')

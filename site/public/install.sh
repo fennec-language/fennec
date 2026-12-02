@@ -19,11 +19,14 @@ set -eu
 say() { printf 'fennec: %s\n' "$*" >&2; }
 fail() { say "$*"; exit 1; }
 
+# Fetches $1 into $2, over HTTPS only, as the launcher fetches: never plain HTTP, not even through
+# a redirect, so what's downloaded has at least TLS between it and the network. A `file://` folder
+# is taken too, for a mirror on this machine or a test.
 fetch() {
   if command -v curl > /dev/null 2>&1; then
-    curl -fsSL --retry 3 -o "$2" "$1"
+    curl --proto '=https,file' --proto-redir '=https' --tlsv1.2 -fsSL --retry 3 -o "$2" "$1"
   elif command -v wget > /dev/null 2>&1; then
-    wget -q -O "$2" "$1"
+    wget --https-only -q -O "$2" "$1"
   else
     fail "this needs curl or wget to download Fennec"
   fi
@@ -65,6 +68,10 @@ older() {
 
 main() {
   dist=${FENNEC_LAUNCHER_DIST:-https://dl.fennec-lang.dev/launcher}
+  case "$dist" in
+    https://* | file://*) ;;
+    *) fail "FENNEC_LAUNCHER_DIST is $dist: only an https:// address is taken, or a file:// folder" ;;
+  esac
   home=${FENNEC_HOME:-$HOME/.fennec}
 
   case "$(uname -s)-$(uname -m)" in
@@ -85,6 +92,16 @@ main() {
     [ -n "$version" ] || fail "$dist/latest names no launcher; set FENNEC_LAUNCHER_VERSION to the one you want"
   fi
   version=${version#v}
+  # A version as the launcher takes one, and nothing else: it goes into addresses and file names,
+  # so `latest`, a mirror's word, can't hold a `/` or `..` that takes the download elsewhere.
+  case "$version" in
+    [0-9]*) ;;
+    *) fail "\`$version\` isn't a version, so nothing was installed" ;;
+  esac
+  case "$version" in
+    *[!0-9A-Za-z.+-]*) fail "\`$version\` isn't a version, so nothing was installed" ;;
+  esac
+  [ "${#version}" -le 64 ] || fail "\`$version\` is too long for a version, so nothing was installed"
 
   archive="fennec-launcher-v$version-$target.tar.gz"
   say "downloading the Fennec launcher $version for $target"

@@ -1345,7 +1345,20 @@ fn walk_beneath(
 
 /// [`remove`], beneath `folder`.
 fn remove_beneath(folder: &cap_std::fs::Dir, at: &Path) -> std::io::Result<()> {
-    if folder.symlink_metadata(at)?.is_dir() { folder.remove_dir(at) } else { folder.remove_file(at) }
+    let kind = folder.symlink_metadata(at)?.file_type();
+    if kind.is_dir() {
+        return folder.remove_dir(at);
+    }
+    let removed = folder.remove_file(at);
+    // On Windows a link to a folder is removed as a folder is, which takes the link away and leaves
+    // the folder, and is refused as a file (#2895). cap-std doesn't say which kind of link it is.
+    #[cfg(windows)]
+    if kind.is_symlink()
+        && removed.as_ref().is_err_and(|err| err.kind() == std::io::ErrorKind::PermissionDenied)
+    {
+        return folder.remove_dir(at);
+    }
+    removed
 }
 
 /// `fs._sqlite_open` beneath `folder`. SQLite opens its file by path, and can't be handed a
@@ -1639,13 +1652,16 @@ pub(crate) fn io_error(reason: &str) -> Value {
     io_failed(&Fail::from(reason.to_owned()))
 }
 
-/// Removes a file, or a folder if it's empty.
+/// Removes a file, or a folder if it's empty. A link is removed, not what it leads to.
 fn remove(path: &str) -> std::io::Result<()> {
-    if std::fs::symlink_metadata(path)?.is_dir() {
-        std::fs::remove_dir(path)
-    } else {
-        std::fs::remove_file(path)
-    }
+    let kind = std::fs::symlink_metadata(path)?.file_type();
+    // On Windows a link to a folder is removed as a folder is, which takes the link away and leaves
+    // the folder, and is refused as a file (#2895).
+    #[cfg(windows)]
+    let removed_as_folder = kind.is_dir() || std::os::windows::fs::FileTypeExt::is_symlink_dir(&kind);
+    #[cfg(not(windows))]
+    let removed_as_folder = kind.is_dir();
+    if removed_as_folder { std::fs::remove_dir(path) } else { std::fs::remove_file(path) }
 }
 
 /// A `Path`'s text, or a `str` as it is.

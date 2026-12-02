@@ -12,7 +12,7 @@ use crate::declaration::{declarations, hover_text};
 use crate::definition::{Target, target};
 use crate::inlay;
 use crate::json::Json;
-use crate::references::{import_at, own, references, valid_name};
+use crate::references::{enums_with_case, import_at, own, references, taken, valid_name};
 use crate::signature;
 use crate::symbols::outline;
 use crate::text;
@@ -383,8 +383,32 @@ impl Session {
         if !own(analysis, &found) {
             return Err(format!("`{}` belongs to the standard library", found.name()));
         }
+        if let Some(at) = taken(analysis, &found, &new_name) {
+            return Err(format!(
+                "`{new_name}` names something already, at {at}, which this would be merged with"
+            ));
+        }
+        if enums_with_case(analysis, &found) > 1 {
+            return Err(format!(
+                "more than one enum has a case called `{}`: rename it where its enum is written, as `Enum.{}`",
+                found.name(),
+                found.name()
+            ));
+        }
+        let spans = references(analysis, &found);
+        let program = params
+            .at(&["textDocument", "uri"])
+            .and_then(Json::as_str)
+            .and_then(text::path_of)
+            .map(|file| program_of(&canonical(&file)));
+        if let Some(why) = program.and_then(|program| self.breaks(&program, &spans, &new_name)) {
+            return Err(why);
+        }
+        let Some((_, analysis)) = self.at_position(params, true) else {
+            return Err("there's no name here to rename".to_owned());
+        };
         let mut changes: Vec<(String, Json)> = Vec::new();
-        for span in references(analysis, &found) {
+        for span in spans {
             let Some((file, text, start, end)) = analysis.place(span) else { continue };
             let edit = Json::object([
                 ("range", text::range(text, start, end)),
@@ -397,6 +421,40 @@ impl Session {
             }
         }
         Ok(Json::object([("changes", Json::Object(changes))]))
+    }
+
+    /// Why renaming the places at `spans` to `new_name` would leave the program with a mistake,
+    /// when it would: the program is checked as renamed, and it checked before. A use the lookup
+    /// misses, as a `where` rule's name for its field, keeps the old name and fails, and so does a
+    /// new name another declaration takes, so the rename is refused, saying where, rather than
+    /// made (#3002).
+    fn breaks(&mut self, program: &Path, spans: &[Span], new_name: &str) -> Option<String> {
+        let analysis = self.analysis(program)?;
+        let mut renamed: BTreeMap<String, String> = BTreeMap::new();
+        for span in spans.iter().rev() {
+            let (file, text, start, end) = analysis.place(*span)?;
+            let edited = renamed.entry(file.to_owned()).or_insert_with(|| text.to_owned());
+            edited.replace_range(start..end, new_name);
+        }
+        let mut overlay = self.overlay();
+        for (file, text) in renamed {
+            overlay.insert(canonical(Path::new(&file)), text);
+        }
+        let after = analyze(program, &overlay);
+        let first = after.diagnostics.first();
+        let said = first.map(|mistake| {
+            let at = after.place(mistake.span).map_or_else(String::new, |(file, text, start, _)| {
+                let line = text.get(..start).map_or(0, |before| before.matches('\n').count()) + 1;
+                format!(" at {file}:{line}")
+            });
+            format!("renamed, the program would have a mistake{at}: {}", mistake.message)
+        });
+        said.or_else(|| {
+            after
+                .unplaced
+                .first()
+                .map(|problem| format!("renamed, the program would have a mistake: {problem}"))
+        })
     }
 
     /// A document's outline.

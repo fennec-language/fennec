@@ -151,6 +151,24 @@ impl Editor {
         answer.get("result").filter(|result| **result != Json::Null).cloned()
     }
 
+    /// A request's result, or why it was refused.
+    fn answer(&mut self, method: &str, params: Json) -> Result<Json, String> {
+        self.requests += 1;
+        let message = Json::object([
+            ("jsonrpc", Json::string("2.0")),
+            ("id", Json::number(self.requests)),
+            ("method", Json::string(method)),
+            ("params", params),
+        ]);
+        let id = Json::number(self.requests);
+        let answers = self.session.handle(&message);
+        let answer = answers.into_iter().find(|answer| answer.get("id") == Some(&id)).ok_or("no answer")?;
+        match answer.get("result") {
+            Some(result) if *result != Json::Null => Ok(result.clone()),
+            _ => Err(answer.at(&["error", "message"]).and_then(Json::as_str).unwrap_or("nothing").to_owned()),
+        }
+    }
+
     /// Opens the file, giving back the errors published for it.
     fn open(path: &Path, text: &str) -> (Editor, Vec<String>) {
         let mut editor = Editor { session: Session::new(), requests: 0, uri: uri_of(path) };
@@ -274,6 +292,132 @@ fn all_seen(hovers: bool) -> std::io::Result<Vec<(PathBuf, Seen)>> {
     let mut results = results.into_inner().unwrap_or_else(std::sync::PoisonError::into_inner);
     results.sort_by(|a, b| a.0.cmp(&b.0));
     results.into_iter().map(|(path, found)| found.map(|found| (path, found))).collect()
+}
+
+/// Each symbol of a file's outline, and its members, by name and where its name starts.
+fn outlined(symbols: &Json, found: &mut Vec<(String, usize, usize)>) {
+    for symbol in symbols.as_array().unwrap_or(&[]) {
+        let name = symbol.get("name").and_then(Json::as_str).unwrap_or("").to_owned();
+        let line = symbol.at(&["selectionRange", "start", "line"]).and_then(Json::as_usize);
+        let column = symbol.at(&["selectionRange", "start", "character"]).and_then(Json::as_usize);
+        if let (Some(line), Some(column)) = (line, column) {
+            found.push((name, line, column));
+        }
+        if let Some(children) = symbol.get("children") {
+            outlined(children, found);
+        }
+    }
+}
+
+/// `text` with a rename's edits made, each a range and its new text, by line and column.
+fn renamed(text: &str, edits: &[Json]) -> String {
+    let starts: Vec<usize> =
+        std::iter::once(0).chain(text.match_indices('\n').map(|(at, _)| at + 1)).collect();
+    let offset = |position: &Json| -> Option<usize> {
+        let line = position.get("line")?.as_usize()?;
+        let column = position.get("character")?.as_usize()?;
+        let start = *starts.get(line)?;
+        let utf16: Vec<u16> = text.get(start..)?.encode_utf16().take(column).collect();
+        Some(start + String::from_utf16_lossy(&utf16).len())
+    };
+    let mut places: Vec<(usize, usize, String)> = edits
+        .iter()
+        .filter_map(|edit| {
+            let range = edit.get("range")?;
+            let text = edit.get("newText")?.as_str()?.to_owned();
+            Some((offset(range.get("start")?)?, offset(range.get("end")?)?, text))
+        })
+        .collect();
+    places.sort_by_key(|(start, ..)| std::cmp::Reverse(*start));
+    let mut changed = text.to_owned();
+    for (start, end, new) in places {
+        changed.replace_range(start..end, &new);
+    }
+    changed
+}
+
+/// The most renames of the examples' names `rename` refuses. Each is refused rather than made,
+/// since the program as renamed wouldn't check: a use the lookup doesn't follow yet, as an error's
+/// name in `fails` or `except`, or a field's in its `where` rule (#3002). It only comes down, as
+/// those uses get targets.
+const RENAMES_REFUSED_AT_MOST: usize = 200;
+
+/// What renaming each name in one example's outline came to: how many were tried, and those
+/// renamed to a program that doesn't check, and those refused, with why.
+fn renames_in(path: &Path, root: &Path) -> (usize, Vec<String>, Vec<String>) {
+    let text = std::fs::read_to_string(path).unwrap_or_default();
+    let (mut editor, errors) = Editor::open(path, &text);
+    if !errors.is_empty() {
+        return (0, Vec::new(), Vec::new());
+    }
+    let params = Json::object([("textDocument", Json::object([("uri", Json::string(editor.uri.as_str()))]))]);
+    let mut names = Vec::new();
+    outlined(&editor.request("textDocument/documentSymbol", params).unwrap_or(Json::Null), &mut names);
+    // A test's name is text, and an operator method's is no name.
+    names.retain(|(name, ..)| name.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '_'));
+    let shown = path.strip_prefix(root).unwrap_or(path).display().to_string();
+    let (mut broken, mut refused) = (Vec::new(), Vec::new());
+    for (name, line, column) in &names {
+        let mut params = editor.at(*line, *column);
+        if let Json::Object(fields) = &mut params {
+            fields.push(("newName".to_owned(), Json::string(format!("renamed_{name}").as_str())));
+        }
+        let edit = match editor.answer("textDocument/rename", params) {
+            Ok(edit) => edit,
+            Err(why) => {
+                refused.push(format!("{shown} `{name}`: {why}"));
+                continue;
+            }
+        };
+        let edits = edit.at(&["changes", editor.uri.as_str()]).and_then(Json::as_array).unwrap_or(&[]);
+        let changed = renamed(&text, edits);
+        let checks = fennec_syntax::parse(&changed)
+            .is_ok_and(|module| fennec_check::check_typed_refusing(&module).is_ok());
+        if !checks {
+            broken.push(format!("{shown} `{name}`"));
+        }
+    }
+    (names.len(), broken, refused)
+}
+
+/// Every name an example's outline lists, each of its types, members and functions, renamed as an
+/// editor renames it: each rename that's made gives a program that checks, and one that wouldn't
+/// is refused, saying why, as `rename` checks the program as renamed first (#3002). How many are
+/// refused is held to `RENAMES_REFUSED_AT_MOST`. Each file on a core of its own.
+#[test]
+fn every_examples_names_rename_to_a_program_that_checks() {
+    let root = repo().unwrap();
+    let mut paths: Vec<PathBuf> = std::fs::read_dir(root.join("examples"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.extension().is_some_and(|extension| extension == "fen"))
+        .collect();
+    paths.sort();
+    let threads = std::thread::available_parallelism().map_or(4, std::num::NonZero::get);
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let results = std::sync::Mutex::new(Vec::new());
+    std::thread::scope(|scope| {
+        for _ in 0..threads {
+            scope.spawn(|| {
+                while let Some(path) = paths.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
+                    let found = renames_in(path, &root);
+                    results.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(found);
+                }
+            });
+        }
+    });
+    let results = results.into_inner().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let tried: usize = results.iter().map(|(tried, ..)| tried).sum();
+    let broken: Vec<&String> = results.iter().flat_map(|(_, broken, _)| broken).collect();
+    let mut refused: Vec<&String> = results.iter().flat_map(|(.., refused)| refused).collect();
+    refused.sort();
+    assert!(tried > 500, "only {tried} names were tried");
+    assert!(broken.is_empty(), "renames that give a program that doesn't check:\n{broken:#?}");
+    assert!(
+        refused.len() <= RENAMES_REFUSED_AT_MOST,
+        "{} of {tried} renames were refused, more than {RENAMES_REFUSED_AT_MOST}:\n{refused:#?}",
+        refused.len()
+    );
 }
 
 #[test]

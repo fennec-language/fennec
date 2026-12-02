@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 
 use fennec_syntax::{Expr, ExprKind, FnDef, Span};
 
-use super::{Binding, Flow, Interp, Run, Shared, unsupported};
+use super::{Binding, Flow, Interp, Run, Shared, crash, unsupported};
 use crate::value::{Cap, Held, Stream, Text, Value};
 
 /// The most generators that may be running at once.
@@ -26,8 +26,10 @@ pub(crate) enum Source {
     Numbered(Box<Source>, i64),
     /// `zip` with a generator.
     Paired(Box<Source>, Box<Source>),
-    /// Another stream, read on from where it is.
-    Of(Stream),
+    /// Another stream, read on from where it is, by `enumerate` or `zip`, which start it when
+    /// they're first asked for an item, as compiled code's do: at the call, the place held here
+    /// until then.
+    Of(Stream, Option<Span>),
     /// The lines of a file a `with` lent, read one at a time as they're asked for.
     Lines(FileLines),
 }
@@ -252,7 +254,7 @@ impl Source {
                 second.let_go(failures, 1);
                 first.let_go(failures, 0);
             }
-            Source::Of(stream) => let_go_owned(&stream.source, failures, at),
+            Source::Of(stream, _) => let_go_owned(&stream.source, failures, at),
             Source::Items(_) | Source::Lines(_) => {}
         }
     }
@@ -278,7 +280,10 @@ impl Source {
                 };
                 Ok(Some(Value::Tuple(Held::new(vec![first, second]))))
             }
-            Source::Of(stream) => {
+            Source::Of(stream, start) => {
+                if let Some(at) = start.take() {
+                    stream.start(at)?;
+                }
                 let Ok(mut source) = stream.source.lock() else { return unsupported("a generator was lost") };
                 source.next(shared)
             }
@@ -290,6 +295,17 @@ impl Source {
                 super::files::done(read, lines.span).map(|line| line.map(|text| Value::Str(text.into())))
             }
         }
+    }
+}
+
+impl Stream {
+    /// Starts going over it at `at`, which a generator allows once: a second start stops the
+    /// program, in compiled code's words.
+    pub(crate) fn start(&self, at: Span) -> Run<()> {
+        if self.used.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            return crash("this generator has already been used", at);
+        }
+        Ok(())
     }
 }
 
@@ -317,7 +333,10 @@ impl Interp {
             Value::Table(table) => {
                 table.slots.into_iter().filter_map(|slot| slot.item).collect::<Vec<_>>().into_iter()
             }
-            Value::Stream(stream) => return Ok(Items::Stream(stream)),
+            Value::Stream(stream) => {
+                stream.start(span)?;
+                return Ok(Items::Stream(stream));
+            }
             Value::Channel(crate::value::Channel { sends: false, number }) => {
                 return Ok(Items::Channel(number));
             }
@@ -366,7 +385,8 @@ impl Interp {
 
     /// A stream over a source made here.
     pub(crate) fn stream_of(source: Source, shown: Option<String>) -> Value {
-        Value::Stream(Stream { source: Arc::new(Mutex::new(source)), shown })
+        let used = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        Value::Stream(Stream { source: Arc::new(Mutex::new(source)), shown, used })
     }
 
     /// Whether a loop's items come from a stream, a generator's among them.
@@ -382,7 +402,7 @@ impl Interp {
     /// The source a stream reads, for `enumerate` and `zip` to read on from.
     pub(crate) fn source_of(&mut self, value: Value, span: Span) -> Run<Source> {
         match value {
-            Value::Stream(stream) => Ok(Source::Of(stream)),
+            Value::Stream(stream) => Ok(Source::Of(stream, Some(span))),
             other => Ok(Source::Items(self.all_items(other, span)?.into_iter())),
         }
     }

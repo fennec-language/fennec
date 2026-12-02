@@ -179,7 +179,8 @@ mod release {
     }
 
     /// A hardware key made for a test: its public key line, and a signature of `message` in
-    /// `namespace` as the key would make it, with `flags` saying whether it was touched.
+    /// `namespace` as the key would make it, with `flags` saying whether it was touched (0x01) and
+    /// its PIN given (0x04).
     fn hardware_signature(namespace: &str, message: &[u8], flags: u8) -> (String, String) {
         let pair = Ed25519KeyPair::from_pkcs8(
             Ed25519KeyPair::generate_pkcs8(&SystemRandom::new()).unwrap().as_ref(),
@@ -215,23 +216,27 @@ mod release {
         (format!("sk-ssh-ed25519@openssh.com {} hardware test key", base64(&public)), armored)
     }
 
+    /// A hardware key's signature counts only when someone touched it and gave its PIN: one made
+    /// with a touch alone, as a key made without `-O verify-required` signs, doesn't.
     #[test]
-    fn a_hardware_key_signs_only_when_someone_touched_it() {
+    fn a_hardware_key_signs_only_when_someone_touched_it_and_gave_its_pin() {
         let text = fixture("toolchain.manifest");
-        let (line, touched) = hardware_signature("fennec-toolchain", text.as_bytes(), 0x01);
+        let (line, both) = hardware_signature("fennec-toolchain", text.as_bytes(), 0x05);
         let hardware = PublicKey::parse(&line).unwrap();
-        let taken = verified_by(text.as_bytes(), &touched, Kind::Toolchain, std::slice::from_ref(&hardware));
+        let taken = verified_by(text.as_bytes(), &both, Kind::Toolchain, std::slice::from_ref(&hardware));
         assert_eq!(taken.unwrap().version, "0.4.2");
-        let (line, untouched) = hardware_signature("fennec-toolchain", text.as_bytes(), 0x00);
-        let refused =
-            verified_by(text.as_bytes(), &untouched, Kind::Toolchain, &[PublicKey::parse(&line).unwrap()]);
-        assert!(refused.unwrap_err().contains("signed by 0 of"));
+        for flags in [0x01, 0x04, 0x00] {
+            let (line, short) = hardware_signature("fennec-toolchain", text.as_bytes(), flags);
+            let refused =
+                verified_by(text.as_bytes(), &short, Kind::Toolchain, &[PublicKey::parse(&line).unwrap()]);
+            assert!(refused.unwrap_err().contains("signed by 0 of"), "flags {flags:#04x} were taken");
+        }
     }
 
     #[test]
     fn a_launcher_takes_a_hardware_key_and_the_paper_one_together() {
         let text = fixture("launcher.manifest");
-        let (line, hardware) = hardware_signature("fennec-launcher", text.as_bytes(), 0x01);
+        let (line, hardware) = hardware_signature("fennec-launcher", text.as_bytes(), 0x05);
         let mut trusted = keys(&["first"]);
         trusted.push(PublicKey::parse(&line).unwrap());
         let both = format!("{hardware}{}", fixture("launcher.first.sig"));

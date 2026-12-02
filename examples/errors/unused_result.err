@@ -1,7 +1,7 @@
-error: this gives back a list[int], and nothing uses it
+error: `sorted` gives back a new list and leaves `scores` as it is
  --> examples/errors/unused_result.fen:5:5
   |
 5 |     sorted(scores)
   |     ^^^^^^^^^^^^^^
   |
-  = fix: use it, or throw it away on purpose with `_ = ...`
+  = help: use what it gives, as `scores = sorted(scores)` with `scores` declared `mut`, or sort it in place with `scores.sort()`

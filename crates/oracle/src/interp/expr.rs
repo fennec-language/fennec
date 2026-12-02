@@ -19,7 +19,7 @@ impl Interp {
     pub(crate) fn eval(&mut self, expr: &'static Expr) -> Run<Value> {
         self.tick()?;
         match &expr.kind {
-            ExprKind::Int(n) => self.int_literal(*n, expr.span),
+            ExprKind::Int(n) => self.int_literal(i128::from(*n), expr.span),
             ExprKind::Float(x) => match self.program.type_at(expr.span) {
                 Some(Type::Sized(num)) if num.is_float() => Ok(Value::F32(as_f32(*x))),
                 Some(Type::Sized(_)) => unsupported("a float written where a sized int goes"),
@@ -99,6 +99,12 @@ impl Interp {
             ExprKind::Comprehension { kind: CompKind::Generator, .. } => self.generator_of(expr),
             ExprKind::Comprehension { kind, elem, value, names, iter, cond } => {
                 self.comprehension(*kind, (elem, value.as_deref()), names, iter, cond.as_deref())
+            }
+            // A `-` in front of a written number is part of the number, so the least of a size,
+            // as `least: i8 = -128`, is held to that size whole, not as `128` first.
+            ExprKind::Unary { op: UnaryOp::Neg, expr: inner } if matches!(inner.kind, ExprKind::Int(_)) => {
+                let ExprKind::Int(n) = inner.kind else { return unsupported("a written number") };
+                self.int_literal(-i128::from(n), inner.span)
             }
             ExprKind::Unary { op, expr: inner } => {
                 let value = self.eval(inner)?;
@@ -226,15 +232,21 @@ impl Interp {
         }
     }
 
-    /// An int written out, which takes the type it goes into: an `int`, or another size.
-    fn int_literal(&self, n: i64, span: Span) -> Run<Value> {
+    /// An int written out, with the `-` in front of it if there's one, which takes the type it
+    /// goes into: an `int`, or another size.
+    fn int_literal(&self, n: i128, span: Span) -> Run<Value> {
         let mut ty = self.program.type_at(span);
         while let Some(Type::Optional(inner)) = ty {
             ty = Some(inner);
         }
+        if let Some(Type::Sized(num)) = ty
+            && !num.is_float()
+        {
+            return sized(*num, n, span);
+        }
+        let Ok(n) = i64::try_from(n) else { return overflow(span) };
         match ty {
-            Some(Type::Sized(num)) if num.is_float() => Ok(Value::F32(as_f32(text::int_as_float(n)))),
-            Some(Type::Sized(num)) => sized(*num, i128::from(n), span),
+            Some(Type::Sized(_)) => Ok(Value::F32(as_f32(text::int_as_float(n)))),
             Some(Type::Float) => Ok(Value::Float(text::int_as_float(n))),
             _ => Ok(Value::Int(n)),
         }
@@ -639,7 +651,7 @@ impl Interp {
                     .nth(at)
                     .map(|(_, value)| value)
                     .map_or_else(|| crash("no key", span), Ok),
-                None => crash(format!("{} isn't a key here", self.repr(&key)?), span),
+                None => super::show::missing_key(&key, span),
             },
             // A type's own `def []`, read for its value: the `ref` form for an int position where
             // it has one, and otherwise the plain form, which may take another kind of key.
@@ -795,6 +807,26 @@ impl Interp {
 
     /// Runs the first arm whose pattern fits and whose guard holds, giving its block's value.
     /// `place` is where the subject is, for a case with `ref`.
+    /// `assert load(text) fails Oops(line=3)`: the call has to fail, with what the pattern
+    /// matches. One that gives a value, or fails with something else, stops the program as the
+    /// compiled program does, at the asserted expression.
+    pub(crate) fn assert_fails(
+        &mut self,
+        value: &'static Expr,
+        pattern: &'static Pattern,
+        span: Span,
+    ) -> Run<()> {
+        let ran = match &value.kind {
+            ExprKind::Call { callee, args } => self.call_direct(value, callee, args),
+            _ => self.eval(value),
+        };
+        match ran {
+            Err(Flow::Fail(why, _)) if self.fits(pattern, (&why, None), &mut Vec::new())? => Ok(()),
+            Ok(_) | Err(Flow::Fail(..)) => crash("this assertion failed", span),
+            Err(flow) => Err(flow),
+        }
+    }
+
     pub(crate) fn match_value(
         &mut self,
         subject: &Value,
@@ -1421,7 +1453,17 @@ fn names_in_stmts(body: &[Stmt], names: &mut BTreeSet<String>) {
                 names_in_expr(value, names);
                 names_in_stmts(body, names);
             }
-            _ => {}
+            StmtKind::Assert(expr) => names_in_expr(expr, names),
+            StmtKind::Lend { value, otherwise, .. } => {
+                names_in_expr(value, names);
+                names_in_stmts(otherwise, names);
+            }
+            StmtKind::Def(def) => names_in_stmts(&def.body, names),
+            StmtKind::OnFailure { cleanup, body, .. } => {
+                names_in_stmts(cleanup, names);
+                names_in_stmts(body, names);
+            }
+            StmtKind::Return(None) | StmtKind::Break | StmtKind::Continue | StmtKind::Pass => {}
         }
     }
 }

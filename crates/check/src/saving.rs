@@ -577,7 +577,9 @@ fn pair_for(
     let (saving, loading) = if def.cases.is_empty() {
         let fields = reads((checker, written), name, None, &def.fields)?;
         let list = field_list(written, &def.fields);
-        let _ = writeln!(text, "{} = [{list}]\n", constant(number, None));
+        // Its type is written, since a struct with no fields lists none, and an empty list can't
+        // tell what it holds.
+        let _ = writeln!(text, "{}: list[(str, str)] = [{list}]\n", constant(number, None));
         let saving = save_struct(written, &shown, &fields.0);
         (saving, load_struct((written, &shown), number, &def.fields, &fields))
     } else {

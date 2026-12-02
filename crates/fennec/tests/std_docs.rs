@@ -15,6 +15,11 @@ use crate::executables::{FENNEC_DEADLINE, Within as _, at_once, fennec_command};
 /// Where the list of public items with no example yet is.
 const WITHOUT_EXAMPLES: &str = "tests/fixtures/std_without_examples.txt";
 
+/// What the doc comment of a public item std's own code alone can call says, as one sentence:
+/// what it takes comes from `std.intrinsics`, so no program can write an example of it.
+const STD_ONLY: &str =
+    "Only std's own code calls it, with what `std.intrinsics` gives, which a program can't import.";
+
 /// What the list says of itself.
 const LIST_HEADER: &str = "# Public items of the standard library with no example in their doc comment yet, one a line,\n# as `file: name`. The list only shrinks: `std_docs.rs` fails on an item here that has one.\n";
 
@@ -463,6 +468,7 @@ fn every_example_in_the_standard_librarys_docs_runs_and_holds() {
 /// Each public item std declares in Fennec, as `file: Name` or `file: Type.method`, with whether
 /// its doc comment has an example: an exported function, type or constant, each method not
 /// starting with `_` of an exported type or interface, and each method a file adds with `extend`.
+/// One whose doc comment says `STD_ONLY` is left out, since no program can call it.
 fn public_items() -> Result<Vec<(String, bool)>, fennec_syntax::Diagnostic> {
     let mut items = Vec::new();
     let files: Vec<(&str, &str)> = fennec_syntax::prelude_files().collect();
@@ -483,7 +489,15 @@ fn public_items() -> Result<Vec<(String, bool)>, fennec_syntax::Diagnostic> {
                 .iter()
                 .any(|doc| matches!(fence_language(doc), Some("" | "fennec" | "fennec check")))
         };
-        let mut add = |name: String, line: usize| items.push((format!("{file}: {name}"), has_example(line)));
+        let std_only = |line: usize| {
+            let doc: Vec<String> = doc_above(&lines, line).into_iter().map(|doc| doc.text).collect();
+            doc.join(" ").contains(STD_ONLY)
+        };
+        let mut add = |name: String, line: usize| {
+            if !std_only(line) {
+                items.push((format!("{file}: {name}"), has_example(line)));
+            }
+        };
         for item in &module.items {
             let (name, span, methods) = match item {
                 fennec_syntax::Item::Function(def) => (&def.name, def.span, None),

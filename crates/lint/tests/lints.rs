@@ -1334,8 +1334,18 @@ fn std_exceptions() -> Vec<(&'static str, String, &'static str)> {
         }
     }
     // A workaround, not a need: a std module is one file, so a long one can't be split yet (#2241).
-    for file in ["collections.fen", "json.fen", "math.fen", "net.fen", "pack.fen", "postgres.fen", "toml.fen"]
-    {
+    for file in [
+        "collections.fen",
+        "concurrent.fen",
+        "json.fen",
+        "math.fen",
+        "net.fen",
+        "pack.fen",
+        "postgres.fen",
+        "serialize.fen",
+        "sized.fen",
+        "toml.fen",
+    ] {
         exceptions.push((
             file,
             "this file is ".to_owned(),

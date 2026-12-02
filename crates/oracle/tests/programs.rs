@@ -486,7 +486,7 @@ fn a_value_nested_200000_deep_is_made_and_let_go_of() {
                 node = .Branch(label='a', children=[node])
             stdout.print(node)
         ");
-    assert_eq!(ended, Ended::Unsupported("ran too long: a value nested too deeply".to_owned()));
+    assert_eq!(ended, Ended::PastBudget("ran too long: a value nested too deeply".to_owned()));
 }
 
 #[test]
@@ -570,7 +570,7 @@ fn a_ref_argument_that_holds_less_is_refused_before_it_runs() {
         ");
     assert_eq!(printed, "");
     assert!(
-        matches!(&ended, Ended::Unsupported(said) if said.contains("so it could put in what this, a list[int], can't hold")),
+        matches!(&ended, Ended::Invalid(said) if said.contains("so it could put in what this, a list[int], can't hold")),
         "{ended:?}"
     );
 }
@@ -597,7 +597,7 @@ fn a_channels_end_given_a_wider_type_is_refused_before_it_runs() {
         ");
     assert_eq!(printed, "");
     assert!(
-        matches!(&ended, Ended::Unsupported(said) if said.contains("`out` should be a Sender[int?], but this is a Sender[int]")),
+        matches!(&ended, Ended::Invalid(said) if said.contains("`out` should be a Sender[int?], but this is a Sender[int]")),
         "{ended:?}"
     );
 }
@@ -2598,7 +2598,7 @@ fn what_it_doesnt_model_is_refused_by_name() {
 fn a_run_that_goes_on_too_long_is_stopped() {
     let source = "def main(stdout: Stdout):\n    mut n = 0\n    while True:\n        n = (n + 1) % 7\n";
     let outcome = run_source_within(source, "test.fen", 100_000, Workdir::current());
-    assert_eq!(outcome.ended, Ended::Unsupported("ran too long".to_owned()));
+    assert_eq!(outcome.ended, Ended::PastBudget("ran too long".to_owned()));
 }
 
 /// The runs of every order of a program's tasks' messages share one budget of steps, so a
@@ -2639,7 +2639,7 @@ fn the_orders_of_tasks_messages_share_one_budget_of_steps() {
     }
     assert_eq!(ran_within(&two, 1_000_000).ended, Ended::Exited(0));
     let ended = ran_within(&two, enough * 3 / 2).ended;
-    let Ended::Unsupported(why) = ended else { panic!("it ended {ended:?}") };
+    let Ended::PastBudget(why) = ended else { panic!("it ended {ended:?}") };
     assert!(
         why.starts_with("ran out of steps across ") && why.ends_with(" orders of its tasks' messages"),
         "{why}"
@@ -2658,6 +2658,36 @@ fn a_buffer_is_held_as_the_list_it_prints_as() {
             stdout.print(len(buffer), buffer.remove(1), buffer.pop(), buffer)
         ",
         "3 3 4 [9]\n",
+    );
+}
+
+/// A struct with no fields is equal to every other of its type: a list with any of them holds one,
+/// at its front, a dict or a set keeps one key for them all, and two lists of them are equal when
+/// they're as long as each other. The compiled program is to print the same (#2854).
+#[test]
+fn a_struct_with_no_fields_equals_every_other_of_its_type() {
+    prints(
+        "
+        struct Marker:
+            pass
+
+        def main(stdout: Stdout):
+            markers = [Marker(), Marker()]
+            empty: list[Marker] = []
+            stdout.print(Marker() in markers, Marker() in empty, markers.index(Marker()) else -1)
+            mut taken = [Marker(), Marker()]
+            stdout.print(taken.remove(Marker()) is not None, len(taken), markers.count(Marker()))
+            stdout.print(markers == [Marker(), Marker()], markers == [Marker()], [Marker()] == empty)
+            mut kinds: dict[Marker, int] = {}
+            kinds[Marker()] = 1
+            kinds[Marker()] = 2
+            stdout.print(len(kinds), kinds[Marker()], Marker() in kinds)
+            mut seen: set[Marker] = set()
+            seen.add(Marker())
+            seen.add(Marker())
+            stdout.print(len(seen), Marker() in seen)
+        ",
+        "True False 0\nTrue 1 2\nTrue False False\n1 2 True\n1 True\n",
     );
 }
 
@@ -2935,7 +2965,7 @@ fn a_name_two_files_of_a_kit_define_is_refused() {
         ),
     ];
     let (_, ended) = kit_ran("two_areas", &files).unwrap();
-    let Ended::Unsupported(why) = ended else { panic!("it ended {ended:?}") };
+    let Ended::Invalid(why) = ended else { panic!("it ended {ended:?}") };
     assert!(why.contains("`area` is defined in `squares` and in `circles`"), "{why}");
 }
 
@@ -3596,6 +3626,9 @@ const OWN_FORMAT: &str = "
                 self.parts.append(str(value))
 
             def f32(ref self, value: f32):
+                self.parts.append(str(value))
+
+            def u64(ref self, value: u64):
                 self.parts.append(str(value))
 
             def bool(ref self, value: bool):

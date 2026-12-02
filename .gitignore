@@ -4,6 +4,7 @@ site/dist/
 site/.astro/
 site/public/fennec.wasm
 site/src/pages/reference.md
+site/src/pages/reference/
 .claude/
 target/
 mutants.out/

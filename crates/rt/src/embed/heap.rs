@@ -2607,6 +2607,11 @@ fn same_here(state: &State, a: u64, b: u64, later: &mut Vec<(u64, u64)>) -> bool
         return super::dicts::equal(state, left, right, later);
     }
     if let Some(element) = super::lists::element_of(state, left) {
+        // As long as each other first: items of no words take no room, so two such lists' items
+        // are both empty whatever their lengths (#2854).
+        if left.get(2) != right.get(2) {
+            return false;
+        }
         // Items compare bit by bit, unless they hold floats or blocks.
         let stride = element.words();
         let (mine, theirs) = (super::lists::items(left, stride), super::lists::items(right, stride));

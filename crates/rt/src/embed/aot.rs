@@ -279,9 +279,12 @@ pub fn test_done(number: i64) {
     drop(world);
     let trace = super::take_trace();
     let line = test_line(number, failure.as_ref().map(|failure| (failure, &trace)), &ran);
+    // What the test printed and wrote comes first, all of it written before the line that ends it,
+    // as what reads the two goes by that line.
+    super::write_kept_output();
+    let _ = super::writer::written(super::writer::Stream::Out);
+    let _ = super::writer::written(super::writer::Stream::Err);
     if real_tests() {
-        // What the test printed comes first.
-        super::write_kept_output();
         let mut said = std::io::stderr();
         let _ = writeln!(said, "{line}").and_then(|()| said.flush());
         return;
@@ -558,6 +561,9 @@ pub(super) fn counts_line(counts: &heap::Counts, parallel_calls: u64, blocked_wa
 
 /// Ends the program at once with `code`.
 pub(crate) fn stop_now(code: i32) -> ! {
+    // What's queued comes out before the program ends: most stops have said why on standard error
+    // by now, and written what was printed before that (`write_all_output`).
+    super::writer::finish();
     crate::replay::ended();
     end_at_once(code)
 }
@@ -643,6 +649,9 @@ pub fn out_of_memory() -> ! {
             }
         }
         0 => {
+            // What's queued first, then this thread's, which goes out at once without a queue to
+            // grow: nothing here may allocate.
+            super::writer::finish();
             super::write_kept_output_if_free();
             let _ = std::io::stdout().flush();
         }

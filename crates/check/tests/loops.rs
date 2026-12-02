@@ -140,6 +140,15 @@ fn a_loop_cant_change_what_it_goes_over() {
         helps(&format!(
             "{TEAM}\ndef main(stdout: Stdout):\n    mut names = [\"ash\"]\n    for name in names:\n        names.append(name)\n"
         )),
+        [
+            "a loop can't change what it walks: loop over a copy, as `for name in list(names):`, or collect the changes and make them after the loop"
+        ]
+    );
+    // A change to an item is one `for ref` makes, so that's the help.
+    assert_eq!(
+        helps(&format!(
+            "{TEAM}\ndef main(stdout: Stdout):\n    mut names = [\"ash\"]\n    for name in names:\n        names[0] = name\n"
+        )),
         ["use `for ref`, or loop over indexes"]
     );
 }

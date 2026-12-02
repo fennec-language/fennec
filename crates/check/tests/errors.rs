@@ -391,7 +391,7 @@ fn ignored_results_are_mistakes() {
     assert_eq!(
         help,
         [
-            "handle the failure with `except why:`, give a value for the cases it fails with, as `x = f() except Missing(): 0`, or pass it up with `?` from a function that says `fails`"
+            "`risky` can fail with `Oops`: pass it up with `?` from a function that says `fails Oops`, handle it with `except why:` and a block that uses `why`, or give a value in its place with `except`"
         ]
     );
 }

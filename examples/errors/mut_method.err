@@ -4,4 +4,4 @@ error: `enemy` isn't mut
 9 |     enemy.take_damage(10)
   |     ^^^^^
   |
-  = fix: declare it `mut enemy`
+  = change: declare it `mut enemy`

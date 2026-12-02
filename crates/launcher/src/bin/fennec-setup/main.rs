@@ -21,6 +21,8 @@
 //! fennec --latest                       the newest release, the only thing that asks
 //! fennec self update                    replaces this launcher with the newest launcher release,
 //!                                       which two of the release keys have to have signed
+//! fennec self version                   this launcher's version, which the install scripts ask so
+//!                                       they never put an older one over it
 //! ```
 //!
 //! It reaches the network only through `fennec-fetch`, beside it, when something has to be fetched
@@ -117,15 +119,8 @@ fn launched(asked: Asked) -> Result<ExitCode, String> {
             print!("{}", launcher.update(&here, words.len() == 2)?);
             hand_off(&launcher.toolchain_for(&here)?, &["update".to_owned()], offline)
         }
-        ["self", "update"] => {
-            let launchers =
-                std::env::var("FENNEC_LAUNCHER_DIST").unwrap_or_else(|_| LAUNCHER_RELEASES.to_owned());
-            let running =
-                std::env::current_exe().map_err(|err| format!("couldn't find the launcher: {err}"))?;
-            print!("{}", launcher.self_update(&launchers, &running, env!("CARGO_PKG_VERSION"))?);
-            Ok(ExitCode::SUCCESS)
-        }
-        ["self", ..] => Err("`fennec self` takes `update`".to_owned()),
+        ["self", what] => itself(&launcher, what),
+        ["self", ..] => Err(SELF_TAKES.to_owned()),
         ["toolchain", ..] => {
             Err("`fennec toolchain` takes `list`, `install <version>`, `install --latest`, `remove <version>` or `link <name> <path>`"
                 .to_owned())
@@ -136,6 +131,29 @@ fn launched(asked: Asked) -> Result<ExitCode, String> {
 
 /// Says the toolchains installed, and links, marking the one for scripts, set or the newest
 /// installed, and the one the kit around `here` asks for.
+/// What `fennec self` takes.
+const SELF_TAKES: &str = "`fennec self` takes `update` or `version`";
+
+/// `fennec self update`, which replaces this launcher with the newest launcher release, or `fennec
+/// self version`, which says this launcher's version.
+fn itself(launcher: &Launcher, what: &str) -> Result<ExitCode, String> {
+    match what {
+        "update" => {
+            let launchers =
+                std::env::var("FENNEC_LAUNCHER_DIST").unwrap_or_else(|_| LAUNCHER_RELEASES.to_owned());
+            let running =
+                std::env::current_exe().map_err(|err| format!("couldn't find the launcher: {err}"))?;
+            print!("{}", launcher.self_update(&launchers, &running, env!("CARGO_PKG_VERSION"))?);
+            Ok(ExitCode::SUCCESS)
+        }
+        "version" => {
+            println!("{}", env!("CARGO_PKG_VERSION"));
+            Ok(ExitCode::SUCCESS)
+        }
+        _ => Err(SELF_TAKES.to_owned()),
+    }
+}
+
 fn list(launcher: &Launcher, here: &Path) {
     let (default, scripts, this_kit) =
         (launcher.default_version(), launcher.for_scripts(), launcher.kit_version(here));

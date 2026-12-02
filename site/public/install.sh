@@ -2,18 +2,18 @@
 # Installs Fennec: curl -fsSL https://fennec-lang.dev/install.sh | sh
 #
 # It installs the launcher, `fennec`, into ~/.fennec/bin: the newest launcher release, or the one
-# FENNEC_LAUNCHER_VERSION names (like 0.1.0), checked against the release's SHA256SUMS. Then the
-# launcher installs the newest Fennec, which it checks is signed by the release keys, unless one is
-# installed already. From then on `fennec` runs the version each kit's kit.toml pins, and installs
-# one the first time a kit asks for it. Nothing outside ~/.fennec is changed: it says what to add
-# to PATH instead of editing a shell's profile.
+# FENNEC_LAUNCHER_VERSION names (like 0.1.0), checked against the release's SHA256SUMS. A launcher
+# installed already that's newer is kept. Then the launcher installs the newest Fennec, which it
+# checks is signed by the release keys, unless one is installed already. From then on `fennec` runs
+# the version each kit's kit.toml pins, and installs one the first time a kit asks for it. Nothing
+# outside ~/.fennec is changed: it says what to add to PATH instead of editing a shell's profile.
 #
 # FENNEC_HOME puts it somewhere other than ~/.fennec. FENNEC_LAUNCHER_DIST is where launcher
 # releases are fetched from, as `fennec self update` reads it, for a mirror or a test.
+#
+# Everything is in `main`, called on the last line: piped to `sh`, a download cut short anywhere
+# defines functions and runs nothing.
 set -eu
-
-dist=${FENNEC_LAUNCHER_DIST:-https://dl.fennec-lang.dev/launcher}
-home=${FENNEC_HOME:-$HOME/.fennec}
 
 say() { printf 'fennec: %s\n' "$*" >&2; }
 fail() { say "$*"; exit 1; }
@@ -28,71 +28,96 @@ fetch() {
   fi
 }
 
-case "$(uname -s)-$(uname -m)" in
-  Darwin-arm64) target=aarch64-apple-darwin ;;
-  Darwin-x86_64) target=x86_64-apple-darwin ;;
-  Linux-x86_64) target=x86_64-unknown-linux-gnu ;;
-  Linux-aarch64 | Linux-arm64) target=aarch64-unknown-linux-gnu ;;
-  *) fail "there's no Fennec release for $(uname -s) on $(uname -m) yet" ;;
-esac
+# Whether version $1 comes before $2, both plain, as 0.4.2 before 0.4.10.
+older() {
+  [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | sort -t . -k 1,1n -k 2,2n -k 3,3n | head -n 1)" = "$1" ]
+}
 
-work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
+main() {
+  dist=${FENNEC_LAUNCHER_DIST:-https://dl.fennec-lang.dev/launcher}
+  home=${FENNEC_HOME:-$HOME/.fennec}
 
-version=${FENNEC_LAUNCHER_VERSION:-}
-if [ -z "$version" ]; then
-  fetch "$dist/latest" "$work/latest" || fail "couldn't find the newest launcher at $dist/latest"
-  version=$(tr -d '[:space:]' < "$work/latest")
-  [ -n "$version" ] || fail "$dist/latest names no launcher; set FENNEC_LAUNCHER_VERSION to the one you want"
-fi
-version=${version#v}
+  case "$(uname -s)-$(uname -m)" in
+    Darwin-arm64) target=aarch64-apple-darwin ;;
+    Darwin-x86_64) target=x86_64-apple-darwin ;;
+    Linux-x86_64) target=x86_64-unknown-linux-gnu ;;
+    Linux-aarch64 | Linux-arm64) target=aarch64-unknown-linux-gnu ;;
+    *) fail "there's no Fennec release for $(uname -s) on $(uname -m) yet" ;;
+  esac
 
-archive="fennec-launcher-v$version-$target.tar.gz"
-say "downloading the Fennec launcher $version for $target"
-fetch "$dist/v$version/$archive" "$work/$archive" || fail "there's no launcher $version for $target"
-fetch "$dist/v$version/SHA256SUMS" "$work/SHA256SUMS" || fail "launcher $version has no SHA256SUMS to check it against"
+  work=$(mktemp -d)
+  trap 'rm -rf "$work"' EXIT
 
-expected=$(awk -v name="$archive" '$2 == name || $2 == "*" name { print $1 }' "$work/SHA256SUMS")
-[ -n "$expected" ] || fail "$archive isn't in the release's SHA256SUMS"
-if command -v sha256sum > /dev/null 2>&1; then
-  actual=$(sha256sum "$work/$archive" | awk '{ print $1 }')
-else
-  actual=$(shasum -a 256 "$work/$archive" | awk '{ print $1 }')
-fi
-[ "$actual" = "$expected" ] || fail "$archive doesn't match its checksum, so it wasn't installed"
+  version=${FENNEC_LAUNCHER_VERSION:-}
+  if [ -z "$version" ]; then
+    fetch "$dist/latest" "$work/latest" || fail "couldn't find the newest launcher at $dist/latest"
+    version=$(tr -d '[:space:]' < "$work/latest")
+    [ -n "$version" ] || fail "$dist/latest names no launcher; set FENNEC_LAUNCHER_VERSION to the one you want"
+  fi
+  version=${version#v}
 
-tar -xzf "$work/$archive" -C "$work"
-unpacked="$work/fennec-launcher-v$version-$target"
-for program in fennec fennec-setup fennec-fetch; do
-  [ -f "$unpacked/$program" ] || fail "$archive has no $program in it"
-done
-# Its user's alone, as fennec makes it: what's kept there is run. One that's another user's, or
-# that anyone can write to, may hold what isn't this user's, so it's refused, as fennec refuses it.
-if [ -e "$home" ]; then
-  [ -n "$(find "$home" -prune -user "$(id -u)")" ] || fail "$home is another user's: set FENNEC_HOME to a folder of your own"
-  [ -z "$(find "$home" -prune -perm -0002)" ] || fail "$home can be written by anyone, so what's in it may not be yours: \`chmod -R go-w $home\` fixes it, or remove it"
-fi
-(umask 077 && mkdir -p "$home/bin")
-chmod go-rwx "$home"
-# Each put in place by a rename, so a `fennec` running now goes on as it was.
-for program in fennec fennec-setup fennec-fetch; do
-  mv "$unpacked/$program" "$home/bin/.$program.new"
-  chmod 755 "$home/bin/.$program.new"
-  mv -f "$home/bin/.$program.new" "$home/bin/$program"
-done
-say "installed the Fennec launcher $version in $home/bin"
+  archive="fennec-launcher-v$version-$target.tar.gz"
+  say "downloading the Fennec launcher $version for $target"
+  fetch "$dist/v$version/$archive" "$work/$archive" || fail "there's no launcher $version for $target"
+  fetch "$dist/v$version/SHA256SUMS" "$work/SHA256SUMS" || fail "launcher $version has no SHA256SUMS to check it against"
 
-# The launcher alone can't start a kit: it runs a version of Fennec, and none is installed yet.
-if [ -n "$(find "$home/toolchains" -mindepth 1 -maxdepth 1 2> /dev/null | head -n 1)" ]; then
-  say "Fennec is installed already: \`fennec toolchain install --latest\` adds the newest"
-else
-  say "installing the newest Fennec"
-  FENNEC_HOME="$home" "$home/bin/fennec" toolchain install --latest > "$work/installed" ||
-    fail "the launcher is installed, but it couldn't install Fennec: \`fennec toolchain install --latest\` tries again"
-  say "installed Fennec $(cat "$work/installed")"
-fi
+  expected=$(awk -v name="$archive" '$2 == name || $2 == "*" name { print $1 }' "$work/SHA256SUMS")
+  [ -n "$expected" ] || fail "$archive isn't in the release's SHA256SUMS"
+  if command -v sha256sum > /dev/null 2>&1; then
+    actual=$(sha256sum "$work/$archive" | awk '{ print $1 }')
+  else
+    actual=$(shasum -a 256 "$work/$archive" | awk '{ print $1 }')
+  fi
+  [ "$actual" = "$expected" ] || fail "$archive doesn't match its checksum, so it wasn't installed"
 
-case ":$PATH:" in
-  *":$home/bin:"*) ;;
-  *) say "add it to PATH, in your shell's profile: export PATH=\"$home/bin:\$PATH\"" ;;
-esac
+  tar -xzf "$work/$archive" -C "$work"
+  unpacked="$work/fennec-launcher-v$version-$target"
+  for program in fennec fennec-setup fennec-fetch; do
+    [ -f "$unpacked/$program" ] || fail "$archive has no $program in it"
+  done
+  # Its user's alone, as fennec makes it: what's kept there is run. One that's another user's, or
+  # that anyone can write to, may hold what isn't this user's, so it's refused, as fennec refuses it.
+  if [ -e "$home" ]; then
+    [ -n "$(find "$home" -prune -user "$(id -u)")" ] || fail "$home is another user's: set FENNEC_HOME to a folder of your own"
+    [ -z "$(find "$home" -prune -perm -0002)" ] || fail "$home can be written by anyone, so what's in it may not be yours: \`chmod -R go-w $home\` fixes it, or remove it"
+  fi
+  # Never an older launcher over a newer one, as `fennec self update` never puts one: run again
+  # when `latest` names an older launcher, it keeps the one there. One too old to say its version
+  # is older than any that can.
+  installed=""
+  if [ -x "$home/bin/fennec" ]; then
+    installed=$(FENNEC_HOME="$home" "$home/bin/fennec" self version 2> /dev/null | tr -d '[:space:]') || installed=""
+  fi
+  if [ -n "$installed" ] && older "$version" "$installed"; then
+    say "the launcher installed, $installed, is newer than $version, so it's kept"
+  else
+    (umask 077 && mkdir -p "$home/bin")
+    chmod go-rwx "$home"
+    # Each put in place by a rename, so a `fennec` running now goes on as it was.
+    for program in fennec fennec-setup fennec-fetch; do
+      mv "$unpacked/$program" "$home/bin/.$program.new"
+      chmod 755 "$home/bin/.$program.new"
+      mv -f "$home/bin/.$program.new" "$home/bin/$program"
+    done
+    say "installed the Fennec launcher $version in $home/bin"
+  fi
+
+  # The launcher alone can't start a kit: it runs a version of Fennec, and none is installed yet.
+  # Only a version's folder with its manifest is one: what a stopped install or remove left, a
+  # folder starting with `.` or one with no manifest, isn't.
+  if [ -n "$(find "$home/toolchains" -mindepth 2 -maxdepth 2 -name manifest -path "$home/toolchains/[!.]*/manifest" 2> /dev/null | head -n 1)" ]; then
+    say "Fennec is installed already: \`fennec toolchain install --latest\` adds the newest"
+  else
+    say "installing the newest Fennec"
+    FENNEC_HOME="$home" "$home/bin/fennec" toolchain install --latest > "$work/installed" ||
+      fail "the launcher is installed, but it couldn't install Fennec: \`fennec toolchain install --latest\` tries again"
+    say "installed Fennec $(cat "$work/installed")"
+  fi
+
+  case ":$PATH:" in
+    *":$home/bin:"*) ;;
+    *) say "add it to PATH, in your shell's profile: export PATH=\"$home/bin:\$PATH\"" ;;
+  esac
+}
+
+main "$@"

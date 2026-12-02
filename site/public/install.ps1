@@ -2,7 +2,8 @@
 #
 # As install.sh does on macOS and Linux: it installs the launcher, `fennec`, into
 # %USERPROFILE%\.fennec\bin, the newest launcher release or the one FENNEC_LAUNCHER_VERSION names
-# (like 0.1.0), checked against the release's SHA256SUMS. Then the launcher installs the newest
+# (like 0.1.0), checked against the release's SHA256SUMS. A launcher installed already that's newer
+# is kept. Then the launcher installs the newest
 # Fennec, which it checks is signed by the release keys, unless one is installed already. From then
 # on `fennec` runs the version each kit's kit.toml pins, and installs one the first time a kit asks
 # for it. Nothing outside .fennec is changed: it says what to add to PATH instead of changing it.
@@ -16,71 +17,98 @@ function Say([string] $said) { [Console]::Error.WriteLine("fennec: $said") }
 # Thrown, not `exit`: run through `iex`, an exit would close the person's own PowerShell window.
 function Fail([string] $said) { throw "fennec: $said" }
 
-$dist = if ($env:FENNEC_LAUNCHER_DIST) { $env:FENNEC_LAUNCHER_DIST } else { 'https://dl.fennec-lang.dev/launcher' }
-$fennecHome = if ($env:FENNEC_HOME) { $env:FENNEC_HOME } else { Join-Path $env:USERPROFILE '.fennec' }
+# Everything is in `Install-Fennec`, called on the last line: a download cut short anywhere
+# defines functions and runs nothing.
+function Install-Fennec {
+    $dist = if ($env:FENNEC_LAUNCHER_DIST) { $env:FENNEC_LAUNCHER_DIST } else { 'https://dl.fennec-lang.dev/launcher' }
+    $fennecHome = if ($env:FENNEC_HOME) { $env:FENNEC_HOME } else { Join-Path $env:USERPROFILE '.fennec' }
 
-# Windows on x86-64 is the one there's a release for; Arm Windows runs it too, translated.
-$machine = [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture
-if ($machine -ne 'X64' -and $machine -ne 'Arm64') { Fail "there's no Fennec release for Windows on $machine yet" }
-$target = 'x86_64-pc-windows-gnullvm'
+    # Windows on x86-64 is the one there's a release for; Arm Windows runs it too, translated.
+    $machine = [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture
+    if ($machine -ne 'X64' -and $machine -ne 'Arm64') { Fail "there's no Fennec release for Windows on $machine yet" }
+    $target = 'x86_64-pc-windows-gnullvm'
 
-$work = Join-Path ([System.IO.Path]::GetTempPath()) ("fennec-install-" + [System.Guid]::NewGuid())
-New-Item -ItemType Directory -Path $work | Out-Null
-try {
-    function Fetch([string] $from, [string] $to) {
-        try { Invoke-WebRequest -UseBasicParsing -Uri $from -OutFile $to } catch { return $false }
-        return $true
+    $work = Join-Path ([System.IO.Path]::GetTempPath()) ("fennec-install-" + [System.Guid]::NewGuid())
+    New-Item -ItemType Directory -Path $work | Out-Null
+    try {
+        function Fetch([string] $from, [string] $to) {
+            try { Invoke-WebRequest -UseBasicParsing -Uri $from -OutFile $to } catch { return $false }
+            return $true
+        }
+
+        $version = $env:FENNEC_LAUNCHER_VERSION
+        if (-not $version) {
+            if (-not (Fetch "$dist/latest" (Join-Path $work 'latest'))) { Fail "couldn't find the newest launcher at $dist/latest" }
+            $version = (Get-Content -Raw (Join-Path $work 'latest')).Trim()
+            if (-not $version) { Fail "$dist/latest names no launcher; set FENNEC_LAUNCHER_VERSION to the one you want" }
+        }
+        $version = $version.TrimStart('v')
+
+        $archive = "fennec-launcher-v$version-$target.zip"
+        Say "downloading the Fennec launcher $version for $target"
+        if (-not (Fetch "$dist/v$version/$archive" (Join-Path $work $archive))) { Fail "there's no launcher $version for $target" }
+        if (-not (Fetch "$dist/v$version/SHA256SUMS" (Join-Path $work 'SHA256SUMS'))) { Fail "launcher $version has no SHA256SUMS to check it against" }
+
+        $expected = $null
+        foreach ($line in Get-Content (Join-Path $work 'SHA256SUMS')) {
+            $fields = $line -split '\s+', 2
+            if ($fields.Count -eq 2 -and ($fields[1] -eq $archive -or $fields[1] -eq "*$archive")) { $expected = $fields[0].ToLowerInvariant() }
+        }
+        if (-not $expected) { Fail "$archive isn't in the release's SHA256SUMS" }
+        $actual = (Get-FileHash -Algorithm SHA256 (Join-Path $work $archive)).Hash.ToLowerInvariant()
+        if ($actual -ne $expected) { Fail "$archive doesn't match its checksum, so it wasn't installed" }
+
+        Expand-Archive -Path (Join-Path $work $archive) -DestinationPath $work
+        $unpacked = Join-Path $work "fennec-launcher-v$version-$target"
+        $programs = @('fennec.exe', 'fennec-setup.exe', 'fennec-fetch.exe')
+        foreach ($program in $programs) {
+            if (-not (Test-Path (Join-Path $unpacked $program))) { Fail "$archive has no $program in it" }
+        }
+        $bin = Join-Path $fennecHome 'bin'
+        # Never an older launcher over a newer one, as `fennec self update` never puts one: run again
+        # when `latest` names an older launcher, it keeps the one there. One too old to say its version
+        # is older than any that can.
+        $installed = $null
+        $fennec = Join-Path $bin 'fennec.exe'
+        if (Test-Path $fennec) {
+            $env:FENNEC_HOME = $fennecHome
+            try { $installed = (& $fennec self version 2> $null | Out-String).Trim() } catch { $installed = $null }
+            if ($LASTEXITCODE -ne 0) { $installed = $null }
+        }
+        $newer = $false
+        if ($installed) { try { $newer = ([version] $version) -lt ([version] $installed) } catch { $newer = $false } }
+        if ($newer) {
+            Say "the launcher installed, $installed, is newer than $version, so it's kept"
+        } else {
+            New-Item -ItemType Directory -Force -Path $bin | Out-Null
+            foreach ($program in $programs) { Copy-Item -Force (Join-Path $unpacked $program) (Join-Path $bin $program) }
+            Say "installed the Fennec launcher $version in $bin"
+        }
+
+        # The launcher alone can't start a kit: it runs a version of Fennec, and none is installed yet.
+        # Only a version's folder with its manifest is one: what a stopped install or remove left, a
+        # folder starting with `.` or one with no manifest, isn't.
+        $toolchains = Join-Path $fennecHome 'toolchains'
+        $whole = (Test-Path $toolchains) -and (Get-ChildItem -Directory $toolchains |
+                Where-Object { -not $_.Name.StartsWith('.') -and (Test-Path (Join-Path $_.FullName 'manifest')) } |
+                Select-Object -First 1)
+        if ($whole) {
+            Say "Fennec is installed already: ``fennec toolchain install --latest`` adds the newest"
+        } else {
+            Say 'installing the newest Fennec'
+            $env:FENNEC_HOME = $fennecHome
+            $installed = & (Join-Path $bin 'fennec.exe') toolchain install --latest
+            if ($LASTEXITCODE -ne 0) { Fail "the launcher is installed, but it couldn't install Fennec: ``fennec toolchain install --latest`` tries again" }
+            Say "installed Fennec $installed"
+        }
+
+        $path = [Environment]::GetEnvironmentVariable('Path', 'User')
+        if (-not (($path -split ';') -contains $bin)) {
+            Say "add it to PATH, for your user: [Environment]::SetEnvironmentVariable('Path', '$bin;' + [Environment]::GetEnvironmentVariable('Path', 'User'), 'User'), then open a new terminal"
+        }
+    } finally {
+        Remove-Item -Recurse -Force $work -ErrorAction SilentlyContinue
     }
-
-    $version = $env:FENNEC_LAUNCHER_VERSION
-    if (-not $version) {
-        if (-not (Fetch "$dist/latest" (Join-Path $work 'latest'))) { Fail "couldn't find the newest launcher at $dist/latest" }
-        $version = (Get-Content -Raw (Join-Path $work 'latest')).Trim()
-        if (-not $version) { Fail "$dist/latest names no launcher; set FENNEC_LAUNCHER_VERSION to the one you want" }
-    }
-    $version = $version.TrimStart('v')
-
-    $archive = "fennec-launcher-v$version-$target.zip"
-    Say "downloading the Fennec launcher $version for $target"
-    if (-not (Fetch "$dist/v$version/$archive" (Join-Path $work $archive))) { Fail "there's no launcher $version for $target" }
-    if (-not (Fetch "$dist/v$version/SHA256SUMS" (Join-Path $work 'SHA256SUMS'))) { Fail "launcher $version has no SHA256SUMS to check it against" }
-
-    $expected = $null
-    foreach ($line in Get-Content (Join-Path $work 'SHA256SUMS')) {
-        $fields = $line -split '\s+', 2
-        if ($fields.Count -eq 2 -and ($fields[1] -eq $archive -or $fields[1] -eq "*$archive")) { $expected = $fields[0].ToLowerInvariant() }
-    }
-    if (-not $expected) { Fail "$archive isn't in the release's SHA256SUMS" }
-    $actual = (Get-FileHash -Algorithm SHA256 (Join-Path $work $archive)).Hash.ToLowerInvariant()
-    if ($actual -ne $expected) { Fail "$archive doesn't match its checksum, so it wasn't installed" }
-
-    Expand-Archive -Path (Join-Path $work $archive) -DestinationPath $work
-    $unpacked = Join-Path $work "fennec-launcher-v$version-$target"
-    $programs = @('fennec.exe', 'fennec-setup.exe', 'fennec-fetch.exe')
-    foreach ($program in $programs) {
-        if (-not (Test-Path (Join-Path $unpacked $program))) { Fail "$archive has no $program in it" }
-    }
-    $bin = Join-Path $fennecHome 'bin'
-    New-Item -ItemType Directory -Force -Path $bin | Out-Null
-    foreach ($program in $programs) { Copy-Item -Force (Join-Path $unpacked $program) (Join-Path $bin $program) }
-    Say "installed the Fennec launcher $version in $bin"
-
-    # The launcher alone can't start a kit: it runs a version of Fennec, and none is installed yet.
-    $toolchains = Join-Path $fennecHome 'toolchains'
-    if ((Test-Path $toolchains) -and (Get-ChildItem $toolchains | Select-Object -First 1)) {
-        Say "Fennec is installed already: ``fennec toolchain install --latest`` adds the newest"
-    } else {
-        Say 'installing the newest Fennec'
-        $env:FENNEC_HOME = $fennecHome
-        $installed = & (Join-Path $bin 'fennec.exe') toolchain install --latest
-        if ($LASTEXITCODE -ne 0) { Fail "the launcher is installed, but it couldn't install Fennec: ``fennec toolchain install --latest`` tries again" }
-        Say "installed Fennec $installed"
-    }
-
-    $path = [Environment]::GetEnvironmentVariable('Path', 'User')
-    if (-not (($path -split ';') -contains $bin)) {
-        Say "add it to PATH, for your user: [Environment]::SetEnvironmentVariable('Path', '$bin;' + [Environment]::GetEnvironmentVariable('Path', 'User'), 'User'), then open a new terminal"
-    }
-} finally {
-    Remove-Item -Recurse -Force $work -ErrorAction SilentlyContinue
 }
+
+Install-Fennec

@@ -913,6 +913,16 @@ mod launcher {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// `fennec self version` says the launcher's own version, with nothing installed and nothing
+    /// fetched: the install scripts ask it, so they never put an older launcher over a newer one.
+    #[test]
+    fn self_version_says_the_launchers_own_version() {
+        let dir = scratch("self-version");
+        let (said, why, code) = run_in(&dir, &dir.join("home"), &["self", "version"]);
+        assert_eq!((said.as_str(), code), (concat!(env!("CARGO_PKG_VERSION"), "\n"), Some(0)), "{why}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     /// Before fetching anything, `fennec self update` refuses when no launcher release could be
     /// trusted, when it mayn't fetch, and when the launcher running isn't the one installed.
     #[test]

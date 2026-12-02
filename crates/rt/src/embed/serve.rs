@@ -946,7 +946,10 @@ struct Server {
     accepted: AtomicU64,
     /// In a replay: what a recorded round runs, given the handle of its connection, which is
     /// never a real one, and how many rounds are still to end.
-    replayed: Option<(Replayed, AtomicU64)>,
+    replayed: Option<Replaying>,
+    /// In a recording, how many of its rounds are running now, and the most that have at once.
+    open: AtomicU64,
+    most_open: AtomicU64,
     /// The TLS each connection starts with, if it has any.
     tls: Option<Arc<dyn TlsServer>>,
     /// Whether it's draining because the program was asked to stop, when `stop_on` asked it to:
@@ -959,6 +962,46 @@ struct Server {
 
 /// A recorded round, replayed: what it runs with the handle of its connection.
 pub type Replayed = Arc<dyn Fn(i64) -> i64 + Send + Sync>;
+
+/// What a recording of a server notes as it ends: the most rounds it had running at once, as
+/// `noted_most_open` gives it.
+pub(super) const MOST_OPEN: &str = "most open";
+
+/// The most rounds a server had running at once, as its recording notes it: rounded up to a power
+/// of two, and at least `MOST_RANGES`. Two runs serving the same clients then note the same, as
+/// the rest of their recordings is the same, however their rounds happened to overlap; and a
+/// replay starting more at once than it had is only further from waiting on one not started.
+fn noted_most_open(most: u64) -> u64 {
+    let fewest = u64::try_from(MOST_RANGES).unwrap_or(u64::MAX);
+    most.max(fewest).checked_next_power_of_two().unwrap_or(u64::MAX)
+}
+
+/// A replayed server's recorded rounds, which start a few at a time: no more at once than its
+/// recording had running, and the next as one ends.
+///
+/// That many is enough for a replay never to wait for a round it hasn't started. Rounds start in
+/// the order their connections were taken. Say every round started and not ended were waiting for
+/// a turn that a round not yet started takes first. In the run that was recorded, that round
+/// took its turn while each of them was running, as each was taken before it and had a turn of
+/// its own still to come. So more were running at once then than the replay starts.
+struct Replaying {
+    /// What a round runs, given the handle of its connection.
+    body: Replayed,
+    /// How many rounds are still to end: the server stops once the last has.
+    left: AtomicU64,
+    /// The next round to start.
+    next: AtomicU64,
+    /// How many rounds the recording has.
+    rounds: u64,
+}
+
+impl Replaying {
+    /// The next round to start, taking it, if there's one left to.
+    fn next_round(&self) -> Option<u64> {
+        let n = self.next.fetch_add(1, Ordering::AcqRel);
+        (n < self.rounds).then_some(n)
+    }
+}
 
 /// Where a replayed round's connection handles start, above any real one's.
 const REPLAYED_HANDLES: i64 = 1 << 40;
@@ -1418,6 +1461,8 @@ impl Io {
             here.served.connections += 1;
             here.tasks.insert(task);
             self.owners.insert(task, id);
+            let open = here.server.open.fetch_add(1, Ordering::AcqRel) + 1;
+            here.server.most_open.fetch_max(open, Ordering::AcqRel);
             // In a recording, the round is named by the order its connection was taken in.
             let named = here.server.replay.as_ref().map(|call| {
                 let n = here.server.accepted.fetch_add(1, Ordering::Relaxed);
@@ -1435,8 +1480,8 @@ impl Io {
     /// with a connection that's only a handle: what it read and wrote comes from the recording.
     fn take_recorded(&mut self, id: u64, n: u64) {
         let Some(here) = self.servers.get_mut(&id) else { return };
-        let (Some(call), Some((replayed, _))) = (&here.server.replay, &here.server.replayed) else { return };
-        let replayed = Arc::clone(replayed);
+        let (Some(call), Some(replaying)) = (&here.server.replay, &here.server.replayed) else { return };
+        let replayed = Arc::clone(&replaying.body);
         let handle = REPLAYED_HANDLES + i64::try_from(n).unwrap_or(0);
         let named = crate::replay::task_named(&format!("{call}.{n}"));
         let context = super::deadlock::Context::began();
@@ -1632,12 +1677,21 @@ impl Io {
         let here = self.servers.get_mut(&id)?;
         here.tasks.remove(&task);
         here.served.failed += u64::from(failed);
-        // A replayed server stops once its last recorded round has ended.
-        if let Some((_, left)) = &here.server.replayed
-            && left.fetch_sub(1, Ordering::AcqRel) == 1
-        {
-            Stopper { server: Arc::clone(&here.server), pool: self.pool }.stop();
+        here.server.open.fetch_sub(1, Ordering::AcqRel);
+        // A replayed server stops once its last recorded round has ended, and until then starts
+        // its next round here as one ends (`Replaying`).
+        let mut next = None;
+        if let Some(replaying) = &here.server.replayed {
+            if replaying.left.fetch_sub(1, Ordering::AcqRel) == 1 {
+                Stopper { server: Arc::clone(&here.server), pool: self.pool }.stop();
+            } else {
+                next = replaying.next_round();
+            }
         }
+        if let Some(n) = next {
+            self.take_recorded(id, n);
+        }
+        let here = self.servers.get(&id)?;
         if (here.draining || here.leaving) && here.tasks.is_empty() {
             self.leave(id);
         }
@@ -2732,6 +2786,8 @@ pub(super) fn serve(
         replay: replay.map(crate::replay::Task::name),
         accepted: AtomicU64::new(0),
         replayed: None,
+        open: AtomicU64::new(0),
+        most_open: AtomicU64::new(0),
         tls,
         stop,
         draining,
@@ -2758,6 +2814,11 @@ pub(super) fn serve(
     served_here(&server, || stopping.stop());
     if let Some(listening) = listening {
         crate::signals::forget(listening);
+    }
+    // For its replay, which starts no more rounds at once than this.
+    if let Some(call) = replay {
+        let most = noted_most_open(server.most_open.load(Ordering::Acquire));
+        crate::replay::log_numbers(&call.name(), MOST_OPEN, &[most]);
     }
     server.lent.lock().unwrap_or_else(PoisonError::into_inner).take();
     std::mem::take(&mut *server.total.lock().unwrap_or_else(PoisonError::into_inner))
@@ -2836,7 +2897,7 @@ fn serves(task: TaskId) -> bool {
 /// connections, each with `replayed` and a connection that's only a handle, and when the last has
 /// ended the server stops. Its call is `call`, which named its rounds.
 pub(super) fn serve_replayed(
-    rounds: u64,
+    (rounds, most_open): (u64, Option<u64>),
     pool: &'static Pool,
     lent: Option<&Arc<super::table::Table>>,
     (replayed, call): (Replayed, &crate::replay::Task),
@@ -2852,7 +2913,14 @@ pub(super) fn serve_replayed(
         left: Latch::of(workers),
         replay: Some(call.name()),
         accepted: AtomicU64::new(0),
-        replayed: Some((replayed, AtomicU64::new(rounds))),
+        replayed: Some(Replaying {
+            body: replayed,
+            left: AtomicU64::new(rounds),
+            next: AtomicU64::new(0),
+            rounds,
+        }),
+        open: AtomicU64::new(0),
+        most_open: AtomicU64::new(0),
         tls: None,
         stop: None,
         draining: Arc::new(AtomicBool::new(false)),
@@ -2865,7 +2933,11 @@ pub(super) fn serve_replayed(
     if rounds == 0 {
         Stopper { server: Arc::clone(&server), pool }.stop();
     }
-    for n in 0..rounds {
+    // A recording from before the most was noted, or of a run stopped before its server ended,
+    // has every round start at once.
+    let at_once = most_open.map_or(rounds, |most| most.max(1));
+    let first = server.replayed.as_ref().map(|replaying| (0..at_once).map_while(|_| replaying.next_round()));
+    for n in first.into_iter().flatten() {
         let id = server.id;
         let to = usize::try_from(n).unwrap_or(0) % workers.max(1);
         pool.run_on(to, Box::new(move |io: &mut Io| io.take_recorded(id, n)));

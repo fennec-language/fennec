@@ -1546,3 +1546,50 @@ fn two_threads_writing_short_lines_to_one_connection_keep_each_whole() {
         .count();
     assert_eq!((wrote, lines.len(), cut), (vec![20_000, 20_000], 40_000, 0));
 }
+
+/// A replayed server's rounds start no more at once than its recording had running, and the next
+/// as one ends: before, every recorded round became a task at once, a million of them for a
+/// recording of a busy day's server (Fable 5.2's replay audit, R3). A recording from before the
+/// most was noted still starts them all at once.
+#[test]
+fn a_replayed_servers_rounds_start_no_more_at_once_than_its_recording_had_running() {
+    static RUNNING: AtomicUsize = AtomicUsize::new(0);
+    static MOST: AtomicUsize = AtomicUsize::new(0);
+    static RAN: AtomicUsize = AtomicUsize::new(0);
+    let round: super::Replayed = Arc::new(|_: i64| {
+        let now = RUNNING.fetch_add(1, Ordering::SeqCst) + 1;
+        MOST.fetch_max(now, Ordering::SeqCst);
+        // Making way for the others, as a round waiting on its connection does.
+        for _ in 0..20 {
+            super::yield_now();
+        }
+        RUNNING.fetch_sub(1, Ordering::SeqCst);
+        RAN.fetch_add(1, Ordering::SeqCst);
+        0
+    });
+    let pool = crate::embed::parallel::with_setup(2, &(Arc::new(|| {}) as Arc<dyn Fn() + Send + Sync>));
+    for (most_open, at_most) in [(Some(3), 3), (None, 300)] {
+        MOST.store(0, Ordering::SeqCst);
+        RAN.store(0, Ordering::SeqCst);
+        let call = crate::replay::task_named("0.7");
+        let served = super::serve_replayed((300, most_open), pool, None, (Arc::clone(&round), &call));
+        assert_eq!((served.connections, RAN.load(Ordering::SeqCst)), (300, 300), "{most_open:?}");
+        let most = MOST.load(Ordering::SeqCst);
+        assert!(most <= at_most, "{most} rounds ran at once, noted {most_open:?}");
+        if most_open.is_none() {
+            assert!(most > 3, "an older recording's rounds didn't all start at once: {most}");
+        }
+    }
+}
+
+/// The most rounds a recording notes it had running at once is rounded up to a power of two, at
+/// least 1024, so two runs serving the same clients note the same.
+#[test]
+fn the_most_rounds_running_at_once_is_noted_rounded_up() {
+    assert_eq!(super::noted_most_open(0), 1024);
+    assert_eq!(super::noted_most_open(3), 1024);
+    assert_eq!(super::noted_most_open(1024), 1024);
+    assert_eq!(super::noted_most_open(1025), 2048);
+    assert_eq!(super::noted_most_open(1 << 62), 1 << 62);
+    assert_eq!(super::noted_most_open(u64::MAX), u64::MAX);
+}

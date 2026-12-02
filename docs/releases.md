@@ -18,15 +18,15 @@ The release workflow writes it from the archives it built, as `fennec-v0.4.2.man
 
 There are three release keys:
 
-- two hardware keys (YubiKeys), whose Ed25519 key never leaves the device and signs only when it's touched;
+- two hardware keys (YubiKeys), whose Ed25519 key never leaves the device and signs only when it's touched and its PIN given;
 - one key kept on paper, offline, for when a hardware key is lost.
 
 | release | signatures it needs | namespace |
 |---|---|---|
-| a toolchain | 1 of the 3 keys | `fennec-toolchain` |
+| a toolchain | 2 of the 3, from different keys | `fennec-toolchain` |
 | the launcher | 2 of the 3, from different keys | `fennec-launcher` |
 
-The launcher is what checks everything else, so one stolen key can't replace it. Each kind is signed in its own namespace, so a toolchain's signature never counts for a launcher. **The 2-of-3 rule for the launcher is locked:** Chris decided it on 2026-11-08, along with CI never signing. It's one number in `crates/dist/src/lib.rs`.
+The launcher is what checks everything else, and a toolchain runs with its user's rights, so one stolen key can replace neither. Each kind is signed in its own namespace, so a toolchain's signature never counts for a launcher. **The 2-of-3 rule for the launcher is locked:** Chris decided it on 2026-11-08, along with CI never signing. It's one number in `crates/dist/src/lib.rs`. A toolchain needs 2 of 3 since 2026-12-02 (C3 of the Opus launcher audit, #2998), where it needed one.
 
 ## Making the keys, once
 
@@ -36,7 +36,7 @@ With OpenSSH 8.2 or later, built with FIDO support (Homebrew's `openssh` is; the
 ssh-keygen -t ed25519-sk -O verify-required -O application=ssh:fennec-release -C "fennec release, YubiKey 1" -f ~/.ssh/fennec_release_1
 ```
 
-That's one for each YubiKey. The file it writes is only a handle: the key itself stays on the device. The paper key, on a machine that's never online:
+That's one for each YubiKey. The file it writes is only a handle: the key itself stays on the device. `-O verify-required` has it ask for its PIN as well as a touch, and say so in each signature: the launcher takes a hardware key's signature only when it says both, so a key made without it signs nothing the launcher takes. The paper key, on a machine that's never online:
 
 ```bash
 ssh-keygen -t ed25519 -C "fennec release, paper" -f fennec_release_paper

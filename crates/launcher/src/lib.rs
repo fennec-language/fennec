@@ -17,6 +17,7 @@
 //! `FENNEC_LAUNCHER_DIST` or the launcher's release folder. A launcher release has to be signed by
 //! two of the release keys, not one, since it's what checks everything else.
 
+mod files;
 mod kit;
 mod unpack;
 
@@ -434,11 +435,32 @@ impl Launcher {
             return std::fs::remove_file(self.link_file(version))
                 .map_err(|err| format!("couldn't unlink `{version}`: {err}"));
         }
-        if !kit::plain_version(version) || !self.folder(version).join("manifest").is_file() {
+        // A folder with no manifest, as a remove stopped part way once left, is removed too: it's
+        // nothing that can run, and nothing else would take it away.
+        if !kit::plain_version(version) || !self.folder(version).is_dir() {
             return Err(format!("Fennec {version} isn't installed"));
         }
-        std::fs::remove_dir_all(self.folder(version))
-            .map_err(|err| format!("couldn't remove Fennec {version}: {err}"))
+        // Moved aside first, so it's gone from where it ran in one step, whole: one stopped while
+        // it's deleted is a leftover the next install sweeps (`sweep`), not a broken toolchain.
+        let aside = self.toolchains().join(format!(".{version}.{}.removed", std::process::id()));
+        std::fs::rename(self.folder(version), &aside)
+            .map_err(|err| format!("couldn't remove Fennec {version}: {err}"))?;
+        std::fs::remove_dir_all(&aside).map_err(|err| format!("couldn't remove Fennec {version}: {err}"))
+    }
+
+    /// Takes away what installs and removes stopped part way left in the toolchains' folder: their
+    /// folders whose names start with `.`, an hour old or more, so none is one still being written.
+    fn sweep(&self) {
+        let hour_ago = std::time::SystemTime::now() - std::time::Duration::from_hours(1);
+        for entry in std::fs::read_dir(self.toolchains()).into_iter().flatten().flatten() {
+            let old = entry.metadata().and_then(|metadata| metadata.modified()).is_ok_and(|at| at < hour_ago);
+            if old
+                && entry.file_name().to_str().is_some_and(|name| name.starts_with('.'))
+                && entry.path().is_dir()
+            {
+                let _ = std::fs::remove_dir_all(entry.path());
+            }
+        }
     }
 
     /// The `fennec` to hand a command to, run from the folder `from`: the toolchain the kit around
@@ -564,8 +586,37 @@ impl Launcher {
                 hash.to_hex(),
                 pin.to_hex()
             )),
-            _ => Ok(Some(hash)),
+            // Each file there at its size: a toolchain damaged since it was installed isn't run.
+            _ => match files::check(&self.folder(version), false) {
+                files::Found::Changed(path) => Err(damaged(version, &path)),
+                files::Found::Whole | files::Found::Unlisted => Ok(Some(hash)),
+            },
         }
+    }
+
+    /// `fennec toolchain install <version>`: the toolchain `version`, installed if it isn't, and
+    /// installed again over what's there if that isn't whole, each file held to its hash. One
+    /// installed before its files were listed is installed again, to list them. Gives back its
+    /// manifest's hash.
+    ///
+    /// # Errors
+    ///
+    /// When it isn't whole and can't or mayn't be installed again.
+    pub fn mend(&self, version: &str) -> Result<fennec_blake3::Hash, String> {
+        if !kit::plain_version(version) {
+            return Err(format!("`{version}` isn't a version"));
+        }
+        let folder = self.folder(version);
+        if folder.join("manifest").is_file() && files::check(&folder, true) == files::Found::Whole {
+            return self.ensure(version, None);
+        }
+        if !folder.exists() {
+            return self.ensure(version, None);
+        }
+        if self.offline {
+            return Err(format!("Fennec {version} isn't whole, and --offline says not to fetch it again"));
+        }
+        self.install(version, None)
     }
 
     /// The `fennec` to hand a command to, run from the folder `from`, when it's there to run as it
@@ -700,7 +751,7 @@ impl Launcher {
         let text = self.fetch(&version, &name)?;
         let signatures = String::from_utf8(self.fetch(&version, &format!("{name}.sig"))?)
             .map_err(|_| "the release's signatures aren't text".to_owned())?;
-        fennec_dist::verified_by(&text, &signatures, Kind::Toolchain, &self.trusted)?;
+        fennec_dist::verified_by(&text, &signatures, Kind::Toolchain, &self.trusted_now())?;
         Ok(version)
     }
 
@@ -763,11 +814,12 @@ impl Launcher {
         if self.offline {
             return Err("--offline says not to ask what's newest".to_owned());
         }
-        if self.trusted.len() < newest::NEEDS {
-            let keys = if self.trusted.len() == 1 { "key" } else { "keys" };
+        let trusted = self.trusted_now();
+        if trusted.len() < newest::NEEDS {
+            let keys = if trusted.len() == 1 { "key" } else { "keys" };
             return Err(format!(
                 "this launcher trusts {} release {keys}, and what's newest has to be signed by {}, so it can't tell what's newest yet",
-                self.trusted.len(),
+                trusted.len(),
                 newest::NEEDS
             ));
         }
@@ -780,7 +832,7 @@ impl Launcher {
         let text = self.read_from(&folder, NEWEST, MOST_BYTES)?;
         let signatures = String::from_utf8(self.read_from(&folder, &format!("{NEWEST}.sig"), MOST_BYTES)?)
             .map_err(|_| "`newest`'s signatures aren't text".to_owned())?;
-        let given = newest::verified_by(&text, &signatures, &self.trusted)?;
+        let given = newest::verified_by(&text, &signatures, &trusted)?;
         match self.remembered() {
             Some(known) if given.number < known.number => {
                 return Err(format!(
@@ -818,6 +870,16 @@ impl Launcher {
             std::fs::rename(&partial, self.home.join(&name)).map_err(failed)?;
         }
         Ok(())
+    }
+
+    /// The release keys trusted now: those built in, but for any the `newest` read last revokes, as
+    /// one known to be stolen. A launcher shipped trusts the keys built into it for good, and this is
+    /// how one stops counting.
+    fn trusted_now(&self) -> Vec<PublicKey> {
+        match self.remembered() {
+            Some(known) => known.still_trusted(&self.trusted),
+            None => self.trusted.clone(),
+        }
     }
 
     /// Whether the release keys withdrew Fennec `version`, as the `newest` read last says.
@@ -867,11 +929,12 @@ impl Launcher {
     /// programs can't be replaced.
     pub fn self_update(&self, launchers: &str, running: &Path, this: &str) -> Result<String, String> {
         let needs = Kind::Launcher.needs();
-        if self.trusted.len() < needs {
-            let keys = if self.trusted.len() == 1 { "key" } else { "keys" };
+        let trusted = self.trusted_now();
+        if trusted.len() < needs {
+            let keys = if trusted.len() == 1 { "key" } else { "keys" };
             return Err(format!(
                 "this launcher trusts {} release {keys}, and a new launcher has to be signed by {needs}, so there's none it could install yet",
-                self.trusted.len()
+                trusted.len()
             ));
         }
         if self.offline {
@@ -910,7 +973,8 @@ impl Launcher {
         let text = self.read_from(launchers, &name, MOST_BYTES)?;
         let signatures = String::from_utf8(self.read_from(launchers, &format!("{name}.sig"), MOST_BYTES)?)
             .map_err(|_| "the launcher's signatures aren't text".to_owned())?;
-        let manifest = fennec_dist::verified_by(&text, &signatures, Kind::Launcher, &self.trusted)?;
+        // As `newest`, just read, says now: it may revoke a key.
+        let manifest = fennec_dist::verified_by(&text, &signatures, Kind::Launcher, &self.trusted_now())?;
         if manifest.version != newest {
             return Err(format!("the launcher release {newest} says it's {}", manifest.version));
         }
@@ -971,7 +1035,7 @@ impl Launcher {
         let signatures = self.fetch(version, &format!("{name}.sig"))?;
         let signatures =
             String::from_utf8(signatures).map_err(|_| "the release's signatures aren't text".to_owned())?;
-        let manifest = fennec_dist::verified_by(&text, &signatures, Kind::Toolchain, &self.trusted)?;
+        let manifest = fennec_dist::verified_by(&text, &signatures, Kind::Toolchain, &self.trusted_now())?;
         if manifest.version != version {
             return Err(format!("the release of Fennec {version} says it's {}", manifest.version));
         }
@@ -991,6 +1055,7 @@ impl Launcher {
         let entries = unpacked(archive, &bytes, &[&fennec_file()])?;
         let toolchains = self.toolchains();
         self.private_toolchains()?;
+        self.sweep();
         // Unpacked beside where it goes and then moved there, so a toolchain is there whole or not at all.
         let partial = toolchains.join(format!(".{version}.{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&partial);
@@ -998,16 +1063,34 @@ impl Launcher {
             .and_then(|()| {
                 std::fs::write(partial.join("manifest"), &text)
                     .and_then(|()| std::fs::write(partial.join("manifest.sig"), signatures.as_bytes()))
+                    .and_then(|()| std::fs::write(partial.join(files::LISTED), files::listed(&entries)))
                     .map_err(|err| format!("couldn't write the manifest: {err}"))
             })
-            .and_then(|()| match std::fs::rename(&partial, self.folder(version)) {
-                // Another command installed it meanwhile, which `ensure` then checks as any other.
-                Err(_) if self.folder(version).join("manifest").is_file() => Ok(()),
-                moved => moved.map_err(|err| format!("couldn't install Fennec {version}: {err}")),
-            });
+            .and_then(|()| self.put_over(version, &partial));
         let _ = std::fs::remove_dir_all(&partial);
         placed?;
         self.ensure(version, Some(hash))
+    }
+
+    /// Moves the toolchain unpacked at `partial` to `version`'s folder. What's there already is
+    /// kept if it's whole, as another command's install meanwhile is, and otherwise moved aside and
+    /// taken away: a toolchain damaged, or one a stopped remove left with no manifest.
+    fn put_over(&self, version: &str, partial: &Path) -> Result<(), String> {
+        let folder = self.folder(version);
+        let failed = |err: std::io::Error| format!("couldn't install Fennec {version}: {err}");
+        if folder.exists() {
+            if folder.join("manifest").is_file() && files::check(&folder, true) == files::Found::Whole {
+                return Ok(());
+            }
+            let aside = self.toolchains().join(format!(".{version}.{}.replaced", std::process::id()));
+            std::fs::rename(&folder, &aside).map_err(failed)?;
+            let _ = std::fs::remove_dir_all(&aside);
+        }
+        match std::fs::rename(partial, &folder) {
+            // Another command installed it meanwhile, which `ensure` then checks as any other.
+            Err(_) if folder.join("manifest").is_file() => Ok(()),
+            moved => moved.map_err(failed),
+        }
     }
 }
 
@@ -1060,6 +1143,13 @@ fn put_in_place(new: &Path, at: &Path) -> Result<(), String> {
         });
     }
     std::fs::rename(new, at).map_err(failed)
+}
+
+/// What's said of the toolchain `version` when its file `path` isn't as it was installed.
+fn damaged(version: &str, path: &str) -> String {
+    format!(
+        "the Fennec {version} installed isn't whole, so it isn't run: its `{path}` isn't as it was installed; `fennec toolchain install {version}` installs it again"
+    )
 }
 
 /// The name of the `fennec` command on this platform.

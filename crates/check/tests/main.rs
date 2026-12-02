@@ -118,10 +118,10 @@ fn helps(text: &str) -> Vec<String> {
     match fennec_check::check(&module) {
         Ok(_) => Vec::new(),
         Err(diagnostics) => {
-            // A fix to make by hand is shown as `fix: ...` where there's no help.
+            // A fix to make by hand is shown as `change: ...` where there's no help.
             let help = |diagnostic: fennec_syntax::Diagnostic| match (diagnostic.help, diagnostic.hint) {
                 (Some(help), _) => help,
-                (None, Some(hint)) => format!("fix: {}", hint.says),
+                (None, Some(hint)) => format!("change: {}", hint.says),
                 (None, None) => String::new(),
             };
             diagnostics.into_iter().map(help).collect()

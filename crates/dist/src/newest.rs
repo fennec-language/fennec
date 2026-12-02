@@ -8,14 +8,17 @@
 //! toolchain 0.4.2
 //! launcher 0.4.2
 //! withdrawn 0.3.0
+//! revoked ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA... fennec release, YubiKey 2
 //! ```
 //!
 //! Its number only goes up: a launcher remembers the highest it's seen and refuses one below it, so
 //! a mirror can't hand back an older file, naming an older release, once a newer one was read. It
 //! expires, 180 days after it's signed, so a mirror can't keep serving the last one it had for
 //! ever either: the signer signs a new one at each release, or at least that often. A release
-//! withdrawn, for a hole found in it, is named, and refused. A line it doesn't know, which a later
-//! launcher may, is skipped, as it's signed like the rest.
+//! withdrawn, for a hole found in it, is named, and refused. A release key known to be stolen is
+//! revoked: a launcher built to trust it counts its signatures for nothing once it has read the
+//! `newest` that says so, this one's own among them. A line it doesn't know, which a later launcher
+//! may, is skipped, as it's signed like the rest.
 
 use std::fmt::Write as _;
 
@@ -111,6 +114,8 @@ pub struct Newest {
     pub launcher: String,
     /// The releases withdrawn, which are never installed, run or pinned.
     pub withdrawn: Vec<String>,
+    /// The release keys revoked, as OpenSSH public key lines, whose signatures count for nothing.
+    pub revoked: Vec<String>,
 }
 
 impl Newest {
@@ -128,7 +133,8 @@ impl Newest {
             .filter(|number| !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit()))
             .and_then(|number| number.parse().ok())
             .ok_or_else(|| format!("`newest` starts `{first}`, not `fennec newest <number>`"))?;
-        let (mut expires, mut toolchain, mut launcher, mut withdrawn) = (None, None, None, Vec::new());
+        let (mut expires, mut toolchain, mut launcher) = (None, None, None);
+        let (mut withdrawn, mut revoked) = (Vec::new(), Vec::new());
         for line in lines {
             let (what, said) = line.split_once(' ').unwrap_or((line, ""));
             let version = || {
@@ -152,6 +158,10 @@ impl Newest {
                     launcher = Some(version()?);
                 }
                 "withdrawn" => withdrawn.push(version()?),
+                "revoked" => {
+                    PublicKey::parse(said).map_err(|why| format!("`newest`'s `revoked` line: {why}"))?;
+                    revoked.push(said.to_owned());
+                }
                 // A line a later launcher knows, signed with the rest.
                 _ => {}
             }
@@ -163,6 +173,7 @@ impl Newest {
             toolchain: toolchain.ok_or_else(|| missing("toolchain"))?,
             launcher: launcher.ok_or_else(|| missing("launcher"))?,
             withdrawn,
+            revoked,
         })
     }
 
@@ -176,7 +187,24 @@ impl Newest {
         for version in &self.withdrawn {
             let _ = writeln!(text, "withdrawn {version}");
         }
+        for key in &self.revoked {
+            let _ = writeln!(text, "revoked {key}");
+        }
         text
+    }
+
+    /// The keys it revokes.
+    #[must_use]
+    pub fn revoked_keys(&self) -> Vec<PublicKey> {
+        // Each was read as a key, so each parses.
+        self.revoked.iter().filter_map(|line| PublicKey::parse(line).ok()).collect()
+    }
+
+    /// `trusted`, but for the keys it revokes.
+    #[must_use]
+    pub fn still_trusted(&self, trusted: &[PublicKey]) -> Vec<PublicKey> {
+        let revoked = self.revoked_keys();
+        trusted.iter().filter(|key| !revoked.contains(key)).cloned().collect()
     }
 
     /// Whether the release `version` is withdrawn.
@@ -198,8 +226,12 @@ impl Newest {
 /// # Errors
 ///
 /// When it isn't signed by enough of `trusted`, or isn't a `newest`.
+///
+/// A key it revokes doesn't count for it: one stolen can't vouch for the file that revokes it.
 pub fn verified_by(text: &[u8], signatures: &str, trusted: &[PublicKey]) -> Result<Newest, String> {
-    let vouching = crate::vouching(signatures, NAMESPACE, text, trusted)?;
+    let newest = Newest::parse(std::str::from_utf8(text).map_err(|_| "`newest` isn't text")?)?;
+    let trusted = newest.still_trusted(trusted);
+    let vouching = crate::vouching(signatures, NAMESPACE, text, &trusted)?;
     if vouching < NEEDS {
         let keys = if trusted.len() == 1 { "key" } else { "keys" };
         return Err(format!(
@@ -207,7 +239,7 @@ pub fn verified_by(text: &[u8], signatures: &str, trusted: &[PublicKey]) -> Resu
             trusted.len()
         ));
     }
-    Newest::parse(std::str::from_utf8(text).map_err(|_| "`newest` isn't text")?)
+    Ok(newest)
 }
 
 #[cfg(test)]
@@ -236,6 +268,13 @@ mod tests {
         assert!(newest.withdraws("0.3.0") && !newest.withdraws("0.4.2"));
         assert!(!newest.expired(Day::parse("2027-06-01").unwrap()));
         assert!(newest.expired(Day::parse("2027-06-02").unwrap()));
+        let revoking = format!(
+            "{text}revoked ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl one stolen\n"
+        );
+        let revokes = Newest::parse(&revoking).unwrap();
+        assert_eq!((revokes.write(), revokes.revoked_keys().len()), (revoking.clone(), 1));
+        let not_a_key = format!("{text}revoked ssh-rsa AAAA nope\n");
+        assert!(Newest::parse(&not_a_key).unwrap_err().contains("`revoked` line"), "{not_a_key}");
         let later = format!("{text}mirror-note something a later launcher reads\n");
         assert_eq!(Newest::parse(&later).unwrap(), newest);
         for (wrong, said) in [

@@ -124,8 +124,10 @@ pub(crate) fn dropped_failure(span: Span) -> Diagnostic {
     Diagnostic::new("`_ =` would drop this failure", span).with_help(HANDLE_IT)
 }
 
-pub(crate) fn unhandled(span: Span) -> Diagnostic {
-    Diagnostic::new("this can fail, but nothing handles it", span).with_help(HANDLE_IT)
+/// What can fail, of type `ty`, that nothing handles, with the help said from the call.
+pub(crate) fn unhandled(expr: &fennec_syntax::Expr, ty: Option<&Type>) -> Diagnostic {
+    Diagnostic::new("this can fail, but nothing handles it", expr.span)
+        .with_help(crate::plain::handle_it(expr, ty))
 }
 
 /// A condition that isn't a bool: Fennec has no truthiness. A bool from something that can fail,

@@ -1863,8 +1863,10 @@ def main(net: Net, stdout: Stdout):
 /// failure written to standard error as one line, as the runtime writes a crash's report. The same
 /// connection then serves its next request, and the server takes the next connection. The path,
 /// decoded, holds a line break and a terminal's escape, written escaped, and a path as long as a
-/// client likes makes a line of at most about a thousand characters, ending in `…`. Nothing of
-/// the failure is in the answer.
+/// client likes makes a line of at most about a thousand characters, ending in `…`. The path is in
+/// quotes, so one that says ` failed: ` can't pass for the line's own words, and a paragraph
+/// separator and a right-to-left override in it are written escaped (HTTP audit, 2026-11-29).
+/// Nothing of the failure is in the answer.
 #[test]
 fn a_failed_handler_is_answered_500_and_reported_on_standard_error() -> std::io::Result<()> {
     use std::io::{Read, Write};
@@ -1914,6 +1916,8 @@ def main(net: Net, stdout: Stdout):
     );
     let long =
         exchange(format!("GET /fail{} HTTP/1.1\r\nConnection: close\r\n\r\n", "a".repeat(3000)).as_bytes());
+    let forged =
+        exchange(b"GET /fail%e2%80%a9%e2%80%ae%22%20failed:%20nothing%20user=admin HTTP/1.1\r\nConnection: close\r\n\r\n");
     let after = exchange(b"GET /burrow HTTP/1.1\r\nConnection: close\r\n\r\n");
     drop(server);
     let said = std::fs::read_to_string(&reported)?;
@@ -1927,12 +1931,17 @@ def main(net: Net, stdout: Stdout):
         )
     );
     assert_eq!(long?, format!("{failed}connection: close\r\n\r\nthe server couldn't answer this request"));
+    assert_eq!(forged?, format!("{failed}connection: close\r\n\r\nthe server couldn't answer this request"));
     assert_eq!(after?, "HTTP/1.1 200 OK\r\ncontent-length: 13\r\nconnection: close\r\n\r\nhello /burrow");
     let lines: Vec<&str> = said.lines().collect();
-    assert_eq!(lines.len(), 2, "{said}");
-    assert_eq!(lines[0], r#"GET /fail\r\nINFO forged\u{1b}[31m failed: Refused.Said(words="the secret")"#);
-    assert!(lines[1].starts_with("GET /failaaaa") && lines[1].ends_with('…'), "{said}");
+    assert_eq!(lines.len(), 3, "{said}");
+    assert_eq!(lines[0], r#"GET "/fail\r\nINFO forged\u{1b}[31m" failed: Refused.Said(words="the secret")"#);
+    assert!(lines[1].starts_with("GET \"/failaaaa") && lines[1].ends_with('…'), "{said}");
     assert!(lines[1].chars().count() <= 1_001, "{said}");
+    assert_eq!(
+        lines[2],
+        r#"GET "/fail\u{2029}\u{202e}%22 failed: nothing user=admin" failed: Refused.Said(words="the secret")"#
+    );
     Ok(())
 }
 
@@ -3028,6 +3037,128 @@ fn a_program_that_makes_no_requests_links_no_tls() -> std::io::Result<()> {
     Ok(())
 }
 
+/// A raw socket asked for TLS links it, whatever named arguments come before `tls`: with a
+/// `timeout` written too, the program was built without TLS, and the connection failed at once
+/// saying so, unless a request elsewhere in the program had linked it (#2902). Here the server
+/// never answers the handshake, so the connection tries TLS and gives up when its time runs out.
+#[test]
+fn a_raw_connection_asked_for_tls_after_a_timeout_links_it() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let dir = folder("raw_tls")?;
+    let program = dir.join("raw_tls.fen");
+    std::fs::write(
+        &program,
+        "from std.net import NetError
+
+def opened(net: Net, port: int) fails NetError:
+    with net.connect(\"127.0.0.1\", port, tls=True, timeout=1s)? as _:
+        pass
+
+def main(net: Net, stdout: Stdout) fails NetError:
+    with net.listen(0)? as server:
+        opened(net, port=server.port) except why:
+            stdout.print(why)
+",
+    )?;
+    let (program, executable) = (program.to_string_lossy().into_owned(), dir.join("raw_tls"));
+    let built = fennec(&["build", "--llvm", &program, "-o", &executable.to_string_lossy()], &dir)?;
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+    let ran = Command::new(&executable).output_within()?;
+    std::fs::remove_dir_all(&dir)?;
+    let printed = String::from_utf8_lossy(&ran.stdout);
+    assert!(ran.status.success(), "{}", String::from_utf8_lossy(&ran.stderr));
+    assert_eq!(printed, "gave up after 1.0s\n");
+    Ok(())
+}
+
+/// A raw TLS connection with a timeout runs its handshake to the end against a TLS server: here a
+/// second program, serving with the runtime's test certificate. The client trusts only what the
+/// system trusts, with nothing that turns that off, so the certificate is refused, saying why,
+/// before the time runs out; and the server says it took that connection, so the refusal came
+/// from its handshake and from nowhere else.
+#[test]
+fn a_raw_tls_connection_with_a_timeout_meets_the_servers_certificate() -> std::io::Result<()> {
+    use std::io::BufRead as _;
+    if !ready() {
+        return Ok(());
+    }
+    let pem = |text: &str| text.replace('\n', "\\n");
+    let chain = pem(include_str!("../../../rt/src/stdlib/testdata/tls-test-chain.pem"));
+    let key = pem(include_str!("../../../rt/src/stdlib/testdata/tls-test-key.pem"));
+    let dir = folder("raw_tls_served")?;
+    let built = |name: &str, source: &str| -> std::io::Result<PathBuf> {
+        let program = dir.join(format!("{name}.fen"));
+        std::fs::write(&program, source)?;
+        let executable = dir.join(name);
+        let made = fennec(
+            &["build", "--llvm", &program.to_string_lossy(), "-o", &executable.to_string_lossy()],
+            &dir,
+        )?;
+        assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stderr));
+        Ok(executable)
+    };
+    let server = built(
+        "tls_server",
+        &format!(
+            "from std.crypto import Secret
+from std.net import Certificate, NetError, Server
+
+def taken(server: Server) fails NetError:
+    with server.accept(timeout=20s)? as _:
+        pass
+
+def main(net: Net, stdout: Stdout) fails NetError:
+    certificate = Certificate(chain=\"{chain}\", key=Secret.of(\"{key}\"))
+    with net.listen(0, tls=certificate)? as server:
+        stdout.print(server.port)
+        taken(server) except why:
+            stdout.print(f\"the server took a connection: {{why}}\")
+"
+        ),
+    )?;
+    let client = built(
+        "tls_client",
+        "from std.net import NetError
+
+def opened(net: Net, port: int) fails NetError:
+    with net.connect(\"localhost\", port, tls=True, timeout=5s)? as _:
+        pass
+
+def main(net: Net, stdout: Stdout, args: Args) fails NetError:
+    port = int.parse(args[0]) except InvalidValue(): 0
+    opened(net, port=port) except why:
+        stdout.print(why)
+",
+    )?;
+    let mut serving = Running(
+        Command::new(&server)
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null())
+            .spawn()?,
+    );
+    let (says, said) = std::sync::mpsc::channel();
+    let stdout = serving.0.stdout.take().ok_or(std::io::ErrorKind::BrokenPipe)?;
+    std::thread::spawn(move || {
+        std::io::BufReader::new(stdout).lines().map_while(Result::ok).for_each(|line| drop(says.send(line)));
+    });
+    let next =
+        || said.recv_timeout(crate::executables::WALL_DEADLINE).map_err(|_| std::io::ErrorKind::TimedOut);
+    let port = next()?;
+    let ran = Command::new(&client).arg(&port).output_within()?;
+    assert!(ran.status.success(), "{}", String::from_utf8_lossy(&ran.stderr));
+    let refused = String::from_utf8_lossy(&ran.stdout).into_owned();
+    let took = next()?;
+    drop(serving);
+    std::fs::remove_dir_all(&dir)?;
+    assert!(took.starts_with("the server took a connection: "), "{took}");
+    // Why depends on the system: none trusts its authority, and macOS also finds a certificate
+    // good for a hundred years not standards compliant.
+    assert!(refused.starts_with("the server's certificate "), "{refused}");
+    Ok(())
+}
+
 /// A server's round that ends by `continue` closes its connection with no answer, and one that
 /// ends by `break` stops the server: it takes no more connections, the running rounds finish, and
 /// the loop ends normally, so what follows it runs.
@@ -3172,7 +3303,9 @@ fn a_server_served_from_a_task_can_be_stopped_from_inside_the_program() -> std::
 /// couldn't answer it, and carries on: the next request is answered as before, and `serve` returns
 /// once the server is closed. The failure is an error in the server's log, on one line: the
 /// request's path, decoded, has a line break in it, which the log writes escaped, so a client
-/// can't forge an entry. Built for a heap audit and run under it on 1, 4 and 16 threads, it ends
+/// can't forge an entry. Another's has a line separator, a right-to-left override and ` failed: `
+/// in it: the separator and the override are written escaped too, and the path is in quotes, any
+/// `"` of its own as `%22`, so its words aren't the line's (HTTP audit, 2026-11-29). Built for a heap audit and run under it on 1, 4 and 16 threads, it ends
 /// with what it should have printed, nothing live and nothing said.
 #[test]
 fn a_server_answers_a_failed_handler_with_a_500_and_logs_it() -> std::io::Result<()> {
@@ -3201,7 +3334,9 @@ fn a_server_answers_a_failed_handler_with_a_500_and_logs_it() -> std::io::Result
     let wanted = [
         "200 hello /den",
         "500 the server couldn't answer this request",
-        r#"ERROR GET /fail\r\nINFO forged failed: Refused.Said(words="den")"#,
+        "500 the server couldn't answer this request",
+        r#"ERROR GET "/fail\r\nINFO forged" failed: Refused.Said(words="den")"#,
+        r#"ERROR GET "/fail\u{2028}\u{202e}%22 failed: forged" failed: Refused.Said(words="den")"#,
         "serve returned",
         "stopped",
     ];

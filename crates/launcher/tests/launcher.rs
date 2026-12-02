@@ -72,14 +72,20 @@ mod launcher {
         expires: &str,
         signers: &[&Ed25519KeyPair],
     ) {
-        let text = Newest {
+        let newest = Newest {
             number,
             expires: Day::parse(expires).unwrap(),
             toolchain: toolchain.to_owned(),
             launcher: launcher.to_owned(),
             withdrawn: withdrawn.iter().map(|version| (*version).to_owned()).collect(),
-        }
-        .write();
+            revoked: Vec::new(),
+        };
+        newest_written(folder, &newest, signers);
+    }
+
+    /// Writes `newest` into `folder`, signed in its namespace by each of `signers`.
+    fn newest_written(folder: &Path, newest: &Newest, signers: &[&Ed25519KeyPair]) {
+        let text = newest.write();
         std::fs::create_dir_all(folder).unwrap();
         std::fs::write(folder.join("newest"), &text).unwrap();
         let signatures: String =
@@ -96,6 +102,13 @@ mod launcher {
     /// A key made for a test, and its public key as the launcher trusts one.
     fn key() -> (Ed25519KeyPair, PublicKey) {
         super::signing::made_key().unwrap()
+    }
+
+    /// The other release key each test's toolchains are signed by and its launchers trust, beside
+    /// the test's own: a toolchain needs two of the keys.
+    fn other_key() -> &'static (Ed25519KeyPair, PublicKey) {
+        static OTHER: std::sync::OnceLock<(Ed25519KeyPair, PublicKey)> = std::sync::OnceLock::new();
+        OTHER.get_or_init(key)
     }
 
     /// A tar's header for an entry.
@@ -132,7 +145,7 @@ mod launcher {
         format!("#!/bin/sh\necho \"fennec {version}: $*\"\nexit 3\n").into_bytes()
     }
 
-    /// A release of `version` in `dist`, of the archive given, signed by `pair`.
+    /// A release of `version` in `dist`, of the archive given, signed by `pair` and `other_key`.
     fn release_of(dist: &Path, version: &str, archive: &[u8], pair: &Ed25519KeyPair) {
         release_as(dist, version, archive, "tar.gz", pair);
     }
@@ -149,7 +162,8 @@ mod launcher {
         std::fs::write(folder.join(&name), &manifest).unwrap();
         std::fs::write(
             folder.join(format!("{name}.sig")),
-            sign(pair, "fennec-toolchain", manifest.as_bytes()),
+            sign(pair, "fennec-toolchain", manifest.as_bytes())
+                + &sign(&other_key().0, "fennec-toolchain", manifest.as_bytes()),
         )
         .unwrap();
     }
@@ -170,7 +184,7 @@ mod launcher {
             home: dir.join("home"),
             dist: dir.join("dist").display().to_string(),
             offline: false,
-            trusted: vec![trusted.clone()],
+            trusted: vec![trusted.clone(), other_key().1.clone()],
             target: TARGET.to_owned(),
             web: Box::new(fennec_launcher::Helper(PathBuf::from(env!("CARGO_BIN_EXE_fennec-fetch")))),
         }
@@ -241,7 +255,9 @@ mod launcher {
         release(&dir.join("dist"), "0.4.2", &pair);
         let kit = kit(&dir, "0.4.2");
         let launcher = launcher(&dir, &trusted);
-        assert!(launcher.toolchain_for(&kit).unwrap_err().contains("signed by 0 of the 1 key "));
+        // Signed by a key it doesn't trust and the one other it does: one of two isn't enough.
+        let refused = launcher.toolchain_for(&kit).unwrap_err();
+        assert!(refused.contains("signed by 1 of the 2 keys") && refused.contains("it needs 2"), "{refused}");
         assert!(launcher.installed().is_empty() && !kit.join("kit.lock").exists());
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -967,7 +983,8 @@ mod launcher {
         let (_, two) = key();
         let running = installed_launcher(&dir.join("home"));
         let nowhere = dir.join("no launchers here").display().to_string();
-        let said = launcher(&dir, &one).self_update(&nowhere, &running, "0.0.1").unwrap_err();
+        let alone = Launcher { trusted: vec![one.clone()], ..launcher(&dir, &one) };
+        let said = alone.self_update(&nowhere, &running, "0.0.1").unwrap_err();
         assert!(said.contains("trusts 1 release key, and a new launcher has to be signed by 2"), "{said}");
         let both = Launcher { trusted: vec![one.clone(), two], ..launcher(&dir, &one) };
         let offline = Launcher { offline: true, ..both };
@@ -1173,7 +1190,7 @@ mod launcher {
         newest_in(&dist, next_number(), ("0.4.3", "0.4.3"), &[], GOOD, &[&pair, &other]);
         let kit = kit(&dir, "0.4.2");
         let fresh = |dir: &Path| Launcher {
-            trusted: vec![public.clone(), other_public.clone()],
+            trusted: vec![public.clone(), other_public.clone(), other_key().1.clone()],
             ..launcher(dir, &public)
         };
         let launcher = fresh(&dir);
@@ -1186,15 +1203,16 @@ mod launcher {
         assert_eq!(ran(&launcher.toolchain_for(&kit).unwrap(), "x").0, "fennec 0.4.3: x\n");
         let offline = Launcher { offline: true, ..fresh(&dir) };
         assert!(offline.latest().unwrap_err().contains("--offline"));
-        // One key isn't two, and a release nobody trusted signed isn't one, named newest or not.
+        // One key isn't two, and a release signed by a stranger and one key trusted isn't one,
+        // named newest or not.
         newest_in(&dist, next_number(), ("0.4.3", "0.4.3"), &[], GOOD, &[&pair, &pair]);
-        assert!(launcher.latest().unwrap_err().contains("`newest` is signed by 1 of the 2 keys"));
+        assert!(launcher.latest().unwrap_err().contains("`newest` is signed by 1 of the 3 keys"));
         let (stranger, _) = key();
         release(&dist, "0.5.0", &stranger);
         newest_in(&dist, next_number(), ("0.5.0", "0.5.0"), &[], GOOD, &[&pair, &other]);
-        assert!(launcher.latest().unwrap_err().contains("signed by 0 of"));
+        assert!(launcher.latest().unwrap_err().contains("toolchain release is signed by 1 of"));
         let mirror = Launcher { dist: serve(dist.clone()), ..fresh(&dir) };
-        assert!(mirror.latest().unwrap_err().contains("signed by 0 of"));
+        assert!(mirror.latest().unwrap_err().contains("toolchain release is signed by 1 of"));
         let nowhere = Launcher { dist: format!("{}/nothing-here", serve(dist.clone())), ..fresh(&dir) };
         assert!(nowhere.latest().unwrap_err().contains("404"));
         newest_in(&dist, next_number(), ("0.4.3", "0.4.3"), &[], GOOD, &[&pair, &other]);
@@ -1221,7 +1239,8 @@ mod launcher {
         for version in ["0.4.2", "0.4.3"] {
             release(&dist, version, &pair);
         }
-        let launcher = Launcher { trusted: vec![public.clone(), other_public], ..launcher(&dir, &public) };
+        let trusted = vec![public.clone(), other_public, other_key().1.clone()];
+        let launcher = Launcher { trusted, ..launcher(&dir, &public) };
         let signed = [&pair, &other];
         newest_in(&dist, 20, ("0.4.3", "0.4.3"), &[], GOOD, &signed);
         assert_eq!(launcher.latest().unwrap(), "0.4.3");
@@ -1253,6 +1272,50 @@ mod launcher {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// A key `newest` revokes, as one known to be stolen, counts for nothing once the launcher has
+    /// read that `newest`: not for a toolchain, a launcher or the next `newest`. What it installed
+    /// before still runs, as pinned.
+    #[test]
+    fn a_revoked_key_counts_for_nothing_once_newest_says_so() {
+        let dir = scratch("revoked");
+        let (stolen, stolen_public) = key();
+        let (third, third_public) = key();
+        let (other, other_public) = other_key();
+        let dist = dir.join("dist");
+        release(&dist, "0.4.2", &stolen);
+        let trusted = vec![stolen_public.clone(), other_public.clone(), third_public];
+        let launcher = Launcher { trusted, ..launcher(&dir, &stolen_public) };
+        newest_in(&dist, 1, ("0.4.2", "0.4.2"), &[], GOOD, &[&stolen, &third]);
+        assert_eq!(launcher.latest().unwrap(), "0.4.2");
+        let kit = kit(&dir, "0.4.2");
+        launcher.toolchain_for(&kit).unwrap();
+        let revoking = Newest {
+            number: 2,
+            expires: Day::parse(GOOD).unwrap(),
+            toolchain: "0.4.2".to_owned(),
+            launcher: "0.4.2".to_owned(),
+            withdrawn: Vec::new(),
+            revoked: vec![super::signing::line_of(&stolen)],
+        };
+        newest_written(&dist, &revoking, &[other, &third]);
+        // Read, it counts at once: 0.4.2, signed by the stolen key and one other, isn't signed now.
+        let refused = launcher.latest().unwrap_err();
+        assert!(refused.contains("toolchain release is signed by 1 of the 2 keys"), "{refused}");
+        // Signed by the stolen key and one other: one of the two left.
+        release(&dist, "0.4.3", &stolen);
+        let refused = launcher.install("0.4.3", None).unwrap_err();
+        assert!(refused.contains("signed by 1 of the 2 keys"), "{refused}");
+        newest_in(&dist, 3, ("0.4.3", "0.4.3"), &[], GOOD, &[&stolen, other]);
+        let refused = launcher.latest().unwrap_err();
+        assert!(refused.contains("`newest` is signed by 1 of the 2 keys"), "{refused}");
+        assert_eq!(
+            ran(&launcher.toolchain_for(&kit).unwrap(), "x").0,
+            "fennec 0.4.2: x\n",
+            "what's installed runs"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     /// An archive bigger than its signed manifest says isn't read whole, and a toolchain in a folder
     /// others can write to isn't run, as anyone could have put it there.
     #[test]
@@ -1277,6 +1340,80 @@ mod launcher {
         assert_eq!(code, Some(1));
         assert!(why.contains("where others could write to it"), "{why}");
         std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A toolchain's files are held to what it was installed with. One whose file is gone or of
+    /// another size isn't run, and says so; `fennec toolchain install` holds each file to its hash
+    /// too, and installs again over what isn't whole. A swap of the same size runs until then: a
+    /// command checks sizes only, which reads no file.
+    #[test]
+    fn a_damaged_toolchain_isnt_run_and_toolchain_install_mends_it() {
+        let dir = scratch("mended");
+        let (pair, public) = key();
+        release(&dir.join("dist"), "0.4.2", &pair);
+        let kit = kit(&dir, "0.4.2");
+        let launcher = launcher(&dir, &public);
+        let command = launcher.toolchain_for(&kit).unwrap();
+        let signed = std::fs::read(&command).unwrap();
+        let notice = dir.join("home/toolchains/0.4.2/licenses/notice.txt");
+        let damaged = |path: &str| {
+            format!(
+                "the Fennec 0.4.2 installed isn't whole, so it isn't run: its `{path}` isn't as it was installed; `fennec toolchain install 0.4.2` installs it again"
+            )
+        };
+        let mut swapped = signed.clone();
+        swapped.extend_from_slice(b"echo swapped\n");
+        for broken in [Some(swapped), None] {
+            match &broken {
+                Some(bytes) => std::fs::write(&command, bytes).unwrap(),
+                None => std::fs::remove_file(&command).unwrap(),
+            }
+            assert_eq!(launcher.toolchain_for(&kit).unwrap_err(), damaged("fennec"));
+            launcher.mend("0.4.2").unwrap();
+            assert_eq!(std::fs::read(&command).unwrap(), signed);
+            assert_eq!(
+                ran(&launcher.toolchain_for(&kit).unwrap(), "run"),
+                ("fennec 0.4.2: run\n".to_owned(), Some(3))
+            );
+        }
+        std::fs::write(&notice, b"ballot").unwrap();
+        assert_eq!(launcher.toolchain_for(&kit).unwrap(), command, "a swap of the same size runs");
+        launcher.mend("0.4.2").unwrap();
+        assert_eq!(std::fs::read_to_string(&notice).unwrap(), "notice");
+        // Whole, it's left as it is, and nothing is fetched.
+        std::fs::remove_dir_all(dir.join("dist")).unwrap();
+        launcher.mend("0.4.2").unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A version's folder with no manifest, as a remove stopped part way left, can be installed
+    /// over and removed, and what stopped installs and removes leave goes once it's an hour old.
+    #[test]
+    fn a_folder_with_no_manifest_is_installed_over_or_removed_and_leftovers_go() {
+        let dir = scratch("unmade");
+        let (pair, public) = key();
+        release(&dir.join("dist"), "0.4.2", &pair);
+        let launcher = launcher(&dir, &public);
+        let toolchains = dir.join("home/toolchains");
+        launcher.mend("0.4.2").unwrap();
+        std::fs::remove_file(toolchains.join("0.4.2/manifest")).unwrap();
+        assert_eq!(launcher.installed(), Vec::<String>::new());
+        launcher.mend("0.4.2").unwrap();
+        assert_eq!(launcher.installed(), ["0.4.2"]);
+        std::fs::remove_file(toolchains.join("0.4.2/manifest")).unwrap();
+        launcher.remove("0.4.2").unwrap();
+        assert!(!toolchains.join("0.4.2").exists());
+        // An install's and a remove's leftovers, one old and one not.
+        let old = toolchains.join(".0.4.3.4242.removed");
+        let new = toolchains.join(".0.4.3.4343");
+        for folder in [&old, &new] {
+            std::fs::create_dir_all(folder.join("lib")).unwrap();
+        }
+        let hours_ago = std::time::SystemTime::now() - std::time::Duration::from_hours(2);
+        std::fs::File::open(&old).unwrap().set_modified(hours_ago).unwrap();
+        launcher.mend("0.4.2").unwrap();
+        assert!(!old.exists() && new.exists());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

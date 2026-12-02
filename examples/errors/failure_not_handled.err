@@ -4,4 +4,4 @@ error: this can fail, but nothing handles it
 2 |     fs.write_text("notes.txt", "hi")
   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
   |
-  = help: handle the failure with `except why:`, give a value for the cases it fails with, as `x = f() except Missing(): 0`, or pass it up with `?` from a function that says `fails`
+  = help: `fs.write_text` can fail with `IoError`: pass it up with `?` from a function that says `fails IoError`, handle it with `except why:` and a block that uses `why`

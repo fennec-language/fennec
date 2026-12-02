@@ -270,7 +270,7 @@ fn a_fix_to_make_by_hand_is_offered_but_not_preferred() {
     let text = "def main(stdout: Stdout):\n    names = [1]\n    names = [2]\n    stdout.print(names)\n";
     let published = editor.open("src/main.fen", text);
     let shown = messages(for_file(&published, "main.fen").unwrap());
-    assert!(shown.iter().any(|message| message.contains("fix: declare it `mut names`")), "{shown:?}");
+    assert!(shown.iter().any(|message| message.contains("change: declare it `mut names`")), "{shown:?}");
     let params = Json::object([
         ("textDocument", Json::object([("uri", Json::string(editor.uri("src/main.fen")))])),
         (

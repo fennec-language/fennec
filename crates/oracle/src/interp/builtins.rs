@@ -16,10 +16,16 @@ use crate::value::{Cap, Held, Text, Value};
 struct Given {
     positional: Vec<ArgVal>,
     named: Vec<(String, ArgVal)>,
+    /// Where each argument by position is written, those not taken yet, or the call's place for
+    /// each where that isn't known.
+    spans: Vec<Span>,
+    /// Where the argument [`Interp::first`] took last is written: a generator's second use stops
+    /// there, as compiled code's does.
+    taken: Span,
 }
 
 impl Given {
-    fn of(given: Vec<ArgVal>) -> Given {
+    fn of(given: Vec<ArgVal>, call: &Expr) -> Given {
         let mut positional = Vec::new();
         let mut named = Vec::new();
         for arg in given {
@@ -28,7 +34,15 @@ impl Given {
                 None => positional.push(arg),
             }
         }
-        Given { positional, named }
+        let written: Vec<Span> = match &call.kind {
+            ExprKind::Call { args, .. } => {
+                args.iter().filter(|arg| arg.name.is_none()).map(|arg| arg.value.span).collect()
+            }
+            _ => Vec::new(),
+        };
+        let spans =
+            if written.len() == positional.len() { written } else { vec![call.span; positional.len()] };
+        Given { positional, named, spans, taken: call.span }
     }
 
     fn take_named(&mut self, name: &str) -> Option<ArgVal> {
@@ -65,7 +79,7 @@ impl Interp {
             }
             return super::library::call(name, &args, span);
         }
-        let mut given = Given::of(given);
+        let mut given = Given::of(given, expr);
         match name {
             "len" => {
                 let value = self.one(&mut given, name)?;
@@ -162,10 +176,10 @@ impl Interp {
                 }
                 let over = Self::first(&mut given, name)?;
                 if over.is_lazy() {
-                    let source = self.source_of_arg(over, span)?;
+                    let source = self.source_of_arg(over, given.taken)?;
                     return Ok(Interp::stream_of(Source::Numbered(Box::new(source), 0), None));
                 }
-                let items = self.collect(over, span)?;
+                let items = self.collect(over, given.taken)?;
                 Ok(Value::List(
                     items
                         .into_iter()
@@ -176,13 +190,15 @@ impl Interp {
             }
             "zip" => {
                 let left = Self::first(&mut given, name)?;
+                let left_at = given.taken;
                 let right = Self::first(&mut given, name)?;
+                // Compiled code starts `zip`'s second at the call, and its first where it's written.
                 if left.is_lazy() || right.is_lazy() {
-                    let left = self.source_of_arg(left, span)?;
+                    let left = self.source_of_arg(left, left_at)?;
                     let right = self.source_of_arg(right, span)?;
                     return Ok(Interp::stream_of(Source::Paired(Box::new(left), Box::new(right)), None));
                 }
-                let left = self.collect(left, span)?;
+                let left = self.collect(left, left_at)?;
                 let right = self.collect(right, span)?;
                 Ok(Value::List(
                     left.into_iter().zip(right).map(|(a, b)| Value::Tuple(Held::new(vec![a, b]))).collect(),
@@ -197,7 +213,7 @@ impl Interp {
                         Some(Value::Bool(reverse)) => reverse,
                         Some(_) => return unsupported("`sorted` with a `reverse` that isn't a bool"),
                     };
-                let items = self.collect(over, span)?;
+                let items = self.collect(over, given.taken)?;
                 self.sorted(items, key.as_ref(), reverse, expr).map(|items| Value::List(Held::new(items)))
             }
             // A tuple's items come back as a list, as the checker types `reversed` of one.
@@ -215,7 +231,7 @@ impl Interp {
                 let want = name == "any";
                 let over = Self::first(&mut given, name)?;
                 let mut found = !want;
-                self.each_in(over, span, &mut |_, item| match item {
+                self.each_in(over, given.taken, &mut |_, item| match item {
                     Value::Bool(truth) if truth == want => {
                         found = want;
                         Ok(false)
@@ -227,7 +243,7 @@ impl Interp {
             }
             "list" => {
                 let over = Self::first(&mut given, name)?;
-                self.collect(over, span).map(|items| Value::List(Held::new(items)))
+                self.collect(over, given.taken).map(|items| Value::List(Held::new(items)))
             }
             "set" => {
                 if given.positional.is_empty() {
@@ -235,7 +251,7 @@ impl Interp {
                 }
                 let over = Self::first(&mut given, name)?;
                 let mut set = Vec::new();
-                for item in self.collect(over, span)? {
+                for item in self.collect(over, given.taken)? {
                     set_insert(&mut set, item)?;
                 }
                 Ok(Value::Set(Held::new(set)))
@@ -337,6 +353,9 @@ impl Interp {
     fn first(given: &mut Given, name: &str) -> Run<ArgVal> {
         if given.positional.is_empty() {
             return unsupported(format!("`{name}` with no argument"));
+        }
+        if !given.spans.is_empty() {
+            given.taken = given.spans.remove(0);
         }
         Ok(given.positional.remove(0))
     }
@@ -470,7 +489,7 @@ impl Interp {
         }
         let items = if given.positional.len() == 1 {
             let over = Self::first(&mut given, "max")?;
-            self.collect(over, expr.span)?
+            self.collect(over, given.taken)?
         } else {
             let mut items = Vec::new();
             for arg in given.positional {
@@ -516,11 +535,17 @@ impl Interp {
         {
             return self.parallel_sum(generator, call, start, expr);
         }
-        self.summed(over, start, expr)
+        self.summed(over, start, expr, given.taken)
     }
 
-    /// The items of `over` added up from `start`, in order, as `sum` adds them.
-    pub(crate) fn summed(&mut self, over: ArgVal, start: Option<Value>, expr: &'static Expr) -> Run<Value> {
+    /// The items of `over`, written at `written`, added up from `start`, in order, as `sum` adds them.
+    pub(crate) fn summed(
+        &mut self,
+        over: ArgVal,
+        start: Option<Value>,
+        expr: &'static Expr,
+        written: Span,
+    ) -> Run<Value> {
         let floats = match self.program.type_at(expr.span) {
             Some(Type::Float) => true,
             Some(Type::Sized(num)) if num.is_float() => return unsupported("f32"),
@@ -533,7 +558,7 @@ impl Interp {
         if floats {
             let mut lanes = [0.0_f64; 8];
             let mut at = 0_usize;
-            self.each_in(over, span, &mut |_, item| match item {
+            self.each_in(over, written, &mut |_, item| match item {
                 Value::Float(x) => {
                     if let Some(lane) = lanes.get_mut(at % 8) {
                         *lane += x;
@@ -557,7 +582,7 @@ impl Interp {
             return Ok(Value::Float(start + lanes.first().copied().unwrap_or(0.0)));
         }
         let mut total = start;
-        self.each_in(over, span, &mut |interp, item| {
+        self.each_in(over, written, &mut |interp, item| {
             total = Some(match total.take() {
                 None => item,
                 Some(so_far) => interp.binary_values(fennec_syntax::BinOp::Add, so_far, item, span)?,

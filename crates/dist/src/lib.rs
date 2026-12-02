@@ -15,9 +15,10 @@
 //! built into it, and an archive only when its size and hash are the manifest's. So nothing on the
 //! way, a mirror, a CDN or the release page, can change what's installed.
 //!
-//! A toolchain needs one signature, and a new launcher two, from different keys, so one stolen
-//! key can't change the launcher, which is what checks everything else. Each kind is signed in
-//! its own namespace, so a signature for one never counts for the other.
+//! A toolchain and a new launcher each need two signatures, from different keys, so one stolen
+//! key can change neither: the launcher checks everything else, and a toolchain runs with its
+//! user's rights. Each kind is signed in its own namespace, so a signature for one never counts
+//! for the other.
 
 pub mod newest;
 mod private;
@@ -68,12 +69,13 @@ impl Kind {
         }
     }
 
-    /// How many of the keys that sign releases have to sign one of this kind.
+    /// How many of the keys that sign releases have to sign one of this kind: two for each, so one
+    /// stolen key can change neither a launcher nor a toolchain. Kept per kind, as the two needed
+    /// different numbers once.
     #[must_use]
     pub fn needs(self) -> usize {
         match self {
-            Kind::Toolchain => 1,
-            Kind::Launcher => 2,
+            Kind::Toolchain | Kind::Launcher => 2,
         }
     }
 }

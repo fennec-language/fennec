@@ -331,6 +331,58 @@ fn a_run_that_ends_holding_a_lock_forgets_its_value() {
     assert!(still(free, &free_slot), "the other's is still in its table");
 }
 
+/// An `Inbox`'s kept listener, a `shared` value flagged to let a channel's listener go, held by this
+/// thread and seven others, which all let go of theirs at once after this one: the listener hears
+/// what's sent while any copy is held, and is let go of when the last goes, on whichever of those
+/// threads that is (#2920).
+#[test]
+fn the_last_copy_of_a_kept_listener_lets_it_go_on_whatever_thread() {
+    use crate::embed::channels::{
+        channel_free, channel_listen, channel_new_every, channel_receive, channel_send, listener_flag,
+    };
+    const OTHERS: usize = 7;
+    let receive = |listener: i64| {
+        let mut value = 0;
+        let got = channel_receive(listener, 1_000_000, &mut value);
+        (got, value)
+    };
+    begin();
+    let channel = channel_new_every(4);
+    let listener = channel_listen(channel, 1);
+    let kept = log_of(&["an inbox's kept listener"]);
+    shared_new(kept);
+    listener_flag(kept, listener);
+    let address = u64::try_from(kept).unwrap();
+    for _ in 0..OTHERS {
+        count_handle(address);
+    }
+    let start = Arc::new(std::sync::Barrier::new(OTHERS + 1));
+    let others: Vec<_> = (0..OTHERS)
+        .map(|_| {
+            let start = Arc::clone(&start);
+            std::thread::spawn(move || {
+                threads::take_index();
+                begin();
+                start.wait();
+                with(|state| release_handle(state, address));
+                finish();
+            })
+        })
+        .collect();
+    with(|state| release_handle(state, address));
+    assert!(is_handle(address), "seven copies are still held");
+    channel_send(channel, 7, 0, i64::MAX);
+    assert_eq!(receive(listener), (0, 7), "the listener still listens");
+    start.wait();
+    for other in others {
+        other.join().unwrap();
+    }
+    assert!(!is_handle(address));
+    assert_eq!(receive(listener).0, 1, "let go of, so closed to it");
+    channel_free(channel);
+    finish();
+}
+
 #[test]
 fn another_thread_reads_and_changes_what_this_one_put_there() {
     begin();

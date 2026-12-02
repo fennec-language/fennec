@@ -500,6 +500,23 @@ fn read_line(line: &str) -> Option<TestLine> {
     }
 }
 
+/// A failure raised in code that isn't the program's text, shown where the program's own code
+/// led to it, with the chain from there. That's the standard library's code, and what the
+/// compiler writes in: a `with` block's body runs in code written for it, so a `?` inside one,
+/// as on a request the test's fake `Net` refuses, fails there. Its own place is in none of the
+/// program's files, and shown as it was, it landed past the end of whichever file came before it
+/// (fennec#2916).
+fn in_own_code(failure: Diagnostic, trace: Trace, test: &TestDef) -> (Diagnostic, Trace) {
+    let own = |span: Span| span.start < Span::WRITTEN;
+    if own(failure.span) {
+        return (failure, trace);
+    }
+    match trace.from_first(own) {
+        Some((at, rest)) => (Diagnostic { span: at, ..failure }, rest),
+        None => (Diagnostic { span: test.span, ..failure }, Trace::default()),
+    }
+}
+
 /// How a failure reads for a test, whose function nobody wrote.
 fn test_failure(failure: Diagnostic) -> Diagnostic {
     match failure.message.strip_prefix("`main` failed: ") {
@@ -515,18 +532,121 @@ fn test_command(work: &std::path::Path) -> Command {
     command
 }
 
-/// Runs a test executable once, with real capabilities rather than fakes, for `fennec test --real`,
-/// giving back how each of its `tests` tests went. What the tests print goes straight out, in order,
-/// so the executable says how each went on its standard error.
-fn run_for_real(work: &std::path::Path, tests: usize) -> String {
-    let numbers = (0..tests).map(|number| number.to_string());
-    test_command(work)
-        .args(numbers)
+/// How long a test with real capabilities may run before it's stopped: a minute, or
+/// `FENNEC_REAL_TEST_LIMIT` seconds. One waiting on something that never ends, as a server
+/// launched in a `with launch(...)` block with no `stop_after=` does, held `fennec test --real` for
+/// good (fennec#2916).
+fn real_test_limit() -> std::time::Duration {
+    let seconds = std::env::var("FENNEC_REAL_TEST_LIMIT").ok().and_then(|text| text.parse().ok());
+    std::time::Duration::from_secs(seconds.unwrap_or(60))
+}
+
+/// Runs a test executable with real capabilities rather than fakes, for `fennec test --real`,
+/// giving back how each of its `tests` tests went, and those stopped for running past
+/// `real_test_limit`. What the tests print goes straight out, in order, so the executable says how
+/// each went on its standard error. One stopped ends that run, and the tests after it run on in
+/// another.
+fn run_for_real(work: &std::path::Path, tests: usize) -> (String, Vec<usize>) {
+    let mut said = String::new();
+    let mut stopped = Vec::new();
+    let mut next = 0;
+    while next < tests {
+        let (output, stopped_at) = run_for_real_from(work, next, tests);
+        said.push_str(&output);
+        let Some(number) = stopped_at else { break };
+        stopped.push(number);
+        next = number + 1;
+    }
+    (said, stopped)
+}
+
+/// Runs tests `from` to `tests` with real capabilities, giving back what the executable said, and
+/// the test it stopped, if one ran past `real_test_limit`.
+fn run_for_real_from(work: &std::path::Path, from: usize, tests: usize) -> (String, Option<usize>) {
+    use std::io::BufRead as _;
+    let mut command = test_command(work);
+    command
+        .args((from..tests).map(|number| number.to_string()))
         .env("FENNEC_TESTS_REAL", "1")
         .stdout(std::process::Stdio::inherit())
-        .output()
-        .map(|output| String::from_utf8_lossy(&output.stderr).into_owned())
-        .unwrap_or_default()
+        .stderr(std::process::Stdio::piped());
+    let Ok(mut child) = command.spawn() else { return (String::new(), None) };
+    let (sender, lines) = std::sync::mpsc::channel();
+    if let Some(stderr) = child.stderr.take() {
+        std::thread::spawn(move || {
+            for line in std::io::BufReader::new(stderr).lines().map_while(Result::ok) {
+                if sender.send(line).is_err() {
+                    break;
+                }
+            }
+        });
+    }
+    let limit = real_test_limit();
+    let mut said = String::new();
+    // The test running: each says how it went as it ends, in order.
+    let mut running = from;
+    let mut until = std::time::Instant::now() + limit;
+    loop {
+        match lines.recv_timeout(until.saturating_duration_since(std::time::Instant::now())) {
+            Ok(line) => {
+                if let Some((number, ..)) = read_line(&line) {
+                    running = number + 1;
+                    until = std::time::Instant::now() + limit;
+                }
+                said.push_str(&line);
+                said.push('\n');
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                let _ = child.wait();
+                return (said, None);
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return (said, (running < tests).then_some(running));
+            }
+        }
+    }
+}
+
+/// Runs the tests built at `work`, with real capabilities when `real` says so, giving back what the
+/// executable said of each. A real test stopped for running past its limit fails here, and is
+/// marked `seen`.
+fn ran_tests(
+    work: &std::path::Path,
+    (taken, real): (&[&TestDef], bool),
+    seen: &mut [bool],
+    result: &mut LlvmTests,
+) -> Vec<String> {
+    if !real {
+        return run_workers(work, taken.len());
+    }
+    let (said, stopped) = run_for_real(work, taken.len());
+    for number in stopped {
+        let (Some(test), Some(done)) = (taken.get(number), seen.get_mut(number)) else { continue };
+        *done = true;
+        let failure = Some(stopped_for_real(test));
+        result.outcomes.push(TestOutcome {
+            name: test.name.clone(),
+            failure,
+            trace: Trace::default(),
+            cases: 1,
+        });
+    }
+    vec![said]
+}
+
+/// Why a test with real capabilities was stopped.
+fn stopped_for_real(test: &TestDef) -> Diagnostic {
+    let seconds = real_test_limit().as_secs();
+    Diagnostic::new(
+        format!("this test ran past its limit of {seconds} s without ending, so it was stopped"),
+        test.span,
+    )
+    .with_help(
+        "a `with launch(...)` block ends only once its task does, so a server launched in one needs \
+             `stop_after=`; or test the server by calling its handler",
+    )
 }
 
 /// Runs a test executable in worker processes, each with its share of `tests` tests, giving back
@@ -681,8 +801,8 @@ pub(crate) fn run(
     };
     let fused = fusible(module);
     let prelude = prelude_functions();
-    let ran = if real { vec![run_for_real(work, taken.len())] } else { run_workers(work, taken.len()) };
     let mut seen = vec![false; taken.len()];
+    let ran = ran_tests(work, (&taken, real), &mut seen, &mut result);
     for (number, failure, set) in ran.iter().flat_map(|output| output.lines()).filter_map(read_line) {
         let (Some(test), Some(done)) = (taken.get(number), seen.get_mut(number)) else { continue };
         *done = true;
@@ -702,6 +822,7 @@ pub(crate) fn run(
             }
             // A property test's input is the simplest that fails, as it shrank it.
             Some((failure, trace)) => {
+                let (failure, trace) = in_own_code(failure, trace, test);
                 result.outcomes.push(TestOutcome {
                     name: test.name.clone(),
                     failure: Some(test_failure(failure)),
@@ -739,7 +860,7 @@ fn rerun_crashed(work: &std::path::Path, taken: &[&TestDef], seen: &[bool], resu
         };
         let line = output.lines().filter_map(read_line).find(|(at, _, _)| *at == number);
         let failure = match line {
-            Some((_, failure, _)) => failure,
+            Some((_, failure, _)) => failure.map(|(failure, trace)| in_own_code(failure, trace, test)),
             None => {
                 Some((Diagnostic::new(format!("this test crashed: {crash}"), test.span), Trace::default()))
             }

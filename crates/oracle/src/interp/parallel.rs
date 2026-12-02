@@ -961,7 +961,8 @@ impl Interp {
             self.parallel_made((elem, None), names, call, cond.as_deref())?;
         made.truncate(before);
         if !lifted {
-            let total = self.summed(ArgVal::Value(None, Value::List(Held::new(made))), start, expr)?;
+            let total =
+                self.summed(ArgVal::Value(None, Value::List(Held::new(made))), start, expr, expr.span)?;
             return match stop {
                 Some(stop) => Err(stop),
                 None => Ok(total),

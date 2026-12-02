@@ -23,6 +23,57 @@ def mixed_else(inner: Expr) -> Diagnostic:
         help="put this part in parentheses, or give the `if` or the fallback a line of its own",
     )
 
+## An expression as it's written, for a help that shows the code: names, attributes, literals,
+## indexing and calls, at most 40 characters. Anything else has no short text.
+def short_text(expr: Expr) -> str?:
+    text = match expr.kind:
+        case .Name(name):
+            name
+        case .Attr(object, name, optional):
+            if optional: return None
+            written = short_text(object) else return None
+            f"{written}.{name}"
+        case .Int(value):
+            str(value)
+        case .Float(value):
+            f"{value}"
+        case .Bool(value):
+            "True" if value else "False"
+        case .Nothing:
+            "None"
+        case .Str(said):
+            for mark in ["\"", "\\", "\n", "{", "}"]:
+                if mark in said: return None
+            f"\"{said}\""
+        case .Index(object, index):
+            written = short_text(object) else return None
+            at = short_text(index) else return None
+            f"{written}[{at}]"
+        case .Call(callee, args):
+            mut given: list[str] = []
+            for arg in args:
+                mut value = short_text(arg.value) else return None
+                if arg.is_mut:
+                    value = f"ref {value}"
+                given.append(f"{arg.name}={value}" if arg.name is not None else value)
+            written = short_text(callee) else return None
+            joined = ", ".join(given)
+            f"{written}({joined})"
+        case _:
+            return None
+    if len(text) > 40: return None
+    return text
+
+## `pair.1`, as some languages read a tuple's item: Fennec reads it with brackets.
+def tuple_item_by_dot(object: Expr, at: int, written: Span) -> Diagnostic:
+    shown = short_text(object) else ""
+    read = f"{shown}[{at}]"
+    return Diagnostic(
+        message=f"a tuple's items are read with brackets, not `.{at}`",
+        span=written,
+        help=f"write `{read}`, or unpack it into a name for each item",
+    )
+
 extend Parser:
     def expr(ref self) -> Expr fails Diagnostic:
         parsed, _ = self.expr_made()?
@@ -348,6 +399,12 @@ extend Parser:
                 span = expr.span.to(self.expect_punct(")")?)
                 expr = Expr(kind=.Call(expr, args), span=span)
             elif self.eat_punct("."):
+                # `pair.1`, as some languages read a tuple's item: Fennec reads it with brackets.
+                match self.peek():
+                    case .Int(at):
+                        fail tuple_item_by_dot(expr, at, self.prev_span().to(self.span()))
+                    case _:
+                        pass
                 name = self.field_name("a name after `.`")?
                 expr = Expr(
                     kind=.Attr(expr, name, optional=False),
@@ -492,8 +549,7 @@ extend Parser:
                 case .Name(name):
                     params.append(name)
                 case .Punct(text):
-                    if text != ",":
-                        break
+                    if text != ",": break
                 case _:
                     break
             end = token.span

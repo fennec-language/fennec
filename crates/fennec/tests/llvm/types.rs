@@ -1031,6 +1031,58 @@ fn a_tuple_s_part_changes_in_place_as_a_field_does() -> std::io::Result<()> {
     )
 }
 
+/// A tuple indexed by a value, its items all one type or joining to one: ints, texts with one long
+/// enough to need a block of its own, from each end, and an int beside `None`. It checked and didn't
+/// build: "it indexes a Struct(72), which this backend doesn't take yet" (#2988). It prints what the
+/// reference evaluator prints, in a dev build, a release one and one checking proofs, with nothing
+/// left; and one past the end stops the program as a list's does, as the evaluator's does.
+#[test]
+fn a_tuple_indexed_by_a_value_gives_the_item_there() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let (name, source) = ("tuple_indexed_by_a_value", TUPLE_INDEXED_BY_A_VALUE);
+    let wanted = "4\n3\nash\na text long enough to need a block of its own\nvex\nash\n\
+                  a text long enough to need a block of its own\nvex\n1\nNone\n45\n";
+    prints_built_checking_proofs_too(name, source, wanted)?;
+    assert!(counts_of(name, source)?.ends_with(" live 0"), "{name}");
+    let dir = folder("tuple_indexed_past_its_end")?;
+    let program = dir.join("past.fen");
+    std::fs::write(&program, format!("{TUPLE_INDEXED_BY_A_VALUE}    stdout.print(words[at + 3])\n"))?;
+    let (program, output) = (program.to_string_lossy().into_owned(), dir.join("past"));
+    let output = output.to_string_lossy().into_owned();
+    for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
+        let args: Vec<&str> = ["build"]
+            .into_iter()
+            .chain(how.iter().copied())
+            .chain([program.as_str(), "-o", &output])
+            .collect();
+        let built = fennec(&args, &dir)?;
+        assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+        let ran = Command::new(&output).output_within()?;
+        let err = String::from_utf8_lossy(&ran.stderr);
+        assert_eq!(String::from_utf8_lossy(&ran.stdout), wanted, "{how:?}: {err}");
+        assert!(!ran.status.success(), "{how:?}");
+        assert!(err.starts_with("error: index 3 is out of range for length 3\n"), "{how:?}: {err}");
+    }
+    std::fs::remove_dir_all(&dir)
+}
+
+const TUPLE_INDEXED_BY_A_VALUE: &str = r#"def main(stdout: Stdout):
+    pair = (3, 4)
+    mut at = 1
+    stdout.print(pair[at])
+    at -= 1
+    stdout.print(pair[at])
+    words = ("ash", "a text long enough to need a block of its own", "vex")
+    for place in range(-3, 3):
+        stdout.print(words[place])
+    maybe = (1, None)
+    for place in range(2):
+        stdout.print(maybe[place])
+    stdout.print(len(words[at + 1]))
+"#;
+
 /// A collection given where one of wider items goes: a list of ints where a list of optional ints
 /// goes, as a declared name, an argument, a return and a struct's field; a list of lists; a list and
 /// a dict of one struct where a union of two goes; a list of structs where optional ones go; and a

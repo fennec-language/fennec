@@ -44,6 +44,7 @@ impl FnCx<'_> {
     /// `shared scores = Scores()`: `scores` is a new `shared` value holding what's given.
     pub(crate) fn shared_declaration(&mut self, name: &str, value: &Expr, at: Span) {
         let ty = self.expr(value);
+        self.lent_not_shared(value, &ty);
         if self.checker.program.is_shared(&ty) {
             let message = format!("this is {} already, so `shared` here has nothing to do", a(&ty));
             self.error(

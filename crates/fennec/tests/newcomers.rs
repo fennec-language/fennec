@@ -106,7 +106,7 @@ fn a_python_programmers_first_mistakes_each_say_what_to_write_in_every_tool() {
 }
 
 /// Each message in a rendered `.err`: its `error:` line, its `-->` place, and the `= help:` and
-/// `= fix:` lines under it.
+/// `= change:` lines under it.
 fn said_in_text(rendered: &str) -> Vec<Said> {
     let mut found: Vec<Said> = Vec::new();
     for line in rendered.lines() {
@@ -119,7 +119,7 @@ fn said_in_text(rendered: &str) -> Vec<Said> {
             last.line = parts.next().and_then(|line| line.parse().ok()).unwrap_or(0);
         } else if let (Some(help), Some(last)) = (trimmed.strip_prefix("= help: "), found.last_mut()) {
             last.help = Some(help.to_owned());
-        } else if let (Some(fix), Some(last)) = (trimmed.strip_prefix("= fix: "), found.last_mut()) {
+        } else if let (Some(fix), Some(last)) = (trimmed.strip_prefix("= change: "), found.last_mut()) {
             last.fix = Some(fix.to_owned());
         }
     }
@@ -221,7 +221,7 @@ impl Editor {
             .filter(|diagnostic| diagnostic.get("severity").and_then(Json::as_usize) == Some(1))
             .map(|diagnostic| {
                 let whole = diagnostic.get("message").and_then(Json::as_str).unwrap_or("");
-                let (rest, fix) = match whole.split_once("\nfix: ") {
+                let (rest, fix) = match whole.split_once("\nchange: ") {
                     Some((rest, fix)) => (rest, Some(fix.to_owned())),
                     None => (whole, None),
                 };

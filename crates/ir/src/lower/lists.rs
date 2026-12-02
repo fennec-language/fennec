@@ -198,6 +198,9 @@ impl Lowering<'_> {
             self.emit(InstKind::GetTupleItem { dest, value, at }, expr.span);
             return Ok(Operand::Local(dest));
         }
+        if let Some(Type::Tuple(items)) = &held {
+            return self.tuple_item_at(items, (object, index), &ty, expr.span);
+        }
         let key = match &held {
             Some(
                 Type::List(_) | Type::Array(..) | Type::Buffer(_) | Type::Str | Type::Bytes | Type::Tuple(_),
@@ -232,6 +235,37 @@ impl Lowering<'_> {
             expr.span,
         )?;
         Ok(Operand::Local(self.read_item(held.as_ref().unwrap_or(&ty), object, index, &ty, expr.span)))
+    }
+
+    /// A tuple's item at a position worked out as the program runs, as `pair[at]`, where its items
+    /// join to `ty`: its items, each as `ty`, in a list indexed as any list is, so a negative
+    /// index counts back from the end and one past either end crashes as a list's does (#2988).
+    fn tuple_item_at(
+        &mut self,
+        items: &[Type],
+        (object, index): (&Expr, &Expr),
+        ty: &Type,
+        span: Span,
+    ) -> Lowered<Operand> {
+        let tuple = self.expr(object)?;
+        let (tuple, index) = self.both(
+            tuple,
+            |lowering| {
+                let lowered = lowering.expr(index)?;
+                lowering.coerce(lowered, &Type::Int, index.span)
+            },
+            span,
+        )?;
+        let mut listed = Vec::with_capacity(items.len());
+        for (at, item) in items.iter().enumerate() {
+            let part = self.temporary(item.clone());
+            self.emit(InstKind::GetTupleItem { dest: part, value: tuple.clone(), at }, span);
+            listed.push(self.coerce(Operand::Local(part), ty, span)?);
+        }
+        let list_type = Type::List(Box::new(ty.clone()));
+        let list = self.temporary(list_type.clone());
+        self.emit(InstKind::MakeList { dest: list, items: listed }, span);
+        Ok(Operand::Local(self.read_item(&list_type, Operand::Local(list), index, ty, span)))
     }
 
     /// `item in value` when `value`'s type has its own `def in`: a call to it, with the value

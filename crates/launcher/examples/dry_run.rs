@@ -50,10 +50,10 @@ fn installed() -> Result<PathBuf, String> {
     let (dist, home) = (Path::new(dist), PathBuf::from(home));
     let toolchains = dist.join("toolchain");
     let launchers = dist.join("launcher");
-    // A toolchain's manifest needs one signature, a launcher's two.
+    // A toolchain's manifest and a launcher's each need two signatures.
     let (first, one) = signing::made_key()?;
     let (second, two) = signing::made_key()?;
-    released(Kind::Toolchain, Path::new(toolchain), &toolchains, &[&first])?;
+    released(Kind::Toolchain, Path::new(toolchain), &toolchains, &[&first, &second])?;
     released(Kind::Launcher, Path::new(launcher), &launchers, &[&first, &second])?;
     // What's newest needs two signatures, beside each.
     for mirror in [&toolchains, &launchers] {
@@ -114,6 +114,7 @@ fn newest(mirror: &Path, signers: &[&Ed25519KeyPair]) -> Result<(), String> {
         toolchain: version.clone(),
         launcher: version,
         withdrawn: Vec::new(),
+        revoked: Vec::new(),
     }
     .write();
     write(&mirror.join("newest"), text.as_bytes())?;

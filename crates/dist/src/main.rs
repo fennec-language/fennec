@@ -3,7 +3,7 @@
 //! ```text
 //! fennec-dist manifest <toolchain|launcher> <version> <archive>...
 //! fennec-dist verify <toolchain|launcher> <manifest> <signatures> [<public keys>]
-//! fennec-dist newest <number> <toolchain version> <launcher version> [<withdrawn version>...]
+//! fennec-dist newest <number> <toolchain version> <launcher version> [<withdrawn version>...] [--revoked <public keys>]
 //! fennec-dist verify newest <newest> <signatures> [<public keys>]
 //! ```
 //!
@@ -36,7 +36,7 @@ fn main() -> ExitCode {
         ["verify", kind, manifest, signatures, keys] => verify(kind, manifest, signatures, Some(keys)),
         _ => Err("usage: fennec-dist manifest <toolchain|launcher> <version> <archive>...\n       \
                   fennec-dist verify <toolchain|launcher|newest> <manifest> <signatures> [<public keys>]\n       \
-                  fennec-dist newest <number> <toolchain version> <launcher version> [<withdrawn version>...]"
+                  fennec-dist newest <number> <toolchain version> <launcher version> [<withdrawn version>...] [--revoked <public keys>]"
             .to_owned()),
     };
     match done {
@@ -83,17 +83,30 @@ fn trusted(keys: Option<&str>) -> Result<Vec<PublicKey>, String> {
 }
 
 /// The text of a `newest` numbered `number`, naming the newest toolchain and launcher and the
-/// releases withdrawn, good for `GOOD_FOR_DAYS` from today.
-fn newest(number: &str, toolchain: &str, launcher: &str, withdrawn: &[&str]) -> Result<String, String> {
+/// releases withdrawn, good for `GOOD_FOR_DAYS` from today. `--revoked` and a file of OpenSSH
+/// public keys, one a line, among the rest, revokes those keys.
+fn newest(number: &str, toolchain: &str, launcher: &str, rest: &[&str]) -> Result<String, String> {
     let number = number.parse().map_err(|_| format!("`{number}` isn't a number"))?;
+    let (mut withdrawn, mut revoked) = (Vec::new(), Vec::new());
+    let mut words = rest.iter();
+    while let Some(word) = words.next() {
+        if *word == "--revoked" {
+            let file = words.next().ok_or("`--revoked` names no file of public keys")?;
+            let keys = String::from_utf8(read(file)?).map_err(|_| "the keys aren't text".to_owned())?;
+            revoked.extend(keys.lines().map(str::trim).filter(|line| !line.is_empty()).map(str::to_owned));
+        } else {
+            withdrawn.push((*word).to_owned());
+        }
+    }
     let newest = Newest {
         number,
         expires: Day::today().after(fennec_dist::newest::GOOD_FOR_DAYS),
         toolchain: toolchain.to_owned(),
         launcher: launcher.to_owned(),
-        withdrawn: withdrawn.iter().map(|version| (*version).to_owned()).collect(),
+        withdrawn,
+        revoked,
     };
-    // What's written reads back as itself, so each version given is one.
+    // What's written reads back as itself, so each version and key given is one.
     let text = newest.write();
     Newest::parse(&text)?;
     Ok(text)

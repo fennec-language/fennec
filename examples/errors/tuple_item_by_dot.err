@@ -1,0 +1,8 @@
+error: a tuple's items are read with brackets, not `.1`
+ --> examples/errors/tuple_item_by_dot.fen:3:22
+  |
+3 |     stdout.print(pair.1)
+  |                      ^^
+  |
+  = help: write `pair[1]`, or unpack it into a name for each item
+  = change: write `[1]`

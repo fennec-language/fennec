@@ -1,5 +1,4 @@
-//! `std.net`: the network, through the `Net` capability, which `main` names like `Fs`. Its
-//! types are declared in Fennec, and the methods that reach the network are written in Rust.
+//! `std.net`: the network, through the `Net` capability, which `main` names like `Fs`.
 
 use super::Module;
 

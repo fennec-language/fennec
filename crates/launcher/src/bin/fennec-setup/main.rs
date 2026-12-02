@@ -18,7 +18,8 @@
 //!                                       `target/release`, as `<name>`: `fennec = "dev"` in a kit
 //! fennec update [--latest]              pins the kit to the version kit.toml asks for, or the newest,
 //!                                       then has that toolchain pin the kit's dependencies
-//! fennec --latest                       the newest release, the only thing that asks
+//! fennec --latest                       the newest release, as the release keys say in `newest`,
+//!                                       the only thing that asks
 //! fennec self update                    replaces this launcher with the newest launcher release,
 //!                                       which two of the release keys have to have signed
 //! fennec self version                   this launcher's version, which the install scripts ask so
@@ -164,6 +165,11 @@ fn list(launcher: &Launcher, here: &Path) {
         }
         if this_kit.as_deref() == Some(name) {
             marks.push("this kit");
+        }
+        // Taken back by the release keys, as the `newest` read last says: it's installed, but
+        // isn't run.
+        if launcher.withdrawn(name) {
+            marks.push("withdrawn");
         }
         if marks.is_empty() { String::new() } else { format!(" ({})", marks.join(", ")) }
     };

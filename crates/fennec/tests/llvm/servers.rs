@@ -191,6 +191,246 @@ fn a_server_on_the_plain_runtime_serving_until_signals_stops_when_asked() -> std
     Ok(())
 }
 
+/// A server that prints a line of 1,000 bytes for each client that says "print", and answers every
+/// line with how many ticks its ticker has made. The ticker prints nothing.
+#[cfg(unix)]
+const PRINTS_AND_TICKS: &str = r#"from std.concurrent import Crashed
+from std.net import Connection, NetError
+
+struct Ticks:
+    made = 0
+
+def ticks(clock: Clock, made: shared Ticks):
+    while True:
+        clock.sleep(5ms)
+        lock made as ref current:
+            current.made += 1
+
+def round(conn: Connection, made: shared Ticks, stdout: Stdout, line: str) fails NetError:
+    for asked in conn.lines()?:
+        if asked == "print":
+            stdout.print(line)
+        now = lock made as ref current:
+            current.made
+        conn.write(f"{now}\n")?
+
+def main(net: Net, clock: Clock, signals: Signals, stdout: Stdout, stderr: Stderr) fails NetError | Crashed | IoError:
+    mut line = ""
+    for _ in range(100):
+        line += "0123456789"
+    shared made = Ticks()
+    with net.listen(0)? as server:
+        server.stop_on(signals, grace=1s)
+        stderr.write_line(f"{server.port}")?
+        with launch(() => ticks(clock, made=made), stop_after=1s)?:
+            for conn in parallel(server):
+                round(conn, made=made, stdout=stdout, line=line) except why:
+                    stdout.print(f"dropped: {why}")
+                    continue
+"#;
+
+/// A connection to `port` that says `asked`, and the count of ticks it's answered with, or `None`
+/// if it isn't answered within `within`.
+#[cfg(unix)]
+fn ticks_said(port: u16, asked: &str, within: std::time::Duration) -> std::io::Result<Option<u64>> {
+    use std::io::{BufRead, Write};
+    let mut stream = std::net::TcpStream::connect(("127.0.0.1", port))?;
+    stream.set_read_timeout(Some(within))?;
+    stream.write_all(format!("{asked}\n").as_bytes())?;
+    let mut said = String::new();
+    match std::io::BufReader::new(stream).read_line(&mut said) {
+        Ok(_) => Ok(said.trim().parse().ok()),
+        Err(err) if matches!(err.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => {
+            Ok(None)
+        }
+        Err(err) => Err(err),
+    }
+}
+
+/// The server on `port` is still ticking, as one that doesn't print sees it: two counts it answers
+/// with, the second higher.
+#[cfg(unix)]
+fn still_ticking(port: u16, when: &str) -> std::io::Result<()> {
+    let within = crate::executables::WALL_DEADLINE;
+    let first = ticks_said(port, "tick", within)?;
+    assert!(first.is_some(), "a client that doesn't print wasn't answered {when}");
+    let started = std::time::Instant::now();
+    loop {
+        if ticks_said(port, "tick", within)? > first {
+            return Ok(());
+        }
+        assert!(started.elapsed() < within, "the ticks stopped {when}");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
+/// A server printing as it serves, with its standard output a pipe nobody reads, keeps serving and
+/// ticking (#2919), on one worker and on four. When each thread wrote what it printed itself, the
+/// first write to find the pipe full held standard output, and every thread that had printed
+/// stopped at its next wait: with one worker, the 65th client was never answered. Now the lines
+/// wait in standard output's queue, and only once a megabyte is waiting does a task that prints
+/// wait for room. It parks, so its worker goes on: the ticker and a client that doesn't print are
+/// still served, on the one worker too.
+#[cfg(unix)]
+#[test]
+fn a_server_whose_output_nobody_reads_keeps_serving_and_ticking() -> std::io::Result<()> {
+    use std::io::{BufRead, Read, Write};
+    if !ready() {
+        return Ok(());
+    }
+    assert!(crate::executables::threads_runtime_built(), "couldn't build the runtime with threads");
+    let dir = folder("output_nobody_reads")?;
+    let program = dir.join("serve.fen");
+    std::fs::write(&program, PRINTS_AND_TICKS)?;
+    let executable = dir.join("serve");
+    let built = crate::executables::fennec_command()
+        .args(["build", "--llvm", &program.to_string_lossy(), "-o", &executable.to_string_lossy()])
+        .env("FENNEC_HOME", &dir)
+        .env("FENNEC_THREADS_RUNTIME", "1")
+        .output_before(FENNEC_DEADLINE)?;
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+    for threads in ["1", "4"] {
+        let mut server = Running(
+            Command::new(&executable)
+                .env("FENNEC_THREADS", threads)
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::piped())
+                .spawn()?,
+        );
+        // Standard output is never read, only kept open.
+        let _unread = server.0.stdout.take();
+        let mut said = std::io::BufReader::new(server.0.stderr.take().ok_or(std::io::ErrorKind::BrokenPipe)?);
+        let mut port = String::new();
+        said.read_line(&mut port)?;
+        let port: u16 = port.trim().parse().map_err(|_| std::io::ErrorKind::InvalidData)?;
+        // 1,050 lines of 1,000 bytes: well past what the pipe holds, all answered. A pipe holds
+        // 64 KB, so about a megabyte is now waiting in the queue.
+        for client in 0..1050 {
+            let answered = ticks_said(port, "print", crate::executables::WALL_DEADLINE)?;
+            assert!(answered.is_some(), "client {client} on {threads} threads wasn't answered");
+        }
+        still_ticking(port, &format!("with nothing read, on {threads} threads"))?;
+        // Past a megabyte, what prints waits for room, and nothing else does.
+        let mut printing = Vec::new();
+        for _ in 0..150 {
+            let mut stream = std::net::TcpStream::connect(("127.0.0.1", port))?;
+            stream.write_all(b"print\n")?;
+            printing.push(stream);
+        }
+        still_ticking(port, &format!("past a megabyte waiting, on {threads} threads"))?;
+        let mut answered = 0;
+        for stream in &mut printing {
+            stream.set_read_timeout(Some(std::time::Duration::from_millis(10)))?;
+            let mut heard = [0_u8; 32];
+            if stream.read(&mut heard).is_ok_and(|read| read > 0) {
+                answered += 1;
+            }
+        }
+        assert!(answered < printing.len(), "nothing that printed waited for room, on {threads} threads");
+        // It can't end with its output unread, as the rest waits to be written: `Running` kills it.
+        drop(server);
+    }
+    std::fs::remove_dir_all(&dir)?;
+    Ok(())
+}
+
+/// Prints 3,000 lines of 100 bytes from `main` and from a task, then ends as its argument says:
+/// `end` returns, `fail` fails, and `serve` serves until it's asked to stop.
+#[cfg(unix)]
+const PRINTS_THEN_ENDS: &str = r#"from std.concurrent import Crashed
+from std.net import NetError
+
+error Boom:
+    why: str
+
+def prints(stdout: Stdout, who: str):
+    mut pad = ""
+    for _ in range(8):
+        pad += "0123456789"
+    for at in range(1500):
+        stdout.print(f"{who} {at + 10000} {pad}")
+
+def main(net: Net, signals: Signals, args: Args, stdout: Stdout, stderr: Stderr) fails Boom | NetError | Crashed | IoError:
+    with launch(() => prints(stdout, who="task"))?:
+        prints(stdout, who="main")
+    if args[0] == "fail":
+        fail Boom(why="the end")
+    if args[0] == "serve":
+        with net.listen(0)? as server:
+            server.stop_on(signals, grace=1s)
+            stderr.write_line(f"{server.port}")?
+            for conn in parallel(server):
+                conn.write("hi\n") except why:
+                    stderr.write_line(f"{why}")?
+                    continue
+    stdout.print("last")
+"#;
+
+/// Everything a program printed comes out, in order, however it ends: returning, failing, and
+/// asked to stop with SIGTERM (#2919). Its reader waits a second before it reads, so most of the
+/// 300 KB is still in standard output's queue as the program ends, and the end writes it all
+/// before its last line or its error.
+#[cfg(unix)]
+#[test]
+fn everything_printed_comes_out_in_order_however_a_program_ends() -> std::io::Result<()> {
+    use std::io::{BufRead, Read};
+    if !ready() {
+        return Ok(());
+    }
+    assert!(crate::executables::threads_runtime_built(), "couldn't build the runtime with threads");
+    let dir = folder("printed_then_ends")?;
+    let program = dir.join("ends.fen");
+    std::fs::write(&program, PRINTS_THEN_ENDS)?;
+    let executable = dir.join("ends");
+    let built = crate::executables::fennec_command()
+        .args(["build", "--llvm", &program.to_string_lossy(), "-o", &executable.to_string_lossy()])
+        .env("FENNEC_HOME", &dir)
+        .env("FENNEC_THREADS_RUNTIME", "1")
+        .output_before(FENNEC_DEADLINE)?;
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+    let pad = "0123456789".repeat(8);
+    let printed = |who: &str| (10_000..11_500).map(|at| format!("{who} {at} {pad}")).collect::<Vec<_>>();
+    for (how, last, code) in [("end", "last", 0), ("fail", "", 1), ("serve", "last", 0)] {
+        let mut ending = Running(
+            Command::new(&executable)
+                .arg(how)
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::piped())
+                .spawn()?,
+        );
+        let mut out = ending.0.stdout.take().ok_or(std::io::ErrorKind::BrokenPipe)?;
+        let mut err = std::io::BufReader::new(ending.0.stderr.take().ok_or(std::io::ErrorKind::BrokenPipe)?);
+        if how == "serve" {
+            let mut port = String::new();
+            err.read_line(&mut port)?;
+            let port: u16 = port.trim().parse().map_err(|_| std::io::ErrorKind::InvalidData)?;
+            let mut hi = [0_u8; 3];
+            connected(port)?.read_exact(&mut hi)?;
+            terminate(&ending)?;
+        }
+        std::thread::sleep(std::time::Duration::from_secs(1));
+        let mut written = String::new();
+        out.read_to_string(&mut written)?;
+        let mut said = String::new();
+        err.read_to_string(&mut said)?;
+        assert_eq!(ending.0.wait()?.code(), Some(code), "{how}: {said}");
+        let lines: Vec<&str> = written.lines().collect();
+        for who in ["main", "task"] {
+            let theirs: Vec<&str> = lines.iter().copied().filter(|line| line.starts_with(who)).collect();
+            assert_eq!(theirs, printed(who), "{how}: {who}'s lines");
+        }
+        if last.is_empty() {
+            assert_eq!(lines.len(), 3000, "{how}");
+            assert!(said.contains("Boom"), "{how}: {said}");
+        } else {
+            assert_eq!(lines.last().copied(), Some(last), "{how}");
+            assert_eq!(lines.len(), 3001, "{how}");
+        }
+    }
+    std::fs::remove_dir_all(&dir)?;
+    Ok(())
+}
+
 /// What the next test builds: everything `std.postgres` does, against the server
 /// `FENNEC_TEST_POSTGRES` names, or, with none, against a port nothing listens on.
 const POSTGRES_SERVER: &str = r#"from std import postgres

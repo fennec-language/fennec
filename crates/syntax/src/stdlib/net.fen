@@ -100,8 +100,13 @@ export struct Certificate:
 
 ## One end of a TCP connection. Its methods: `read(n)` gives up to `n` bytes,
 ## or empty bytes once the other side is done; `read_line()` gives the next line without its
-## ending, or `None` at the end; `write(data)` sends `bytes` or a `str`; and `close()`. Reads
-## wait as long as it takes, unless given `timeout=`.
+## ending, or `None` at the end; `write(data)` sends `bytes` or a `str`; and `close()`.
+##
+## A connection a server took, which anyone who can reach the server can send to, waits at most
+## 5 minutes for each read, and fails `.TimedOut` after that, and a line on it holds at most 64 KiB,
+## its ending included. A client's connection waits as long as it takes and holds a line to
+## 1 MiB. `timeout=` on a read and `max_line=` on `read_line` say otherwise for either, as in
+## `conn.read_line(timeout=30s, max_line=1024)`.
 ##
 ## Tasks writing to one connection at once each have their `write` arrive whole only when it
 ## goes out in one piece, as a line does, with room in the socket's buffer: bigger writes can
@@ -120,10 +125,11 @@ export shared Connection:
         out.write(f"Connection(#{self._label})")
 
     ## Each line it's sent, until the other side is done. A failure of the connection fails the
-    ## loop, rather than looking like the end.
-    def lines(self) -> Iterator[str] fails NetError:
+    ## loop, rather than looking like the end. Each line waits as `read_line` does, or at most
+    ## `timeout` when it's given.
+    def lines(self, timeout: Duration? = None) -> Iterator[str] fails NetError:
         while True:
-            line = self.read_line()?
+            line = line_within(self, timeout)?
             if line is None: return
             yield line
 
@@ -1158,6 +1164,11 @@ def status_line(status: int) -> str:
 def accepted(server: Server, timeout: Duration?) -> Connection fails NetError:
     if timeout is None: return server._accept()?
     return server._accept(timeout=timeout)?
+
+## A connection's next line, waiting up to `timeout` when there's one.
+def line_within(conn: Connection, timeout: Duration?) -> str? fails NetError:
+    if timeout is None: return conn.read_line()?
+    return conn.read_line(timeout=timeout)?
 
 ## A server listening on `port`, with TLS when there's a certificate.
 def listened(net: Net, port: int, tls: Certificate?) -> Server fails NetError:

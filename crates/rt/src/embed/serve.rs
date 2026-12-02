@@ -439,14 +439,14 @@ impl Conn {
     }
 
     /// How long a read given `timeout` waits: no longer than what's left before every read has to
-    /// be done by.
+    /// be done by, and with no `timeout`, `SERVED_READ_WAIT`, as a server's connection waits.
     fn read_until(&self, timeout: Option<Duration>) -> Until {
         let reads_by = *locked(&self.reads_by);
         match reads_by {
             Some((by, whole)) if timeout.is_none_or(|timeout| Instant::now() + timeout > by) => {
                 Until { timeout: Some(whole), deadline: Some(by) }
             }
-            _ => Until::after(timeout),
+            _ => Until::after(Some(timeout.unwrap_or(crate::stdlib::net::SERVED_READ_WAIT))),
         }
     }
 
@@ -477,26 +477,22 @@ impl Conn {
         }
     }
 
-    /// The next line, without its line ending, or `None` at the end.
+    /// The next line, without its line ending, or `None` at the end. A line past
+    /// `SERVED_LINE_BYTES`, its ending included, fails.
     pub fn read_line(&self, timeout: Option<Duration>) -> Result<Option<Vec<u8>>, Failure> {
-        self.read_line_crlf(timeout, false)
+        self.read_line_within(timeout, false, crate::stdlib::net::SERVED_LINE_BYTES)
     }
 
-    /// `read_line`, which with `crlf` fails on a line ended by a bare `\n`.
-    pub fn read_line_crlf(&self, timeout: Option<Duration>, crlf: bool) -> Result<Option<Vec<u8>>, Failure> {
-        self.read_line_within(timeout, crlf, crate::stdlib::net::MOST_LINE_BYTES)
-    }
-
-    /// `read_line_crlf`, failing as too long once the line, with its ending, is past `most` bytes or
-    /// `MOST_LINE_BYTES`, whichever is fewer: a request's head reads each line with what's left of
-    /// its room, so a line with no end is refused there, not held to a mebibyte first.
+    /// `read_line`, which with `crlf` fails on a line ended by a bare `\n`, and fails as too long
+    /// once the line, with its ending, is past `most` bytes: a request's head reads each line with
+    /// what's left of its room, so a line with no end is refused there, not held to the most a line
+    /// may hold first.
     pub fn read_line_within(
         &self,
         timeout: Option<Duration>,
         crlf: bool,
         most: usize,
     ) -> Result<Option<Vec<u8>>, Failure> {
-        let most = most.min(crate::stdlib::net::MOST_LINE_BYTES);
         let until = self.read_until(timeout);
         // Where in what's held the newline hasn't been looked for yet, so each byte is looked at
         // once however slowly the line comes: unless another reader has taken some since, when
@@ -519,13 +515,13 @@ impl Conn {
                 .position(|byte| *byte == b'\n')
                 .map(|at| from + at);
             if found.is_none() && ahead.len() > most {
-                return Err(Failure::Other(crate::stdlib::net::line_too_long()));
+                return Err(Failure::Other(crate::stdlib::net::line_too_long(most)));
             }
             if let Some(end) = found {
                 let mut line: Vec<u8> = ahead.drain(..=end).collect();
                 self.taken.fetch_add(1, Ordering::Relaxed);
                 drop(ahead);
-                if let Some(why) = crate::stdlib::net::line_refused(&line, crlf) {
+                if let Some(why) = crate::stdlib::net::line_refused(&line, crlf, most) {
                     return Err(Failure::Other(why));
                 }
                 line.pop();

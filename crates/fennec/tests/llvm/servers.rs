@@ -3230,6 +3230,83 @@ def main(net: Net, stdout: Stdout) fails NetError:
     Ok(())
 }
 
+/// A connection a server took holds a line to 64 KiB, its ending included, unless `max_line=` lets
+/// it hold more, and a read given `timeout=` gives up then, on both runtimes: a client can't hold a
+/// round, or its memory, for good. Given no `timeout=`, a read there waits 5 minutes, which
+/// `net::tests::a_servers_connection_waits_a_while_and_holds_a_shorter_line` holds to. From the
+/// HTTP server limits audit (#2999).
+#[test]
+fn a_servers_connection_holds_a_line_to_64_kib_unless_told_otherwise() -> std::io::Result<()> {
+    use std::io::{BufRead as _, Write as _};
+    if !ready() || !crate::executables::threads_runtime_built() {
+        return Ok(());
+    }
+    let source = "from std.net import NetError
+
+## How long the line read was, or why it failed.
+def answer(read: () -> str? fails NetError) -> str:
+    line = read() except why:
+        return why.message()
+    text = line else \"\"
+    return str(len(text))
+
+def main(net: Net, stdout: Stdout) fails NetError:
+    with net.listen(0)? as server:
+        stdout.print(server.port)
+        for conn in parallel(server):
+            asked = conn.read_line()? else \"\"
+            mut said = \"\"
+            if asked == \"raised\":
+                said = answer(() => conn.read_line(max_line=65537)?)
+            elif asked == \"quick\":
+                said = answer(() => conn.read_line(timeout=50ms)?)
+            else:
+                said = answer(() => conn.read_line()?)
+            conn.write(f\"{said}\\n\")?
+";
+    let long = format!("{}\n", "x".repeat(65_536));
+    for threads in ["0", "1"] {
+        let dir = folder(&format!("served_line_cap_{threads}"))?;
+        let program = dir.join("lines.fen");
+        std::fs::write(&program, source)?;
+        let executable = dir.join("lines");
+        let built = crate::executables::fennec_command()
+            .args(["build", "--llvm", &program.to_string_lossy(), "-o", &executable.to_string_lossy()])
+            .env("FENNEC_HOME", &dir)
+            .env("FENNEC_THREADS_RUNTIME", threads)
+            .output_before(FENNEC_DEADLINE)?;
+        assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+        let mut server = Running(
+            Command::new(&executable)
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::null())
+                .spawn()?,
+        );
+        let port: u16 = server.first_line()?.trim().parse().map_err(|_| std::io::ErrorKind::InvalidData)?;
+        // What the server answers `asked` and then `sent` with, the connection left open.
+        let ask = |asked: &str, sent: &[u8]| -> std::io::Result<String> {
+            let mut stream = std::net::TcpStream::connect(("127.0.0.1", port))?;
+            stream.set_read_timeout(Some(crate::executables::WALL_DEADLINE))?;
+            stream.write_all(format!("{asked}\n").as_bytes())?;
+            stream.write_all(sent)?;
+            let mut back = String::new();
+            let _ = std::io::BufReader::new(stream).read_line(&mut back);
+            Ok(back)
+        };
+        assert_eq!(
+            ask("plain", long.as_bytes())?,
+            "a line was longer than 65536 bytes\n",
+            "threads {threads}"
+        );
+        assert_eq!(ask("raised", long.as_bytes())?, "65536\n", "threads {threads}");
+        assert_eq!(ask("plain", b"short\n")?, "5\n", "threads {threads}");
+        assert_eq!(ask("quick", b"")?, "gave up after 0.05s\n", "threads {threads}");
+        drop(server);
+        std::fs::remove_dir_all(&dir)?;
+    }
+    Ok(())
+}
+
 /// A server can be stopped from inside its program, each way there is. Served from a launched
 /// task, nothing could end it: closing it did nothing, as its listener is with its workers while
 /// it's served and not among the open sockets, and a task told to stop while it served went on

@@ -366,7 +366,7 @@ from std.net import Connection, NetError
 
 ## Sends back each line a client sends, until it hangs up.
 def echo(conn: Connection) fails NetError:
-    for line in conn.lines()?:
+    for line in conn.lines(timeout=30s)?:
         conn.write(f"{line}\n")?
 
 def main(net: Net, stdout: Stdout):
@@ -378,7 +378,7 @@ def main(net: Net, stdout: Stdout):
                 stdout.print(f"a connection ended early: {why}")
 ```
 
-A crash in one connection's task ends only that task, and the server keeps serving.
+A crash in one connection's task ends only that task, and the server keeps serving. A client quiet for 30 seconds fails its loop with `.TimedOut`. Without `timeout=`, each read on a server's connection waits at most 5 minutes, and a line holds at most 64 KiB unless `read_line`'s `max_line=` says otherwise.
 
 When a block fails, the lines after it don't run, and that's also true of a `with launch` block. So a round's cleanup, written after the block, is skipped exactly when a client hangs up mid-write. There's no `finally`. Put the cleanup in a `with` of your own: the lines after `lend` run when the caller's block ends well, and `lend x except:` runs when it fails:
 
@@ -400,7 +400,7 @@ def present(here: shared set[str], peer: str) -> with str:
 ## Sends back each line a client sends, with how many clients are here.
 def echo(conn: Connection, here: shared set[str]) fails NetError:
     with present(here, conn.peer) as peer:
-        for line in conn.lines()?:
+        for line in conn.lines(timeout=30s)?:
             mut count = 0
             lock here as peers:
                 count = len(peers)

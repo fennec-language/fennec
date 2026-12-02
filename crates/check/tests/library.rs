@@ -794,6 +794,25 @@ fn a_connection_reads_lines_ending_in_crlf_and_writes_with_a_timeout() {
     assert!(fennec_check::check(&module).is_err());
 }
 
+/// `read_line` takes `max_line=`, the most bytes a line may hold, as an int, in any order beside
+/// its other named arguments, and `lines` takes `timeout=`. Nothing else reads with `max_line=`.
+#[test]
+fn a_connections_line_takes_the_most_it_may_hold() {
+    let good = "from std.net import Connection, NetError\n\n\
+        def use(conn: Connection) fails NetError:\n    \
+        _ = conn.read_line(max_line=1024)?\n    _ = conn.read_line(crlf=True, max_line=1024, timeout=1s)?\n    \
+        _ = conn.read_line(max_line=1024, crlf=True)?\n    for line in conn.lines(timeout=1s)?:\n        pass\n";
+    let module = fennec_syntax::parse(good).unwrap();
+    assert_eq!(fennec_check::check(&module).err(), None);
+    for bad in ["conn.read_line(max_line=\"a\")?", "conn.read(4, max_line=1024)?"] {
+        let source = format!(
+            "from std.net import Connection, NetError\n\ndef use(conn: Connection) fails NetError:\n    _ = {bad}\n"
+        );
+        let module = fennec_syntax::parse(&source).unwrap();
+        assert!(fennec_check::check(&module).is_err(), "{bad}");
+    }
+}
+
 /// The handlers the route tests give a router: by the `Request`, then a route's parameters by name.
 const HANDLERS: &str = "from std.net import Router, Request, Response\n\nerror Nope:\n    why: str\n\n\
     def show(request: Request, id: int) -> Response:\n    return Response(status=200)\n\n\

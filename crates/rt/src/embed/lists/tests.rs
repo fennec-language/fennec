@@ -220,6 +220,16 @@ fn extending_a_buffer_holds_what_the_other_one_holds_too() {
     assert!(failure.is_some_and(|failure| failure.message == "can't insert at 9 in a Buffer of length 3"));
 }
 
+/// `insert` counts a negative place from the end, as `[]` does: `-1` goes before the last item,
+/// and `-len` before the first. Past either end it's refused (#2825).
+#[test]
+fn insert_counts_a_negative_place_from_the_end() {
+    let places: Vec<Option<u64>> = [-4, -3, -1, 0, 3, 4].map(|at| super::inserting_at(at, 3)).into();
+    assert_eq!(places, [None, Some(0), Some(2), Some(0), Some(3), None]);
+    assert_eq!(super::inserting_at(-1, 0), None);
+    assert_eq!(super::inserting_at(i64::MIN, 3), None);
+}
+
 #[test]
 fn a_list_of_items_with_no_fields_reads_back_with_every_item() {
     let empty = Rc::new(Element::Struct { name: Rc::from("Empty"), fields: Vec::new() });

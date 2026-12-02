@@ -446,6 +446,10 @@ impl Parser {
                 let span = expr.span.to(self.expect_p(Punct::RParen)?);
                 Expr { kind: ExprKind::Call { callee: Box::new(expr), args }, span }
             } else if self.eat_p(Punct::Dot) {
+                // `pair.1`, as some languages read a tuple's item: Fennec reads it with brackets.
+                if let Tok::Int(at) = self.peek().clone() {
+                    return Err(tuple_item_by_dot(&expr, at, self.prev_span().to(self.span())));
+                }
                 let name = self.field_name("a name after `.`")?;
                 let span = expr.span.to(self.prev_span());
                 Expr { kind: ExprKind::Attr { object: Box::new(expr), name, optional: false }, span }
@@ -810,4 +814,14 @@ fn python_unpacking(star: &Tok, span: Span) -> Diagnostic {
     Diagnostic::new("Fennec doesn't unpack with `*`", span).with_help(
         "take the parts by place, as `first = items[0]` and `rest = items[1:]`, or pass the list itself",
     )
+}
+
+/// `pair.1`: a tuple's item is read with brackets, so the help and the change say `pair[1]`.
+/// `written` is the `.1`.
+fn tuple_item_by_dot(object: &Expr, at: i64, written: Span) -> Diagnostic {
+    let read = crate::modules::short_text(object)
+        .map_or_else(|| format!("[{at}]"), |object| format!("{object}[{at}]"));
+    Diagnostic::new(format!("a tuple's items are read with brackets, not `.{at}`"), written)
+        .with_help(format!("write `{read}`, or unpack it into a name for each item"))
+        .with_hint(format!("write `[{at}]`"), written, format!("[{at}]"))
 }

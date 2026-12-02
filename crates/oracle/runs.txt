@@ -80,6 +80,7 @@ interfaces.fen
 json.fen
 json_annotations.fen
 json_collections.fen
+json_empty_structs.fen
 json_enums.fen
 json_hostile.fen
 json_ids.fen

@@ -653,6 +653,62 @@ fn real_tests_run_through_llvm() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// A real test that runs past its limit is stopped, failing with why it likely didn't end, and the
+/// tests after it run: one waiting on a launched server held `fennec test --real` for good
+/// (fennec#2916). Here the limit is a second and the test sleeps a minute.
+#[test]
+fn a_real_test_that_never_ends_is_stopped_and_the_rest_run() {
+    use crate::executables::Within as _;
+    if !llvm_ready_for_run() {
+        return;
+    }
+    let dir = scratch("real-never-ends").unwrap();
+    let source = "test \"waits\"(clock: Clock):\n    clock.sleep(60s)\n\n\
+         test \"after it\"(stdout: Stdout):\n    stdout.print(\"still ran\")\n";
+    let path = dir.join("waits.fen");
+    std::fs::write(&path, source).unwrap();
+    let started = std::time::Instant::now();
+    let ran = crate::executables::fennec_command()
+        .args(["test", "--real", path.to_str().unwrap()])
+        .env("FENNEC_REAL_TEST_LIMIT", "1")
+        .output_within()
+        .unwrap();
+    let said = text(&ran.stderr);
+    assert!(!ran.status.success(), "{said}");
+    assert!(said.contains("this test ran past its limit of 1 s without ending, so it was stopped"), "{said}");
+    assert!(said.contains("needs `stop_after=`"), "{said}");
+    assert!(text(&ran.stdout).contains("still ran\n"), "{}", text(&ran.stdout));
+    assert!(started.elapsed() < std::time::Duration::from_secs(50), "it waited for the sleep");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// A request to the test's own server, on its fake `Net`, says that server can't answer it and to
+/// call the handler, and the failure is shown in the test's own file, where it came from inside a
+/// `with` block, not past the end of another (fennec#2916).
+#[test]
+fn a_request_to_the_tests_own_server_says_to_call_its_handler() {
+    if !llvm_ready_for_run() {
+        return;
+    }
+    let dir = scratch("own-server").unwrap();
+    let source = "test \"asks its own server\"(net: Net):\n    with net.listen(28499)? as server:\n        \
+         got = net.get(\"http://localhost:28499/notes\")?\n        assert got.status == server.port\n";
+    let path = dir.join("own.fen");
+    std::fs::write(&path, source).unwrap();
+    let ran = fennec(&["test", path.to_str().unwrap()], "").unwrap();
+    let said = text(&ran.stderr);
+    assert!(!ran.status.success(), "{said}");
+    assert!(
+        said.contains(
+            "is for the test's own server on port 28499, which can't answer it while the test waits"
+        ),
+        "{said}"
+    );
+    assert!(said.contains("test a server by calling its handler"), "{said}");
+    assert!(said.contains("own.fen:1:1"), "{said}");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// A standard library type's default, like `Response`'s `headers = dict[str, str]()`, works in a
 /// test that doesn't run through LLVM: here the file's other test reaches what LLVM can't build
 /// yet, so both go another way, and with `--real` too.
@@ -1641,12 +1697,21 @@ fn the_references_are_written_and_a_stale_decision_fails() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// The tour's samples that don't run yet, each by a line of it and the issue it waits on. Each is
+/// held to failing, so one that starts running is taken off.
+const TOUR_SAMPLES_WAITING: &[(&str, u32)] = &[(r#"scores.get("red").get("vex") else 0"#, 2913)];
+
 /// The tour says every sample not marked planned compiles, so each one is checked as it's shown.
+/// One with a `main` is run too, where LLVM is here, and has to end well with nothing for the
+/// linter to fail on: a reader runs what the page shows. A server, which listens until it's
+/// stopped, is only checked.
 #[test]
-fn every_tour_sample_not_marked_planned_compiles() {
+fn every_tour_sample_not_marked_planned_compiles_and_each_main_runs() {
     let tour = std::fs::read_to_string(repo().join("site/src/pages/tour.md")).unwrap();
     let dir = scratch("tour").unwrap();
+    let runs = crate::llvm::ready();
     let mut checked = 0;
+    let mut ran = 0;
     let mut lines = tour.lines().enumerate();
     while let Some((at, line)) = lines.next() {
         let Some(info) = line.strip_prefix("```fennec") else { continue };
@@ -1665,9 +1730,35 @@ fn every_tour_sample_not_marked_planned_compiles() {
             text(&output.stderr)
         );
         checked += 1;
+        let has_main = sample.iter().any(|line| line.starts_with("def main("));
+        if !runs || !has_main || sample.iter().any(|line| line.contains("net.listen(")) {
+            continue;
+        }
+        let output = fennec_in(&dir, &["run", "--no-test", &name], "").unwrap();
+        let said = text(&output.stderr);
+        let waiting = TOUR_SAMPLES_WAITING
+            .iter()
+            .find(|(shown, _)| sample.iter().any(|line| line.contains(shown)))
+            .map(|(_, issue)| issue);
+        if let Some(issue) = waiting {
+            assert!(
+                !output.status.success(),
+                "the tour's sample at line {} runs now: take #{issue} off TOUR_SAMPLES_WAITING",
+                at + 2
+            );
+            continue;
+        }
+        assert!(output.status.success(), "the tour's sample at line {} doesn't run:\n{said}", at + 2);
+        assert!(
+            !said.contains("(`fennec lint` fails on this)"),
+            "the tour's sample at line {} has something the linter fails on:\n{said}",
+            at + 2
+        );
+        ran += 1;
     }
     std::fs::remove_dir_all(&dir).unwrap();
     assert!(checked > 30, "found only {checked} samples in the tour");
+    assert!(!runs || ran > 25, "ran only {ran} of the tour's samples");
 }
 
 /// The front page's program is the first Fennec most visitors read, and each other page of the
@@ -1828,7 +1919,8 @@ fn not_held<'a>(sample: &[&'a str], program: &[&str]) -> Option<&'a str> {
 /// The guide says every sample compiles and passes its tests on main. Each whole program is
 /// checked as it's shown. One whose fence names a file, as ```` ```fennec src/store.fen ````, is
 /// that file of Hoard, the kit the guide builds: they're put together, in order, as the kit, which
-/// is checked, and tested where LLVM is here. A fence marked `fragment` or `planned` is left out.
+/// is checked and linted, and tested where LLVM is here. A fence marked `fragment` or `planned` is
+/// left out.
 #[test]
 fn the_guides_samples_compile_and_its_kit_passes_its_tests() {
     let guide = std::fs::read_to_string(repo().join("docs/guide.md")).unwrap();
@@ -1877,6 +1969,10 @@ fn the_guides_samples_compile_and_its_kit_passes_its_tests() {
     }
     let checked = fennec_in(&kit, &["check"], "").unwrap();
     assert!(checked.status.success(), "the guide's kit doesn't compile:\n{}", text(&checked.stderr));
+    // The guide says a kit is done when `fennec lint` passes, so its own kit has to.
+    let linted = fennec_in(&kit, &["lint"], "").unwrap();
+    let said = text(&linted.stdout) + &text(&linted.stderr);
+    assert!(linted.status.success(), "the guide's kit fails `fennec lint`:\n{said}");
     if crate::llvm::ready() {
         let tested = fennec_in(&kit, &["test"], "").unwrap();
         assert!(tested.status.success(), "the guide's kit fails its tests:\n{}", text(&tested.stderr));

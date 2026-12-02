@@ -324,6 +324,8 @@ fn module_function(module: &str, name: &str) -> Option<Shape> {
         .lines()
         .rev()
         .skip_while(|line| line.trim().is_empty())
+        // An annotation between the doc and the declaration, as `@intrinsic`, is passed over.
+        .skip_while(|line| line.trim_start().starts_with('@'))
         .take_while(|line| line.trim_start().starts_with("##"))
         .map(|line| line.trim_start().trim_start_matches("##").trim())
         .collect();

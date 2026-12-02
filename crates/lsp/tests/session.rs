@@ -1027,6 +1027,12 @@ fn a_calls_unwritten_parameters_are_offered_and_its_signature_shown() {
     editor.change("src/main.fen", &loads);
     let help = editor.at("textDocument/signatureHelp", "src/main.fen", &loads, "loads[Fighter](", 15);
     assert!(signatures(&help).0.first().is_some_and(|label| label.starts_with("loads(")), "{help:?}");
+    // Its doc, above an `@intrinsic`, comes with it.
+    let doc = help
+        .get("signatures")
+        .and_then(Json::as_array)
+        .and_then(|all| all.first()?.at(&["documentation", "value"]).cloned());
+    assert!(doc.is_some(), "{help:?}");
 }
 
 #[test]

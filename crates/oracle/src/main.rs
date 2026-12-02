@@ -57,13 +57,9 @@ fn main() -> ExitCode {
     match words.as_slice() {
         ["run", "--verdict", file, path, given @ ..] => run(path, given, Some(file)),
         ["run", path, given @ ..] => run(path, given, None),
-        ["compare", rest @ ..] => match compare_args(rest) {
-            Some((path, fennec, verdict)) => compare(path, fennec, verdict),
-            None => {
-                say_err(USAGE);
-                ExitCode::from(2)
-            }
-        },
+        ["compare", rest @ ..] if let Some((path, fennec, verdict)) = compare_args(rest) => {
+            compare(path, fennec, verdict)
+        }
         ["coverage"] => coverage("examples"),
         ["coverage", dir] => coverage(dir),
         _ => {

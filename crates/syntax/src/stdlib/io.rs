@@ -1,6 +1,6 @@
 //! `std.io`: standard output, input and error, the capabilities a program talks to its terminal
-//! through, whose methods are written in Rust; and, written in Fennec, the `Writer` and `Reader`
-//! interfaces any stream of bytes has, with `MemoryStream`, one in memory.
+//! through, and the `Writer` and `Reader` interfaces any stream of bytes has, with `MemoryStream`,
+//! one in memory.
 
 use super::Module;
 

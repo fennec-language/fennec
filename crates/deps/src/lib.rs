@@ -2,8 +2,10 @@
 //!
 //! `kit.lock` pins each kit from git by the hash of its files, and nothing changes it but
 //! `fennec update`. Fetching a kit runs nothing of it (see `git.rs`): a kit has no install or build
-//! scripts. A fetched kit is kept whole in the store, `~/.fennec/kits/<hash>/`, written once and
-//! renamed into place, so the network is only needed when a kit pinned isn't there yet.
+//! scripts. A fetched kit is kept whole in the store, `~/.fennec/kits/<entry>/`, written once and
+//! renamed into place, so the network is only needed when a kit pinned isn't there yet. An entry
+//! is named by the hash of the address, commit and folder it was fetched from with its files'
+//! hash, so a kit fetched for one address is never found for a `kit.lock` line naming another.
 //!
 //! A kit from a path isn't pinned: it's work in progress, like an engine beside a game, and a pin
 //! would break at every save. A kit with path dependencies can't be published to the Den, so they
@@ -41,6 +43,23 @@ pub fn hash_of(files: &Files) -> Hash {
     hasher.finalize()
 }
 
+/// The name of a kit's entry in the store: the hash of the address, commit and folder it was
+/// fetched from, with its files' hash. Its files alone would name it for any address: a
+/// `kit.lock` line naming the reviewed repository, with another kit's hash, would find that kit
+/// and hand it what the reviewed one holds (#2809).
+fn entry_of(pin: &Pin) -> Hash {
+    let mut hasher = fennec_blake3::Hasher::new();
+    hasher.update(b"fennec kit entry 1\n");
+    for part in [pin.url.as_str(), pin.commit.as_str(), pin.folder.as_deref().unwrap_or_default()] {
+        hasher.update(&(part.len() as u64).to_le_bytes());
+        hasher.update(part.as_bytes());
+    }
+    // A folder named "" and none at all are told apart.
+    hasher.update(&[u8::from(pin.folder.is_some())]);
+    hasher.update(pin.hash.as_bytes());
+    hasher.finalize()
+}
+
 /// Two of these paths that a Mac or Windows would take as one, as `src/A.fen` and `src/a.fen`, or
 /// `src/Shapes/box.fen` and `src/shapes/ball.fen`, whose folders would merge: any two that differ
 /// only by case, in the file's name or a folder's.
@@ -61,6 +80,88 @@ pub(crate) fn same_but_for_case<'p>(paths: impl Iterator<Item = &'p str>) -> Opt
         }
     }
     None
+}
+
+/// A file beside a fetch's scratch folder, `work`, locked for as long as the fetch goes on.
+fn held_while_fetching(work: &Path) -> Result<std::fs::File, String> {
+    let at = work.with_extension("held");
+    if let Some(folder) = at.parent() {
+        std::fs::create_dir_all(folder)
+            .map_err(|err| format!("couldn't make {}: {err}", folder.display()))?;
+    }
+    let file = std::fs::File::create(&at).map_err(|err| format!("couldn't make {}: {err}", at.display()))?;
+    file.lock().map_err(|err| format!("couldn't hold {}: {err}", at.display()))?;
+    Ok(file)
+}
+
+/// How old a fetch's scratch folder with nothing held beside it is before it's taken as left over:
+/// one from a `fennec` before fetches were held.
+const LEFT_SINCE: std::time::Duration = std::time::Duration::from_hours(24);
+
+/// Takes away what fetches that were stopped left in `works`: a folder whose fetch nothing holds
+/// any longer, since the process that held it ended.
+fn sweep(works: &Path) {
+    let Ok(entries) = std::fs::read_dir(works) else { return };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let named = path.file_name().and_then(|name| name.to_str()).unwrap_or_default();
+        if !named.starts_with("fetch-") {
+            continue;
+        }
+        if path.extension().is_some_and(|extension| extension == "held") {
+            let Ok(file) = std::fs::File::open(&path) else { continue };
+            if file.try_lock().is_ok() {
+                let _ = std::fs::remove_dir_all(path.with_extension(""));
+                let _ = std::fs::remove_file(&path);
+            }
+        } else if path.is_dir() && !path.with_extension("held").exists() {
+            let old = entry
+                .metadata()
+                .and_then(|about| about.modified())
+                .ok()
+                .and_then(|modified| modified.elapsed().ok())
+                .is_some_and(|age| age > LEFT_SINCE);
+            if old {
+                let _ = std::fs::remove_dir_all(&path);
+            }
+        }
+    }
+}
+
+/// Whether `path` is a module's, a `.fen` file's, with a name outside ASCII in it. A module's file
+/// and folders are its name, and Fennec's names are ASCII. Any other file, like data under `src`
+/// that `embed_folder` takes, keeps its name as it is.
+fn module_outside_ascii(path: &str) -> bool {
+    // In any case, as a Mac or Windows finds `lib.FEN` as `lib.fen`.
+    !path.is_ascii()
+        && Path::new(path).extension().is_some_and(|extension| extension.eq_ignore_ascii_case("fen"))
+}
+
+/// What's wrong when the files written to `folder` don't read back as `files`, byte for byte:
+/// the names this machine kept otherwise, or `None` when they all came back as they went in.
+fn kept_otherwise(files: &Files, folder: &Path) -> Option<String> {
+    let Some(read) = read_files(folder) else {
+        return Some(format!("couldn't read back the kit written to {}", folder.display()));
+    };
+    if read == *files {
+        return None;
+    }
+    let lost: Vec<&str> = files.keys().filter(|path| !read.contains_key(*path)).map(String::as_str).collect();
+    let made: Vec<&str> = read.keys().filter(|path| !files.contains_key(*path)).map(String::as_str).collect();
+    let mut what = Vec::new();
+    if !lost.is_empty() {
+        what.push(format!("{} didn't come back as written", lost.join(", ")));
+    }
+    if !made.is_empty() {
+        what.push(format!("{} came back, which wasn't written", made.join(", ")));
+    }
+    if what.is_empty() {
+        what.push("its files didn't read back as they were written".to_owned());
+    }
+    Some(format!(
+        "this machine doesn't keep the kit's file names as they are, so it can't be kept here as it's pinned: {}",
+        what.join(", and ")
+    ))
 }
 
 /// A dependency, and where its files are on this machine.
@@ -86,6 +187,8 @@ pub struct Kits {
     local_git_chains: bool,
     /// How many bytes a kit fetched from git may come to: `MOST_BYTES`, but for tests.
     most_bytes: u64,
+    /// How long a fetch may go with nothing coming: `STALL`, but for tests.
+    stall: std::time::Duration,
     /// Whether this is for loading a program, which never fetches: only `fennec fetch` and
     /// `fennec update` reach the network. See `for_loading`.
     loading: bool,
@@ -104,6 +207,10 @@ enum Kept {
 /// How many bytes a kit's files fetched from git may come to, all told: far more than any kit's
 /// source, and little enough that reading them can't take the machine's memory.
 pub const MOST_BYTES: u64 = 256 << 20;
+
+/// How long a fetch may go with nothing coming before it's stopped: long enough for a slow host
+/// to find a commit, and short enough that a host that never answers doesn't hold a command.
+pub const STALL: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// Finds a kit from git, by its name, address, commit and folder: its pin and its folder in the
 /// store.
@@ -129,6 +236,7 @@ impl Kits {
             offline,
             local_git_chains: false,
             most_bytes: MOST_BYTES,
+            stall: STALL,
             loading: false,
         }
     }
@@ -160,22 +268,22 @@ impl Kits {
         self
     }
 
-    /// What the store holds for the kit with this hash, its files hashed as they are now: a kit
-    /// changed in the store, by a tool or by hand, isn't the one pinned.
-    fn kept(&self, hash: &Hash) -> Kept {
-        let at = self.stored(hash);
+    /// What the store holds for this pin, its files hashed as they are now: a kit changed in the
+    /// store, by a tool or by hand, isn't the one pinned.
+    fn kept(&self, pin: &Pin) -> Kept {
+        let at = self.stored(pin);
         if !at.is_dir() {
             return Kept::Absent;
         }
         match read_files(&at) {
-            Some(files) if hash_of(&files) == *hash => Kept::Whole,
+            Some(files) if hash_of(&files) == pin.hash => Kept::Whole,
             _ => Kept::Changed,
         }
     }
 
     /// Takes a kit that changed in the store out of it, so it's fetched again whole.
-    fn take_out(&self, hash: &Hash) -> Result<(), String> {
-        let at = self.stored(hash);
+    fn take_out(&self, pin: &Pin) -> Result<(), String> {
+        let at = self.stored(pin);
         std::fs::remove_dir_all(&at)
             .map_err(|err| format!("couldn't take {} out of the store: {err}", at.display()))
     }
@@ -188,9 +296,18 @@ impl Kits {
         self
     }
 
-    /// Where a kit with these files' hash is kept.
-    pub fn stored(&self, hash: &Hash) -> PathBuf {
-        self.home.join("kits").join(hash.to_hex())
+    /// This store, stopping a fetch that has had nothing for `stall`, for tests that can't wait
+    /// `STALL`. Like `with_local_git_chains`, it's a call, which `fennec` never makes.
+    #[must_use]
+    pub fn with_stall(mut self, stall: std::time::Duration) -> Self {
+        self.stall = stall;
+        self
+    }
+
+    /// Where the kit this pins is kept: under its address, commit and folder with its files'
+    /// hash, so it's found only for a pin naming where it was fetched from.
+    pub fn stored(&self, pin: &Pin) -> PathBuf {
+        self.home.join("kits").join(entry_of(pin).to_hex())
     }
 
     /// Every dependency of the kit at `root`, as `kit.lock` pins them, fetching any pinned kit
@@ -213,8 +330,8 @@ impl Kits {
                     pin.shown()
                 ));
             }
-            let at = self.stored(&pin.hash);
-            let kept = self.kept(&pin.hash);
+            let at = self.stored(pin);
+            let kept = self.kept(pin);
             if matches!(kept, Kept::Changed) {
                 if self.loading || self.offline {
                     return Err(format!(
@@ -222,19 +339,19 @@ impl Kits {
                         at.display()
                     ));
                 }
-                self.take_out(&pin.hash)?;
+                self.take_out(pin)?;
             }
             if !matches!(kept, Kept::Whole) {
                 let files = self.fetch(name, url, commit, folder)?;
                 let hash = hash_of(&files);
                 if hash != pin.hash {
                     return Err(format!(
-                        "what {wanted} has for `{name}` isn't what kit.lock pinned: its files' hash is {}, and kit.lock's is {}; the repository's history may have been changed",
+                        "what {wanted} has for `{name}` isn't what kit.lock pinned: its files' hash is {}, and kit.lock's is {}; kit.lock's line, or the repository's history, may have been changed",
                         hash.to_hex(),
                         pin.hash.to_hex()
                     ));
                 }
-                self.store(&hash, &files)?;
+                self.store(pin, &files)?;
             }
             Ok((pin.clone(), at))
         })
@@ -253,22 +370,21 @@ impl Kits {
         let before = pins(&lock_text)?;
         let found = walk(root, self.local_git_chains, &mut |name, url, commit, folder| {
             if let Some(pin) = before.iter().find(|pin| pin.name == name && pin.is(url, commit, folder)) {
-                match self.kept(&pin.hash) {
-                    Kept::Whole => return Ok((pin.clone(), self.stored(&pin.hash))),
-                    Kept::Changed => self.take_out(&pin.hash)?,
+                match self.kept(pin) {
+                    Kept::Whole => return Ok((pin.clone(), self.stored(pin))),
+                    Kept::Changed => self.take_out(pin)?,
                     Kept::Absent => {}
                 }
             }
             let files = self.fetch(name, url, commit, folder)?;
-            let hash = hash_of(&files);
-            let at = self.store(&hash, &files)?;
             let pin = Pin {
                 name: name.to_owned(),
-                hash,
+                hash: hash_of(&files),
                 url: url.to_owned(),
                 commit: commit.to_owned(),
                 folder: folder.map(str::to_owned),
             };
+            let at = self.store(&pin, &files)?;
             Ok((pin, at))
         })?;
         let after: Vec<Pin> = found.into_iter().filter_map(|found| found.pin).collect();
@@ -276,8 +392,7 @@ impl Kits {
         for pin in &after {
             match before.iter().find(|old| old.name == pin.name) {
                 None => {
-                    let count =
-                        read_files(&self.stored(&pin.hash)).map(|files| files.len()).unwrap_or_default();
+                    let count = read_files(&self.stored(pin)).map(|files| files.len()).unwrap_or_default();
                     {
                         let _ = writeln!(
                             said,
@@ -314,8 +429,7 @@ impl Kits {
     /// What moving a pin changes: a line for the pin, then one for each file.
     fn moved(&self, old: &Pin, new: &Pin) -> String {
         let mut said = format!("kit.lock: `{}` {} → {}\n", new.name, old.shown(), new.shown());
-        let (Some(before), Some(after)) =
-            (read_files(&self.stored(&old.hash)), read_files(&self.stored(&new.hash)))
+        let (Some(before), Some(after)) = (read_files(&self.stored(old)), read_files(&self.stored(new)))
         else {
             return said;
         };
@@ -351,20 +465,32 @@ impl Kits {
                 "`{name}` from {place} isn't on this machine yet, and fetching is off (`--offline` or FENNEC_OFFLINE)"
             ));
         }
+        let works = self.home.join("work");
+        sweep(&works);
         let count = FETCHES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let work = self.home.join("work").join(format!("fetch-{}-{count}", std::process::id()));
-        git::fetch(url, commit, folder, &work, self.most_bytes)
-            .map_err(|err| format!("couldn't fetch `{name}`: {err}"))
+        let work = works.join(format!("fetch-{}-{count}", std::process::id()));
+        // Held while the fetch goes on, and let go of when this process ends however it ends, so a
+        // later fetch can tell that this one's folder is left over and take it away.
+        let held = held_while_fetching(&work)?;
+        let bounds = git::Bounds { most: self.most_bytes, stall: self.stall };
+        let fetched = git::fetch(url, commit, folder, &work, bounds)
+            .map_err(|err| format!("couldn't fetch `{name}`: {err}"));
+        drop(held);
+        let _ = std::fs::remove_file(work.with_extension("held"));
+        fetched
     }
 
-    /// Keeps a kit's files in the store, written whole and renamed into place, giving back its
-    /// folder there.
-    fn store(&self, hash: &Hash, files: &Files) -> Result<PathBuf, String> {
-        let at = self.stored(hash);
-        match self.kept(hash) {
+    /// Keeps a kit's files, fetched from where `pin` says, in the store, written whole and renamed
+    /// into place, giving back its folder there.
+    fn store(&self, pin: &Pin, files: &Files) -> Result<PathBuf, String> {
+        let at = self.stored(pin);
+        match self.kept(pin) {
             Kept::Whole => return Ok(at),
-            Kept::Changed => self.take_out(hash)?,
+            Kept::Changed => self.take_out(pin)?,
             Kept::Absent => {}
+        }
+        if let Some(path) = files.keys().find(|path| module_outside_ascii(path)) {
+            return Err(format!("a kit's modules are named in ASCII, and {path} isn't"));
         }
         if let Some((one, other)) = same_but_for_case(files.keys().map(String::as_str)) {
             return Err(format!("a kit can't have both {one} and {other}, which differ only by case"));
@@ -383,6 +509,13 @@ impl Kits {
             }
             std::fs::write(&file, bytes)
                 .map_err(|err| format!("couldn't write {}: {err}", file.display()))?;
+        }
+        // Read back as this machine keeps it: one that takes two names as one, as a Mac takes two
+        // spellings of `été`, or that keeps a name spelled another way, would never load the kit
+        // as pinned.
+        if let Some(said) = kept_otherwise(files, &partial) {
+            let _ = std::fs::remove_dir_all(&partial);
+            return Err(said);
         }
         match std::fs::rename(&partial, &at) {
             Ok(()) => Ok(at),

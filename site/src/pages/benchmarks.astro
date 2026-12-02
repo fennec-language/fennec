@@ -22,7 +22,7 @@ const ms = (value: number) => value.toLocaleString('en-US', { minimumFractionDig
     <span class="pill">In progress</span>
     <h1>Benchmarks</h1>
     <p class="lede">
-      Every kernel is built as a native program and raced against a hand-written twin in Rust. These are real numbers from CI, from commit <code>{suite.commit}</code> on {suite.date}.
+      Every kernel is built as a native program and raced against a hand-written twin in Rust. These are CI's own numbers: {suite.source}, from <code>{suite.first_commit}</code> on {suite.first_date} to <code>{suite.commit}</code> on {suite.date}. Anyone can <a href="#run-them-yourself">run them again</a>.
     </p>
   </section>
 
@@ -53,18 +53,18 @@ const ms = (value: number) => value.toLocaleString('en-US', { minimumFractionDig
       }
     </div>
     <p class="note">
-      The Linux columns are CI's own runs by clock, best of the suite's runs, on {score.ci.date}; the macOS runner is left out because its spread is too wide to quote. Physics trails because its bounds and overflow checks stay on: speed never comes from dropping a check. An HTTP handler, api_handler, runs at about {score.ci.api_handler_linux}% of Rust's speed per request on Linux by clock, and the runtime's allocation and copies are being worked on.
+      The Apple M5 column counts instructions, the fewest of three runs, with game_tick and chat_server on one thread. The Linux columns are {score.ci.note} There, every program runs on all four cores. CI's macOS runner is left out, since its spread is too wide to quote. Where Fennec is behind, it's behind with every check on: speed never comes from dropping one. An HTTP handler, api_handler, runs at about {score.ci.api_handler_linux}% of Rust's speed on x86-64 Linux by clock.
     </p>
   </section>
 
   <section class="wrap">
     <h2>Speed against Rust</h2>
     <p class="note">
-      100% means as fast as the Rust twin. Across the suite, release builds run at {x86.time}% of the Rust twins' speed on {x86.label}, and {arm.time}% on {arm.label}. That's the whole run of each program, startup included, as the geometric mean of each kernel's best of ten runs. Timing the work alone, without startup, gives {x86.kernel}% and {arm.kernel}%. By instructions on x86-64, it's {x86.instructions}%. The goal is {targets.release}% on every kernel, and {atGoal} of {kernels.length} are there on both machines. The twins are built fully optimized, with overflow checks, as Fennec always has.
+      100% means as fast as the Rust twin. Across the suite, release builds run at {x86.time}% of the Rust twins' speed on {x86.label}, and {arm.time}% on {arm.label}. That's the whole run of each program, startup included, as the geometric mean of each kernel's best of ten runs, and the median of that across CI's last {suite.runs} runs. Timing the work alone, without startup, gives {x86.kernel}% and {arm.kernel}%. By instructions on x86-64, it's {x86.instructions}%. The goal is {targets.release}% on every kernel, and {atGoal} of {kernels.length} are there on both machines. The twins are built fully optimized, with overflow checks, as Fennec always has.
     </p>
     <div class="table">
       <div class="tr th">
-        <span>Kernel</span><span>x86-64 Linux</span><span>Arm macOS</span>
+        <span>Kernel</span><span>x86-64 Linux</span><span>Arm Linux</span>
       </div>
       {
         kernels.map((kernel) => (
@@ -85,13 +85,13 @@ const ms = (value: number) => value.toLocaleString('en-US', { minimumFractionDig
       }
     </div>
     <p class="note">
-      Each kernel runs ten times beside its Rust twin, taking turns, and the best run of each counts. On shared CI machines a single kernel can move by several percent between runs. {x86.slowest === arm.slowest ? <>The slowest kernel on both machines is <code>{x86.slowest}</code>.</> : <>The slowest kernels are <code>{x86.slowest}</code> on x86-64 and <code>{arm.slowest}</code> on Arm.</>} Development builds, which skip whole-program optimization, reach {x86.dev}% and {arm.dev}%.
+      Each kernel runs ten times beside its Rust twin, taking turns, and the best run of each counts. On shared CI machines a single kernel can move by several percent between runs, and CI's x86-64 runs land on AMD EPYC or Intel Xeon machines, which differ by more, so each number is the median of {suite.runs} runs. {x86.slowest === arm.slowest ? <>The slowest kernel on both machines is <code>{x86.slowest}</code>.</> : <>The slowest kernels are <code>{x86.slowest}</code> on x86-64 and <code>{arm.slowest}</code> on Arm.</>} Development builds, which skip whole-program optimization, reach {x86.dev}% and {arm.dev}%.
     </p>
   </section>
 
   <section class="wrap">
     <h2>Build times</h2>
-    <p class="note">Each kernel is built from an empty cache, so nothing helps it, in the same CI run.</p>
+    <p class="note">Each kernel is built from an empty cache, so nothing helps it, in the same CI runs: the median for each kernel, from the fastest kernel to the slowest.</p>
     <div class="stats">
       <div class="stat"><strong>{ms(suite.dev_build_ms[0])}–{ms(suite.dev_build_ms[1])} ms</strong><span>for a development build of one kernel</span></div>
       <div class="stat"><strong>{ms(suite.release_build_ms[0])}–{ms(suite.release_build_ms[1])} ms</strong><span>for a release build, which optimizes the whole program as one</span></div>
@@ -104,6 +104,18 @@ const ms = (value: number) => value.toLocaleString('en-US', { minimumFractionDig
     <p>
       Each kernel stands for one way a language has to be fast: calls, float math, hash tables, strings, allocation, generics, closures and object-heavy code. Each twin does the same work and must print the same answer. Inputs are read so neither optimizer can see through them, and every result depends on all the work. A slow kernel is fixed in the compiler, never by changing the benchmark. The kernels and the method are in <a href="https://github.com/fennec-language/fennec/tree/main/bench">the repository</a>, and you can{' '}
       <a href={`${base}speed/`}>read how Fennec gets fast</a>.
+    </p>
+  </section>
+
+  <section class="wrap" id="run-them-yourself">
+    <h2>Run them yourself</h2>
+    <p>
+      The suite runs on every push to <code>main</code>, in the <a href="https://github.com/fennec-language/fennec/actions/workflows/suite.yml">Suite workflow</a>, and each run's numbers are added to <a href="https://github.com/fennec-language/fennec/blob/bench-history/history.jsonl"><code>history.jsonl</code></a> on the <code>bench-history</code> branch, which is where this page's come from. On your own machine, with Rust installed:
+    </p>
+    <pre><code>cargo build --release -p fennec -p fennec-bench
+./target/release/fennec-bench</code></pre>
+    <p>
+      That builds each kernel for release, runs it beside its Rust twin, and prints how each compares. The <a href="https://github.com/fennec-language/fennec/blob/main/bench/README.md">benchmarks' README</a> says what's counted, and how.
     </p>
   </section>
 </Base>

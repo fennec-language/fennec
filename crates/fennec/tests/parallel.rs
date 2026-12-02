@@ -925,6 +925,62 @@ fn workers_take_turns_at_shared_values_holding_blocks() -> std::io::Result<()> {
     Ok(())
 }
 
+/// A `shared` value written while another is read, under one lock, given a list the other holds
+/// (#2815). It's a copy in the written value's own table, and what's appended to it there is its
+/// own, both ways round: the list read is as it was. Native code once counted the read value's list in place, as the thread's
+/// own, in a table other threads were reading, and nothing gave the count back: a list and its
+/// string were left in that table every turn, about 4,000 of them in `shared_blocks`. Every
+/// program a test runs fails if it leaves any.
+const GIVEN_WHAT_WAS_READ: &str = r#"struct Purse:
+    notes = list[str]()
+
+struct Unit:
+    x: int
+
+def main(stdout: Stdout):
+    shared first = Purse()
+    shared second = Purse()
+    mut units = [Unit(x=n) for n in range(400)]
+    for ref unit in parallel(units):
+        note = f"note {unit.x}, long enough to need a block of its own"
+        lock second as ref theirs:
+            theirs.notes = [note]
+        lock first, second as ref held, looked:
+            read = len(looked.notes)
+            held.notes = looked.notes
+            held.notes.append("added")
+            if len(looked.notes) != read or len(held.notes) != read + 1 or held.notes[0] != looked.notes[0]:
+                stdout.print("first was given the wrong list")
+        lock first as ref theirs:
+            theirs.notes = [note]
+        lock second, first as ref held, looked:
+            read = len(looked.notes)
+            held.notes = looked.notes
+            held.notes.append("added")
+            if len(looked.notes) != read or len(held.notes) != read + 1 or held.notes[0] != looked.notes[0]:
+                stdout.print("second was given the wrong list")
+    lock first, second as read_first, read_second:
+        for notes in [read_first.notes, read_second.notes]:
+            if len(notes) == 0 or len(notes[0]) < 40:
+                stdout.print("a list didn't read back whole")
+    stdout.print("done")
+"#;
+
+#[test]
+fn a_value_written_while_another_is_read_is_given_its_own_copy_of_what_it_reads() -> std::io::Result<()> {
+    if !ready() || !threads_runtime_built() {
+        return Ok(());
+    }
+    let dir = fennec_temp::Temp::at(
+        std::env::temp_dir().join(format!("fennec-parallel-given-what-was-read-{}", std::process::id())),
+    );
+    std::fs::create_dir_all(&dir)?;
+    let built = build_on_threads(&dir, GIVEN_WHAT_WAS_READ, "given_what_was_read")?;
+    matches_on_workers(&built, "given_what_was_read", Some(0), "done\n")?;
+    std::fs::remove_dir_all(&dir)?;
+    Ok(())
+}
+
 /// What `embed` gives lives for the whole run, so every task gets all of it, not just the first.
 #[test]
 fn every_task_reads_what_was_embedded() -> std::io::Result<()> {
@@ -986,6 +1042,35 @@ fn a_crash_under_a_read_lock_ends_only_its_task() -> std::io::Result<()> {
     let built = build_on_threads(&dir, source, "crash_under_a_read_lock")?;
     let wanted = "failed: the task crashed\n2\n";
     matches_on_workers(&built, "crash_under_a_read_lock", Some(0), wanted)?;
+    std::fs::remove_dir_all(&dir)?;
+    Ok(())
+}
+
+/// An `assert` that fails in a launched task lets go of the texts it made to say what happened,
+/// each side of a comparison and what an `assert ... fails` got, once the failure has their words,
+/// and under a lock too: the task ends and the program goes on, and they were left, two blocks for
+/// each failed comparison, live or in the lock's table (#2867). On 1, 2, 4 and 8 threads it prints
+/// as pinned and ends with nothing live.
+#[test]
+fn an_assert_failed_in_a_task_leaves_nothing_of_what_it_said() -> std::io::Result<()> {
+    if !ready() || !threads_runtime_built() {
+        return Ok(());
+    }
+    let dir = fennec_temp::Temp::at(
+        std::env::temp_dir().join(format!("fennec-parallel-asserts-failed-{}", std::process::id())),
+    );
+    std::fs::create_dir_all(&dir)?;
+    let source = include_str!("fixtures/workers/asserts_failed_in_tasks.fen");
+    let built = build_on_threads(&dir, source, "asserts_failed_in_tasks")?;
+    let wanted = include_str!("fixtures/workers/asserts_failed_in_tasks.out");
+    matches_on_workers(&built, "asserts_failed_in_tasks", Some(0), wanted)?;
+    for threads in ["1", "4"] {
+        let ran =
+            Command::new(&built).env("FENNEC_THREADS", threads).env("FENNEC_COUNTS", "1").output_within()?;
+        let said = String::from_utf8_lossy(&ran.stderr);
+        let counts = said.lines().find(|line| line.starts_with("copies ")).unwrap_or_default();
+        assert!(counts.ends_with(" live 0"), "on {threads} threads: {said}");
+    }
     std::fs::remove_dir_all(&dir)?;
     Ok(())
 }
@@ -1415,6 +1500,65 @@ fn a_task_s_comprehensions_run_their_pieces_at_once_as_main_s_do() -> std::io::R
             lines.join("\n")
         };
         let mut wanted: Vec<&str> = TASK_COMPREHENSIONS.lines().collect();
+        wanted.sort_unstable();
+        assert_eq!(from("main"), wanted.join("\n"), "from main, {how}");
+        assert_eq!(from("task"), from("main"), "from a task, {how}");
+        assert!(printed.ends_with("done\n"), "{how}: {printed}");
+    }
+    std::fs::remove_dir_all(&dir)?;
+    Ok(())
+}
+
+/// What `task_loops.fen` prints for each place it makes its loops from, less the place.
+const TASK_LOOPS: &str = "\
+piece 0 heard 7\n\
+heard [7, 1]\n\
+12 a greeting long enough to need a block of its own, name 0 a greeting long enough to need a block of its own, name 11\n\
+a greeting long enough to need a block of its own, unit 0 4\n\
+a greeting long enough to need a block of its own\n";
+
+/// A launched task's loops over `parallel` hand their pieces to the workers, as `main`'s do, while
+/// the task parks: a `for` and three `for ref`s print the same from `main` and from a task, at 1, 4
+/// and 16 threads, stressed and not. The first two loops' pieces only both end when they run at
+/// once: the first waits for what the second sends. A task once ran a loop's pieces itself, one
+/// after another, so the first waited for a send that never came, and the program stopped as a
+/// deadlock (#1802).
+///
+/// The pieces read a copy of what they capture, as a comprehension's do. A `for ref`'s write their
+/// items into the copy's list, which the task's list takes back: the strings they wrote are the
+/// list's afterwards, and nothing's left live, neither the copy nor the list's old items.
+#[test]
+fn a_task_s_loops_run_their_pieces_at_once_as_main_s_do() -> std::io::Result<()> {
+    if !ready() || !threads_runtime_built() {
+        return Ok(());
+    }
+    let dir = fennec_temp::Temp::at(
+        std::env::temp_dir().join(format!("fennec-parallel-task-loops-{}", std::process::id())),
+    );
+    std::fs::create_dir_all(&dir)?;
+    let source = include_str!("fixtures/workers/task_loops.fen");
+    let built = build_on_threads(&dir, source, "task_loops")?;
+    for (threads, stressed) in
+        [("1", false), ("4", false), ("16", false), ("1", true), ("4", true), ("16", true)]
+    {
+        let mut run = Command::new(&built);
+        run.env("FENNEC_THREADS", threads).env("FENNEC_COUNTS", "1");
+        if stressed {
+            run.env("FENNEC_PARALLEL_STRESS", "1");
+        }
+        let ran = run.output_within()?;
+        let how = format!("on {threads} threads, stressed: {stressed}");
+        let said = String::from_utf8_lossy(&ran.stderr);
+        assert_eq!(ran.status.code(), Some(0), "{how}: {said}");
+        assert!(said.contains(" live 0"), "{how} left blocks live: {said}");
+        let printed = String::from_utf8_lossy(&ran.stdout);
+        let from = |place: &str| {
+            let mut lines: Vec<&str> =
+                printed.lines().filter_map(|line| line.strip_prefix(place)?.strip_prefix(' ')).collect();
+            lines.sort_unstable();
+            lines.join("\n")
+        };
+        let mut wanted: Vec<&str> = TASK_LOOPS.lines().collect();
         wanted.sort_unstable();
         assert_eq!(from("main"), wanted.join("\n"), "from main, {how}");
         assert_eq!(from("task"), from("main"), "from a task, {how}");

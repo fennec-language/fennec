@@ -655,6 +655,9 @@ impl Emit<'_, '_, '_> {
             let handle = Operand::Local(LocalId(local));
             if self.is_crash_cleanup(local) {
                 self.run_crash_cleanup(&handle)?;
+                // Let go of while any lock it was set under is still held, as every other local a
+                // crash lets go of is (#2859).
+                self.release_local(local, None);
                 continue;
             }
             let Some(flag) = self.held_flag(&handle) else { continue };

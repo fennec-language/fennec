@@ -69,6 +69,8 @@ pub(crate) struct Spacing {
     /// How loosely each binary operator binds, for breaking long expressions before the
     /// loosest: 1 for `or`, up to 6 for `**`, and 0 for anything else.
     pub(crate) precedence: Vec<u8>,
+    /// Where a field's `where` is, which starts its constraint, if the line has one.
+    pub(crate) constraint: Option<usize>,
 }
 
 pub(crate) fn analyze(toks: &[Tok<'_>], block: BlockKind) -> Spacing {
@@ -80,6 +82,7 @@ pub(crate) fn analyze(toks: &[Tok<'_>], block: BlockKind) -> Spacing {
             space: Vec::with_capacity(toks.len()),
             brackets: vec![None; toks.len()],
             precedence: Vec::with_capacity(toks.len()),
+            constraint: None,
         },
         declares_type: declares_type(toks),
         in_def_name: false,
@@ -132,6 +135,9 @@ impl<'a> Analyzer<'_, 'a> {
         }
         self.spacing.space.push(space);
         self.spacing.precedence.push(self.precedence(at, tok, role, prev));
+        if role == Role::Keyword && tok.kind == TokenKind::Name && tok.text == "where" {
+            self.spacing.constraint = Some(at);
+        }
         self.roles.push(role);
     }
 
@@ -189,10 +195,13 @@ impl<'a> Analyzer<'_, 'a> {
     }
 
     /// Whether a name is acting as a soft keyword: `case` in a match, `where` after a
-    /// field's type, or `match` starting a match.
+    /// field's type, `match` starting a match, or `fails` after a value.
     fn soft_keyword(&self, at: usize, word: &str, after_operand: bool, block: BlockKind) -> bool {
         match word {
             "case" => at == 0 && block == BlockKind::MatchBody,
+            // After a value, `fails` says what an assert's call fails with, or a function's type
+            // what it fails with, so a variant after it, `fails .Missing(...)`, is no field of it.
+            "fails" => after_operand,
             "where" => after_operand && self.stack.is_empty() && block == BlockKind::TypeBody,
             // As the parser has it: a match starts only where a whole expression does, so after an
             // operator, as in `a == match[i]`, it's a name.
@@ -253,10 +262,22 @@ impl<'a> Analyzer<'_, 'a> {
         }
     }
 
-    /// Whether the `(` at `at` holds an arrow function's parameters: names up to the first `)`,
-    /// then `=>`.
+    /// Whether the `(` at `at` holds an arrow function's parameters: `=>` straight after the `)`
+    /// that closes it. Not after the first `)`: in `(() => 1,)`, that closes the arrow function's
+    /// own `()`, and the outer `(` is a tuple's.
     fn closes_before_arrow(&self, at: usize) -> bool {
-        let close = self.toks.iter().skip(at).position(|tok| tok.text == ")");
+        let mut depth = 0_usize;
+        let close = self.toks.iter().skip(at).position(|tok| {
+            if tok.kind != TokenKind::Punct {
+                return false;
+            }
+            match tok.text {
+                "(" | "[" | "{" => depth += 1,
+                ")" | "]" | "}" => depth = depth.saturating_sub(1),
+                _ => return false,
+            }
+            depth == 0
+        });
         close.is_some_and(|length| self.tok(at + length + 1).is_some_and(|next| next.text == "=>"))
     }
 

@@ -331,6 +331,58 @@ fn a_run_that_ends_holding_a_lock_forgets_its_value() {
     assert!(still(free, &free_slot), "the other's is still in its table");
 }
 
+/// An `Inbox`'s kept listener, a `shared` value flagged to let a channel's listener go, held by this
+/// thread and seven others, which all let go of theirs at once after this one: the listener hears
+/// what's sent while any copy is held, and is let go of when the last goes, on whichever of those
+/// threads that is (#2920).
+#[test]
+fn the_last_copy_of_a_kept_listener_lets_it_go_on_whatever_thread() {
+    use crate::embed::channels::{
+        channel_free, channel_listen, channel_new_every, channel_receive, channel_send, listener_flag,
+    };
+    const OTHERS: usize = 7;
+    let receive = |listener: i64| {
+        let mut value = 0;
+        let got = channel_receive(listener, 1_000_000, &mut value);
+        (got, value)
+    };
+    begin();
+    let channel = channel_new_every(4);
+    let listener = channel_listen(channel, 1);
+    let kept = log_of(&["an inbox's kept listener"]);
+    shared_new(kept);
+    listener_flag(kept, listener);
+    let address = u64::try_from(kept).unwrap();
+    for _ in 0..OTHERS {
+        count_handle(address);
+    }
+    let start = Arc::new(std::sync::Barrier::new(OTHERS + 1));
+    let others: Vec<_> = (0..OTHERS)
+        .map(|_| {
+            let start = Arc::clone(&start);
+            std::thread::spawn(move || {
+                threads::take_index();
+                begin();
+                start.wait();
+                with(|state| release_handle(state, address));
+                finish();
+            })
+        })
+        .collect();
+    with(|state| release_handle(state, address));
+    assert!(is_handle(address), "seven copies are still held");
+    channel_send(channel, 7, 0, i64::MAX);
+    assert_eq!(receive(listener), (0, 7), "the listener still listens");
+    start.wait();
+    for other in others {
+        other.join().unwrap();
+    }
+    assert!(!is_handle(address));
+    assert_eq!(receive(listener).0, 1, "let go of, so closed to it");
+    channel_free(channel);
+    finish();
+}
+
 #[test]
 fn another_thread_reads_and_changes_what_this_one_put_there() {
     begin();
@@ -573,5 +625,34 @@ fn a_block_another_thread_counts_waits_for_it_when_let_go_under_a_lock() {
     let spare = with(|state| lists::list_of_strings(state, LINES, &[]));
     heap::free(spare);
     assert_eq!(with(|state| state.heap.live()), before, "it's freed once both let go");
+    finish();
+}
+
+/// With plain locks, in a program with no other threads, a `shared` value is a block of its own
+/// shape. A copy of what holds it, as a message is copied for its receiver, holds that same block,
+/// with one more owner, and not a copy of it: a copy was a value of the receiver's own, and its
+/// writes never reached the sender (#2890). Letting go of both leaves nothing.
+#[test]
+fn a_copy_for_a_task_holds_a_plain_shared_value_as_it_is() {
+    let mut plain = tables();
+    plain.cells = vec![u64::try_from(LOG).unwrap()];
+    start(plain, crate::Inputs::default());
+    let before = with(|state| Some(state.heap.live())).unwrap();
+    let log = log_of(&["one"]);
+    let owner = heap::alloc(OWNER);
+    set_word(owner, FIELDS, log);
+    let address = u64::try_from(owner).unwrap();
+    let (copy, table) = with(|state| copied_for_task(state, address).ok()).unwrap();
+    with(|state| {
+        state.heap.adopt_made(table.into_blocks());
+        Some(())
+    });
+    let copy = i64::try_from(copy).unwrap();
+    assert_ne!(copy, owner, "what holds the value is copied");
+    assert_eq!(word(copy, FIELDS), word(owner, FIELDS), "the copy holds a value of its own");
+    assert_eq!(word(log, 0), 2, "the value has the copy as an owner too");
+    heap::free(copy);
+    heap::free(owner);
+    assert_eq!(with(|state| Some(state.heap.live())).unwrap(), before);
     finish();
 }

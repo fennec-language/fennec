@@ -47,9 +47,12 @@ pub(crate) fn fix(path: &str, migrate: bool) -> ExitCode {
         let Some(program) = crate::load(path, fennec_kit::Entry::Everything) else {
             return ExitCode::FAILURE;
         };
-        // What's left once the program checks is the linter's. Some of its lints have no fix,
-        // and those are for `fennec lint` to report.
-        let Err(mut diagnostics) = fennec_check::check(&program.module) else {
+        // Checked as `fennec check` and a run check it, so what those refuse with a fix, like
+        // same-typed arguments side by side, is fixed here too. What's left once the program
+        // checks is the linter's. Some of its lints have no fix, and those are for `fennec lint`
+        // to report.
+        let checked = crate::copy_rule::check_to_run(&mut program.module.clone(), &program.sources);
+        let Err(mut diagnostics) = checked.map(|_| ()) else {
             let mut lints = fennec_lint::lint(&program.module, &program.sources);
             lints.extend(fennec_lint::needless_conversions(&program.module, &program.sources));
             lints.extend(fennec_lint::double_lookups(&program.module, &program.sources));
@@ -69,6 +72,7 @@ pub(crate) fn fix(path: &str, migrate: bool) -> ExitCode {
             continue;
         };
         fennec_check::add_rename_fixes(&mut diagnostics, &program.module, &program.sources);
+        fennec_check::add_reserved_rename_fixes(&mut diagnostics, &program.module, &program.sources);
         fennec_check::add_pattern_fixes(&mut diagnostics, &program.sources);
         fennec_check::add_capability_fixes(&mut diagnostics, &program.module, &program.sources);
         diagnostics.extend(fennec_check::result_fixes(&program.module, &program.sources));

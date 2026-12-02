@@ -82,6 +82,12 @@ impl Within for Command {
 /// out why. There are none. A new one isn't added here: it's a leak to fix.
 const MAY_LEAVE_BLOCKS: &[&str] = &[];
 
+/// The programs known to leave blocks in a `shared` value's table, each with the most it leaves and
+/// the issue that fixes it, as its name starts: each fails once it leaves more. There are none, and
+/// every program that ends normally has to leave none (#2768). A new one isn't added here: it's a
+/// leak to fix.
+const MAY_LEAVE_IN_TABLES: &[(&str, usize, &str)] = &[];
+
 /// Has a built program count what it leaves, as every one a test runs does: its name, and whether
 /// the test asked for the counts itself. `None` for the compiler and for anything that isn't a
 /// program a test built.
@@ -114,6 +120,20 @@ fn left_nothing(counted: Option<(String, bool)>, output: &mut Output) {
     assert!(
         output.status.code() != Some(0) || left == "0" || excused,
         "`{name}` ended normally holding {left} blocks it never let go of: {counts}"
+    );
+    let in_tables: usize = counts
+        .split_once(" left_in_tables ")
+        .and_then(|(_, after)| after.split_whitespace().next()?.parse().ok())
+        .unwrap_or(0);
+    let (most, issue) = MAY_LEAVE_IN_TABLES
+        .iter()
+        .find(|(known, ..)| name.starts_with(known))
+        .map_or((0, ""), |(_, most, issue)| (*most, *issue));
+    assert!(
+        output.status.code() != Some(0) || in_tables <= most,
+        "`{name}` ended normally with {in_tables} blocks left in `shared` values' tables, more than the \
+         {most} it's known to leave{}: {counts}",
+        if issue.is_empty() { String::new() } else { format!(" until {issue} is fixed") }
     );
     if !asked {
         let mut kept = String::with_capacity(said.len());
@@ -495,8 +515,10 @@ pub(crate) fn daemon_started(
     Ok(())
 }
 
-/// Stops every build daemon of the Fennec folder `home` when it's dropped: at the end of the test
-/// that holds it, however the test ends, so one that fails leaves none to wait out `DAEMON_IDLE`.
+/// Stops every build daemon of the Fennec folder `home` when it's dropped, as `fennec daemon stop`
+/// does, which ends once each has gone: at the end of the test that holds it, however the test
+/// ends, so one that fails leaves none to wait out `DAEMON_IDLE`, and none writes into the test's
+/// folder as it's removed. One that doesn't stop fails the test, naming it.
 #[cfg(unix)]
 pub(crate) struct DaemonsStopped<'a> {
     pub(crate) home: &'a Path,
@@ -505,14 +527,54 @@ pub(crate) struct DaemonsStopped<'a> {
 #[cfg(unix)]
 impl Drop for DaemonsStopped<'_> {
     fn drop(&mut self) {
-        // One stopped already, or never started, leaves nothing to stop.
-        let _ = fennec_command()
+        // One stopped already, or never started, leaves nothing to stop. `fennec daemon stop` ends
+        // once each daemon has gone, its last writes into the Fennec folder made. Once, it ended
+        // as a daemon answered, a test's folder was removed while its daemon still wrote a report
+        // into it, and the removal stopped at the new file and left the folder behind, which
+        // failed CI's check for what tests leave (main's macOS run 46281156863).
+        let stopped = fennec_command()
             .args(["daemon", "stop"])
             .env("FENNEC_HOME", self.home)
             .env_remove("FENNEC_NO_DAEMON")
             .env("FENNEC_DAEMONS", daemons_of(self.home))
             .output();
+        let (stopped, said) = match &stopped {
+            Ok(stopped) => (stopped.status.success(), String::from_utf8_lossy(&stopped.stderr).into_owned()),
+            Err(err) => (false, format!("`fennec daemon stop` didn't run: {err}")),
+        };
+        // A test that's failing already says this beside its own failure: a second panic while
+        // it unwinds would end every test at once.
+        if !stopped && std::thread::panicking() {
+            let _ = std::io::Write::write_fmt(
+                &mut std::io::stderr(),
+                format_args!("its build daemons didn't stop: {said}\n"),
+            );
+            return;
+        }
+        assert!(stopped, "its build daemons didn't stop: {said}");
     }
+}
+
+/// Whether a daemon noted in `noted` is running: each notes itself as `<process id>.daemon`.
+#[cfg(unix)]
+pub(crate) fn daemon_running(noted: &Path) -> bool {
+    let Ok(listing) = fs::read_dir(noted) else { return false };
+    listing.flatten().any(|entry| {
+        let path = entry.path();
+        let id = path
+            .extension()
+            .is_some_and(|extension| extension == "daemon")
+            .then(|| {
+                path.file_stem().and_then(|stem| stem.to_str()).and_then(|stem| stem.parse::<i32>().ok())
+            })
+            .flatten();
+        id.and_then(rustix::process::Pid::from_raw).is_some_and(
+            |pid| match rustix::process::test_kill_process(pid) {
+                Ok(()) => true,
+                Err(err) => err != rustix::io::Errno::SRCH,
+            },
+        )
+    })
 }
 
 /// Cargo, to build a runtime library from inside a test as it's built outside one. `cargo test`
@@ -834,8 +896,24 @@ fn failing_examples_fail_the_same_way_as_executables() {
     // For each that built, what was wrong with it, if anything.
     let found = at_once(&paths, |_, path| {
         let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
-        // Most error examples are mistakes the checker catches, which don't build.
-        let Ok(executable) = build(path, &work)? else { return Ok(None) };
+        // Most error examples are mistakes the checker catches, which don't build: their build
+        // fails with the mistake their `.err` starts with (`examples.rs` holds the rest of it).
+        // One that fails for anything else is an example of a run-time failure that no longer
+        // builds, whose `.err` would otherwise go untested (fennec#2939).
+        let executable = match build(path, &work)? {
+            Ok(executable) => executable,
+            Err(built) => {
+                let expected = fs::read_to_string(path.with_extension("err"))?;
+                let mistake = expected.lines().next().unwrap_or_default();
+                let said = String::from_utf8_lossy(&built.stderr);
+                if said.contains(mistake) {
+                    return Ok(None);
+                }
+                return Ok(Some(Some(format!(
+                    "{name} doesn't build, for another reason than its `.err`'s `{mistake}`:\n{said}"
+                ))));
+            }
+        };
         let ran = run(&executable)?;
         // An executable's failure is held to its `.err`, with the path it was built from.
         let theirs = fs::read_to_string(path.with_extension("err"))?

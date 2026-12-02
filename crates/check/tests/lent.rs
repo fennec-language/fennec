@@ -94,6 +94,12 @@ fn what_a_with_lends_cant_be_given_back_or_yielded() {
     let yielded =
         "def each(store: Store) -> Iterator[Tx]:\n    with store.transaction() as tx:\n        yield tx\n";
     assert_eq!(with_store(yielded), ["this yields `tx`, which its `with` lends only for its block @ tx"]);
+    // A failure leaves every block it's made in, so it can't hold it either (fennec#2832).
+    let failed = "error Leak:\n    Held(tx: Tx)\n\ndef kept(store: Store) fails Leak:\n    with store.transaction() as tx:\n        fail .Held(tx)\n";
+    assert_eq!(
+        with_store(failed),
+        ["this fails with `tx`, which its `with` lends only for its block @ .Held(tx)"]
+    );
 }
 
 #[test]

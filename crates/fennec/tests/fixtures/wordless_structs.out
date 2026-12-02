@@ -1,0 +1,6 @@
+2 Holder(mark=Marker()) True Holder(mark=Marker()) 1
+30 False Marker() False
+1 2 True
+1 {Holder(mark=Marker()): "second"}
+2 [Marker(), Marker()]
+1 True

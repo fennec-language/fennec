@@ -571,12 +571,7 @@ impl FnCx<'_> {
         }
         // `get` has no default of its own, since an optional's `else` says it.
         if let (Type::Dict(_, value), "get", [(_, key), (_, default)]) = (ty, name, plain.as_slice()) {
-            self.error(
-                Diagnostic::new("`get` takes only a key", *default)
-                    .with_help("write `table.get(key) else default`")
-                    .with_fix(Span { start: span.start, end: span.start }, "(")
-                    .with_fix(Span { start: key.end, end: default.start }, ") else "),
-            );
+            self.error(get_with_default(object, args, span, (*key, *default)));
             return value.as_ref().clone();
         }
         // `pop()` gives `None` for an empty list. `pop(at)` fails on a position that isn't there,
@@ -1222,6 +1217,23 @@ fn cased_param<'p>(arg: &Arg, params: &'p [Type], position: &mut usize) -> Optio
     // Text written in the source stays a `LiteralStr` where one is asked for, as what goes in a
     // `list[LiteralStr]` (`literal.rs`).
     params.get(*position - 1).filter(|param| cased || arrow || sized(param) || param.has_literal())
+}
+
+/// `counts.get("a", 0)`: `get` takes only a key, and an optional's `else` gives the default. In
+/// brackets, as the fix writes it: `else` takes all that follows it, so `counts.get("a") else 0 + 1`
+/// would add the 1 only to the default.
+fn get_with_default(object: &Expr, args: &[Arg], span: Span, (key, default): (Span, Span)) -> Diagnostic {
+    let written = match (fennec_syntax::short_text(object), args) {
+        (Some(table), [key, default]) => fennec_syntax::short_text(&key.value)
+            .zip(fennec_syntax::short_text(&default.value))
+            .map(|(key, default)| format!("({table}.get({key}) else {default})")),
+        _ => None,
+    };
+    let written = written.unwrap_or_else(|| "(table.get(key) else default)".to_owned());
+    Diagnostic::new("`get` takes only a key", default)
+        .with_help(format!("write `{written}`, in brackets: `fennec fix` makes this change"))
+        .with_fix(Span { start: span.start, end: span.start }, "(")
+        .with_fix(Span { start: key.end, end: default.start }, ") else ")
 }
 
 #[cfg(test)]

@@ -221,7 +221,8 @@ fn a_type_the_program_cant_name_gets_no_fix() {
     let module = fennec_syntax::parse(&source).unwrap();
     let diagnostics = fennec_check::check(&module).err().unwrap_or_default();
     let fixes: Vec<usize> = diagnostics.iter().map(|diagnostic| diagnostic.fixes.len()).collect();
-    assert_eq!(fixes, [1, 1]);
+    // Each its type and a `return` before the last line, which is the value it gives back.
+    assert_eq!(fixes, [2, 2]);
     let program = "
         from std.collections import Table
 

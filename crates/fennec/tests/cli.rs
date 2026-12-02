@@ -1699,25 +1699,47 @@ fn the_references_are_written_and_a_stale_decision_fails() {
 
 /// The tour's samples that don't run yet, each by a line of it and the issue it waits on. Each is
 /// held to failing, so one that starts running is taken off.
-const TOUR_SAMPLES_WAITING: &[(&str, u32)] = &[(r#"scores.get("red").get("vex") else 0"#, 2913)];
+const TOUR_SAMPLES_WAITING: &[(&str, u32)] = &[
+    (r#"scores.get("red").get("vex") else 0"#, 2913),
+    ("def count(word: str, ref seen: dict[str, int]):", 2935),
+];
 
-/// The tour says every sample not marked planned compiles, so each one is checked as it's shown.
-/// One with a `main` is run too, where LLVM is here, and has to end well with nothing for the
-/// linter to fail on: a reader runs what the page shows. A server, which listens until it's
-/// stopped, is only checked.
+/// The tour says every sample not marked planned compiles, so each one is checked as it's shown,
+/// in the formatter's style. Where LLVM is here each is run too, as a reader would: one with a
+/// `main` as it is, one with tests by `fennec test`, and any other with the `main` in a
+/// `<!-- runs as:` comment right above it, hidden where the page is read, which runs after the
+/// sample's own lines. Each has to end well with nothing for the linter to fail on. A server,
+/// which listens until it's stopped, is only checked.
 #[test]
-fn every_tour_sample_not_marked_planned_compiles_and_each_main_runs() {
+fn every_tour_sample_not_marked_planned_compiles_and_runs() {
     let tour = std::fs::read_to_string(repo().join("site/src/pages/tour.md")).unwrap();
     let dir = scratch("tour").unwrap();
     let runs = crate::llvm::ready();
     let mut checked = 0;
     let mut ran = 0;
+    let mut runs_as: Option<(usize, Vec<&str>)> = None;
     let mut lines = tour.lines().enumerate();
     while let Some((at, line)) = lines.next() {
-        let Some(info) = line.strip_prefix("```fennec") else { continue };
+        if line == "<!-- runs as:" {
+            let main = lines.by_ref().map(|(_, line)| line).take_while(|line| *line != "-->").collect();
+            runs_as = Some((at + 1, main));
+            continue;
+        }
+        let Some(info) = line.strip_prefix("```fennec") else {
+            if let Some((comment, _)) = runs_as {
+                panic!("the tour's `<!-- runs as:` comment at line {comment} isn't right above a sample");
+            }
+            continue;
+        };
         let sample: Vec<&str> =
             lines.by_ref().map(|(_, line)| line).take_while(|line| !line.starts_with("```")).collect();
+        let main = runs_as.take().map(|(_, main)| main);
         if info.contains("planned") {
+            assert!(
+                main.is_none(),
+                "the tour's planned sample at line {} has a `<!-- runs as:` main",
+                at + 2
+            );
             continue;
         }
         let name = format!("line_{}.fen", at + 2);
@@ -1729,50 +1751,165 @@ fn every_tour_sample_not_marked_planned_compiles_and_each_main_runs() {
             at + 2,
             text(&output.stderr)
         );
+        let output = fennec_in(&dir, &["fmt", "--check", &name], "").unwrap();
+        assert!(
+            output.status.success(),
+            "the tour's sample at line {} isn't in the formatter's style: `fennec fmt` it\n{}",
+            at + 2,
+            text(&output.stdout) + &text(&output.stderr)
+        );
         checked += 1;
         let has_main = sample.iter().any(|line| line.starts_with("def main("));
-        if !runs || !has_main || sample.iter().any(|line| line.contains("net.listen(")) {
+        let has_tests = sample.iter().any(|line| line.starts_with("test \""));
+        if sample.iter().any(|line| line.contains("net.listen(")) {
             continue;
         }
-        let output = fennec_in(&dir, &["run", "--no-test", &name], "").unwrap();
-        let said = text(&output.stderr);
-        let waiting = TOUR_SAMPLES_WAITING
-            .iter()
-            .find(|(shown, _)| sample.iter().any(|line| line.contains(shown)))
-            .map(|(_, issue)| issue);
-        if let Some(issue) = waiting {
-            assert!(
-                !output.status.success(),
-                "the tour's sample at line {} runs now: take #{issue} off TOUR_SAMPLES_WAITING",
-                at + 2
-            );
-            continue;
-        }
-        assert!(output.status.success(), "the tour's sample at line {} doesn't run:\n{said}", at + 2);
         assert!(
-            !said.contains("(`fennec lint` fails on this)"),
-            "the tour's sample at line {} has something the linter fails on:\n{said}",
+            has_main || has_tests || main.is_some(),
+            "the tour's sample at line {} has no `main` and no tests: give it a `<!-- runs as:` main",
             at + 2
         );
-        ran += 1;
+        if !runs {
+            continue;
+        }
+        if let Some(main) = main {
+            assert!(!has_main, "the tour's sample at line {} has a `main` and a `<!-- runs as:` one", at + 2);
+            let program = format!("{}\n\n{}\n", sample.join("\n"), main.join("\n"));
+            std::fs::write(dir.join(&name), program).unwrap();
+        }
+        if tour_sample_runs(&dir, &name, &sample, has_tests).unwrap() {
+            ran += 1;
+        }
     }
     std::fs::remove_dir_all(&dir).unwrap();
     assert!(checked > 30, "found only {checked} samples in the tour");
-    assert!(!runs || ran > 25, "ran only {ran} of the tour's samples");
+    assert!(!runs || ran > 40, "ran only {ran} of the tour's samples");
 }
 
-/// The front page's program is the first Fennec most visitors read, and each other page of the
-/// site shows samples too: each compiles as it's shown, as the tour's do, unless marked planned.
+/// The text the front page shows in a terminal right after `$ {command}`, up to the next prompt or
+/// the end of the block, as a reader sees it: its HTML tags taken off and its `&gt;` and the
+/// like read back.
+fn front_page_shows(front: &str, command: &str) -> Option<String> {
+    let after = front.split(&format!("<span class=\"c\">{command}</span>\n")).nth(1)?;
+    let shown = after.split("</pre>").next()?.split("<span class=\"p\">$</span>").next()?;
+    let mut text = String::new();
+    let mut in_tag = false;
+    for letter in shown.chars() {
+        match letter {
+            '<' => in_tag = true,
+            '>' if in_tag => in_tag = false,
+            _ if !in_tag => text.push(letter),
+            _ => {}
+        }
+    }
+    Some(text.replace("&gt;", ">").replace("&lt;", "<").replace("&amp;", "&").trim_end().to_owned())
+}
+
+/// Runs the tour's sample written to `name`, by `fennec test` if it has tests, and says whether it
+/// ran. One on `TOUR_SAMPLES_WAITING` is held to failing instead; any other has to end well, with
+/// nothing the linter fails on.
+fn tour_sample_runs(dir: &Path, name: &str, sample: &[&str], has_tests: bool) -> std::io::Result<bool> {
+    let command = if has_tests { ["test", "--all", name] } else { ["run", "--no-test", name] };
+    let output = fennec_in(dir, &command, "")?;
+    let said = text(&output.stdout) + &text(&output.stderr);
+    let waiting = TOUR_SAMPLES_WAITING
+        .iter()
+        .find(|(shown, _)| sample.iter().any(|line| line.contains(shown)))
+        .map(|(_, issue)| issue);
+    if let Some(issue) = waiting {
+        assert!(
+            !output.status.success(),
+            "the tour's sample {name} runs now: take #{issue} off TOUR_SAMPLES_WAITING"
+        );
+        return Ok(false);
+    }
+    assert!(output.status.success(), "the tour's sample {name} doesn't run:\n{said}");
+    assert!(
+        !said.contains("(`fennec lint` fails on this)"),
+        "the tour's sample {name} has something the linter fails on:\n{said}"
+    );
+    Ok(true)
+}
+
+/// The front page's samples are the first Fennec most visitors read. Each in `const samples`
+/// compiles as it's shown, and where the page shows one run or checked, it prints what the page
+/// says. `caps` is a kit's `main.fen` that imports another kit, so it's left to the kit tests;
+/// `dice` takes its seed from the machine, so only that it runs is held.
 #[test]
-fn the_sites_front_page_program_and_every_pages_sample_compile() {
-    let pages = repo().join("site/src/pages");
-    let front = std::fs::read_to_string(pages.join("index.astro")).unwrap();
+fn every_front_page_sample_compiles_and_prints_what_the_page_shows() {
+    let front = std::fs::read_to_string(repo().join("site/src/pages/index.astro")).unwrap();
     let program = front
         .split("const program = `")
         .nth(1)
         .and_then(|rest| rest.split("`;").next())
         .expect("the front page has its program in `const program`");
-    let mut samples = vec![("index.astro".to_owned(), program.to_owned())];
+    let block = front
+        .split("const samples = {\n")
+        .nth(1)
+        .and_then(|rest| rest.split("\n};").next())
+        .expect("the front page has its samples in `const samples`");
+    let mut samples: Vec<(&str, String)> = Vec::new();
+    let mut lines = block.lines();
+    while let Some(line) = lines.next() {
+        let (name, first) = line.trim().split_once(": ").expect("each sample starts `name: `");
+        if first == "program," {
+            samples.push((name, program.to_owned()));
+            continue;
+        }
+        let first = first.strip_prefix('`').expect("a sample is a template string");
+        let mut code = vec![first.to_owned()];
+        while !code.last().is_some_and(|last| last.ends_with("`,")) {
+            code.push(lines.next().expect("a sample ends with a backtick").to_owned());
+        }
+        let last = code.pop().unwrap();
+        code.push(last.trim_end_matches("`,").to_owned());
+        samples.push((name, code.join("\n").replace("\\`", "`")));
+    }
+    assert!(samples.len() >= 6, "found only {} samples on the front page", samples.len());
+    let dir = scratch("front").unwrap();
+    let runs = crate::llvm::ready();
+    for (name, code) in &samples {
+        if *name == "caps" {
+            continue;
+        }
+        let file = format!("{name}.fen");
+        std::fs::write(dir.join(&file), format!("{code}\n")).unwrap();
+        let checked = fennec_in(&dir, &["check", &file], "").unwrap();
+        if let Some(shown) = front_page_shows(&front, &format!("fennec check {file}")) {
+            let said = text(&checked.stderr);
+            assert!(
+                said.trim_end().starts_with(&shown),
+                "the front page shows `fennec check {file}` saying\n{shown}\nbut it says\n{said}"
+            );
+            continue;
+        }
+        assert!(
+            checked.status.success(),
+            "the front page's `{name}` doesn't compile:\n{}",
+            text(&checked.stderr)
+        );
+        if !runs {
+            continue;
+        }
+        let output = fennec_in(&dir, &["run", "--no-test", &file], "").unwrap();
+        assert!(output.status.success(), "the front page's `{name}` doesn't run:\n{}", text(&output.stderr));
+        if let Some(shown) = front_page_shows(&front, &format!("fennec run {file}")) {
+            assert_eq!(
+                text(&output.stdout).trim_end(),
+                shown,
+                "the front page's `{name}` prints something else"
+            );
+        }
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// Each other page of the site shows samples too: each compiles as it's shown, as the tour's do,
+/// unless marked planned.
+#[test]
+fn every_pages_sample_compiles() {
+    let pages = repo().join("site/src/pages");
+    let mut samples = Vec::new();
     let mut names: Vec<String> = std::fs::read_dir(&pages)
         .unwrap()
         .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
@@ -1806,7 +1943,7 @@ fn the_sites_front_page_program_and_every_pages_sample_compile() {
         );
     }
     std::fs::remove_dir_all(&dir).unwrap();
-    assert!(samples.len() > 3, "found only {} samples on the site", samples.len());
+    assert!(samples.len() >= 3, "found only {} samples on the site's pages", samples.len());
 }
 
 /// The language page is the source of truth, so every block of Fennec on it is checked. A whole

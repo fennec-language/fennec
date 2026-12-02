@@ -397,6 +397,31 @@ fn rendered(sources: &Sources, failure: &fennec_syntax::Diagnostic) -> String {
     sources.render(failure) + &sources.render_trace(failure.span, &trace)
 }
 
+/// The line under a crashed task's report that says which task it was: where `launch` started
+/// it, or that a server started it for a connection.
+pub(in crate::embed) fn crashed_in(crashed: super::Crashed) -> String {
+    match crashed {
+        super::Crashed::Serving => "  = in a task serving a connection\n".to_owned(),
+        #[cfg(any(test, feature = "threads"))]
+        super::Crashed::Launched(site) => launched_at(site),
+    }
+}
+
+/// `crashed_in` for a task `launch` started at `site`.
+#[cfg(any(test, feature = "threads"))]
+fn launched_at(site: fennec_syntax::Span) -> String {
+    let place = SOURCES.with_borrow(|sources| {
+        let sources = sources.as_ref()?;
+        Some(sources.locate(site).map(|(path, line, column, _)| format!("at {path}:{line}:{column}")))
+    });
+    match place {
+        Some(Some(place)) => format!("  = in a task launched {place}\n"),
+        Some(None) => "  = in a task launched in the standard library\n".to_owned(),
+        // A thread without the program's source, as in a test.
+        None => "  = in a launched task\n".to_owned(),
+    }
+}
+
 /// Native code built to trace what it costs is about to do what's at this place in the source.
 pub fn trace_at(site: i64) {
     with(|state: &mut State| state.heap.trace_at(u32::try_from(site).unwrap_or(0)));

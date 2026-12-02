@@ -397,6 +397,7 @@ impl Emit<'_, '_, '_> {
         dest: Option<LocalId>,
         name: &str,
         args: &[Operand],
+        span: Span,
     ) -> Result<(), String> {
         match (name, args) {
             ("intrinsics.launch", [task]) => {
@@ -404,9 +405,13 @@ impl Emit<'_, '_, '_> {
                 let env = self.temp();
                 self.line(&format!("{env} = ptrtoint ptr {closure} to i64"));
                 let shim = self.shim(Shape::Launch);
-                self.declare("declare i64 @fennec_launch(ptr, i64) nounwind");
+                // Where it was launched, which its crash names (#3001).
+                let (from, to) = self.place_in_source(span);
+                self.declare("declare i64 @fennec_launch(ptr, i64, i64, i64) nounwind");
                 let started = self.temp();
-                self.line(&format!("{started} = call i64 @fennec_launch(ptr {shim}, i64 {env})"));
+                self.line(&format!(
+                    "{started} = call i64 @fennec_launch(ptr {shim}, i64 {env}, i64 {from}, i64 {to})"
+                ));
                 // With no thread to run it on, it fails.
                 self.leave_if_failed();
                 self.assign(dest.ok_or("a task no one waits for")?, &started)

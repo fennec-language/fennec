@@ -2280,7 +2280,11 @@ fn a_native_server_runs_each_connection_as_its_own_task() -> std::io::Result<()>
     drop(server);
     std::fs::remove_dir_all(&dir)?;
     lines.sort_by_key(|line| line.as_ref().is_ok_and(|line| line.contains("nested")));
-    let wanted = ["error: division by zero".to_owned(), "error: calls nested too deeply".to_owned()];
+    // A crash ends only its connection's task, which the first line says (#3001).
+    let wanted = [
+        "error: a task crashed: division by zero".to_owned(),
+        "error: a task crashed: calls nested too deeply".to_owned(),
+    ];
     assert_eq!(lines, wanted.map(Ok), "{lines:?}");
     Ok(())
 }

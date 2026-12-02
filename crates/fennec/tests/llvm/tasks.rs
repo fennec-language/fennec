@@ -546,9 +546,10 @@ fn a_parallel_call_that_can_still_end_is_never_a_deadlock() -> std::io::Result<(
     for turn in 0..8 {
         let _ = writeln!(crashed, "{turn} it crashed");
     }
-    // Each says where it happened, as a crash on `main` does (#2045).
-    let said = "error: index 5 is out of range for length 2\n --> <dir>/crash_under_join.fen:9:12\n  |\n\
-                9 |     return numbers[5]\n  |            ^^^^^^^^^^\n"
+    // Each says where it happened, as a crash on `main` does (#2045), that a task crashed, and
+    // where it was launched (#3001).
+    let said = "error: a task crashed: index 5 is out of range for length 2\n --> <dir>/crash_under_join.fen:9:12\n  |\n\
+                9 |     return numbers[5]\n  |            ^^^^^^^^^^\n  = in a task launched at <dir>/crash_under_join.fen:22:21\n"
         .repeat(8);
     deadlock_fixture_runs_as("crash_under_join", 5, (&crashed, &said, 0))?;
     deadlock_fixture_runs_with("two_calls_napping", 5, &[("FENNEC_TEST_SLOW_WAKE_MS", "20")], ("42\n", "", 0))
@@ -572,8 +573,8 @@ fn a_wait_something_can_still_end_is_never_a_deadlock() -> std::io::Result<()> {
         (
             "crash_wakes",
             "it crashed\n",
-            "error: index 5 is out of range for length 2\n  --> <dir>/crash_wakes.fen:10:18\n   |\n\
-             10 |     stdout.print(numbers[5])\n   |                  ^^^^^^^^^^\n",
+            "error: a task crashed: index 5 is out of range for length 2\n  --> <dir>/crash_wakes.fen:10:18\n   |\n\
+             10 |     stdout.print(numbers[5])\n   |                  ^^^^^^^^^^\n  = in a task launched at <dir>/crash_wakes.fen:14:21\n",
         ),
         ("stopped_counting", "counted True\nthe block is over\n", ""),
     ];

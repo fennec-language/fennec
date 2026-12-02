@@ -495,6 +495,15 @@ impl Parser {
     /// type. A `?` after it makes the shared value optional, as on a name: `shared Room?` is
     /// `(shared Room)?`. Nothing else can follow the name `shared` there.
     fn index_item(&mut self) -> Result<Expr, Diagnostic> {
+        // `list[() -> int]()`: a function type, read as one written on a name is, and spelled
+        // back as code (`TypeExpr::as_bracketed`).
+        if self.at_function_type() {
+            let ty = self.type_expr()?;
+            return ty.as_bracketed(ty.span).ok_or_else(|| {
+                Diagnostic::new("this type can't be written in brackets in code", ty.span)
+                    .with_help("give it a name with a type, as `runs: list[() -> int] = []`")
+            });
+        }
         let shared = matches!(self.peek(), Tok::Name(word) if word == "shared")
             && matches!(self.peek_at(1), Tok::Name(_) | Tok::P(Punct::LParen));
         if !shared {
@@ -514,6 +523,30 @@ impl Parser {
         } else {
             made
         })
+    }
+
+    /// Whether a `(` here opens a function type's parameters: its `)` is followed by `->`, which
+    /// follows no expression.
+    fn at_function_type(&self) -> bool {
+        if self.peek() != &Tok::P(Punct::LParen) {
+            return false;
+        }
+        let mut depth = 0_usize;
+        let mut at = 0;
+        loop {
+            match self.peek_at(at) {
+                Tok::P(Punct::LParen | Punct::LBracket) => depth += 1,
+                Tok::P(Punct::RParen | Punct::RBracket) => {
+                    depth = depth.saturating_sub(1);
+                    if depth == 0 {
+                        return self.peek_at(at + 1) == &Tok::P(Punct::Arrow);
+                    }
+                }
+                Tok::Newline | Tok::Indent | Tok::Dedent | Tok::Eof => return false,
+                _ => {}
+            }
+            at += 1;
+        }
     }
 
     /// Arguments up to (not including) `)`. A single argument followed by `for` is a generator

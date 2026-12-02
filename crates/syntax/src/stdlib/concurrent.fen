@@ -691,8 +691,9 @@ export error PoolError:
 ## A pool of up to `size` values, each kept by a task of its own and lent to one `with` block at a
 ## time by `take()`: `with pool[Db](size=10, open=() => connected(net))? as dbs:`. One value is
 ## opened now, so a pool that can't open any fails here, and the rest when they're first needed.
-## Given `first`, an open value, the pool starts with it rather than opening one. A borrower
-## waits up to `wait` for one to come free, first come first served. A block that
+## Given `first`, an open value, the pool starts with it rather than opening one. Its tasks have
+## all started before it's lent, so a borrower's wait counts only time a value could come free: it
+## waits up to `wait` for one, first come first served. A block that
 ## fails or crashes hands its value back to be `reset()`, and one that can't be reset is closed
 ## and opened again when it's next needed, so the pool never shrinks. Values a task gives back are
 ## lent again in the order it gave them back; which value a `take()` gets while other tasks are
@@ -725,10 +726,14 @@ export def pool[T: Pooled, E: Worded](
     if started is None:
         started = opened(open)?
     begun = started else fail PoolError.Closed
-    with channel[PoolNote[T]](size=size * 4 + 16) as notes:
+    with channel[PoolNote[T]](size=size * 4 + 16) as notes, channel[bool](size=1) as all_started:
         inbox = notes.inbox()
         sender = notes.sender()
-        with launch(() => run_pool(0, inbox, sender, size, open, begun)?)?:
+        ready = all_started.sender()
+        with launch(() => run_pool(0, inbox, sender, ready, size, open, begun)?)?:
+            # Lent once every keeper has said hello: a `take(wait=10ms)` timed out while the
+            # pool's tasks were still starting, in a doc example on main's Windows run (2026-12-02).
+            _ = all_started.receive()
             made = Pool[T](_notes=sender, _wait=wait)
             lend made except:
                 told(sender, PoolNote[T](kind=STOP))
@@ -1023,28 +1028,31 @@ def closing[T: Pooled](value: T) fails Crashed:
         pass
 
 ## The pool's tasks: a keeper for each value, each launched inside the last so they all run at
-## once, then the dispatcher that hands them out. Each `with launch` ends once its keeper has
-## stopped, which it's told to when the pool ends.
+## once, then the dispatcher that hands them out, which says on `ready` once every keeper has
+## started. Each `with launch` ends once its keeper has stopped, which it's told to when the pool
+## ends.
 def run_pool[T: Pooled, E: Worded](
     number: int,
     notes: Inbox[PoolNote[T]],
     sends: Sender[PoolNote[T]],
+    ready: Sender[bool],
     size: int,
     open: () -> T fails E,
     first: T,
 ) fails Crashed:
     if number == size:
-        dispatch[T](notes, size)
+        dispatch[T](notes, ready, size)
         return
     with launch(() => keep[T, E](number, sends, open, first))?:
-        run_pool[T, E](number + 1, notes, sends, size, open, first)?
+        run_pool[T, E](number + 1, notes, sends, ready, size, open, first)?
 
 ## Hands each borrower a keeper, first come first served: one whose value is open if there's one,
 ## or else one that'll open its value, or else the next that comes free. Keeper 0 starts with the
 ## value the pool opened, and counts as open before its hello comes: the first borrower to ask
 ## then waits for it, rather than going to a keeper that would open another, as which of the
 ## keepers' hellos and the first borrower's ask comes first isn't promised.
-def dispatch[T](notes: Inbox[PoolNote[T]], size: int):
+## It says on `ready` once every keeper has said hello, and the pool is lent then.
+def dispatch[T](notes: Inbox[PoolNote[T]], ready: Sender[bool], size: int):
     mut keepers: dict[int, Sender[KeeperOrder[T]]] = {}
     mut open_free: list[int] = []
     mut empty_free: list[int] = []
@@ -1084,6 +1092,8 @@ def dispatch[T](notes: Inbox[PoolNote[T]], size: int):
             keeper = note.keeper
             if note.kind == HELLO:
                 keepers[keeper] = note.orders else continue
+                if len(keepers) == size:
+                    told(ready, True)
             # Keeper 0's hello: the borrower waiting for its open value gets it.
             mut lent_first = False
             if note.kind == HELLO and keeper == 0:

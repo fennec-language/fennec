@@ -310,9 +310,13 @@ fn a_server_whose_output_nobody_reads_keeps_serving_and_ticking() -> std::io::Re
             assert!(answered.is_some(), "client {client} on {threads} threads wasn't answered");
         }
         still_ticking(port, &format!("with nothing read, on {threads} threads"))?;
-        // Past a megabyte, what prints waits for room, and nothing else does.
+        // Past a megabyte, what prints waits for room, and nothing else does. About 64 lines fill
+        // what room is left, so of 100 that print, the rest wait. No more than 100 connect at
+        // once: macOS keeps 128 a server hasn't taken yet and resets the rest (`LISTEN_QUEUE`),
+        // and a loaded machine's server can fall that far behind a burst. At 150, one of them was
+        // reset in a gate.
         let mut printing = Vec::new();
-        for _ in 0..150 {
+        for _ in 0..100 {
             let mut stream = std::net::TcpStream::connect(("127.0.0.1", port))?;
             stream.write_all(b"print\n")?;
             printing.push(stream);

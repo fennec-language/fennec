@@ -109,7 +109,9 @@ impl FnCx<'_> {
 
     /// What can fail, given to a name with nothing handling it, as `at = int.parse(text)`: said
     /// at the call when the name is read (`stored_failure`), not as a wrong type wherever it's
-    /// used. Given anything else, the name holds no failure.
+    /// used. Given anything else, the name holds no failure. Only where the body rules would say
+    /// it (`plain.rs`): in code written by hand, and in the standard library's only in its own
+    /// check.
     fn note_stored_failure(
         &mut self,
         name: &str,
@@ -120,6 +122,8 @@ impl FnCx<'_> {
         let stored = op.is_none()
             && written.is_none()
             && !matches!(value.kind, ExprKind::Name(_))
+            && crate::gone::written_by_hand(value.span)
+            && (self.checker.in_library() || !value.span.in_prelude())
             && matches!(self.checker.settled(ty), Type::Result(..));
         if stored {
             self.stored_failures.insert(name.to_owned(), value.clone());

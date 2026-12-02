@@ -3829,13 +3829,25 @@ fn init_in_an_existing_project_only_touches_the_block() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// `fennec new` makes a kit that runs, passes its test, and passes `fennec lint` and
+/// `fennec fmt --check`, as the `AGENTS.md` it writes says a change has to. It says how to test
+/// it, and writes a `.gitignore` for the program a build makes. A name with `-` makes the folder
+/// as given and the kit as `fennec init` names one, saying so (#3004).
 #[test]
 fn new_makes_a_kit_that_runs_and_passes_its_tests() {
     let dir = scratch("new").unwrap();
     let made = fennec_in(&dir, &["new", "star_fox"], "").unwrap();
     assert!(made.status.success(), "{}", text(&made.stderr));
     assert!(text(&made.stdout).contains("star_fox"));
+    assert!(text(&made.stdout).contains("test it with: fennec test"), "{}", text(&made.stdout));
     let kit = dir.join("star_fox");
+    let ignored = std::fs::read_to_string(kit.join(".gitignore")).unwrap();
+    assert!(ignored.lines().any(|line| line == "/star_fox"), "{ignored}");
+    assert!(ignored.lines().any(|line| line == "/star_fox.exe"), "{ignored}");
+    for args in [&["lint", "."][..], &["fmt", "--check", "."]] {
+        let clean = fennec_in(&kit, args, "").unwrap();
+        assert!(clean.status.success(), "{args:?}: {}{}", text(&clean.stdout), text(&clean.stderr));
+    }
     let manifest = std::fs::read_to_string(kit.join("kit.toml")).unwrap();
     assert!(manifest.contains("name = \"star_fox\""), "{manifest}");
     assert!(manifest.contains(&format!("fennec = \"{}\"", env!("CARGO_PKG_VERSION"))), "{manifest}");
@@ -3850,7 +3862,17 @@ fn new_makes_a_kit_that_runs_and_passes_its_tests() {
     let again = fennec_in(&dir, &["new", "star_fox"], "").unwrap();
     assert_eq!(again.status.code(), Some(1));
     assert!(text(&again.stderr).contains("already exists"));
-    for bad_name in ["Star_Fox", "star-fox", "9lives", ""] {
+    let dashed = fennec_in(&dir, &["new", "my-game"], "").unwrap();
+    assert!(dashed.status.success(), "{}", text(&dashed.stderr));
+    let said = text(&dashed.stdout);
+    assert!(said.contains("made the kit `my_game` in my-game"), "{said}");
+    assert!(said.contains("with `_` where the folder's has `-`"), "{said}");
+    let game = dir.join("my-game");
+    let manifest = std::fs::read_to_string(game.join("kit.toml")).unwrap();
+    assert!(manifest.contains("name = \"my_game\""), "{manifest}");
+    let run = fennec_in(&game, &["run"], "").unwrap();
+    assert_eq!(text(&run.stdout), "Hello from my_game!\n", "{}", text(&run.stderr));
+    for bad_name in ["9lives", "", "my game"] {
         let bad = fennec_in(&dir, &["new", bad_name], "").unwrap();
         assert_eq!(bad.status.code(), Some(1), "{bad_name:?}");
         assert!(text(&bad.stderr).contains("can't name a kit"), "{bad_name:?}");

@@ -555,7 +555,7 @@ test "a hash names its content" for text: str:
 | `fennec fix` | Makes the fixes that can't change what the program does |
 | `fennec fmt` | Formats the kit in the one style |
 
-`fennec lint` has no settings and no off switch. It refuses everything `fennec check` does first. Beyond the checker, it refuses a name of one or two letters, as too short to say what it is. Three kinds are let through: `i`, `j`, `k`, `n`, `x`, `y`, `z`, `w`, `dt`, `id`, `db` and `tx`; two-letter words, like `at` and `to`; and a name that's its type's own in lowercase, like `fs: Fs`. Its hints never fail it. They say where code allocates or copies, for when speed matters: lint only counts them in one line, and `fennec lint --hints` shows each. Its last line says how it went.
+`fennec lint` has no settings and no off switch. It refuses everything `fennec check` does first. Beyond the checker, it refuses a name of one or two letters, as too short to say what it is. Three kinds are let through: `i`, `j`, `k`, `n`, `x`, `y`, `z`, `w`, `dt`, `dx`, `dy`, `dz`, `vx`, `vy`, `vz`, `id`, `db` and `tx`; two-letter words, like `at` and `to`; and a name that's its type's own in lowercase, like `fs: Fs`. Its hints never fail it. They say where code allocates or copies, for when speed matters: lint only counts them in one line, and `fennec lint --hints` shows each. Its last line says how it went.
 
 `fennec fmt` has no settings either. Every body goes on its own lines, `case` arms included. Only a guard clause that fits stays on the `if`'s line, as `if hp <= 0: return`: an `if` with no `else` whose body is one `return`, `fail`, `break` or `continue`. Lines are at most 100 characters, and imports are sorted, `std` first, then other kits, then the kit's own modules.
 

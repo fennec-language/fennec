@@ -11,12 +11,21 @@ use crate::types::Type;
 /// can write.
 pub(crate) const ONE_CASE: &str = "except'failure";
 
-/// What a block that drops its failure is told to do.
-fn use_it(name: &str) -> String {
-    format!("use it, as `log.warn(f\"{{{name}}}\")`, or pass it on with `fail {name}`")
-}
-
 impl FnCx<'_> {
+    /// What a block that drops its failure is told to do: show it through the `Stdout` the
+    /// function was given, if it was, or pass it on. A program has a `log` only if it makes one.
+    fn use_it(&self, name: &str) -> String {
+        let printer = ["stdout", "out"].into_iter().find(|printer| {
+            self.lookup(printer).is_some_and(|(ty, _)| self.checker.settled(&ty) == Type::named("Stdout"))
+        });
+        match printer {
+            Some(printer) => {
+                format!("use it, as `{printer}.print(f\"{{{name}}}\")`, or pass it on with `fail {name}`")
+            }
+            None => format!("pass it on with `fail {name}`, or show it with what the function was given"),
+        }
+    }
+
     /// Checks `value except ...` for what's only `except`'s, before its block is checked as an
     /// `else` block is.
     pub(crate) fn except_rules(&mut self, value: &Expr, handler: &Expr) {
@@ -51,7 +60,7 @@ impl FnCx<'_> {
         }
         if let Some(span) = unused_way_out(body, name, handler.span) {
             let message = format!("`{name}` isn't used on this way out, so it drops the failure");
-            self.error(Diagnostic::new(message, span).with_help(use_it(name)));
+            self.error(Diagnostic::new(message, span).with_help(self.use_it(name)));
         }
     }
 
@@ -109,7 +118,7 @@ impl FnCx<'_> {
                 Pattern::Wildcard => {
                     if let Some(span) = unused_way_out(&arm.body, name, arm.span) {
                         let message = format!("`case _:` takes every other failure, so it uses `{name}`");
-                        self.error(Diagnostic::new(message, span).with_help(use_it(name)));
+                        self.error(Diagnostic::new(message, span).with_help(self.use_it(name)));
                     }
                 }
                 Pattern::Variant { name: owner, dotted: false, .. } if self.has_cases(owner) => {

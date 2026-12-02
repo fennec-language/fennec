@@ -394,7 +394,7 @@ pub(crate) fn rendered_here(failure: &fennec_syntax::Diagnostic) -> Option<Strin
 
 fn rendered(sources: &Sources, failure: &fennec_syntax::Diagnostic) -> String {
     let trace = super::take_trace();
-    sources.render(failure) + &sources.render_trace(failure.span, &trace)
+    sources.render(failure) + &sources.render_trace(failure, &trace, None)
 }
 
 /// Native code built to trace what it costs is about to do what's at this place in the source.

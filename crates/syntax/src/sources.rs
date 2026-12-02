@@ -136,18 +136,61 @@ impl Sources {
     }
 
     /// A failure's call chain, to go under it: the function it failed in, then each call it left
-    /// on its way out, innermost first, with the file, line and column of each. Nothing when
-    /// it left no call. Calls in the standard library's code are said to be there.
-    pub fn render_trace(&self, failed_at: Span, trace: &Trace) -> String {
-        if trace.is_empty() {
+    /// on its way out, innermost first, with the file, line and column of each. For a test's
+    /// failure, `test`, the test last, unless the chain names it already, so a report read apart
+    /// from the test's name, on standard error alone, still says which test it's of. Nothing when
+    /// there's none of that. Calls in the standard library's code are said to be there.
+    ///
+    /// Its lines go under the failure's own, as its `= help:` does: as wide as its gutter, so
+    /// under line 10 and up each `=` is under the `|` above it, and after the gutter's blank line
+    /// when the failure has no help or note of its own to follow (fennec#3001).
+    pub fn render_trace(&self, failure: &Diagnostic, trace: &Trace, test: Option<&str>) -> String {
+        let mut said = self.chain(failure.span, trace);
+        if let Some(test) = test {
+            let test = format!("`test \"{test}\"`");
+            if !said.iter().any(|line| line.contains(&test)) {
+                said.push(format!("in {test}"));
+            }
+        }
+        if said.is_empty() {
             return String::new();
+        }
+        let gutter = self.gutter(failure.span);
+        let pad = " ".repeat(gutter.unwrap_or(1));
+        let mut rendered = String::new();
+        if gutter.is_some() && failure.help.is_none() && failure.hint.is_none() && failure.also().is_none() {
+            let _ = writeln!(rendered, "{pad} |");
+        }
+        for line in said {
+            let _ = writeln!(rendered, "{pad} = {line}");
+        }
+        rendered
+    }
+
+    /// How wide the gutter `render` gives a failure at `span` is: its line number's width. `None`
+    /// when it's rendered without a line of source, in the standard library or in no file.
+    fn gutter(&self, span: Span) -> Option<usize> {
+        let file = self.file(span).or_else(|| self.files.first())?;
+        let local = span.start.saturating_sub(file.base);
+        if Span::new(usize::try_from(local).ok()?, usize::try_from(local).ok()?).in_prelude() {
+            return None;
+        }
+        let at = usize::try_from(local).ok()?.min(file.text.len());
+        Some(file.line_of(at).0.to_string().len())
+    }
+
+    /// The lines of a failure's call chain, each without the `=` before it: where it failed, then
+    /// each call it left on its way out. None when it left no call.
+    fn chain(&self, failed_at: Span, trace: &Trace) -> Vec<String> {
+        if trace.is_empty() {
+            return Vec::new();
         }
         let named = |span: Span| match self.function_at(span) {
             Some(name) => format!("`{name}`"),
             None if self.file(span).is_some() => "the program's top level".to_owned(),
             None => "the standard library".to_owned(),
         };
-        let mut text = format!("  = in {}\n", named(failed_at));
+        let mut said = vec![format!("in {}", named(failed_at))];
         // Calls the standard library's code makes among its own functions all say the same, once.
         let mut lines: Vec<(String, u64)> = Vec::new();
         let mut add = |line: String, times: u64| match lines.last_mut() {
@@ -166,12 +209,9 @@ impl Sources {
         // How often isn't said: how deep a runaway recursion goes before it's stopped depends on
         // the machine, and a failure says the same wherever it runs.
         for (line, times) in lines {
-            let _ = match times {
-                1 => writeln!(text, "  = {line}"),
-                _ => writeln!(text, "  = {line}, more than once"),
-            };
+            said.push(if times == 1 { line } else { format!("{line}, more than once") });
         }
-        text
+        said
     }
 
     /// A call in a call chain, as `called from ... at path:line:column`.

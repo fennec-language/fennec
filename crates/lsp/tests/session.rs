@@ -466,6 +466,24 @@ fn a_parameter_typed_by_an_interface_shows_the_interface() {
     assert_eq!(shown(&held), "```fennec\nheld: Shape\n```");
 }
 
+/// A name a file imports from a std module, as `from std.json import dumps`, is that module's:
+/// its hover is `json`'s `dumps` alone, and its definition is in `json.fen`, though `csv`, `pack`
+/// and `toml` declare a `dumps` too, and each was shown (#3002).
+#[test]
+fn a_name_imported_from_a_std_module_is_that_modules() {
+    let text = "from std.json import dumps\n\ndef main(stdout: Stdout):\n    stdout.print(dumps([1, 2]))\n";
+    let mut editor = Editor::new("imported-dumps").unwrap();
+    editor.open("src/main.fen", text);
+    let hover = editor.at("textDocument/hover", "src/main.fen", text, "dumps([1", 0);
+    let shown = hover.at(&["contents", "value"]).and_then(Json::as_str).unwrap_or("nothing");
+    assert_eq!(shown.matches("def dumps").count(), 1, "{shown}");
+    let defined = editor.at("textDocument/definition", "src/main.fen", text, "dumps([1", 0);
+    let found = defined.as_array().unwrap_or(&[]);
+    assert_eq!(found.len(), 1, "{defined:?}");
+    let uri = found[0].get("uri").and_then(Json::as_str).unwrap_or("");
+    assert!(uri.ends_with("/json.fen"), "{uri}");
+}
+
 #[test]
 fn hovers_show_signatures_docs_and_what_names_hold() {
     let mut editor = Editor::new("hovers").unwrap();

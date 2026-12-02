@@ -39,10 +39,17 @@ pub(crate) fn declarations(
         Target::Member { object, .. } => covered(sources, *object),
         _ => None,
     };
+    // A name a file imports from a std module, as `from std.json import dumps`, is that module's,
+    // though `csv`, `pack` and `toml` declare a `dumps` too: each was shown (#3002).
+    let imported_from = match target {
+        Target::Global(name) => std_modules_importing(sources, name),
+        _ => Vec::new(),
+    };
     let library = crate::library::library();
     library
         .modules
         .iter()
+        .filter(|(name, _)| imported_from.is_empty() || imported_from.iter().any(|from| from == name))
         .flat_map(|(name, module)| {
             let found = Found { module, sources: &library.sources, library: Some(name) };
             match (target, module_named) {
@@ -53,6 +60,27 @@ pub(crate) fn declarations(
             }
         })
         .collect()
+}
+
+/// The std modules the program's files import `name` from by name, as `json` for
+/// `from std.json import dumps`.
+fn std_modules_importing(sources: &Sources, name: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    for (path, text) in sources.files() {
+        let Some((_, base)) = sources.by_path(path) else { continue };
+        let Ok(module) = fennec_syntax::parse_at(text, base) else { continue };
+        for item in &module.items {
+            if let Item::Import(import) = item
+                && let [std, from] = import.module.as_slice()
+                && std == "std"
+                && import.names.iter().any(|imported| imported == name)
+                && !found.contains(from)
+            {
+                found.push(from.clone());
+            }
+        }
+    }
+    found
 }
 
 /// The text `span` covers.

@@ -3579,7 +3579,7 @@ impl Emit<'_, '_, '_> {
         for (at, arg) in args.iter().enumerate() {
             if callee.mut_params.contains(&at) {
                 let Operand::Local(local) = arg else {
-                    return Err("it passes a literal for a `mut` parameter".to_owned());
+                    return Err("it passes a literal for a `ref` parameter".to_owned());
                 };
                 shown.push(format!("ptr {}", self.slot(*local)));
                 continue;

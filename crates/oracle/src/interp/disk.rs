@@ -130,8 +130,8 @@ pub(crate) enum Fault {
     /// It fails, with this case of `IoError`, saying this: nothing, for a case that holds only
     /// its path, which the call on `Fs` fills in.
     Fails(&'static str, String),
-    /// It reaches something the oracle doesn't model, named.
-    Refused(String),
+    /// It reaches something the oracle doesn't model, named, or goes past a budget.
+    Refused(super::Refusal),
 }
 
 pub(crate) type Done<T> = Result<T, Fault>;
@@ -140,8 +140,13 @@ fn fails<T>(case: &'static str, reason: &str) -> Done<T> {
     Err(Fault::Fails(case, reason.to_owned()))
 }
 
-fn refused<T>(why: impl Into<String>) -> Done<T> {
+fn refused<T>(why: impl Into<super::Refusal>) -> Done<T> {
     Err(Fault::Refused(why.into()))
+}
+
+/// A write past what a run may write, which is past one of the oracle's budgets.
+fn wrote_too_much<T>() -> Done<T> {
+    Err(Fault::Refused(super::Refusal::PastBudget("ran too long: it wrote too much".to_owned())))
 }
 
 fn nothing_there<T>() -> Done<T> {
@@ -395,7 +400,7 @@ impl Disk {
         };
         let bytes = self.bytes.saturating_sub(old).saturating_add(text.len());
         if bytes > MOST_BYTES {
-            return refused("ran too long: it wrote too much");
+            return wrote_too_much();
         }
         self.bytes = bytes;
         self.known.insert(parts, Entry::File(text));
@@ -739,7 +744,7 @@ impl Disk {
         match self.open.get_mut(&handle) {
             None => closed(),
             Some(Open::Reading { .. }) => fails("Other", "this file was opened to read, not to write"),
-            Some(Open::Writing { .. }) if bytes > MOST_BYTES => refused("ran too long: it wrote too much"),
+            Some(Open::Writing { .. }) if bytes > MOST_BYTES => wrote_too_much(),
             Some(Open::Writing { text, .. }) => {
                 text.push_str(more);
                 self.bytes = bytes;

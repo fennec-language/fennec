@@ -33,6 +33,18 @@ from std.sql import SqlError, SqlValue, rows_as
 
 ## The database at `path`, made if it isn't there, lent for a `with` block:
 ## `with sqlite.open(fs, "index.db")? as db:`. It's closed when the block ends.
+##
+## ```fennec
+## from std import sqlite
+##
+## with sqlite.open(fs, "notes.db")? as db:
+##     _ = db.execute(t"create table notes (title text)")?
+##     _ = db.execute(t"insert into notes values ('first')")?
+##     stdout.print(db.query[str](t"select title from notes")?)
+## ```
+## ```output
+## ["first"]
+## ```
 export def open(fs: Fs, path: str) -> with Database fails SqlError:
     db = opened(fs, path)?
     lend db except:
@@ -45,16 +57,62 @@ def opened(fs: Fs, path: str) -> Database fails SqlError:
 
 ## A SQLite database, lent by `sqlite.open`. Its private methods run
 ## what the methods below give them.
+##
+## ```fennec
+## from std import sqlite
+##
+## with sqlite.open(fs, "shop.db")? as db:
+##     _ = db.execute(t"create table items (name text, price integer)")?
+##     added = db.execute(t"insert into items values ('nail', 2), ('saw', 30)")?
+##     most = 10
+##     cheap = db.query[str](t"select name from items where price < {most}")?
+##     stdout.print(added, cheap)
+## ```
+## ```output
+## 2 ["nail"]
+## ```
 export struct Database:
     _handle: int
 
     ## Runs a query that changes something, like an `insert`, and gives how many rows it changed.
+    ##
+    ## ```fennec
+    ## from std import sqlite
+    ##
+    ## with sqlite.open(fs, "tasks.db")? as db:
+    ##     _ = db.execute(t"create table tasks (name text, done integer)")?
+    ##     stdout.print(db.execute(t"insert into tasks values ('a', 0), ('b', 0), ('c', 1)")?)
+    ##     stdout.print(db.execute(t"update tasks set done = 1 where done = 0")?)
+    ## ```
+    ## ```output
+    ## 3
+    ## 2
+    ## ```
     def execute(self, query: Template[SqlValue]) -> int fails SqlError:
         sent = statement(query)
         return self._execute(sent.text, sent.kinds, sent.ints, sent.floats, sent.texts, sent.blobs)?
 
     ## Runs a query and gives each row it found as a `T`: a struct's fields by the columns' names,
     ## or one column's value as an `int`, `str` or the like.
+    ##
+    ## ```fennec
+    ## from std import sqlite
+    ##
+    ## struct Player:
+    ##     name: str
+    ##     score: int
+    ##
+    ## with sqlite.open(fs, "game.db")? as db:
+    ##     _ = db.execute(t"create table players (name text, score integer)")?
+    ##     _ = db.execute(t"insert into players values ('ana', 9), ('bo', 4)")?
+    ##     least = 5
+    ##     stdout.print(db.query[Player](t"select name, score from players where score > {least}")?)
+    ##     stdout.print(db.query[int](t"select count(*) from players")?)
+    ## ```
+    ## ```output
+    ## [Player(name="ana", score=9)]
+    ## [2]
+    ## ```
     def query[T: Deserializable](self, query: Template[SqlValue]) -> list[T] fails SqlError:
         sent = statement(query)
         rows = self._query(sent.text, sent.kinds, sent.ints, sent.floats, sent.texts, sent.blobs)?
@@ -62,6 +120,20 @@ export struct Database:
 
     ## A transaction, lent for a `with` block: `with db.transaction()? as tx:`. What it changes is
     ## kept when the block ends, and none of it if the block fails.
+    ##
+    ## ```fennec
+    ## from std import sqlite
+    ##
+    ## with sqlite.open(fs, "bank.db")? as db:
+    ##     _ = db.execute(t"create table accounts (owner text, cents integer)")?
+    ##     with db.transaction()? as tx:
+    ##         _ = tx.execute(t"insert into accounts values ('ana', 500)")?
+    ##         _ = tx.execute(t"insert into accounts values ('bo', 100)")?
+    ##     stdout.print(db.query[int](t"select sum(cents) from accounts")?)
+    ## ```
+    ## ```output
+    ## [600]
+    ## ```
     def transaction(self) -> with Transaction fails SqlError:
         tx = self._begin()?
         lend tx except:
@@ -70,15 +142,67 @@ export struct Database:
 
 ## A transaction, lent by `db.transaction()`. Its queries see what it's changed so far, and the
 ## rest of the program sees none of it until it's kept.
+##
+## ```fennec
+## from std import sqlite
+## from std.sql import SqlError
+## from std.sqlite import Database
+##
+## def paid(db: Database, cents: int) fails SqlError:
+##     with db.transaction()? as tx:
+##         _ = tx.execute(t"update wallets set cents = cents - {cents} where owner = 'ana'")?
+##         _ = tx.execute(t"update wallets set cents = cents + {cents} where owner = 'bo'")?
+##
+## with sqlite.open(fs, "wallets.db")? as db:
+##     _ = db.execute(t"create table wallets (owner text, cents integer check (cents >= 0))")?
+##     _ = db.execute(t"insert into wallets values ('ana', 50), ('bo', 0)")?
+##     paid(db, cents=30)?
+##     paid(db, cents=30) except why:
+##         stdout.print("refused:", why)
+##     stdout.print(db.query[int](t"select cents from wallets order by owner")?)
+## ```
+## ```output
+## refused: CHECK constraint failed: cents >= 0
+## [20, 30]
+## ```
 export struct Transaction:
     _handle: int
 
     ## Runs a query that changes something, like an `insert`, and gives how many rows it changed.
+    ##
+    ## ```fennec
+    ## from std import sqlite
+    ##
+    ## with sqlite.open(fs, "log.db")? as db:
+    ##     _ = db.execute(t"create table lines (words text)")?
+    ##     with db.transaction()? as tx:
+    ##         stdout.print(tx.execute(t"insert into lines values ('one'), ('two')")?)
+    ##         stdout.print(tx.execute(t"delete from lines where words = 'one'")?)
+    ## ```
+    ## ```output
+    ## 2
+    ## 1
+    ## ```
     def execute(self, query: Template[SqlValue]) -> int fails SqlError:
         sent = statement(query)
         return self._execute(sent.text, sent.kinds, sent.ints, sent.floats, sent.texts, sent.blobs)?
 
     ## Runs a query and gives each row it found as a `T`, as `Database.query` does.
+    ##
+    ## ```fennec
+    ## from std import sqlite
+    ##
+    ## with sqlite.open(fs, "seen.db")? as db:
+    ##     _ = db.execute(t"create table seen (name text)")?
+    ##     with db.transaction()? as tx:
+    ##         _ = tx.execute(t"insert into seen values ('ana')")?
+    ##         stdout.print(tx.query[str](t"select name from seen")?, db.query[str](t"select name from seen")?)
+    ##     stdout.print(db.query[str](t"select name from seen")?)
+    ## ```
+    ## ```output
+    ## ["ana"] []
+    ## ["ana"]
+    ## ```
     def query[T: Deserializable](self, query: Template[SqlValue]) -> list[T] fails SqlError:
         sent = statement(query)
         rows = self._query(sent.text, sent.kinds, sent.ints, sent.floats, sent.texts, sent.blobs)?

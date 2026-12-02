@@ -29,6 +29,14 @@ const ALREADY_TLS: &str = "this connection already has TLS over it";
 /// The hosts a test's fake network has: its own, where its servers are.
 const FAKE_HOSTS: [&str; 2] = ["localhost", "127.0.0.1"];
 
+/// The port `url` asks for on one of `FAKE_HOSTS`, if it names one: `http://localhost:8080/notes`
+/// asks for 8080.
+fn local_port(url: &str) -> Option<i64> {
+    let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
+    let (host, port) = rest.split('/').next()?.rsplit_once(':')?;
+    FAKE_HOSTS.contains(&host).then(|| port.parse().ok())?
+}
+
 /// The most a UDP packet can hold.
 const MOST_IN_A_PACKET: usize = 65_507;
 
@@ -515,12 +523,23 @@ impl Fake {
         }
         let sent = format!("{} {}", request.method, http::written(request));
         self.requests.push(sent.clone());
-        match self.answers.get(&sent) {
-            Some(answer) => Value::Ok(Rc::new(answer.clone())),
-            None => failed(&Failure::Other(format!(
-                "the test's fake `Net` has no answer for `{sent}`: give it one with `net.script`"
-            ))),
+        if let Some(answer) = self.answers.get(&sent) {
+            return Value::Ok(Rc::new(answer.clone()));
         }
+        // A test's own server can't answer it: nothing else runs while a test waits, a task it
+        // launched included. A server is tested by calling its handler (fennec#2916).
+        let own =
+            local_port(&request.url).filter(|port| self.servers.values().any(|(taken, _)| taken == port));
+        failed(&Failure::Other(match own {
+            Some(port) => format!(
+                "`{sent}` is for the test's own server on port {port}, which can't answer it while the test \
+                 waits: test a server by calling its handler with a `Request`, and give a request to \
+                 anywhere else its answer with `net.script`"
+            ),
+            None => {
+                format!("the test's fake `Net` has no answer for `{sent}`: give it one with `net.script`")
+            }
+        }))
     }
 
     pub(crate) fn listen(&mut self, port: u16, tls: bool) -> Result<Made, Failure> {
@@ -4598,6 +4617,48 @@ pub(crate) mod tests {
             assert!(ended.is_ok(), "the server's close read as cut short: {ended:?}");
             assert_eq!(serving.join().unwrap(), (true, true));
             close(server);
+        }
+
+        /// Sends `tcp` the head of a 16 KiB handshake record, then the record a byte every 50 ms,
+        /// until the other side goes or 15 s are up: a handshake that waits for the whole record,
+        /// each byte starting its wait again, takes over 13 minutes.
+        fn dripping(mut tcp: TcpStream) {
+            let started = std::time::Instant::now();
+            let mut sent = tcp.write_all(&[0x16, 0x03, 0x03, 0x40, 0x00]);
+            while sent.is_ok() && started.elapsed() < Duration::from_secs(15) {
+                std::thread::sleep(Duration::from_millis(50));
+                sent = tcp.write_all(&[0]);
+            }
+        }
+
+        /// A handshake outside a task waits no longer than its timeout, however the other side
+        /// drips its part: the client's against a server that drips (TLS audit, 2026-11-30:
+        /// `net.get(timeout=3s)` took 32 s), and the server's against a client that does.
+        #[test]
+        fn a_handshake_that_drips_ends_at_its_timeout_on_either_side() {
+            let timeout = Duration::from_secs(1);
+            let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+            let port = listener.local_addr().unwrap().port();
+            let server = std::thread::spawn(move || dripping(listener.accept().unwrap().0));
+            let started = std::time::Instant::now();
+            let shaken = handshake(connected_to(port), "localhost", timeout, client_config(), None);
+            let took = started.elapsed();
+            assert_eq!(shaken.err(), Some(Failure::TimedOut(timeout)), "the client's handshake");
+            assert!(took < Duration::from_secs(4), "the client's handshake took {took:?}");
+            server.join().unwrap();
+
+            let chain = std::str::from_utf8(CHAIN).unwrap();
+            let tls = http::tls::server(chain, std::str::from_utf8(KEY).unwrap()).unwrap();
+            let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+            let port = listener.local_addr().unwrap().port();
+            let client = std::thread::spawn(move || dripping(connected_to(port)));
+            let (tcp, _) = listener.accept().unwrap();
+            let started = std::time::Instant::now();
+            let shaken = tls.accepted(tcp, timeout, None);
+            let took = started.elapsed();
+            assert_eq!(shaken.err(), Some(Failure::TimedOut(timeout)), "the server's handshake");
+            assert!(took < Duration::from_secs(4), "the server's handshake took {took:?}");
+            client.join().unwrap();
         }
 
         /// A client whose handshake fails is that client's: `accept` closes it and gives the next

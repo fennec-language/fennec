@@ -155,6 +155,12 @@ fn grep_file(patterns: &[re::Regex], path: &str, counts: &mut Counts) -> std::io
     Ok(())
 }
 
+// The allocator Fennec's programs use, so the two sides differ only in their own code (#2934).
+// `fennec-bench` builds it with `--cfg system_allocator` too, on the system's, for reference.
+#[cfg(not(system_allocator))]
+#[global_allocator]
+static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 fn main() -> std::io::Result<()> {
     let started = std::time::Instant::now();
     make_tree(black_box(17))?;

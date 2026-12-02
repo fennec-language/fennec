@@ -28,4 +28,4 @@ error: this assertion failed
 28 |     assert found is not None
    |            ^^^^^^^^^^^^^^^^^
    |
-   = help: the left side is None and the right side is None
+   = help: it's None

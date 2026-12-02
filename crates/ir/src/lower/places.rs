@@ -561,19 +561,30 @@ impl Lowering<'_> {
         Ok(())
     }
 
-    /// `assert cond`. One that compares two values says what they were when it fails.
+    /// `assert cond`. One that compares two values says what they were when it fails, and one
+    /// that asks what a value is, as `is None` does, says what it was.
     pub(super) fn assert(&mut self, cond: &Expr) -> Lowered<()> {
         let span = cond.span;
         if let Some((value, pattern)) = cond.asserted_failure() {
             return self.assert_fails(value, pattern, span);
         }
-        let (test, sides) = self.asserted(cond)?;
+        let (test, shown) = self.asserted(cond)?;
         let (then, failed) = (self.new_block(), self.new_block());
         self.finish(Terminator::Branch { cond: test, then, otherwise: failed });
         self.current = failed;
-        if let Some((left, right)) = sides {
-            let name = "assert.sides".to_owned();
-            self.emit(InstKind::Builtin { dest: None, name, args: vec![left, right], changes: false }, span);
+        match shown {
+            Shown::Sides(left, right) => {
+                let name = "assert.sides".to_owned();
+                self.emit(
+                    InstKind::Builtin { dest: None, name, args: vec![left, right], changes: false },
+                    span,
+                );
+            }
+            Shown::One(value) => {
+                let name = "assert.side".to_owned();
+                self.emit(InstKind::Builtin { dest: None, name, args: vec![value], changes: false }, span);
+            }
+            Shown::Nothing => {}
         }
         self.finish(Terminator::Stop { message: "this assertion failed".to_owned(), span });
         self.current = then;
@@ -643,8 +654,8 @@ impl Lowering<'_> {
         Operand::Local(dest)
     }
 
-    /// What an `assert` tests, and the two sides of a comparison.
-    fn asserted(&mut self, cond: &Expr) -> Lowered<(Operand, Option<(Operand, Operand)>)> {
+    /// What an `assert` tests, and what it says of its values when it fails.
+    fn asserted(&mut self, cond: &Expr) -> Lowered<(Operand, Shown)> {
         let span = cond.span;
         // A failed assert says what each side was, so a `Secret` in one has to stay hidden, and a
         // `shared` value in one shows what it holds, as printing it does, not the cell it's in.
@@ -657,24 +668,26 @@ impl Lowering<'_> {
                 }
             }
         }
-        let ExprKind::Binary { op, lhs, rhs } = &cond.kind else { return Ok((self.expr(cond)?, None)) };
+        let ExprKind::Binary { op, lhs, rhs } = &cond.kind else {
+            return Ok((self.expr(cond)?, Shown::Nothing));
+        };
         match op {
             BinOp::Is | BinOp::IsNot => {
                 let (test, value) = self.is_none_of(*op, lhs, rhs, span)?;
-                Ok((test, Some((value, Operand::None))))
+                Ok((test, Shown::One(value)))
             }
             BinOp::In | BinOp::NotIn => {
                 let (test, item, items) = self.contains_of(*op, lhs, rhs, span)?;
-                Ok((test, Some((item, items))))
+                Ok((test, Shown::Sides(item, items)))
             }
             BinOp::Eq | BinOp::NotEq | BinOp::Lt | BinOp::LtEq | BinOp::Gt | BinOp::GtEq => {
                 let ty = self.ty(cond)?;
                 let left = self.expr(lhs)?;
                 let (left, right) = self.both(left, |lowering| lowering.expr(rhs), span)?;
                 let test = self.operate(*op, (left.clone(), right.clone()), &ty, span)?;
-                Ok((test, Some((left, right))))
+                Ok((test, Shown::Sides(left, right)))
             }
-            _ => Ok((self.expr(cond)?, None)),
+            _ => Ok((self.expr(cond)?, Shown::Nothing)),
         }
     }
 
@@ -695,6 +708,15 @@ impl Lowering<'_> {
         self.finish(Terminator::Return(value));
         Ok(())
     }
+}
+
+/// What a failed `assert` says of its values, past its line.
+enum Shown {
+    Nothing,
+    /// A comparison's two sides, or an `in`'s item and what it's looked for in.
+    Sides(Operand, Operand),
+    /// What `is` asked about, as `found` in `assert found is not None`: "it's None".
+    One(Operand),
 }
 
 /// Whether an expression makes a call, and whether one passes something by `ref`.

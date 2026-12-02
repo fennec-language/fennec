@@ -404,6 +404,26 @@ impl Emit<'_, '_, '_> {
         Ok(())
     }
 
+    /// A failed `is` in an `assert`, as `assert found is not None` or `assert shape is Circle`,
+    /// saying what the one value it asked about was: "it's None", or "it's Square(side=2.0)". A
+    /// value with no text leaves the failure to say only that it failed. What's made for the
+    /// help is let go of once the runtime has its words, as for `assert_sides`.
+    pub(crate) fn assert_side(&mut self, side: &Operand, span: Span) -> Result<(), String> {
+        let Some((text, made)) = self.side_text(side)? else { return Ok(()) };
+        self.declare("declare ptr @fennec_str_concat(ptr, ptr) nounwind");
+        let (prefix, said) = (self.literal("it's "), self.temp());
+        self.line(&format!("{said} = call ptr @fennec_str_concat(ptr {prefix}, ptr {text})"));
+        if made {
+            self.release_quietly(&text);
+        }
+        self.declare("declare void @fennec_assert_said(ptr, i64, i64) #1");
+        let (from, to) = self.place_in_source(span);
+        self.line(&format!("call void @fennec_assert_said(ptr {said}, i64 {from}, i64 {to})"));
+        self.release_quietly(&said);
+        self.leave_if_failed();
+        Ok(())
+    }
+
     /// Ends the program, saying what `main` failed with: as `shown` has it, its words and then
     /// itself, when it's given, or else as the failure shows. What the IR ends this block with is
     /// never reached, so it goes in a block of its own.

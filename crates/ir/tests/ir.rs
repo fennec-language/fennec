@@ -1951,6 +1951,16 @@ fn an_assert_stops_the_program() {
     );
 }
 
+/// A failed `is` says what the one value it asked about was, not two sides with a `None` on the
+/// right (fennec#3001).
+#[test]
+fn a_failed_is_assert_shows_the_one_value() {
+    let source = "def f(found: int?):\n    assert found is not None\n";
+    let printed = printed(source, "f").unwrap();
+    assert!(printed.contains("builtin assert.side(_0)\n    stop \"this assertion failed\""), "{printed}");
+    assert!(!printed.contains("assert.sides"), "{printed}");
+}
+
 #[test]
 fn an_else_chain_call_runs_only_on_a_value() {
     let source = "struct P:

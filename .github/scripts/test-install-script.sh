@@ -5,7 +5,7 @@
 # when `latest` names an older launcher, it keeps the newer one there; what a stopped install or
 # remove left in `toolchains` isn't taken for Fennec installed; and cut short at any byte before
 # its last line, as a dropped download leaves it, it runs nothing.
-set -u
+set -uo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 script="$here/../../site/public/install.sh"
 work="$(mktemp -d)"

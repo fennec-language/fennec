@@ -915,7 +915,7 @@ impl Interp {
         self.push_scope(Scope::Launch(launched))?;
         let mark = self.mark();
         let lent = channel.map_or(Value::Int(0), |number| end(true, number));
-        let ran = self.lend_names(names, lent, span).and_then(|()| self.stmts(body));
+        let ran = self.lend_names(names, lent).and_then(|()| self.stmts(body));
         self.restore(mark);
         self.pop_scope();
         let pending = match ran {

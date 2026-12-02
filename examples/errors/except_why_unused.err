@@ -4,4 +4,4 @@ error: `why` isn't used on this way out, so it drops the failure
 11 |         return
    |         ^^^^^^
    |
-   = help: use it, as `log.warn(f"{why}")`, or pass it on with `fail why`
+   = help: use it, as `stdout.print(f"{why}")`, or pass it on with `fail why`

@@ -247,7 +247,7 @@ struct Item:
     name: str
 
 struct Mat4:
-    m: array[float, 16]
+    cells: array[float, 16]
 
 struct Bag:
     # every slot starts as None
@@ -256,7 +256,8 @@ struct Bag:
 def main(stdout: Stdout):
     identity: array[float, 4] = [1.0, 0.0, 0.0, 1.0]
     bag = Bag()
-    stdout.print(len(identity), identity[3], bag.slots[0])
+    transform = Mat4(cells=array[float, 16]())
+    stdout.print(len(identity), identity[3], bag.slots[0], transform.cells[15])
 ```
 
 Write one as a list of exactly `N` items, or as `array[T, N]()`, which fills it with the item's zero. It indexes, loops with `for` and `for ref`, and has `len`, `in` and `==`. Its size never changes, and `list(arr)` makes a list from it. A wrong count, and a position known to be outside it, are compile errors.
@@ -522,6 +523,8 @@ def main(stdout: Stdout):
         stdout.print(f"no file at {why.path}")
         return
     stdout.print(score)
+    twice = doubled("save") except NotFound(): 0
+    stdout.print(twice)
 ```
 
 A failure is handled at the call. `?` passes it up, and `except` handles it: one case on the line, `except why:` with a block, or `case` arms under `except why:`, with `case _:` for the rest. `why` must be used on every way out, by reading it or by `fail why`. There's no `Ok`, `Err` or `Result` to store and forget, and `else` is only for a missing value.
@@ -987,7 +990,7 @@ test "clamping never goes below zero" for n: int:
 
 The second test is a property test: Fennec makes up inputs and shrinks a failure to the smallest example. `fennec run` runs the tests a change affects before it runs your program, and `fennec test` skips the ones whose code hasn't changed.
 
-A test names the capabilities it needs, like `main`, and gets fakes: an in-memory `Fs`, a fixed `Clock`, captured `Stdout`, and a `Net` whose servers and clients reach each other in memory.
+A test names the capabilities it needs, like `main`, and gets fakes: an in-memory `Fs`, a fixed `Clock`, captured `Stdout`, and a `Net` that never touches the network and gives only the answers the test sets with `net.script`. A server is tested by calling the function that answers its requests.
 
 ```fennec
 def save_score(fs: Fs, stdout: Stdout, score: int) fails IoError:

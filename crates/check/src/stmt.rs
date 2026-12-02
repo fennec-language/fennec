@@ -46,11 +46,16 @@ impl FnCx<'_> {
             let this = self.stmt(stmt, last && used);
             if matches!(stmt.kind, StmtKind::Expr(_)) && !(last && used) && !this.exits {
                 match self.checker.settled(&this.ty) {
-                    Type::Result(..) => self.error(unhandled(stmt.span)),
+                    ty @ Type::Result(..) => {
+                        if let StmtKind::Expr(expr) = &stmt.kind {
+                            self.error(unhandled(expr, Some(&ty)));
+                        }
+                    }
                     _ if is_text_alone(stmt) => self.error(text_alone(stmt.span)),
-                    ty if gives_something(&ty) => match self.discarding(stmt) {
-                        Some(name) => self.error(removed_unused(&ty, stmt.span, name)),
-                        None => self.error(unused(&ty, stmt.span)),
+                    ty if gives_something(&ty) => match (self.discarding(stmt), self.only_gives(stmt)) {
+                        (Some(name), _) => self.error(removed_unused(&ty, stmt.span, name)),
+                        (None, Some(said)) => self.error(new_value_unused(said, stmt.span)),
+                        (None, None) => self.error(unused(&ty, stmt.span)),
                     },
                     _ => {}
                 }
@@ -832,6 +837,39 @@ fn text_alone(span: Span) -> Diagnostic {
 impl FnCx<'_> {
     /// Where `remove` is written in a statement that only takes something out of a list, a set or a
     /// dict, as `items.remove(x)`: `discard` is the one that gives nothing back, so it's the fix.
+    /// For a statement that's a call made only for the new value it gives, `sorted(x)`,
+    /// `reversed(x)` or a method of text, what to say: that it leaves what it's given as it was,
+    /// and what to write.
+    fn only_gives(&self, stmt: &Stmt) -> Option<(String, String)> {
+        let StmtKind::Expr(Expr { kind: ExprKind::Call { callee, args }, .. }) = &stmt.kind else {
+            return None;
+        };
+        match (&callee.kind, args.as_slice()) {
+            (ExprKind::Name(name), [given]) if matches!(name.as_str(), "sorted" | "reversed") => {
+                let held = fennec_syntax::short_text(&given.value)?;
+                let in_place = if name == "sorted" { "sort" } else { "reverse" };
+                let message = format!("`{name}` gives back a new list and leaves `{held}` as it is");
+                let said = format!(
+                    "use what it gives, as `{held} = {name}({held})` with `{held}` declared `mut`, or {in_place} it in place with `{held}.{in_place}()`"
+                );
+                Some((message, said))
+            }
+            // One that gives back text, as `upper` and `strip` do: `name = name.upper()` then fits.
+            (ExprKind::Attr { object, name, .. }, _)
+                if [object.span, stmt.span].iter().all(|at| {
+                    self.recorded(*at).is_some_and(|ty| self.checker.settled(&ty) == Type::Str)
+                }) =>
+            {
+                let held = fennec_syntax::short_text(object)?;
+                let written = fennec_syntax::short_text(stmt_expr(stmt)?)?;
+                let message = format!("`{name}` gives back new text and leaves `{held}` as it is");
+                let said = format!("use what it gives, as `{held} = {written}` with `{held}` declared `mut`");
+                Some((message, said))
+            }
+            _ => None,
+        }
+    }
+
     fn discarding(&self, stmt: &Stmt) -> Option<Span> {
         let StmtKind::Expr(expr) = &stmt.kind else { return None };
         let ExprKind::Call { callee, .. } = &expr.kind else { return None };
@@ -852,6 +890,13 @@ fn removed_unused(ty: &Type, span: Span, name: Span) -> Diagnostic {
         .with_fix(name, "discard")
 }
 
+/// A call made only for the new value it gives, which leaves what it's given as it was, thrown
+/// away. `_ = ...` there would keep the mistake, as `_ = sorted(scores)` still prints them
+/// unsorted, so it says what to write instead, from the call.
+fn new_value_unused((message, help): (String, String), span: Span) -> Diagnostic {
+    Diagnostic::new(message, span).with_help(help)
+}
+
 /// A statement's value, thrown away without saying so. Throwing it away could hide a mistake,
 /// like `sorted(scores)` for `scores.sort()`, so it's a fix to make by hand.
 fn unused(ty: &Type, span: Span) -> Diagnostic {
@@ -860,6 +905,14 @@ fn unused(ty: &Type, span: Span) -> Diagnostic {
         Span { start: span.start, end: span.start },
         "_ = ",
     )
+}
+
+/// The expression a statement is, if it's one.
+fn stmt_expr(stmt: &Stmt) -> Option<&Expr> {
+    match &stmt.kind {
+        StmtKind::Expr(expr) => Some(expr),
+        _ => None,
+    }
 }
 
 /// The place `x` in `x.items()`, the iterable of `for key, ref value in x.items():`.

@@ -70,7 +70,13 @@ impl FnCx<'_> {
                     format!("`{name}` has no parameter called `{other}`"),
                     arg.value.span,
                 )),
-                None => self.error(crate::messages::wrong_args(name, span)),
+                None => {
+                    let message = format!("`{name}` takes its text as a plain argument, not by `ref`");
+                    self.error(
+                        Diagnostic::new(message, arg.value.span)
+                            .with_help(format!("it's written `{}`", loads_signature(name))),
+                    );
+                }
             }
         }
         match plain.as_slice() {
@@ -79,7 +85,7 @@ impl FnCx<'_> {
                     self.error(mismatch("the text to read", &Type::Str, text, *at));
                 }
             }
-            _ => self.error(crate::messages::wrong_args(name, span)),
+            _ => self.error(crate::messages::wrong_count(name, &loads_signature(name), (1, 1), &plain, span)),
         }
         let Some(written) = index.as_type() else {
             let message = format!("write the type to read in brackets, like `{name}[Settings]`");
@@ -346,6 +352,12 @@ fn toml_u64(field: Option<&str>, span: Span) -> Diagnostic {
 }
 
 /// That a format can't hold `what`, naming the field it's in, if there is one.
+/// How `json.loads` or `toml.loads` is written.
+fn loads_signature(name: &str) -> String {
+    let options = if name == "json.loads" { ", names=..., extra=..." } else { "" };
+    format!("{name}[T](str{options})")
+}
+
 fn cant_hold(format: &str, field: Option<&str>, what: &str) -> String {
     match field {
         Some(field) => format!("{format} can't hold `{field}`, which is {what}"),

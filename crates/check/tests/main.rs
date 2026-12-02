@@ -22,6 +22,7 @@ mod names;
 mod narrowing;
 mod once;
 mod returns;
+mod safety;
 mod shared;
 mod signatures;
 mod strict;

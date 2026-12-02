@@ -17,6 +17,19 @@ from std.intrinsics import channel_close, channel_free, channel_listen, channel_
 from std.time import Duration
 
 ## A send on a channel that's closed.
+##
+## ```fennec
+## from std.concurrent import Closed, Sender, channel
+##
+## mut late = list[Sender[str]]()
+## with channel[str](size=1) as words:
+##     late.append(words.sender())
+## late[0].send("too late") except Closed():
+##     stdout.print("the channel had closed")
+## ```
+## ```output
+## the channel had closed
+## ```
 export error Closed:
     ## What went wrong, in words.
     ## ```fennec
@@ -30,6 +43,20 @@ export error Closed:
         return "the channel is closed"
 
 ## A `send_within` or `receive_within` that waited as long as it was given and got nowhere.
+##
+## ```fennec
+## from std.concurrent import channel
+##
+## with channel[int](size=1) as numbers:
+##     got = numbers.receive_within(15ms) except why:
+##         stdout.print(why.waited, why)
+##         None
+##     stdout.print(got)
+## ```
+## ```output
+## 15ms gave up after 15ms
+## None
+## ```
 export error Timeout:
     waited: Duration
 
@@ -45,6 +72,24 @@ export error Timeout:
         return f"gave up after {self.waited}"
 
 ## A launched task that crashed, as its `with launch` block gives back where it ends.
+##
+## ```fennec
+## from std.concurrent import Crashed
+##
+## def halves(numbers: list[int], stdout: Stdout):
+##     stdout.print(numbers[5] // 2)
+##
+## def watched(stdout: Stdout) fails Crashed:
+##     with launch(() => halves([1, 2], stdout))?:
+##         stdout.print("waiting")
+##
+## watched(stdout) except Crashed():
+##     stdout.print("the task crashed")
+## ```
+## ```output
+## waiting
+## the task crashed
+## ```
 export error Crashed:
     why: str
 
@@ -61,6 +106,18 @@ export error Crashed:
 
 ## A channel holding up to `size` messages of type `T`, lent for a `with` block, and closed when it
 ## ends: `with channel[Job](size=64) as jobs:`. It's the only way to make a `Channel`.
+##
+## ```fennec
+## from std.concurrent import channel
+##
+## with channel[str](size=2) as jobs:
+##     jobs.send("wash")?
+##     jobs.send("dry")?
+##     stdout.print(jobs.receive(), jobs.receive())
+## ```
+## ```output
+## wash dry
+## ```
 export def channel[T](size: int, to: Delivery? = None) -> with Channel[T]:
     mut number = 0
     delivery: Delivery = to else .One
@@ -78,34 +135,120 @@ export def channel[T](size: int, to: Delivery? = None) -> with Channel[T]:
 
 ## Who a channel's messages go to: each to `.One` receiver, as a work queue, or every message to
 ## `.Every` listener.
+##
+## ```fennec
+## from std.concurrent import Delivery, Timeout, channel
+##
+## for to in [Delivery.One, Delivery.Every]:
+##     with channel[str](size=4, to=to) as news:
+##         first = news.inbox()
+##         second = news.inbox()
+##         news.send("hello")?
+##         early = first.receive_within(10ms) except Timeout(): None
+##         late = second.receive_within(10ms) except Timeout(): None
+##         stdout.print(early, late)
+## ```
+## ```output
+## hello None
+## hello hello
+## ```
 export enum Delivery:
     One
     Every
 
 ## What a listener of a channel to `.Every` does when it falls behind, and its next message has
 ## gone: `.Fail` loudly, or with `.DropOldest`, go on from the oldest message kept.
+##
+## ```fennec check
+## from std.concurrent import Behind, Channel, Closed, Crashed, channel
+##
+## def follows(ticks: Channel[int], when_behind: Behind, stdout: Stdout):
+##     for tick in ticks.listen(when_behind=when_behind):
+##         stdout.print("tick", tick)
+##
+## def main(stdout: Stdout) fails Closed | Crashed:
+##     with channel[int](size=2, to=.Every) as ticks:
+##         with launch(() => follows(ticks, when_behind=.DropOldest, stdout=stdout), stop_after=100ms)?:
+##             for tick in range(1000):
+##                 ticks.send(tick)?
+## ```
 export enum Behind:
     Fail
     DropOldest
 
 ## A channel for messages of type `T`, which every task inside its `with` block can send on and
 ## receive from. Hand one end to a task with `sender()` or `inbox()`.
+##
+## ```fennec
+## from std.concurrent import Channel, Closed, channel
+##
+## def queued(jobs: Channel[str]) fails Closed:
+##     for job in ["wash", "dry"]:
+##         jobs.send(job)?
+##
+## with channel[str](size=4) as jobs:
+##     queued(jobs)?
+##     stdout.print(jobs.receive(), jobs.receive())
+## ```
+## ```output
+## wash dry
+## ```
 export struct Channel[T]:
     _channel: int
     ## Whether it's to `.Every` listener: its messages are listened to, never taken one at a time.
     _every = False
 
     ## Sends `message`, waiting as long as the channel is full.
+    ##
+    ## ```fennec
+    ## from std.concurrent import channel
+    ##
+    ## with channel[int](size=1) as numbers:
+    ##     numbers.send(41)?
+    ##     stdout.print(numbers.receive())
+    ## ```
+    ## ```output
+    ## 41
+    ## ```
     def send(self, message: T) fails Closed:
         sent_while_open(channel_send[T](self._channel, message, -1))?
 
     ## Sends `message`, waiting while the channel is full for at most `wait`.
+    ##
+    ## ```fennec
+    ## from std.concurrent import channel
+    ##
+    ## with channel[int](size=1) as numbers:
+    ##     numbers.send_within(1, wait=10ms)?
+    ##     numbers.send_within(2, wait=10ms) except why:
+    ##         stdout.print(why)
+    ## ```
+    ## ```output
+    ## gave up after 10ms
+    ## ```
     def send_within(self, message: T, wait: Duration) fails Closed | Timeout:
         sent(channel_send[T](self._channel, message, nanos_of(wait)), wait=wait)?
 
     ## The next message, waiting as long as the channel is empty, or `None` once it's closed and
     ## nothing's left in it. A channel to `.Every` has no one next message, so asking it for one
-    ## is a bug in the program, which stops it: loop over it, or take an `inbox()`.
+    ## is a bug in the program, which stops it: loop over it, or take an `inbox()`. What's left in
+    ## a channel when its `with` block ends is dropped, so an end kept past the block, like the
+    ## inbox here, gives `None` at once.
+    ##
+    ## ```fennec
+    ## from std.concurrent import Inbox, channel
+    ##
+    ## mut kept = list[Inbox[int]]()
+    ## with channel[int](size=2) as numbers:
+    ##     numbers.send(7)?
+    ##     stdout.print(numbers.receive())
+    ##     kept.append(numbers.inbox())
+    ## stdout.print(kept[0].receive())
+    ## ```
+    ## ```output
+    ## 7
+    ## None
+    ## ```
     def receive(self) -> T?:
         if self._every:
             stop(NO_ONE_MESSAGE)
@@ -114,13 +257,48 @@ export struct Channel[T]:
     ## The next message, waiting while the channel is empty for at most `wait`, or `None` once
     ## it's closed and nothing's left in it. On a channel to `.Every` it stops the program, as
     ## `receive` does.
+    ##
+    ## ```fennec
+    ## from std.concurrent import channel
+    ##
+    ## with channel[int](size=1) as numbers:
+    ##     numbers.send(5)?
+    ##     for _ in range(2):
+    ##         got = numbers.receive_within(10ms) except why:
+    ##             stdout.print(why)
+    ##             continue
+    ##         stdout.print(got)
+    ## ```
+    ## ```output
+    ## 5
+    ## gave up after 10ms
+    ## ```
     def receive_within(self, wait: Duration) -> T? fails Timeout:
         if self._every:
             stop(NO_ONE_MESSAGE)
         return message_within[T](self._channel, wait)?
 
     ## Each message until the channel is closed and empty, as `for message in channel`. On a
-    ## channel to `.Every`, each loop is a listener of its own, from the next message sent.
+    ## channel to `.Every`, each loop is a listener of its own, from the next message sent. It's in
+    ## place once the loop is waiting for its first message, not where `iter()` or `listen()` is
+    ## written, so a message sent before that isn't heard. An `inbox()` listens from when it's
+    ## made: take one first when no message may be missed.
+    ##
+    ## ```fennec
+    ## from std.concurrent import channel
+    ##
+    ## with channel[int](size=4) as numbers:
+    ##     for number in [3, 2, 1, 0]:
+    ##         numbers.send(number)?
+    ##     for number in numbers:
+    ##         if number == 0: break
+    ##         stdout.print(number)
+    ## ```
+    ## ```output
+    ## 3
+    ## 2
+    ## 1
+    ## ```
     def iter(self) -> Iterator[T]:
         listener = channel_listen(self._channel, False)
         while True:
@@ -128,6 +306,20 @@ export struct Channel[T]:
             yield message
 
     ## As `iter`, saying what to do when this listener of a channel to `.Every` falls behind.
+    ##
+    ## ```fennec check
+    ## from std.concurrent import Channel, Closed, Crashed, channel
+    ##
+    ## def shows(scores: Channel[int], stdout: Stdout):
+    ##     for score in scores.listen(when_behind=.DropOldest):
+    ##         stdout.print("the score is now", score)
+    ##
+    ## def main(stdout: Stdout) fails Closed | Crashed:
+    ##     with channel[int](size=64, to=.Every) as scores:
+    ##         with launch(() => shows(scores, stdout), stop_after=100ms)?:
+    ##             for score in [1, 2, 3]:
+    ##                 scores.send(score)?
+    ## ```
     def listen(self, when_behind: Behind? = None) -> Iterator[T]:
         behind: Behind = when_behind else .Fail
         listener = channel_listen(self._channel, behind == .DropOldest)
@@ -136,43 +328,173 @@ export struct Channel[T]:
             yield message
 
     ## The sending end, to hand to a task.
+    ##
+    ## ```fennec
+    ## from std.concurrent import Closed, Sender, channel
+    ##
+    ## def reports(done: Sender[str]) fails Closed:
+    ##     done.send("finished")?
+    ##
+    ## with channel[str](size=1) as results:
+    ##     with launch(() => reports(results.sender())?)?:
+    ##         stdout.print(results.receive())
+    ## ```
+    ## ```output
+    ## finished
+    ## ```
     def sender(self) -> Sender[T]:
         return Sender[T](_channel=self._channel)
 
     ## The receiving end, to hand to a task. Of a channel to `.Every`, each inbox is a listener of
     ## its own, which hears every message sent from when it's made.
+    ##
+    ## ```fennec
+    ## from std.concurrent import channel
+    ##
+    ## with channel[int](size=2) as numbers:
+    ##     inbox = numbers.inbox()
+    ##     numbers.send(1)?
+    ##     numbers.send(2)?
+    ##     stdout.print(inbox.receive(), inbox.receive())
+    ## ```
+    ## ```output
+    ## 1 2
+    ## ```
     def inbox(self) -> Inbox[T]:
         return Inbox[T](_channel=channel_listen(self._channel, False))
 
 ## The receiving end of a channel: a task's inbox, as `with launch` makes it.
+##
+## ```fennec
+## from std.concurrent import Inbox
+##
+## def totals(numbers: Inbox[int], stdout: Stdout):
+##     stdout.print(sum(number for number in numbers))
+##
+## with launch((inbox) => totals(inbox, stdout), stop_after=1s)? as numbers:
+##     for number in range(5):
+##         numbers.send(number)?
+## ```
+## ```output
+## 10
+## ```
 export struct Inbox[T]:
     _channel: int
 
     ## The next message, waiting as long as there's none, or `None` once the channel is closed
     ## and nothing's left in it.
+    ##
+    ## ```fennec
+    ## from std.concurrent import Inbox
+    ##
+    ## def takes_three(numbers: Inbox[int], stdout: Stdout):
+    ##     stdout.print(numbers.receive(), numbers.receive(), numbers.receive())
+    ##
+    ## with launch((inbox) => takes_three(inbox, stdout), stop_after=1s)? as numbers:
+    ##     numbers.send(1)?
+    ##     numbers.send(2)?
+    ## ```
+    ## ```output
+    ## 1 2 None
+    ## ```
     def receive(self) -> T?:
         return next_message[T](self._channel)
 
     ## The next message, waiting while there's none for at most `wait`, or `None` once the
     ## channel is closed and nothing's left in it.
+    ##
+    ## ```fennec
+    ## from std.concurrent import channel
+    ##
+    ## with channel[int](size=1) as numbers:
+    ##     inbox = numbers.inbox()
+    ##     numbers.send(9)?
+    ##     for _ in range(2):
+    ##         got = inbox.receive_within(10ms) except why:
+    ##             stdout.print(why)
+    ##             continue
+    ##         stdout.print(got)
+    ## ```
+    ## ```output
+    ## 9
+    ## gave up after 10ms
+    ## ```
     def receive_within(self, wait: Duration) -> T? fails Timeout:
         return message_within[T](self._channel, wait)?
 
     ## Each message until the channel is closed and empty, as `for message in inbox`.
+    ##
+    ## ```fennec
+    ## from std.concurrent import Inbox
+    ##
+    ## def shouts(words: Inbox[str], stdout: Stdout):
+    ##     for word in words:
+    ##         stdout.print(word.upper())
+    ##
+    ## with launch((inbox) => shouts(inbox, stdout), stop_after=1s)? as words:
+    ##     words.send("hello")?
+    ##     words.send("bye")?
+    ## ```
+    ## ```output
+    ## HELLO
+    ## BYE
+    ## ```
     def iter(self) -> Iterator[T]:
         while True:
             message = next_message[T](self._channel) else return
             yield message
 
 ## The sending end of a channel, as `with launch(...) as sender:` gives it.
+##
+## ```fennec
+## from std.concurrent import Closed, Sender, channel
+##
+## def counts(to: Sender[int]) fails Closed:
+##     for number in [1, 2, 3]:
+##         to.send(number)?
+##
+## with channel[int](size=3) as numbers:
+##     counts(numbers.sender())?
+##     stdout.print(numbers.receive(), numbers.receive(), numbers.receive())
+## ```
+## ```output
+## 1 2 3
+## ```
 export struct Sender[T]:
     _channel: int
 
     ## Sends `message`, waiting as long as the channel is full.
+    ##
+    ## ```fennec
+    ## from std.concurrent import Inbox
+    ##
+    ## def echoes(lines: Inbox[str], stdout: Stdout):
+    ##     for line in lines:
+    ##         stdout.print("got", line)
+    ##
+    ## with launch((inbox) => echoes(inbox, stdout), stop_after=1s)? as lines:
+    ##     lines.send("one")?
+    ## ```
+    ## ```output
+    ## got one
+    ## ```
     def send(self, message: T) fails Closed:
         sent_while_open(channel_send[T](self._channel, message, -1))?
 
     ## Sends `message`, waiting while the channel is full for at most `wait`.
+    ##
+    ## ```fennec
+    ## from std.concurrent import channel
+    ##
+    ## with channel[int](size=1) as numbers:
+    ##     sender = numbers.sender()
+    ##     sender.send_within(1, wait=10ms)?
+    ##     sender.send_within(2, wait=10ms) except why:
+    ##         stdout.print(why)
+    ## ```
+    ## ```output
+    ## gave up after 10ms
+    ## ```
     def send_within(self, message: T, wait: Duration) fails Closed | Timeout:
         sent(channel_send[T](self._channel, message, nanos_of(wait)), wait=wait)?
 
@@ -214,12 +536,84 @@ def message_within[T](channel: int, wait: Duration) -> T? fails Timeout:
 
 ## A value a pool keeps: one it can put back as it was after a block that failed with it, and
 ## close.
+##
+## ```fennec
+## from std.concurrent import pool
+##
+## struct Oven:
+##     heat: int
+##
+##     def reset(self) -> bool:
+##         return self.heat < 300
+##
+##     def close(self):
+##         pass
+##
+## with pool[Oven, InvalidValue](open=() => Oven(heat=180), size=1)? as ovens:
+##     with ovens.take()? as oven:
+##         assert oven.heat == 180
+## ```
 export interface Pooled:
     ## Puts the value back as it was before a block that failed or crashed with it, or says it
     ## can't, and the pool opens another in its place.
+    ##
+    ## ```fennec
+    ## from std.concurrent import Pool, PoolError, pool
+    ##
+    ## struct Brushes:
+    ##     opened = 0
+    ##
+    ## struct Brush:
+    ##     number: int
+    ##
+    ##     def reset(self) -> bool:
+    ##         return False
+    ##
+    ##     def close(self):
+    ##         pass
+    ##
+    ## error Spilled:
+    ##     pass
+    ##
+    ## def next_brush(count: shared Brushes) -> Brush fails InvalidValue:
+    ##     lock count as ref held:
+    ##         held.opened += 1
+    ##         return Brush(number=held.opened)
+    ##
+    ## def paints(brushes: Pool[Brush]) fails PoolError | Spilled:
+    ##     with brushes.take()? as brush:
+    ##         if brush.number > 0: fail Spilled()
+    ##
+    ## def painted() fails PoolError | Crashed:
+    ##     shared count = Brushes()
+    ##     with pool[Brush, InvalidValue](open=() => next_brush(count)?, size=1)? as brushes:
+    ##         assert paints(brushes) fails Spilled()
+    ##         with brushes.take()? as fresh:
+    ##             assert fresh.number == 2
+    ##
+    ## painted()?
+    ## ```
     def reset(self) -> bool
 
     ## Closes it, when the pool ends or replaces it.
+    ##
+    ## ```fennec
+    ## from std.concurrent import pool
+    ##
+    ## struct Tap:
+    ##     running: bool
+    ##
+    ##     def reset(self) -> bool:
+    ##         return not self.running
+    ##
+    ##     def close(self):
+    ##         pass
+    ##
+    ## with pool[Tap, InvalidValue](open=() => Tap(running=False), size=3)? as taps:
+    ##     with taps.take()? as first:
+    ##         with taps.take()? as second:
+    ##             assert not first.running and not second.running
+    ## ```
     def close(self)
 
 ## What a pool asks of the failure its `open` can give: its words, to say why one couldn't be
@@ -229,6 +623,40 @@ interface Worded:
     def message(self) -> str
 
 ## Why a pool couldn't lend a value.
+##
+## ```fennec
+## from std.concurrent import Pool, PoolError, pool
+##
+## struct Seat:
+##     number: int
+##
+##     def reset(self) -> bool:
+##         return True
+##
+##     def close(self):
+##         pass
+##
+## def seat_for(seats: Pool[Seat]) -> int fails PoolError:
+##     with seats.take(wait=50ms)? as seat:
+##         return seat.number
+##     return 0
+##
+## def asked(seats: Pool[Seat]) -> str:
+##     number = seat_for(seats) except why:
+##         case .Timeout(waited=waited):
+##             return f"none came free in {waited}"
+##         case .Open(reason=reason):
+##             return f"couldn't open one: {reason}"
+##         case .Closed:
+##             return "the pool has ended"
+##     return f"seat {number}"
+##
+## with pool[Seat, InvalidValue](open=() => Seat(number=1), size=1)? as seats:
+##     assert asked(seats) == "seat 1"
+##     with seats.take()? as taken:
+##         assert taken.number == 1
+##         assert asked(seats) == "none came free in 50ms"
+## ```
 export error PoolError:
     ## None came free within the pool's `wait`.
     Timeout(waited: Duration)
@@ -237,6 +665,20 @@ export error PoolError:
     ## The pool has ended.
     Closed
 
+    ## What went wrong, in words.
+    ##
+    ## ```fennec
+    ## from std.concurrent import PoolError
+    ##
+    ## stdout.print(PoolError.Timeout(waited=2s))
+    ## stdout.print(PoolError.Open(reason="the server refused"))
+    ## stdout.print(PoolError.Closed)
+    ## ```
+    ## ```output
+    ## no value came free in 2.0s
+    ## the server refused
+    ## the pool has ended
+    ## ```
     def message(self) -> str:
         match self:
             case .Timeout(waited):
@@ -255,6 +697,23 @@ export error PoolError:
 ## and opened again when it's next needed, so the pool never shrinks. Values a task gives back are
 ## lent again in the order it gave them back; which value a `take()` gets while other tasks are
 ## giving theirs back depends on which of them comes first.
+##
+## ```fennec
+## from std.concurrent import pool
+##
+## struct Desk:
+##     number: int
+##
+##     def reset(self) -> bool:
+##         return True
+##
+##     def close(self):
+##         pass
+##
+## with pool[Desk, InvalidValue](open=() => Desk(number=1), size=2)? as desks:
+##     with desks.take()? as desk:
+##         assert desk.number == 1
+## ```
 export def pool[T: Pooled, E: Worded](
     open: () -> T fails E,
     size = 10,
@@ -276,6 +735,28 @@ export def pool[T: Pooled, E: Worded](
             told(sender, PoolNote[T](kind=STOP))
 
 ## Lends one value at a time from the pool, by `take()`.
+##
+## ```fennec
+## from std.concurrent import Pool, PoolError, pool
+##
+## struct Lane:
+##     number: int
+##
+##     def reset(self) -> bool:
+##         return True
+##
+##     def close(self):
+##         pass
+##
+## def swims(lanes: Pool[Lane]) -> int fails PoolError:
+##     with lanes.take()? as lane:
+##         return lane.number
+##     return 0
+##
+## with pool[Lane, InvalidValue](open=() => Lane(number=4), size=1)? as lanes:
+##     assert swims(lanes)? == 4
+##     assert swims(lanes)? == 4
+## ```
 export struct Pool[T]:
     _notes: Sender[PoolNote[T]]
     _wait: Duration
@@ -283,6 +764,30 @@ export struct Pool[T]:
     ## A value from the pool for a `with` block, waiting up to `wait`, or the pool's `wait` when
     ## it isn't given, for one to come free. It goes back when the block ends; after a block that
     ## failed or crashed, it's reset first, or replaced.
+    ##
+    ## ```fennec
+    ## from std.concurrent import Pool, PoolError, pool
+    ##
+    ## struct Phone:
+    ##     number: int
+    ##
+    ##     def reset(self) -> bool:
+    ##         return True
+    ##
+    ##     def close(self):
+    ##         pass
+    ##
+    ## def rings(phones: Pool[Phone]) -> bool fails PoolError:
+    ##     with phones.take(wait=10ms)? as phone:
+    ##         return phone.number > 0
+    ##     return False
+    ##
+    ## with pool[Phone, InvalidValue](open=() => Phone(number=1), size=1)? as phones:
+    ##     with phones.take()? as held:
+    ##         assert held.number == 1
+    ##         assert rings(phones) fails PoolError.Timeout()
+    ##     assert rings(phones)?
+    ## ```
     def take(self, wait: Duration? = None) -> with T fails PoolError:
         borrowed = self.borrowed(wait=wait)?
         lend borrowed.value except:
@@ -291,6 +796,26 @@ export struct Pool[T]:
 
     ## A value from the pool, waiting as `take()` does, for a library's own `with` source to lend
     ## and then `give_back`, as `take()` does. Prefer `take()`.
+    ##
+    ## ```fennec
+    ## from std.concurrent import pool
+    ##
+    ## struct Tool:
+    ##     number: int
+    ##
+    ##     def reset(self) -> bool:
+    ##         return True
+    ##
+    ##     def close(self):
+    ##         pass
+    ##
+    ## with pool[Tool, InvalidValue](open=() => Tool(number=1), size=1)? as tools:
+    ##     held = tools.borrowed()?
+    ##     assert held.value.number == 1
+    ##     held.give_back(True)
+    ##     with tools.take()? as again:
+    ##         assert again.number == 1
+    ## ```
     def borrowed(self, wait: Duration? = None) -> Borrowed[T] fails PoolError:
         waiting = wait else self._wait
         with channel[Lent[T]](size=1) as reply:
@@ -307,6 +832,28 @@ export struct Pool[T]:
         fail .Closed
 
 ## A value `Pool.borrowed()` gave, until it's given back.
+##
+## ```fennec
+## from std.concurrent import Borrowed, pool
+##
+## struct Kayak:
+##     number: int
+##
+##     def reset(self) -> bool:
+##         return True
+##
+##     def close(self):
+##         pass
+##
+## def returned(held: Borrowed[Kayak]) -> int:
+##     number = held.value.number
+##     held.give_back(True)
+##     return number
+##
+## with pool[Kayak, InvalidValue](open=() => Kayak(number=7), size=1)? as kayaks:
+##     assert returned(kayaks.borrowed()?) == 7
+##     assert returned(kayaks.borrowed()?) == 7
+## ```
 export struct Borrowed[T]:
     value: T
     _back: Sender[Given[T]]
@@ -317,6 +864,25 @@ export struct Borrowed[T]:
     ## that didn't has it reset, or replaced. The pool hears its keeper's free before this returns,
     ## so a `take()` after it is lent values in the order they were given back. Give a value back
     ## once.
+    ##
+    ## ```fennec
+    ## from std.concurrent import pool
+    ##
+    ## struct Bike:
+    ##     number: int
+    ##
+    ##     def reset(self) -> bool:
+    ##         return self.number > 0
+    ##
+    ##     def close(self):
+    ##         pass
+    ##
+    ## with pool[Bike, InvalidValue](open=() => Bike(number=1), size=1)? as bikes:
+    ##     held = bikes.borrowed()?
+    ##     held.give_back(False)
+    ##     with bikes.take()? as again:
+    ##         assert again.number == 1
+    ## ```
     def give_back(self, succeeded: bool):
         handed_back[T](
             self._back,

@@ -351,8 +351,9 @@ pub(super) fn swap_items(state: &mut State, list: u64, other: u64) {
         let block = state.heap.block(address)?;
         let words = element_in(state, block)?.words();
         let length = usize::try_from(*block.get(2)?).ok()?;
-        let items = block.get(LIST_HEADER_WORDS..LIST_HEADER_WORDS + length.checked_mul(words)?)?;
-        Some((element_number(state, block)?, length, items.to_vec()))
+        let span = length.checked_mul(words)?;
+        block.get(LIST_HEADER_WORDS..LIST_HEADER_WORDS.checked_add(span)?)?;
+        Some((element_number(state, block)?, length, span))
     };
     let (Some(ours), Some(theirs)) = (items(state, list), items(state, other)) else {
         super::heap::runtime_bug("a `for ref` over `parallel` lost the list it writes into");
@@ -363,17 +364,40 @@ pub(super) fn swap_items(state: &mut State, list: u64, other: u64) {
             theirs.1, theirs.0, ours.1, ours.0
         ));
     }
-    for (address, words) in [(list, theirs.2), (other, ours.2)] {
-        let Some(items) = state
-            .heap
-            .block_mut(address)
-            .and_then(|block| block.get_mut(LIST_HEADER_WORDS..LIST_HEADER_WORDS + words.len()))
-        else {
+    // A piece at a time, through the stack: each list's words were copied out whole first, which
+    // for a task's loop over 4M numbers took 64 MB more than the two lists themselves (Fable 5.2's
+    // review of #2756). Both runs of items are known to be there, so no piece is left half swapped.
+    let mut mine = [0_u64; SWAP_PIECE];
+    let mut yours = [0_u64; SWAP_PIECE];
+    let end = LIST_HEADER_WORDS + ours.2;
+    let mut at = LIST_HEADER_WORDS;
+    while at < end {
+        let to = end.min(at + SWAP_PIECE);
+        let (mine, yours) = (mine.get_mut(..to - at), yours.get_mut(..to - at));
+        let (Some(mine), Some(yours)) = (mine, yours) else { break };
+        if swap_piece(state, (list, other), at..to, (mine, yours)).is_none() {
             // Half a swap would leave each item in two lists with one owner.
             super::heap::runtime_bug("a `for ref` over `parallel` couldn't write back into its list");
-        };
-        items.copy_from_slice(&words);
+        }
+        at = to;
     }
+}
+
+/// How many words `swap_items` swaps at a time: two pieces of them, 4 KB, on the stack.
+const SWAP_PIECE: usize = 256;
+
+/// The words at `at` in two lists' blocks, swapped through `mine` and `yours`, as long as `at`.
+fn swap_piece(
+    state: &mut State,
+    (list, other): (u64, u64),
+    at: std::ops::Range<usize>,
+    (mine, yours): (&mut [u64], &mut [u64]),
+) -> Option<()> {
+    mine.copy_from_slice(state.heap.block(list)?.get(at.clone())?);
+    yours.copy_from_slice(state.heap.block(other)?.get(at.clone())?);
+    state.heap.block_mut(list)?.get_mut(at.clone())?.copy_from_slice(yours);
+    state.heap.block_mut(other)?.get_mut(at)?.copy_from_slice(mine);
+    Some(())
 }
 
 /// The number of the kind of item a list's block holds.

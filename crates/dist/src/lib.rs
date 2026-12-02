@@ -69,12 +69,13 @@ impl Kind {
         }
     }
 
-    /// How many of the keys that sign releases have to sign one of this kind.
+    /// How many of the keys that sign releases have to sign one of this kind: two for each, so one
+    /// stolen key can change neither a launcher nor a toolchain. Kept per kind, as the two needed
+    /// different numbers once.
     #[must_use]
     pub fn needs(self) -> usize {
         match self {
-            Kind::Toolchain => 2,
-            Kind::Launcher => 2,
+            Kind::Toolchain | Kind::Launcher => 2,
         }
     }
 }

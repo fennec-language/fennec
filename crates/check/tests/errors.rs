@@ -437,6 +437,28 @@ fn passing_a_result_where_a_value_is_wanted_is_a_mistake() {
     );
 }
 
+/// A failure held in a name is said at the call that made it, where `?` or `except` goes, once,
+/// however the name is used: not as an index, a sum or a field that isn't what it should be. The
+/// name reads as what the call gives, so its uses say nothing wrong of their own.
+#[test]
+fn a_failure_held_in_a_name_is_said_at_its_call() {
+    for (body, at) in [
+        ("at = risky(1)\nstdout.print([1, 2][at])", "risky(1)"),
+        ("count = risky(1)\nstdout.print(count + 1, count * 2)", "risky(1)"),
+        ("found = player('a')\nstdout.print(found.name)", "player('a')"),
+        ("found = names()\nstdout.print(len(found))", "names()"),
+    ] {
+        let said = format!("this can fail, but nothing handles it @ {at}").replace('\'', "\"");
+        assert_eq!(with_risky(body), [said], "{body}");
+    }
+    // Where the function's `fails` names the error, the fix passes it up.
+    let program = "def main(stdout: Stdout) fails Oops:\n    at = risky(1)\n    stdout.print([1, 2][at])\n";
+    assert_eq!(
+        helps(&format!("{RISKY}\n{program}")),
+        ["pass the failure up with `?`: `fennec fix` makes this change"]
+    );
+}
+
 /// Building a value with `where` rules can't fail: one that breaks a rule stops the program, as a
 /// bug, so `?` and `except` after it are refused, the latter saying why.
 #[test]

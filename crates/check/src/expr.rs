@@ -249,6 +249,28 @@ impl FnCx<'_> {
         }
     }
 
+    /// A read of a name given what a call that can fail gives, with nothing handling it, as `at`
+    /// in `items[at]` after `at = int.parse(text)`: the failure is the call's, said once at the
+    /// call, where `?` or `except` goes, and the name reads as what the call gives when it doesn't
+    /// fail, so where it's used says nothing wrong of its own.
+    fn stored_failure(&mut self, name: &str, ty: &Type, span: Span) -> Option<Type> {
+        let settled = self.checker.settled(ty);
+        let Type::Result(value, error) = &settled else { return None };
+        let call = self.stored_failures.get(name)?.clone();
+        if self.report && self.failures_said.insert((call.span.start, call.span.end)) {
+            // Where `?` can pass it up, as from a function whose `fails` names it, that's the fix.
+            let passes =
+                self.in_a_test() || self.fails.as_ref().is_some_and(|own| self.checker.fits(own, error));
+            let said = if passes {
+                crate::plain::passed_up(&call)
+            } else {
+                crate::messages::unhandled(&call, Some(&settled))
+            };
+            self.error(said.also_at_the(fennec_syntax::Also::FirstUse, span));
+        }
+        Some(value.as_ref().clone())
+    }
+
     /// A name read above the line that gives it its value, or one a Python programmer reaches for
     /// that Fennec spells another way: what to write instead.
     fn newcomer_name(&self, name: &str, span: Span) -> Option<Diagnostic> {
@@ -351,6 +373,9 @@ impl FnCx<'_> {
         }
         if !outer && let Some((ty, _)) = self.lookup(name) {
             self.note_function_read(name, span);
+            if let Some(value) = self.stored_failure(name, &ty, span) {
+                return value;
+            }
             // A generator that can fail passes its failure up from where it's looped over, so only
             // the function that made it, and counts its failure, may loop over it: not one around
             // it, from a name that is one or that holds one in a list, a tuple or a struct.

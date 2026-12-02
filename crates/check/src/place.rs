@@ -134,6 +134,17 @@ impl FnCx<'_> {
                 {
                     self.error(crate::messages::dropped_failure(value.span));
                 }
+                // What can fail, held in a name with nothing handling it: said at the call when
+                // the name is read (`name`), not as a wrong type wherever it's used.
+                let stored = op.is_none()
+                    && written.is_none()
+                    && !matches!(value.kind, ExprKind::Name(_))
+                    && matches!(self.checker.settled(&ty), Type::Result(..));
+                if stored {
+                    self.stored_failures.insert(name.clone(), value.clone());
+                } else {
+                    self.stored_failures.remove(name);
+                }
                 match written {
                     Some(written) => {
                         self.declare_written(name, written, &ty, (target.span, value.span), declare_mut);

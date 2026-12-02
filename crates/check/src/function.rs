@@ -207,6 +207,12 @@ pub(crate) struct FnCx<'c> {
     pub(crate) changed_at: std::collections::HashMap<String, Span>,
     /// The error it says it fails with, from `fails E`.
     pub(crate) fails: Option<Type>,
+    /// Each name given what a call that can fail gives, with nothing handling it, as `at` is by
+    /// `at = int.parse(text)`, and that call. A read of the name says so at the call, where `?` or
+    /// `except` goes, and reads what the call gives when it doesn't fail.
+    pub(crate) stored_failures: std::collections::HashMap<String, Expr>,
+    /// The calls of `stored_failures` said already, by where they are, so each is said once.
+    pub(crate) failures_said: std::collections::HashSet<(u32, u32)>,
 }
 
 impl<'c> FnCx<'c> {
@@ -263,6 +269,8 @@ impl<'c> FnCx<'c> {
             lock: None,
             locked_types: Vec::new(),
             changed_at: std::collections::HashMap::new(),
+            stored_failures: std::collections::HashMap::new(),
+            failures_said: std::collections::HashSet::new(),
         }
     }
 

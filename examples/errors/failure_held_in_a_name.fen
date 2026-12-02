@@ -1,0 +1,8 @@
+# A failure is handled where it's made: a call that can fail, held in a name with nothing
+# handling it, is said at the call, where `?` or `except` goes, not where the name is used.
+def pick(items: list[str], text: str) -> str:
+    at = int.parse(text)
+    return items[at]
+
+def main(stdout: Stdout):
+    stdout.print(pick(["a", "b"], "1"))

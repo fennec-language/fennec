@@ -1,0 +1,8 @@
+error: this can fail, but nothing handles it
+ --> examples/errors/failure_held_in_a_name.fen:4:10
+  |
+4 |     at = int.parse(text)
+  |          ^^^^^^^^^^^^^^^
+  |
+  = help: `int.parse` can fail with `InvalidValue`: pass it up with `?` from a function that says `fails InvalidValue`, handle it with `except why:` and a block that uses `why`, or give a value in its place with `except`
+  = note: its first use is at examples/errors/failure_held_in_a_name.fen:5:18

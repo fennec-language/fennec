@@ -181,19 +181,15 @@ impl Walk<'_> {
     }
 
     fn unhandled(&self, expr: &Expr) -> Diagnostic {
-        let said = Diagnostic::new("this can fail, but nothing handles it", expr.span);
         let error = match self.typed.expr(expr.span) {
             Some(Type::Result(_, error)) => error.as_ref(),
             _ => &Type::Unknown,
         };
         // From inside an arrow function, `?` passes the failure up as the arrow's.
         if self.lambdas > 0 || self.passes(error) {
-            let end = fennec_syntax::Span { start: expr.span.end, end: expr.span.end };
-            return said
-                .with_help("pass the failure up with `?`: `fennec fix` makes this change")
-                .with_fix(end, "?");
+            return passed_up(expr);
         }
-        said.with_help(handle_it(expr, self.typed.expr(expr.span)))
+        crate::messages::unhandled(expr, self.typed.expr(expr.span))
     }
 
     /// Whether `?` can pass a failure of type `error` up from here.
@@ -212,6 +208,14 @@ impl Walk<'_> {
             }
         }
     }
+}
+
+/// What can fail, that nothing handles, where `?` can pass the failure up: the fix writes it.
+pub(crate) fn passed_up(expr: &Expr) -> Diagnostic {
+    let end = fennec_syntax::Span { start: expr.span.end, end: expr.span.end };
+    Diagnostic::new("this can fail, but nothing handles it", expr.span)
+        .with_help("pass the failure up with `?`: `fennec fix` makes this change")
+        .with_fix(end, "?")
 }
 
 /// The errors a written `fails` names: one, or several joined with `|`.

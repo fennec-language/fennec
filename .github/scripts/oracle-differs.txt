@@ -1,0 +1,53 @@
+# The tests' fixtures and programs whose compiled output differs from the oracle's on purpose,
+# each with why: `name | why`, the name as `oracle-programs.sh` gives it. A program belongs here
+# only when differing is its point, as one printing the time or a random number does; anything
+# else that differs is a bug, in the compiler or in the oracle, to be filed and fixed. One that
+# comes to agree is said so each night, to be taken off.
+#
+# The list only shrinks: each line names its reason or the issue fixing it, and a new difference is
+# fixed, not added here, unless its program's point is to differ.
+
+# The build applies rules after the checker that the oracle never does: lints `fennec run` holds a
+# program to, `@hot`'s, the positional-argument rule, and forms lowering doesn't take yet. Each of
+# these tests is about one of those rules, or breaks one on the way, so the build refuses what the
+# oracle runs.
+tests/check__crossing__a_nested_generic_function_sends_its_outer_types_as_the_outer_copy_has_them.fen | lowering doesn't take a nested generic function yet, which the test pins
+tests/fennec__cli__a_build_refuses_what_a_check_refuses.fen | the test's point: the build refuses on a lint the checker passes
+tests/fennec__cli__a_hot_function_and_what_it_calls_cant_allocate.fen | `@hot`'s rules, the test's point
+tests/fennec__cli__a_hot_function_keeps_no_checks.fen | `@hot`'s rules, the test's point
+tests/fennec__cli__a_hot_function_keeps_no_checks-4.fen | `@hot`'s rules, the test's point
+tests/fennec__cli__fix_names_an_argument_beside_one_of_its_type.fen | the positional-argument rule, which `fennec fix` is tested on
+tests/ir__lengths__a_list_of_a_known_size_is_as_long_as_that_wherever_its_handed.fen | it breaks the positional-argument rule; the test reads its lengths, not its run
+tests/ir__lengths__one_call_that_disagrees_drops_what_every_other_says.fen | its short names break a lint; the test reads its lengths, not its run
+tests/ir__lengths__what_a_closure_a_task_or_a_generator_is_handed_isnt_known.fen | its short names break a lint; the test reads its lengths, not its run
+tests/ir__ranges__a_branch_says_nothing_after_its_comparison_is_overwritten.fen | it breaks the positional-argument rule; the test reads its ranges, not its run
+tests/ir__ranges__a_field_holds_what_every_write_of_it_gives.fen | it breaks the positional-argument rule; the test reads its ranges, not its run
+
+# Their point is a random number, the time or a wait, which a replay holds and two runs don't.
+tests/fennec__replay__DICE.fen | it prints random numbers and the time, for a replay to hold
+tests/fennec__replay__DRAWN.fen | it prints random numbers and the time, for a replay to hold
+tests/fennec__replay__DRAWN_IN_A_TASK.fen | it prints random numbers, for a replay to hold
+tests/fennec__replay__NAP.fen | it prints the time, for a replay to hold
+tests/fennec__replay__WAITS_TIMED_OUT_OR_NOT.fen | it prints how long waits took, for a replay to hold
+tests/fennec__replay__a_recording_that_cant_be_opened_stops_the_program.fen | it prints an instant of the clock
+
+# The oracle's own differences, found the first night this ran (2026-12-02) and sent to be fixed;
+# each comes off as the oracle is.
+fixtures/failing_main/task_crash_passed_up.fen | the oracle's: it gives a place for a task's crash passed up out of `main`, where compiled code gives none
+tests/check__crossing__what_a_worker_or_task_fails_with_crosses.fen | the oracle's: a failure out of `main` is placed where `main` passes it up, not where it's made
+tests/fennec__llvm_tasks__LAUNCHED_ANY_TYPE.fen | the oracle's: a failure out of `main` is placed where `main` passes it up, not where it's made
+tests/fennec__llvm_memory__NAMED_GENERATOR_FAILING.fen | the oracle's: a generator's cleanup failing as it's let go is placed at the call in `main`, where compiled code places it at the generator's `def`
+tests/oracle__programs__WHERE_LENT_TO_A_RETURNING_TURN.fen | the oracle's: a `where` rule broken through a `for ref` is placed at the loop, where compiled code places it at the `return` that leaves it
+tests/check__library__a_program_lowering_rewrote_checks_again-2.fen | the oracle's: a failure out of `main` doesn't show its notes
+tests/fennec__cli__a_failing_cleanup_is_a_note_on_the_blocks_failure.fen | the oracle's: a failure out of `main` doesn't show its notes
+tests/fennec__llvm_failures__notes_go_with_errors_as_pinned.fen | the oracle's: `.expect`'s stop says `reason: error`, not "this was expected to succeed (reason), but it failed: error", and leaves out notes
+tests/fennec__llvm_loops__generators_and_results_match_what_was_pinned-3.fen | the oracle's: `.expect`'s stop in its old words
+tests/fennec__llvm_stdlib__WALKED.fen | the oracle's: `.expect`'s stop in its old words
+tests/fennec__llvm_stdlib__small_calls_fail_as_pinned.fen | the oracle's: "`max` of nothing" where compiled code says "`max` of an empty list"
+tests/fennec__llvm_stdlib__a_loop_over_a_split_makes_no_list.fen | splitting by empty text: the oracle says "can't split by an empty string", compiled code "`split` was called with the wrong arguments"; one side is to change
+tests/fennec__llvm_stdlib__a_part_of_a_split_is_found_with_no_list_made-2.fen | splitting by empty text, as above
+tests/fennec__llvm_stdlib__a_split_reads_its_text_and_separator_however_they_are_held-2.fen | splitting by empty text, as above
+tests/ir__eval__a_loop_over_a_split_is_worked_out_a_part_at_a_time.fen | splitting by empty text, as above
+
+# Not compared at all.
+tests/fennec__llvm_memory__a_program_that_runs_out_of_memory_says_so_after_what_it_printed.fen | held back: it's made to run out of memory, and the oracle has no budget on what it holds, so it takes the oracle past 4 GB

@@ -78,7 +78,7 @@ printf 'k1 namespaces="fennec-launcher" %s\n' "$(cat ~/.ssh/fennec_release_1.pub
 ssh-keygen -Y verify -f allowed_signers -I k1 -n fennec-launcher -s one.sig < fennec-launcher-v0.4.2.SHA256SUMS
 ```
 
-with each signature in a file of its own, `one.sig` here, and each key's line in `allowed_signers`. Upload both `.sig` files to the release.
+with each signature in a file of its own, `one.sig` here, and each key's line in `allowed_signers`. Upload both `.sig` files to the release. `ssh-keygen -Y verify` has no way to ask whether a hardware key's PIN was given, as the launcher asks, so the scripts take a hardware key's signature with a touch alone; they still need two keys.
 
 ### Putting the launcher up
 

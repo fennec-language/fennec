@@ -1,0 +1,5 @@
+# Python's `f"{row["name"]}"`: a `"` in an f-string's braces ends the string, so the value is
+# named on the line before, and the braces hold its name.
+def main(stdout: Stdout):
+    row = {"name": "Ada", "role": "admin"}
+    stdout.print(f"{row["name"]} is here")

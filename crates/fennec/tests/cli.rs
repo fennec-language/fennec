@@ -4105,6 +4105,47 @@ fn fix_threads_a_capability_up_to_the_first_caller_that_has_it() {
     assert!(text(&left.stderr).contains("`stdout` doesn't exist"), "{}", text(&left.stderr));
 }
 
+/// A `print` for debugging in a helper, the first thing a newcomer writes, is `fennec fix`'s to
+/// make `stdout.print`, as it gives the helper a `stdout` and passes it from every caller. A
+/// `print` in `main` is left for a person to give `main` a `Stdout`.
+#[test]
+fn fix_makes_a_print_in_a_helper_print_to_a_stdout_it_passes_down() {
+    let dir = fennec_temp::Temp::at(
+        std::env::temp_dir().join(format!("fennec-cli-{}-print-down", std::process::id())),
+    );
+    std::fs::create_dir_all(&dir).unwrap();
+    let program = dir.join("debug.fen");
+    std::fs::write(
+        &program,
+        "def total(prices: list[int]) -> int:\n    print(prices)\n    return sum(prices)\n\ndef report(prices: list[int]) -> str:\n    return f\"{total(prices)} in all\"\n\ndef main(stdout: Stdout):\n    stdout.print(report([3, 4]))\n",
+    )
+    .unwrap();
+    let path = program.to_string_lossy().into_owned();
+    let checked = fennec(&["check", &path], "").unwrap();
+    let fixed = fennec(&["fix", &path], "").unwrap();
+    let written = std::fs::read_to_string(&program).unwrap();
+    let ran = fennec(&["run", &path], "").unwrap();
+    let in_main = "def main():\n    print(1)\n";
+    std::fs::write(&program, in_main).unwrap();
+    let left = fennec(&["fix", &path], "").unwrap();
+    let kept = std::fs::read_to_string(&program).unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert!(
+        text(&checked.stderr).contains("; `fennec fix` adds the parameter through the callers"),
+        "{}",
+        text(&checked.stderr)
+    );
+    assert!(fixed.status.success(), "{}", text(&fixed.stderr));
+    assert_eq!(
+        written,
+        "def total(stdout: Stdout, prices: list[int]) -> int:\n    stdout.print(prices)\n    return sum(prices)\n\ndef report(stdout: Stdout, prices: list[int]) -> str:\n    return f\"{total(stdout, prices)} in all\"\n\ndef main(stdout: Stdout):\n    stdout.print(report(stdout, [3, 4]))\n"
+    );
+    assert_eq!(text(&ran.stdout), "[3, 4]\n7 in all\n", "{}", text(&ran.stderr));
+    assert!(!left.status.success());
+    assert_eq!(kept, in_main);
+    assert!(text(&left.stderr).contains("there's no global `print`"), "{}", text(&left.stderr));
+}
+
 /// `fennec fix` never adds to `main`: what `main` takes is the program's grant, so only a person
 /// widens it. A chain reaching a `main` without the capability changes nothing anywhere, and the
 /// error says what to add to `main`; once a person has, the same fix threads it the rest of the way.

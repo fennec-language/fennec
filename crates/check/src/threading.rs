@@ -18,6 +18,14 @@ use fennec_syntax::{Diagnostic, Edit, Expr, ExprKind, FnDef, Item, Module, Sourc
 /// The help on a capability used by its usual name in a function that wasn't given it.
 pub(crate) const NOT_GIVEN: &str = "a function reaches outside itself only through what's in its signature";
 
+/// How such a help ends in a function other than `main`: what `fennec fix` does about it. Where
+/// it can't, as where a caller is a method, `fennec fix` takes this off what it shows.
+pub(crate) const FIX_THREADS: &str = "; `fennec fix` adds the parameter through the callers";
+
+/// What a global `print` says, which `fennec fix` makes `stdout.print` as it gives the function a
+/// `stdout`.
+pub(crate) const NO_PRINT: &str = "there's no global `print`";
+
 /// Gives the errors about a capability a function wasn't given the fix that threads it through.
 /// The errors about one capability get one fix between them, on the first, so a caller two of
 /// them share is given it once.
@@ -27,6 +35,10 @@ pub fn add_capability_fixes(diagnostics: &mut [Diagnostic], module: &Module, sou
     for (at, diagnostic) in diagnostics.iter().enumerate() {
         let Some((name, ty)) = not_given(diagnostic) else { continue };
         let Some(owner) = kit.owner(diagnostic.span) else { continue };
+        // A `print` in `main` is `main`'s to be given, and says so as it is.
+        if diagnostic.message == NO_PRINT && owner == Owner::Function("main") {
+            continue;
+        }
         let capability = (name, ty);
         match asked.iter_mut().find(|(asked, _)| *asked == capability) {
             Some((_, owners)) => owners.push((at, owner)),
@@ -42,8 +54,25 @@ pub fn add_capability_fixes(diagnostics: &mut [Diagnostic], module: &Module, sou
                 if let Some(first) = first.and_then(|first| diagnostics.get_mut(first)) {
                     first.fixes.extend(edits);
                 }
+                // Each `print` becomes the capability's, with the function given it.
+                for (at, _) in &owners {
+                    let Some(diagnostic) = diagnostics.get_mut(*at) else { continue };
+                    if diagnostic.message == NO_PRINT {
+                        let span = diagnostic.span;
+                        diagnostic.fixes.push(Edit { span, text: format!("{name}.print") });
+                    }
+                }
             }
-            Err(Stopped::NotPlain) => {}
+            Err(Stopped::NotPlain) => {
+                for (at, _) in &owners {
+                    let Some(diagnostic) = diagnostics.get_mut(*at) else { continue };
+                    if let Some(help) = diagnostic.help.as_mut()
+                        && let Some(kept) = help.strip_suffix(FIX_THREADS)
+                    {
+                        *help = kept.to_owned();
+                    }
+                }
+            }
             Err(Stopped::AtMain) => {
                 for (at, owner) in owners {
                     let Some(diagnostic) = diagnostics.get_mut(at) else { continue };
@@ -95,10 +124,13 @@ enum Stopped {
 }
 
 /// The capability an error says a function wasn't given, by its name and its type, when it's one
-/// with no fix of its own.
+/// with no fix of its own: a global `print`'s is `stdout`.
 fn not_given(diagnostic: &Diagnostic) -> Option<(String, String)> {
     if !diagnostic.fixes.is_empty() || !diagnostic.help.as_deref()?.starts_with(NOT_GIVEN) {
         return None;
+    }
+    if diagnostic.message == NO_PRINT {
+        return Some(("stdout".to_owned(), "Stdout".to_owned()));
     }
     let name = diagnostic.message.strip_prefix('`')?.strip_suffix("` doesn't exist")?;
     let mut letters = name.chars();

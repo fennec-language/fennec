@@ -1,0 +1,7 @@
+error: the cases after `except` aren't in brackets
+  --> examples/errors/except_in_brackets.fen:13:26
+   |
+13 |     got = read(2) except (.Closed(), .Timeout()): 0
+   |                          ^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: a failure is one case or another, never a tuple: write the cases with `|` between them

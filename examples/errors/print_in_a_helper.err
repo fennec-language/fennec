@@ -1,0 +1,7 @@
+error: there's no global `print`
+ --> examples/errors/print_in_a_helper.fen:4:5
+  |
+4 |     print(prices)
+  |     ^^^^^
+  |
+  = help: a function reaches outside itself only through what's in its signature, so give `total` a `stdout: Stdout` parameter and pass it from `main`, then `stdout.print(...)`; `fennec fix` adds the parameter through the callers

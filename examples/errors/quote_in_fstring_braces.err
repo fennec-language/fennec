@@ -1,0 +1,8 @@
+error: a `"` in an f-string's braces ends the string
+ --> examples/errors/quote_in_fstring_braces.fen:5:25
+  |
+5 |     stdout.print(f"{row["name"]} is here")
+  |                         ^
+  |
+  = help: name the value on the line before, as `name = row["name"]`, and write `{name}`
+  = change: name `row["name"]` on the line before

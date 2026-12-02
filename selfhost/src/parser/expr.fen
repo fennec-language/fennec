@@ -181,6 +181,8 @@ extend Parser:
                 span=self.span(),
                 help="write `except why:` and use `why` in the block, or name one case, as `except InvalidValue(): 8080`",
             )
+        bracketed = self.bracketed_cases()
+        if bracketed is not None: fail bracketed
         pattern = self.pattern()?
         if not self.at_punct(":"):
             fail Diagnostic(
@@ -197,6 +199,38 @@ extend Parser:
         # The failure has a name nobody can write, as the one case's `match` is over it.
         arm = MatchArm(pattern=pattern, guard=None, body=body, span=span)
         return self.handler_over(start, "except'failure", start, [arm])
+
+    ## Python's `except (Closed, Timeout):`, or `except (Closed() | Timeout()):`, the cases in
+    ## brackets just before the `:`: a failure is never a tuple, so the cases are written bare,
+    ## `|` between them (fennec#3006).
+    def bracketed_cases(self) -> Diagnostic?:
+        if not self.at_punct("("): return None
+        bracket = self.span()
+        mut depth = 0
+        mut at = self.pos
+        while at < len(self.tokens):
+            token = self.tokens[at]
+            match token.tok:
+                case .Punct(text):
+                    if text == "(" or text == "[":
+                        depth += 1
+                    elif text == ")" or text == "]":
+                        depth -= 1
+                        if depth == 0:
+                            if self.peek_at(at - self.pos + 1) != .Punct(":"): return None
+                            return Diagnostic(
+                                message="the cases after `except` aren't in brackets",
+                                span=bracket.to(token.span),
+                                help="a failure is one case or another, never a tuple: write the cases with `|` between them",
+                            )
+                case .Newline:
+                    return None
+                case .Eof:
+                    return None
+                case _:
+                    pass
+            at += 1
+        return None
 
     ## `except why:` and its block, of statements, or of `case` arms, which are a `match why:`
     ## in the block.
@@ -474,11 +508,30 @@ extend Parser:
         mut cond = None
         if self.eat_keyword("if"):
             cond = self.or_expr()?
+        if self.at_keyword("for"): fail self.second_for(names, iter)
         span = elem.span.to(self.prev_span())
         return Expr(
             kind=.Comprehension(kind, elem=elem, value=value, names=names, iter=iter, cond=cond),
             span=span,
         )
+
+    ## Python's `[x for row in grid for x in row]`, at the second `for`: a comprehension has one
+    ## `for`, so the loops are written out, one inside the other, each as it's written here.
+    def second_for(ref self, names: list[str], iter: Expr) -> Diagnostic:
+        at = self.span()
+        mut help = "write the loops out, one inside the other"
+        _ = self.advance()
+        first = short_text(iter)
+        inner = self.loop_names() except Diagnostic():
+            return Diagnostic(message="a comprehension has one `for`", span=at, help=help)
+        over = self.or_expr() except Diagnostic():
+            return Diagnostic(message="a comprehension has one `for`", span=at, help=help)
+        second = short_text(over)
+        if first is not None and second is not None:
+            outer_names = ", ".join(names)
+            inner_names = ", ".join(inner)
+            help = f"write the loops out, one inside the other: `for {outer_names} in {first}:`, and inside it `for {inner_names} in {second}:`"
+        return Diagnostic(message="a comprehension has one `for`", span=at, help=help)
 
     def atom(ref self) -> Expr fails Diagnostic:
         token = self.advance()

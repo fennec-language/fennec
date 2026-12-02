@@ -151,6 +151,9 @@ impl Parser {
             return Err(Diagnostic::new("`except` names the failure it handles", self.span())
                 .with_help("write `except why:` and use `why` in the block, or name one case, as `except InvalidValue(): 8080`"));
         }
+        if let Some(bracketed) = self.bracketed_cases() {
+            return Err(bracketed);
+        }
         let pattern = self.pattern()?;
         if !self.at_p(Punct::Colon) {
             return Err(Diagnostic::new("`except` and its case need a `:`", self.span())
@@ -166,6 +169,45 @@ impl Parser {
         let failure = format!("except{}failure", crate::visit::HIDDEN);
         let arm = MatchArm { pattern, guard: None, body, span };
         Ok(self.handler_over(start, (failure, start), vec![arm]))
+    }
+
+    /// Python's `except (Closed, Timeout):`, or `except (Closed() | Timeout()):`, the cases in
+    /// brackets just before the `:`: a failure is never a tuple, so the cases are written bare,
+    /// `|` between them. The fix takes the brackets off and makes each comma between the cases a
+    /// `|` (fennec#3006).
+    fn bracketed_cases(&self) -> Option<Diagnostic> {
+        let open = self.tokens.get(self.pos).filter(|token| token.tok == Tok::P(Punct::LParen))?;
+        let (mut depth, mut commas) = (0_usize, Vec::new());
+        let mut close = None;
+        for (at, token) in self.tokens.iter().enumerate().skip(self.pos) {
+            match token.tok {
+                Tok::P(Punct::LParen | Punct::LBracket) => depth += 1,
+                Tok::P(Punct::RParen | Punct::RBracket) => {
+                    depth = depth.checked_sub(1)?;
+                    if depth == 0 {
+                        close = Some((at, token.span));
+                        break;
+                    }
+                }
+                Tok::P(Punct::Comma) if depth == 1 => commas.push(at),
+                Tok::Newline | Tok::Eof => return None,
+                _ => {}
+            }
+        }
+        let (at, close) = close?;
+        if self.tokens.get(at + 1)?.tok != Tok::P(Punct::Colon) {
+            return None;
+        }
+        let mut refused = Diagnostic::new("the cases after `except` aren't in brackets", open.span.to(close))
+            .with_help("a failure is one case or another, never a tuple: write the cases with `|` between them")
+            .with_fix(open.span, "")
+            .with_fix(close, "");
+        for comma in commas {
+            // A comma just before the `)` goes, as the bracket does.
+            let last = comma + 1 == at;
+            refused = refused.with_fix(self.tokens.get(comma)?.span, if last { "" } else { " |" });
+        }
+        Some(refused)
     }
 
     /// `except why:` and its block, of statements, or of `case` arms, which are a `match why:`
@@ -589,6 +631,9 @@ impl Parser {
         let names = self.loop_names()?;
         let iter = self.or_expr()?;
         let cond = if self.eat_kw(Kw::If) { Some(Box::new(self.or_expr()?)) } else { None };
+        if self.at_kw(Kw::For) {
+            return Err(self.second_for(&names, &iter));
+        }
         let span = elem.span.to(self.prev_span());
         let kind = ExprKind::Comprehension {
             kind,
@@ -599,6 +644,25 @@ impl Parser {
             cond,
         };
         Ok(Expr { kind, span })
+    }
+
+    /// Python's `[x for row in grid for x in row]`, at the second `for`: a comprehension has one
+    /// `for`, so the loops are written out, one inside the other, each as it's written here.
+    fn second_for(&mut self, names: &[String], iter: &Expr) -> Diagnostic {
+        let at = self.span();
+        let first = crate::short_text(iter).map(|iter| format!("`for {} in {iter}:`", names.join(", ")));
+        self.advance();
+        let second = self.loop_names().ok().and_then(|names| {
+            let iter = crate::short_text(&self.or_expr().ok()?)?;
+            Some(format!("`for {} in {iter}:`", names.join(", ")))
+        });
+        let help = match (first, second) {
+            (Some(first), Some(second)) => {
+                format!("write the loops out, one inside the other: {first}, and inside it {second}")
+            }
+            _ => "write the loops out, one inside the other".to_owned(),
+        };
+        Diagnostic::new("a comprehension has one `for`", at).with_help(help)
     }
 
     fn atom(&mut self) -> Result<Expr, Diagnostic> {

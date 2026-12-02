@@ -47,7 +47,7 @@ fn print_says_what_to_do_where_it_is() {
         (
             "def report(x: int):\n    print(x)\n\ndef main(stdout: Stdout):\n    report(1)\n",
             format!(
-                "{WHY}, so give `report` a `stdout: Stdout` parameter and pass it from `main`, then `stdout.print(...)`"
+                "{WHY}, so give `report` a `stdout: Stdout` parameter and pass it from `main`, then `stdout.print(...)`; `fennec fix` adds the parameter through the callers"
             ),
         ),
         (
@@ -77,7 +77,9 @@ fn a_capability_that_wasnt_given_says_how_to_give_it() {
         ),
         (
             "def greet():\n    stdout.print(1)\n\ndef main(stdout: Stdout):\n    greet()\n",
-            format!("{WHY}, so give `greet` a `stdout: Stdout` parameter and pass it from `main`"),
+            format!(
+                "{WHY}, so give `greet` a `stdout: Stdout` parameter and pass it from `main`; `fennec fix` adds the parameter through the callers"
+            ),
         ),
         (
             "def report(out: Stdout):\n    stdout.print(1)\n\ndef main(stdout: Stdout):\n    report(stdout)\n",

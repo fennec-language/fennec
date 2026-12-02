@@ -1,7 +1,7 @@
 //! Source text to tokens. Indentation becomes `Indent` and `Dedent` tokens, as in Python,
 //! and line breaks inside brackets are ignored.
 
-use crate::diagnostic::Diagnostic;
+use crate::diagnostic::{Diagnostic, Edit};
 use crate::span::Span;
 use crate::token::{FPart, Kw, Punct, Tok, Token};
 
@@ -692,7 +692,8 @@ impl Lexer<'_> {
         let mut spec_start = None;
         loop {
             match self.peek(0) {
-                None | Some('\n' | '"') => return Err(self.unterminated(start)),
+                None | Some('\n') => return Err(self.unterminated(start)),
+                Some('"') => return Err(self.quote_in_braces(expr_start).unwrap_or_else(|| self.unterminated(start))),
                 Some('(' | '[' | '{') => nesting += 1,
                 Some(')' | ']') => nesting = nesting.saturating_sub(1),
                 Some('}') if nesting == 0 => break,
@@ -709,6 +710,71 @@ impl Lexer<'_> {
         let spec = spec_start.and_then(|at| self.source.get(at + 1..end)).map(str::to_owned);
         let offset = Span::new(expr_start, expr_start).shifted(self.base).start;
         Ok(FPart::Expr { source, offset, spec })
+    }
+}
+
+impl Lexer<'_> {
+    /// Python's `f"{row["name"]}"`: a `"` in an f-string's braces, starting at `expr_start`, ends
+    /// the string, so the value is named on the line before and the braces hold its name. Where
+    /// the braces don't close on the line, reading the quotes as Python does, it's `None`.
+    fn quote_in_braces(&self, expr_start: usize) -> Option<Diagnostic> {
+        let rest = self.source.get(expr_start..)?;
+        let (mut nesting, mut quoted, mut close) = (0_usize, false, None);
+        let mut first_text = None;
+        let mut text_start = 0;
+        for (at, ch) in rest.char_indices() {
+            match ch {
+                '\n' => return None,
+                '"' if quoted => {
+                    quoted = false;
+                    if first_text.is_none() {
+                        first_text = rest.get(text_start..at);
+                    }
+                }
+                '"' => {
+                    quoted = true;
+                    text_start = at + 1;
+                }
+                _ if quoted => {}
+                '(' | '[' | '{' => nesting += 1,
+                ')' | ']' => nesting = nesting.checked_sub(1)?,
+                '}' if nesting == 0 => {
+                    close = Some(at);
+                    break;
+                }
+                '}' => nesting -= 1,
+                _ => {}
+            }
+        }
+        let close = close?;
+        let written = rest.get(..close)?.trim();
+        // The value's name: the key it's read by, where that's a name the value isn't read from,
+        // as `name` for `row["name"]`.
+        let first_name = written.split(|ch: char| !(ch.is_alphanumeric() || ch == '_')).next();
+        let name = first_text
+            .filter(|text| {
+                text.starts_with(|ch: char| ch.is_ascii_lowercase())
+                    && text.chars().all(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit() || ch == '_')
+                    && Kw::from_word(text).is_none()
+                    && first_name != Some(text)
+            })
+            .unwrap_or("value");
+        let line_start = self.source.get(..expr_start)?.rfind('\n').map_or(0, |at| at + 1);
+        let line = self.source.get(line_start..)?;
+        let indent = line.get(..line.len() - line.trim_start_matches(' ').len())?;
+        let edits = vec![
+            Edit {
+                span: Span::new(line_start, line_start).shifted(self.base),
+                text: format!("{indent}{name} = {written}\n"),
+            },
+            Edit { span: Span::new(expr_start, expr_start + close).shifted(self.base), text: name.to_owned() },
+        ];
+        let quote = expr_start + rest.find('"')?;
+        Some(
+            Diagnostic::new("a `\"` in an f-string's braces ends the string", Span::new(quote, quote + 1).shifted(self.base))
+                .with_help(format!("name the value on the line before, as `{name} = {written}`, and write `{{{name}}}`"))
+                .with_hint_edits(format!("name `{written}` on the line before"), edits),
+        )
     }
 }
 

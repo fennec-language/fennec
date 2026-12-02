@@ -616,7 +616,8 @@ struct Lexer:
         mut spec_start = None
         while not (self.peek(0) == "}" and nesting == 0):
             c = self.peek(0)
-            if c == "" or c == "\n" or c == "\"":
+            if c == "\"": fail self.quote_in_braces(code_start) else self.unterminated(start)
+            if c == "" or c == "\n":
                 fail self.unterminated(start)
             elif c in "([{":
                 nesting += 1
@@ -630,6 +631,67 @@ struct Lexer:
         code_end = spec_start else end
         spec = self.text(spec_start + 1, end) if spec_start is not None else None
         return .Code(self.text(code_start, code_end), self.offset(code_start), spec)
+
+    ## Python's `f"{row["name"]}"`: a `"` in an f-string's braces, starting at character
+    ## `code_start`, ends the string, so the value is named on the line before and the braces
+    ## hold its name. Where the braces don't close on the line, reading the quotes as Python
+    ## does, it's `None`.
+    def quote_in_braces(self, code_start: int) -> Diagnostic?:
+        mut nesting = 0
+        mut quoted = False
+        mut key = ""
+        mut keyed = False
+        mut text_start = 0
+        mut close = -1
+        mut at = code_start
+        while at < len(self.chars):
+            c = self.chars[at]
+            if c == "\n": return None
+            if c == "\"":
+                if quoted and not keyed:
+                    key = self.text(text_start, at)
+                    keyed = True
+                quoted = not quoted
+                text_start = at + 1
+            elif quoted:
+                pass
+            elif c in "([{":
+                nesting += 1
+            elif c == ")" or c == "]":
+                if nesting == 0: return None
+                nesting -= 1
+            elif c == "}":
+                if nesting == 0:
+                    close = at
+                    break
+                nesting -= 1
+            at += 1
+        if close < 0: return None
+        written = self.text(code_start, close).strip()
+        mut name = "value"
+        if keyed and is_plain_name(key) and not is_keyword(key) and leading_name(written) != key:
+            name = key
+        return Diagnostic(
+            message="a `\"` in an f-string's braces ends the string",
+            span=Span(start=self.offset(self.pos), end=self.offset(self.pos + 1)),
+            help=f"name the value on the line before, as `{name} = {written}`, and write `{{{name}}}`",
+        )
+
+## Whether `text` is a name a value can be given: lowercase letters, digits and `_`, starting
+## with a letter.
+def is_plain_name(text: str) -> bool:
+    if text == "" or not (text[0] >= "a" and text[0] <= "z"): return False
+    for c in text:
+        if not ((c >= "a" and c <= "z") or is_digit(c) or c == "_"): return False
+    return True
+
+## The name `written` starts with: its letters, digits and `_` up to anything else.
+def leading_name(written: str) -> str:
+    mut end = 0
+    for c in written:
+        if not (is_letter(c) or is_digit(c) or c == "_"): break
+        end += 1
+    return written[:end]
 
 ## What an f-string's `{expression=}` shows: written out with its `=`, as in Python, the
 ## expression before the `=`, or `None` for a plain `{expression}`. A `=` that ends `==`, `!=`,

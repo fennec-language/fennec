@@ -1,0 +1,8 @@
+# A function reaches outside itself only through its signature, so a `print` for debugging in a
+# helper needs a `stdout`: `fennec fix` gives it one and passes it from every caller.
+def total(prices: list[int]) -> int:
+    print(prices)
+    return sum(prices)
+
+def main(stdout: Stdout):
+    stdout.print(total([3, 4]))

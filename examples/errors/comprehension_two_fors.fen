@@ -1,0 +1,6 @@
+# Python's `[x for row in grid for x in row]`: a comprehension has one `for`, so the loops are
+# written out, one inside the other.
+def main(stdout: Stdout):
+    grid = [[1, 2], [3, 4]]
+    flat = [x for row in grid for x in row]
+    stdout.print(flat)

@@ -1,0 +1,7 @@
+error: a comprehension has one `for`
+ --> examples/errors/comprehension_two_fors.fen:5:31
+  |
+5 |     flat = [x for row in grid for x in row]
+  |                               ^^^
+  |
+  = help: write the loops out, one inside the other: `for row in grid:`, and inside it `for x in row:`

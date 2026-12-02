@@ -290,7 +290,7 @@ impl FnCx<'_> {
     /// `print` or `console`, which a newcomer writes first: what to write instead, in the function
     /// it's written in. With a `Stdout` already in the signature, it's only a matter of using it.
     fn no_global_output(&self, name: &str, span: Span) -> Diagnostic {
-        const WHY: &str = "a function reaches outside itself only through what's in its signature";
+        const WHY: &str = crate::threading::NOT_GIVEN;
         let diagnostic = Diagnostic::new(format!("there's no global `{name}`"), span);
         if let Some(held) = self.name_holding(&Type::named("Stdout")) {
             let diagnostic = diagnostic.with_help(format!("{WHY}: write `{held}.print(...)`"));
@@ -301,7 +301,9 @@ impl FnCx<'_> {
             };
         }
         let to_add = self.give_it("stdout: Stdout");
-        diagnostic.with_help(format!("{WHY}, {to_add}, then `stdout.print(...)`"))
+        // `fennec fix` writes `stdout.print` for a `print`, where `console.log` could be anything.
+        let threads = if name == "print" { self.fix_threads() } else { "" };
+        diagnostic.with_help(format!("{WHY}, {to_add}, then `stdout.print(...)`{threads}"))
     }
 
     /// A capability read by its usual name, like `stdout` or `fs`, in a function that wasn't given
@@ -319,7 +321,17 @@ impl FnCx<'_> {
             return Some(diagnostic.with_help(help).with_fix(span, held));
         }
         let to_add = self.give_it(&format!("{name}: {ty}"));
-        Some(diagnostic.with_help(format!("{}, {to_add}", crate::threading::NOT_GIVEN)))
+        let threads = self.fix_threads();
+        Some(diagnostic.with_help(format!("{}, {to_add}{threads}", crate::threading::NOT_GIVEN)))
+    }
+
+    /// What `fennec fix` does for a capability the function being checked wasn't given: in a
+    /// function other than `main`, it adds the parameter and passes it from every caller. It never
+    /// widens `main`, a test has no callers, and it leaves a method or a nested function as it is.
+    fn fix_threads(&self) -> &'static str {
+        // A method's key, or a nested function's, is what it's in and its name, with a dot.
+        let in_something = self.key.contains('.');
+        if self.key == "main" || self.in_a_test() || in_something { "" } else { crate::threading::FIX_THREADS }
     }
 
     /// How to give the function being checked a parameter, written as `param`: in `main`'s

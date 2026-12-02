@@ -1,0 +1,14 @@
+# Python's `except (Closed, Timeout):`. A failure is one case or another, never a tuple, so the
+# cases after `except` are written with `|` between them and no brackets.
+error ReadError:
+    Closed
+    Timeout
+
+def read(at: int) -> int fails ReadError:
+    if at > 1:
+        fail .Closed()
+    return at
+
+def main(stdout: Stdout):
+    got = read(2) except (.Closed(), .Timeout()): 0
+    stdout.print(got)

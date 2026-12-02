@@ -333,9 +333,10 @@ fn loaded(checker: &Checker, ty: &Type, loadable: &BTreeSet<String>) -> bool {
 /// ask of what it stands for.
 pub(crate) fn saved(checker: &Checker, ty: &Type, generated: &BTreeSet<String>) -> bool {
     match ty {
+        // A sized number saves as itself, an integer loaded back only when it fits.
         Type::Int
         | Type::Float
-        | Type::Sized(crate::types::Num::F32)
+        | Type::Sized(_)
         | Type::Bool
         | Type::Str
         | Type::Bytes
@@ -576,7 +577,9 @@ fn pair_for(
     let (saving, loading) = if def.cases.is_empty() {
         let fields = reads((checker, written), name, None, &def.fields)?;
         let list = field_list(written, &def.fields);
-        let _ = writeln!(text, "{} = [{list}]\n", constant(number, None));
+        // Its type is written, since a struct with no fields lists none, and an empty list can't
+        // tell what it holds.
+        let _ = writeln!(text, "{}: list[(str, str)] = [{list}]\n", constant(number, None));
         let saving = save_struct(written, &shown, &fields.0);
         (saving, load_struct((written, &shown), number, &def.fields, &fields))
     } else {
@@ -968,7 +971,7 @@ fn field_stops(
     match ty {
         Type::Int
         | Type::Float
-        | Type::Sized(crate::types::Num::F32)
+        | Type::Sized(_)
         | Type::Bool
         | Type::Str
         | Type::Bytes

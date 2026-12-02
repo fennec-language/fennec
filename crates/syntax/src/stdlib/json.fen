@@ -178,6 +178,10 @@ struct JsonKey:
         self.text = str(value)
         self.fits = True
 
+    def u64(ref self, value: u64):
+        self.text = str(value)
+        self.fits = True
+
     def float(ref self, value: float):
         pass
 
@@ -296,6 +300,10 @@ struct JsonWriter:
         return self._text
 
     def int(ref self, value: int):
+        piece = str(value)
+        self._text += piece
+
+    def u64(ref self, value: u64):
         piece = str(value)
         self._text += piece
 
@@ -697,6 +705,9 @@ struct TableFinder:
     def int(ref self, value: int):
         pass
 
+    def u64(ref self, value: u64):
+        pass
+
     def float(ref self, value: float):
         if self._floats and self._problem == "" and value - value != 0.0:
             here = place_text(self._path)
@@ -1088,6 +1099,30 @@ struct JsonReader:
         self._at = at
         value = float(whole) / POWERS[places]
         return -value if negative else value
+
+    ## A `u64`: JSON's whole number, its digits read past the largest `int` too. What isn't plain
+    ## digits is read as an `int`, which says what's wrong with it, and a negative one doesn't fit.
+    def u64(ref self) -> u64 fails ParseError:
+        mut start = self._at
+        mut byte = text_byte(self._source, start)
+        while byte == 32 or byte == 10 or byte == 13 or byte == 9:
+            start += 1
+            byte = text_byte(self._source, start)
+        mut at = start
+        while text_byte(self._source, at) >= 48 and text_byte(self._source, at) <= 57:
+            at += 1
+        after = text_byte(self._source, at)
+        plain = at > start and after != 46 and after != 101 and after != 69
+        if not plain or at - start < 19 or text_byte(self._source, start) == 48:
+            self._at = start
+            n = self.int()?
+            return u64.from(n) except why:
+                if not self._explain: fail no_reason()
+                fail self.here(why.message)
+        self._at = at
+        return u64.parse(text_part(self._source, start, at)) except why:
+            if not self._explain: fail no_reason()
+            fail self.here(why.message)
 
     ## An `f32`: JSON's number, checked as a float's is, then its text read again straight to the
     ## nearest `f32`, so it's rounded once, as `f32.parse` rounds it.

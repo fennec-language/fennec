@@ -391,7 +391,7 @@ fn ignored_results_are_mistakes() {
     assert_eq!(
         help,
         [
-            "handle the failure with `except why:`, give a value for the cases it fails with, as `x = f() except Missing(): 0`, or pass it up with `?` from a function that says `fails`"
+            "`risky` can fail with `Oops`: pass it up with `?` from a function that says `fails Oops`, handle it with `except why:` and a block that uses `why`, or give a value in its place with `except`"
         ]
     );
 }
@@ -842,6 +842,26 @@ fn an_else_block_gives_a_value_or_leaves() {
         "{declared}\ndef main(stdout: Stdout):\n    found = find(5) else:\n        'none'\n    stdout.print(found)\n"
     );
     assert_eq!(problems(&wrong).len(), 1, "{:?}", problems(&wrong));
+}
+
+/// On `_ = f() except why:`, nothing reads the value, so the block needn't give one, as
+/// language.md says (#2923). Given to a name, it still must.
+#[test]
+fn an_except_on_a_value_given_to_underscore_needs_no_value() {
+    let declared = "error Oops:\n    pass\n\ndef load(n: int) -> int fails Oops:\n    if n > 1:\n        fail Oops()\n    return n\n";
+    let fine = format!(
+        "{declared}\ndef main(stdout: Stdout):\n    _ = load(3) except why:\n        stdout.print(why)\n    _ = load(2) except why:\n        stdout.print(why)\n        0\n    _ = load(1) except Oops():\n        stdout.print('none')\n"
+    );
+    assert_eq!(problems(&fine), Vec::<String>::new());
+    let named = format!(
+        "{declared}\ndef main(stdout: Stdout):\n    kept = load(3) except why:\n        stdout.print(why)\n    stdout.print(kept)\n"
+    );
+    assert_eq!(
+        problems(&named),
+        [
+            "this `except` block must give an `int` or leave; its last line `stdout.print(...)` gives nothing @ stdout.print(why)"
+        ]
+    );
 }
 
 /// A one-line `if` and a fallback `else` in one expression read two ways, so they need

@@ -1863,8 +1863,10 @@ def main(net: Net, stdout: Stdout):
 /// failure written to standard error as one line, as the runtime writes a crash's report. The same
 /// connection then serves its next request, and the server takes the next connection. The path,
 /// decoded, holds a line break and a terminal's escape, written escaped, and a path as long as a
-/// client likes makes a line of at most about a thousand characters, ending in `…`. Nothing of
-/// the failure is in the answer.
+/// client likes makes a line of at most about a thousand characters, ending in `…`. The path is in
+/// quotes, so one that says ` failed: ` can't pass for the line's own words, and a paragraph
+/// separator and a right-to-left override in it are written escaped (HTTP audit, 2026-11-29).
+/// Nothing of the failure is in the answer.
 #[test]
 fn a_failed_handler_is_answered_500_and_reported_on_standard_error() -> std::io::Result<()> {
     use std::io::{Read, Write};
@@ -1914,6 +1916,8 @@ def main(net: Net, stdout: Stdout):
     );
     let long =
         exchange(format!("GET /fail{} HTTP/1.1\r\nConnection: close\r\n\r\n", "a".repeat(3000)).as_bytes());
+    let forged =
+        exchange(b"GET /fail%e2%80%a9%e2%80%ae%22%20failed:%20nothing%20user=admin HTTP/1.1\r\nConnection: close\r\n\r\n");
     let after = exchange(b"GET /burrow HTTP/1.1\r\nConnection: close\r\n\r\n");
     drop(server);
     let said = std::fs::read_to_string(&reported)?;
@@ -1927,12 +1931,17 @@ def main(net: Net, stdout: Stdout):
         )
     );
     assert_eq!(long?, format!("{failed}connection: close\r\n\r\nthe server couldn't answer this request"));
+    assert_eq!(forged?, format!("{failed}connection: close\r\n\r\nthe server couldn't answer this request"));
     assert_eq!(after?, "HTTP/1.1 200 OK\r\ncontent-length: 13\r\nconnection: close\r\n\r\nhello /burrow");
     let lines: Vec<&str> = said.lines().collect();
-    assert_eq!(lines.len(), 2, "{said}");
-    assert_eq!(lines[0], r#"GET /fail\r\nINFO forged\u{1b}[31m failed: Refused.Said(words="the secret")"#);
-    assert!(lines[1].starts_with("GET /failaaaa") && lines[1].ends_with('…'), "{said}");
+    assert_eq!(lines.len(), 3, "{said}");
+    assert_eq!(lines[0], r#"GET "/fail\r\nINFO forged\u{1b}[31m" failed: Refused.Said(words="the secret")"#);
+    assert!(lines[1].starts_with("GET \"/failaaaa") && lines[1].ends_with('…'), "{said}");
     assert!(lines[1].chars().count() <= 1_001, "{said}");
+    assert_eq!(
+        lines[2],
+        r#"GET "/fail\u{2029}\u{202e}%22 failed: nothing user=admin" failed: Refused.Said(words="the secret")"#
+    );
     Ok(())
 }
 
@@ -3172,7 +3181,9 @@ fn a_server_served_from_a_task_can_be_stopped_from_inside_the_program() -> std::
 /// couldn't answer it, and carries on: the next request is answered as before, and `serve` returns
 /// once the server is closed. The failure is an error in the server's log, on one line: the
 /// request's path, decoded, has a line break in it, which the log writes escaped, so a client
-/// can't forge an entry. Built for a heap audit and run under it on 1, 4 and 16 threads, it ends
+/// can't forge an entry. Another's has a line separator, a right-to-left override and ` failed: `
+/// in it: the separator and the override are written escaped too, and the path is in quotes, any
+/// `"` of its own as `%22`, so its words aren't the line's (HTTP audit, 2026-11-29). Built for a heap audit and run under it on 1, 4 and 16 threads, it ends
 /// with what it should have printed, nothing live and nothing said.
 #[test]
 fn a_server_answers_a_failed_handler_with_a_500_and_logs_it() -> std::io::Result<()> {
@@ -3201,7 +3212,9 @@ fn a_server_answers_a_failed_handler_with_a_500_and_logs_it() -> std::io::Result
     let wanted = [
         "200 hello /den",
         "500 the server couldn't answer this request",
-        r#"ERROR GET /fail\r\nINFO forged failed: Refused.Said(words="den")"#,
+        "500 the server couldn't answer this request",
+        r#"ERROR GET "/fail\r\nINFO forged" failed: Refused.Said(words="den")"#,
+        r#"ERROR GET "/fail\u{2028}\u{202e}%22 failed: forged" failed: Refused.Said(words="den")"#,
         "serve returned",
         "stopped",
     ];

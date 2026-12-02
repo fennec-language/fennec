@@ -30,7 +30,7 @@ impl Interp {
         match ty {
             Type::Int => out.push_str("int"),
             Type::Float => out.push_str("float"),
-            Type::Sized(fennec_check::Num::F32) => out.push_str("f32"),
+            Type::Sized(num) => out.push_str(num.name()),
             Type::Bool => out.push_str("bool"),
             Type::Str => out.push_str("str"),
             Type::Bytes => out.push_str("bytes"),
@@ -171,9 +171,12 @@ impl Interp {
     fn layout_into(&self, ty: &Type, open: &mut Vec<String>, words: &mut Vec<String>) -> Run<()> {
         let mut word = |text: &str| words.push(text.to_owned());
         match ty {
-            Type::Int => word("i"),
-            Type::Float => word("f"),
             Type::Sized(fennec_check::Num::F32) => word("g"),
+            // A u64 is the whole number it is, past the largest `int` too.
+            Type::Sized(fennec_check::Num::U64) => word("n"),
+            // Another sized integer saves as the `int` it widens to.
+            Type::Int | Type::Sized(_) => word("i"),
+            Type::Float => word("f"),
             Type::Bool => word("b"),
             Type::Str => word("s"),
             Type::Bytes => word("y"),

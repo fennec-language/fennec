@@ -843,6 +843,26 @@ fn an_else_block_gives_a_value_or_leaves() {
     assert_eq!(problems(&wrong).len(), 1, "{:?}", problems(&wrong));
 }
 
+/// On `_ = f() except why:`, nothing reads the value, so the block needn't give one, as
+/// language.md says (#2923). Given to a name, it still must.
+#[test]
+fn an_except_on_a_value_given_to_underscore_needs_no_value() {
+    let declared = "error Oops:\n    pass\n\ndef load(n: int) -> int fails Oops:\n    if n > 1:\n        fail Oops()\n    return n\n";
+    let fine = format!(
+        "{declared}\ndef main(stdout: Stdout):\n    _ = load(3) except why:\n        stdout.print(why)\n    _ = load(2) except why:\n        stdout.print(why)\n        0\n    _ = load(1) except Oops():\n        stdout.print('none')\n"
+    );
+    assert_eq!(problems(&fine), Vec::<String>::new());
+    let named = format!(
+        "{declared}\ndef main(stdout: Stdout):\n    kept = load(3) except why:\n        stdout.print(why)\n    stdout.print(kept)\n"
+    );
+    assert_eq!(
+        problems(&named),
+        [
+            "this `except` block must give an `int` or leave; its last line `stdout.print(...)` gives nothing @ stdout.print(why)"
+        ]
+    );
+}
+
 /// A one-line `if` and a fallback `else` in one expression read two ways, so they need
 /// parentheses, and the fix writes them where they're read now. In parentheses they're fine,
 /// and a side of a one-line `if` that can fail says that's the problem.

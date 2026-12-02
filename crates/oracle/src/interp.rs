@@ -88,7 +88,7 @@ pub(crate) fn deeper() -> Run<Deeper> {
     WALKED.with(|walked| {
         let depth = walked.get() + 1;
         if depth > most {
-            return unsupported("ran too long: a value nested too deeply");
+            return past_budget("ran too long: a value nested too deeply");
         }
         walked.set(depth);
         // Each part a walk goes into is counted against the run's steps, as copying part by part
@@ -117,16 +117,43 @@ pub(crate) enum Flow {
     Fail(Value, Span),
     /// A bug that stops the program, with what the program says about it.
     Crash(String, Span),
-    /// Something the oracle doesn't model.
-    Unsupported(String),
+    /// Something the oracle doesn't model, or a budget the run went past.
+    Unsupported(Refusal),
     /// The generator this runs in was let go of before it finished.
     Abandoned,
 }
 
 pub(crate) type Run<T> = Result<T, Flow>;
 
-pub(crate) fn unsupported<T>(what: impl Into<String>) -> Run<T> {
+/// Why the oracle gives no answer for a run, typed where it's found, so what a run ended as is
+/// never read back from a message.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Refusal {
+    /// Something the oracle doesn't model, named.
+    NotModeled(String),
+    /// One of the oracle's budgets, of steps, depth, size or what it prints, gone past.
+    PastBudget(String),
+}
+
+impl From<String> for Refusal {
+    fn from(why: String) -> Refusal {
+        Refusal::NotModeled(why)
+    }
+}
+
+impl From<&str> for Refusal {
+    fn from(why: &str) -> Refusal {
+        Refusal::NotModeled(why.to_owned())
+    }
+}
+
+pub(crate) fn unsupported<T>(what: impl Into<Refusal>) -> Run<T> {
     Err(Flow::Unsupported(what.into()))
+}
+
+/// Gives up a run past one of the oracle's budgets, saying which.
+pub(crate) fn past_budget<T>(which: &str) -> Run<T> {
+    Err(Flow::Unsupported(Refusal::PastBudget(which.to_owned())))
 }
 
 pub(crate) fn crash<T>(message: impl Into<String>, span: Span) -> Run<T> {
@@ -144,7 +171,7 @@ pub(crate) struct Shared {
     pub(crate) threads: AtomicUsize,
     /// Something a generator's thread found it couldn't model, after nobody was asking it for
     /// anything.
-    pub(crate) refused: Mutex<Option<String>>,
+    pub(crate) refused: Mutex<Option<Refusal>>,
     /// The tag the next `Table` made gets.
     next_tag: AtomicU64,
     /// The file system an `Fs` reaches.
@@ -229,7 +256,7 @@ impl Shared {
         self.next_tag.fetch_add(1, Ordering::Relaxed)
     }
 
-    pub(crate) fn refuse(&self, why: String) {
+    pub(crate) fn refuse(&self, why: Refusal) {
         if let Ok(mut refused) = self.refused.lock() {
             refused.get_or_insert(why);
         }
@@ -350,7 +377,7 @@ pub(crate) enum MainEnded {
     Returned(Value),
     Failed(Value, Span),
     Crashed(String, Span),
-    Unsupported(String),
+    Unsupported(Refusal),
 }
 
 impl Interp {
@@ -408,7 +435,7 @@ impl Interp {
                     given.push(calls::ArgVal::Value(None, Value::Instance(Held::new(env))));
                     continue;
                 }
-                _ => return MainEnded::Unsupported("a capability main takes".to_owned()),
+                _ => return MainEnded::Unsupported("a capability main takes".into()),
             };
             given.push(calls::ArgVal::Value(None, Value::Cap(cap)));
         }
@@ -420,9 +447,9 @@ impl Interp {
             Err(Flow::Fail(error, span)) => MainEnded::Failed(error, span),
             Err(Flow::Crash(message, span)) => MainEnded::Crashed(message, span),
             Err(Flow::Unsupported(why)) => MainEnded::Unsupported(why),
-            Err(Flow::Abandoned) => MainEnded::Unsupported("a generator was let go of".to_owned()),
+            Err(Flow::Abandoned) => MainEnded::Unsupported("a generator was let go of".into()),
             Err(Flow::Return(_) | Flow::Break | Flow::Continue) => {
-                MainEnded::Unsupported("a `break`, `continue` or `return` left its place".to_owned())
+                MainEnded::Unsupported("a `break`, `continue` or `return` left its place".into())
             }
         }
     }
@@ -431,7 +458,7 @@ impl Interp {
     pub(crate) fn tick(&self) -> Run<()> {
         let steps = 1 + crate::value::spent();
         if self.shared.steps.fetch_add(steps, Ordering::Relaxed) > self.shared.most_steps {
-            return unsupported("ran too long");
+            return past_budget("ran too long");
         }
         Ok(())
     }
@@ -444,7 +471,7 @@ impl Interp {
         let Value::Table(table) = value else { return Ok(()) };
         let count = u64::try_from(table.slots.len()).unwrap_or(u64::MAX);
         if self.shared.steps.fetch_add(count, Ordering::Relaxed) > self.shared.most_steps {
-            return unsupported("ran too long");
+            return past_budget("ran too long");
         }
         Ok(())
     }
@@ -455,7 +482,7 @@ impl Interp {
         self.outside_in_order(parallel::Outside::Printing)?;
         let Ok(mut out) = self.shared.out.lock() else { return unsupported("standard output was lost") };
         if out.len() + text.len() > MOST_OUTPUT {
-            return unsupported("ran too long: it printed too much");
+            return past_budget("ran too long: it printed too much");
         }
         out.extend_from_slice(text.as_bytes());
         Ok(())
@@ -467,7 +494,7 @@ impl Interp {
         self.depth += 1;
         if self.depth > MOST_DEPTH {
             self.depth -= 1;
-            return unsupported("ran too long: calls nested too deeply");
+            return past_budget("ran too long: calls nested too deeply");
         }
         let id = self.next_id;
         self.next_id += 1;
@@ -903,8 +930,7 @@ impl Interp {
             }
             StmtKind::With { value, names, body, lock: false } => self.with(value, names, body),
             StmtKind::Def(def) => {
-                let frame = self.frame_id();
-                let func = crate::value::Func::Nested { def, frame };
+                let func = self.nested_func(def, stmt.span)?;
                 self.bind(&def.name, Value::Func(Box::new(func)))
             }
             StmtKind::Lend { value, otherwise, .. } => self.lend(value, otherwise, stmt.span),
@@ -913,6 +939,27 @@ impl Interp {
             StmtKind::Continue => Err(Flow::Continue),
             StmtKind::Pass => Ok(()),
         }
+    }
+
+    /// A function written inside this one, holding the names around it that it reads as they are
+    /// here, as an arrow function does and as the compiled program does.
+    fn nested_func(&self, def: &'static fennec_syntax::FnDef, span: Span) -> Run<crate::value::Func> {
+        let mut reads = std::collections::BTreeSet::new();
+        fennec_syntax::read::in_function(def, &mut |seen| {
+            if let ExprKind::Name(name) = &seen.kind {
+                reads.insert(name.clone());
+            }
+        });
+        let mut captured = Vec::new();
+        for name in reads {
+            if name == def.name || def.params.iter().any(|param| param.name == name) {
+                continue;
+            }
+            if let Some(value) = self.lookup(&name, span)? {
+                captured.push((name, value));
+            }
+        }
+        Ok(crate::value::Func::Nested { def, frame: self.frame_id(), captured: Held::new(captured) })
     }
 
     /// An assignment, a declaration, a `shared` one, or a local `ref`.

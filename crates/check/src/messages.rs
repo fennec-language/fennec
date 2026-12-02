@@ -241,8 +241,46 @@ pub fn missing_method(diagnostic: &Diagnostic) -> Option<(&str, &str)> {
     Some((who, method.strip_suffix('`')?))
 }
 
-pub(crate) fn wrong_args(function: &str, span: Span) -> Diagnostic {
-    Diagnostic::new(format!("`{function}` was called with the wrong arguments"), span)
+/// A call given another number of arguments than its function takes, at the first one too many,
+/// or the call when it's given too few, with how it's written: `signature`, as `strip()` or
+/// `replace(str, str)`. `takes` is how many it takes: at least, at most.
+pub(crate) fn wrong_count(
+    function: &str,
+    signature: &str,
+    (low, high): (usize, usize),
+    given: &[(Type, Span)],
+    span: Span,
+) -> Diagnostic {
+    let count = |number: usize| match number {
+        0 => "no arguments".to_owned(),
+        1 => "1 argument".to_owned(),
+        number => format!("{number} arguments"),
+    };
+    let takes = match (low, high) {
+        (low, high) if low == high => count(low),
+        (low, usize::MAX) => format!("at least {}", count(low)),
+        (0, high) => format!("at most {}", count(high)),
+        (low, high) => format!("{low} to {high} arguments"),
+    };
+    let at = given.get(high).map_or(span, |(_, at)| *at);
+    let message = format!("`{function}` takes {takes}, but this gives it {}", given.len());
+    Diagnostic::new(message, at).with_help(format!("it's written `{signature}`"))
+}
+
+/// How a function written in Rust is called, from the types of its arguments: `split(str)`, and
+/// for one that may be left out, `split(str = ...)`.
+pub(crate) fn signature_of(function: &str, params: &[Type], (low, high): (usize, usize)) -> String {
+    let mut shown: Vec<String> = params
+        .iter()
+        .take(high)
+        .enumerate()
+        .map(|(at, ty)| if at < low { ty.to_string() } else { format!("{ty} = ...") })
+        .collect();
+    // Arguments past the typed ones can be anything.
+    for at in params.len()..high.min(params.len() + 3) {
+        shown.push(if at < low { "value".to_owned() } else { "value = ...".to_owned() });
+    }
+    format!("{function}({})", shown.join(", "))
 }
 
 pub(crate) fn needless_mut(function: &str, span: Span) -> Diagnostic {

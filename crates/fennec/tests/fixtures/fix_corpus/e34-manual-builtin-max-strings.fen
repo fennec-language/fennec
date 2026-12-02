@@ -1,0 +1,9 @@
+def latest(names: list[str]) -> str:
+    mut best = names[0]
+    for name in names[1:]:
+        if name > best:
+            best = name
+    return best
+
+def main(stdout: Stdout):
+    stdout.print(latest(["ash", "vex", "kit"]))

@@ -243,6 +243,34 @@ fn builtin_values_have_their_methods() {
     );
 }
 
+/// A call given too many or too few arguments says how many its function takes and how it's
+/// written, at the first argument too many: Python's `strip(".,")` meets a `strip()` that takes
+/// none (the first-hour trial).
+#[test]
+fn a_call_given_the_wrong_number_of_arguments_shows_how_its_written() {
+    let program =
+        "def main(stdout: Stdout):\n    stdout.print(\" a.b \".strip(\".,\"), \"a b\".replace(\"a\"))\n";
+    assert_eq!(
+        problems(program),
+        [
+            "`strip` takes no arguments, but this gives it 1 @ \".,\"",
+            "`replace` takes 2 arguments, but this gives it 1 @ \"a b\".replace(\"a\")",
+        ]
+    );
+    assert_eq!(helps(program), ["it's written `str.strip()`", "it's written `str.replace(str, str)`"]);
+}
+
+/// A method a built-in type doesn't have names the one spelled most like it, or, for a type with
+/// a few, each of them: `stderr.print` meets `Stderr`'s `write_line` (the first-hour trial).
+#[test]
+fn a_missing_method_names_what_the_type_has() {
+    let program = "def main(stdout: Stdout, stderr: Stderr):\n    stderr.print(\"hi\")\n    stdout.print(\"abc\".uper())\n";
+    assert_eq!(
+        helps(program),
+        ["`Stderr`'s methods are `flush`, `write`, `write_line` and `write_text`", "did you mean `upper`?"]
+    );
+}
+
 #[test]
 fn builtin_methods_take_the_right_arguments() {
     let program = "
@@ -258,11 +286,11 @@ fn builtin_methods_take_the_right_arguments() {
     assert_eq!(
         in_main(program),
         [
-            "`append` takes one argument @ items.append(1, 2)",
-            "`insert` takes two arguments @ items.insert(1)",
+            "`append` takes 1 argument, but this gives it 2 @ 2",
+            "`insert` takes 2 arguments, but this gives it 1 @ items.insert(1)",
             "`pop` doesn't take `key` @ items.pop(key=1)",
             "`count` has no parameter called `by` @ 1",
-            "`split` takes up to one argument @ 'a b'.split(' ', 1)".replace('\'', "\"").as_str(),
+            "`split` takes at most 1 argument, but this gives it 2 @ 1",
         ]
     );
 }
@@ -284,13 +312,13 @@ fn builtins_take_the_right_arguments() {
     assert_eq!(
         in_main(program),
         [
-            "`len` takes no arguments @ [1].len(2)",
+            "`len` takes no arguments, but this gives it 1 @ 2",
             "`sorted` has no parameter called `reverse` @ True",
             "`sum` doesn't take `key` @ sum([1], key=n => n)",
-            "`range` was called with the wrong arguments @ range(1, 2, 3, 4)",
+            "`range` takes 1 to 3 arguments, but this gives it 4 @ 4",
             "`range` takes one to three ints @ range('a')".replace('\'', "\"").as_str(),
             "an int has no method `len` @ len(5)",
-            "`zip` was called with the wrong arguments @ zip([1])",
+            "`zip` takes 2 arguments, but this gives it 1 @ zip([1])",
             "`any` needs bools, but got an int @ any([1])",
         ]
     );
@@ -332,9 +360,9 @@ fn builtin_types_are_built_the_right_way() {
     assert_eq!(
         crate::in_main_after(&format!("{imports}\n{TYPES}"), program),
         [
-            "`Table` was called with the wrong arguments @ Table(1)",
+            "`Table` is made with its item's type and nothing else @ Table(1)",
             "`text` should be a str, but this is an int @ 1",
-            "`Id` was called with the wrong arguments @ Id()",
+            "`Id` isn't made by calling it @ Id()",
         ]
     );
 }
@@ -603,10 +631,7 @@ fn sums_start_has_to_be_an_item() {
         sum_problems("sum([1.5], start=0)"),
         ["`sum`'s start should be a float, but this is an int @ 0"]
     );
-    assert_eq!(
-        sum_problems("sum([1], 2, 3)"),
-        ["`sum` was called with the wrong arguments @ sum([1], 2, 3)"]
-    );
+    assert_eq!(sum_problems("sum([1], 2, 3)"), ["`sum` takes 1 to 2 arguments, but this gives it 3 @ 3"]);
 }
 
 #[test]

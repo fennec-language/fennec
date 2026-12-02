@@ -1,0 +1,7 @@
+error: TOML can't hold `Counter.total`, which is a u64
+ --> examples/errors/toml_u64.fen:7:18
+  |
+7 |     stdout.print(toml.dumps(Counter(total=u64(7))))
+  |                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  |
+  = help: TOML's integers stop at the largest int, 9223372036854775807: save it as JSON or `std.pack`, or as an `int`

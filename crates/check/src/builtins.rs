@@ -6,7 +6,7 @@ use fennec_syntax::{Arg, Diagnostic, Expr, Span};
 
 use crate::function::FnCx;
 use crate::infer::Hole;
-use crate::messages::{mismatch, needless_mut, no_method, wrong_args};
+use crate::messages::{mismatch, needless_mut, no_method, signature_of, wrong_count};
 use crate::stdlib;
 use crate::types::{Type, a, article};
 use crate::{ParamType, Signature};
@@ -372,6 +372,27 @@ fn test_only(ty: &Type, name: &str) -> Option<&'static str> {
     })
 }
 
+/// The methods the engines give built-in types, as the checker's `method` knows them. Those
+/// written in Fennec come from the standard library's `extend` blocks instead.
+pub fn engine_methods(ty: &Type) -> &'static [&'static str] {
+    match ty {
+        // `len(x)` and `abs(x)` are builtins: `x.len()` and `x.abs()` are refused, so they're
+        // never offered.
+        Type::Str => &[
+            "upper", "lower", "strip", "lstrip", "rstrip", "split", "replace", "find", "join", "encode",
+            "code", "codes",
+        ],
+        Type::List(_) => &["append", "remove", "insert", "clear", "remove_where", "sort", "pop"],
+        Type::Set(_) => &["add", "discard", "remove", "clear"],
+        Type::Dict(..) => &["pop", "get", "keys", "values", "items", "clear"],
+        Type::Table(_) => {
+            &["add", "remove", "get", "modify", "remove_where", "values", "ids", "items", "clear"]
+        }
+        Type::Bytes => &["decode"],
+        _ => &[],
+    }
+}
+
 /// A method a built-in type doesn't have, with the name it has now if it was renamed: a table's
 /// `insert` is `add`. The name comes straight after the value and its dot, as `fennec fmt` writes it.
 fn renamed_method(object: &Expr, ty: &Type, name: &str, span: Span) -> Diagnostic {
@@ -425,6 +446,42 @@ impl FnCx<'_> {
         }
     }
 
+    /// What to call instead of a method a built-in type doesn't have: the one of its methods
+    /// spelled most like it, or, for a type with a few, each of them, as `Stderr`'s `write_line`
+    /// for a `print` it hasn't got. Its methods are found among the engines' and every method
+    /// name the standard library writes, asked of the type one by one.
+    fn methods_like(&self, ty: &Type, name: &str) -> Option<String> {
+        let program = &self.checker.program;
+        let written = program.functions.keys().filter_map(|key| key.rsplit('.').next());
+        let mut has: Vec<&str> = engine_methods(ty)
+            .iter()
+            .copied()
+            .chain(written)
+            .filter(|candidate| !candidate.starts_with('_') && *candidate != name)
+            .filter(|candidate| test_only(ty, candidate).is_none())
+            .filter(|candidate| {
+                method(ty, candidate).is_some()
+                    || ty.method_owner().is_some_and(|owner| program.method(owner, candidate).is_some())
+            })
+            .collect();
+        has.sort_unstable();
+        has.dedup();
+        if let Some(similar) = crate::messages::spelled_most_like(name, has.iter().copied()) {
+            return Some(format!("did you mean `{similar}`?"));
+        }
+        let shown = ty.type_name().map_or_else(|| ty.to_string(), str::to_owned);
+        match has.as_slice() {
+            [] => None,
+            [one] => Some(format!("`{shown}` has `{one}`")),
+            listed if listed.len() <= 6 => {
+                let (last, rest) = listed.split_last()?;
+                let rest: Vec<String> = rest.iter().map(|method| format!("`{method}`")).collect();
+                Some(format!("`{shown}`'s methods are {} and `{last}`", rest.join(", ")))
+            }
+            _ => None,
+        }
+    }
+
     /// Why a builtin method can't be called here, if it can't: it's private to the standard
     /// library, or it's for a test's own fakes and this isn't a test.
     fn refused_method(&self, ty: &Type, name: &str, span: Span) -> Option<Diagnostic> {
@@ -444,11 +501,24 @@ impl FnCx<'_> {
         span: Span,
     ) -> Type {
         let Some(method) = method(ty, name) else {
-            return self.unusable(renamed_method(object, ty, name, span), args);
+            let mut missing = renamed_method(object, ty, name, span);
+            if missing.help.is_none()
+                && let Some(help) = self.methods_like(ty, name)
+            {
+                missing = missing.with_help(help);
+            }
+            return self.unusable(missing, args);
         };
         if let Some(refused) = self.refused_method(ty, name, span) {
             return self.unusable(refused, args);
         }
+        // What changes a `list[LiteralStr]` takes only text written in the source, as the list
+        // does (`literal.rs`), though reading it gives a `list[str]`.
+        let stored = if method.changes { self.stored_type(object) } else { None };
+        let method = match stored.map(|stored| self.checker.settled(&stored)) {
+            Some(stored) if stored.has_literal() => self::method(&stored, name).unwrap_or(method),
+            _ => method,
+        };
         self.note_capability_wait(ty, name, span);
         if method.changes {
             self.mut_place(object, &format!("`{name}` changes it, so call it on something held in a mut name, like `items.{name}(...)`"));
@@ -475,7 +545,8 @@ impl FnCx<'_> {
         if name == "run" && *ty == Type::named("Process") {
             // Checked by `process_run_given`, above.
         } else if plain.len() < method.arity.0 || plain.len() > method.arity.1 {
-            self.error(method_arity((object, name), method.arity, args, span));
+            let signature = signature_of(&format!("{ty}.{name}"), &method.params, method.arity);
+            self.error(wrong_count(name, &signature, method.arity, &plain, span));
         }
         // `Fs` takes a file's path as a `Path` or as text.
         let path = *ty == Type::named("Fs");
@@ -500,21 +571,7 @@ impl FnCx<'_> {
         }
         // `get` has no default of its own, since an optional's `else` says it.
         if let (Type::Dict(_, value), "get", [(_, key), (_, default)]) = (ty, name, plain.as_slice()) {
-            // In brackets, as the fix writes it: `else` takes all that follows it, so
-            // `counts.get("a") else 0 + 1` would add the 1 only to the default.
-            let written = match (fennec_syntax::short_text(object), args) {
-                (Some(table), [key, default]) => fennec_syntax::short_text(&key.value)
-                    .zip(fennec_syntax::short_text(&default.value))
-                    .map(|(key, default)| format!("({table}.get({key}) else {default})")),
-                _ => None,
-            };
-            let written = written.unwrap_or_else(|| "(table.get(key) else default)".to_owned());
-            self.error(
-                Diagnostic::new("`get` takes only a key", *default)
-                    .with_help(format!("write `{written}`, in brackets: `fennec fix` makes this change"))
-                    .with_fix(Span { start: span.start, end: span.start }, "(")
-                    .with_fix(Span { start: key.end, end: default.start }, ") else "),
-            );
+            self.error(get_with_default(object, args, span, (*key, *default)));
             return value.as_ref().clone();
         }
         // `pop()` gives `None` for an empty list. `pop(at)` fails on a position that isn't there,
@@ -701,7 +758,7 @@ impl FnCx<'_> {
                 .map_or((0, 0), |(_, low, high)| (*low, *high)),
         };
         if plain.len() < low || plain.len() > high {
-            self.error(wrong_args(name, span));
+            self.error(wrong_count(name, &signature_of(name, &[], (low, high)), (low, high), &plain, span));
             return Type::Unknown;
         }
         if name == "sum" {
@@ -1036,7 +1093,7 @@ impl FnCx<'_> {
                     self.error(mismatch("the hex digits", &Type::Str, text, *at));
                 }
             }
-            _ => self.error(wrong_args("fromhex", span)),
+            _ => self.error(wrong_count("fromhex", "bytes.fromhex(str)", (1, 1), &plain, span)),
         }
         Type::result(Type::Bytes, Type::named("InvalidValue"))
     }
@@ -1050,7 +1107,7 @@ impl FnCx<'_> {
                     self.error(mismatch("the code", &Type::Int, code, *at));
                 }
             }
-            _ => self.error(wrong_args("from_code", span)),
+            _ => self.error(wrong_count("from_code", "str.from_code(int)", (1, 1), &plain, span)),
         }
         Type::result(Type::Str, Type::named("InvalidValue"))
     }
@@ -1153,44 +1210,26 @@ fn cased_param<'p>(arg: &Arg, params: &'p [Type], position: &mut usize) -> Optio
     *position += 1;
     let cased = crate::expect::leading_dot(&arg.value) || crate::expect::written_with_cases(&arg.value);
     let sized = |param: &&Type| matches!(param, Type::Sized(_)) && crate::expect::number_literal(&arg.value);
-    params.get(*position - 1).filter(|param| cased || sized(param))
+    // Text written in the source stays a `LiteralStr` where one is asked for, as what goes in a
+    // `list[LiteralStr]` (`literal.rs`).
+    params.get(*position - 1).filter(|param| cased || sized(param) || param.has_literal())
 }
 
-/// A built-in method called with too many or too few arguments: how many it takes, and, for one
-/// that takes none, the call without them, with the change that takes them off.
-fn method_arity(
-    (object, name): (&Expr, &str),
-    (least, most): (usize, usize),
-    args: &[Arg],
-    span: Span,
-) -> Diagnostic {
-    let words = |n: usize| match n {
-        0 => "no".to_owned(),
-        1 => "one".to_owned(),
-        2 => "two".to_owned(),
-        3 => "three".to_owned(),
-        n => n.to_string(),
+/// `counts.get("a", 0)`: `get` takes only a key, and an optional's `else` gives the default. In
+/// brackets, as the fix writes it: `else` takes all that follows it, so `counts.get("a") else 0 + 1`
+/// would add the 1 only to the default.
+fn get_with_default(object: &Expr, args: &[Arg], span: Span, (key, default): (Span, Span)) -> Diagnostic {
+    let written = match (fennec_syntax::short_text(object), args) {
+        (Some(table), [key, default]) => fennec_syntax::short_text(&key.value)
+            .zip(fennec_syntax::short_text(&default.value))
+            .map(|(key, default)| format!("({table}.get({key}) else {default})")),
+        _ => None,
     };
-    let takes = match (least, most) {
-        (0, 0) => "takes no arguments".to_owned(),
-        (1, 1) => "takes one argument".to_owned(),
-        (0, 1) => "takes up to one argument".to_owned(),
-        (least, most) if least == most => format!("takes {} arguments", words(least)),
-        (0, most) => format!("takes up to {} arguments", words(most)),
-        (least, most) => format!("takes {} to {} arguments", words(least), words(most)),
-    };
-    let found = Diagnostic::new(format!("`{name}` {takes}"), span);
-    let given = args.first().zip(args.last()).filter(|_| args.iter().all(|arg| arg.name.is_none()));
-    match (most, fennec_syntax::short_text(object), given) {
-        (0, Some(shown), Some((opening, closing))) => {
-            found.with_help(format!("write `{shown}.{name}()`")).with_hint(
-                "take the arguments off",
-                Span { start: opening.value.span.start, end: closing.value.span.end },
-                "",
-            )
-        }
-        _ => found,
-    }
+    let written = written.unwrap_or_else(|| "(table.get(key) else default)".to_owned());
+    Diagnostic::new("`get` takes only a key", default)
+        .with_help(format!("write `{written}`, in brackets: `fennec fix` makes this change"))
+        .with_fix(Span { start: span.start, end: span.start }, "(")
+        .with_fix(Span { start: key.end, end: default.start }, ") else ")
 }
 
 #[cfg(test)]

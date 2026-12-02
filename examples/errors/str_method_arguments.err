@@ -1,8 +1,7 @@
-error: `upper` takes no arguments
- --> examples/errors/str_method_arguments.fen:2:18
+error: `upper` takes no arguments, but this gives it 1
+ --> examples/errors/str_method_arguments.fen:2:33
   |
 2 |     stdout.print("fennec".upper("loudly"))
-  |                  ^^^^^^^^^^^^^^^^^^^^^^^^
+  |                                 ^^^^^^^^
   |
-  = help: write `"fennec".upper()`
-  = change: take the arguments off
+  = help: it's written `str.upper()`

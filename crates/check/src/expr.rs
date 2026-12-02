@@ -1327,6 +1327,27 @@ impl FnCx<'_> {
         matches!(sized, Type::Sized(_)).then_some(sized)
     }
 
+    /// The value after `else` that isn't a block. `speed else 0.5` on an `f32?`: a number written
+    /// out takes the size it stands in for.
+    fn default_value(&mut self, value: &Type, value_expr: &Expr, default: &Expr) -> Type {
+        match self.checker.settled(value) {
+            Type::Optional(inner) | Type::Result(inner, _)
+                if crate::expect::number_literal(default)
+                    && matches!(self.checker.settled(&inner), Type::Sized(_)) =>
+            {
+                self.expr_as(default, &inner)
+            }
+            // A name known to be `None` here, as `found: f32? = None` is, still stands for what
+            // it was declared to hold, so the number takes that size, as it would with nothing
+            // known.
+            Type::None if crate::expect::number_literal(default) => match self.declared_sized(value_expr) {
+                Some(sized) => self.expr_as(default, &sized),
+                None => self.expr(default),
+            },
+            _ => self.expr(default),
+        }
+    }
+
     /// `value else default`: what's inside the value, or the default, or nothing more if the default
     /// leaves.
     fn else_value(&mut self, value: &Expr, default: &Expr, except: bool, span: Span) -> Type {
@@ -1367,10 +1388,14 @@ impl FnCx<'_> {
         {
             self.except_on_failing_generator(value_expr);
         }
+        let mut gives_nothing = false;
         let default = match default.else_block() {
             Some((failure, block)) => {
-                let given = self.else_block((failure, except), block, &value, written);
+                // On `_ = f() except why:`, the block needn't give a value, as nothing reads it.
+                let discarded = except && self.discarded.contains(&(span.start, span.end));
+                let given = self.else_block((failure, except, discarded), block, &value, written);
                 leaves |= given.is_none();
+                gives_nothing = discarded && given == Some(Type::Unit);
                 let given = given.unwrap_or(Type::Unit);
                 // The block is an expression too, typed as what it gives, over the value nothing
                 // wrote that it's written in with.
@@ -1380,26 +1405,11 @@ impl FnCx<'_> {
                 }
                 given
             }
-            // `speed else 0.5` on an `f32?`: a number written out takes the size it stands in for.
-            None => match self.checker.settled(&value) {
-                Type::Optional(inner) | Type::Result(inner, _)
-                    if crate::expect::number_literal(default)
-                        && matches!(self.checker.settled(&inner), Type::Sized(_)) =>
-                {
-                    self.expr_as(default, &inner)
-                }
-                // A name known to be `None` here, as `found: f32? = None` is, still stands for what
-                // it was declared to hold, so the number takes that size, as it would with nothing
-                // known.
-                Type::None if crate::expect::number_literal(default) => {
-                    match self.declared_sized(value_expr) {
-                        Some(sized) => self.expr_as(default, &sized),
-                        None => self.expr(default),
-                    }
-                }
-                _ => self.expr(default),
-            },
+            None => self.default_value(&value, value_expr, default),
         };
+        if gives_nothing {
+            return Type::Unit;
+        }
         match value {
             Type::Optional(inner) if matches!(*inner, Type::Result(..)) => {
                 self.error(crate::messages::else_through_failure(written));
@@ -1421,10 +1431,11 @@ impl FnCx<'_> {
 
     /// An `else:` block, or `except failure:`, whose block sees what failed under that name. It
     /// leaves, and then gives `None` here, or its last line is the value in place of the one that
-    /// failed or was `None`, of that one's type.
+    /// failed or was `None`, of that one's type. An `except` block on a value given to `_`
+    /// needn't give one, as nothing reads it.
     fn else_block(
         &mut self,
-        (failure, except): (Option<&str>, bool),
+        (failure, except, discarded): (Option<&str>, bool, bool),
         block: &[fennec_syntax::Stmt],
         value: &Type,
         written: Span,
@@ -1462,6 +1473,8 @@ impl FnCx<'_> {
         let gives_nothing = matches!(self.checker.settled(&flow.ty), Type::Unit)
             || !matches!(block.last().map(|last| &last.kind), Some(StmtKind::Expr(_)));
         match instead {
+            // Given to `_`, the whole `except` gives nothing, and the value is only run.
+            Some(_) if gives_nothing && discarded => Some(Type::Unit),
             Some(instead) if gives_nothing && !matches!(self.checker.settled(&instead), Type::Unit) => {
                 if let Some(last) = last_line(block) {
                     self.error(gives_nothing_or_leaves(&instead, last, except));

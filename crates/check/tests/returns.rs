@@ -405,6 +405,18 @@ fn a_top_level_name_cant_be_a_builtins() {
         ),
         Vec::<String>::new()
     );
+    // A type parameter can't either: `int` there would mean the builtin all the same
+    // (fennec#2832).
+    assert_eq!(
+        problems_as_written(
+            "def same[int](value: int) -> int:\n    return value\n\nstruct Held[str]:\n    item: str\n\n\
+             def main(stdout: Stdout):\n    stdout.print(same(3))\n"
+        ),
+        [
+            "`int` is a builtin's name, which a type parameter can't take @ int",
+            "`str` is a builtin's name, which a type parameter can't take @ str",
+        ]
+    );
 }
 
 /// `x.len()` and `x.abs()` on a value, the forms before 2026-11-11, are refused with what to

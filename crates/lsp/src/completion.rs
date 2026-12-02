@@ -619,8 +619,10 @@ fn everywhere(name: &str, written: Written) -> bool {
 
 /// Every enum case a `.Case` can name, with its enum beside it.
 fn cases(offered: &mut Offered, known: &Known<'_>) {
+    // An error's cases too, as `fail .Missing(...)` and `except .NotFound()` write them: they're
+    // an item of their own, and were left out (#3002).
     let enums = known.items().filter_map(|(item, written)| match item {
-        Item::Enum(def) if everywhere(&def.name, written) => Some((def, written)),
+        Item::Enum(def) | Item::Error(def) if everywhere(&def.name, written) => Some((def, written)),
         _ => None,
     });
     for (def, written) in enums {

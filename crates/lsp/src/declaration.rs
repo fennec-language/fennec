@@ -273,11 +273,54 @@ pub(crate) fn hover_text(declaration: &Declaration, name: &str, sources: &Source
     let shown = match &declaration.holds {
         Some(ty) => format!("{name}: {ty}"),
         None if declaration.local => return None,
-        None => written(text.get(start..end.min(text.len()))?, indent),
+        None => {
+            let header = written(text.get(start..end.min(text.len()))?, indent);
+            members_shown(text, start, indent)
+                .map_or_else(|| header.clone(), |members| format!("{header}:\n{members}"))
+        }
     };
     let doc = doc_comment(text, line_start);
     let code = format!("```fennec\n{shown}\n```");
     Some(if doc.is_empty() { code } else { format!("{code}\n\n{doc}") })
+}
+
+/// The most fields or cases a type's hover lists.
+const MEMBERS_SHOWN: usize = 12;
+
+/// For a type declared at `start`, its fields' or cases' lines as written, each on a line of its
+/// own one indent in, so a hover says what to pass, as `Fighter(name=...)` needs (#3002); up to
+/// `MEMBERS_SHOWN` of them, and `...` for more. Its methods and doc comments are left out. None
+/// for anything but a struct, enum or error, or one with none.
+fn members_shown(text: &str, start: usize, indent: usize) -> Option<String> {
+    let header = text.get(start..)?.lines().next()?.trim_start();
+    let header = header.strip_prefix("export ").unwrap_or(header);
+    let header = header.strip_prefix("shared ").unwrap_or(header);
+    if !["struct ", "enum ", "error "].iter().any(|kind| header.starts_with(kind))
+        || !header.trim_end().ends_with(':')
+    {
+        return None;
+    }
+    let body = text.get(start..)?.lines().skip(1);
+    let mut members = Vec::new();
+    for line in body {
+        let content = line.trim_start();
+        let depth = line.len() - content.len();
+        if content.is_empty() || content.starts_with('#') {
+            continue;
+        }
+        if depth <= indent {
+            break;
+        }
+        if depth == indent + fennec_fmt::INDENT && !content.starts_with("def ") && !content.starts_with('@') {
+            members.push(format!("    {}", content.trim_end()));
+        }
+    }
+    let more = members.len() > MEMBERS_SHOWN;
+    members.truncate(MEMBERS_SHOWN);
+    if more {
+        members.push("    ...".to_owned());
+    }
+    (!members.is_empty()).then(|| members.join("\n"))
 }
 
 /// A declaration's text as written: its first line, or all of a signature broken over

@@ -480,7 +480,11 @@ fn hovers_show_signatures_docs_and_what_names_hold() {
     let describe = editor.at("textDocument/hover", "src/main.fen", MAIN, "describe()", 0);
     assert_eq!(shown(&describe), "```fennec\ndef describe(self) -> str\n```\n\nA line about this fighter.");
     let fighter = editor.at("textDocument/hover", "src/main.fen", MAIN, "Fighter(name", 0);
-    assert_eq!(shown(&fighter), "```fennec\nstruct Fighter\n```\n\nSomeone in the arena.");
+    // A type's fields, so its hover says what to pass to it (#3002).
+    assert_eq!(
+        shown(&fighter),
+        "```fennec\nstruct Fighter:\n    name: str\n    health = 100\n```\n\nSomeone in the arena."
+    );
     let damage = editor.at("textDocument/hover", "src/main.fen", MAIN, "damage, SIZE", 0);
     assert_eq!(shown(&damage), "```fennec\ndamage: int\n```");
     let field = editor.at("textDocument/hover", "src/combat.fen", COMBAT, "health = 100", 0);
@@ -921,6 +925,20 @@ fn the_serialization_hooks_are_offered_once_three_letters_are_typed() {
             assert!(!offered.contains(&"deserialize".to_owned()), "{offered:?}");
         }
     }
+}
+
+/// After a bare dot, as `fail .` or `except .` writes it, an error's cases are offered with an
+/// enum's: they're an item of their own, and were left out (#3002).
+#[test]
+fn an_errors_cases_are_offered_after_a_bare_dot() {
+    let mut editor = Editor::new("error-cases").unwrap();
+    let text = "error LoadError:\n    Missing(hash: str)\n    Damaged\n\ndef load(hash: str) fails LoadError:\n    fail .\n";
+    editor.open("src/main.fen", text);
+    let offered = labels(&editor.at("textDocument/completion", "src/main.fen", text, "fail .\n", 6));
+    assert!(
+        offered.iter().any(|label| label == "Missing") && offered.iter().any(|label| label == "Damaged"),
+        "{offered:?}"
+    );
 }
 
 #[test]

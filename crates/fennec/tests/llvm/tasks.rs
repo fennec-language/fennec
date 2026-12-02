@@ -2064,7 +2064,7 @@ fn a_pools_wait_counts_only_time_a_value_could_come_free() -> std::io::Result<()
     let program = dir.join("pool_wait.fen");
     std::fs::write(
         &program,
-        r#"from std.concurrent import Crashed, Pool, PoolError, pool
+        r"from std.concurrent import Crashed, Pool, PoolError, pool
 
 struct Desk:
     number: int
@@ -2106,7 +2106,7 @@ def taken_from(size: int) -> int fails PoolError | Crashed:
 
 def main(stdout: Stdout) fails PoolError | Crashed:
     stdout.print(sum(taken_from(1 if turn % 2 == 0 else 4)? for turn in range(100)))
-"#,
+",
     )?;
     prints_with_nothing_left(&dir, &program, "50700\n", &["1", "4"])
 }

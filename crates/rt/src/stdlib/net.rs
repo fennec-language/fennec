@@ -1195,7 +1195,7 @@ pub(crate) fn timed(
     args: &[Value],
     span: Span,
 ) -> Result<(String, Vec<Value>, Option<Duration>), Diagnostic> {
-    const NAMED: [&str; 5] = ["timeout", "crlf", "tls", "port", "host"];
+    const NAMED: [&str; 6] = ["timeout", "crlf", "max_line", "tls", "port", "host"];
     // The named arguments are the parts at the name's end that name one, at most as many as there
     // are arguments, which are the last arguments in the same order. They're read from the end,
     // in place: every call on a socket comes through here, and splitting its name into a list and
@@ -3765,6 +3765,13 @@ pub(crate) mod tests {
         );
         let (method, args, timeout) = super::timed("read_line", &[], span).unwrap();
         assert_eq!((method.as_str(), args, timeout), ("read_line", vec![], None));
+        let most = Value::Int(1024);
+        let (method, args, timeout) =
+            super::timed("read_line.timeout.max_line", &[wait.clone(), most.clone()], span).unwrap();
+        assert_eq!(
+            (method.as_str(), args, timeout),
+            ("read_line.max_line", vec![most], Some(std::time::Duration::from_nanos(5)))
+        );
         // A name that's all named parts, a `timeout` first or alone, and named parts past the
         // arguments there are, which aren't named arguments.
         let once = |name: &str, args: &[Value]| {

@@ -534,9 +534,13 @@ impl Conn {
             match filled {
                 Ok(0) if ahead.is_empty() => return Ok(None),
                 Ok(0) => {
-                    // A last line with no `\n` loses a `\r` it ends with, as one with a `\n` does.
+                    // A last line with no `\n` loses a `\r` it ends with, as one with a `\n` does,
+                    // and is held to the most a line may hold as one is.
                     let mut line = std::mem::take(&mut *ahead);
                     self.taken.fetch_add(1, Ordering::Relaxed);
+                    if line.len() > most {
+                        return Err(Failure::Other(crate::stdlib::net::line_too_long(most)));
+                    }
                     if line.last() == Some(&b'\r') {
                         line.pop();
                     }

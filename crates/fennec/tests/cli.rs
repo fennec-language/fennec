@@ -1676,12 +1676,16 @@ fn the_references_are_written_and_a_stale_decision_fails() {
     for name in ["str", "list", "dict", "set", "bytes", "int", "float", "bool", "optional", "sized"] {
         std::fs::write(stdlib.join(format!("{name}.fen")), "").unwrap();
     }
-    let page = dir.join("site/src/pages/reference.md");
+    let page = dir.join("site/src/pages/reference/syntax.md");
+    // The reference was one page once: a copy an older build left would take its address.
+    let one_page = dir.join("site/src/pages/reference.md");
+    std::fs::write(&one_page, "left by an older build").unwrap();
 
     assert!(fennec_in(&dir, &["dev", "reference", "--check"], "").unwrap().status.success());
     assert!(!page.exists(), "checking writes nothing");
     assert!(fennec_in(&dir, &["dev", "reference"], "").unwrap().status.success());
-    assert!(std::fs::read_to_string(&page).unwrap().contains("**A rule.**"));
+    assert!(std::fs::read_to_string(&page).unwrap().contains("## A rule."));
+    assert!(dir.join("site/src/pages/reference/index.md").is_file() && !one_page.exists());
     assert!(dir.join("site/src/pages/std/index.md").is_file(), "the API pages are written too");
 
     std::fs::write(dir.join("examples/one.fen"), "# decision: Another rule.\nx = 1\n").unwrap();
@@ -3511,6 +3515,46 @@ fn lint_reports_and_fix_fixes_and_hints_dont_fail() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// Every hint a lint shows has a place in the program's text. What the compiler writes in for
+/// a `with launch` that runs a function that may fail has none, and it isn't the program's to
+/// change, so it isn't shown, as the standard library's isn't.
+#[test]
+fn every_lint_hint_has_a_place_in_the_program() {
+    let dir = scratch("lint-hint-places").unwrap();
+    let program = dir.join("serve.fen");
+    let path = program.to_string_lossy().into_owned();
+    let source = "from std.concurrent import Crashed
+from std.net import Connection, NetError
+
+def greets(conn: Connection) fails NetError:
+    conn.write(\"hello\\n\")?
+
+def launches(conn: Connection) fails NetError | Crashed:
+    with launch(() => greets(conn)?, stop_after=100ms)?:
+        conn.write(\"served\\n\")?
+
+def serves(conn: Connection) fails NetError:
+    conn.write(f\"serving {conn.peer}\\n\")?
+
+def main(net: Net, stdout: Stdout) -> int:
+    with net.listen(0)? as server:
+        for conn in server:
+            serves(conn) except why:
+                stdout.print(why)
+            launches(conn) except why:
+                stdout.print(why)
+    return 0
+";
+    std::fs::write(&program, source).unwrap();
+    let hinted = fennec(&["lint", "--hints", &path], "").unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+    let shown = text(&hinted.stdout);
+    assert!(hinted.status.success(), "{}", text(&hinted.stderr));
+    let serving = "allocates: this f-string may allocate; this runs each time `main` calls it from a loop";
+    let hints: Vec<&str> = shown.lines().filter(|line| line.starts_with("hint: ")).collect();
+    assert_eq!(hints, [format!("hint: {path}:12:16: {serving}")], "{shown}");
+}
+
 /// `fennec fix` makes the fixes of what `fennec check` refuses, the same-typed arguments side by
 /// side among them, so the program it leaves checks and prints what it did.
 #[test]
@@ -4763,6 +4807,66 @@ fn no_tool_changes_a_kit_this_one_depends_on() {
     assert_eq!(std::fs::read_to_string(stored[0].path().join("src/lib.fen")).unwrap(), library);
     assert_eq!(std::fs::read_to_string(kit.join("src/main.fen")).unwrap(), main);
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// Only `fennec fetch` and `fennec update` reach the host a kit is pinned at. Each other command,
+/// for a kit `kit.lock` pins that this machine hasn't got, opens no connection, and the ones that
+/// load the kit say which kit is missing and to run `fennec fetch`.
+#[test]
+fn only_fetch_and_update_reach_the_host_a_missing_kit_is_pinned_at() {
+    use crate::executables::Within as _;
+    let dir = scratch("reach").unwrap();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let url = format!("https://{}/studio/dep.git", listener.local_addr().unwrap());
+    let commit = "ab".repeat(20);
+    let kit = dir.join("game");
+    std::fs::create_dir_all(kit.join("src")).unwrap();
+    std::fs::write(
+        kit.join("kit.toml"),
+        format!(
+            "name = \"game\"\nversion = \"0.1.0\"\nfennec = \"0.0.1\"\n[dependencies]\ndep = {{ git = \"{url}\", commit = \"{commit}\" }}\n"
+        ),
+    )
+    .unwrap();
+    std::fs::write(kit.join("kit.lock"), format!("kit dep {} {url} {commit}\n", "cd".repeat(32))).unwrap();
+    std::fs::write(
+        kit.join("src/main.fen"),
+        "import dep\n\ndef main(stdout: Stdout):\n    stdout.print(dep.fall())\n",
+    )
+    .unwrap();
+    let loading: &[&[&str]] = &[&["check"], &["run", "--no-test"], &["test"], &["build"]];
+    let not_loading: &[&[&str]] = &[&["lint"], &["fmt", "--check"]];
+    for &command in loading.iter().chain(not_loading) {
+        let output = crate::executables::fennec_command()
+            .args(command)
+            .current_dir(&kit)
+            .env("FENNEC_HOME", dir.join("home"))
+            .env_remove("FENNEC_OFFLINE")
+            .output_limited(std::time::Duration::from_secs(30), std::time::Duration::from_secs(30))
+            .unwrap();
+        let mut connections = 0;
+        while listener.accept().is_ok() {
+            connections += 1;
+        }
+        assert_eq!(
+            connections,
+            0,
+            "`fennec {}` reached the host: {}",
+            command.join(" "),
+            text(&output.stderr)
+        );
+        if loading.contains(&command) {
+            assert!(!output.status.success(), "`fennec {}` passed", command.join(" "));
+            let said = text(&output.stderr);
+            assert!(
+                said.contains("`dep`")
+                    && said.contains("isn't on this machine yet: `fennec fetch` fetches every kit"),
+                "`fennec {}`: {said}",
+                command.join(" ")
+            );
+        }
+    }
 }
 
 /// A `kit.lock` line naming the reviewed repository and commit, with another kit's hash, doesn't

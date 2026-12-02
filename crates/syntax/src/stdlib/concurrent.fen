@@ -382,8 +382,9 @@ export struct Channel[T]:
 export struct Inbox[T]:
     _channel: int
     ## What stops its listener listening, of a channel to `.Every`, once the last copy of the
-    ## inbox goes, in whatever task.
-    _kept: Kept
+    ## inbox goes, in whatever task. None for a task's own inbox, of a channel no one else
+    ## listens to, which `with launch(...)` makes.
+    _kept: Kept? = None
 
     ## The next message, waiting as long as there's none, or `None` once the channel is closed
     ## and nothing's left in it.

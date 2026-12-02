@@ -3461,7 +3461,9 @@ fn lint_reports_and_fix_fixes_and_hints_dont_fail() {
 
 /// Every hint a lint shows has a place in the program's text. What the compiler writes in for
 /// a `with launch` that runs a function that may fail has none, and it isn't the program's to
-/// change, so it isn't shown, as the standard library's isn't.
+/// change, so it isn't shown, as the standard library's isn't. A function holding a `with` is
+/// still the program's, so its own code is hinted: the f-string before `with launch`, and
+/// `main`'s, around `with net.listen`.
 #[test]
 fn every_lint_hint_has_a_place_in_the_program() {
     let dir = scratch("lint-hint-places").unwrap();
@@ -3474,6 +3476,7 @@ def greets(conn: Connection) fails NetError:
     conn.write(\"hello\\n\")?
 
 def launches(conn: Connection) fails NetError | Crashed:
+    conn.write(f\"launching {conn.peer}\\n\")?
     with launch(() => greets(conn)?, stop_after=100ms)?:
         conn.write(\"served\\n\")?
 
@@ -3494,9 +3497,17 @@ def main(net: Net, stdout: Stdout) -> int:
     std::fs::remove_dir_all(&dir).unwrap();
     let shown = text(&hinted.stdout);
     assert!(hinted.status.success(), "{}", text(&hinted.stderr));
-    let serving = "allocates: this f-string may allocate; this runs each time `main` calls it from a loop";
+    let from_main = "this runs each time `main` calls it from a loop";
+    let each_pass = "this runs on every pass of its loop";
     let hints: Vec<&str> = shown.lines().filter(|line| line.starts_with("hint: ")).collect();
-    assert_eq!(hints, [format!("hint: {path}:12:16: {serving}")], "{shown}");
+    let said = [
+        format!("hint: {path}:19:30: allocates: the call to `NetError.message` may allocate; {each_pass}"),
+        format!("hint: {path}:21:30: allocates: the call to `NetError.message` may allocate; {each_pass}"),
+        format!("hint: {path}:8:16: allocates: this f-string may allocate; {from_main}"),
+        format!("hint: {path}:9:17: allocates: this closure may allocate; {from_main}"),
+        format!("hint: {path}:13:16: allocates: this f-string may allocate; {from_main}"),
+    ];
+    assert_eq!(hints, said, "{shown}");
 }
 
 /// `fennec fix` makes the fixes of what `fennec check` refuses, the same-typed arguments side by

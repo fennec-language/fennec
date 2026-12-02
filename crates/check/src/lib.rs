@@ -587,6 +587,15 @@ fn calls_sorted(module: &Module) -> bool {
     sorts
 }
 
+/// Whether a type orders by a type's own `<`: it has one, or it's a tuple holding one.
+fn own_ordered(ty: &Type, checked: &Checked) -> bool {
+    match ty {
+        Type::Named(name) => checked.signatures.get(&format!("{name}.<")).is_some(),
+        Type::Tuple(items) => items.iter().any(|item| own_ordered(item, checked)),
+        _ => false,
+    }
+}
+
 /// Makes each `sorted(items)` whose items have their own `<` call a merge sort written in Fennec,
 /// which calls that `<` as any code does, so native code sorts them. `checked` is what checking the
 /// module found. Gives back what checking the changed module found, when anything changed. If the
@@ -598,14 +607,6 @@ fn route_sorts_natively(module: &mut Module, checked: &Checked) -> Option<Checke
         .iter()
         .flat_map(|(_, body)| body.exprs().map(|(span, ty)| ((span.start, span.end), ty.clone())))
         .collect();
-    // Whether a type orders by a type's own `<`: it has one, or it's a tuple holding one.
-    fn own_ordered(ty: &Type, checked: &Checked) -> bool {
-        match ty {
-            Type::Named(name) => checked.signatures.get(&format!("{name}.<")).is_some(),
-            Type::Tuple(items) => items.iter().any(|item| own_ordered(item, checked)),
-            _ => false,
-        }
-    }
     // The items, when they order by a type's own `<`: with the name of their type, which is
     // written in for an empty list, or none for a tuple, whose type comes from the list.
     let own_order = |ty: Option<&Type>| match ty {

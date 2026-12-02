@@ -268,6 +268,11 @@ impl Shared {
 pub(crate) struct Place {
     pub(crate) frame: usize,
     pub(crate) name: String,
+    /// Which of the frame's names it is, by where it's held among them, where a program's name
+    /// made the place: a `ref` reaches what it did, though a loop or block names something the
+    /// same after (Fable's oracle audit, finding 5). `None` finds the latest of `name`, for a
+    /// place the oracle makes under a name of its own that nothing can take.
+    pub(crate) slot: Option<usize>,
     pub(crate) path: Vec<Step>,
     /// How many of the path's steps a `ref` lent it through, a field or an item handed to a
     /// call or a `for ref` loop's turn on its own. The structs those steps pass through don't see
@@ -286,7 +291,7 @@ impl Place {
     pub(crate) fn then(&self, step: Step) -> Place {
         let mut path = self.path.clone();
         path.push(step);
-        Place { frame: self.frame, name: self.name.clone(), path, lent: self.lent }
+        Place { frame: self.frame, name: self.name.clone(), slot: self.slot, path, lent: self.lent }
     }
 
     /// The place a name whose `ref` lends it stands for: every struct along the way is the
@@ -308,7 +313,8 @@ pub(crate) enum Binding {
 pub(crate) struct Frame {
     pub(crate) id: u64,
     pub(crate) vars: Vec<(String, Binding)>,
-    /// The frame of the call a nested function was written in, whose names it reads.
+    /// The frame holding the names a nested function copied when it was written, which its call
+    /// reads.
     pub(crate) parent: Option<u64>,
     /// The type whose method this call runs, which `Self` names.
     pub(crate) owner: Option<String>,
@@ -556,12 +562,14 @@ impl Interp {
     }
 
     /// Where a name is bound: in this frame, or in the frames a nested function reads.
-    fn binding_of(&self, name: &str) -> Option<(usize, &Binding)> {
+    fn binding_of(&self, name: &str) -> Option<(usize, usize, &Binding)> {
         let mut at = self.cur;
         loop {
             let frame = self.frames.get(at)?;
-            if let Some((_, binding)) = frame.vars.iter().rev().find(|(bound, _)| bound == name) {
-                return Some((at, binding));
+            if let Some(slot) = frame.vars.iter().rposition(|(bound, _)| bound == name)
+                && let Some((_, binding)) = frame.vars.get(slot)
+            {
+                return Some((at, slot, binding));
             }
             let parent = frame.parent?;
             at = self.frames.iter().rposition(|frame| frame.id == parent)?;
@@ -576,11 +584,11 @@ impl Interp {
     /// The value a name holds, if it's bound.
     pub(crate) fn lookup(&self, name: &str, span: Span) -> Run<Option<Value>> {
         match self.binding_of(name) {
-            Some((_, Binding::Value(value))) => {
+            Some((_, _, Binding::Value(value))) => {
                 self.charge(value)?;
                 Ok(Some(value.clone()))
             }
-            Some((_, Binding::Ref(place))) => {
+            Some((_, _, Binding::Ref(place))) => {
                 let place = place.clone();
                 self.read_place(&place, span).map(Some)
             }
@@ -634,9 +642,9 @@ impl Interp {
     pub(crate) fn place_of(&mut self, expr: &'static Expr) -> Run<Option<Place>> {
         match &expr.kind {
             ExprKind::Name(name) => Ok(match self.binding_of(name) {
-                Some((_, Binding::Ref(place))) => Some(place.clone()),
-                Some((frame, Binding::Value(_))) => {
-                    Some(Place { frame, name: name.clone(), path: Vec::new(), lent: 0 })
+                Some((_, _, Binding::Ref(place))) => Some(place.clone()),
+                Some((frame, slot, Binding::Value(_))) => {
+                    Some(Place { frame, name: name.clone(), slot: Some(slot), path: Vec::new(), lent: 0 })
                 }
                 None => None,
             }),
@@ -656,8 +664,12 @@ impl Interp {
     fn root(&self, place: &Place) -> Run<&Value> {
         let frame =
             self.frames.get(place.frame).map_or_else(|| unsupported("a place outlived its frame"), Ok)?;
-        match frame.vars.iter().rev().find(|(bound, _)| *bound == place.name) {
-            Some((_, Binding::Value(value))) => Ok(value),
+        let held = match place.slot {
+            Some(slot) => frame.vars.get(slot),
+            None => frame.vars.iter().rev().find(|(bound, _)| *bound == place.name),
+        };
+        match held {
+            Some((bound, Binding::Value(value))) if *bound == place.name => Ok(value),
             _ => unsupported("a place whose name is gone"),
         }
     }
@@ -665,8 +677,12 @@ impl Interp {
     fn root_mut(&mut self, place: &Place) -> Run<&mut Value> {
         let frame =
             self.frames.get_mut(place.frame).map_or_else(|| unsupported("a place outlived its frame"), Ok)?;
-        match frame.vars.iter_mut().rev().find(|(bound, _)| *bound == place.name) {
-            Some((_, Binding::Value(value))) => Ok(value),
+        let held = match place.slot {
+            Some(slot) => frame.vars.get_mut(slot),
+            None => frame.vars.iter_mut().rev().find(|(bound, _)| *bound == place.name),
+        };
+        match held {
+            Some((bound, Binding::Value(value))) if *bound == place.name => Ok(value),
             _ => unsupported("a place whose name is gone"),
         }
     }
@@ -920,10 +936,11 @@ impl Interp {
                 self.yield_value(value)
             }
             StmtKind::Assert(cond) => {
-                if cond.asserted_failure().is_some() {
-                    return unsupported("`assert ... fails`");
+                if let Some((value, pattern)) = cond.asserted_failure() {
+                    return self.assert_fails(value, pattern, cond.span);
                 }
-                if self.truth(cond)? { Ok(()) } else { crash("this assertion failed", stmt.span) }
+                // It stops at what's asserted, not at `assert`, as the compiled program does.
+                if self.truth(cond)? { Ok(()) } else { crash("this assertion failed", cond.span) }
             }
             StmtKind::With { value, names, body, lock: true } => {
                 self.lock(value, names, body, false).map(drop)
@@ -933,7 +950,7 @@ impl Interp {
                 let func = self.nested_func(def, stmt.span)?;
                 self.bind(&def.name, Value::Func(Box::new(func)))
             }
-            StmtKind::Lend { value, otherwise, .. } => self.lend(value, otherwise, stmt.span),
+            StmtKind::Lend { value, otherwise, .. } => self.lend(value, otherwise),
             StmtKind::OnFailure { .. } => unsupported("a written-in failure block"),
             StmtKind::Break => Err(Flow::Break),
             StmtKind::Continue => Err(Flow::Continue),
@@ -1421,7 +1438,7 @@ fn step_into<'v>(value: &'v Value, step: &Step, span: Span) -> Run<Reached<'v>> 
                 .get(at)
                 .map(|(_, value)| Reached::Inside(value))
                 .map_or_else(|| unsupported("a key"), Ok),
-            None => crash(format!("{} isn't a key here", plain_key(key)), span),
+            None => show::missing_key(key, span),
         },
         (Value::Cap(Cap::Args(given)), Step::At(Value::Int(at))) => {
             let at = position(*at, given.len(), span)?;
@@ -1456,7 +1473,7 @@ fn step_into_mut<'v>(value: &'v mut Value, step: &Step, span: Span, adding: bool
                     pairs.push((key.clone(), Value::Unit));
                     pairs.len() - 1
                 }
-                None => return crash(format!("{} isn't a key here", plain_key(key)), span),
+                None => return show::missing_key(key, span),
             };
             pairs.get_mut(at).map(|(_, value)| value).map_or_else(|| unsupported("a key"), Ok)
         }
@@ -1479,15 +1496,6 @@ pub(crate) fn find_key(pairs: &[(Value, Value)], key: &Value) -> Run<Option<usiz
         }
     }
     Ok(None)
-}
-
-/// A key as a message names it.
-fn plain_key(key: &Value) -> String {
-    match key {
-        Value::Str(text) => crate::text::quoted(text),
-        Value::Int(n) => n.to_string(),
-        other => other.kind().to_owned(),
-    }
 }
 
 /// Whether a loop's generator is made for the loop: a call's, as `for x in counts()?:` makes one,

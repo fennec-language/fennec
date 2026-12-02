@@ -4,4 +4,4 @@ error: `name` is a str, which can't be `None`
 1 | def greet(stdout: Stdout, name: str = None):
   |                                       ^^^^
   |
-  = fix: write `name: str? = None` to let it be left out
+  = change: write `name: str? = None` to let it be left out

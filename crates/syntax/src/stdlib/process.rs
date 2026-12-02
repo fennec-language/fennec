@@ -1,5 +1,5 @@
 //! `std.process`: running other programs through the `Process` capability, which `main` names
-//! like `Fs`. Its methods are written in Rust.
+//! like `Fs`.
 
 use super::Module;
 

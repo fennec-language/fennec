@@ -928,7 +928,7 @@ fn dict_change(
     Some(match (name, &mut *args) {
         ("pop", [key]) => match found(pairs, key) {
             Ok(Some(at)) => Ok(pairs.remove(at).1),
-            Ok(None) => crash("the key to pop isn't in the dict", span),
+            Ok(None) => super::show::missing_key(key, span),
             Err(flow) => Err(flow),
         },
         ("remove", [key]) => match found(pairs, key) {

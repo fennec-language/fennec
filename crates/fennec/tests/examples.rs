@@ -68,6 +68,77 @@ fn error_examples_the_checker_catches_fail_with_their_expected_message() {
     assert!(caught > 100, "only {caught} error examples were caught by the checker");
 }
 
+/// The error examples whose changes, made as they're given, don't yet give a program that
+/// checks. Each is a newcomer told something that leads to another error. The list only shrinks:
+/// one that starts working has to come off it.
+const CHANGES_THAT_DONT_WORK_YET: &[&str] = &[];
+
+/// Every change an error example's errors offer, the `fixes` `fennec fix` makes and the change
+/// to make by hand shown as `= change:` (both are in `--json`), gives a program `fennec check`
+/// passes once each is made (#2938). A change that leads to another error, or to a program that
+/// checks and does the wrong thing, teaches a newcomer the wrong thing, so a help that offers
+/// code is a change built from the code it's about, which this checks.
+#[test]
+fn every_error_examples_changes_give_a_program_that_checks() {
+    let dir = std::env::temp_dir().join(format!("fennec-error-changes-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let (mut tried, mut failing, mut working_now) = (0, Vec::new(), Vec::new());
+    for path in programs(&examples_dir().join("errors")).unwrap() {
+        let name = path.file_stem().unwrap().to_string_lossy().into_owned();
+        let source = fs::read_to_string(&path).unwrap();
+        let diagnostics = match fennec_syntax::parse(&source) {
+            Ok(mut module) => fennec_check::check_and_resolve(&mut module).err().unwrap_or_default(),
+            Err(diagnostic) => vec![diagnostic],
+        };
+        let mut edits: Vec<&fennec_syntax::Edit> = diagnostics
+            .iter()
+            .flat_map(|diagnostic| {
+                let by_hand = diagnostic.hint.iter().flat_map(|hint| &hint.edits);
+                diagnostic.fixes.iter().chain(by_hand)
+            })
+            .filter(|edit| !edit.span.in_prelude())
+            .collect();
+        if edits.is_empty() {
+            continue;
+        }
+        // Made from the last, so each earlier place is where it was; one that overlaps another
+        // is left out, as an editor would refuse it.
+        edits.sort_by_key(|edit| (edit.span.start, edit.span.end));
+        let mut changed = source.clone();
+        let mut before = u32::MAX;
+        for edit in edits.iter().rev() {
+            if edit.span.end > before {
+                continue;
+            }
+            let (start, end) = (edit.span.start as usize, edit.span.end as usize);
+            changed.replace_range(start..end, &edit.text);
+            before = edit.span.start;
+        }
+        let changed_path = dir.join(format!("{name}.fen"));
+        fs::write(&changed_path, &changed).unwrap();
+        let checked = std::process::Command::new(env!("CARGO_BIN_EXE_fennec"))
+            .env("FENNEC_NO_DAEMON", "1")
+            .arg("check")
+            .arg(&changed_path)
+            .output()
+            .unwrap();
+        tried += 1;
+        let listed = CHANGES_THAT_DONT_WORK_YET.contains(&name.as_str());
+        if checked.status.success() && listed {
+            working_now.push(name);
+        } else if !checked.status.success() && !listed {
+            let said = String::from_utf8_lossy(&checked.stderr);
+            let first = said.lines().find(|line| line.starts_with("error")).unwrap_or("").to_owned();
+            failing.push(format!("{name}: {first}\n{changed}"));
+        }
+    }
+    let _ = fs::remove_dir_all(&dir);
+    assert!(failing.is_empty(), "these changes give a program that doesn't check:\n{}", failing.join("\n"));
+    assert!(working_now.is_empty(), "these work now, so take them off the list: {working_now:?}");
+    // A change to how changes are found that found none would pass with nothing tried.
+    assert!(tried > 15, "only {tried} error examples offered a change");
+}
+
 #[test]
 fn a_run_checking_only_what_it_reaches_finds_the_same_mistakes() {
     let mut compared = 0;

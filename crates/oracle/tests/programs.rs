@@ -65,6 +65,71 @@ fn a_name_holds_its_own_value_and_ref_changes_yours() {
     );
 }
 
+/// A `ref` holds the place it was given, not a name to look up again, so a loop naming something
+/// the same after leaves it reaching what it did (Fable's oracle audit, finding 5). Before, the
+/// oracle found the loop's name instead: the first changed nothing, and the second stopped.
+#[test]
+fn a_ref_reaches_its_place_though_a_loop_names_something_the_same() {
+    prints(
+        "
+        def main(stdout: Stdout):
+            mut groups = [[1], [2]]
+            ref first = groups[0]
+            for groups in [[[9]]]:
+                first.append(len(groups))
+            stdout.print(groups)
+            mut rows = [[1], [2]]
+            for ref row in rows:
+                for rows in [[[5, 5]]]:
+                    row.append(len(rows))
+            stdout.print(rows)
+        ",
+        "[[1, 1], [2]]\n[[1, 1], [2, 1]]\n",
+    );
+}
+
+/// A nested `def` copies the names it reads when it's written, as an arrow function does, so it
+/// runs after its call is over, kept past its loop's turn, calling itself, and in a method with
+/// `self` and a type parameter (Fable's oracle audit, finding 7). A change to a name it reads
+/// after it's written is refused in check, since #2877.
+#[test]
+fn a_nested_def_reads_the_names_around_it_as_they_were_when_written() {
+    prints(
+        "
+        struct Box[T]:
+            item: T
+
+            def doubled(self) -> list[T]:
+                def twice() -> list[T]:
+                    return [self.item, self.item]
+                return twice()
+
+        def adder(amount: int) -> (int) -> int:
+            def add(n: int) -> int:
+                return n + amount
+            return add
+
+        def countdown(n: int) -> list[int]:
+            def down(at: int) -> list[int]:
+                if at == 0:
+                    return [0]
+                return [at] + down(at - 1)
+            return down(n)
+
+        def main(stdout: Stdout):
+            stdout.print(adder(2)(5))
+            mut last = adder(0)
+            for turn in range(3):
+                def shown(n: int) -> int:
+                    return n + turn * 10
+                last = shown
+            stdout.print(last(1))
+            stdout.print(countdown(3), Box[str](item='x').doubled())
+        ",
+        "7\n21\n[3, 2, 1, 0] [\"x\", \"x\"]\n",
+    );
+}
+
 /// What a method is called on is read before its arguments, left to right, as
 /// `docs/decisions.md` says, and a closure before its own: an argument that changes it, like
 /// `tally.show(tally.grow())`, leaves the call made on it as it was. What it prints is what the
@@ -518,6 +583,62 @@ fn except_handles_the_failure_of_its_call() {
     );
 }
 
+/// A key a dict doesn't have stops the program with what compiled code says, wherever it's read,
+/// popped or changed in place, naming the key as it shows inside a collection.
+#[test]
+fn a_missing_key_says_the_dict_has_no_key() {
+    for (body, said_first) in [
+        (
+            "ages = {'ann': 3}\n    stdout.print(ages['bo'])",
+            "error: the dict has no key \"bo\"\n --> test.fen:3:18",
+        ),
+        (
+            "mut ages = {'ann': 3}\n    stdout.print(ages.pop('bo'))",
+            "error: the dict has no key \"bo\"\n --> test.fen:3:18",
+        ),
+        (
+            "mut ages = {'ann': 3}\n    ages['bo'] += 1\n    stdout.print(ages)",
+            "error: the dict has no key \"bo\"\n --> test.fen:3:5",
+        ),
+        (
+            "ages = {(1, 'a'): 3}\n    stdout.print(ages[(2, 'b')])",
+            "error: the dict has no key (2, \"b\")\n --> test.fen:3:18",
+        ),
+    ] {
+        let (printed, ended) = ran(&format!("def main(stdout: Stdout):\n    {body}\n"));
+        assert_eq!(printed, "", "{body}");
+        let Ended::Stopped(said) = ended else { panic!("{body}: {ended:?}") };
+        assert!(said.starts_with(said_first), "{body}: {said}");
+    }
+}
+
+/// `assert load(text) fails Oops(line=3)` holds when the call fails with what the pattern
+/// matches. One that gives a value or fails with something else stops the program at what's
+/// asserted, as a plain `assert` does, and as the built program does (`fixtures/assert_fails.fen`).
+#[test]
+fn an_assert_that_something_fails_holds_only_for_the_failure_its_pattern_matches() {
+    let program = "
+        error Oops:
+            line: int
+
+        def load(text: str) -> int fails Oops:
+            if text == 'bad': fail Oops(line=3)
+            return len(text)
+
+        def main(stdout: Stdout):
+        ";
+    let (printed, ended) = ran(&format!(
+        "{program}    assert load('bad') fails Oops(line=3)\n            assert load('bad') fails Oops()\n            stdout.print('held')\n"
+    ));
+    assert_eq!((printed.as_str(), ended), ("held\n", Ended::Exited(0)));
+    for asserted in ["load('good') fails Oops()", "load('bad') fails Oops(line=4)", "len('ab') == 3"] {
+        let (printed, ended) = ran(&format!("{program}    assert {asserted}\n"));
+        assert_eq!(printed, "", "{asserted}");
+        let Ended::Stopped(said) = ended else { panic!("{asserted}: {ended:?}") };
+        assert!(said.starts_with("error: this assertion failed\n --> test.fen:9:12"), "{asserted}: {said}");
+    }
+}
+
 #[test]
 fn a_failure_out_of_main_stops_the_program_with_exit_code_1() {
     let (printed, ended) = ran("
@@ -549,6 +670,34 @@ fn an_int_that_overflows_stops_the_program() {
         ");
     assert_eq!(printed, "2432902008176640000\n");
     assert!(matches!(&ended, Ended::Stopped(said) if said.contains("overflows an int")), "{ended:?}");
+}
+
+/// A `-` in front of a written number is part of the number, so the least each size holds can be
+/// written out, alone, in a list, as an argument and as a field's default (Fable's oracle audit,
+/// finding 1). Before, `128` was held to an `i8` before the `-` was applied, and stopped.
+#[test]
+fn the_least_of_each_size_written_out_is_that_number() {
+    prints(
+        "
+        struct Low:
+            least: i16 = -32768
+
+        def shown(n: i8) -> str:
+            return f'{n}'
+
+        def main(stdout: Stdout):
+            least: i8 = -128
+            stdout.print(least)
+            lows: list[i8] = [-128, 127]
+            stdout.print(lows)
+            stdout.print(shown(-128))
+            stdout.print(Low().least)
+            word: i32 = -2147483648
+            stdout.print(word)
+            stdout.print(-7)
+        ",
+        "-128\n[-128, 127]\n-128\n-32768\n-2147483648\n-7\n",
+    );
 }
 
 /// The oracle checks a program with the checker compiled code is checked with, so a `list[int]`
@@ -854,6 +1003,44 @@ fn a_generator_and_its_reader_take_turns() {
         ",
         "counting\ngot 2\ngot 1\nliftoff\nTrue [(0, 0), (1, 2)]\n",
     );
+}
+
+/// A generator is used once: a second use the checker can't see, in a later round of a loop,
+/// stops the program where it's written, as compiled code's does (`docs/language.md`, "A
+/// generator is used once"; Fable's oracle audit, finding 3). Before, it went on as an empty one.
+#[test]
+fn a_generator_used_a_second_time_stops_the_program_where_it_is_written() {
+    let twice = |reads: &str| {
+        let program = format!(
+            "
+            def evens(limit: int) -> Iterator[int]:
+                for n in range(limit):
+                    if n % 2 == 0:
+                        yield n
+
+            def main(stdout: Stdout):
+                made = evens(6)
+                found = (n for n in [1, 2, 3, 4] if n % 2 == 0)
+                for round_number in range(2):
+                    {reads}
+            "
+        );
+        let (printed, ended) = ran(&program);
+        let Ended::Stopped(said) = ended else { panic!("{reads}: {ended:?}") };
+        (printed, said)
+    };
+    let (printed, said) = twice("stdout.print(sum(found) + round_number)");
+    assert_eq!(printed, "6\n");
+    assert!(said.starts_with("error: this generator has already been used\n  --> test.fen:10:26"), "{said}");
+    let (printed, said) = twice("stdout.print(list(made))");
+    assert_eq!(printed, "[0, 2, 4]\n");
+    assert!(said.starts_with("error: this generator has already been used\n  --> test.fen:10:27"), "{said}");
+    let (printed, said) = twice("for at, n in enumerate(made): stdout.print(at, n)");
+    assert_eq!(printed, "0 0\n1 2\n2 4\n");
+    assert!(said.starts_with("error: this generator has already been used\n  --> test.fen:10:32"), "{said}");
+    let (printed, said) = twice("for n in made: stdout.print(n)");
+    assert_eq!(printed, "0\n2\n4\n");
+    assert!(said.starts_with("error: this generator has already been used\n  --> test.fen:10:18"), "{said}");
 }
 
 /// A loop's generator wraps what it fails with in the loop's `? from Wrap(...)` as it passes up,
@@ -2248,6 +2435,51 @@ const LOOP_LETS_GO: &str = "
             stdout.print('counter', counter_broken(stdout))
         ";
 
+/// A `with`'s names are the block's own: one the function has already is hidden until the block
+/// ends, not written over. And a name the source lends is lent by name, so the block's changes are
+/// what the source sees after (Fable's oracle audit, finding 2). Before, the oracle wrote the
+/// function's `first` over, and lent a copy.
+#[test]
+fn a_with_s_names_are_its_blocks_and_a_name_lent_is_lent_by_name() {
+    prints(
+        "
+        struct Sink:
+            parts = list[str]()
+
+            def write(ref self, text: str):
+                self.parts.append(text)
+
+        def one() -> with int:
+            lend 7
+
+        def pair() -> with (int, int):
+            lend (8, 9)
+
+        def sink(stdout: Stdout) -> with Sink:
+            mut held = Sink()
+            lend held
+            stdout.print('after the block:', held.parts)
+
+        def main(stdout: Stdout):
+            mut first = 1
+            mut second = 2
+            with one() as first:
+                stdout.print(first)
+            first += 0
+            stdout.print(first)
+            with pair() as first, second:
+                stdout.print(first, second)
+            stdout.print(first, second)
+            with sink(stdout) as out:
+                out.write('a')
+            with sink(stdout) as ref out:
+                out.write('b')
+                out.write('c')
+        ",
+        "7\n1\n8 9\n1 2\nafter the block: [\"a\"]\nafter the block: [\"b\", \"c\"]\n",
+    );
+}
+
 /// A type a `with` source names as a type, and the `parallel` it calls, are its own, though its
 /// caller names something the same: the oracle prints what the compiled program prints since #2039.
 #[test]
@@ -2834,6 +3066,49 @@ fn a_value_packed_loads_back() {
     );
 }
 
+/// `std.pack`'s `Packer` and `Unpacker`, named through the module as `pack.Unpacker.of(data)`:
+/// values packed one after another read back in turn, a `Table` packed exactly keeps only what's
+/// in it, and a stream fed a byte at a time gives each value once all of it has come, `None`
+/// before. From Fable's std examples, as the compiled program printed them.
+#[test]
+fn a_packer_and_an_unpacker_named_through_the_module() {
+    prints(
+        "
+        from std import pack
+        from std.collections import Table
+
+        def main(stdout: Stdout) fails ParseError:
+            mut out = pack.Packer()
+            for word in ['a', 'b']:
+                out.add(word)
+            mut src = pack.Unpacker.of(out.bytes())
+            while True:
+                word = src.next[str]()? else break
+                stdout.print(word)
+            mut names = Table[str]()
+            gone = names.add('gone')
+            _ = names.add('kept')
+            _ = names.remove(gone)
+            mut exact = pack.Packer.exact()
+            exact.add(names)
+            mut kept = pack.Unpacker.of(exact.bytes())
+            back = kept.next[Table[str]]()? else Table[str]()
+            stdout.print(back.values(), len(back))
+            mut numbers = pack.Packer()
+            numbers.add(1)
+            numbers.add(2)
+            mut stream = pack.Unpacker.stream()
+            stdout.print(stream.next[int]()?)
+            for byte in numbers.bytes():
+                stream.feed(bytes([byte]))
+                while True:
+                    number = stream.next[int]()? else break
+                    stdout.print(number)
+        ",
+        "a\nb\n[\"kept\"] 1\nNone\n1\n2\n",
+    );
+}
+
 #[test]
 fn a_value_of_a_generic_type_prints_with_no_type_arguments() {
     prints(
@@ -3113,6 +3388,65 @@ fn json_writes_a_value_as_its_type_saves_it_and_reads_it_back() {
          {\n  \"north\": 1\n}\n\
          True True 0\n\
          [1, None, 3]\n",
+    );
+}
+
+/// A JSON null is a value, never a field left out: JSON's `none_next` is always false (json.fen),
+/// so a field that isn't optional fails on a null rather than taking its default.
+#[test]
+fn a_json_null_is_a_value_and_never_a_field_left_out() {
+    prints(
+        r#"
+        from std import json
+
+        struct Settings:
+            port = 8080
+
+        struct Hint:
+            words: str
+            missing: bool
+
+            def serialize(self, ref out: Serializer):
+                out.text(self.words)
+
+            def deserialize(ref src: Deserializer) -> Hint fails ParseError:
+                missing = src.none_next()
+                if src.none()?: return Hint(words="no hint", missing=missing)
+                return Hint(words=src.text()?, missing=missing)
+
+        def main(stdout: Stdout):
+            for text in ["{\"port\": null}", "{}"]:
+                found = json.loads[Settings](text) except why:
+                    stdout.print(text, "->", why)
+                    continue
+                stdout.print(text, "->", found)
+            for text in ["null", "\"look\""]:
+                stdout.print(text, "->", json.loads[Hint](text)?)
+        "#,
+        "{\"port\": null} -> `port` should be an int, but it's null\n\
+         {} -> Settings(port=8080)\n\
+         null -> Hint(words=\"no hint\", missing=False)\n\
+         \"look\" -> Hint(words=\"look\", missing=False)\n",
+    );
+}
+
+/// A type's own `deserialize` reading `src.map` gets every pair as the text gives it, a key given
+/// twice too, and tuple keys through the format's `Deserializer`: `SortedMap.of` keeps the last.
+#[test]
+fn a_sorted_map_loads_every_pair_as_given_with_tuple_keys_too() {
+    prints(
+        r#"
+        from std import json
+        from std.collections import SortedMap
+
+        def main(stdout: Stdout) fails ParseError:
+            stdout.print(json.loads[SortedMap[str, int]]("{\"a\": 1, \"a\": 2}")?)
+            stdout.print(json.loads[SortedMap[(int, int), str]]("[[[2, 1], \"b\"], [[0, 5], \"a\"]]")?)
+            stdout.print(json.loads[SortedMap[float, int]]("[[1.5, 2], [1.5, 3]]")?)
+        "#,
+        "SortedMap({\"a\": 2})\n\
+         SortedMap({(0, 5): \"a\", (2, 1): \"b\"})\n\
+         SortedMap({1.5: 3})\n",
     );
 }
 

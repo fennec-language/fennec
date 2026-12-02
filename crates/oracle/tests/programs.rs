@@ -2893,6 +2893,34 @@ fn a_buffer_is_held_as_the_list_it_prints_as() {
     );
 }
 
+/// `list.insert` and `Buffer.insert` count a negative place from the end, as `[]` does: `-1` goes
+/// before the last item. One before the front stops the program (#2825). The compiled program does
+/// the same, in `llvm/lists.rs`'s `a_negative_insert_counts_from_the_end`.
+#[test]
+fn a_negative_insert_counts_from_the_end() {
+    let (printed, ended) = ran("
+        def main(stdout: Stdout):
+            mut ns = [2, 4]
+            ns.insert(-1, 3)
+            ns.insert(-3, 1)
+            ns.insert(len(ns), 5)
+            mut words = ['b', 'd']
+            words.insert(-1, 'c')
+            words.insert(-3, 'a')
+            mut buffer = Buffer[int](capacity=2)
+            buffer.push(7)
+            buffer.push(9)
+            buffer.insert(-1, 8)
+            buffer.insert(-3, 6)
+            stdout.print(ns, words, buffer)
+            ns.insert(-7, 0)
+            stdout.print(ns)
+        ");
+    assert_eq!(printed, "[1, 2, 3, 4, 5] [\"a\", \"b\", \"c\", \"d\"] [6, 7, 8, 9]\n", "{ended:?}");
+    let Ended::Stopped(said) = ended else { panic!("{ended:?}") };
+    assert!(said.starts_with("error: can't insert at -7 in a list of length 5"), "{said}");
+}
+
 /// A struct with no fields is equal to every other of its type: a list with any of them holds one,
 /// at its front, a dict or a set keeps one key for them all, and two lists of them are equal when
 /// they're as long as each other. The compiled program is to print the same (#2854).

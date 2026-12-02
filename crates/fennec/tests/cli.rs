@@ -7939,10 +7939,13 @@ fn a_build_the_daemon_finds_wrong_later_is_taken_back() {
 /// while no cleanup has taken anything. Gone anyway, as deleted by hand, the link finds that and
 /// the build writes every unit again, saying so. A cleanup that took anything is counted, and
 /// the next build looks for every object again, writing only the units whose objects are gone.
+/// Only the daemon that made the last build knows its objects: one started since looks for every
+/// one, as after a cleanup. So one daemon serves every build here, and the test says so if not.
 #[cfg(unix)]
 #[test]
 fn a_daemon_build_knows_its_objects_till_a_cleanup_takes_any() {
     let (folder, kit, home) = small_kit("known-objects").unwrap();
+    let _stopped = DaemonsStopped { home: &home };
     let manifest =
         format!("name = \"demo\"\nversion = \"0.1.0\"\nfennec = \"{}\"\n", env!("CARGO_PKG_VERSION"));
     std::fs::write(kit.join("kit.toml"), manifest).unwrap();
@@ -7953,11 +7956,11 @@ fn a_daemon_build_knows_its_objects_till_a_cleanup_takes_any() {
         );
         std::fs::write(kit.join("src/main.fen"), source).unwrap();
         let mut command = crate::executables::fennec_command();
-        command.args(["run", "."]).current_dir(&kit).env("FENNEC_HOME", &home);
-        command.env("FENNEC_DAEMON_IDLE", "30").env_remove("CI").env_remove("FENNEC_NO_DAEMON");
-        // A test's own daemons, which start for a Fennec folder in the temp folder.
-        command.env("FENNEC_DAEMONS", crate::executables::daemons_of(&home));
-        let ran = command.output().unwrap();
+        let ran = daemons_may_serve(&mut command, &home, DAEMON_IDLE)
+            .args(["run", "."])
+            .current_dir(&kit)
+            .output()
+            .unwrap();
         assert_eq!(ran.status.code(), Some(0), "{}", text(&ran.stderr));
         assert!(text(&ran.stdout).ends_with(&format!("6\n{printed}\n")), "{}", text(&ran.stdout));
         text(&ran.stderr)
@@ -7983,7 +7986,23 @@ fn a_daemon_build_knows_its_objects_till_a_cleanup_takes_any() {
         (found, root)
     };
     let said = "wrote every function again";
+    // The daemon serving, and how many requests it has served, as `fennec daemon status` says.
+    let serving = || {
+        let status = text(&with_daemon(&kit, &home, DAEMON_IDLE, &["daemon", "status"]).unwrap().stdout);
+        let process = status
+            .split_once("process ")
+            .and_then(|(_, rest)| rest.split_once(','))
+            .map(|(id, _)| id.to_owned());
+        (process, status)
+    };
     build(1);
+    // A daemon that has served one request goes after a minute with nothing to do, whatever
+    // `FENNEC_DAEMON_IDLE` says: under two gates, the one that made the first build went before
+    // the second, at 30 seconds, and the one started then didn't know the objects. A second
+    // request has it wait `DAEMON_IDLE`.
+    with_daemon(&kit, &home, DAEMON_IDLE, &["dev", "changes"]).unwrap();
+    let (first, status) = serving();
+    assert!(first.is_some() && status.contains("2 requests served"), "{status}");
     // Gone by hand, with no cleanup counted: the link finds it, and every unit is written again.
     let (gone, root) = objects();
     assert!(!gone.is_empty(), "no objects in the cache");
@@ -7991,6 +8010,8 @@ fn a_daemon_build_knows_its_objects_till_a_cleanup_takes_any() {
         std::fs::remove_file(object).unwrap();
     }
     let stderr = build(2);
+    let (second, status) = serving();
+    assert_eq!(second, first, "the daemon that made the first build went before the second: {status}");
     assert!(stderr.contains(said), "{stderr}");
     // Gone with a cleanup counted: every object is looked for, and only the missing ones written.
     let (gone, _) = objects();
@@ -8003,7 +8024,7 @@ fn a_daemon_build_knows_its_objects_till_a_cleanup_takes_any() {
     std::fs::write(root.join("removals"), next.to_string()).unwrap();
     let stderr = build(3);
     assert!(!stderr.contains(said), "{stderr}");
-    with_daemon(&kit, &home, "30", &["daemon", "stop"]).unwrap();
+    with_daemon(&kit, &home, DAEMON_IDLE, &["daemon", "stop"]).unwrap();
     assert!(stops(&kit, &home), "the daemon didn't stop");
     std::fs::remove_dir_all(folder.join("kit")).unwrap();
 }
@@ -8042,7 +8063,7 @@ fn with_picked_checking(
     std::fs::write(kit.join("src/main.fen"), source)?;
     let mut command = crate::executables::fennec_command();
     command.args(args).current_dir(kit).env("FENNEC_HOME", home);
-    command.env("FENNEC_DAEMON_IDLE", "30").env("FENNEC_CHECK_WHOLE", "0");
+    command.env("FENNEC_DAEMON_IDLE", DAEMON_IDLE).env("FENNEC_CHECK_WHOLE", "0");
     command.env("FENNEC_KEPT_ANALYSIS_RULE_OFF", "ranges").env_remove("CI").env_remove("FENNEC_NO_DAEMON");
     command.env("FENNEC_DAEMONS", crate::executables::daemons_of(home));
     if checking {
@@ -8094,7 +8115,7 @@ fn a_kept_analysis_found_wrong_after_the_build_is_reported_and_let_go_of() {
     // `picked`'s analysis, kept for 2, is used for -2: the check after the build finds it, even
     // with the daemon stopped at once.
     assert_eq!(with_picked(&kit, &home, &build, -2).unwrap().0, Some(0));
-    with_daemon(&kit, &home, "30", &["daemon", "stop"]).unwrap();
+    with_daemon(&kit, &home, DAEMON_IDLE, &["daemon", "stop"]).unwrap();
     assert!(stops(&kit, &home), "the daemon didn't stop");
     assert!(kept_analysis_reported(&home, false), "the daemon ended without checking the build");
     // A release build of the same files, in a new daemon, says so.

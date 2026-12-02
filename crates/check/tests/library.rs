@@ -386,7 +386,7 @@ fn json_and_toml_are_called_the_right_way() {
         with_imports("from std.json import loads, dumps", program),
         [
             "the text to read should be a str, but this is an int @ 1",
-            "`json.dumps` was called with the wrong arguments @ dumps()",
+            "`json.dumps` takes 1 argument, but this gives it 0 @ dumps()",
             "`indent` should be an int, but this is a str @ \"2\"",
             "`json.dumps` has no parameter called `width` @ 2",
             "JSON can't hold a set @ dumps({1, 2})",

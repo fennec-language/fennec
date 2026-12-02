@@ -140,8 +140,8 @@ fn str_of_text_matches_what_was_pinned() -> std::io::Result<()> {
 
 /// An optional text and an optional list written in an f-string and by `str()`, each holding
 /// something and each `None`, and `min` and `max` of `u64`s past the largest int, two, three and a
-/// list given. Each checked and stopped the build: "it formats a MaybeText", "it calls `max` on a
-/// U64" (#2824). It prints what the reference evaluator prints, in a dev build, a release one and
+/// list given. Each checked and stopped the build: "it formats a `MaybeText`", "it calls `max` on a
+/// `U64`" (#2824). It prints what the reference evaluator prints, in a dev build, a release one and
 /// one checking proofs, with nothing left.
 #[test]
 fn an_optional_is_written_as_none_or_what_it_holds_and_u64s_order_unsigned() -> std::io::Result<()> {

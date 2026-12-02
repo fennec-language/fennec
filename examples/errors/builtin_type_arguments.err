@@ -1,5 +1,7 @@
-error: `Table` was called with the wrong arguments
+error: `Table` is made with its item's type and nothing else
  --> examples/errors/builtin_type_arguments.fen:4:18
   |
 4 |     stdout.print(Table(3))
   |                  ^^^^^^^^
+  |
+  = help: it's written `Table[T]()`

@@ -262,9 +262,13 @@ impl Lowering<'_> {
         }
     }
 
-    /// What a method call is made on, with the types in its union, when it's a union.
+    /// What a method call is made on, with the types in its union, when it's a union. A union's
+    /// `serialize` isn't its member's: it saves the member tagged (see `tuple_saving`).
     fn union_receiver<'e>(&self, callee: &'e Expr) -> Option<(&'e Expr, Vec<Type>)> {
         let ExprKind::Attr { object, optional: false, .. } = &callee.kind else { return None };
+        if self.tuple_saving(callee).is_some() {
+            return None;
+        }
         match self.type_at(object.span) {
             Some(Type::Union(members)) if self.type_named(object).is_none() => Some((object, members)),
             _ => None,
@@ -698,7 +702,7 @@ impl Lowering<'_> {
     /// What the engines provide that a callee names: its name, its object for a method, and
     /// whether it changes that object.
     fn builtin<'e>(&self, callee: &'e Expr) -> Option<(String, Option<&'e Expr>, bool)> {
-        // A tuple's `serialize` and `deserialize` are functions the checker wrote.
+        // A tuple's or a union's `serialize` and `deserialize` are functions the checker wrote.
         if self.tuple_saving(callee).is_some() {
             return None;
         }

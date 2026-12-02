@@ -732,7 +732,13 @@ impl Layouts {
         let mut offset = start;
         for (name, ty, default) in fields {
             let size = match ty {
-                Ty::Struct(id) => self.get(id)?.size,
+                // A struct with no words takes no room: its type in place holds nothing, so a field
+                // after it is where that type has it, not a word on, where reading it went past the
+                // value (#2854).
+                Ty::Struct(id) => {
+                    self.get(id)?;
+                    self.words_held(id) * WORD
+                }
                 Ty::Str | Ty::Maybe(Block::Str) if self.in_place.text_headers => 3 * WORD,
                 _ => WORD,
             };

@@ -19,7 +19,7 @@ pub enum Verdict {
     Matches,
     /// It ran, and printed something else or stopped.
     Differs(String),
-    /// It reached something it doesn't model, named.
+    /// It reached something it doesn't model, or went past a budget, named.
     Skipped(String),
 }
 
@@ -59,12 +59,22 @@ pub fn judge(example: &Example) -> Verdict {
     let expected = std::fs::read(&example.expected).unwrap_or_default();
     match &outcome.ended {
         Ended::Unsupported(why) => Verdict::Skipped(first_line(why)),
+        Ended::PastBudget(which) => Verdict::Skipped(format!("past its budget: {}", first_line(which))),
+        // An example has to check, and the oracle stopping is its own bug: neither is a skip.
+        Ended::Invalid(why) => Verdict::Differs(format!("it doesn't check: {why}\n")),
+        Ended::OracleStopped => {
+            Verdict::Differs("the oracle itself stopped, which is a bug in the oracle\n".to_owned())
+        }
         Ended::Exited(0) if outcome.stdout == expected => Verdict::Matches,
         ended => {
             let mut said =
                 diff(&String::from_utf8_lossy(&expected), &String::from_utf8_lossy(&outcome.stdout));
             match ended {
-                Ended::Exited(0) | Ended::Unsupported(_) => {}
+                Ended::Exited(0)
+                | Ended::Unsupported(_)
+                | Ended::PastBudget(_)
+                | Ended::Invalid(_)
+                | Ended::OracleStopped => {}
                 Ended::Exited(code) => {
                     let _ = writeln!(said, "it exited with {code}");
                 }
@@ -300,4 +310,119 @@ pub fn as_compared(stdout: &[u8], sorted: bool) -> String {
 /// The oracle's outcome as an exit code and what it printed, for comparing with a compiled run.
 pub fn oracle_side(outcome: &Outcome) -> Option<(u8, &[u8])> {
     outcome.exit_code().map(|code| (code, outcome.stdout.as_slice()))
+}
+
+/// Whether a compiled program that stopped said what the oracle says as it stops, `said`: the
+/// same message, then the same place, by the file's name, line and column. The path before the
+/// name is left out, as each build names the file as it was given it, and so are the source lines
+/// shown under it and the calls the compiled program lists after, which the oracle doesn't.
+///
+/// The stop is the last thing a compiled program writes to standard error, after whatever the
+/// program wrote there itself, so it's looked for from the end. Where the oracle gives no place,
+/// as for a stop inside std, only the message is held to it.
+///
+/// # Errors
+///
+/// How they differ, to be shown.
+pub fn same_stop(said: &str, stderr: &str) -> Result<(), String> {
+    let lines: Vec<&str> = said.lines().collect();
+    let arrow = lines.iter().position(|line| place_of(line).is_some());
+    let message = lines.get(..arrow.unwrap_or(lines.len())).unwrap_or_default().join("\n");
+    let place = arrow.and_then(|arrow| lines.get(arrow)).and_then(|line| place_of(line));
+    let shown = || {
+        let from = stderr.rfind("error: ").unwrap_or(0);
+        let stop: Vec<&str> = stderr.get(from..).unwrap_or_default().lines().take(2).collect();
+        format!(
+            "the compiled program stopped saying\n{}\nand the oracle\n{message}{}",
+            stop.join("\n"),
+            place.map_or_else(String::new, |place| format!("\n --> {place}"))
+        )
+    };
+    // What follows each place the message starts a line of its own.
+    let after = stderr.match_indices(&message).filter_map(|(at, _)| {
+        let starts_line = stderr.get(..at).is_some_and(|before| before.is_empty() || before.ends_with('\n'));
+        let rest = stderr.get(at + message.len()..)?;
+        (starts_line && (rest.is_empty() || rest.starts_with('\n'))).then_some(rest)
+    });
+    let Some(rest) = after.last() else { return Err(shown()) };
+    let Some(place) = place else { return Ok(()) };
+    let ours = file_line_column(place);
+    let theirs = rest.lines().nth(1).and_then(place_of).and_then(file_line_column);
+    if ours.is_some() && theirs == ours { Ok(()) } else { Err(shown()) }
+}
+
+/// The place a line names, where it's ` --> path:line:column`, with as many spaces in front as
+/// the line numbers shown under it are wide.
+fn place_of(line: &str) -> Option<&str> {
+    line.trim_start_matches(' ').strip_prefix("--> ")
+}
+
+/// A place as a stop names it, `path:line:column`, as the file's name, line and column.
+fn file_line_column(place: &str) -> Option<(String, &str, &str)> {
+    let mut parts = place.rsplitn(3, ':');
+    let column = parts.next()?;
+    let line = parts.next()?;
+    let name = Path::new(parts.next()?).file_name()?.to_string_lossy().into_owned();
+    Some((name, line, column))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::same_stop;
+
+    const SAID: &str = "error: index 7 is out of range for length 3\n --> /work/crash.fen:2:12\n  |\n2 |     return items[at]\n  |            ^^^^^^^^^\n";
+
+    #[test]
+    fn a_stop_agrees_by_message_file_name_line_and_column() {
+        let compiled = "error: index 7 is out of range for length 3\n --> crash.fen:2:12\n  |\n2 |     return items[at]\n  |            ^^^^^^^^^\n  = in `pick`\n  = called from `main` at crash.fen:6:18\n";
+        assert_eq!(same_stop(SAID, compiled), Ok(()));
+    }
+
+    #[test]
+    fn a_stop_is_found_after_what_the_program_wrote_to_standard_error_itself() {
+        let compiled = "error: index 7 is out of range for length 3\n --> other.fen:9:9\nerror: index 7 is out of range for length 3\n --> /tmp/x/crash.fen:2:12\n";
+        assert_eq!(same_stop(SAID, compiled), Ok(()));
+        let swapped = "error: index 7 is out of range for length 3\n --> crash.fen:2:12\nerror: index 7 is out of range for length 3\n --> other.fen:9:9\n";
+        assert!(same_stop(SAID, swapped).is_err());
+    }
+
+    #[test]
+    fn another_message_line_or_column_differs() {
+        for compiled in [
+            "error: index 8 is out of range for length 3\n --> crash.fen:2:12\n",
+            "error: index 7 is out of range for length 3\n --> crash.fen:3:12\n",
+            "error: index 7 is out of range for length 3\n --> crash.fen:2:13\n",
+            "error: index 7 is out of range for length 3\n --> crush.fen:2:12\n",
+            "error: index 7 is out of range for length 3 and more\n --> crash.fen:2:12\n",
+            "error: index 7 is out of range for length 3\n",
+            "",
+        ] {
+            let why = same_stop(SAID, compiled).err().unwrap_or_default();
+            assert!(why.starts_with("the compiled program stopped saying\n"), "{compiled:?} agreed");
+        }
+    }
+
+    #[test]
+    fn a_stop_from_line_ten_on_has_its_arrow_further_in() {
+        let said =
+            "error: this generator has already been used\n  --> /work/test.fen:10:26\n   |\n10 |         x\n";
+        let compiled = "error: this generator has already been used\n  --> test.fen:10:26\n   |\n";
+        assert_eq!(same_stop(said, compiled), Ok(()));
+        assert!(
+            same_stop(said, "error: this generator has already been used\n  --> test.fen:10:27\n").is_err()
+        );
+    }
+
+    #[test]
+    fn a_stop_with_no_place_is_held_to_its_message() {
+        let said = "error: a deadlock: every task is waiting for another, and nothing can wake them\n";
+        assert_eq!(
+            same_stop(
+                said,
+                "error: a deadlock: every task is waiting for another, and nothing can wake them\n"
+            ),
+            Ok(())
+        );
+        assert!(same_stop(said, "error: something else\n").is_err());
+    }
 }

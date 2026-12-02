@@ -3,7 +3,7 @@
 # is the folder's own top, and empty parts are passed over. A server reads a request's path with
 # its escapes, so `%2e%2e` reaches `inside` as the `..` it is. `inside` only looks at the text:
 # an `Fs` narrowed with `only` is what keeps a program out of other folders, links and all.
-from std.net import NetError, Request, Response
+from std.net import NetError, Request, Response, text_response
 from std.path import Path
 
 ## Where `asked` is inside `www`, or why it can't be.
@@ -15,8 +15,8 @@ def within_www(asked: str) -> str:
 ## A static file server's first step: the file a request names, or a 403.
 def respond(request: Request) -> Response:
     found = Path("www").inside(request.path) except why:
-        return Response(status=403, body=f"that isn't inside www: {why.message}".encode())
-    return Response(status=200, body=found.text.encode())
+        return text_response(f"that isn't inside www: {why.message}", status=403)
+    return text_response(found.text)
 
 test "a path from outside stays inside"():
     assert within_www("index.html") == "www/index.html"

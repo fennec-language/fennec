@@ -121,7 +121,7 @@ impl Lowering<'_> {
     }
 
     /// A value in a local of its own, for reading parts of.
-    fn in_local(&mut self, value: Operand, ty: &Type, span: Span) -> LocalId {
+    pub(super) fn in_local(&mut self, value: Operand, ty: &Type, span: Span) -> LocalId {
         match value {
             Operand::Local(local) => local,
             other => {

@@ -6,7 +6,7 @@ use fennec_syntax::{Expr, Span};
 use super::builtins::{invalid, not_a_number};
 use super::calls::{ArgVal, Receiver};
 use super::expr::{dict_insert, set_insert, sized};
-use super::{Interp, MOST_ITEMS, Run, as_int, crash, position, unsupported};
+use super::{Interp, MOST_ITEMS, Run, as_int, crash, past_budget, position, unsupported};
 use crate::value::{Cap, Held, Instance, Text, Value};
 
 impl Interp {
@@ -327,9 +327,13 @@ impl Interp {
                 }
                 _ => unsupported("`stdout.write` of several values"),
             },
-            (Cap::Stdin, "lines") => Ok(Value::List(Held::new(Vec::new()))),
-            (Cap::Stdin, "read_line") => Ok(Value::None),
-            (Cap::Args, "len") => Ok(Value::Int(0)),
+            (Cap::Stdin, "lines") => self.stdin_lines(span),
+            (Cap::Stdin, "read_line") => Ok(self.stdin_line()),
+            (Cap::Stdin, "read_chunk") => match args {
+                [Value::Int(size)] => self.stdin_chunk(*size, span),
+                _ => unsupported("`stdin.read_chunk` with these arguments"),
+            },
+            (Cap::Args(given), "len") => Ok(Value::Int(as_int(given.len()))),
             // Standard error is written as the program writes it, and never compared.
             (Cap::Stderr, "write_line" | "write_text") => match args {
                 [Value::Str(text)] => {
@@ -502,6 +506,52 @@ fn read_only(
     }
 }
 
+/// The character `c` as it starts a word, as `docs/language.md`'s `title` and `capitalize` write
+/// it: upper case, but for a letter whose upper case is two, like `ß`'s `SS`, only the first is,
+/// as `Ss`, and the four letters that are two Latin ones, like `ǆ`, have a title case of their
+/// own, `ǅ`.
+fn title_case(c: char) -> String {
+    match c {
+        'ǆ' | 'Ǆ' | 'ǅ' => "ǅ".to_owned(),
+        'ǉ' | 'Ǉ' | 'ǈ' => "ǈ".to_owned(),
+        'ǌ' | 'Ǌ' | 'ǋ' => "ǋ".to_owned(),
+        'ǳ' | 'Ǳ' | 'ǲ' => "ǲ".to_owned(),
+        _ => {
+            let mut upper = c.to_uppercase();
+            let first = upper.next().map(String::from).unwrap_or_default();
+            first + &upper.collect::<String>().to_lowercase()
+        }
+    }
+}
+
+/// `text.capitalize()`: its first character in title case and the rest lower.
+fn capitalized(text: &str) -> String {
+    let mut chars = text.chars();
+    match chars.next() {
+        Some(first) => title_case(first) + &chars.as_str().to_lowercase(),
+        None => String::new(),
+    }
+}
+
+/// `text.title()`: each word's first letter in title case and its others lower, a word being
+/// letters after anything else, a letter being a character whose upper and lower case differ.
+fn titled(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut after_letter = false;
+    for c in text.chars() {
+        let letter = c.to_uppercase().ne(c.to_lowercase());
+        if !letter {
+            out.push(c);
+        } else if after_letter {
+            out.extend(c.to_lowercase());
+        } else {
+            out.push_str(&title_case(c));
+        }
+        after_letter = letter;
+    }
+    out
+}
+
 #[expect(clippy::too_many_lines, reason = "one arm for each of str's methods")]
 fn str_method(text: &str, name: &str, args: &[Value], named: &[(String, Value)], span: Span) -> Run<Value> {
     let fill = match named {
@@ -526,6 +576,8 @@ fn str_method(text: &str, name: &str, args: &[Value], named: &[(String, Value)],
         ("upper", 0) => Value::Str(Text::from(text.to_uppercase())),
         ("encode", 0) => Value::Bytes(text.as_bytes().to_vec()),
         ("lower", 0) => Value::Str(Text::from(text.to_lowercase())),
+        ("capitalize", 0) => Value::Str(Text::from(capitalized(text))),
+        ("title", 0) => Value::Str(Text::from(titled(text))),
         ("strip", 0) => Value::Str(Text::from(text.trim().to_owned())),
         ("lstrip", 0) => Value::Str(Text::from(text.trim_start().to_owned())),
         ("rstrip", 0) => Value::Str(Text::from(text.trim_end().to_owned())),
@@ -818,7 +870,7 @@ fn changed_in_place(
 
 fn list_change(items: &mut Vec<Value>, name: &str, args: &mut Vec<Value>, span: Span) -> Option<Run<Value>> {
     let grown = |items: &Vec<Value>| -> Run<Value> {
-        if items.len() > MOST_ITEMS { unsupported("ran too long: a list too long") } else { Ok(Value::Unit) }
+        if items.len() > MOST_ITEMS { past_budget("ran too long: a list too long") } else { Ok(Value::Unit) }
     };
     Some(match (name, args.as_mut_slice()) {
         ("append", [item]) => {
@@ -1142,5 +1194,64 @@ impl Interp {
     pub(crate) fn is_error(&self, ty: &str) -> bool {
         self.program.types.get(ty).is_some_and(|declared| declared.kind == crate::load::Kind::Error)
             || matches!(ty, "InvalidValue" | "ParseError" | "IoError")
+    }
+}
+
+/// Standard input, as the compiled program reads it (`crates/rt/src/inputs.rs`): what the run
+/// was given, read from where the last read stopped.
+impl Interp {
+    /// What's left of standard input, taken off it.
+    fn stdin_taken(&self, most: usize) -> Run<Vec<u8>> {
+        let Ok(mut held) = self.shared.stdin.lock() else { return unsupported("standard input was lost") };
+        let (bytes, at) = &mut *held;
+        let rest = bytes.get(*at..).unwrap_or_default();
+        let taken = rest.get(..most.min(rest.len())).unwrap_or_default().to_vec();
+        *at += taken.len();
+        Ok(taken)
+    }
+
+    /// `stdin.lines()`: every line left, each without its `\n` and a `\r` before it. Text that
+    /// isn't UTF-8 stops the program.
+    fn stdin_lines(&self, span: Span) -> Run<Value> {
+        let rest = self.stdin_taken(usize::MAX)?;
+        let Ok(text) = String::from_utf8(rest) else {
+            return crash("couldn't read input: stream did not contain valid UTF-8", span);
+        };
+        let mut lines = Vec::new();
+        let mut left = text.as_str();
+        while !left.is_empty() {
+            let (line, after) = left.split_once('\n').unwrap_or((left, ""));
+            // `BufRead::lines` takes off a `\r` before the `\n`, and the runtime one more.
+            let line = line.strip_suffix('\r').unwrap_or(line);
+            let line = line.strip_suffix('\r').unwrap_or(line);
+            lines.push(Value::Str(Text::from(line.to_owned())));
+            left = after;
+        }
+        Ok(Value::List(Held::new(lines)))
+    }
+
+    /// `stdin.read_line()`: the next line, without its `\n` and a `\r` before it, any bytes that
+    /// aren't UTF-8 replaced, or `None` at the end.
+    fn stdin_line(&self) -> Value {
+        let Ok(mut held) = self.shared.stdin.lock() else { return Value::None };
+        let (bytes, at) = &mut *held;
+        let rest = bytes.get(*at..).unwrap_or_default();
+        if rest.is_empty() {
+            return Value::None;
+        }
+        let end = rest.iter().position(|byte| *byte == b'\n').map_or(rest.len(), |newline| newline + 1);
+        let mut line = rest.get(..end).unwrap_or_default();
+        *at += end;
+        line = line.strip_suffix(b"\n").unwrap_or(line);
+        line = line.strip_suffix(b"\r").unwrap_or(line);
+        Value::Str(Text::from(String::from_utf8_lossy(line).into_owned()))
+    }
+
+    /// `stdin.read_chunk(size)`: up to `size` bytes of what's left, empty at the end.
+    fn stdin_chunk(&self, size: i64, span: Span) -> Run<Value> {
+        let Ok(size) = usize::try_from(size) else {
+            return crash(format!("`read_chunk` can't give {size} bytes"), span);
+        };
+        Ok(Value::Bytes(self.stdin_taken(size)?))
     }
 }

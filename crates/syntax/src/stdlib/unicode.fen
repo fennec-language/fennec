@@ -1,0 +1,73 @@
+## The general category of `character`, one character, as Unicode names it: `"Lu"` for an upper case
+## letter, `"Nd"` for a digit. Text of any other length stops the program.
+##
+## ```fennec
+## from std import unicode
+##
+## assert unicode.category("a") == "Ll" and unicode.category("7") == "Nd"
+## ```
+@intrinsic
+export def category(character: str) -> str
+
+## `text` in Normalization Form C: each character composed where it can be, so `e` and a combining
+## accent are `é`. Two texts that look the same compare equal once both are made NFC.
+##
+## ```fennec
+## from std import unicode
+##
+## assert unicode.nfc("e\u0301") == "\u00e9"
+## ```
+@intrinsic
+export def nfc(text: str) -> str
+
+## `text` in Normalization Form D: each character taken apart, so `é` is `e` and a combining accent.
+##
+## ```fennec
+## from std import unicode
+##
+## assert unicode.nfd("\u00e9") == "e\u0301"
+## ```
+@intrinsic
+export def nfd(text: str) -> str
+
+## `text` in Normalization Form KC: as NFC, with compatibility characters made what they stand for,
+## so the ligature `ﬁ` is `fi`.
+##
+## ```fennec
+## from std import unicode
+##
+## assert unicode.nfkc("\ufb01") == "fi"
+## ```
+@intrinsic
+export def nfkc(text: str) -> str
+
+## `text` in Normalization Form KD: as NFD, with compatibility characters made what they stand for.
+##
+## ```fennec
+## from std import unicode
+##
+## assert unicode.nfkd("\ufb01") == "fi"
+## ```
+@intrinsic
+export def nfkd(text: str) -> str
+
+## `text` case folded, as Unicode does it in full, to compare without case: `"Straße"` is
+## `"strasse"`.
+##
+## ```fennec
+## from std import unicode
+##
+## assert unicode.casefold("Straße") == unicode.casefold("STRASSE")
+## ```
+@intrinsic
+export def casefold(text: str) -> str
+
+## The version of Unicode whose tables these use, like `"16.0.0"`.
+##
+## ```fennec
+## from std import unicode
+##
+## assert unicode.version() != ""
+## ```
+@intrinsic
+export def version() -> str

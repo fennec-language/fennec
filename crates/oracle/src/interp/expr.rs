@@ -295,6 +295,7 @@ impl Interp {
                             let number = match value {
                                 Value::Int(n) => Number::Int(n),
                                 Value::Float(x) => Number::Float(x),
+                                Value::F32(x) => Number::F32(x),
                                 Value::Sized(num, n) if !num.is_float() => match i64::try_from(n) {
                                     Ok(n) => Number::Int(n),
                                     Err(_) => {
@@ -449,7 +450,7 @@ impl Interp {
             (Value::Str(a), Value::Int(times)) if op == BinOp::Mul => {
                 let times = usize::try_from(times).unwrap_or(0);
                 if a.len().saturating_mul(times) > MOST_ITEMS {
-                    return unsupported("ran too long: a string too long");
+                    return super::past_budget("ran too long: a string too long");
                 }
                 Ok(Value::Str(Text::from(a.repeat(times))))
             }
@@ -659,9 +660,9 @@ impl Interp {
                 }
                 None => unsupported(format!("`[]` on a {}", instance.ty)),
             },
-            (Value::Cap(crate::value::Cap::Args), Value::Int(at)) => {
-                position(at, 0, span)?;
-                unsupported("an argument")
+            (Value::Cap(crate::value::Cap::Args(given)), Value::Int(at)) => {
+                let at = position(at, given.len(), span)?;
+                Ok(Value::Str(given.get(at).cloned().map(Text::from).unwrap_or_default()))
             }
             (Value::Table(mut table), Value::Id(id)) => {
                 match table.find(id).and_then(|at| table.slots.get_mut(at)).and_then(|slot| slot.item.take())
@@ -728,7 +729,7 @@ impl Interp {
                             return unsupported("a dict comprehension's pair");
                         };
                         let [key, made] = <[Value; 2]>::try_from(pair.into_inner())
-                            .map_err(|_| Flow::Unsupported("a dict comprehension's pair".to_owned()))?;
+                            .map_err(|_| Flow::Unsupported("a dict comprehension's pair".into()))?;
                         dict_insert(&mut pairs, key, made)?;
                     }
                     Ok(Value::Dict(Held::new(pairs)))
@@ -759,7 +760,7 @@ impl Interp {
                     _ => made.push(made_item),
                 }
                 if made.len() + pairs.len() > MOST_ITEMS {
-                    return unsupported("ran too long: a collection too big");
+                    return super::past_budget("ran too long: a collection too big");
                 }
             }
             Ok(())
@@ -1030,6 +1031,9 @@ fn int_arithmetic(op: BinOp, a: i64, b: i64, span: Span) -> Run<Value> {
         BinOp::FloorDiv => {
             a.checked_div_euclid(b).map(|q| if b < 0 && a.rem_euclid(b) != 0 { q - 1 } else { q })
         }
+        // Anything `% -1` is 0, the smallest int's too, as Python's and the compiled program's
+        // (#2823): only its quotient overflows.
+        BinOp::Mod if b == -1 => Some(0),
         BinOp::Mod => a.checked_rem_euclid(b).map(|r| if b < 0 && r != 0 { r + b } else { r }),
         BinOp::Pow => {
             let Ok(exponent) = u32::try_from(b) else {
@@ -1109,10 +1113,12 @@ pub(crate) fn as_f32(x: f64) -> f32 {
     x as f32
 }
 
-/// Arithmetic on `f32`s, each step rounded to 32 bits, as Rust's `f32` does it. `//`, `%` and
-/// `**` aren't modeled: what they're built from isn't pinned.
+/// Arithmetic on `f32`s, each step rounded to 32 bits, as `docs/language.md` says: worked as on
+/// floats, each `f32` taken as the float it is, and the answer rounded to the nearest `f32`. For
+/// `+`, `-`, `*` and `/` that's Rust's `f32` arithmetic, since a float holds an `f32`'s every
+/// answer to round once.
 fn f32_arithmetic(op: BinOp, a: f32, b: f32, span: Span) -> Run<Value> {
-    if b == 0.0 && op == BinOp::Div {
+    if b == 0.0 && matches!(op, BinOp::Div | BinOp::FloorDiv | BinOp::Mod) {
         return crash("division by zero", span);
     }
     Ok(Value::F32(match op {
@@ -1120,8 +1126,43 @@ fn f32_arithmetic(op: BinOp, a: f32, b: f32, span: Span) -> Run<Value> {
         BinOp::Sub => a - b,
         BinOp::Mul => a * b,
         BinOp::Div => a / b,
+        BinOp::FloorDiv | BinOp::Mod | BinOp::Pow => {
+            let Value::Float(answer) = float_arithmetic(op, f64::from(a), f64::from(b), span)? else {
+                return unsupported(format!("`{}` on f32s", op.symbol()));
+            };
+            as_f32(answer)
+        }
         _ => return unsupported(format!("`{}` on f32s", op.symbol())),
     }))
+}
+
+/// `a % b` on floats: exact, with the sign of `b`, and 0.0 when nothing's left, as the compiled
+/// program works it. Worked out from `a // b` it lost what's left: `1.0 % 0.1` was 0.0 (#2826).
+fn float_remainder(a: f64, b: f64) -> f64 {
+    let left = a % b;
+    if left == 0.0 {
+        0.0
+    } else if (left < 0.0) != (b < 0.0) {
+        left + b
+    } else {
+        left
+    }
+}
+
+/// `a // b` on floats, the floor of the true quotient, as Python works it: from the exact
+/// remainder, so `(a // b) * b + a % b` is `a`. `(a / b).floor()` gave 10.0 for `1.0 // 0.1`,
+/// as the quotient rounds up to 10 before it's floored (#2823).
+fn float_floor_div(a: f64, b: f64) -> f64 {
+    let left = a % b;
+    let mut count = (a - left) / b;
+    if left != 0.0 && (left < 0.0) != (b < 0.0) {
+        count -= 1.0;
+    }
+    if count == 0.0 {
+        return 0.0_f64.copysign(a / b);
+    }
+    let floor = count.floor();
+    if count - floor > 0.5 { floor + 1.0 } else { floor }
 }
 
 fn float_arithmetic(op: BinOp, a: f64, b: f64, span: Span) -> Run<Value> {
@@ -1133,8 +1174,8 @@ fn float_arithmetic(op: BinOp, a: f64, b: f64, span: Span) -> Run<Value> {
         BinOp::Sub => a - b,
         BinOp::Mul => a * b,
         BinOp::Div => a / b,
-        BinOp::FloorDiv => (a / b).floor(),
-        BinOp::Mod => a - b * (a / b).floor(),
+        BinOp::FloorDiv => float_floor_div(a, b),
+        BinOp::Mod => float_remainder(a, b),
         BinOp::Pow => float_power(a, b),
         _ => return unsupported(format!("`{}` on floats", op.symbol())),
     }))

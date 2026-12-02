@@ -1,7 +1,7 @@
 //! What a `with` lends stays in its block. The block's end finishes it: a file is closed and put in
 //! its place, a transaction commits, a connection goes back to its pool. So a value that can hold
-//! it can't be given back or yielded, kept in a place made outside the block, or sent on a
-//! channel, and neither can an arrow function that reads it. A second name for it inside the
+//! it can't be given back, yielded or failed with, kept in a place made outside the block, or sent
+//! on a channel, and neither can an arrow function that reads it. A second name for it inside the
 //! block is fine, and so are reading it and handing it to a function.
 //!
 //! It's what has something to finish that's held, a struct or an enum or a value holding one. A
@@ -49,8 +49,8 @@ impl FnCx<'_> {
         self.hold_lent(block, name, (lent, block));
     }
 
-    /// `return value` or `yield value`, by `gives` ("gives back" or "yields"): what a `with` lent
-    /// can't leave its block that way.
+    /// `return value`, `yield value` or `fail value`, by `gives` ("gives back", "yields" or "fails
+    /// with"): what a `with` lent can't leave its block that way.
     pub(crate) fn lent_not_given(&mut self, value: &Expr, ty: &Type, gives: &str) {
         if let Some(read) = self.lent_reads(value, ty).into_iter().next() {
             let message = format!("this {gives} `{}`, which its `with` lends only for its block", read.name);

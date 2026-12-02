@@ -107,6 +107,27 @@ impl FnCx<'_> {
         ))
     }
 
+    /// What can fail, given to a name with nothing handling it, as `at = int.parse(text)`: said
+    /// at the call when the name is read (`stored_failure`), not as a wrong type wherever it's
+    /// used. Given anything else, the name holds no failure.
+    fn note_stored_failure(
+        &mut self,
+        name: &str,
+        (op, written): (Option<BinOp>, Option<&TypeExpr>),
+        value: &Expr,
+        ty: &Type,
+    ) {
+        let stored = op.is_none()
+            && written.is_none()
+            && !matches!(value.kind, ExprKind::Name(_))
+            && matches!(self.checker.settled(ty), Type::Result(..));
+        if stored {
+            self.stored_failures.insert(name.to_owned(), value.clone());
+        } else {
+            self.stored_failures.remove(name);
+        }
+    }
+
     pub(crate) fn assign(
         &mut self,
         target: &Expr,
@@ -134,17 +155,7 @@ impl FnCx<'_> {
                 {
                     self.error(crate::messages::dropped_failure(value.span));
                 }
-                // What can fail, held in a name with nothing handling it: said at the call when
-                // the name is read (`name`), not as a wrong type wherever it's used.
-                let stored = op.is_none()
-                    && written.is_none()
-                    && !matches!(value.kind, ExprKind::Name(_))
-                    && matches!(self.checker.settled(&ty), Type::Result(..));
-                if stored {
-                    self.stored_failures.insert(name.clone(), value.clone());
-                } else {
-                    self.stored_failures.remove(name);
-                }
+                self.note_stored_failure(name, (op, written), value, &ty);
                 match written {
                     Some(written) => {
                         self.declare_written(name, written, &ty, (target.span, value.span), declare_mut);

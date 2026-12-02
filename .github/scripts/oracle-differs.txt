@@ -3,6 +3,9 @@
 # only when differing is its point, as one printing the time or a random number does; anything
 # else that differs is a bug, in the compiler or in the oracle, to be filed and fixed. One that
 # comes to agree is said so each night, to be taken off.
+#
+# The list only shrinks: each line names its reason or the issue fixing it, and a new difference is
+# fixed, not added here, unless its program's point is to differ.
 
 # The build applies rules after the checker that the oracle never does: lints `fennec run` holds a
 # program to, `@hot`'s, the positional-argument rule, and forms lowering doesn't take yet. Each of

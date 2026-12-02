@@ -36,10 +36,21 @@ use crate::lists::list_item;
 
 /// Whether a builtin needs TLS: an HTTP request, a raw socket asked for it with `tls=True`, or a
 /// plain connection upgraded to it.
+///
+/// A raw socket's named arguments follow its name in the order they're written, as in
+/// `Net._connect.timeout.tls`, so `tls` is looked for among them, wherever it is: matching
+/// `Net._connect.tls` alone missed it after a `timeout`, and the program was built without TLS
+/// unless a request elsewhere linked it (#2902).
 pub(crate) fn is_request(name: &str) -> bool {
-    ["Net.get", "Net.post", "Net.request", "Net._connect.tls", "Net._listen.tls", "Connection.start_tls"]
+    let asks_for_tls = |raw: &str| {
+        name.strip_prefix(raw)
+            .is_some_and(|named| named.starts_with('.') && named.split('.').any(|part| part == "tls"))
+    };
+    ["Net.get", "Net.post", "Net.request", "Connection.start_tls"]
         .iter()
         .any(|request| name.starts_with(request))
+        || asks_for_tls("Net._connect")
+        || asks_for_tls("Net._listen")
 }
 
 /// Whether a program makes HTTP requests.

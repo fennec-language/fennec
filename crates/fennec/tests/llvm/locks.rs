@@ -101,6 +101,33 @@ const LOCK_BLOCK_VALUE: &str = r#"def main(stdout: Stdout):
     stdout.print(kept)
 "#;
 
+/// A lock giving the `sum` of a locked dict's values, as the block's value and inside a changing
+/// lock beside a `sum` of a generator over its keys, of ints and of floats. It checked and didn't
+/// build: "it reads int as `Shared__dict_str__int_`", as the sum's item was read where the lock's
+/// handle is (#2988). It prints what the reference evaluator prints.
+#[test]
+fn a_lock_gives_the_sum_of_its_dict_s_values() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    prints_built_checking_proofs_too("lock_sums_values", LOCK_SUMS_VALUES, "7\n16 3.75\n")
+}
+
+const LOCK_SUMS_VALUES: &str = r#"def main(stdout: Stdout):
+    shared scores = {"a": 3, "b": 4}
+    total = lock scores as entries:
+        sum(entries.values())
+    stdout.print(total)
+    lock scores as ref entries:
+        entries["c"] = sum(entries.values()) + sum(len(name) for name in entries.keys())
+    named = lock scores as entries:
+        sum(entries.values())
+    shared prices = {"tea": 1.5, "cake": 2.25}
+    spent = lock prices as listed:
+        sum(listed.values())
+    stdout.print(named, spent)
+"#;
+
 /// A name a `lock` gives, named again inside its block by a loop, a case or an arrow function's
 /// parameter, is that one there, of the same type: not what's locked. Before, a loop's and a
 /// case's read what's locked, and an arrow function's was refused as taking the lock again, or

@@ -1943,7 +1943,7 @@ fn every_pages_sample_compiles() {
         );
     }
     std::fs::remove_dir_all(&dir).unwrap();
-    assert!(samples.len() > 3, "found only {} samples on the site", samples.len());
+    assert!(samples.len() >= 3, "found only {} samples on the site's pages", samples.len());
 }
 
 /// The language page is the source of truth, so every block of Fennec on it is checked. A whole

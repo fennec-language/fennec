@@ -751,7 +751,7 @@ impl Launcher {
         let text = self.fetch(&version, &name)?;
         let signatures = String::from_utf8(self.fetch(&version, &format!("{name}.sig"))?)
             .map_err(|_| "the release's signatures aren't text".to_owned())?;
-        fennec_dist::verified_by(&text, &signatures, Kind::Toolchain, &self.trusted)?;
+        fennec_dist::verified_by(&text, &signatures, Kind::Toolchain, &self.trusted_now())?;
         Ok(version)
     }
 
@@ -814,11 +814,12 @@ impl Launcher {
         if self.offline {
             return Err("--offline says not to ask what's newest".to_owned());
         }
-        if self.trusted.len() < newest::NEEDS {
-            let keys = if self.trusted.len() == 1 { "key" } else { "keys" };
+        let trusted = self.trusted_now();
+        if trusted.len() < newest::NEEDS {
+            let keys = if trusted.len() == 1 { "key" } else { "keys" };
             return Err(format!(
                 "this launcher trusts {} release {keys}, and what's newest has to be signed by {}, so it can't tell what's newest yet",
-                self.trusted.len(),
+                trusted.len(),
                 newest::NEEDS
             ));
         }
@@ -831,7 +832,7 @@ impl Launcher {
         let text = self.read_from(&folder, NEWEST, MOST_BYTES)?;
         let signatures = String::from_utf8(self.read_from(&folder, &format!("{NEWEST}.sig"), MOST_BYTES)?)
             .map_err(|_| "`newest`'s signatures aren't text".to_owned())?;
-        let given = newest::verified_by(&text, &signatures, &self.trusted)?;
+        let given = newest::verified_by(&text, &signatures, &trusted)?;
         match self.remembered() {
             Some(known) if given.number < known.number => {
                 return Err(format!(
@@ -869,6 +870,16 @@ impl Launcher {
             std::fs::rename(&partial, self.home.join(&name)).map_err(failed)?;
         }
         Ok(())
+    }
+
+    /// The release keys trusted now: those built in, but for any the `newest` read last revokes, as
+    /// one known to be stolen. A launcher shipped trusts the keys built into it for good, and this is
+    /// how one stops counting.
+    fn trusted_now(&self) -> Vec<PublicKey> {
+        match self.remembered() {
+            Some(known) => known.still_trusted(&self.trusted),
+            None => self.trusted.clone(),
+        }
     }
 
     /// Whether the release keys withdrew Fennec `version`, as the `newest` read last says.
@@ -918,11 +929,12 @@ impl Launcher {
     /// programs can't be replaced.
     pub fn self_update(&self, launchers: &str, running: &Path, this: &str) -> Result<String, String> {
         let needs = Kind::Launcher.needs();
-        if self.trusted.len() < needs {
-            let keys = if self.trusted.len() == 1 { "key" } else { "keys" };
+        let trusted = self.trusted_now();
+        if trusted.len() < needs {
+            let keys = if trusted.len() == 1 { "key" } else { "keys" };
             return Err(format!(
                 "this launcher trusts {} release {keys}, and a new launcher has to be signed by {needs}, so there's none it could install yet",
-                self.trusted.len()
+                trusted.len()
             ));
         }
         if self.offline {
@@ -961,7 +973,8 @@ impl Launcher {
         let text = self.read_from(launchers, &name, MOST_BYTES)?;
         let signatures = String::from_utf8(self.read_from(launchers, &format!("{name}.sig"), MOST_BYTES)?)
             .map_err(|_| "the launcher's signatures aren't text".to_owned())?;
-        let manifest = fennec_dist::verified_by(&text, &signatures, Kind::Launcher, &self.trusted)?;
+        // As `newest`, just read, says now: it may revoke a key.
+        let manifest = fennec_dist::verified_by(&text, &signatures, Kind::Launcher, &self.trusted_now())?;
         if manifest.version != newest {
             return Err(format!("the launcher release {newest} says it's {}", manifest.version));
         }
@@ -1022,7 +1035,7 @@ impl Launcher {
         let signatures = self.fetch(version, &format!("{name}.sig"))?;
         let signatures =
             String::from_utf8(signatures).map_err(|_| "the release's signatures aren't text".to_owned())?;
-        let manifest = fennec_dist::verified_by(&text, &signatures, Kind::Toolchain, &self.trusted)?;
+        let manifest = fennec_dist::verified_by(&text, &signatures, Kind::Toolchain, &self.trusted_now())?;
         if manifest.version != version {
             return Err(format!("the release of Fennec {version} says it's {}", manifest.version));
         }

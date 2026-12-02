@@ -115,6 +115,7 @@ fn newest(mirror: &Path, signers: &[&Ed25519KeyPair]) -> Result<(), String> {
         toolchain: version.clone(),
         launcher: version,
         withdrawn: Vec::new(),
+        revoked: Vec::new(),
     }
     .write();
     write(&mirror.join("newest"), text.as_bytes())?;

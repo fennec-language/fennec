@@ -72,14 +72,20 @@ mod launcher {
         expires: &str,
         signers: &[&Ed25519KeyPair],
     ) {
-        let text = Newest {
+        let newest = Newest {
             number,
             expires: Day::parse(expires).unwrap(),
             toolchain: toolchain.to_owned(),
             launcher: launcher.to_owned(),
             withdrawn: withdrawn.iter().map(|version| (*version).to_owned()).collect(),
-        }
-        .write();
+            revoked: Vec::new(),
+        };
+        newest_written(folder, &newest, signers);
+    }
+
+    /// Writes `newest` into `folder`, signed in its namespace by each of `signers`.
+    fn newest_written(folder: &Path, newest: &Newest, signers: &[&Ed25519KeyPair]) {
+        let text = newest.write();
         std::fs::create_dir_all(folder).unwrap();
         std::fs::write(folder.join("newest"), &text).unwrap();
         let signatures: String =
@@ -1253,6 +1259,50 @@ mod launcher {
         std::fs::remove_dir_all(dir.join("home/toolchains/0.4.2")).unwrap();
         assert_eq!(launcher.install("0.4.2", None).unwrap_err(), withdrawn);
         assert_eq!(launcher.update(&kit, true).unwrap(), "kit.lock: Fennec 0.4.2 → 0.4.3\n");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A key `newest` revokes, as one known to be stolen, counts for nothing once the launcher has
+    /// read that `newest`: not for a toolchain, a launcher or the next `newest`. What it installed
+    /// before still runs, as pinned.
+    #[test]
+    fn a_revoked_key_counts_for_nothing_once_newest_says_so() {
+        let dir = scratch("revoked");
+        let (stolen, stolen_public) = key();
+        let (third, third_public) = key();
+        let (other, other_public) = other_key();
+        let dist = dir.join("dist");
+        release(&dist, "0.4.2", &stolen);
+        let trusted = vec![stolen_public.clone(), other_public.clone(), third_public];
+        let launcher = Launcher { trusted, ..launcher(&dir, &stolen_public) };
+        newest_in(&dist, 1, ("0.4.2", "0.4.2"), &[], GOOD, &[&stolen, &third]);
+        assert_eq!(launcher.latest().unwrap(), "0.4.2");
+        let kit = kit(&dir, "0.4.2");
+        launcher.toolchain_for(&kit).unwrap();
+        let revoking = Newest {
+            number: 2,
+            expires: Day::parse(GOOD).unwrap(),
+            toolchain: "0.4.2".to_owned(),
+            launcher: "0.4.2".to_owned(),
+            withdrawn: Vec::new(),
+            revoked: vec![super::signing::line_of(&stolen)],
+        };
+        newest_written(&dist, &revoking, &[other, &third]);
+        // Read, it counts at once: 0.4.2, signed by the stolen key and one other, isn't signed now.
+        let refused = launcher.latest().unwrap_err();
+        assert!(refused.contains("toolchain release is signed by 1 of the 2 keys"), "{refused}");
+        // Signed by the stolen key and one other: one of the two left.
+        release(&dist, "0.4.3", &stolen);
+        let refused = launcher.install("0.4.3", None).unwrap_err();
+        assert!(refused.contains("signed by 1 of the 2 keys"), "{refused}");
+        newest_in(&dist, 3, ("0.4.3", "0.4.3"), &[], GOOD, &[&stolen, other]);
+        let refused = launcher.latest().unwrap_err();
+        assert!(refused.contains("`newest` is signed by 1 of the 2 keys"), "{refused}");
+        assert_eq!(
+            ran(&launcher.toolchain_for(&kit).unwrap(), "x").0,
+            "fennec 0.4.2: x\n",
+            "what's installed runs"
+        );
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

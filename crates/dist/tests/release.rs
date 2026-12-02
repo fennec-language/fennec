@@ -322,6 +322,32 @@ mod release {
         }
     }
 
+    /// A key `newest` revokes counts for nothing, for it too: one stolen can't vouch for the file
+    /// that revokes it, and the two other keys still can.
+    #[test]
+    fn newest_counts_no_key_it_revokes() {
+        let made: Vec<(Ed25519KeyPair, String)> = (0..3).map(|_| paper_key()).collect();
+        let trusted: Vec<PublicKey> = made.iter().map(|(_, line)| PublicKey::parse(line).unwrap()).collect();
+        let text = format!(
+            "fennec newest 4\nexpires 2027-06-01\ntoolchain 0.4.2\nlauncher 0.4.2\nrevoked {}\n",
+            made[0].1
+        );
+        let sign = |which: &[usize]| -> String {
+            which
+                .iter()
+                .map(|at| paper_signature(&made[*at].0, &made[*at].1, "fennec-newest", text.as_bytes()))
+                .collect()
+        };
+        let refused =
+            fennec_dist::newest::verified_by(text.as_bytes(), &sign(&[0, 1]), &trusted).unwrap_err();
+        assert_eq!(
+            refused,
+            "`newest` is signed by 1 of the 2 keys this build of Fennec trusts, and it needs 2"
+        );
+        let newest = fennec_dist::newest::verified_by(text.as_bytes(), &sign(&[1, 2]), &trusted).unwrap();
+        assert_eq!(newest.still_trusted(&trusted), trusted[1..].to_vec());
+    }
+
     #[test]
     fn a_launcher_takes_a_hardware_key_and_the_paper_one_together() {
         let text = fixture("launcher.manifest");

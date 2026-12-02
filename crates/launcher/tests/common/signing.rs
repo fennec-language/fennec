@@ -41,6 +41,15 @@ pub(crate) fn made_key() -> Result<(Ed25519KeyPair, PublicKey), String> {
     Ok((pair, public))
 }
 
+/// The public key of `pair` as a line of an OpenSSH public key file.
+#[cfg_attr(not(test), expect(dead_code, reason = "the dry run revokes no key"))]
+pub(crate) fn line_of(pair: &Ed25519KeyPair) -> String {
+    let mut blob = Vec::new();
+    put(&mut blob, b"ssh-ed25519");
+    put(&mut blob, pair.public_key().as_ref());
+    format!("ssh-ed25519 {} test", base64(&blob))
+}
+
 /// A signature as `ssh-keygen -Y sign` makes one.
 pub(crate) fn sign(pair: &Ed25519KeyPair, namespace: &str, message: &[u8]) -> String {
     let mut public = Vec::new();

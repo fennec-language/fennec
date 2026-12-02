@@ -521,7 +521,9 @@ def sent_while_open(answer: int) fails Closed:
 ## A listener, of a channel to `.Every`, held so it stops listening when the last copy of it
 ## goes: a loop's generator, however the loop ends, by `break`, `return`, a failure, a crash or a
 ## stop of its task, or the last copy of an inbox, in whatever task. A channel that lives as long
-## as a server so keeps nothing for a loop or an inbox that's over (#2920).
+## as a server so keeps nothing for a loop or an inbox that's over (#2920). Declared `shared`, as
+## a program no longer can, until lowering takes a std struct holding a `shared` value with no
+## extra check round (#2991).
 shared Kept:
     listener: int
 

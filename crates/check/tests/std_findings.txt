@@ -1,6 +1,7 @@
 # What the checker finds in the standard library that a program would be told, by file and
 # message, held by crates/check/tests/typed.rs: fix one and it leaves this list, which only
 # shrinks. Written with FENNEC_PIN_OUTPUTS=1.
+concurrent.fen: `shared Kept:` is gone: a type is declared with `struct`, and `shared` goes where a value is shared
 crypto.fen: `equal` takes a str or bytes, but this is a T
 crypto.fen: `equal` takes a str or bytes, but this is a T
 net.fen: `_ =` would drop this failure

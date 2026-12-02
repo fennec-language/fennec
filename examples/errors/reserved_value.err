@@ -1,4 +1,4 @@
-error: `extern` is reserved: Fennec code has no `unsafe` or `extern`
+error: `extern` is reserved: Fennec code has no `extern` or `unsafe`
  --> examples/errors/reserved_value.fen:2:18
   |
 2 |     stdout.print(extern)

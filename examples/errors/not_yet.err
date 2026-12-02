@@ -1,4 +1,4 @@
-error: `unsafe` is reserved: Fennec code has no `unsafe` or `extern`
+error: `unsafe` is reserved: Fennec code has no `extern` or `unsafe`
  --> examples/errors/not_yet.fen:2:5
   |
 2 |     unsafe("call C directly"):

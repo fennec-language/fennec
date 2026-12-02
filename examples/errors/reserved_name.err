@@ -1,4 +1,4 @@
-error: `unsafe` is reserved: Fennec code has no `unsafe` or `extern`
+error: `unsafe` is reserved: Fennec code has no `extern` or `unsafe`
  --> examples/errors/reserved_name.fen:1:11
   |
 1 | def greet(unsafe: str):

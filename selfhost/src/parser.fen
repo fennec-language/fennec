@@ -301,7 +301,7 @@ struct Parser:
 
     def reserved(self, word: str) -> Diagnostic:
         return Diagnostic(
-            message=f"`{word}` is reserved: Fennec code has no `unsafe` or `extern`",
+            message=f"`{word}` is reserved: Fennec code has no `extern` or `unsafe`",
             span=self.span(),
             help="Fennec reaches C only through std and first-party kits",
         )

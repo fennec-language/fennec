@@ -398,6 +398,28 @@ fn a_quick_edit_keeps_what_other_files_show_and_lints_the_edited_one() {
     assert_eq!(codes(for_file(&published, "combat.fen").unwrap()), ["needless-pass"], "still kept");
 }
 
+/// While a file doesn't parse, as most of the time while typing, a request about another file of
+/// the kit is answered from the last time all of them parsed, and so is the broken file's outline
+/// (#3002). Hover, definition and the outline answered nothing anywhere in the kit.
+#[test]
+fn a_file_that_doesnt_parse_leaves_the_rest_of_the_kit_answered() {
+    let mut editor = Editor::new("unparsed").unwrap();
+    editor.open("src/combat.fen", COMBAT);
+    editor.open("src/main.fen", MAIN);
+    editor.change("src/main.fen", &MAIN.replace("    damage = hit(fighter, 3)\n", "    damage = \n"));
+    let hover = editor.at("textDocument/hover", "src/combat.fen", COMBAT, "hit(", 1);
+    let shown = hover.at(&["contents", "value"]).and_then(Json::as_str).unwrap_or("nothing");
+    assert!(shown.contains("def hit("), "{shown}");
+    let defined = editor.at("textDocument/definition", "src/combat.fen", COMBAT, "fighter.health", 1);
+    assert!(defined.as_array().is_some_and(|found| !found.is_empty()), "{defined:?}");
+    let params =
+        Json::object([("textDocument", Json::object([("uri", Json::string(editor.uri("src/main.fen")))]))]);
+    let outline = editor.request("textDocument/documentSymbol", params);
+    let names: Vec<&str> =
+        outline.as_array().unwrap_or(&[]).iter().filter_map(|symbol| symbol.get("name")?.as_str()).collect();
+    assert!(names.contains(&"main"), "{outline:?}");
+}
+
 #[test]
 fn definitions_of_functions_locals_members_and_constants() {
     let mut editor = Editor::new("definitions").unwrap();

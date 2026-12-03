@@ -246,6 +246,12 @@ export def channel_new_every(size: int) -> int
 @intrinsic
 export def channel_listen(channel: int, drop_oldest: bool) -> int
 
+## Has the `shared` value `kept` stop listener `listener` listening when its last copy goes, on
+## whatever thread, letting go of what its channel keeps for it. Of a channel to one receiver, the
+## channel's own number, that does nothing; nor for a listener let go of already or a channel freed.
+@intrinsic
+export def channel_keep_listener[T](kept: T, listener: int)
+
 ## Sends `message` on channel `channel`, waiting while it's full, for at most `timeout_ns`, or as
 ## long as it takes when that's -1. 0 is sent, 1 closed and 2 timed out.
 @intrinsic

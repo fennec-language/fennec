@@ -4,4 +4,4 @@ error: Fennec doesn't have `raise`
 2 |     raise ValueError("no")
   |     ^^^^^
   |
-  = help: Fennec has no exceptions: write `fail SomeError(...)`, which returns the error
+  = help: Fennec has no exceptions: `fail ValueError(why="no")` returns an error, where `ValueError` is declared as `error ValueError:` with a field `why: str`

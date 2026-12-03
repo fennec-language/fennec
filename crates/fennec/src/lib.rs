@@ -369,7 +369,7 @@ fn command() -> ExitCode {
         ["new", path] => new(path),
         [which @ ("update" | "fetch"), rest @ ..] => dependencies::named(which, rest),
         ["init"] => init(),
-        ["fmt", rest @ ..] => fmt::fmt(rest),
+        ["fmt", rest @ ..] => fmt_on_big_stack(rest),
         [which @ ("lint" | "check"), rest @ ..] => checking_command(which, rest),
         ["fix"] => fix::fix(".", false),
         ["fix", "--migrate"] => fix::fix(".", true),
@@ -617,6 +617,13 @@ fn reference(check: bool) -> ExitCode {
 fn on_big_stack(command: fn(&str) -> ExitCode, path: &str) -> ExitCode {
     let path = path.to_owned();
     big_stack(move || command(&path))
+}
+
+/// `fennec fmt`, on the big stack, as the formatter recurses for each bracket and block, as
+/// checking does.
+fn fmt_on_big_stack(args: &[&str]) -> ExitCode {
+    let args: Vec<String> = args.iter().map(|arg| (*arg).to_owned()).collect();
+    big_stack(move || fmt::fmt(&args.iter().map(String::as_str).collect::<Vec<_>>()))
 }
 
 /// `fennec test [--all] [--real] [--verbose] [path]`, on a big stack for the checker.

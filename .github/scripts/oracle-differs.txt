@@ -48,6 +48,3 @@ tests/fennec__llvm_stdlib__a_loop_over_a_split_makes_no_list.fen | splitting by 
 tests/fennec__llvm_stdlib__a_part_of_a_split_is_found_with_no_list_made-2.fen | splitting by empty text, as above
 tests/fennec__llvm_stdlib__a_split_reads_its_text_and_separator_however_they_are_held-2.fen | splitting by empty text, as above
 tests/ir__eval__a_loop_over_a_split_is_worked_out_a_part_at_a_time.fen | splitting by empty text, as above
-
-# Not compared at all.
-tests/fennec__llvm_memory__a_program_that_runs_out_of_memory_says_so_after_what_it_printed.fen | held back: it's made to run out of memory, and the oracle has no budget on what it holds, so it takes the oracle past 4 GB

@@ -4,4 +4,5 @@ error: Fennec doesn't have `try`
 3 |     try:
   |     ^^^
   |
-  = help: a failure is handled at the call: pass it up with `?`, or put `except` after the call, as `x = f() except why:`
+  = help: a failure is handled at the call. Here: `count = int.parse(text) except InvalidValue(): 0`
+  = change: write `count = int.parse(text) except InvalidValue(): 0`

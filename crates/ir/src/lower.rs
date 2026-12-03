@@ -118,9 +118,7 @@ fn lower_from(
         generators: those_where(&every, |def| fuse::has_yield(&def.body)),
         mut_forms: those_where(&every, |def| def.name == "[]mut"),
         intrinsics: every.iter().filter(|(_, def)| is_intrinsic(def)).map(|(key, _)| key.clone()).collect(),
-        words_in_fields: those_where(&every, |def| def.name == "message" && returns_own_field(def))
-            .into_keys()
-            .collect(),
+        words_in_fields: words_in_fields(&every),
         options,
     };
     let mut program = Program::default();
@@ -213,6 +211,11 @@ fn those_where<'a>(
     keep: impl Fn(&FnDef) -> bool,
 ) -> HashMap<String, &'a FnDef> {
     every.iter().filter(|(_, def)| keep(def)).map(|(key, def)| (key.clone(), *def)).collect()
+}
+
+/// The `def message` methods that are `return self.<field>` (`Context::words_in_fields`).
+fn words_in_fields(every: &HashMap<String, &FnDef>) -> HashSet<String> {
+    those_where(every, |def| def.name == "message" && returns_own_field(def)).into_keys().collect()
 }
 
 /// Whether a method is only `return self.<field>`, as an error's `def message` whose words are one

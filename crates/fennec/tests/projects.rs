@@ -200,10 +200,11 @@ fn kit_toml_says_what_is_wrong_with_a_dependency() {
     );
 }
 
-/// What kit.toml with `tail` after its own keys is told, each message with its help.
+/// What kit.toml with `tail` after its own keys is told, each message with its help: nothing, if it
+/// reads.
 fn told(tail: &str) -> Vec<(String, String)> {
     let text = format!("name = \"arena\"\nversion = \"0.1.0\"\nfennec = \"0.0.1\"\n{tail}");
-    let errors = fennec_kit::Manifest::parse(&text).unwrap_err();
+    let errors = fennec_kit::Manifest::parse(&text).err().unwrap_or_default();
     errors.into_iter().map(|error| (error.message, error.help.unwrap_or_default())).collect()
 }
 

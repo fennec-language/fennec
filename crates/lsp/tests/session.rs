@@ -523,6 +523,38 @@ fn hovers_on_methods_written_in_rust_show_their_signatures() {
     );
 }
 
+/// A value named like one of std's modules, as `fs: Fs` usually is, is a value: a hover on its
+/// method shows what its type declares, and going to it goes there. It was taken for the module,
+/// whose functions have no `read_text_if_present`, so a hover showed nothing and going to it went
+/// nowhere. A module's own function, as `json.dumps`, is still found as one.
+#[test]
+fn a_value_named_like_a_std_module_shows_its_types_method() {
+    let mut editor = Editor::new("value-named-like-a-module").unwrap();
+    let text = "from std import json\n\ndef main(stdout: Stdout, fs: Fs):\n    text = fs.read_text_if_present(\"notes.txt\") except why:\n        stdout.print(f\"couldn't read it: {why}\")\n        return\n    stdout.print(text, json.dumps(1))\n";
+    editor.open("src/main.fen", text);
+    let hover = editor.at("textDocument/hover", "src/main.fen", text, "read_text_if_present", 0);
+    let shown = hover.at(&["contents", "value"]).and_then(Json::as_str).unwrap_or("nothing");
+    assert!(
+        shown.starts_with("```fennec\ndef read_text_if_present(self, path: str) -> str? fails IoError")
+            && shown.contains("The text at `path`, or `None` when nothing is there"),
+        "{shown}"
+    );
+    for (needle, file, declared) in [
+        ("read_text_if_present", "/fs.fen", "    def read_text_if_present(self, path: str)"),
+        ("dumps(1)", "/json.fen", "export def dumps["),
+    ] {
+        let found = editor.at("textDocument/definition", "src/main.fen", text, needle, 0);
+        let first = found.as_array().and_then(|found| found.first());
+        assert!(first.is_some(), "{needle}: {found:?}");
+        let found = first.unwrap();
+        let uri = found.get("uri").and_then(Json::as_str).unwrap();
+        assert!(uri.ends_with(file), "{needle}: {uri}");
+        let copy = std::fs::read_to_string(fennec_lsp::path_of(uri).unwrap()).unwrap();
+        let line = copy.lines().nth(line_of(found)).unwrap();
+        assert!(line.starts_with(declared), "{needle}: {line}");
+    }
+}
+
 #[test]
 fn formatting_rewrites_the_whole_document() {
     let mut editor = Editor::new("formatting").unwrap();

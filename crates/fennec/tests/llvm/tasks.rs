@@ -2364,7 +2364,10 @@ fn a_deep_key_missing_in_a_task_crashes_only_the_task_saying_what_is_missing() -
     // The dict's failure names what's missing, all 20,000 levels of it.
     let failures: Vec<&str> = said.lines().filter(|line| line.starts_with("error: ")).collect();
     let [dict] = failures[..] else { panic!("{start}") };
-    assert!(dict.starts_with("error: the dict has no key Node(n=20000, kids=[Node(n=19999"), "{start}");
+    assert!(
+        dict.starts_with("error: a task crashed: the dict has no key Node(n=20000, kids=[Node(n=19999"),
+        "{start}"
+    );
     assert!(dict.contains("Node(n=-1, kids=[])"), "the key's last level is named too");
     std::fs::remove_dir_all(&dir)?;
     Ok(())

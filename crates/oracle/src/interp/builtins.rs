@@ -516,7 +516,7 @@ impl Interp {
         }
         match best {
             Some((_, item)) => Ok(item),
-            None => crash(format!("`{}` of nothing", if most { "max" } else { "min" }), expr.span),
+            None => crash(format!("`{}` of an empty list", if most { "max" } else { "min" }), expr.span),
         }
     }
 

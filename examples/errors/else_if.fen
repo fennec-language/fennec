@@ -1,0 +1,6 @@
+def main(stdout: Stdout):
+    n = 2
+    if n > 3:
+        stdout.print("big")
+    else if n > 1:
+        stdout.print("some")

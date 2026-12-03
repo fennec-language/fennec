@@ -16,7 +16,7 @@ A switch is for something permanent: an option a user or CI sets, or the way `fe
 - `FENNEC_LINKED_AS`: the name the launcher runs a linked build as, which it tells that build when it hands it `fennec new`. Set to `dev`, the new kit asks for `dev` rather than the build's version, of which there's no release to run.
 - `FENNEC_STATIC`: `0` links a built program against the system's libc in place of musl.
 - `FENNEC_THREADS`: how many workers a program's pool has; the number of cores by default. At most 256: asking for more makes 256 and says so on standard error, once. A pool the system won't give the program, as when it has run out of open files, is said once too, and `parallel` then runs its ranges one after another. A worker past the first that the system won't start stops the program, saying how many started and to ask for no more than that.
-- `FENNEC_THREADS_RUNTIME`: `0` or `1` picks the plain runtime or the one with threads, in place of what the program needs.
+- `FENNEC_THREADS_RUNTIME`: `0` or `1` picks the plain runtime or the one with threads, in place of what the program needs. A program that serves or launches a task needs the one with threads, and is refused without it; `0` has a server take its connections one at a time instead.
 - `FENNEC_NO_CACHE`: build without the cache, and run every test rather than reusing results.
 - `FENNEC_TOOLCHAIN_STORE`: the toolchain's store, which every home reads the standard library's parse and the runtime libraries' stamps from, in place of `fennec-store` beside `fennec`; empty turns it off. See [store.md](store.md).
 - `FENNEC_NO_DAEMON`: never start or use the daemon. `fennec build`, `fennec run` and `fennec test` then do their work in their own process, as they do whenever `CI` is set.
@@ -74,7 +74,7 @@ A switch is for something permanent: an option a user or CI sets, or the way `fe
 - `FENNEC_CHECK_SIGNS`: `1` has a build work out which ints can't be negative a second way, walking every function round after round as it did before the worklist, and stop if the two differ. What's proven there leaves bounds checks out, so this checks the worklist on a program a test doesn't have.
 - `FENNEC_CACHE_AUDIT`: `1` has a dev build write each unit it uses again from the last build anyway, and fail if it doesn't come out as it was kept: its text, what it shares, every kind it asks the layouts for, in order, and every read it makes of the whole program. For a test to check that a unit is only used again when it would come out the same.
 - `FENNEC_LIVE_REPORT`: a program writes the runtime's live counts to this file as it ends.
-- `FENNEC_HASH_SEED`: a fixed seed for dict hashing, so a run's order repeats. `fennec test` sets it.
+- `FENNEC_HASH_SEED`: a fixed seed for dict hashing, so a run's order repeats. `fennec test` sets it, and a recorded or replayed run has seed 0. It fixes only the fast hash: a dict whose keys collide under it hashes them with a key that is random in every run.
 - `FENNEC_GATE_LOCK`: the lock file the pre-push hook takes, so the landing script's test can use its own.
 - `FENNEC_DOCKER_CONTEXT`: the Docker context the gate's Linux check runs in, in place of `colima-fennec`, Fennec's own VM. See [landing.md](landing.md).
 - `FENNEC_LINUX_CHECK_HELD`: set by the gate's Linux check for itself, run again under its lock: the lock's file descriptor.
@@ -86,8 +86,8 @@ A switch is for something permanent: an option a user or CI sets, or the way `fe
 ## Between `fennec` and the programs it builds
 
 - `FENNEC_COUNTS`: the program says, as it ends, what it allocated, copied and wrote, and what it still held: `live` blocks, and `left_in_tables`, blocks a `shared` value's table held that nothing in it reached when it went. `fennec dev copies` sets it.
-- `FENNEC_RECORD`: the program records its inputs to this file, for `fennec run --record`. On Unix `fennec` makes the file for its owner alone to read and write, since it holds what the run read, secrets and the environment included, in the clear.
-- `FENNEC_REPLAY`: the program replays the inputs recorded in this file, for `fennec replay`.
+- `FENNEC_RECORD`: the program records its inputs to this file, for `fennec run --record`. On Unix `fennec` makes the file for its owner alone to read and write, since it holds what the run read, secrets and the environment included, in the clear. The program records only into a file `fennec run --record` started, never through a link, and on Unix only into one that is its user's own and that no one else may read or change.
+- `FENNEC_REPLAY`: the program replays the inputs recorded in this file, for `fennec replay`. It must be a regular file of at most 4 GiB, whose header (the program's path and arguments) is at most 4 MiB.
 - `FENNEC_RUN_AS`: the name `fennec run` gives the program it runs.
 - `FENNEC_TESTS_REAL`: a test binary uses real capabilities, for `fennec test --real`.
 - `FENNEC_REAL_TEST_LIMIT`: how many seconds a test run by `fennec test --real` may go before it's stopped and fails, saying why it likely didn't end; a minute when it's not set. Its tests set it to a second.

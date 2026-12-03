@@ -598,7 +598,8 @@ mod deps {
     }
 
     /// A kit's dependencies' dependencies are pinned in its kit.lock too, and a kit from a path
-    /// isn't pinned at all. Two different kits under one name are an error.
+    /// isn't pinned at all. Two different kits under one name are an error, which names the kit
+    /// that names each.
     #[test]
     fn dependencies_of_dependencies_are_pinned_and_a_name_means_one_kit() {
         let dir = folder("deeper");
@@ -630,7 +631,8 @@ mod deps {
         let second = commit(&physics, &[("src/lib.fen", "")]);
         write(&tools.join("kit.toml"), &kit_toml("tools", &from_git("physics", &physics, &second)));
         let said = kits.update(&root).unwrap_err();
-        assert!(said.contains("two kits are named `physics`"), "{said}");
+        assert!(said.contains("two kits are named `physics`: `shapes` names one from "), "{said}");
+        assert!(said.contains(", and `tools` names one from "), "{said}");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

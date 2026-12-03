@@ -1,0 +1,18 @@
+# mimalloc for the Rust twins, the allocator Fennec's programs use (#2934): `fennec-bench` builds
+# this once with the twins' own optimization, and each twin links its `mimalloc`. Not part of the
+# workspace, as the parallel and real-world twins' projects aren't, and pinned to the runtime's
+# own versions, so the two sides allocate through the same code.
+[package]
+name = "fennec-twin-alloc"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[lib]
+path = "lib.rs"
+
+[dependencies]
+mimalloc = { version = "=0.1.52", default-features = false }
+libmimalloc-sys = { version = "=0.1.49", default-features = false }

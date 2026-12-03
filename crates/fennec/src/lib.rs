@@ -666,7 +666,12 @@ fn new(path: &str) -> ExitCode {
     match fennec_kit::create(std::path::Path::new(path)) {
         Ok(name) => {
             println!("🦊 made the kit `{name}` in {path}");
+            let folder = std::path::Path::new(path).file_name().map(|folder| folder.to_string_lossy());
+            if folder.is_some_and(|folder| folder != name) {
+                println!("   a kit's name is lowercase, with `_` where the folder's has `-`");
+            }
             println!("   run it with: cd {path} && fennec run");
+            println!("   test it with: fennec test");
             ExitCode::SUCCESS
         }
         Err(message) => {

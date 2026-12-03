@@ -826,8 +826,11 @@ impl Launcher {
     /// `PROGRAMS`. Only the launcher installed in Fennec's folder, in `bin`, replaces itself, and
     /// only with a release newer than it that two of the release keys signed. Each program is
     /// written beside where it goes and moved there, so each is the old one or the new one, never
-    /// part of one; `fennec` goes last, so one stopped halfway is still the old launcher, and the
-    /// next `self update` does it all again. Gives back what changed.
+    /// part of one. `fennec-setup` goes last: it's what runs `self update`, and its version is what
+    /// says the launcher is the newest already, so until it's in place the launcher is still the
+    /// old one, and the next `self update` does it all again. With it first, one stopped after it
+    /// and before `fennec` said "already" for good, and never put the new `fennec` in. Gives back
+    /// what changed.
     ///
     /// # Errors
     ///
@@ -894,10 +897,13 @@ impl Launcher {
         let entries = unpacked(archive, &bytes, &programs.each_ref().map(String::as_str))?;
         let partial = bin.join(format!(".update.{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&partial);
+        // `fennec-setup` last: see above.
+        let setup = &programs[1];
         let placed = unpack::write(&entries, &partial).and_then(|()| {
             programs
                 .iter()
-                .rev()
+                .filter(|program| *program != setup)
+                .chain(std::iter::once(setup))
                 .try_for_each(|program| put_in_place(&partial.join(program), &bin.join(program)))
         });
         let _ = std::fs::remove_dir_all(&partial);

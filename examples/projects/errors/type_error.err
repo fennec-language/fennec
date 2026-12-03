@@ -4,4 +4,5 @@ error: can't use `+` on an int and a str
 2 |     return sum(scores) + "points"
   |            ^^^^^^^^^^^^^^^^^^^^^^
   |
-  = help: join text with an f-string, as `f"{name}{count}"`
+  = help: write it as an f-string: `f"{sum(scores)}points"`
+  = change: write `f"{sum(scores)}points"`

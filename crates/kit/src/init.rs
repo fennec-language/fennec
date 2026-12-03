@@ -82,7 +82,7 @@ fn new_kit(dir: &Path) -> Result<String, String> {
 }
 
 /// The kit name a folder's name gives: `My-Game` is the kit `my_game`.
-fn kit_name(folder: &str) -> Option<String> {
+pub(crate) fn kit_name(folder: &str) -> Option<String> {
     let name = folder.to_lowercase().replace('-', "_");
     valid_name(&name).then_some(name)
 }

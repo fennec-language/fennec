@@ -48,12 +48,7 @@ fn optionals_are_checked_before_use() {
         ]
     );
     let help = helps(&format!("{FIND}\ndef f():\n    find('a').name\n"));
-    assert_eq!(
-        help,
-        [
-            "end the chain with `else` and a default, like `x.name else \"\"`, or check with `if x is None:` first"
-        ]
-    );
+    assert_eq!(help, ["end it with `else` and a default, as `find(\"a\").name else \"\"`"]);
 }
 
 #[test]

@@ -13,7 +13,8 @@ export error IoError:
     PermissionDenied(path: str, reason: str)
     ## Something is at the path already.
     AlreadyExists(path: str)
-    ## Any other failure, said in words.
+    ## Any other failure, said in words. A call on a path starts them with the path in quotes, as
+    ## `"notes": the disk is full`, so every failure of one names its path.
     Other(reason: str)
 
     ## What went wrong, in words, with the path it was at in quotes, as plain text for whoever

@@ -56,20 +56,29 @@ fn failing<T>(case: &str, reason: &str, span: Span) -> Run<T> {
     Err(Flow::Fail(io_error(case, "", reason), span))
 }
 
-/// What a method of an `Fs` gave, with `path`, as the program wrote it, in an `IoError` that
-/// holds a path and doesn't have one yet, as the runtime fills it once the work is done.
+/// What a method of an `Fs` gave, with `path`, as the program wrote it, in its `IoError`, as the
+/// runtime puts it in once the work is done: in the `path` of a case that holds one and doesn't
+/// have it yet, and at the start of an `Other`'s words, in quotes: `"notes": the disk is full`.
 fn at_path<T>(run: Run<T>, path: &str) -> Run<T> {
     match run {
-        Err(Flow::Fail(Value::Instance(error), span))
-            if error.ty == "IoError"
-                && matches!(error.field("path"), Some(Value::Str(held)) if held.as_str().is_empty()) =>
-        {
+        Err(Flow::Fail(Value::Instance(error), span)) if error.ty == "IoError" && !path.is_empty() => {
+            let (field, given) = match error.field("path") {
+                Some(Value::Str(held)) if held.as_str().is_empty() => ("path", path.to_owned()),
+                // A path holding a NUL is refused in words that name it already: the runtime
+                // refuses it before the work, and puts no path in.
+                None => match error.field("reason") {
+                    Some(Value::Str(reason)) if !reason.as_str().ends_with(NUL_REFUSED) => {
+                        ("reason", format!("\"{path}\": {}", reason.as_str()))
+                    }
+                    _ => return Err(Flow::Fail(Value::Instance(error), span)),
+                },
+                _ => return Err(Flow::Fail(Value::Instance(error), span)),
+            };
             let fields = error
                 .fields
                 .iter()
                 .map(|(name, value)| {
-                    let value =
-                        if name == "path" { Value::Str(Text::from(path.to_owned())) } else { value.clone() };
+                    let value = if name == field { Value::Str(Text::from(given.clone())) } else { value.clone() };
                     (name.clone(), value)
                 })
                 .collect();
@@ -367,17 +376,15 @@ impl Interp {
         span: Span,
     ) -> Run<i64> {
         let whither = self.whither(reach, method, path, span)?;
-        let shown = match &whither {
-            Whither::Whole(text) if create && text.ends_with('/') => {
-                return unsupported("making a file at a path that ends with `/`");
-            }
-            Whither::Whole(text) => text.clone(),
-            Whither::Beneath(_, inside) if inside.is_empty() => ".".to_owned(),
-            Whither::Beneath(_, inside) => inside.join("/"),
-        };
+        if let Whither::Whole(text) = &whither
+            && create
+            && text.ends_with('/')
+        {
+            return unsupported("making a file at a path that ends with `/`");
+        }
         self.disk(span, |disk| {
             let reached = reached(disk, &whither)?;
-            if create { disk.create(reached, &shown) } else { disk.open_file(reached) }
+            if create { disk.create(reached) } else { disk.open_file(reached) }
         })
     }
 
@@ -482,5 +489,8 @@ fn holding_nul(text: &str, span: Span) -> Run<()> {
     if text.chars().count() > 80 {
         shown.push('…');
     }
-    failing("Other", &format!("`{shown}` can't be a path: it holds a NUL"), span)
+    failing("Other", &format!("\"{shown}\"{NUL_REFUSED}"), span)
 }
+
+/// How a path holding a NUL is refused, after the path.
+const NUL_REFUSED: &str = " can't be a path: it holds a NUL";

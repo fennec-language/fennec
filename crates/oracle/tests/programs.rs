@@ -6245,13 +6245,13 @@ fn the_file_system_fails_with_the_case_and_the_words_the_runtime_gives() {
         "
         ),
         "IoError.NotFound(path=\"missing.txt\")\n\
-         IoError.Other(reason=\"it's a folder, not a file\")\n\
-         IoError.Other(reason=\"it's a folder, not a file\")\n\
+         IoError.Other(reason=\"\\\"folder\\\": it's a folder, not a file\")\n\
+         IoError.Other(reason=\"\\\"folder\\\": it's a folder, not a file\")\n\
          IoError.NotFound(path=\"missing\")\n\
-         IoError.Other(reason=\"the folder isn't empty\")\n\
+         IoError.Other(reason=\"\\\"folder\\\": the folder isn't empty\")\n\
          IoError.AlreadyExists(path=\"note.txt\")\n\
          IoError.Other(reason=\"this file was opened to read, not to write\")\n\
-         IoError.Other(reason=\"`a\\\\0b` can't be a path: it holds a NUL\")\n",
+         IoError.Other(reason=\"\\\"a\\\\0b\\\" can't be a path: it holds a NUL\")\n",
     );
 }
 
@@ -6269,7 +6269,9 @@ fn a_path_through_a_file_fails_as_not_a_folder() {
             stdout.print(why(() => fs.list_dir('note.txt')?))
         "
         ),
-        &"IoError.Other(reason=\"part of the path is a file, not a folder\")\n".repeat(3),
+        "IoError.Other(reason=\"\\\"note.txt/x\\\": part of the path is a file, not a folder\")\n\
+         IoError.Other(reason=\"\\\"note.txt/x\\\": part of the path is a file, not a folder\")\n\
+         IoError.Other(reason=\"\\\"note.txt\\\": part of the path is a file, not a folder\")\n",
     );
 }
 
@@ -6306,7 +6308,7 @@ fn a_narrowed_fs_reaches_only_its_folder_and_a_read_only_one_changes_nothing() {
          \"other\": it's outside what this Fs can reach\n\
          nothing is at \"missing/x\"\n\
          {} \"saves/new.txt\": this Fs only reads, so it can't change it\n\
-         `saves/a\\0b` can't be a path: it holds a NUL\n",
+         \"saves/a\\0b\" can't be a path: it holds a NUL\n",
     );
 }
 

@@ -300,7 +300,7 @@ fn create(path: &str, durable: bool) -> Value {
     let made = blocking(move || {
         let target = through_links(&given).map_err(Fail::from)?;
         if !replaceable(&target) {
-            return Err(Fail::from(format!("`{}` isn't a file that can be replaced", target.display())));
+            return Err(not_replaceable(&given, &target));
         }
         left::clear(folder_of(&target));
         let (file, temporary) = new_beside(&target).map_err(Fail::from)?;
@@ -1294,16 +1294,22 @@ fn write_whole_beneath(
     put_whole(file, &written, data, durable)
 }
 
+/// The failure for a path `create` can't make a file at, as a folder there: `target`, where its
+/// links lead, is named only when it isn't the path itself, which the failure's start names.
+fn not_replaceable(given: &Path, target: &Path) -> Fail {
+    if given == target {
+        return Fail::from("it isn't a file that can be replaced".to_owned());
+    }
+    Fail::from(format!("it leads to \"{}\", which isn't a file that can be replaced", target.display()))
+}
+
 /// [`create`], beneath `folder`: a new file beside `at` to write, which takes its place by name
 /// beneath the folder when its block ends.
 fn create_beneath(root: PathBuf, folder: Arc<cap_std::fs::Dir>, at: PathBuf, durable: bool) -> Value {
     let made = blocking(move || {
         let place = written_at(&folder, &at).map_err(Fail::from)?;
         if !place.replaceable() {
-            return Err(Fail::from(format!(
-                "`{}` isn't a file that can be replaced",
-                place.target.display()
-            )));
+            return Err(not_replaceable(&at, &place.target));
         }
         left::clear_beneath(&place.here, root.join(folder_of(&place.target)));
         let (file, temporary) = place.new_beside().map_err(Fail::from)?;
@@ -1544,6 +1550,11 @@ impl Fail {
         Self { case: "NotFound", path: path.to_owned(), reason: String::new() }
     }
 
+    /// Something is at `path` already.
+    pub(crate) fn already_exists(path: &str) -> Self {
+        Self { case: "AlreadyExists", path: path.to_owned(), reason: String::new() }
+    }
+
     /// A narrowed `Fs` won't let the program do that at `path`, for `reason`.
     pub(crate) fn permission_denied(path: &str, reason: String) -> Self {
         Self { case: "PermissionDenied", path: path.to_owned(), reason }
@@ -1587,20 +1598,28 @@ impl From<std::io::Error> for Fail {
 }
 
 /// What a method of the file system gave, with the path the program gave it, the first of `args`,
-/// in a failure that holds one and doesn't have it yet. The work below a method doesn't know the
-/// path as the program wrote it, only as the system was given it, so it's filled in here, once.
+/// in its failure. The work below a method doesn't know the path as the program wrote it, only as
+/// the system was given it, so it's put in here, once: in the `path` of a case that holds one and
+/// doesn't have it yet, and at the start of an `Other`'s words, in quotes, as `PermissionDenied`'s
+/// message has it, so every failure of a call on a path names it: `"notes": the disk is full`.
 pub(crate) fn at_path(done: Value, args: &[Value]) -> Value {
     let (Value::Err(failure), Some(Value::Str(path))) = (&done, args.first()) else { return done };
     let Value::Instance(error) = failure.as_ref() else { return done };
-    let unfilled = error.type_name.as_ref() == "IoError"
-        && matches!(error.field("path"), Some(Value::Str(held)) if held.is_empty());
-    if !unfilled {
+    if error.type_name.as_ref() != "IoError" || path.is_empty() {
         return done;
     }
+    let (field, value) = match error.field("path") {
+        Some(Value::Str(held)) if held.is_empty() => ("path", Value::Str(path.clone())),
+        None => match error.field("reason") {
+            Some(Value::Str(reason)) => ("reason", Value::str(&format!("\"{path}\": {reason}"))),
+            _ => return done,
+        },
+        _ => return done,
+    };
     let mut filled = error.as_ref().clone();
-    for (name, value) in &mut filled.fields {
-        if name.as_ref() == "path" {
-            *value = Value::Str(path.clone());
+    for (name, held) in &mut filled.fields {
+        if name.as_ref() == field {
+            *held = value.clone();
         }
     }
     Value::Err(Rc::new(Value::Instance(Rc::new(filled))))
@@ -1618,7 +1637,7 @@ pub(crate) fn holding_nul(args: &[Value]) -> Option<Value> {
             if text.chars().count() > 80 {
                 shown.push('…');
             }
-            Some(io_error(&format!("`{shown}` can't be a path: it holds a NUL")))
+            Some(io_error(&format!("\"{shown}\" can't be a path: it holds a NUL")))
         }
         _ => None,
     })
@@ -1759,7 +1778,9 @@ mod tests {
         for read in ["read_text", "read_bytes", "_open"] {
             let folder = Value::str(&std::env::temp_dir().to_string_lossy());
             let shown = crate::format::repr(&real_fs(read, &[folder], Span::default()).unwrap());
-            assert!(shown.contains("reason=\"it's a folder, not a file\""), "{read}: {shown}");
+            // Its words start with the path, in quotes.
+            let named = shown.contains("reason=\"\\\"") && shown.contains("\\\": it's a folder, not a file\"");
+            assert!(named, "{read}: {shown}");
         }
         let binary = std::io::read_to_string(&[0xFF, 0xFE][..]).expect_err("it isn't text");
         assert_eq!(Fail::from(binary).reason, "the file isn't UTF-8 text");
@@ -1827,20 +1848,25 @@ mod tests {
             "PermissionDenied(path={}, reason=\"the system won't allow it\")",
             crate::format::repr(&path)
         );
-        // Each error, as the `IoError` case and words a program is given.
+        // Each error, as the `IoError` case and words a program is given, an `Other`'s starting
+        // with the path.
+        let other = |words: &str| {
+            let reason = Value::str(&format!("\"{}\": {words}", target.to_string_lossy()));
+            format!("Other(reason={})", crate::format::repr(&reason))
+        };
         for (rule, said) in [
-            ("create:1:nospace", "Other(reason=\"the disk is full\")"),
-            ("write:1:quota", "Other(reason=\"the disk space allowed is used up\")"),
-            ("write:1:readonly", "Other(reason=\"the disk can't be written to\")"),
-            ("write:1:denied", denied.as_str()),
-            ("write:1:nospace:2", "Other(reason=\"the disk is full\")"),
-            ("write:1:toolarge:100", "Other(reason=\"the file is too big for the system\")"),
-            ("sync:1:readonly", "Other(reason=\"the disk can't be written to\")"),
-            ("rename:1:io", "Other(reason=\"the system failed: other error\")"),
+            ("create:1:nospace", other("the disk is full")),
+            ("write:1:quota", other("the disk space allowed is used up")),
+            ("write:1:readonly", other("the disk can't be written to")),
+            ("write:1:denied", denied.clone()),
+            ("write:1:nospace:2", other("the disk is full")),
+            ("write:1:toolarge:100", other("the file is too big for the system")),
+            ("sync:1:readonly", other("the disk can't be written to")),
+            ("rename:1:io", other("the system failed: other error")),
         ] {
             faults::put_in(rule);
             let written = shown("write_text", &[path.clone(), Value::str("new text")]);
-            assert!(written.contains(said), "{rule}: {written}");
+            assert!(written.contains(&said), "{rule}: {written}");
             assert_eq!(std::fs::read_to_string(&target)?, "old", "{rule}");
             assert_eq!(names(temp.path()), ["kept.txt"], "{rule}");
         }

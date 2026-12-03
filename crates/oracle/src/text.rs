@@ -55,6 +55,9 @@ pub(crate) fn quoted(text: &str) -> String {
 pub(crate) enum Number {
     Int(i64),
     Float(f64),
+    /// An `f32`: with places, the float it is, and without, the shortest text that reads back as
+    /// it, as it prints.
+    F32(f32),
 }
 
 pub(crate) fn with_spec(number: &Number, spec: &str) -> Option<String> {
@@ -74,6 +77,8 @@ pub(crate) fn with_spec(number: &Number, spec: &str) -> Option<String> {
         (Number::Float(x), "" | "f", Some(_)) if !x.is_finite() => float(*x),
         (Number::Float(x), "" | "f", Some(places)) => format!("{x:.places$}"),
         (Number::Float(x), "" | "f", None) => float(*x),
+        (Number::F32(x), "" | "f", None) => float32(*x),
+        (Number::F32(x), "" | "f", Some(_)) => return with_spec(&Number::Float(f64::from(*x)), spec),
         _ => return None,
     };
     Some(if comma { thousands(&text) } else { text })

@@ -1,0 +1,8 @@
+struct Unit:
+    health = 10
+
+def main(stdout: Stdout):
+    mut units = [Unit(), Unit()]
+    for ref unit in units:
+        unit.health -= 1
+    stdout.print(units)

@@ -369,7 +369,7 @@ fn message_of(diagnostic: &Diagnostic) -> String {
         message = format!("{message}\nhelp: {help}");
     }
     if let Some(hint) = &diagnostic.hint {
-        message = format!("{message}\nfix: {}", hint.says);
+        message = format!("{message}\nchange: {}", hint.says);
     }
     message
 }

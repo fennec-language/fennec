@@ -9,7 +9,9 @@ use std::sync::{Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 use super::*;
-use crate::embed::parallel::{parallel_map_heavy, parallel_map_waiting, parallel_reduce_waiting};
+use crate::embed::parallel::{
+    parallel_for_in_place_heavy, parallel_map_heavy, parallel_map_waiting, parallel_reduce_waiting,
+};
 use crate::embed::threads;
 
 /// A pool of `workers` of its own, for one test.
@@ -188,6 +190,52 @@ fn a_task_s_heavy_comprehension_shares_its_ranges_among_the_workers() {
     assert!(first > 0, "no other range ran while the first held its thread");
     assert_ne!(first, another, "the ranges ran on one thread");
     assert_eq!(HEAVY_LEFT.load(Ordering::SeqCst), 1, "the list is the task's and nothing else is left");
+    finish();
+}
+
+static HEAVY_LOOP_POOL: OnceLock<&'static Pool> = OnceLock::new();
+/// The list the task loops over, which is all its body captures.
+static LOOPED_OVER: AtomicI64 = AtomicI64::new(0);
+/// How many ranges were given the task's own list and ran in the task, not as a task's ranges.
+static RAN_IN_THE_TASK: AtomicI64 = AtomicI64::new(0);
+/// How many ranges ran at all.
+static LOOP_RANGES: AtomicI64 = AtomicI64::new(0);
+/// 1 once the task found nothing left after its loop.
+static HEAVY_LOOP_LEFT: AtomicI64 = AtomicI64::new(0);
+
+/// A range of a `for ref` whose body is heavy, and can't wait.
+extern "C" fn notes_where_it_ran(env: i64, _from: i64, _to: i64, _thread: i64) -> i64 {
+    LOOP_RANGES.fetch_add(1, Ordering::SeqCst);
+    if env == LOOPED_OVER.load(Ordering::SeqCst) && !threads::in_range_of_task() {
+        RAN_IN_THE_TASK.fetch_add(1, Ordering::SeqCst);
+    }
+    0
+}
+
+extern "C" fn loops_with_a_heavy_body(_env: i64, _thread: i64) -> i64 {
+    let before = live();
+    let items = list(&["one", "two", "three", "four", "five", "six", "seven", "eight"]);
+    LOOPED_OVER.store(items, Ordering::SeqCst);
+    assert_eq!(parallel_for_in_place_heavy(items, notes_where_it_ran, items), 0);
+    heap::free(items);
+    HEAVY_LOOP_LEFT.store(i64::from(live() == before), Ordering::SeqCst);
+    ENDED
+}
+
+/// A task's loop over `parallel` whose body is heavy can't wait for another of its pieces, so it
+/// runs in the task as it always has, on what the task holds: only a body that may wait goes to
+/// the pool, given a copy (#1802). For a while a heavy body went there too, which made a task's
+/// short heavy loops many times slower and fixed nothing.
+#[test]
+fn a_task_s_heavy_loop_runs_in_the_task_on_what_it_holds() {
+    begin();
+    let task = launch_on(own_pool(&HEAVY_LOOP_POOL, 2), loops_with_a_heavy_body, 0);
+    let mut failure = 0;
+    assert_eq!(launch_end(task, -1, 0, &mut failure), ENDED);
+    let ranges = LOOP_RANGES.load(Ordering::SeqCst);
+    assert!(ranges > 0, "the loop ran no ranges");
+    assert_eq!(RAN_IN_THE_TASK.load(Ordering::SeqCst), ranges, "a range read a copy, as a task's range");
+    assert_eq!(HEAVY_LOOP_LEFT.load(Ordering::SeqCst), 1, "the loop left something behind");
     finish();
 }
 

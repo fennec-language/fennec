@@ -293,6 +293,7 @@ dependencies = [
  "fennec-temp",
  "mimalloc",
  "rustix",
+ "rustls",
  "socket2",
 ]
 
@@ -343,6 +344,7 @@ version = "0.0.1"
 dependencies = [
  "fennec-blake3",
  "fennec-temp",
+ "rustix",
 ]
 
 [[package]]

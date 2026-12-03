@@ -64,6 +64,11 @@ pub(crate) fn lower(
         }
     });
     NEXT.with(|next| next.set(below_copies(written_low) - 1));
+    let generators = module.items.iter().filter_map(|item| match item {
+        Item::Function(def) if fennec_syntax::fuse::has_yield(&def.body) => Some(def.name.clone()),
+        _ => None,
+    });
+    GENERATORS.with(|names| *names.borrow_mut() = generators.collect());
     COPIES.with(|copies| copies.set(lowest));
     let mut lowering = Lowering {
         sources,
@@ -247,6 +252,9 @@ thread_local! {
     /// Each span a copy written in this round moved, and where to, in the order they moved: what
     /// the check found at the text is found at the copy too, for what's lowered later in the round.
     static MOVED: std::cell::RefCell<Vec<Move>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// The program's own top-level functions that yield: a call to one makes its generator and runs
+    /// none of its body, so where the call is doesn't change what runs first (`hoist_owning`).
+    static GENERATORS: std::cell::RefCell<BTreeSet<String>> = const { std::cell::RefCell::new(BTreeSet::new()) };
     /// Copies just made, noted in `COPIED` once it's no longer being read.
     static PENDING: std::cell::RefCell<Vec<Copied>> = const { std::cell::RefCell::new(Vec::new()) };
     /// The next span for a copy of the program's text that stays the program's, counting down
@@ -1973,24 +1981,38 @@ fn hoist_inside(value: &mut Expr, otherwise: &[Stmt], before: &mut Vec<Stmt>, ma
 }
 
 /// `hoist_inside` for `enumerate(...)` or `zip(...)` a loop goes over, keeping each `?` that's a
-/// whole argument where it is when nothing after it has to run first, so the loop owns the
-/// generator it gives. Each part before the last that has to run first is named first, in order,
-/// as `hoist_inside` does, a kept `?` among them only when what it's of holds one.
+/// whole argument where it is, so the loop owns the generator it gives: when nothing after it has
+/// to run first, or when it's a call to one of the program's generators, which runs nothing as
+/// it's made, so only its arguments have to be worked out first (#2089). Each part before the last
+/// that has to run first is named first, in order, as `hoist_inside` does, a kept `?` among them
+/// only when what it's of holds one, or its arguments when something after it runs first.
 fn hoist_owning(call: &mut Expr, otherwise: &[Stmt], before: &mut Vec<Stmt>, made: &mut usize, span: Span) {
     let whole_try = |part: &Expr| matches!(part.kind, ExprKind::Try { context: None, .. });
     let inner_holds = |part: &mut Expr| match &mut part.kind {
         ExprKind::Try { value, context: None } => holds_try(value),
         _ => false,
     };
-    // Which whole-argument `?`s stay: each with nothing after it that has to run first.
-    let mut kept = Vec::new();
+    let made_lazily = |part: &Expr| match &part.kind {
+        ExprKind::Try { value, context: None } => match &value.kind {
+            ExprKind::Call { callee, .. } => match &callee.kind {
+                ExprKind::Name(called) => GENERATORS.with(|names| names.borrow().contains(called)),
+                _ => false,
+            },
+            _ => false,
+        },
+        _ => false,
+    };
+    // Which whole-argument `?`s stay, and whether something after each has to run first.
+    let (mut kept, mut ran_after) = (Vec::new(), Vec::new());
     let mut later = false;
     for part in runs_first(call).into_iter().rev() {
-        let keep = !later && whole_try(part);
+        let keep = whole_try(part) && (!later || made_lazily(part));
+        ran_after.push(later);
         later |= if keep { inner_holds(part) } else { holds_try(part) };
         kept.push(keep);
     }
     kept.reverse();
+    ran_after.reverse();
     let places = places_first(call);
     let holding: Vec<bool> = runs_first(call)
         .into_iter()
@@ -1998,10 +2020,14 @@ fn hoist_owning(call: &mut Expr, otherwise: &[Stmt], before: &mut Vec<Stmt>, mad
         .map(|(part, keep)| if *keep { inner_holds(part) } else { holds_try(part) })
         .collect();
     let Some(last) = holding.iter().rposition(|holds| *holds) else { return };
-    let parts = runs_first(call).into_iter().zip(holding).zip(kept).zip(places);
-    for (((part, holds), keep), place) in parts.take(last + 1) {
+    let parts = runs_first(call).into_iter().zip(holding).zip(kept).zip(places).zip(ran_after);
+    for ((((part, holds), keep), place), after) in parts.take(last + 1) {
         if keep {
-            if let ExprKind::Try { value: inner, context: None } = &mut part.kind {
+            let ExprKind::Try { value: inner, context: None } = &mut part.kind else { continue };
+            if after {
+                // A generator made after what runs first: its arguments are worked out before.
+                name_arguments(inner, otherwise, before, made, span);
+            } else {
                 hoist_inside(inner, otherwise, before, made, span);
             }
         } else if holds {
@@ -2012,6 +2038,24 @@ fn hoist_owning(call: &mut Expr, otherwise: &[Stmt], before: &mut Vec<Stmt>, mad
             // The name keeps the span of what it stands for, which its type is found by.
             let name_of = Expr { kind: ExprKind::Name(held.clone()), span: part.span };
             let ran = std::mem::replace(part, name_of);
+            before.push(assign(&held, ran, false, None));
+        }
+    }
+}
+
+/// Each argument of a call that isn't written out named first, in order, its own `?`s hoisted as
+/// `hoist_inside` hoists them, so the call itself can be made later with nothing in it left to run.
+fn name_arguments(call: &mut Expr, otherwise: &[Stmt], before: &mut Vec<Stmt>, made: &mut usize, span: Span) {
+    let ExprKind::Call { args, .. } = &mut call.kind else { return };
+    for arg in args {
+        if holds_try(&mut arg.value) {
+            hoist_inside(&mut arg.value, otherwise, before, made, span);
+        }
+        if !written_out(&arg.value) && !arg.is_mut {
+            let held = format!("ran__try{}_{}", here(span).start, *made);
+            *made += 1;
+            let name_of = Expr { kind: ExprKind::Name(held.clone()), span: arg.value.span };
+            let ran = std::mem::replace(&mut arg.value, name_of);
             before.push(assign(&held, ran, false, None));
         }
     }

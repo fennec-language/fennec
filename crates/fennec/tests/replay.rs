@@ -234,6 +234,61 @@ fn a_replay_that_asks_for_other_inputs_than_its_recording_stops_naming_both() ->
     Ok(())
 }
 
+const ASKS: &str = "def main(env: Env, fs: Fs, stdout: Stdout) fails IoError:
+    stdout.print(\"REPLAY_ONE is\", env.get(\"REPLAY_ONE\") else \"unset\")
+    stdout.print(\"a.txt holds:\", fs.read_text(\"a.txt\")?)
+    fs.write_text(\"out.txt\", \"written\")?
+    stdout.print(\"wrote out.txt\")
+";
+
+/// A replay that makes the calls its recording made, but gives one of them something else, stops
+/// naming it: a program changed to read another variable or file, or to write another file or other
+/// text, was given the recorded answers, and ran to its end as if it were the run recorded (Fable
+/// 5.2's audit of 2026-11-29, finding 1).
+#[test]
+fn a_replay_that_gives_a_call_other_arguments_than_its_recording_stops() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let dir = folder("arguments")?;
+    let program = dir.join("asks.fen");
+    std::fs::write(&program, ASKS)?;
+    std::fs::write(dir.join("a.txt"), "the text of a.txt")?;
+    let log = dir.join("asks.log");
+    let recorded = outcome(
+        &fennec_command()
+            .args(["run", "--no-test", "--record", &log.to_string_lossy()])
+            .arg(&program)
+            .current_dir(&dir)
+            .env("REPLAY_ONE", "one")
+            .output_within()?,
+    );
+    assert_eq!(recorded.2, Some(0), "{}", recorded.1);
+    // Unchanged, it replays as it ran.
+    let replay =
+        || fennec_command().args(["replay", &log.to_string_lossy()]).current_dir(&dir).output_within();
+    assert_eq!(without_build_hints(outcome(&replay()?)), without_build_hints(recorded.clone()));
+    for (from, to, call) in [
+        (r#"env.get("REPLAY_ONE")"#, r#"env.get("REPLAY_TWO")"#, "Env.get"),
+        (r#"fs.read_text("a.txt")"#, r#"fs.read_text("b.txt")"#, "Fs.read_text"),
+        (r#"fs.write_text("out.txt""#, r#"fs.write_text("other.txt""#, "Fs.write_text"),
+        (r#""written")?"#, r#""other text")?"#, "Fs.write_text"),
+    ] {
+        let changed = ASKS.replace(from, to);
+        assert_ne!(changed, ASKS, "{from}");
+        std::fs::write(&program, changed)?;
+        let replayed = outcome(&replay()?);
+        assert_ne!(replayed.2, Some(0), "{to} replayed: {}", replayed.0);
+        assert!(
+            replayed.1.contains(&format!("asked for `{call}` with other arguments than its recording's")),
+            "{to}: {}",
+            replayed.1
+        );
+    }
+    std::fs::remove_dir_all(&dir)?;
+    Ok(())
+}
+
 /// A run recorded with `FENNEC_PARALLEL_STRESS` replays as it ran without it, and one recorded
 /// without it replays as it ran with it: a replay has the setting its recording had. It cuts a
 /// call's ranges to one item each, and ranges are named by where they start, so a replay with it

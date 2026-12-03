@@ -53,6 +53,8 @@ struct Launched {
     ended: Condvar,
     /// The code that launched it, whose waits its crash cuts short.
     launcher: Arc<threads::Launcher>,
+    /// What it is under that code, which it ends as it ends.
+    under: Arc<threads::Launcher>,
     /// In a replay, whether its recording says its launcher was a server's round cancelled at its
     /// block's end, which left it behind. What it did past then never reached the recording, so
     /// asking for more than was recorded ends it as quietly as the run's end, not as a crash. Read
@@ -180,7 +182,9 @@ pub(in crate::embed) fn launch_on(pool: &'static Pool, body: TaskBody, env: i64)
     let Some((copy, lent)) = given else { return 0 };
     let number = NEXT_TASK.fetch_add(1, Ordering::Relaxed);
     let stop = Arc::new(AtomicU8::new(0));
-    let accounts = threads::Accounts::for_task(lent, Arc::clone(&stop));
+    let by = threads::Launcher::here();
+    let under = threads::Launcher::under(&by, false);
+    let accounts = threads::Accounts::for_task(lent, Arc::clone(&stop), Arc::clone(&under));
     let launched = Arc::new(Launched {
         number,
         stop,
@@ -189,7 +193,8 @@ pub(in crate::embed) fn launch_on(pool: &'static Pool, body: TaskBody, env: i64)
         task: Mutex::new(None),
         end: Mutex::new(End::Running(None)),
         ended: Condvar::new(),
-        launcher: threads::Launcher::here(),
+        launcher: by,
+        under,
         left_behind: AtomicBool::new(false),
         replay: accounts.replay_name(),
     });
@@ -237,11 +242,11 @@ fn run(launched: &Launched, body: TaskBody, copy: Option<(u64, Box<crate::embed:
         _ => CRASHED,
     };
     let how = if how == CRASHED { crashed(launched) } else { how };
-    // Its launcher may be waiting on it, in a channel, inside the block that launched it: that wait
-    // ends now, rather than for good, and the block's end says how this one did.
-    if how == CRASHED || how == FAILED {
-        launched.launcher.task_crashed();
-    }
+    // Its launcher may be waiting on it, in a channel, inside the block that launched it. Once one
+    // of its tasks has crashed or failed, and nothing else under it can change what it waits on,
+    // that wait ends, rather than for good, and the block's end says how each did. Until then it
+    // goes on, for what the others send.
+    launched.under.ended(how == CRASHED || how == FAILED);
     if env != 0 {
         attempt(|state: &mut State| {
             // What it was given was made on the thread that launched it.
@@ -401,6 +406,8 @@ const CLEANUP_GRACE: Duration = Duration::from_secs(1);
 /// Waits for the task to end, stopping it at `deadline`, and hard once its grace is up: parked, in a
 /// task that can, and otherwise blocking. A launcher that's stopped itself stops its task at once.
 fn wait_for(launched: &Arc<Launched>, mut deadline: Option<Instant>) -> Outcome {
+    // Waiting here, a task counts as waiting for the code above it once its own tasks do.
+    let _resting = threads::Launcher::rests_here(Some(&launched.under));
     // A replay stops nothing by the clock: a task its recording stopped hard stops itself there.
     if launched.stop.load(Ordering::Acquire) > 0 && !crate::replay::replaying() {
         deadline = Some(Instant::now() + CLEANUP_GRACE);

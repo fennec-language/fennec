@@ -941,7 +941,8 @@ def main(stdout: Stdout) fails Crashed:
 }
 
 /// A task that crashes while the code that launched it waits on a channel inside the `with launch`
-/// block ends that wait, so the block ends and says `Crashed`, rather than leaving its launcher
+/// block ends that wait, once nothing else that code launched is at work, so the block ends and
+/// says `Crashed`, rather than leaving its launcher
 /// waiting for good: a `receive` gives nothing, as from a closed channel, and a `send` fails with
 /// `Closed`. On the main thread, and in a task that launched one, on one thread and on many.
 #[test]

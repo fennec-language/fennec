@@ -52,6 +52,45 @@ pub(crate) struct OracleShare {
     /// How many it refused for each reason, with the numbers in a reason left out, so each kind is
     /// counted once.
     refused: std::collections::BTreeMap<String, usize>,
+    /// The programs the oracle itself stopped on, or that didn't check, each of which is a bug: the
+    /// oracle's own, or the generator's, which writes only programs that check.
+    pub(crate) broken: Vec<String>,
+    /// Each form the programs used, with how many used it and how many of those the oracle ran.
+    forms: std::collections::BTreeMap<String, (usize, usize)>,
+}
+
+/// The forms a program is made of: each name its tree is written with, as `Append`, `Summing` or
+/// `Shape`, read from the tree's `Debug`, so a form the generator learns is counted with no list to
+/// keep. A name inside a string the program holds isn't one, nor are `Some` and `None`.
+fn forms(program: &ast::Program) -> std::collections::BTreeSet<String> {
+    let shown = format!("{program:?}");
+    let mut forms = std::collections::BTreeSet::new();
+    let mut chars = shown.chars().peekable();
+    let mut word = String::new();
+    while let Some(c) = chars.next() {
+        if c == '"' {
+            // A string's text, its escapes stepped over.
+            while let Some(inner) = chars.next() {
+                match inner {
+                    '\\' => {
+                        chars.next();
+                    }
+                    '"' => break,
+                    _ => {}
+                }
+            }
+        } else if c.is_ascii_alphanumeric() || c == '_' {
+            word.push(c);
+            continue;
+        }
+        if word.starts_with(|first: char| first.is_ascii_uppercase())
+            && !matches!(word.as_str(), "Some" | "None")
+        {
+            forms.insert(std::mem::take(&mut word));
+        }
+        word.clear();
+    }
+    forms
 }
 
 /// Runs the program each input writes through the oracle alone, and counts how many it ran and
@@ -59,18 +98,51 @@ pub(crate) struct OracleShare {
 pub(crate) fn oracle_share(inputs: impl IntoIterator<Item = Vec<u8>>) -> OracleShare {
     let mut share = OracleShare::default();
     for input in inputs {
-        let outcome = fennec_oracle::run_source(&written(&input), "programs.fen");
+        let program = generate::program(&input);
+        let outcome = fennec_oracle::run_source(&source::source(&program), "programs.fen");
         share.programs += 1;
-        match outcome.ended {
-            fennec_oracle::Ended::Unsupported(why) => {
+        let ran = match outcome.ended {
+            fennec_oracle::Ended::Unsupported(why) | fennec_oracle::Ended::PastBudget(why) => {
                 let first = why.lines().next().unwrap_or_default();
                 let kind: String = first.chars().filter(|c| !c.is_ascii_digit()).collect();
                 *share.refused.entry(kind).or_default() += 1;
+                false
             }
-            fennec_oracle::Ended::Exited(_) | fennec_oracle::Ended::Stopped(_) => share.ran += 1,
+            fennec_oracle::Ended::Exited(_) | fennec_oracle::Ended::Stopped(_) => true,
+            fennec_oracle::Ended::Invalid(why) => {
+                share.broken.push(format!("it doesn't check: {why}"));
+                false
+            }
+            fennec_oracle::Ended::OracleStopped => {
+                share.broken.push("the oracle itself stopped".to_owned());
+                false
+            }
+        };
+        share.ran += usize::from(ran);
+        for form in forms(&program) {
+            let (used, compared) = share.forms.entry(form).or_default();
+            *used += 1;
+            *compared += usize::from(ran);
         }
     }
     share
+}
+
+impl OracleShare {
+    /// How many forms the programs used.
+    pub(crate) fn forms_used(&self) -> usize {
+        self.forms.len()
+    }
+
+    /// The forms used only in programs the oracle refused, each with how many used it: what the
+    /// builds weren't held to the oracle on at all.
+    pub(crate) fn uncompared_forms(&self) -> Vec<(&str, usize)> {
+        self.forms
+            .iter()
+            .filter(|(_, (_, compared))| *compared == 0)
+            .map(|(form, (used, _))| (form.as_str(), *used))
+            .collect()
+    }
 }
 
 impl std::fmt::Display for OracleShare {
@@ -82,6 +154,9 @@ impl std::fmt::Display for OracleShare {
         let said: Vec<String> = kinds.iter().map(|(why, count)| format!("{count} {why}")).collect();
         if !said.is_empty() {
             write!(f, "; refused: {}", said.join("; "))?;
+        }
+        if !self.broken.is_empty() {
+            write!(f, "; broken, each a bug: {}", self.broken.join("; "))?;
         }
         Ok(())
     }
@@ -243,6 +318,13 @@ fn agrees_with_the_evaluators(
     // generator's tree. Where it models everything the program does, the builds print what it
     // prints and end as it ends; where it doesn't, it says so, and there's nothing to compare.
     let oracle = fennec_oracle::run_source(source, "programs.fen");
+    // The oracle stopping is a bug in it, and a written program that doesn't check is one in the
+    // generator: neither is a refusal to pass over.
+    match &oracle.ended {
+        fennec_oracle::Ended::OracleStopped => return Err("the oracle itself stopped".to_owned()),
+        fennec_oracle::Ended::Invalid(why) => return Err(format!("the oracle says it doesn't check: {why}")),
+        _ => {}
+    }
     if let Some(code) = oracle.exit_code()
         && (oracle.stdout != dev.0 || (code == 0) != dev.2)
     {
@@ -258,7 +340,27 @@ fn agrees_with_the_evaluators(
 
 #[cfg(test)]
 mod tests {
-    use super::{eval, generate, source};
+    use super::{eval, forms, generate, source};
+
+    /// A program's forms are the names its tree is written with, once each, and never a word in a
+    /// string it holds, an escaped quote in that string included, nor `Some` or `None`.
+    #[test]
+    fn a_programs_forms_are_its_trees_names() {
+        let program = super::ast::Program {
+            body: vec![
+                super::ast::Stmt::Let {
+                    name: "said".to_owned(),
+                    value: super::ast::Expr::Str("Hidden \"Quoted\" Words".to_owned()),
+                    changeable: false,
+                },
+                super::ast::Stmt::Append("held".to_owned(), super::ast::Expr::Int(1)),
+                super::ast::Stmt::Append("held".to_owned(), super::ast::Expr::Int(2)),
+            ],
+            threadless: true,
+        };
+        let found: Vec<String> = forms(&program).into_iter().collect();
+        assert_eq!(found, ["Append", "Int", "Let", "Program", "Str"]);
+    }
 
     /// The evaluator is sure what nearly every program does, or the comparison with it would say
     /// little: it's unsure only where the language doesn't promise an outcome.
@@ -296,6 +398,7 @@ mod tests {
         });
         let share = super::oracle_share(inputs);
         assert!(share.ran * 100 >= share.programs * ORACLE_RUNS_AT_LEAST, "{share}");
+        assert!(share.broken.is_empty(), "{share}");
     }
 
     /// Trees, `Node` and `Named`, are built, changed through `ref`, copied while they change,
@@ -531,7 +634,7 @@ mod tests {
             "print(ran_fine(() => capped(",
             "print(either(() => paired(capped(",
             "dict[Gauge, int]()",
-            "dict[Gauge32, int]()",
+            "dict[F32Gauge, int]()",
             "dict[Level, int]()",
             "dict[Level32, int]()",
             ": set[Marked] = {",
@@ -1091,7 +1194,7 @@ mod tests {
     /// exit code 1 after what it printed, saying so.
     #[test]
     fn the_deadlock_shapes_check_and_the_evaluator_agrees_with_the_oracle() {
-        use super::ast::{Program, STUCK_WAYS, Sticking, Stmt, StuckWay};
+        use super::ast::{Expr, Program, STUCK_WAYS, Sticking, Stmt, StuckWay};
         let run = |body: Vec<Stmt>| {
             let program = Program { body, threadless: false };
             let source = source::source(&program);
@@ -1124,6 +1227,17 @@ mod tests {
             assert_eq!(
                 said.as_deref(),
                 Some("a deadlock: every task is waiting for another, and nothing can wake them")
+            );
+            // Inside a `with` block, the deadlock stops the program where it waits: the block
+            // never ends, so its source neither closes nor runs its `except:` (seed 45818761612,
+            // input 200, which the nightly hid).
+            let stuck = Stmt::Stuck(Sticking { id: 1, way: *way, n });
+            let (printed, _) = run(vec![Stmt::With("held".to_owned(), Expr::Int(1), vec![stuck])]);
+            assert!(
+                printed.contains("open 1\n")
+                    && !printed.contains("undone 1")
+                    && !printed.contains("closed 1"),
+                "{way:?}: {printed}"
             );
         }
     }
@@ -1255,6 +1369,26 @@ mod tests {
                 assert!(stopped, "{way:?}: {:?}\n{source}", oracle.ended);
             }
         }
+    }
+
+    /// A `Ruled` statement's `Gauge{id}` at every id a program gives, 32 among them, is a type no
+    /// other part of a program names: `Gauge32` was the `f32` struct every program has, so a
+    /// program with a 32nd statement ruled was refused (seed 45818761612, input 189). It's loaded
+    /// as `fennec build` loads it, whose names are checked once for the whole file.
+    #[test]
+    fn a_ruled_statement_names_no_type_a_program_has_already() {
+        use super::ast::{Program, RuleStep, RuleWay, Ruling, Stmt};
+        let folder = std::env::temp_dir().join(format!("fennec-fuzz-ruled-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap_or_else(|err| unreachable!("{err}"));
+        let path = folder.join("program.fen");
+        for id in [1, 32, 64] {
+            let steps = vec![RuleStep { way: RuleWay::Raised, value: 2, breaks: false }];
+            let program = Program { body: vec![Stmt::Ruled(Ruling { id, steps })], threadless: true };
+            std::fs::write(&path, source::source(&program)).unwrap_or_else(|err| unreachable!("{err}"));
+            let loaded = fennec_kit::load(&path, "program.fen", fennec_kit::Entry::Main);
+            assert!(loaded.is_ok(), "id {id}: {}", loaded.err().unwrap_or_default());
+        }
+        let _ = std::fs::remove_dir_all(&folder);
     }
 
     /// Every way of an `Exchanged` step, three times over, with places of both signs, for each type,
@@ -1507,7 +1641,7 @@ mod tests {
             state = state.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
             usize::try_from(state >> 33).unwrap_or(0) % n.max(1)
         };
-        body.extend((6..26).map(|id| Stmt::Pooled(super::pools::picked(id, &mut choose))));
+        body.extend((9..29).map(|id| Stmt::Pooled(super::pools::picked(id, &mut choose))));
         let mut refused = 0;
         // The oracle meets each pool alone, as some of them it refuses.
         for stmt in &body {
@@ -1526,7 +1660,7 @@ mod tests {
             // A pool with many tasks may have more orders of their messages than it tries.
             let oracle = fennec_oracle::run_source(&source, "programs.fen");
             match &oracle.ended {
-                fennec_oracle::Ended::Unsupported(why)
+                fennec_oracle::Ended::Unsupported(why) | fennec_oracle::Ended::PastBudget(why)
                     if why.contains("a launched task or its `with` block")
                         || why.contains("orders of its tasks' messages") =>
                 {
@@ -1558,23 +1692,95 @@ mod tests {
         }
     }
 
+    /// A crew of `fixed_crews`', its rows `[1]` and `[2]`, with nothing between its locks.
+    fn fixed_crew(
+        id: usize,
+        items: &[i64],
+        counts: &[(usize, i64)],
+        locks: Vec<Vec<super::crews::Change>>,
+        tasks: Vec<Vec<i64>>,
+    ) -> super::crews::Crew {
+        super::crews::Crew {
+            id,
+            items: items.to_vec(),
+            rows: vec![vec![1], vec![2]],
+            counts: counts.to_vec(),
+            locks,
+            gaps: Vec::new(),
+            tasks,
+            by: i64::try_from(id % 3).unwrap_or(0),
+        }
+    }
+
+    /// The crews whose tasks leave a lock's block early or fail, or crash or fail after one's block
+    /// ends, outside the locks.
+    fn fixed_crews_after_a_lock() -> Vec<super::ast::Stmt> {
+        use super::ast::Stmt;
+        use super::crews::{Arg, Change, Crew, Gap};
+        let crew = fixed_crew;
+        let gapped = |crew: Crew, gaps: Vec<Gap>| Stmt::Crewed(Crew { gaps, ..crew });
+        vec![
+            // A loop appending to a row in one lock, then a failure in the next, which puts back
+            // only that lock's changes.
+            gapped(
+                crew(
+                    6,
+                    &[3],
+                    &[(1, 2)],
+                    vec![
+                        vec![Change::Turns(2, vec![Change::AppendRow(1, Arg::Plus(1))])],
+                        vec![Change::AddTwice(Arg::Times(2)), Change::Kept(Arg::Times(2))],
+                    ],
+                    vec![vec![1, 2, 0], vec![1]],
+                ),
+                Vec::new(),
+            ),
+            // A `continue` leaving a lock that appended to a row, then a crash and a failure outside
+            // the locks, after each one's block.
+            gapped(
+                crew(
+                    7,
+                    &[0],
+                    &[(0, 3)],
+                    vec![
+                        vec![Change::AppendRow(0, Arg::Times(1)), Change::Stay(Arg::Plus(0))],
+                        vec![Change::BumpRow(-1, 0, Arg::Plus(1)), Change::AddTwice(Arg::LengthLess)],
+                    ],
+                    vec![vec![1, 3, 2], vec![-4, 2], vec![0, 4]],
+                ),
+                vec![Gap::Cut(Arg::Plus(0)), Gap::Kept(Arg::Times(2))],
+            ),
+            // A place outside a row in a lock after a loop of changes to one, and a `continue` in a
+            // loop's turn, which leaves only the turn.
+            gapped(
+                crew(
+                    8,
+                    &[5, 6],
+                    &[],
+                    vec![
+                        vec![Change::Turns(
+                            3,
+                            vec![
+                                Change::BumpRow(0, -1, Arg::Times(1)),
+                                Change::Stay(Arg::Length(1)),
+                                Change::Append(Arg::Literal(9)),
+                            ],
+                        )],
+                        vec![Change::SetCount(2, Arg::Plus(-1)), Change::BumpRow(1, 2, Arg::Literal(1))],
+                    ],
+                    vec![vec![0], vec![2, 1]],
+                ),
+                vec![Gap::Nothing, Gap::Cut(Arg::Literal(-3))],
+            ),
+        ]
+    }
+
     /// The crews `locked_crews_check_and_the_evaluator_agrees_with_the_oracle_and_the_builds` starts
     /// with, before those picked at random.
     fn fixed_crews() -> Vec<super::ast::Stmt> {
         use super::ast::Stmt;
-        use super::crews::{Arg, Change, Crew};
-        let crew =
-            |id, items: &[i64], counts: &[(usize, i64)], locks: Vec<Vec<Change>>, tasks: Vec<Vec<i64>>| {
-                Crew {
-                    id,
-                    items: items.to_vec(),
-                    rows: vec![vec![1], vec![2]],
-                    counts: counts.to_vec(),
-                    locks,
-                    tasks,
-                    by: i64::try_from(id % 3).unwrap_or(0),
-                }
-            };
+        use super::crews::{Arg, Change};
+        let crew = fixed_crew;
         vec![
             Stmt::Crewed(crew(
                 1,
@@ -1635,6 +1841,10 @@ mod tests {
     /// - a place outside the list, an overflow, and a task with nothing to crash on;
     /// - a loop appending to a row in one lock, then a crash in the next, which segfaulted as the
     ///   first lock's end took the row out again and the crash wrote it over the bag as `None`;
+    /// - a failure in a lock after a loop appending to a row in the one before;
+    /// - a `continue` leaving a lock, and a crash and a failure outside the locks, after each one's
+    ///   block, which keep every change before them;
+    /// - a place outside a row after a loop changing one, with a `continue` in a turn;
     /// - 20 crews picked at random.
     ///
     /// Run with `FENNEC_CHECK_PROOFS=1` or `FENNEC_AUDIT=1`, a false proof or a block left fails it.
@@ -1642,6 +1852,7 @@ mod tests {
     fn locked_crews_check_and_the_evaluator_agrees_with_the_oracle_and_the_builds() {
         use super::ast::{Program, Stmt};
         let mut body = fixed_crews();
+        body.extend(fixed_crews_after_a_lock());
         let mut state: u64 = 2516;
         let mut choose = |n: usize| {
             state = state.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
@@ -1649,7 +1860,7 @@ mod tests {
         };
         body.extend((6..26).map(|id| Stmt::Crewed(super::crews::picked(id, &mut choose))));
         let native = crate::llvm::can_build_threads().unwrap_or_else(|why| unreachable!("{why}"));
-        let mut crashed = 0;
+        let (mut crashed, mut turned) = (0, 0);
         for stmt in body {
             let program = Program { body: vec![stmt], threadless: false };
             let source = source::source(&program);
@@ -1662,6 +1873,7 @@ mod tests {
                 unreachable!("the evaluator isn't sure, or it failed:\n{source}")
             };
             crashed += usize::from(printed.contains("crashed"));
+            turned += usize::from(printed.contains("turned"));
             let oracle = fennec_oracle::run_source(&source, "programs.fen");
             assert_eq!(oracle.exit_code(), Some(0), "{:?}\n{source}", oracle.ended);
             assert_eq!(String::from_utf8_lossy(&oracle.stdout), printed, "{source}");
@@ -1678,7 +1890,8 @@ mod tests {
                 assert_eq!(String::from_utf8_lossy(&said), printed, "release {release}\n{source}");
             }
         }
-        assert!(crashed >= 10, "only {crashed} of 24 crews crashed");
+        assert!(crashed >= 10, "only {crashed} of 28 crews crashed");
+        assert!(turned >= 4, "only {turned} of 28 crews failed");
     }
 
     /// A `Messaged` statement of every shape, flat and not, each case sent with texts short, long,

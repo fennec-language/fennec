@@ -1,0 +1,5 @@
+def main(stdout: Stdout):
+    names = ["ash", "vex"]
+    for name in names:
+        if not name == "ash":
+            stdout.print(name)

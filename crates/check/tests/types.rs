@@ -61,6 +61,33 @@ fn truthiness_hints_say_what_to_write() {
     );
 }
 
+/// `not` of something that can fail: one that gives a bool says to deal with the failure first,
+/// and one that gives anything else is no bool to begin with.
+#[test]
+fn not_of_a_result_says_whether_it_holds_a_bool() {
+    let program = "
+        def positive(text: str) -> bool fails InvalidValue:
+            return int.parse(text)? > 0
+
+        def main(stdout: Stdout) fails InvalidValue:
+            stdout.print(not positive('1'), not int.parse('1'))
+    ";
+    assert_eq!(
+        problems(program),
+        [
+            "`not` needs a bool, but this can fail @ not positive(\"1\")",
+            "`not` needs a bool, but this is a result @ not int.parse(\"1\")",
+        ]
+    );
+    assert_eq!(
+        helps(program),
+        [
+            "pass the failure up with `?`, or handle it with `except why:` first",
+            "Fennec has no truthiness: compare explicitly, like `len(items) == 0`",
+        ]
+    );
+}
+
 #[test]
 fn where_rules_are_conditions() {
     let program = "
@@ -144,6 +171,33 @@ fn i64_and_f64_convert_as_int_and_float_do() {
     );
 }
 
+/// What `int(...)` and `float(...)` given what they can't convert say to write instead: a list or
+/// set of text is read item by item with `.parse`, one of anything else converted item by item,
+/// and lone text's fix writes `.parse` over the name alone, keeping the text and the `?`.
+#[test]
+fn a_conversion_given_what_it_cant_convert_says_what_to_write() {
+    let program =
+        "def main(stdout: Stdout):\n    stdout.print(int([1.5]), int(['1']), float({2}), float({'2'}))\n";
+    assert_eq!(
+        helps(program),
+        [
+            "convert each item, as `[int(item) for item in items]`",
+            "read each item with `.parse`, as `[int.parse(item)? for item in items]`",
+            "convert each item, as `[float(item) for item in items]`",
+            "read each item with `.parse`, as `[float.parse(item)? for item in items]`",
+        ]
+    );
+    let source = "def main(stdout: Stdout) fails InvalidValue:\n    text = \"1\"\n    stdout.print(int(text)?, float(text)?)\n";
+    let module = fennec_syntax::parse(source).expect("it parses");
+    let diagnostics = fennec_check::check(&module).expect_err("int(text) is refused");
+    assert_eq!(
+        fennec_syntax::apply_fixes(source, 0, &diagnostics).as_deref(),
+        Some(
+            "def main(stdout: Stdout) fails InvalidValue:\n    text = \"1\"\n    stdout.print(int.parse(text)?, float.parse(text)?)\n"
+        )
+    );
+}
+
 /// A program using an `f32` or a `u64` checks all the way to where it's built.
 #[test]
 fn f32_and_u64_check_to_run() {
@@ -190,6 +244,16 @@ fn literals_take_the_size_they_go_into() {
             "`whole` should be an f32, but this is an int @ 1",
             "70000 doesn't fit in u16 @ 70000",
         ]
+    );
+}
+
+/// Only `min` and `max` give a number written beside a sized one that one's size: any other
+/// builtin takes it as written, so `zip`'s complaint about it says `int`.
+#[test]
+fn only_min_and_max_size_a_literal_by_the_number_beside_it() {
+    assert_eq!(
+        in_main("level = u8(3)\nstdout.print(max(level, 300), zip(level, 1))"),
+        ["300 doesn't fit in u8 @ 300", "can't loop over a u8 @ level", "can't loop over an int @ 1"]
     );
 }
 
@@ -316,6 +380,15 @@ fn sized_numbers_mix_only_with_their_own_size() {
     );
 }
 
+/// `~` flips the bits of an integer of any size, never a float's.
+#[test]
+fn tilde_flips_the_bits_of_integers_alone() {
+    assert_eq!(
+        in_main("small = i32(5)\nsingle = f32(1.5)\nstdout.print(~small, ~single)"),
+        ["`~` works on ints, but this is an f32 @ ~single"]
+    );
+}
+
 #[test]
 fn operators_work_on_the_types_they_are_defined_for() {
     let program = "
@@ -331,6 +404,15 @@ fn operators_work_on_the_types_they_are_defined_for() {
             "can't negate a bool @ -True",
             "can't use `-` on a str and a str @ \"a\" - \"b\"",
         ]
+    );
+}
+
+/// Bytes join with `+`, and no other operator.
+#[test]
+fn bytes_join_with_plus_alone() {
+    assert_eq!(
+        in_main("stdout.print(bytes([1]) + bytes([2]), bytes([1]) - bytes([2]))"),
+        ["can't use `-` on bytes and bytes @ bytes([1]) - bytes([2])"]
     );
 }
 
@@ -660,6 +742,74 @@ fn only_text_written_in_the_source_is_a_literal_str() {
     );
 }
 
+/// A `list[LiteralStr]` takes only text written in the source at every store, though reading an
+/// item gives a `str`: an item set or changed with `+=`, `append`, `insert`, `extend`, a `for ref`
+/// over it, a local `ref` into it, and passing it by `ref` where a `list[str]` goes. Text written
+/// in the source goes in each way.
+#[test]
+fn a_literal_str_list_takes_only_literal_text_at_every_store() {
+    let program = |change: &str| {
+        problems(&format!(
+            "def grow(ref items: list[str], text: str):\n    items.append(text)\n\n\
+             def main(stdout: Stdout, args: Args):\n    text = 'run' if len(args) > 0 else 'time'\n    \
+             mut parts: list[LiteralStr] = ['select ', ' from players']\n{change}    stdout.print(parts[0] + text)\n"
+        ))
+    };
+    let literal = "`part` holds a LiteralStr, so it can't be given a str";
+    for (change, refused) in [
+        ("    parts[0] = text\n", "this should be a LiteralStr, but this is a str @ text".to_owned()),
+        ("    parts[0] += text\n", "this should be a LiteralStr, but this is a str @ text".to_owned()),
+        ("    parts.append(text)\n", "`append`'s argument should be a LiteralStr, but this is a str @ text".to_owned()),
+        ("    parts.insert(0, text)\n", "`insert`'s argument should be a LiteralStr, but this is a str @ text".to_owned()),
+        ("    parts.extend([text])\n", "this holds a LiteralStr, not a str @ text".to_owned()),
+        ("    for ref part in parts:\n        part = text\n", format!("{literal} @ part")),
+        ("    ref first = parts[0]\n    first = text\n", "`first` holds a LiteralStr, so it can't be given a str @ first".to_owned()),
+        (
+            "    grow(ref parts, text)\n",
+            "`grow` changes `items`, a list[str], so it could put in what this, a list[LiteralStr], can't hold @ parts".to_owned(),
+        ),
+    ] {
+        assert_eq!(program(change), [refused], "{change}");
+    }
+    let written = "    parts[0] = 'select name'\n    parts[1] += ' where id = 1'\n    parts.append(' limit 1')\n    \
+                   parts.insert(0, '')\n    parts.extend([';'])\n    for ref part in parts:\n        part = 'x'\n    \
+                   ref first = parts[0]\n    first = 'y'\n";
+    assert_eq!(program(written), Vec::<String>::new());
+}
+
+/// A `Template`'s pieces are fixed once it's made: outside the standard library, nothing changes
+/// its fields, by any store, so its text is only what a t-string wrote. A new one is made instead.
+#[test]
+fn a_templates_pieces_are_fixed_when_its_made() {
+    let program = |change: &str| {
+        problems(&format!(
+            "def grow(ref items: list[str], text: str):\n    items.append(text)\n\n\
+             def main(stdout: Stdout, args: Args):\n    text = 'run' if len(args) > 0 else 'time'\n    \
+             mut query: Template[int | str] = t'select name from players where id = {{1}}'\n{change}    stdout.print(len(query.values))\n"
+        ))
+    };
+    let fixed = |field: &str, at: &str| {
+        format!("a `Template`'s pieces are fixed when it's made, so its `{field}` can't change @ {at}")
+    };
+    for (change, at) in [
+        ("    query.strings[0] = 'select 1'\n", "query.strings[0]"),
+        ("    query.strings[0] += text\n", "query.strings[0]"),
+        ("    query.strings.append(text)\n", "query.strings"),
+        ("    query.strings.insert(0, text)\n", "query.strings"),
+        ("    query.strings.extend([text])\n", "query.strings"),
+        ("    for ref piece in query.strings:\n        piece = text\n", "query.strings"),
+        ("    ref first = query.strings[0]\n    first = text\n", "query.strings[0]"),
+        ("    query.strings = ['select 2']\n", "query.strings"),
+    ] {
+        let found = program(change);
+        assert!(found.first().is_some_and(|first| *first == fixed("strings", at)), "{change}: {found:?}");
+    }
+    let found = program("    grow(ref query.strings, text)\n");
+    assert!(found.contains(&fixed("strings", "query.strings")), "{found:?}");
+    assert_eq!(program("    query.values[0] = 2\n"), [fixed("values", "query.values[0]")]);
+    assert_eq!(program("    query = t'select name from players where id = {2}'\n"), Vec::<String>::new());
+}
+
 /// `t"..."` builds a `Template`, its values checked against what the template's `T` is where it
 /// goes, and its text `LiteralStr`s: an f-string is never a `Template`, and one built by hand
 /// can't take text made while running.
@@ -751,6 +901,55 @@ fn every_case_field_is_checked_whether_anything_uses_the_case_or_not() {
             "`Absent` isn't a type @ Absent",
         ]
     );
+}
+
+/// A default that builds its own type, or one whose default builds it back, would need a value
+/// made before each one, without end (fennec#2832). One that gives the field that comes back,
+/// or leaves it optional and `None`, ends.
+#[test]
+fn a_default_that_builds_itself_without_end_is_refused() {
+    let endless =
+        |at: &str| format!("`{at}`'s default builds a value whose defaults build another, without end");
+    let itself = problems(&crate::dedent(
+        "
+        struct Node:
+            value = 0
+            next = Node()
+
+        def main(stdout: Stdout):
+            stdout.print(Node().value)
+        ",
+    ));
+    assert_eq!(itself.len(), 1, "{itself:?}");
+    assert!(itself[0].starts_with(&endless("Node.next")), "{itself:?}");
+    let each_other = problems(&crate::dedent(
+        "
+        struct Ping:
+            pong = Pong()
+
+        struct Pong:
+            ping = Ping()
+
+        def main(stdout: Stdout):
+            stdout.print(1)
+        ",
+    ));
+    assert_eq!(each_other.len(), 2, "{each_other:?}");
+    let ended = problems(&crate::dedent(
+        "
+        struct Node:
+            value = 0
+            next: Node? = None
+
+        struct Pair:
+            first = Node(next=None)
+            second = Node(value=1, next=None)
+
+        def main(stdout: Stdout):
+            stdout.print(Pair().first.value)
+        ",
+    ));
+    assert_eq!(ended, Vec::<String>::new());
 }
 
 #[test]

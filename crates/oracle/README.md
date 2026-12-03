@@ -201,8 +201,10 @@ tables, SQLite's random and time functions, and a database through a narrowed `F
   library's collections do, runs them from their source, given a `Serializer` that keeps the one
   value it's told to save, and a `Deserializer` that reads the whole value as the type the checker
   gave the call, or says where the read is for a failure the type's code makes. One that saves or
-  reads through `record` and its fields, or more than one value, is refused. A union, bytes, and
-  `json.dump` and `json.load` are unsupported.
+  reads through `record` and its fields, or more than one value, is refused. Bytes are text in
+  base64, written and read as `std.base64` does (`src/base64.rs`). A dict whose keys are text or
+  ints is always an object, and one with other keys may be `[key, value]` pairs, as std's
+  `JsonKey` has it. A union, and `json.dump` and `json.load`, are unsupported.
 - A value saved through a format a program writes, a type with `Serializer`'s methods, is saved as
   `std.serialize` sets the calls out (`interp/saving.rs`), by the type the checker gave it:
   `out.int` and the like for a plain value, `none` or `some` for an optional, `sequence` for a list
@@ -217,9 +219,14 @@ tables, SQLite's random and time functions, and a database through a narrowed `F
   through `map_count` or `map`, a key that comes twice failing where `here` says, and a struct or a
   case through `ordered`, or `record`, `next_field` and `field_at`, as the checker's `def
   deserialize` reads it: a field left out takes its default, an optional one with none is `None`,
-  and any other fails with `missing`. A union, a tuple, a `Table`, an `Id` and a type with a `where`
-  rule, saved or loaded this way, are unsupported.
-- Standard output is real. `Args` and `Stdin` are empty. `Fs` is modeled, as below. Standard
+  and any other fails with `missing`. A tuple loads through `items`, each `item` and `end_items`,
+  as the `deserialize` the checker writes for one reads it, an item that's always `None` as an
+  `int?`. A union, a `Table`, an `Id` and a type with a `where` rule, saved or loaded this way, are
+  unsupported.
+- Standard output is real. `Args` and `Stdin` are what the run is given, as `run` gives them
+  below, and empty otherwise: each line without its `\n` and a `\r` before it, `read_line` taking
+  bytes that aren't UTF-8 as replaced and `lines` stopping on them, as the runtime's do. `Fs` is
+  modeled, as below. Standard
   error is written as the program writes it, and never compared. `Env` reads the variables the
   oracle was started with, as the compiled program reads its own. No signal comes during a run, so
   `Signals` never says to stop and waiting on one is refused. A `Clock` reads the system's clocks,
@@ -265,8 +272,13 @@ tables, SQLite's random and time functions, and a database through a narrowed `F
 - An `array[T, N]` is held as the list it prints as, and `array[T, N]()` is `N` of `T`'s zero, as
   the checker types it.
 - An `f32` is held as one, so each step rounds to 32 bits, as `docs/language.md` says, and it prints
-  as the shortest text that reads back as the same `f32`. `+`, `-`, `*` and `/` are modeled, and
-  conversions to and from it; `//`, `%`, `**`, a format spec and `sum` of them are refused.
+  as the shortest text that reads back as the same `f32`. Each operator is worked as on the floats
+  the `f32`s are, and the answer rounded to an `f32`, as the compiled program works it. A format
+  spec gives the float's digits with places and the `f32`'s shortest text without. Conversions to
+  and from it are modeled; `sum` of them is refused.
+- A float's `//` is the floor of the true quotient, worked from the exact remainder as Python
+  works it, so `(a // b) * b + a % b` is `a`, and its `%` is exact, with the sign of `b`.
+- `title` and `capitalize` start each word, or the text, in title case, as `str.fen` writes it.
 - `std.crypto`'s `equal` compares two texts or two runs of bytes; its time, which depends only on
   their lengths, isn't something a program can see. The intrinsics that write into a byte builder
   through a `ref`, `bytes_push` and the rest, are modeled as `intrinsics.fen` says they work, and
@@ -279,22 +291,54 @@ tables, SQLite's random and time functions, and a database through a narrowed `F
 ## Using it
 
 ```text
-fennec-oracle run <program.fen>                      run it the oracle's way
+fennec-oracle run [--verdict FILE] <program.fen> [ARG...]
+                                                     run it the oracle's way, given ARGs and standard input
 fennec-oracle compare <program.fen> [--fennec PATH]  hold the compiled program, debug and release, to it
 fennec-oracle coverage [examples dir]                run it over the examples, and say what it covers
 ```
 
-`run` exits as the program does: its own code, or 1 when it fails or stops. `compare` runs each
+`run` exits as the program does: its own code, or 1 when it fails or stops. It gives the program
+the ARGs after its path, and what it's given on standard input, read whole first: a terminal gives
+it none, as the oracle isn't interactive. `compare` runs each
 compiled build in a fresh empty folder, made at one path in the temporary folder, so what it writes
 goes nowhere else, and the oracle as if in an empty folder at that path. It exits 0 when the
-compiled program and the oracle agree on standard output and exit code, and 1 when they don't.
-Both exit 3 when the program uses something the oracle doesn't model. Run every one of them under
-a time and memory limit, as any Fennec program is run.
+compiled program and the oracle agree on standard output and exit code, and, for a program that
+stops, on what it says as it stops: the message, then the file's name, line and column it points
+at. It exits 1 when they don't. Both exit 3 when the oracle gives no answer. Run every one of them under a time and memory limit, as any Fennec program is run.
+
+Exit code 3 alone doesn't say how a run ended, as a program's `main` may return 3, and neither does
+standard error, which the program writes to as well. So a harness gives `run` a file with
+`--verdict`, which mustn't be there yet, and the oracle writes one line to it:
+
+| Line | What happened |
+|---|---|
+| `ran` | It ran, and ended as the program says, 3 included |
+| `not modeled: WHY` | The program uses something the oracle doesn't model |
+| `past its budget: WHICH` | It went past one of the oracle's budgets: steps, calls nested, sizes, what it prints, orders of its tasks' messages |
+| `doesn't check: WHY` | The checker refuses it, and the oracle runs only programs that check |
+| `the oracle stopped` | The oracle itself crashed: a bug in the oracle, never the program's |
+
+Each is typed where it's found, never read back from a message. A program can't write the file, as
+what a program writes is held in memory. No file means the oracle never finished. The gate, CI and
+the fuzzer read the outcome, so a program ending with 3 is compared like any other, and the last
+two always fail them.
 
 `coverage` says, for each example, whether it runs and prints its `.out` file, or why it's skipped.
 Two lists beside the crate set some apart. `never.txt` holds those the oracle can never model, as
 one that talks over real sockets. `excluded.txt` holds those left out of the useful set, each with
 the check that covers it instead: an algorithm the runtime writes in Rust to a published standard,
 like regex, DEFLATE, the Unicode tables and the hashes, which is checked against that standard's own
-answers. The report ends with how much of the useful set it runs, and names every other example it
-skips as a gap to build.
+answers. `gaps.txt` holds those it could model and doesn't yet, each with what stops it. The
+report ends with how much of the useful set it runs, and names every other example it skips as a
+gap to build.
+
+CI's examples step runs the oracle over each example and holds it to that example's `.out` file.
+An example the oracle gives no answer for, not modeled or past its budget, has to be in one of the
+three lists, and one in a list that it runs has to come off it: no example goes uncompared without
+saying so. One that doesn't check, or that the oracle stops on, fails whatever the lists say.
+
+`runs.txt` lists the examples it runs, each held to its `.out` file by `tests/examples.rs`, and
+`gaps.txt` those it could model but doesn't yet, each with what stops it. Every example is in
+exactly one of the four lists, so a new one comes with a line saying which. One the oracle runs is
+held from the day it comes, and one it can't is a named gap, so the share it checks can't go down
+without a word. The nightly report gives that share each morning, beside the random programs'.

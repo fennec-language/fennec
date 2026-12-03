@@ -972,6 +972,23 @@ fn the_validator_finds_malformed_ir() {
         problems(function(Vec::new(), Terminator::Return(None))),
         ["f: returns nothing, but has a return type"]
     );
+    // A type the checker didn't work out, which fits anything, is an error the checker left out.
+    assert_eq!(
+        problems(function(
+            vec![Type::List(Box::new(Type::Unknown))],
+            Terminator::Return(Some(Operand::Int(1)))
+        )),
+        ["f: `_0` is of a type the checker didn't work out: List(Unknown)"]
+    );
+    let mut gives_unknown = function(Vec::new(), Terminator::Return(None));
+    gives_unknown.returns = Type::Unknown;
+    assert_eq!(
+        problems(gives_unknown),
+        [
+            "f: it gives back a type the checker didn't work out: Unknown",
+            "f: returns nothing, but has a return type"
+        ]
+    );
     let mut locks =
         function(vec![Type::Named("Point".to_owned())], Terminator::Return(Some(Operand::Int(1))));
     let handle = Operand::Local(LocalId(0));
@@ -1563,7 +1580,10 @@ def g(args: Args, at: int) -> str:
 def h(data: bytes, at: int) -> int:
     return data[at]
 ";
-    assert!(printed(source, "f").unwrap().contains("= _0[_1]"));
+    // A tuple's items go in a list, indexed as any list is, which native code takes (#2988).
+    let tuple = printed(source, "f").unwrap();
+    assert!(tuple.contains("= _0.0") && tuple.contains("= _0.1") && tuple.contains("[_1]"), "{tuple}");
+    assert!(!tuple.contains("= _0[_1]"), "{tuple}");
     assert!(printed(source, "g").unwrap().contains("= _0[_1]"));
     assert!(printed(source, "h").unwrap().contains("= _0[_1]"));
 }
@@ -1715,7 +1735,7 @@ def g() -> Score:
     _3 = make Score(_0)
     jump bb1
   bb3:
-    stop \"this breaks the `where` rule on `Score.value`\"
+    stop \"this breaks the `where` rule on `Score.value`\\u{1}help\\u{1}`where` rules are checked whenever a value is made\"
 "
     );
     assert_eq!(
@@ -1734,7 +1754,7 @@ def g() -> Score:
     _2 = make Score(1)
     jump bb1
   bb3:
-    stop \"this breaks the `where` rule on `Score.value`\"
+    stop \"this breaks the `where` rule on `Score.value`\\u{1}help\\u{1}`where` rules are checked whenever a value is made\"
 "
     );
 }

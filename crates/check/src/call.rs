@@ -434,6 +434,7 @@ impl FnCx<'_> {
             self.ignore_args(args);
             return Type::Unknown;
         }
+        let declared = signature.params.clone();
         let (signature, chosen, given) = self.instantiate(key, &signature, None, types, span);
         if !chosen.is_empty() {
             let (names, types) = given.into_iter().unzip();
@@ -456,9 +457,27 @@ impl FnCx<'_> {
         self.calling.push(key.to_owned());
         self.bind_args(name, &signature.params, args, span);
         self.calling.pop();
+        self.makers_given(name, &declared, args);
         self.check_bounds(chosen, span);
         self.note_source(key, &signature.returns, false, span);
         signature.returns
+    }
+
+    /// Each argument given to a parameter declared to take a function whose result what's called
+    /// works out (`FnCx::maker_given`), matched to its parameter as `bind_args` matches them.
+    fn makers_given(&mut self, called: &str, declared: &[ParamType], args: &[Arg]) {
+        let mut next = 0;
+        for arg in args {
+            let at = if let Some(name) = &arg.name {
+                declared.iter().position(|param| &param.name == name)
+            } else {
+                next += 1;
+                Some(next - 1)
+            };
+            let Some(param) = at.and_then(|at| declared.get(at)) else { continue };
+            let ty = self.recorded(arg.value.span).unwrap_or(Type::Unknown);
+            self.maker_given(called, param, &ty, arg.value.span);
+        }
     }
 
     /// Whether calling `method` on a value of type `ty` changes it: a built-in method that does, or
@@ -555,7 +574,7 @@ impl FnCx<'_> {
             if param.is_mut && arg.is_mut {
                 // What it was declared to hold, however it's narrowed here: the checker takes back
                 // what it knows of it after the call (`narrow_after_ref`).
-                let declared = self.declared_place(&arg.value).unwrap_or_else(|| ty.clone());
+                let declared = self.declared_ref(&arg.value).unwrap_or_else(|| ty.clone());
                 self.check_ref_holds_the_same(function, param, &declared, arg.value.span);
             }
         }
@@ -625,6 +644,13 @@ impl FnCx<'_> {
         }
     }
 
+    /// What a place passed with `ref` was declared to hold, as `declared_place` says, or a
+    /// `list[LiteralStr]`, as a `Template`'s pieces are, which a function taking a `list[str]`
+    /// could put any text in (`literal.rs`).
+    fn declared_ref(&mut self, place: &Expr) -> Option<Type> {
+        self.declared_place(place).or_else(|| self.stored_type(place).filter(Type::has_literal))
+    }
+
     /// Checks an argument's type fits its parameter.
     /// What a place passed with `ref` was declared to hold: a name's declared type, and a field's
     /// or an item's of that, however what's in it is narrowed where it's passed.
@@ -660,8 +686,14 @@ impl FnCx<'_> {
             return;
         }
         let (expected, actual) = (self.checker.settled(&param.ty), self.checker.settled(actual));
+        // A function that can't fail goes where one that fails does only where it's copied.
+        let could_put_in = if self.checker.takes_a_failing_function(&expected, &actual) {
+            "a function that fails, which"
+        } else {
+            "what"
+        };
         let message = format!(
-            "`{function}` changes `{}`, {}, so it could put in what this, {}, can't hold",
+            "`{function}` changes `{}`, {}, so it could put in {could_put_in} this, {}, can't hold",
             param.name,
             a(&expected),
             a(&actual)
@@ -687,6 +719,11 @@ impl FnCx<'_> {
         let Some(signature) = self.method_signature(receiver, key) else { return Type::Unknown };
         if let Some(param) = signature.params.get(1) {
             self.check_arg(param, arg, span);
+        }
+        let declared = self.checker.declared_params(key);
+        let operator = key.rsplit('.').next().unwrap_or(key).to_owned();
+        for (param, given) in declared.iter().zip([receiver, arg]) {
+            self.maker_given(&operator, param, given, span);
         }
         signature.returns
     }
@@ -1294,6 +1331,15 @@ impl FnCx<'_> {
     fn call_method(&mut self, call: &MethodCall<'_>, receiver: &Type, method_key: (&str, bool)) -> Type {
         let MethodCall { object, method, types, args, span } = *call;
         let (key, takes_self) = method_key;
+        // A `ref self` method on a `list[LiteralStr]`, as `extend`, puts in only what the list
+        // was declared to hold (`literal.rs`), though reading it gives a `list[str]`.
+        let changes =
+            self.checker.program.functions.get(key).is_some_and(|entry| {
+                entry.def.params.first().is_some_and(|param| param.is_self && param.is_mut)
+            });
+        let stored = if changes { self.stored_type(object).filter(Type::has_literal) } else { None };
+        let stored = stored.map(|stored| self.checker.settled(&stored));
+        let receiver = stored.as_ref().unwrap_or(receiver);
         self.note_lock_call(key, method, span);
         self.locks_again(object, receiver, &format!("calling `{method}`"));
         self.method_on_holder(object, receiver, method);
@@ -1346,6 +1392,15 @@ impl FnCx<'_> {
         self.calling.push(key.to_owned());
         self.bind_args(method, params, args, span);
         self.calling.pop();
+        let declared = self.checker.declared_params(key);
+        let (receiver_param, declared) = match declared.split_first() {
+            Some((first, rest)) if takes_self => (Some(first.clone()), rest.to_vec()),
+            _ => (None, declared),
+        };
+        if let Some(receiver_param) = receiver_param {
+            self.maker_given(method, &receiver_param, receiver, object.span);
+        }
+        self.makers_given(method, &declared, args);
         self.note_source(key, &signature.returns, takes_self, span);
         signature.returns
     }
@@ -1473,7 +1528,18 @@ impl FnCx<'_> {
         }
         let (fields, generics) = (info.def.fields.clone(), info.def.generics.clone());
         if types.len() > generics.len() {
-            self.error(crate::messages::wrong_args(type_name, span));
+            let written: Vec<&str> = generics.iter().map(|generic| generic.name.as_str()).collect();
+            let message = format!(
+                "`{type_name}` takes {} type arguments, but this gives it {}",
+                generics.len(),
+                types.len()
+            );
+            let help = if written.is_empty() {
+                format!("it's written `{type_name}(...)`, with no type in brackets")
+            } else {
+                format!("it's written `{type_name}[{}](...)`", written.join(", "))
+            };
+            self.error(Diagnostic::new(message, span).with_help(help));
         }
         let mut given = Vec::new();
         let mut chosen = Vec::new();
@@ -1665,7 +1731,22 @@ impl FnCx<'_> {
                 Type::Buffer(Box::new(item))
             }
             _ => {
-                self.error(crate::messages::wrong_args(type_name, span));
+                let (message, help) = match type_name {
+                    "Table" | "SoaList" | "Buffer" => (
+                        format!("`{type_name}` is made with its item's type and nothing else"),
+                        match type_name {
+                            "Buffer" => "it's written `Buffer[T]()`, or `Buffer[T](capacity=n)`".to_owned(),
+                            _ => format!("it's written `{type_name}[T]()`"),
+                        },
+                    ),
+                    _ => (
+                        format!("`{type_name}` isn't made by calling it"),
+                        format!(
+                            "a `{type_name}` comes from what makes one, as a `Table`'s `add` gives an `Id`"
+                        ),
+                    ),
+                };
+                self.error(Diagnostic::new(message, span).with_help(help));
                 Type::Unknown
             }
         }

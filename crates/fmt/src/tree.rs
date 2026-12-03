@@ -42,11 +42,13 @@ pub(crate) struct Group<'a> {
 /// When a list's last item gets a comma after it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Comma {
-    /// Never, because the parser wouldn't take one there: after a comprehension, or in an index.
+    /// Never: after a comprehension, where the parser wouldn't take one, or in an index written
+    /// without one, where one would make `xs[t]` the tuple index `xs[(t,)]`.
     Never,
     /// When the list is broken across lines.
     WhenBroken,
-    /// Always, even on one line: a one-item tuple, where the comma makes it a tuple.
+    /// Always, even on one line: a one-item tuple, where the comma makes it a tuple, as in `(t,)`
+    /// and the index `xs[t,]`, which is `xs[(t,)]`.
     Always,
 }
 
@@ -70,6 +72,8 @@ pub(crate) struct Line<'t, 'a> {
     pub(crate) brackets: &'t [Option<Bracket>],
     /// How loosely each binary operator binds, or 0.
     pub(crate) precedence: &'t [u8],
+    /// Where a field's `where` is, if the line has one.
+    pub(crate) constraint: Option<usize>,
 }
 
 impl<'t, 'a> Line<'t, 'a> {
@@ -86,6 +90,7 @@ impl<'t, 'a> Line<'t, 'a> {
             space: &spacing.space,
             brackets: &spacing.brackets,
             precedence: &spacing.precedence,
+            constraint: spacing.constraint,
         }
     }
 
@@ -120,8 +125,11 @@ impl<'t, 'a> Line<'t, 'a> {
         let (space, rest_space) = cut(self.space, at);
         let (brackets, rest_brackets) = cut(self.brackets, at);
         let (precedence, rest_precedence) = cut(self.precedence, at);
+        // A field's `where` is in whichever part has it, counted from that part's start.
+        let constraint = self.constraint.filter(|&found| found < at);
+        let rest_constraint = self.constraint.and_then(|found| found.checked_sub(at));
         (
-            Line { toks, leading, trailing, space, brackets, precedence },
+            Line { toks, leading, trailing, space, brackets, precedence, constraint },
             Line {
                 toks: rest_toks,
                 leading: rest_leading,
@@ -129,6 +137,7 @@ impl<'t, 'a> Line<'t, 'a> {
                 space: rest_space,
                 brackets: rest_brackets,
                 precedence: rest_precedence,
+                constraint: rest_constraint,
             },
         )
     }
@@ -140,12 +149,17 @@ impl<'t, 'a> Line<'t, 'a> {
         if item.flat.is_none_or(|width| width <= room) {
             return item;
         }
-        self.wrap_range().map_or(item, |(from, to)| self.wrapped(from, to))
+        // Only when what comes before the expression fits on its line with `(`: when that breaks too,
+        // as a long target `xs["…"] = 1 / x` does, the expression may fit after it, and the
+        // parentheses would go on one line when formatted again.
+        self.wrap_range()
+            .filter(|&(from, _)| self.item(0, from, false).0.flat.is_some_and(|width| width + 2 <= room))
+            .map_or(item, |(from, to)| self.wrapped(from, to))
     }
 
     /// The expression a too-long statement can wrap in parentheses: an assignment's value,
-    /// what follows `return`, `assert`, `fail` or `yield`, or the condition of an `if` or
-    /// `while`. Only one with an operator to break at, and nothing that reads oddly split.
+    /// what follows `return`, `assert`, `fail` or `yield`, the condition of an `if` or
+    /// `while`, or a field's constraint. Only one with an operator to break at, and nothing that reads oddly split.
     fn wrap_range(&self) -> Option<(usize, usize)> {
         let mut depth = 0_usize;
         let depths: Vec<usize> = self
@@ -165,10 +179,21 @@ impl<'t, 'a> Line<'t, 'a> {
         let first = self.toks.first()?;
         let len = self.toks.len();
         let (from, to) = match first.text {
-            "return" | "assert" | "fail" | "yield" if first.kind == TokenKind::Keyword => (1, len),
+            "return" | "fail" | "yield" if first.kind == TokenKind::Keyword => (1, len),
+            // Not with `fails`: `assert (a == b fails E)` doesn't parse, and `assert (a == b) fails E`
+            // with a long `E` would break again differently. Its brackets break as anywhere else.
+            "assert" if first.kind == TokenKind::Keyword => {
+                if (2..len).any(|at| top(at) && self.text(at) == "fails") {
+                    return None;
+                }
+                (1, len)
+            }
             "if" | "elif" | "while" if first.kind == TokenKind::Keyword => {
                 (1, len.checked_sub(1).filter(|&last| self.text(last) == ":")?)
             }
+            // A field's constraint, as an `if`'s condition is: what follows its `where`. Not the
+            // default and the `where` together, which don't parse in parentheses.
+            _ if self.constraint.is_some() => (self.constraint? + 1, len),
             _ => {
                 let assign = (0..len).find(|&at| top(at) && self.is_punct_in(at, &ASSIGNING))?;
                 (assign + 1, len)
@@ -321,7 +346,12 @@ impl<'t, 'a> Line<'t, 'a> {
         let bracket = self.brackets.get(open).copied().flatten().unwrap_or(Bracket::Paren);
         group.comma = comma(bracket, group.items.len(), ends_with_comma, has_for);
         group.flat = group_flat(&group);
-        group.literals = group.items.len() > 1 && group.items.iter().all(is_literal);
+        // A list with a comment of its own, after the `[` or the last item, goes one item a line, as
+        // filling its lines would leave the comment out.
+        group.literals = group.items.len() > 1
+            && group.items.iter().all(is_literal)
+            && group.open_comment.is_none()
+            && group.dangling.is_empty();
         (group, at)
     }
 }
@@ -359,7 +389,7 @@ fn comma(bracket: Bracket, items: usize, ends_with_comma: bool, has_for: bool) -
         Bracket::Paren => items > 1 || ends_with_comma,
         Bracket::LambdaParams | Bracket::Index | Bracket::Generics => ends_with_comma,
     };
-    if bracket == Bracket::Paren && items == 1 && ends_with_comma {
+    if matches!(bracket, Bracket::Paren | Bracket::Index) && items == 1 && ends_with_comma {
         Comma::Always
     } else if allowed {
         Comma::WhenBroken

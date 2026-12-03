@@ -26,19 +26,26 @@ pub extern "C" fn report(text: i64) {
         u64::try_from(text).ok().and_then(|at| state.heap.block(at)).map(super::heap::block_text)
     });
     super::write_kept_output();
-    write_whole(&mut std::io::stderr().lock(), &line_of(&text.unwrap_or_default()));
+    // In the order its recording said it, in a replay, as a crash's report is.
+    let line = line_of(&text.unwrap_or_default());
+    let _ = crate::replay::writing_errors(line.as_bytes(), |bytes| {
+        write_whole(&mut std::io::stderr().lock(), bytes);
+        Ok(())
+    });
 }
 
-/// Writes `line` to `out` in one go, which holds its lock: a failure to write it is let go, as
+/// Writes `bytes` to `out` in one go, which holds its lock: a failure to write them is let go, as
 /// a crash's report would have nowhere else to say it either.
-fn write_whole(out: &mut impl std::io::Write, line: &str) {
-    let _ = out.write_all(line.as_bytes());
+fn write_whole(out: &mut impl std::io::Write, bytes: &[u8]) {
+    let _ = out.write_all(bytes);
     let _ = out.flush();
 }
 
 /// The line a report of `text` writes, its ending included: each line break, control character,
-/// line or paragraph separator and backslash escaped, and at most [`MOST_REPORTED`] bytes of it,
-/// then `…` when there was more.
+/// line or paragraph separator, character that changes the direction text is shown in without
+/// showing itself, and backslash escaped, and at most [`MOST_REPORTED`] bytes of it, then `…` when
+/// there was more. The direction characters are those the compiler refuses in source, and
+/// `std.string`'s `escaped` writes them the same way.
 pub(crate) fn line_of(text: &str) -> String {
     let mut line = String::with_capacity(text.len().min(MOST_REPORTED) + 4);
     let mut escaped = String::new();
@@ -49,7 +56,7 @@ pub(crate) fn line_of(text: &str) -> String {
             '\r' => escaped.push_str("\\r"),
             '\t' => escaped.push_str("\\t"),
             '\\' => escaped.push_str("\\\\"),
-            character if character.is_control() || matches!(character, '\u{2028}' | '\u{2029}') => {
+            character if character.is_control() || is_hidden(character) => {
                 let _ = write!(escaped, "\\u{{{:x}}}", u32::from(character));
             }
             character => escaped.push(character),
@@ -62,6 +69,15 @@ pub(crate) fn line_of(text: &str) -> String {
     }
     line.push('\n');
     line
+}
+
+/// Whether `character` is a line or paragraph separator, or changes the direction text is shown in
+/// without showing itself: an embedding, override or isolate, or a mark.
+fn is_hidden(character: char) -> bool {
+    matches!(
+        character,
+        '\u{2028}' | '\u{2029}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{200e}' | '\u{200f}' | '\u{61c}'
+    )
 }
 
 #[cfg(test)]
@@ -92,6 +108,10 @@ mod tests {
             "GET /x\\r\\nX-Evil: 1\\n\\u{1b}[31mred\\\\ \\u{2028}\n"
         );
         assert_eq!(line_of("tab\there"), "tab\\there\n");
+        assert_eq!(
+            line_of("user\u{202e} \u{2066}admin\u{2069}\u{200f}\u{61c}\u{2029}"),
+            "user\\u{202e} \\u{2066}admin\\u{2069}\\u{200f}\\u{61c}\\u{2029}\n"
+        );
         assert_eq!(line_of("é and 狐 stay"), "é and 狐 stay\n");
         assert_eq!(line_of(""), "\n");
     }

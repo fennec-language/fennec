@@ -109,7 +109,12 @@ impl Context<'_> {
             Type::Table(item) => Type::Table(inner(item)),
             Type::Id(item) => Type::Id(inner(item)),
             Type::Dict(key, value) => Type::Dict(inner(key), inner(value)),
-            Type::Result(ok, error) => Type::Result(inner(ok), inner(error)),
+            // What fails with nothing, as a `T fails E` whose `E` a function that can't fail filled
+            // in, is the `T`, as the checker has it.
+            Type::Result(ok, error) => match self.concrete(error, subst) {
+                error if error.fails_with_nothing() => self.concrete(ok, subst),
+                error => Type::Result(inner(ok), Box::new(error)),
+            },
             Type::Tuple(items) => Type::Tuple(items.iter().map(|item| self.concrete(item, subst)).collect()),
             // A generic type among a union's members, like `Secret[str]` in `str | Secret[str]`, is
             // its copy, as anywhere else.
@@ -205,9 +210,40 @@ impl Context<'_> {
         Some(name)
     }
 
+    /// What a function's type gives back says of its type parameters, given a function's: a
+    /// function that can't fail, given where one that `fails E` goes, says `E` is nothing, as
+    /// the checker has it.
+    fn unify_returns(&self, pattern: &Type, actual: &Type, subst: &mut Subst, nothing: Nothing) {
+        match (pattern, actual) {
+            (Type::Result(ok, error), plain)
+                if !matches!(plain, Type::Result(..) | Type::Unknown | Type::Var(_)) =>
+            {
+                self.unify_as(ok, plain, subst, nothing);
+                if let Type::Param(name) = &**error {
+                    subst.entry(name.clone()).or_insert_with(Type::nothing_failed);
+                }
+            }
+            _ => self.unify_as(pattern, actual, subst, nothing),
+        }
+    }
+
     /// Works out what the type parameters in `pattern` stand for, given a value's type.
     fn unify(&self, pattern: &Type, actual: &Type, subst: &mut Subst) {
+        self.unify_as(pattern, actual, subst, Nothing::SaysNothing);
+    }
+
+    /// `unify`, where a `None` given for a type parameter itself says it's nothing, as the
+    /// checker has `T` for `same(None)`: one nothing else settled, once what's given has been
+    /// gone through.
+    fn unify_nothing(&self, pattern: &Type, actual: &Type, subst: &mut Subst) {
+        self.unify_as(pattern, actual, subst, Nothing::Settles);
+    }
+
+    fn unify_as(&self, pattern: &Type, actual: &Type, subst: &mut Subst, nothing: Nothing) {
         match (pattern, actual) {
+            (Type::Param(name), Type::None) if nothing == Nothing::Settles => {
+                subst.entry(name.clone()).or_insert(Type::None);
+            }
             (Type::Param(name), actual) => {
                 if !matches!(actual, Type::None | Type::Unknown | Type::Var(_)) && !subst.contains_key(name) {
                     subst.insert(name.clone(), actual.clone());
@@ -218,34 +254,35 @@ impl Context<'_> {
             | (Type::Iterator(first, _), Type::Iterator(second, _))
             | (Type::Buffer(first), Type::Buffer(second))
             | (Type::Array(first, _), Type::Array(second, _))
-            | (Type::Optional(first), Type::Optional(second))
             | (Type::Table(first), Type::Table(second))
-            | (Type::Id(first), Type::Id(second)) => self.unify(first, second, subst),
+            | (Type::Id(first), Type::Id(second)) => self.unify_as(first, second, subst, nothing),
+            // A `None` given where a `T?` goes says nothing of `T`: it fits any optional.
+            (Type::Optional(first), Type::Optional(second)) => self.unify(first, second, subst),
             (Type::Optional(first), other) => self.unify(first, other, subst),
             (Type::Dict(key, value), Type::Dict(other_key, other_value))
             | (Type::Result(key, value), Type::Result(other_key, other_value)) => {
-                self.unify(key, other_key, subst);
-                self.unify(value, other_value, subst);
+                self.unify_as(key, other_key, subst, nothing);
+                self.unify_as(value, other_value, subst, nothing);
             }
             (Type::Tuple(items), Type::Tuple(others)) => {
                 for (item, other) in items.iter().zip(others) {
-                    self.unify(item, other, subst);
+                    self.unify_as(item, other, subst, nothing);
                 }
             }
             (Type::Arrow(params, returns), Type::Arrow(others, other_returns)) => {
                 for (param, other) in params.iter().zip(others) {
-                    self.unify(param, other, subst);
+                    self.unify_as(param, other, subst, nothing);
                 }
-                self.unify(returns, other_returns, subst);
+                self.unify_returns(returns, other_returns, subst, nothing);
             }
             // A function passed by name, like `one` for `make: () -> T fails E`: its signature
             // says what `T` and `E` are.
             (Type::Arrow(params, returns), Type::Function(key)) => {
                 let Some(signature) = self.signatures.get(key) else { return };
                 for (param, other) in params.iter().zip(&signature.params) {
-                    self.unify(param, &other.ty, subst);
+                    self.unify_as(param, &other.ty, subst, nothing);
                 }
-                self.unify(returns, &signature.returns, subst);
+                self.unify_returns(returns, &signature.returns, subst, nothing);
             }
             (Type::Generic(name, args), Type::Named(copy)) => {
                 let Some(instance) = self.type_instance(copy).filter(|instance| instance.base == *name)
@@ -255,13 +292,20 @@ impl Context<'_> {
                 let Some(def) = self.generic_types.get(name.as_str()) else { return };
                 for (arg, generic) in args.iter().zip(&def.generics) {
                     if let Some(other) = instance.subst.get(&generic.name) {
-                        self.unify(arg, other, subst);
+                        self.unify_as(arg, other, subst, nothing);
                     }
                 }
             }
             _ => {}
         }
     }
+}
+
+/// Whether a `None` given for a type parameter settles it, in `unify_as`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Nothing {
+    SaysNothing,
+    Settles,
 }
 
 impl Lowering<'_> {
@@ -333,6 +377,14 @@ impl Lowering<'_> {
         if let Some(returns) = returns {
             context.unify(&raw.returns, returns, &mut subst);
         }
+        for (param, given) in raw.params.iter().zip(given) {
+            if let Some(given) = given {
+                context.unify_nothing(&param.ty, given, &mut subst);
+            }
+        }
+        if let Some(returns) = returns {
+            context.unify_nothing(&raw.returns, returns, &mut subst);
+        }
         let filled = context.instantiate(raw, &subst);
         if !is_generic(raw) {
             return Some((base, filled));
@@ -345,9 +397,10 @@ impl Lowering<'_> {
 }
 
 impl Lowering<'_> {
-    /// `for f in fields(T):`, written out once for each of `T`'s fields in this copy: `f.name` as
-    /// the field's name and `f.get(x)` as `x`'s field, of the field's own type. A type with no
-    /// fields, like `int`, gives none.
+    /// `for f in fields(T):`, written out once for each of `T`'s public fields in this copy:
+    /// `f.name` as the field's name and `f.get(x)` as `x`'s field, of the field's own type. A type
+    /// with no fields, like `int`, gives none. A `_` field is private to its type's file, so a
+    /// loop written anywhere, as generic code reaching any type, passes it over.
     pub(super) fn each_field(&mut self, names: &[String], iter: &Expr, body: &[Stmt]) -> Lowered<()> {
         let (Some(of), [name]) = (fennec_check::fields_of(iter), names) else {
             return Err("it loops over `fields` in a way that isn't lowered yet".to_owned());
@@ -364,7 +417,7 @@ impl Lowering<'_> {
             _ => Vec::new(),
         };
         let each = fennec_check::each_field_type(iter.span.start);
-        for (field, field_ty) in fields {
+        for (field, field_ty) in fields.into_iter().filter(|(field, _)| !field.starts_with('_')) {
             let mut written = body.to_vec();
             fennec_syntax::visit::in_stmts(&mut written, &mut |expr| field_written(expr, name, &field));
             let outer = self.subst.insert(each.clone(), field_ty);

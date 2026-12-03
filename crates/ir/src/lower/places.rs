@@ -9,6 +9,15 @@ use fennec_syntax::{BinOp, Expr, ExprKind, Span, WithName};
 use super::{Lowered, Lowering};
 use crate::{InstKind, LocalId, Operand, Terminator};
 
+/// The help under a broken `where` rule at a write, `copy`'s included.
+pub(super) const WRITTEN: &str = "`where` rules are checked on every write: check the value first";
+
+/// What stops the program where `owner.field`'s `where` rule is broken, with `help`, which the
+/// runtime shows under it, after the marker.
+pub(super) fn broken_rule(owner: &str, field: &str, help: &str) -> String {
+    format!("this breaks the `where` rule on `{owner}.{field}`{}{help}", fennec_syntax::HELP_MARK)
+}
+
 /// One step from a local towards what's changed. An index is worked out once, ahead of time.
 #[derive(Clone)]
 pub(super) enum Step {
@@ -64,6 +73,14 @@ impl Lowering<'_> {
                 {
                     let at = self.expr(index)?;
                     return self.position_place(place, owner, at, target.span);
+                }
+                // A tuple's part, by the number the checker has shown is inside it, is a place as a
+                // field is: it's laid out as one (#2755).
+                if let (Type::Tuple(parts), ExprKind::Int(at)) = (&ty, &index.kind)
+                    && usize::try_from(*at).is_ok_and(|at| at < parts.len())
+                {
+                    place.steps.push(Step::Field(format!("_{at}")));
+                    return Ok(place);
                 }
                 let key = self.key_type(&ty).ok_or("it changes an item of something that has none")?;
                 let lowered = self.expr(index)?;
@@ -141,6 +158,13 @@ impl Lowering<'_> {
     pub(super) fn step_type(&self, ty: &Type, step: &Step) -> Lowered<Type> {
         match step {
             Step::Field(field) => {
+                if let Type::Tuple(parts) = ty {
+                    let part = field.strip_prefix('_').and_then(|at| at.parse::<usize>().ok());
+                    return part
+                        .and_then(|at| parts.get(at))
+                        .cloned()
+                        .ok_or_else(|| format!("a tuple has no part `{field}`"));
+                }
                 let Type::Named(owner) = ty else {
                     return Err(format!("it changes `.{field}` of something else"));
                 };
@@ -272,8 +296,7 @@ impl Lowering<'_> {
         let (then, broken) = (self.new_block(), self.new_block());
         self.finish(Terminator::Branch { cond: cond?, then, otherwise: broken });
         self.current = broken;
-        let message = format!("this breaks the `where` rule on `{owner}.{field}`");
-        self.finish(Terminator::Stop { message, span });
+        self.finish(Terminator::Stop { message: broken_rule(owner, field, WRITTEN), span });
         self.current = then;
         Ok(())
     }
@@ -358,6 +381,9 @@ impl Lowering<'_> {
         span: Span,
     ) -> Lowered<()> {
         let (calls, passes_ref) = calls_in(value);
+        // What fails reaching the place, or writing it, is the place's: `hp["vex"]` in
+        // `hp["vex"] += 5`, as a read of it would be.
+        let at = target.span;
         // The target comes first, left to right: an index the value changes by `ref` isn't the
         // place that's written.
         let place = if passes_ref { self.held_place(target, span)? } else { self.place_of(target)? };
@@ -367,7 +393,7 @@ impl Lowering<'_> {
         // where it is rather than being copied every time.
         let read_first = match op {
             Some(_) if calls && self.calls_could_change(target, &place, value, passes_ref)? => {
-                Some(self.read_steps(place.local, &place.steps, span)?)
+                Some(self.read_steps(place.local, &place.steps, at)?)
             }
             _ => None,
         };
@@ -375,19 +401,19 @@ impl Lowering<'_> {
         if let Some(op) = op {
             let read = match read_first {
                 Some(read) => read,
-                None => self.read_steps(place.local, &place.steps, span)?,
+                None => self.read_steps(place.local, &place.steps, at)?,
             };
             // A text growing in a field is one local read, added to and put back, as a local's
             // `+=` is, so a backend can grow it where it is.
             if let (BinOp::Add, Type::Str, Operand::Local(dest)) = (op, &held, &read) {
                 let dest = *dest;
                 self.emit(InstKind::Binary { dest, op, lhs: read, rhs: value }, span);
-                return self.store(place.local, &place.steps, Operand::Local(dest), span);
+                return self.store(place.local, &place.steps, Operand::Local(dest), at);
             }
             value = self.operate(op, (read, value), &held, span)?;
         }
         let value = self.coerce(value, &held, span)?;
-        self.store(place.local, &place.steps, value, span)
+        self.store(place.local, &place.steps, value, at)
     }
 
     /// Whether the calls in `value` could change what `place` holds. Only a call given something

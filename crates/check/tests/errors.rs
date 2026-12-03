@@ -391,7 +391,7 @@ fn ignored_results_are_mistakes() {
     assert_eq!(
         help,
         [
-            "handle the failure with `except why:`, give a value for the cases it fails with, as `x = f() except Missing(): 0`, or pass it up with `?` from a function that says `fails`"
+            "`risky` can fail with `Oops`: pass it up with `?` from a function that says `fails Oops`, handle it with `except why:` and a block that uses `why`, or give a value in its place with `except`"
         ]
     );
 }
@@ -593,6 +593,54 @@ fn fails_can_name_several_errors_and_question_mark_passes_any_up() {
     );
 }
 
+/// A function that can't fail goes where one that `fails E` is wanted, as a handler that can't
+/// fail goes where a server's `(Request) -> Response fails E` does: given by name or written as an
+/// arrow, to a generic `E`, which is then nothing, or to a named error, for a field too, and with a
+/// type parameter bound by `Worded`. A generic's call through it then can't fail, so an `except` on
+/// it is refused as on any call that can't fail. One that fails with another error, or gives back
+/// another type, is still refused.
+#[test]
+fn a_function_that_cant_fail_goes_where_one_that_fails_does() {
+    let errors = "error Broken:\n    reason: str\n\nerror Other:\n    reason: str\n\n";
+    let functions = "def run_it[T, E](run: () -> T fails E) -> T fails E:\n    return run()?\n\n\
+                     def fixed(make: () -> int fails Broken) -> int:\n    got = make() except Broken():\n        return -2\n    return got\n\n\
+                     def worded[E: Worded](make: () -> int fails E) -> int:\n    got = make() except why:\n        return len(why.message())\n    return got\n\n\
+                     def five() -> int:\n    return 5\n\n\
+                     struct Holder:\n    make: () -> int fails Broken\n\n";
+    let fine = format!(
+        "{errors}{functions}def main(stdout: Stdout):\n    plain = run_it(() => 7)\n    \
+         stdout.print(plain + 1, run_it(five), fixed(five), fixed(() => 3), worded(() => 4))\n    \
+         holder = Holder(make=five)\n    stdout.print(fixed(holder.make))\n"
+    );
+    assert_eq!(problems(&fine), Vec::<String>::new());
+    let refused = format!(
+        "{errors}{functions}def other() -> int fails Other:\n    fail Other(reason=\"no\")\n\n\
+         def words() -> str:\n    return \"a\"\n\n\
+         def main(stdout: Stdout):\n    caught = run_it(() => 7) except why:\n        stdout.print(why)\n        return\n    \
+         stdout.print(caught, fixed(other), fixed(words))\n"
+    );
+    assert_eq!(
+        problems(&refused),
+        [
+            "this can't fail, so `except` has nothing to handle @ run_it(() => 7)",
+            "`make` should be a () -> int fails Broken, but this is a function @ other",
+            "`make` should be a () -> int fails Broken, but this is a function @ words",
+        ]
+    );
+    // Only where it's copied: a list of them changed through `ref` could be given one that fails.
+    let changed = format!(
+        "{errors}def add_failing(ref makers: list[() -> int fails Broken]):\n    \
+         makers.append(() => 1)\n    return\n\n\
+         def main(stdout: Stdout):\n    mut makers: list[() -> int] = [() => 2]\n    \
+         add_failing(ref makers)\n    stdout.print(len(makers))\n"
+    );
+    assert_eq!(
+        problems(&changed),
+        ["`add_failing` changes `makers`, a list[() -> int fails Broken], so it could put in a function \
+             that fails, which this, a list[() -> int], can't hold @ makers"]
+    );
+}
+
 /// A leading-dot case that more than one of the errors it could be has, as `.NotFound` where
 /// `DiskError | NetError` both have one, names each and shows each written out, matched or built.
 /// Written with its type, it's fine.
@@ -735,6 +783,38 @@ fn an_arrow_function_passes_a_failure_up_only_with_question_mark() {
     assert_eq!(problems(fine), Vec::<String>::new());
 }
 
+/// An arrow function that can fail is a value `append` keeps, so it goes into a list of arrows
+/// that fail as it does, the list's type written or worked out later, as into a list literal; into
+/// a list of arrows that can't fail it's refused for its type. A function a builtin calls, as
+/// `remove_where`'s, is still refused one that can fail (#2730).
+#[test]
+fn an_arrow_function_that_can_fail_is_appended_as_a_value() {
+    let prelude = "error Shut:\n    name: str\n\ndef number(name: str) -> int fails Shut:\n    if name == \"\":\n        fail Shut(name=name)\n    return 3\n\n";
+    for main in [
+        "def main(stdout: Stdout) fails Shut:\n    mut makers: list[() -> int fails Shut] = []\n    makers.append(() => number(\"a\")?)\n    make = makers[0]\n    stdout.print(make()?)\n",
+        "def first_of(makers: list[() -> int fails Shut]) -> int fails Shut:\n    make = makers[0]\n    return make()?\n\ndef main(stdout: Stdout) fails Shut:\n    mut makers = []\n    makers.append(() => number(\"a\")?)\n    stdout.print(first_of(makers)?)\n",
+    ] {
+        let source = format!("{prelude}{main}");
+        assert_eq!(problems(&source), Vec::<String>::new(), "{main}");
+    }
+    let plain = format!(
+        "{prelude}def main(stdout: Stdout):\n    mut makers: list[() -> int] = []\n    makers.append(() => number(\"a\")?)\n    stdout.print(len(makers))\n"
+    );
+    assert_eq!(
+        problems(&plain),
+        [
+            "`append`'s argument should be a () -> int, but this is a () -> int fails Shut @ () => number(\"a\")?"
+        ]
+    );
+    let called = format!(
+        "{prelude}def main(stdout: Stdout):\n    mut items = [1, 2]\n    items.remove_where((item) => number(\"a\")? > item)\n    stdout.print(items)\n"
+    );
+    assert_eq!(
+        problems(&called),
+        ["this arrow function can fail, but where it's passed takes one that can't @ number(\"a\")? > item"]
+    );
+}
+
 #[test]
 fn an_arrow_function_or_comprehension_cant_leave_with_else() {
     let said = "an arrow function or comprehension can't leave with `else`";
@@ -794,6 +874,26 @@ fn an_else_block_gives_a_value_or_leaves() {
         "{declared}\ndef main(stdout: Stdout):\n    found = find(5) else:\n        'none'\n    stdout.print(found)\n"
     );
     assert_eq!(problems(&wrong).len(), 1, "{:?}", problems(&wrong));
+}
+
+/// On `_ = f() except why:`, nothing reads the value, so the block needn't give one, as
+/// language.md says (#2923). Given to a name, it still must.
+#[test]
+fn an_except_on_a_value_given_to_underscore_needs_no_value() {
+    let declared = "error Oops:\n    pass\n\ndef load(n: int) -> int fails Oops:\n    if n > 1:\n        fail Oops()\n    return n\n";
+    let fine = format!(
+        "{declared}\ndef main(stdout: Stdout):\n    _ = load(3) except why:\n        stdout.print(why)\n    _ = load(2) except why:\n        stdout.print(why)\n        0\n    _ = load(1) except Oops():\n        stdout.print('none')\n"
+    );
+    assert_eq!(problems(&fine), Vec::<String>::new());
+    let named = format!(
+        "{declared}\ndef main(stdout: Stdout):\n    kept = load(3) except why:\n        stdout.print(why)\n    stdout.print(kept)\n"
+    );
+    assert_eq!(
+        problems(&named),
+        [
+            "this `except` block must give an `int` or leave; its last line `stdout.print(...)` gives nothing @ stdout.print(why)"
+        ]
+    );
 }
 
 /// A one-line `if` and a fallback `else` in one expression read two ways, so they need

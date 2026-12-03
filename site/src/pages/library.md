@@ -8,9 +8,11 @@ description: Fennec's batteries-included standard library, from files and JSON t
 
 <p class="lede">Fennec comes with batteries included, like Python. Where Python has a module for something, Fennec's usually has the same name.</p>
 
-> **Partly built.** `math`, `layout`, `path`, `fs`, `json`, `toml`, `pack`, `csv`, `base64`, `compress`, `collections`, `random`, `time`, `string`, `re`, `unicode`, `log`, `cli`, `net`, `url`, `process`, `crypto`, `uuid`, `concurrent`, `sql`, `sqlite` and `postgres` work today, along with the `Stdout`, `Stderr`, `Stdin`, `Args`, `Fs`, `Clock`, `Env`, `Entropy`, `Process`, `Signals` and `Net` capabilities. Anything marked planned below isn't built yet. See the [roadmap](/roadmap/).
+> **Partly built.** `math`, `layout`, `path`, `fs`, `json`, `toml`, `pack`, `csv`, `base64`, `compress`, `collections`, `random`, `time`, `string`, `re`, `unicode`, `log`, `cli`, `net`, `url`, `html`, `process`, `crypto`, `uuid`, `concurrent`, `sql`, `sqlite` and `postgres` work today, along with the `Stdout`, `Stderr`, `Stdin`, `Args`, `Fs`, `Clock`, `Env`, `Entropy`, `Process`, `Signals` and `Net` capabilities. Anything marked planned below isn't built yet. See the [roadmap](/roadmap/).
 
 ## What's in it
+
+Each module's types, functions and methods, with an example of each, are on [the API pages](/std/), written from the standard library's own source. The built-in types' methods, `str`'s and `list`'s among them, are on [their own page](/std/built-in/).
 
 | Area | Modules |
 | --- | --- |
@@ -18,7 +20,7 @@ description: Fennec's batteries-included standard library, from files and JSON t
 | Collections | `collections`: `Table` and its `Id`s, `Tree`, `SortedMap`, `SortedSet`, `Grid`, `Packed`, `Deque`, `Heap`, `PriorityQueue`, `Counter` and `Graph` |
 | Files and the OS | `fs`, with files opened by `with`, `path`, `process`, `cli`, and environment variables through `Env` |
 | Data formats | `json`, `toml`, `pack`, `csv`, `base64`, `compress` |
-| Networking | `net`: TCP, UDP, an HTTP client with TLS, and an HTTP server. `url`. Planned: WebSocket |
+| Networking | `net`: TCP, UDP, an HTTP client with TLS, and an HTTP server. `url`, and `html`, whose pages are made only from t-strings, so a value can't change what a page does. Planned: WebSocket |
 | Security | `crypto`: BLAKE3 and SHA-256 hashes, HMAC, comparing secrets, and `Secret`, which can't be printed, logged or saved; `uuid`; `Template`, which every t-string makes. Secure random bytes come from the `Entropy` capability |
 | Diagnostics | `log` |
 | Games | `math`: `Vec2`, `Vec3`, `Vec4`, `Quat`, `Mat3` and `Mat4`, checked bit for bit against a widely used native math library. `layout` for lists stored a field at a time. Planned: `Simd`, and `audio` and `gpu` as kits |

@@ -12,7 +12,7 @@ export struct Metadata:
     is_dir: bool
 
 ## The file system: what reads and writes files and folders, given to `main` or a test. Its
-## methods written in Rust are `read_text(path)`, `write_text(path, text)`, `read_bytes`,
+## methods are `read_text(path)`, `write_text(path, text)`, `read_bytes`,
 ## `write_bytes`, `exists`, `list_dir`, `walk`, `make_dir`, `remove` and `metadata`. Each takes a
 ## `Path` or a `str` and fails with an `IoError`. Only `main` and tests are given one: it can't be
 ## made. `write_text` and `write_bytes` put the whole file in the path's place at once, on the
@@ -92,7 +92,7 @@ export struct Fs:
         self._finish(file)?
 
 ## A file lent by `fs.create`, to write, or by `fs.open`, to read, for the length of a `with`
-## block. It's a `Writer` and a `Reader`, from `std.io`. Its methods written in Rust: `write(data)`
+## block. It's a `Writer` and a `Reader`, from `std.io`. Its methods: `write(data)`
 ## writes `bytes` or a `str`'s UTF-8; `flush()` sends what's held back on to the file; `sync()`
 ## puts what's been written on the disk now; `read()` gives what's left as `bytes`;
 ## `read_chunk(size)` gives up to `size` bytes, and empty bytes at the end; and `read_line()` gives
@@ -177,8 +177,8 @@ export struct File:
             if len(chunk) == 0: return
             yield chunk
 
-    ## Each line left in it, without its line break, until the end or a failure. To tell those
-    ## apart, call `read_line()` instead.
+    ## Each line left in it, without its line break, until the end. A read that fails fails the
+    ## loop, with an `IoError`.
     ##
     ## ```fennec
     ## fs.write_text("list.txt", "one\ntwo\n")?

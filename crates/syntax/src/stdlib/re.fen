@@ -18,11 +18,12 @@ from std.re import is_regex, pattern_problem
 ## `with` is group 1; and `split(text)`.
 ##
 ## `find_all`, and `replace` and `split`, which go through every match as it does, search again
-## after each match. When a pattern can match empty, that can take time proportional to the
-## pattern's size times the text's length squared: `(a|b)*c|` on a run of `a`s takes the empty
-## match at each place, but only after following `(a|b)*` to the end of the run, to see whether a
-## `c` comes. Rust's `regex` has the same bound for going through every match. So bound the text
-## a pattern from outside goes through, as above.
+## after each match. That can take time proportional to the pattern's size times the text's
+## length squared, when each match is settled only far past where it ends: `(a|b)*c|` on a run of
+## `a`s takes the empty match at each place, but only after following `(a|b)*` to the end of the
+## run, to see whether a `c` comes, and `a*b|a` takes each `a` on its own the same way. Rust's
+## `regex` has the same bound for going through every match. So bound the text a pattern from
+## outside goes through, as above.
 ##
 ## ```fennec
 ## from std.re import Regex
@@ -64,6 +65,17 @@ export struct Match:
     groups: list[str?]
 
     ## Group `n`'s text: 0 for the whole match.
+    ##
+    ## ```fennec
+    ## from std.re import Regex
+    ##
+    ## found = Regex(r"(\d+)-(\d+)(x)?").search("pages 12-15")
+    ## if found is not None:
+    ##     stdout.print(found[0], found[1], found[2], found[3])
+    ## ```
+    ## ```output
+    ## 12-15 12 15 None
+    ## ```
     def [](self, n: int) -> str?:
         if n == 0: return self.text
         return self.groups[n - 1]

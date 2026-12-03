@@ -1946,9 +1946,16 @@ impl Emit<'_, '_, '_> {
             } else {
                 self.position(&list, &index, span)
             };
-            let slot = self.place_for(&Kind::Int);
+            // One slot for the pair, wherever it's made, as the blocks aren't written in the order
+            // they run.
+            let slot = if let Some(slot) = self.pair_slots.get(&dest.0) {
+                slot.clone()
+            } else {
+                let slot = self.place_for(&Kind::Int);
+                self.pair_slots.insert(dest.0, slot.clone());
+                slot
+            };
             self.line(&format!("store i64 {position}, ptr {slot}"));
-            self.pair_slots.insert(dest.0, slot);
             // Holding nothing, letting go of it lets go of nothing.
             let kind = self.kind_of(dest)?.clone();
             let held = self.slot(dest);
@@ -2928,7 +2935,8 @@ pub(crate) fn list_item(list: &Kind) -> Result<ListItem, String> {
 
 impl Emit<'_, '_, '_> {
     /// `insert` on a list or a buffer: the runtime opens a zeroed slot at the place, failing
-    /// outside it, and the item goes in it.
+    /// outside it, and the item goes in it. A negative place counts from the end, as the runtime
+    /// counts it: the slot is the place plus the length before it, one less than the list's now.
     pub(crate) fn insert(&mut self, args: &[Operand], call: &str, span: Span) -> Result<(), String> {
         let [Operand::Local(list), at, value] = args else {
             return Err("`insert` with the wrong arguments".to_owned());
@@ -2943,8 +2951,14 @@ impl Emit<'_, '_, '_> {
         self.line(&format!("{grown} = call ptr @{call}(ptr {old}, i64 {place}, i64 {from}, i64 {to})"));
         self.leave_if_failed();
         self.line(&format!("store ptr {grown}, ptr {slot}"));
+        let length = self.list_length(&grown);
+        let (negative, before, from_end, opened_at) = (self.temp(), self.temp(), self.temp(), self.temp());
+        self.line(&format!("{negative} = icmp slt i64 {place}, 0"));
+        self.line(&format!("{before} = sub i64 {length}, 1"));
+        self.line(&format!("{from_end} = add i64 {place}, {before}"));
+        self.line(&format!("{opened_at} = select i1 {negative}, i64 {from_end}, i64 {place}"));
         let memory = held.memory(self.module.layouts);
-        let opened = self.item_address(&grown, &memory, &place);
+        let opened = self.item_address(&grown, &memory, &opened_at);
         self.fill(&held, value, &opened, ITEM_ACCESS)
     }
 

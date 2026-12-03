@@ -1,0 +1,10 @@
+# A soak that dies, planted on purpose for the weekly canaries (`canaries.yml`): each round reads
+# past the end of the list it made, which stops the program, so `soak.sh` has to fail and say it
+# stopped.
+from std.concurrent import Crashed
+
+def main(stdout: Stdout) fails Crashed:
+    mut seen: list[int] = []
+    for number in range(3):
+        seen.append(number)
+    stdout.print(seen[len(seen) * 2])

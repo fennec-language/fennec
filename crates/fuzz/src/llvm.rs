@@ -77,10 +77,12 @@ fn forget_ended() {
 
 /// The process a folder in the temporary folder belongs to, when fuzzing made it: a run's
 /// `fennec-fuzz-`, a builder's `fennec-fuzz-llvm-` or a cutter's `fennec-fuzz-small-`, then
-/// its process id.
+/// its process id, and for a run, which of its runs it is.
 fn fuzzing_process(name: &str) -> Option<u32> {
     let rest = name.strip_prefix("fennec-fuzz-")?;
     let pid = rest.strip_prefix("llvm-").or_else(|| rest.strip_prefix("small-")).unwrap_or(rest);
+    let (pid, run) = pid.split_once('-').unwrap_or((pid, "0"));
+    run.parse::<u64>().ok()?;
     pid.parse().ok()
 }
 
@@ -356,9 +358,10 @@ fn ran_on(
     let said = String::from_utf8_lossy(&std::fs::read(&err).unwrap_or_default()).into_owned();
     let (said, live) = counted(&said);
     match (failure, child.wait()) {
-        (None, Ok(status)) if status.success() && live > 0 => {
-            Err(format!("it ran to its end with {live} blocks still live, which nothing freed:\n{said}"))
-        }
+        (None, Ok(status)) if status.success() && live > 0 => Err(format!(
+            "it ran to its end with {live} blocks still live or left in a `shared` value's table, \
+                 which nothing freed:\n{said}"
+        )),
         (None, Ok(status)) => Ok((printed, said, status.success())),
         (_, Ok(status)) if status.code() == Some(1) => Ok((printed, said, false)),
         // A heap audit that found something ends the program with a code of its own, having said
@@ -371,18 +374,20 @@ fn ran_on(
 }
 
 /// What a program said with its counts line taken out, and how many blocks that line says were
-/// still live at its end, 0 if it wrote none. The line is the last that starts `copies ` and ends
-/// `live <n>`, which `FENNEC_COUNTS` has the program write, and it's taken out so what's compared
-/// between builds is only what the program itself said.
+/// still live at its end, or left in a `shared` value's table, 0 if it wrote none. The line is the
+/// last that starts `copies ` and ends `live <n>`, which `FENNEC_COUNTS` has the program write, and
+/// it's taken out so what's compared between builds is only what the program itself said.
 fn counted(said: &str) -> (String, u64) {
     let lines: Vec<&str> = said.lines().collect();
     let counts = lines.iter().rposition(|line| line.starts_with("copies ") && line.contains(" live "));
     let Some(at) = counts else { return (said.to_owned(), 0) };
-    let live = lines
-        .get(at)
-        .and_then(|line| line.rsplit(' ').next())
-        .and_then(|count| count.parse().ok())
+    let counts = lines.get(at).copied().unwrap_or_default();
+    let live: u64 = counts.rsplit(' ').next().and_then(|count| count.parse().ok()).unwrap_or(0);
+    let in_tables: u64 = counts
+        .split_once(" left_in_tables ")
+        .and_then(|(_, after)| after.split_whitespace().next()?.parse().ok())
         .unwrap_or(0);
+    let live = live + in_tables;
     let kept: Vec<&str> =
         lines.iter().enumerate().filter(|(number, _)| *number != at).map(|(_, line)| *line).collect();
     let mut kept = kept.join("\n");
@@ -950,15 +955,16 @@ mod tests {
     /// readers, the tests' own folders and anything else alone.
     #[test]
     fn it_knows_the_folders_fuzzing_made() {
-        let names = ["fennec-fuzz-12", "fennec-fuzz-llvm-34", "fennec-fuzz-small-56"];
-        assert_eq!(names.map(fuzzing_process), [Some(12), Some(34), Some(56)]);
+        let names = ["fennec-fuzz-12", "fennec-fuzz-12-3", "fennec-fuzz-llvm-34", "fennec-fuzz-small-56"];
+        assert_eq!(names.map(fuzzing_process), [Some(12), Some(12), Some(34), Some(56)]);
         let others = [
             "fennec-fuzz-readers",
             "fennec-fuzz-group-7",
             "fennec-fuzz-short-8",
             "fennec-cli-9",
             "fennec-fuzz-",
+            "fennec-fuzz-12-x",
         ];
-        assert_eq!(others.map(fuzzing_process), [None; 5]);
+        assert_eq!(others.map(fuzzing_process), [None; 6]);
     }
 }

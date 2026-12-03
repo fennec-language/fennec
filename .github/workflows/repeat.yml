@@ -33,7 +33,9 @@ on:
         description: The package the test is in
         default: fennec
       target:
-        description: Its test target, the name `--test` takes; empty for the package's own unit tests
+        # An empty input is taken as not given, so the default, which is why the unit tests have a
+        # name of their own here.
+        description: Its test target, the name `--test` takes; `lib` for the package's own unit tests
         default: fennec
       test:
         description: The test's whole name, as `cargo test` names it, or a filter when `exact` is off
@@ -122,7 +124,7 @@ jobs:
       - name: Build the test once
         shell: bash
         run: |
-          if [ -n "$TARGET" ]; then which=(--test "$TARGET"); else which=(--lib); fi
+          case "$TARGET" in '' | lib) which=(--lib) ;; *) which=(--test "$TARGET") ;; esac
           cargo test --locked -p "$PACKAGE" "${which[@]}" --no-run 2>&1 | tee built.txt
           # For the debugger, which starts the test's own binary as cargo does: from its package's
           # folder, which cargo names it by too.
@@ -137,10 +139,12 @@ jobs:
           # build` of the runtime needs it: cargo compiles a crate from the registry in that crate's
           # folder, where there's no rust-toolchain.toml, so rustup would take its default instead,
           # another Rust, and rebuild everything with it, and fail.
+          # Read first, so a rustup that fails fails the step, rather than naming no toolchain.
+          toolchain=$(rustup show active-toolchain | cut -d ' ' -f 1)
           {
             echo "TEST_BINARY=$PWD/$binary"
             echo "PACKAGE_FOLDER=$(dirname "$folder")"
-            echo "RUSTUP_TOOLCHAIN=$(rustup show active-toolchain | cut -d ' ' -f 1)"
+            echo "RUSTUP_TOOLCHAIN=$toolchain"
           } >> "$GITHUB_ENV"
       # On Windows, a program that crashes as it runs is caught where it crashed: the debugger, `cdb`,
       # set as the one Windows starts on a crash, writes each thread's stack and a full dump into
@@ -184,7 +188,7 @@ jobs:
       - name: Run it, again and again
         shell: bash
         run: |
-          if [ -n "$TARGET" ]; then which=(--test "$TARGET"); else which=(--lib); fi
+          case "$TARGET" in '' | lib) which=(--lib) ;; *) which=(--test "$TARGET") ;; esac
           filter=("$TEST")
           [ "$EXACT" = true ] && filter+=(--exact)
           mkdir -p "repeat-$SHARE"
@@ -301,6 +305,7 @@ jobs:
       TEST: ${{ inputs.test }}
       OS: ${{ inputs.os }}
       TIMES: ${{ inputs.times }}
+      SHARES: ${{ inputs.shares }}
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -308,6 +313,14 @@ jobs:
           path: shares
       - name: Add up every share's runs
         run: |
+          # Several artifacts come down each in a folder of its own name, but just one comes down
+          # straight into shares/, so that one is put in a folder like the rest. Which share it
+          # was is known only when there was one.
+          if [ -f shares/counts ]; then
+            mv shares one
+            mkdir shares
+            if [ "$SHARES" -eq 1 ]; then mv one shares/repeat-1; else mv one shares/repeat-only; fi
+          fi
           ran=0
           failed=0
           for counts in shares/*/counts; do

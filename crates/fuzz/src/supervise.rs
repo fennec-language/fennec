@@ -19,6 +19,19 @@ pub(crate) const PANICKED: u8 = 4;
 /// How much CPU time one input may take before it counts as stuck, unless its target says
 /// otherwise. It's CPU time, not time on the clock, so a busy machine doesn't make an input stuck.
 pub(crate) const STUCK: Duration = Duration::from_secs(10);
+/// How many times its own limit an input may take when the fuzzer is built with `AddressSanitizer`:
+/// an allowance for the sanitizer's slowdown, not a raised limit. Built without one, it's 1.
+///
+/// Measured in Fennec's Linux VM, 400 ordinary inputs of each target took 4 to 27 times the CPU
+/// time under `AddressSanitizer` that they took in a build with the checked job's flags. The three
+/// inputs an hour of it called stuck, a formatter input nesting 20,000 deep among them, finished
+/// alone in 4.1 to 12.3 s, where a plain build takes 0.1 to 0.6 s. Ten times leaves those 8 times
+/// room, and still stops a real hang at 100 s, inside a target's 240-second run.
+#[cfg(address_sanitizer)]
+pub(crate) const SANITIZER_ALLOWANCE: u32 = 10;
+/// See the `AddressSanitizer` build's.
+#[cfg(not(address_sanitizer))]
+pub(crate) const SANITIZER_ALLOWANCE: u32 = 1;
 /// How many times its CPU time a process may go on the clock before it counts as stuck anyway:
 /// one waiting on something forever uses no CPU time at all.
 const WAITING_TIMES: u32 = 30;
@@ -63,8 +76,8 @@ impl fmt::Display for Failure {
     }
 }
 
-/// Where a worker notes which input it's on: a number written over itself, so it costs almost
-/// nothing and is still there if the process dies.
+/// Where a worker notes which input it's on, and how many before it it cut: two numbers
+/// written over themselves, so it costs almost nothing and is still there if the process dies.
 pub(crate) struct Progress(File);
 
 impl Progress {
@@ -72,9 +85,12 @@ impl Progress {
         File::create(path).map(Progress).map_err(|err| format!("{}: {err}", path.display()))
     }
 
-    pub(crate) fn note(&mut self, number: u64) {
+    pub(crate) fn note(&mut self, number: u64, cut: u64) {
         let _ = self.0.rewind();
-        let _ = self.0.write_all(&number.to_le_bytes());
+        let mut both = [0; 16];
+        both[..8].copy_from_slice(&number.to_le_bytes());
+        both[8..].copy_from_slice(&cut.to_le_bytes());
+        let _ = self.0.write_all(&both);
     }
 }
 
@@ -82,6 +98,12 @@ impl Progress {
 fn noted(path: &Path) -> Option<u64> {
     let bytes = std::fs::read(path).ok()?;
     Some(u64::from_le_bytes(bytes.get(..8)?.try_into().ok()?))
+}
+
+/// How many inputs before the one a worker last noted it cut, 0 if it noted none.
+fn cut_noted(path: &Path) -> u64 {
+    let Ok(bytes) = std::fs::read(path) else { return 0 };
+    bytes.get(8..16).and_then(|bytes| bytes.try_into().ok()).map_or(0, u64::from_le_bytes)
 }
 
 /// What a process's exit says about how it went, or None if it was asked to stop or succeeded.
@@ -475,6 +497,8 @@ fn tree_use(listed: &str, id: u32, tree: bool) -> Option<(u64, Duration)> {
 /// What fuzzing one target found.
 pub(crate) struct Outcome {
     pub(crate) inputs: u64,
+    /// How many of `inputs` its target cut to a bound its docs give before running them.
+    pub(crate) cut: u64,
     /// Each kind of failure once, with every input that failed that way, in order: the first is
     /// the one cut down and kept, and the rest say how widespread it is, where a list of firsts
     /// alone left a second failure of a kind unseen.
@@ -536,6 +560,11 @@ pub(crate) fn said_in(path: &Path, from: u64) -> Vec<u8> {
     said
 }
 
+/// How many runs this process has started, so each has a folder of its own: two runs in one
+/// process, as tests are, would otherwise share one, and the first to end would take the other's
+/// progress with it.
+static RUNS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 /// A target being fuzzed.
 pub(crate) struct Run<'r> {
     pub(crate) fennec_fuzz: &'r Path,
@@ -550,11 +579,12 @@ impl Run<'_> {
     /// that ended the last.
     pub(crate) fn until(&self, seconds: Option<u64>, inputs: u64) -> Result<Outcome, String> {
         let deadline = seconds.map(|seconds| Instant::now() + Duration::from_secs(seconds));
-        let folder = std::env::temp_dir().join(format!("fennec-fuzz-{}", std::process::id()));
+        let run = RUNS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let folder = std::env::temp_dir().join(format!("fennec-fuzz-{}-{run}", std::process::id()));
         crate::owned::own(&folder).map_err(|err| format!("{}: {err}", folder.display()))?;
         let progress = folder.join(self.target.name);
         let said = folder.join(format!("{}.stderr", self.target.name));
-        let mut outcome = Outcome { inputs: 0, failures: Vec::new() };
+        let mut outcome = Outcome { inputs: 0, cut: 0, failures: Vec::new() };
         let mut next = 0_u64;
         while next < inputs && deadline.is_none_or(|deadline| Instant::now() < deadline) {
             let _ = std::fs::remove_file(&progress);
@@ -564,9 +594,16 @@ impl Run<'_> {
                 watch(&mut child, self.stuck, deadline, MOST_KILOBYTES, || heard.check(&progress, &said));
             // A stopped worker can't remove its own.
             crate::llvm::forget(child.id());
+            // The worker notes an input as it starts it, and `inputs` once it's run them all. So
+            // only inputs before the one it last noted are done, and the one it failed on: one it
+            // was stopped in at the deadline isn't counted, nor one it never got to.
             let reached = noted(&progress).unwrap_or(next);
+            outcome.cut += cut_noted(&progress);
+            let Some(failure) = failure else {
+                outcome.inputs = reached;
+                break;
+            };
             outcome.inputs = reached + 1;
-            let Some(failure) = failure else { break };
             outcome.note(failure, reached, said_in(&said, heard.from(Some(reached))));
             next = reached + 1;
         }
@@ -636,7 +673,7 @@ mod tests {
     /// standard error is kept with it, for the first few of a kind.
     #[test]
     fn every_failing_input_is_counted_under_its_kind() {
-        let mut outcome = Outcome { inputs: 0, failures: Vec::new() };
+        let mut outcome = Outcome { inputs: 0, cut: 0, failures: Vec::new() };
         let mut failing =
             vec![(Failure::Wrong, 2), (Failure::Crashed, 4), (Failure::Wrong, 5), (Failure::Wrong, 9)];
         failing.extend((20..30).map(|input| (Failure::Wrong, input)));
@@ -697,19 +734,19 @@ mod tests {
         assert_eq!(heard.from(None), 0);
         say("starting\n");
         let mut noting = Progress::create(&progress).unwrap();
-        noting.note(0);
+        noting.note(0, 0);
         assert!(heard.check(&progress, &said));
         say("0 runs\n");
         assert!(!heard.check(&progress, &said));
         say("0 is done\n");
-        noting.note(1);
+        noting.note(1, 0);
         say("1 fails\n");
         assert!(heard.check(&progress, &said));
         // Seen noted: its part starts where the file was before, which holds 0's last line.
         assert_eq!(heard.from(Some(1)), u64::try_from("starting\n0 runs\n".len()).unwrap());
         // Never seen noted, as when it fails at once: where the file was at the last check, which
         // was before 2 was noted.
-        noting.note(2);
+        noting.note(2, 0);
         say("2 fails at once\n");
         assert_eq!(
             heard.from(Some(2)),
@@ -750,6 +787,46 @@ mod tests {
         assert_eq!((failed.failure, failed.inputs.clone()), (Failure::Wrong, vec![1]));
         let said = String::from_utf8_lossy(&failed.said[0]).into_owned();
         assert!(said.ends_with("why input 1 failed\n"), "{said:?}");
+    }
+
+    /// Only inputs a worker finished are counted: every one when it notes the end, those before the
+    /// one it was stopped in at the deadline, and none when it ends having noted nothing, as a
+    /// worker that dies at its start does. Counting the input it last noted, done or not, read a
+    /// worker that ran nothing as one input run. What it cut of them is counted from its note.
+    #[cfg(unix)]
+    #[test]
+    fn only_inputs_a_worker_finished_are_counted() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("fennec-fuzz-counted-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let note =
+            |number: u8| format!("printf '\\{number:03o}\\000\\000\\000\\000\\000\\000\\000' > \"$6\"\n");
+        let counted = |name: &str, body: &str, seconds: Option<u64>| {
+            let worker = dir.join(name);
+            std::fs::write(&worker, format!("#!/bin/sh\n{body}")).unwrap();
+            std::fs::set_permissions(&worker, std::fs::Permissions::from_mode(0o755)).unwrap();
+            let run = super::Run {
+                fennec_fuzz: &worker,
+                target: &crate::targets::UTF8,
+                seed: 1,
+                stuck: Duration::from_secs(30),
+            };
+            let outcome = run.until(seconds, 3).unwrap();
+            assert!(outcome.failures.is_empty(), "{name}");
+            (outcome.inputs, outcome.cut)
+        };
+        let all = format!("{}{}{}{}exit 0\n", note(0), note(1), note(2), note(3));
+        let stopped = format!("{}{}{}sleep 30\n", note(0), note(1), note(2));
+        // Past the last of its 3, having cut 2 of them.
+        let cutting = "printf '\\003\\000\\000\\000\\000\\000\\000\\000\\002\\000\\000\\000\\000\\000\\000\\000' > \"$6\"\nexit 0\n";
+        let counts = (
+            counted("all", &all, None),
+            counted("stopped", &stopped, Some(1)),
+            counted("nothing", "exit 0\n", None),
+            counted("cutting", cutting, None),
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(counts, ((3, 0), (2, 0), (0, 0), (3, 2)));
     }
 
     #[test]

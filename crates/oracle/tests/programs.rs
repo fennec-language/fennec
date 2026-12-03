@@ -4348,6 +4348,35 @@ fn an_f32_is_rounded_after_each_step_and_prints_shortest() {
     );
 }
 
+/// Numbers written out and joined by arithmetic, where an `f32` goes, are worked out in `f32`, as
+/// compiled code works them out (`llvm::sums_of_literals_are_worked_out_in_the_size_they_go_into`).
+#[test]
+fn sums_of_literals_are_worked_out_in_the_size_they_go_into() {
+    prints(
+        "
+        struct Velocity:
+            x: f32 = 0.0
+
+            def *(self, scale: f32) -> Velocity:
+                return Velocity(x=self.x * scale)
+
+        def picked(found: f32?) -> f32:
+            return found else 16.0 / 9.0
+
+        def main(stdout: Stdout):
+            aspect: f32 = 16.0 / 9.0
+            mut level: u8 = 200 + 55
+            level -= 2 * 3
+            sized: list[f32] = [16.0 / 9.0, 0.5 - 0.25]
+            speed: f32 = 0.1
+            fast = Velocity(x=1.5) * (1.0 / 3.0)
+            stdout.print(aspect, level, sized, 16.0 / 9.0, aspect * (1.0 / 3.0))
+            stdout.print(fast.x, max(speed, 1.0 / 3.0), min(-(0.5 + 0.25), speed), picked(None))
+        ",
+        "1.7777778 249 [1.7777778, 0.25] 1.7777777777777777 0.5925926\n0.5 0.33333334 -0.75 1.7777778\n",
+    );
+}
+
 /// An `f32`'s `//`, `%` and `**` are worked as a float's, on the floats the `f32`s are, and
 /// rounded to an `f32`, as `docs/language.md` says of every operation; and a format spec gives
 /// the float's digits with places and the `f32`'s shortest text without. Before, each ended the

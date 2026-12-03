@@ -143,7 +143,7 @@ impl Emit<'_, '_, '_> {
                 held
             }
             Word::Plain(id) => {
-                let words = self.module.layouts.get(id).map_or(0, |layout| layout.size / 8);
+                let words = self.module.layouts.words_held(id);
                 let (seeded, started) = (self.temp(), self.temp());
                 let seed = self.hash_seed();
                 self.line(&format!("{seeded} = xor i64 {words}, {seed}"));
@@ -265,11 +265,13 @@ impl Emit<'_, '_, '_> {
                 (name, "ptr")
             }
             Word::Plain(id) => {
-                let words = self.module.layouts.get(id).map_or(0, |layout| layout.size / 8);
+                let words = self.module.layouts.words_held(id);
                 let name = named_for(&format!("fen_find_words{words}"), width, usual);
                 let strong = format!("  %strong_hash = call i64 @fen_strong_words(ptr %key, i64 {words})\n");
                 let mut text = find_start_wide(&name, "ptr", width, &strong);
-                text += "  %other = load ptr, ptr %other_at\n  br label %w0\n";
+                // A key with no words is equal to every other of its type.
+                let first = if words == 0 { "found" } else { "w0" };
+                let _ = writeln!(text, "  %other = load ptr, ptr %other_at\n  br label %{first}");
                 for at in 0..words {
                     let after = if at + 1 == words { "found".to_owned() } else { format!("w{}", at + 1) };
                     let bytes = 16 + at * 8;
@@ -457,7 +459,7 @@ impl Emit<'_, '_, '_> {
 
     /// A plain struct key as a block of its own, owned once, as a dict keeps it.
     fn key_block(&mut self, id: u32, key: &str) -> Result<String, String> {
-        let words = self.module.layouts.get(id).map_or(0, |layout| layout.size / 8);
+        let words = self.module.layouts.words_held(id);
         let block = self.new_block(id)?;
         for at in 0..words {
             let (from, to, held) = (self.temp(), self.temp(), self.temp());

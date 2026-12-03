@@ -209,8 +209,31 @@ fn oracle_share(args: &[&str]) -> Result<ExitCode, String> {
     let corpus = target.corpus(&repository());
     let count = if options.inputs == u64::MAX { 200 } else { options.inputs };
     let inputs = (0..count).map(|number| mutate::input(&corpus, target.tokens, options.seed, number));
-    println!("{}: {}", target.name, programs::oracle_share(inputs));
-    Ok(ExitCode::SUCCESS)
+    let share = programs::oracle_share(inputs);
+    println!("{}: {share}", target.name);
+    // A form only refused programs used: its programs are built and run, but nothing holds what
+    // they print to the oracle, and the newest forms are the likeliest to be both wrong and
+    // refused. The share's floor counts programs, so it can't see this.
+    let uncompared = share.uncompared_forms();
+    if uncompared.is_empty() {
+        println!(
+            "{}: the oracle ran a program with each of the {} forms used",
+            target.name,
+            share.forms_used()
+        );
+    } else {
+        let said: Vec<String> = uncompared.iter().map(|(form, used)| format!("{form} ({used})")).collect();
+        println!(
+            "{}: of the {} forms used, the oracle ran no program with {}: {}",
+            target.name,
+            share.forms_used(),
+            uncompared.len(),
+            said.join(", ")
+        );
+    }
+    // The oracle stopping, a written program that doesn't check, or a form it ran no program
+    // with, fails the count.
+    Ok(if share.broken.is_empty() && uncompared.is_empty() { ExitCode::SUCCESS } else { ExitCode::FAILURE })
 }
 
 /// What `run` was asked to do.

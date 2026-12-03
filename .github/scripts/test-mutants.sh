@@ -5,7 +5,8 @@
 # missed mutant the list names, by its file, what it does and its line's whole text, isn't missed.
 # And `mutants-fits.sh`: a run that can't end in the job's time has no verdict, and fails saying so.
 # And `mutants-tests.sh`: a mutant in `fennec-fuzz` runs only its own file's tests, those of the files
-# that name it, and the kept inputs', and no `fennec` tests.
+# that name it, and the kept inputs', and no `fennec` tests; one in `fennec-check` runs the test
+# modules of its changed files and a sample, and the kit tests only for `holds.rs`.
 set -u
 here="$(cd "$(dirname "$0")" && pwd)"
 work="$(mktemp -d)"
@@ -198,6 +199,16 @@ check "a change beside it in another package still gets fennec's set" "fennec-fu
 check "and only its own package's tests for fennec-fuzz" yes \
   "$(tests_for crates/fuzz/src/http_rules.rs crates/ir/src/lower.rs | tail -n 1 | grep -qF '(package(fennec-fuzz) & (binary(kept) | test(/^(http_rules|' && echo yes || echo no)"
 check "a package named alone gets its whole set and fennec's" "fennec-ir,fennec" "$("$here/mutants-tests.sh" fennec-ir | head -n 1)"
+check "a mutant in fennec-check runs its tests for the changed files and the sample" yes \
+  "$(tests_for crates/check/src/call.rs crates/check/src/lib.rs | tail -n 1 | grep -qF '(package(fennec-check) & (kind(lib) | test(/^(call)[a-z_]*::/) | test(/[ghnowx]$/)))' && echo yes || echo no)"
+check "and a third of llvm's sample, with no kit tests" yes \
+  "$(tests_for crates/check/src/call.rs | tail -n 1 | grep -F 'test(/^llvm::.*[gx]$/)' | grep -vqF 'cli::' && echo yes || echo no)"
+check "a change to holds.rs runs the kit tests" yes \
+  "$(tests_for crates/check/src/holds.rs | tail -n 1 | grep -qF 'test(=cli::a_kits_grants_belong_to_its_source_not_its_name)' && echo yes || echo no)"
+check "a change to what builds programs keeps llvm's whole sample" yes \
+  "$(tests_for crates/check/src/call.rs crates/ir/src/lower.rs | tail -n 1 | grep -qF 'test(/^llvm::.*[ghnowx]$/)' && echo yes || echo no)"
+check "the nightly's fennec-check runs all of its tests and the kit tests" yes \
+  "$("$here/mutants-tests.sh" fennec-check | tail -n 1 | grep -F 'package(fennec-check) |' | grep -qF 'cli::a_kits_grants' && echo yes || echo no)"
 
 if [ "$failures" -ne 0 ]; then
   echo "$failures failed"

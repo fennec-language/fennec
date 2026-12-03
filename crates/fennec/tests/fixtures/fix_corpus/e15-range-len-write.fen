@@ -1,0 +1,8 @@
+def shout(names: list[str]) -> list[str]:
+    mut loud = names
+    for at in range(len(loud)):
+        loud[at] = loud[at].upper()
+    return loud
+
+def main(stdout: Stdout):
+    stdout.print(shout(["ash", "vex"]))

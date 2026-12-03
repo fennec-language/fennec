@@ -280,7 +280,9 @@ impl Kind {
     pub(crate) fn size(&self, layouts: &Layouts) -> u32 {
         match self {
             Kind::Unit => 0,
-            Kind::Struct(id) | Kind::Enum(id) => layouts.get(*id).map_or(0, |layout| layout.size),
+            // A struct with no words is none in place, whatever its layout's size, which is a word at
+            // least (#2854).
+            Kind::Struct(id) | Kind::Enum(id) => layouts.words_held(*id) * WORD,
             Kind::Str if layouts.text_headers() => 3 * WORD,
             Kind::MaybeText => 3 * WORD,
             _ => WORD,

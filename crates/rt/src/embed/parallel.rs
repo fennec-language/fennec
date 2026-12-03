@@ -1138,6 +1138,13 @@ pub extern "C" fn parallel_stream_waiting(list: i64, body: MapBody, env: i64, el
     parallel_stream(list, body, env, element)
 }
 
+/// The most workers the runtime makes, whatever `FENNEC_THREADS` asks for. Each is a thread and a
+/// poll of its own, and more than this many run no more of a program at once on any machine it
+/// runs on: 20,000 took a minute and over a gigabyte just to start, and then went past what the
+/// system lets a process have (runtime exhaustion audit, 2026-11-20). A recording that says its
+/// run had more is damaged, as the recorder writes the count it was held to.
+pub(crate) const MOST_WORKERS: usize = 256;
+
 #[cfg(not(any(test, feature = "threads")))]
 mod pool {
     //! Without threads, every range runs on the calling thread, one after another.
@@ -2483,7 +2490,7 @@ mod tests {
     extern "C" fn connects_through_net(_env: i64, _from: i64, _to: i64, _thread: i64) -> i64 {
         let at = Span::default();
         let args = [Value::str("replayed.stalls.test"), Value::Int(80)];
-        let made = crate::replay::value(format_args!("Net._connect"), at, || {
+        let made = crate::replay::value(format_args!("Net._connect"), &args, at, || {
             crate::stdlib::net::real_net("_connect", &args, Some(LOOKUP_TIMEOUT), at)
         });
         *REPLAYED_CONNECT.lock().unwrap_or_else(std::sync::PoisonError::into_inner) =

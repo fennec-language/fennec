@@ -1,0 +1,39 @@
+{"Square": {"side": 2.0}}
+Square(side=2.0)
+Square(side=2.0)
+{"Circle": {"radius": 1.5}}
+Circle(radius=1.5)
+Circle(radius=1.5)
+{"Circle": {"radius": 2.0}}
+Circle(radius=2.0)
+null
+None
+[{"Circle": {"radius": 1.5}}, {"Square": {"side": 3.0}}]
+[Circle(radius=1.5), Square(side=3.0)]
+{"a": {"Circle": {"radius": 1.0}}, "b": {"Square": {"side": 4.0}}}
+{"a": Circle(radius=1.0), "b": Square(side=4.0)}
+[Circle(radius=1.5), Square(side=3.0)]
+[a.Circle]
+radius = 1.0
+
+[b.Square]
+side = 4.0
+
+{"a": Circle(radius=1.0), "b": Square(side=4.0)}
+True True
+Holder(shape=Circle(radius=1.5)) {"shape": Circle(radius=1.5)}
+Holder(shape=Circle(radius=1.5)) {"shape": Circle(radius=1.5)}
+Holder(shape=Circle(radius=1.5)) {"shape": Circle(radius=1.5)}
+True True
+Holder(shape=Square(side=2.0)) {"shape": Square(side=2.0)}
+Holder(shape=Square(side=2.0)) {"shape": Square(side=2.0)}
+Holder(shape=Square(side=2.0)) {"shape": Square(side=2.0)}
+{"int": 3}
+3
+{"str": "three"}
+three
+{"inside": {"Mark": {"Line": {"length": 2}}}, "many": [{"Circle": {"radius": 1.0}}, {"Mark": "Dot"}]}
+Boxed(inside=Mark.Line(length=2), many=[Circle(radius=1.0), Mark.Dot])
+Boxed(inside=Mark.Line(length=2), many=[Circle(radius=1.0), Mark.Dot])
+refused `[0]` is "radius", which is none of `Circle | Square`
+refused `[0]` is "Triangle", which is none of `Circle | Square`

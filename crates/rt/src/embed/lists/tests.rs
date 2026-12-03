@@ -220,6 +220,16 @@ fn extending_a_buffer_holds_what_the_other_one_holds_too() {
     assert!(failure.is_some_and(|failure| failure.message == "can't insert at 9 in a Buffer of length 3"));
 }
 
+/// `insert` counts a negative place from the end, as `[]` does: `-1` goes before the last item,
+/// and `-len` before the first. Past either end it's refused (#2825).
+#[test]
+fn insert_counts_a_negative_place_from_the_end() {
+    let places: Vec<Option<u64>> = [-4, -3, -1, 0, 3, 4].map(|at| super::inserting_at(at, 3)).into();
+    assert_eq!(places, [None, Some(0), Some(2), Some(0), Some(3), None]);
+    assert_eq!(super::inserting_at(-1, 0), None);
+    assert_eq!(super::inserting_at(i64::MIN, 3), None);
+}
+
 #[test]
 fn a_list_of_items_with_no_fields_reads_back_with_every_item() {
     let empty = Rc::new(Element::Struct { name: Rc::from("Empty"), fields: Vec::new() });
@@ -232,6 +242,91 @@ fn a_list_of_items_with_no_fields_reads_back_with_every_item() {
     let Value::List(items) = read.unpacked() else { panic!("a list") };
     assert_eq!(items.len(), 2);
     assert_eq!(shown, "[Empty(), Empty()]");
+}
+
+/// A struct with no fields is equal to every other, so a list with any item of it has one, at its
+/// front, and an empty list hasn't. Two such lists are equal when they're as long as each other,
+/// and only then: their items take no room, so comparing them alone said two of any lengths were
+/// (#2854).
+#[test]
+fn a_list_of_items_with_no_fields_holds_one_and_equals_only_one_as_long() {
+    let empty = Rc::new(Element::Struct { name: Rc::from("Empty"), fields: Vec::new() });
+    let tables = Tables { shapes: vec![Rc::new(Element::Str)], elements: vec![empty], ..Tables::default() };
+    start(tables, crate::Inputs::default());
+    let two = super::new(0, 2);
+    let none = super::new(0, 0);
+    let also_two = super::new(0, 2);
+    let one = super::new(0, 1);
+    // What native code hands over for such an item: no word, as 0.
+    assert_eq!((super::contains(two, 0), super::contains(none, 0)), (1, 0));
+    let same = |a: i64, b: i64| {
+        with(|state| Some(heap::same(state, u64::try_from(a).ok()?, u64::try_from(b).ok()?))).unwrap()
+    };
+    assert!(same(two, also_two));
+    assert!(!same(two, one));
+    assert!(!same(none, one));
+    for list in [two, none, also_two, one] {
+        heap::free(list);
+    }
+    finish();
+}
+
+/// A list of items with no words is counted by its own count, never by its items' words over
+/// their stride, which is none over none: a list made from a value, a slice, an extend, a
+/// truncate and a sorted copy each hold as many as they should, and a list put back after a
+/// lock's appends and insert is as long as it was. Each held none, or kept what a failed lock
+/// added (#2911).
+#[test]
+fn a_list_of_items_with_no_fields_is_counted_by_its_block() {
+    extern "C" fn alike(_: i64, _: i64) -> i64 {
+        0
+    }
+    let empty = Rc::new(Element::Struct { name: Rc::from("Empty"), fields: Vec::new() });
+    let tables = Tables { shapes: vec![Rc::new(Element::Str)], elements: vec![empty], ..Tables::default() };
+    start(tables, crate::Inputs::default());
+    let before = live();
+    let count = |list: i64| with(|state| Some(super::count_of(state.heap.block(u64::try_from(list).ok()?)?)));
+    let address = |list: i64| u64::try_from(list).unwrap();
+    let item = Value::Instance(Rc::new(Instance {
+        type_name: Rc::from("Empty"),
+        case: None,
+        fields: Vec::new(),
+        is_error: false,
+        cause: None,
+        notes: None,
+    }));
+    let value = with(|state| Some(state.push(Value::list(vec![item; 4])))).unwrap();
+    let made = super::from_value(value, 0, 0, 0);
+    assert_eq!(count(made), Some(4));
+    let five = super::new(0, 5);
+    let (middle, last_two, none) =
+        (super::slice(five, 1, 4), super::slice(five, -2, i64::MIN), super::slice(five, 4, 1));
+    assert_eq!((count(middle), count(last_two), count(none)), (Some(3), Some(2), Some(0)));
+    let grown = super::extend(middle, five);
+    assert_eq!(count(grown), Some(8));
+    let cut = super::truncate(grown, 6);
+    assert_eq!(count(cut), Some(6));
+    let sorted = super::sorted_with(cut, alike);
+    assert_eq!(count(sorted), Some(6));
+    // As a crash puts a list back: shortened to before two appends, an insert taken out again,
+    // and an item taken out where native code says it starts, the header's end.
+    with(|state| {
+        super::shorten_to(state, address(cut), 4);
+        Some(())
+    });
+    assert_eq!(count(cut), Some(4));
+    with(|state| {
+        super::take_out(state, address(cut), 1);
+        Some(())
+    });
+    assert_eq!(count(cut), Some(3));
+    super::remove_at(cut, cut + 8 * i64::try_from(super::LIST_HEADER_WORDS).unwrap());
+    assert_eq!(count(cut), Some(2));
+    for list in [made, five, last_two, none, cut, sorted] {
+        heap::free(list);
+    }
+    assert_eq!(live(), before);
+    finish();
 }
 
 /// The bases where `pow` has special cases, and some where it hasn't.

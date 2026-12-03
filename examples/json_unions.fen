@@ -1,0 +1,139 @@
+# A union saves as its member, tagged with the member's name, wherever it is: given to
+# `json.dumps` whole, in a list or a dict, as an optional, as a field, or as a generic struct's
+# type. So whatever is saved loads back as the same member, through JSON, `std.pack` and TOML,
+# and a union in a field is written just as one saved whole, so each loads what the other wrote.
+from std import json, pack, toml
+
+struct Circle:
+    radius: float
+
+struct Square:
+    side: float
+
+enum Mark:
+    Dot
+    Line(length: int)
+
+type Shape = Circle | Square
+
+struct Holder:
+    shape: Shape
+
+struct Boxed[T]:
+    inside: T
+    many: list[T]
+
+def round_trip(shape: Shape, stdout: Stdout):
+    text = json.dumps(shape)
+    stdout.print(text)
+    back = json.loads[Shape](text) except why:
+        stdout.print("refused", why)
+        return
+    stdout.print(back)
+    packed = pack.loads[Shape](pack.dumps(shape)) except why:
+        stdout.print("refused", why)
+        return
+    stdout.print(packed)
+
+def maybe_shape(shape: Shape?, stdout: Stdout):
+    text = json.dumps(shape)
+    stdout.print(text)
+    back = json.loads[Shape?](text) except why:
+        stdout.print("refused", why)
+        return
+    stdout.print(back)
+
+def collections(shapes: list[Shape], named: dict[str, Shape], stdout: Stdout):
+    text = json.dumps(shapes)
+    stdout.print(text)
+    again = json.loads[list[Shape]](text) except why:
+        stdout.print("refused", why)
+        return
+    stdout.print(again)
+    keyed = json.dumps(named)
+    stdout.print(keyed)
+    found = json.loads[dict[str, Shape]](keyed) except why:
+        stdout.print("refused", why)
+        return
+    stdout.print(found)
+    packed = pack.loads[list[Shape]](pack.dumps(shapes)) except why:
+        stdout.print("refused", why)
+        return
+    stdout.print(packed)
+    written = toml.dumps(named)
+    stdout.print(written)
+    read = toml.loads[dict[str, Shape]](written) except why:
+        stdout.print("refused", why)
+        return
+    stdout.print(read)
+
+def field_or_whole(shape: Shape, stdout: Stdout):
+    field = Holder(shape=shape)
+    whole: dict[str, Shape] = {"shape": shape}
+    stdout.print(json.dumps(field) == json.dumps(whole), toml.dumps(field) == toml.dumps(whole))
+    from_whole = json.loads[Holder](json.dumps(whole)) except why:
+        stdout.print("refused", why)
+        return
+    from_field = json.loads[dict[str, Shape]](json.dumps(field)) except why:
+        stdout.print("refused", why)
+        return
+    stdout.print(from_whole, from_field)
+    toml_whole = toml.loads[Holder](toml.dumps(whole)) except why:
+        stdout.print("refused", why)
+        return
+    toml_field = toml.loads[dict[str, Shape]](toml.dumps(field)) except why:
+        stdout.print("refused", why)
+        return
+    stdout.print(toml_whole, toml_field)
+    # `std.pack` saves what type it holds, so a dict's bytes aren't a struct's: each loads back as
+    # itself.
+    pack_field = pack.loads[Holder](pack.dumps(field)) except why:
+        stdout.print("refused", why)
+        return
+    pack_whole = pack.loads[dict[str, Shape]](pack.dumps(whole)) except why:
+        stdout.print("refused", why)
+        return
+    stdout.print(pack_field, pack_whole)
+
+def number_or_text(value: int | str, stdout: Stdout):
+    text = json.dumps(value)
+    stdout.print(text)
+    back = json.loads[int | str](text) except why:
+        stdout.print("refused", why)
+        return
+    stdout.print(back)
+
+def boxed(held: Boxed[Circle | Mark], stdout: Stdout):
+    text = json.dumps(held)
+    stdout.print(text)
+    back = json.loads[Boxed[Circle | Mark]](text) except why:
+        stdout.print("refused", why)
+        return
+    stdout.print(back)
+    packed = pack.loads[Boxed[Circle | Mark]](pack.dumps(held)) except why:
+        stdout.print("refused", why)
+        return
+    stdout.print(packed)
+
+def refused(text: str, stdout: Stdout):
+    got = json.loads[list[Shape]](text) except why:
+        stdout.print("refused", why)
+        return
+    stdout.print(got)
+
+def main(stdout: Stdout):
+    round_trip(Square(side=2.0), stdout)
+    round_trip(Circle(radius=1.5), stdout)
+    maybe_shape(Circle(radius=2.0), stdout)
+    maybe_shape(None, stdout)
+    shapes: list[Shape] = [Circle(radius=1.5), Square(side=3.0)]
+    named: dict[str, Shape] = {"a": Circle(radius=1.0), "b": Square(side=4.0)}
+    collections(shapes, named, stdout)
+    field_or_whole(Circle(radius=1.5), stdout)
+    field_or_whole(Square(side=2.0), stdout)
+    number_or_text(3, stdout)
+    number_or_text("three", stdout)
+    boxed(Boxed(inside=Mark.Line(length=2), many=[Circle(radius=1.0), Mark.Dot]), stdout)
+    # A bare member, untagged, isn't one: what's loaded says which member it is.
+    refused("[{\"radius\": 1.5}]", stdout)
+    refused("[{\"Triangle\": {}}]", stdout)

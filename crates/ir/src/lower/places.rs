@@ -74,6 +74,14 @@ impl Lowering<'_> {
                     let at = self.expr(index)?;
                     return self.position_place(place, owner, at, target.span);
                 }
+                // A tuple's part, by the number the checker has shown is inside it, is a place as a
+                // field is: it's laid out as one (#2755).
+                if let (Type::Tuple(parts), ExprKind::Int(at)) = (&ty, &index.kind)
+                    && usize::try_from(*at).is_ok_and(|at| at < parts.len())
+                {
+                    place.steps.push(Step::Field(format!("_{at}")));
+                    return Ok(place);
+                }
                 let key = self.key_type(&ty).ok_or("it changes an item of something that has none")?;
                 let lowered = self.expr(index)?;
                 place.steps.push(Step::Index(self.coerce(lowered, &key, index.span)?));
@@ -150,6 +158,13 @@ impl Lowering<'_> {
     pub(super) fn step_type(&self, ty: &Type, step: &Step) -> Lowered<Type> {
         match step {
             Step::Field(field) => {
+                if let Type::Tuple(parts) = ty {
+                    let part = field.strip_prefix('_').and_then(|at| at.parse::<usize>().ok());
+                    return part
+                        .and_then(|at| parts.get(at))
+                        .cloned()
+                        .ok_or_else(|| format!("a tuple has no part `{field}`"));
+                }
                 let Type::Named(owner) = ty else {
                     return Err(format!("it changes `.{field}` of something else"));
                 };

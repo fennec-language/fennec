@@ -13,7 +13,7 @@ use crate::ast::{
 use crate::diagnostic::Diagnostic;
 use crate::lexer::lex;
 use crate::span::Span;
-use crate::token::{FPart, Kw, Punct, Tok, Token};
+use crate::token::{FPart, Kw, Punct, RESERVED, Tok, Token};
 
 /// Parses a whole `.fen` file, where only declarations may sit at the top level.
 pub fn parse(source: &str) -> Result<Module, Diagnostic> {
@@ -393,8 +393,13 @@ impl Parser {
     }
 
     fn reserved(&self, word: &str) -> Diagnostic {
-        Diagnostic::new(format!("`{word}` is part of Fennec's design but isn't supported yet"), self.span())
-            .with_help("see what's coming at https://fennec-lang.dev/roadmap/")
+        // Named from the list, so the message keeps to it, and this file names no unsafe of its own.
+        let [first, second] = RESERVED;
+        Diagnostic::new(
+            format!("`{word}` is reserved: Fennec code has no `{first}` or `{second}`"),
+            self.span(),
+        )
+        .with_help("Fennec reaches C only through std and first-party kits")
     }
 
     /// The start of an indented block: a line break, then a deeper indent.

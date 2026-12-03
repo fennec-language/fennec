@@ -1,0 +1,14 @@
+def negative(number: int, stdout: Stdout) -> bool:
+    stdout.print(f"looking at {number}")
+    return number < 0
+
+def has_negative(numbers: list[int], stdout: Stdout) -> bool:
+    mut found = False
+    for number in numbers:
+        if negative(number, stdout):
+            found = True
+            break
+    return found
+
+def main(stdout: Stdout):
+    stdout.print(has_negative([1, -2, 3], stdout))

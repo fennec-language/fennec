@@ -1,0 +1,12 @@
+def sound(animal: str) -> str:
+    if animal == "fox":
+        return "yip"
+    elif "owl" == animal:
+        return "hoot"
+    elif animal == "cat":
+        return "mew"
+    else:
+        return "?"
+
+def main(stdout: Stdout):
+    stdout.print(sound("fox"), sound("owl"), sound("cat"), sound("cow"))

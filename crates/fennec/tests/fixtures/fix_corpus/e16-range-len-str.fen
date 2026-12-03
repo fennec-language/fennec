@@ -1,0 +1,6 @@
+def spaced(word: str, stdout: Stdout):
+    for at in range(len(word)):
+        stdout.print(word[at])
+
+def main(stdout: Stdout):
+    spaced("fox", stdout)

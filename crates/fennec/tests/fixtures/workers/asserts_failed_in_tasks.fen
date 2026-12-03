@@ -1,0 +1,53 @@
+# An `assert` that fails in a launched task ends only that task, and the program goes on. The texts
+# made to say what each side of a comparison was, and what an `assert ... fails` got instead, are
+# let go of once the failure has their words, under a lock too, where they were left in the lock's
+# table: two blocks for each failed comparison (#2867).
+from std.concurrent import Crashed
+
+struct Shelf:
+    names: list[str]
+
+error Missing:
+    what: str
+
+def found(name: str) -> str fails Missing:
+    if name == "":
+        fail Missing(what="a name long enough for a block of its own")
+    return name
+
+def looked(at: int) -> str?:
+    if at > 4:
+        return None
+    return f"looked at {at}, a text long enough for a block of its own"
+
+def compared(which: int, shelf: shared Shelf):
+    match which:
+        case 0:
+            text = f"a text long enough for a block of its own, number {which}"
+            assert text == "something else entirely, also long enough for a block"
+        case 1:
+            assert [which, which + 1, which + 2] == [9, 9, 9]
+        case 2:
+            assert which * 1000 == 7
+        case 3:
+            lock shelf as ref held:
+                held.names.append(f"added under the lock, long enough for a block {which}")
+                assert held.names[0] == "not what the first name is, long enough for a block"
+        case 4:
+            assert found("a name long enough for a block of its own, given") fails Missing()
+        case _:
+            assert looked(which) == "a text long enough for a block of its own"
+    return
+
+def ran(which: int, shelf: shared Shelf) fails Crashed:
+    with launch(() => compared(which, shelf=shelf))?:
+        pass
+    return
+
+def main(stdout: Stdout):
+    shared shelf = Shelf(names=["the first name, long enough for a block of its own"])
+    for which in range(6):
+        ran(which, shelf=shelf) except Crashed():
+            stdout.print("crashed", which)
+    lock shelf as held:
+        stdout.print(len(held.names), held.names[0])

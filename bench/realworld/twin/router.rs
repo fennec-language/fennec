@@ -140,6 +140,10 @@ fn request_of(seed: i64) -> (&'static str, String) {
     }
 }
 
+// The allocator Fennec's programs use, so the two sides differ only in their own code (#2934).
+#[global_allocator]
+static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 fn main() {
     let router = routed();
     let mut requests = Vec::with_capacity(KINDS);

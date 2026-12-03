@@ -12,6 +12,8 @@ description: Fennec's batteries-included standard library, from files and JSON t
 
 ## What's in it
 
+Each module's types, functions and methods, with an example of each, are on [the API pages](/std/), written from the standard library's own source. The built-in types' methods, `str`'s and `list`'s among them, are on [their own page](/std/built-in/).
+
 | Area | Modules |
 | --- | --- |
 | Basics | `math`, `random`, `time`, `string`, `re`, `unicode` |

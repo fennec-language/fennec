@@ -220,7 +220,7 @@ fn empty_into(value: Value, into: &mut Vec<Value>) {
         }
         Value::Table(mut table) => into.extend(table.slots.drain(..).filter_map(|slot| slot.item)),
         Value::Func(func) => {
-            if let Func::Lambda { mut captured, .. } = *func
+            if let Func::Lambda { mut captured, .. } | Func::Nested { mut captured, .. } = *func
                 && let Some(parts) = Arc::get_mut(&mut captured.0)
             {
                 parts.take_into(into);

@@ -1,0 +1,7 @@
+def noisy(stdout: Stdout) -> int:
+    stdout.print("ran")
+    return 1
+
+def main(stdout: Stdout):
+    extra = noisy(stdout)
+    stdout.print("done")

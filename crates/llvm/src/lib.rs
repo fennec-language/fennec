@@ -100,7 +100,7 @@ pub use emit::{
 pub use entry::{Image, entry, tests_entry};
 pub use failure_checks::unchecked_failures;
 pub use fennec_layout::Layouts;
-pub use parallel::{uses_launch, uses_parallel, uses_tls};
+pub use parallel::{uses_launch, uses_parallel, uses_serve, uses_tls};
 pub use waits::{Waits, Why, may_wait};
 
 /// What a build does with a check the compiler proved can't fail.

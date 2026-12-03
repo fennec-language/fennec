@@ -301,9 +301,9 @@ struct Parser:
 
     def reserved(self, word: str) -> Diagnostic:
         return Diagnostic(
-            message=f"`{word}` is part of Fennec's design but isn't supported yet",
+            message=f"`{word}` is reserved: Fennec code has no `extern` or `unsafe`",
             span=self.span(),
-            help="see what's coming at https://fennec-lang.dev/roadmap/",
+            help="Fennec reaches C only through std and first-party kits",
         )
 
     ## The start of an indented block: a line break, then a deeper indent.

@@ -1,0 +1,6 @@
+def pick(stdout: Stdout) -> int:
+    stdout.print("picked")
+    return 5
+
+def main(stdout: Stdout):
+    stdout.print(0 <= pick(stdout) and pick(stdout) <= 10)

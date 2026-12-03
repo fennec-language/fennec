@@ -142,6 +142,21 @@ impl Lowering<'_> {
                 self.emit(InstKind::MakeTuple { dest, items }, span);
                 Ok(Operand::Local(dest))
             }
+            // A list where a list of wider items goes, as a comprehension's `list[list[int]]` where
+            // `list[list[int]?]` goes: a new list, each item made to fit where it goes (#2755).
+            Type::List(wanted) if let Type::List(held) = &from => {
+                let (held, wanted) = ((**held).clone(), (**wanted).clone());
+                Ok(self.list_as_list(value, (&held, &wanted), span)?)
+            }
+            // A dict where a dict of wider values under the same keys goes, as a `dict[str, Circle]`
+            // where `dict[str, Circle | Square]` goes: a new dict, each value made to fit (#2833).
+            Type::Dict(key, wanted) if matches!(&from, Type::Dict(held_key, _) if held_key == key) => {
+                let Type::Dict(_, held) = &from else {
+                    return Err(format!("it gives {from} where {to} goes"));
+                };
+                let (key, held, wanted) = ((**key).clone(), (**held).clone(), (**wanted).clone());
+                Ok(self.dict_as_dict(value, (&key, &held, &wanted), span)?)
+            }
             // A function where one giving back something wider goes, as one giving an `Answer`
             // where `(int) -> Answer?` goes.
             Type::Arrow(wanted, _) if matches!(&from, Type::Arrow(held, _) if held.len() == wanted.len()) => {
@@ -149,6 +164,90 @@ impl Lowering<'_> {
             }
             _ => Err(format!("it gives {from} where {to} goes")),
         }
+    }
+
+    /// A list remade as a list of wider items, each item read out and made to fit where it goes.
+    fn list_as_list(
+        &mut self,
+        value: Operand,
+        (held, wanted): (&Type, &Type),
+        span: Span,
+    ) -> Lowered<Operand> {
+        let list = self.in_local(value, &Type::List(Box::new(held.clone())), span);
+        let dest = self.temporary(Type::List(Box::new(wanted.clone())));
+        self.emit(InstKind::MakeList { dest, items: Vec::new() }, span);
+        let length = self.temporary(Type::Int);
+        let (name, args) = ("list.len".to_owned(), vec![Operand::Local(list)]);
+        self.emit(InstKind::Builtin { dest: Some(length), name, args, changes: false }, span);
+        // No name a program can write.
+        let names = ["\0widened".to_owned()];
+        let counting = super::lists::Counting {
+            names: &names,
+            first: Operand::Int(0),
+            limit: Operand::Local(length),
+            down: false,
+            items: None,
+            back: None,
+        };
+        self.counting(counting, span, |lowering| {
+            let at = lowering.lookup("\0widened").ok_or("a place in a list has no name")?;
+            let each = lowering.temporary(held.clone());
+            let index = Operand::Local(at);
+            lowering.emit(InstKind::GetIndex { dest: each, object: Operand::Local(list), index }, span);
+            let fitted = lowering.coerce(Operand::Local(each), wanted, span)?;
+            let args = vec![Operand::Local(dest), fitted];
+            lowering.emit(
+                InstKind::Builtin { dest: None, name: "list.append".to_owned(), args, changes: true },
+                span,
+            );
+            Ok(())
+        })?;
+        Ok(Operand::Local(dest))
+    }
+
+    /// A dict remade as a dict of wider values under the same keys: each key's value read out, made
+    /// to fit where it goes and set under that key in a new dict, the keys walked as a `for` loop
+    /// over the dict walks them.
+    fn dict_as_dict(
+        &mut self,
+        value: Operand,
+        (key, held, wanted): (&Type, &Type, &Type),
+        span: Span,
+    ) -> Lowered<Operand> {
+        let from = Type::Dict(Box::new(key.clone()), Box::new(held.clone()));
+        let dict = self.in_local(value, &from, span);
+        let dest = self.temporary(Type::Dict(Box::new(key.clone()), Box::new(wanted.clone())));
+        self.emit(InstKind::MakeDict { dest, pairs: Vec::new() }, span);
+        let keys = self.temporary(Type::List(Box::new(key.clone())));
+        let (name, args) = ("list".to_owned(), vec![Operand::Local(dict)]);
+        self.emit(InstKind::Builtin { dest: Some(keys), name, args, changes: false }, span);
+        let length = self.temporary(Type::Int);
+        let (name, args) = ("list.len".to_owned(), vec![Operand::Local(keys)]);
+        self.emit(InstKind::Builtin { dest: Some(length), name, args, changes: false }, span);
+        // No name a program can write.
+        let names = ["\0widened".to_owned()];
+        let counting = super::lists::Counting {
+            names: &names,
+            first: Operand::Int(0),
+            limit: Operand::Local(length),
+            down: false,
+            items: None,
+            back: None,
+        };
+        self.counting(counting, span, |lowering| {
+            let at = lowering.lookup("\0widened").ok_or("a place in a list has no name")?;
+            let each_key = lowering.temporary(key.clone());
+            let index = Operand::Local(at);
+            lowering.emit(InstKind::GetIndex { dest: each_key, object: Operand::Local(keys), index }, span);
+            let each = lowering.temporary(held.clone());
+            let index = Operand::Local(each_key);
+            lowering.emit(InstKind::GetIndex { dest: each, object: Operand::Local(dict), index }, span);
+            let fitted = lowering.coerce(Operand::Local(each), wanted, span)?;
+            let index = Operand::Local(each_key);
+            lowering.emit(InstKind::SetIndex { object: dest, path: Vec::new(), index, value: fitted }, span);
+            Ok(())
+        })?;
+        Ok(Operand::Local(dest))
     }
 
     /// A union's value remade as another union's: a test for each member they share, that

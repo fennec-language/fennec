@@ -1,0 +1,8 @@
+def leftover(number: int) -> int:
+    return number + 1
+
+struct Unused:
+    value: int
+
+def main(stdout: Stdout):
+    stdout.print("hi")

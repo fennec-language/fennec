@@ -1,0 +1,10 @@
+[1, 2, 3] [None, 2, 3, None]
+[1, 2, 3] [1, 2, None]
+[[1, 2], [3]] [[1, 2, None], [3], [None, 5]]
+[Circle(radius=1.0), Circle(radius=2.0)] [Square(side=4.0, name="first"), Circle(radius=2.0), Square(side=3.0, name="big")]
+{"a": Circle(radius=1.0)} {"a": Circle(radius=1.0), "b": Square(side=3.0, name="big")}
+[1, 2] ["a", "b"] Holder(numbers=[1, 2, None], names=[None, "b", None])
+["a", "b"] ["a", None, None]
+b
+[Unit(name="a", health=1), Unit(name="b", health=2)] [None, Unit(name="b", health=2), None]
+[1, 2] [[1, 2], None, [1, 2]] 3

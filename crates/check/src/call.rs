@@ -10,7 +10,7 @@ use crate::expr::Member;
 use crate::function::{FnCx, Origin};
 use crate::generic::Chosen;
 use crate::infer::Hole;
-use crate::messages::{mismatch, no_method, unhandled_result};
+use crate::messages::{mismatch, no_method};
 use crate::program::TypeKind;
 use crate::types::{Type, a};
 
@@ -521,10 +521,7 @@ impl FnCx<'_> {
             if let (None, Some((_, param))) = (&arg.name, found)
                 && param.default.is_some()
             {
-                let message = format!("`{}` has a default, so it's passed by name", param.name);
-                self.error(
-                    Diagnostic::new(message, arg.value.span).with_help(format!("write `{}=...`", param.name)),
-                );
+                self.error(passed_by_name(&param.name, &arg.value));
             }
             // An arrow function passed for a function parameter receives its parameters' types,
             // as it does for a union's one function member.
@@ -574,7 +571,7 @@ impl FnCx<'_> {
             if param.is_mut && arg.is_mut {
                 // What it was declared to hold, however it's narrowed here: the checker takes back
                 // what it knows of it after the call (`narrow_after_ref`).
-                let declared = self.declared_place(&arg.value).unwrap_or_else(|| ty.clone());
+                let declared = self.declared_ref(&arg.value).unwrap_or_else(|| ty.clone());
                 self.check_ref_holds_the_same(function, param, &declared, arg.value.span);
             }
         }
@@ -642,6 +639,13 @@ impl FnCx<'_> {
             }
             (false, false) => {}
         }
+    }
+
+    /// What a place passed with `ref` was declared to hold, as `declared_place` says, or a
+    /// `list[LiteralStr]`, as a `Template`'s pieces are, which a function taking a `list[str]`
+    /// could put any text in (`literal.rs`).
+    fn declared_ref(&mut self, place: &Expr) -> Option<Type> {
+        self.declared_place(place).or_else(|| self.stored_type(place).filter(Type::has_literal))
     }
 
     /// Checks an argument's type fits its parameter.
@@ -891,7 +895,7 @@ impl FnCx<'_> {
                 self.expect_reason(args, span);
                 value.as_ref().clone()
             }
-            Type::Result(..) => self.unusable(unhandled_result(object.span), args),
+            Type::Result(..) => self.unusable(crate::messages::result_used(object, ty), args),
             Type::Named(name) | Type::Generic(name, _) if self.checker.program.type_info(name).is_some() => {
                 self.receive_from_every(object, method, span);
                 match self.checker.program.method(name, method) {
@@ -1324,6 +1328,15 @@ impl FnCx<'_> {
     fn call_method(&mut self, call: &MethodCall<'_>, receiver: &Type, method_key: (&str, bool)) -> Type {
         let MethodCall { object, method, types, args, span } = *call;
         let (key, takes_self) = method_key;
+        // A `ref self` method on a `list[LiteralStr]`, as `extend`, puts in only what the list
+        // was declared to hold (`literal.rs`), though reading it gives a `list[str]`.
+        let changes =
+            self.checker.program.functions.get(key).is_some_and(|entry| {
+                entry.def.params.first().is_some_and(|param| param.is_self && param.is_mut)
+            });
+        let stored = if changes { self.stored_type(object).filter(Type::has_literal) } else { None };
+        let stored = stored.map(|stored| self.checker.settled(&stored));
+        let receiver = stored.as_ref().unwrap_or(receiver);
         self.note_lock_call(key, method, span);
         self.locks_again(object, receiver, &format!("calling `{method}`"));
         self.method_on_holder(object, receiver, method);
@@ -1512,7 +1525,18 @@ impl FnCx<'_> {
         }
         let (fields, generics) = (info.def.fields.clone(), info.def.generics.clone());
         if types.len() > generics.len() {
-            self.error(crate::messages::wrong_args(type_name, span));
+            let written: Vec<&str> = generics.iter().map(|generic| generic.name.as_str()).collect();
+            let message = format!(
+                "`{type_name}` takes {} type arguments, but this gives it {}",
+                generics.len(),
+                types.len()
+            );
+            let help = if written.is_empty() {
+                format!("it's written `{type_name}(...)`, with no type in brackets")
+            } else {
+                format!("it's written `{type_name}[{}](...)`", written.join(", "))
+            };
+            self.error(Diagnostic::new(message, span).with_help(help));
         }
         let mut given = Vec::new();
         let mut chosen = Vec::new();
@@ -1704,7 +1728,22 @@ impl FnCx<'_> {
                 Type::Buffer(Box::new(item))
             }
             _ => {
-                self.error(crate::messages::wrong_args(type_name, span));
+                let (message, help) = match type_name {
+                    "Table" | "SoaList" | "Buffer" => (
+                        format!("`{type_name}` is made with its item's type and nothing else"),
+                        match type_name {
+                            "Buffer" => "it's written `Buffer[T]()`, or `Buffer[T](capacity=n)`".to_owned(),
+                            _ => format!("it's written `{type_name}[T]()`"),
+                        },
+                    ),
+                    _ => (
+                        format!("`{type_name}` isn't made by calling it"),
+                        format!(
+                            "a `{type_name}` comes from what makes one, as a `Table`'s `add` gives an `Id`"
+                        ),
+                    ),
+                };
+                self.error(Diagnostic::new(message, span).with_help(help));
                 Type::Unknown
             }
         }
@@ -1958,4 +1997,14 @@ fn sends(ty: &Type, method: &str) -> bool {
 /// Whether a method is one the language gives every error that doesn't write its own.
 pub(crate) fn is_errors_own(method: &str) -> bool {
     matches!(method, "message" | "notes" | "add_note" | "with_note")
+}
+
+/// An argument given by place for a parameter with a default, which is passed by name: said with
+/// the argument, as `times=3`, with the change that names it.
+fn passed_by_name(name: &str, given: &Expr) -> Diagnostic {
+    let shown = fennec_syntax::short_text(given).unwrap_or_else(|| "...".to_owned());
+    let start = Span { start: given.span.start, end: given.span.start };
+    Diagnostic::new(format!("`{name}` has a default, so it's passed by name"), given.span)
+        .with_help(format!("write `{name}={shown}`"))
+        .with_hint(format!("write `{name}=` before it"), start, format!("{name}="))
 }

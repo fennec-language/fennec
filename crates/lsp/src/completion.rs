@@ -98,27 +98,6 @@ const KEYWORDS: [&str; 40] = [
     "yield",
 ];
 
-/// The methods the engines give built-in types, as the checker's `method` knows them. Those
-/// written in Fennec come from the standard library's `extend` blocks instead.
-fn engine_methods(ty: &Type) -> &'static [&'static str] {
-    match ty {
-        // `len(x)` and `abs(x)` are builtins: `x.len()` and `x.abs()` are refused, so they're
-        // never offered.
-        Type::Str => &[
-            "upper", "lower", "strip", "lstrip", "rstrip", "split", "replace", "find", "join", "encode",
-            "code", "codes",
-        ],
-        Type::List(_) => &["append", "remove", "insert", "clear", "remove_where", "sort", "pop"],
-        Type::Set(_) => &["add", "discard", "remove", "clear"],
-        Type::Dict(..) => &["pop", "get", "keys", "values", "items", "clear"],
-        Type::Table(_) => {
-            &["add", "remove", "get", "modify", "remove_where", "values", "ids", "items", "clear"]
-        }
-        Type::Bytes => &["decode"],
-        _ => &[],
-    }
-}
-
 /// The protocol's numbers for the kinds of completion.
 const METHOD: usize = 2;
 const FUNCTION: usize = 3;
@@ -582,7 +561,7 @@ fn members(offered: &mut Offered, known: &Known<'_>, at: u32) {
             if let Some(owner) = owner(&ty) {
                 value_members(offered, known, owner);
             }
-            for name in engine_methods(&ty) {
+            for name in fennec_check::engine_methods(&ty) {
                 offered.add(name, METHOD, Some("built-in".to_owned()), None);
             }
         }

@@ -2,7 +2,7 @@
 //! caller's block runs there, in the caller's frame, with what was lent; then the source carries
 //! on, after its `lend` if the block ended well, or in its `lend ... except:` block if it failed.
 
-use fennec_syntax::{Expr, ExprKind, Span, Stmt, StmtKind, WithName};
+use fennec_syntax::{Expr, ExprKind, Stmt, StmtKind, WithName};
 
 use super::calls::Target;
 use super::{Flow, Interp, Run, unsupported};
@@ -105,7 +105,7 @@ impl Interp {
         let Some(lending) = self.lends.pop() else { return unsupported("a `with` lost its source") };
         match ran {
             Err(Flow::Abandoned) => {
-                self.shared.refuse("a generator let go of inside a `with` block".to_owned());
+                self.shared.refuse("a generator let go of inside a `with` block".into());
                 Err(Flow::Abandoned)
             }
             Err(other) => Err(other),
@@ -116,11 +116,17 @@ impl Interp {
 
     /// `lend value`: runs the caller's block with `value`, then carries on, or runs the cleanup
     /// in `otherwise` and passes the block's failure on.
-    pub(crate) fn lend(&mut self, value: &'static Expr, otherwise: &'static [Stmt], span: Span) -> Run<()> {
+    pub(crate) fn lend(&mut self, value: &'static Expr, otherwise: &'static [Stmt]) -> Run<()> {
         let here = self.cur;
         let Some(at) = self.lends.iter().rposition(|lending| lending.source_frame == here && !lending.lent)
         else {
             return unsupported("`lend` outside a `with`");
+        };
+        // A name lent is lent by name: the block's changes are what the source sees after, its
+        // cleanup included, as compiled code's are.
+        let place = match &value.kind {
+            ExprKind::Name(_) => self.place_of(value)?,
+            _ => None,
         };
         let lent = self.eval(value)?;
         let Some(lending) = self.lends.get_mut(at) else { return unsupported("a `with` lost its source") };
@@ -129,9 +135,15 @@ impl Interp {
             (lending.caller_frame, lending.handles.clone(), lending.level, lending.body);
         let names = handles.get(level).map_or(&[][..], |(_, names)| *names);
         self.cur = caller;
-        let ran = self.lend_names(names, lent, span).and_then(|()| {
+        let mark = self.mark();
+        let bound = match (names, place) {
+            ([name], Some(place)) => self.bind_ref(&name.name, place),
+            _ => self.lend_names(names, lent),
+        };
+        let ran = bound.and_then(|()| {
             if level + 1 < handles.len() { self.open(handles, level + 1, body) } else { self.block(body) }
         });
+        self.restore(mark);
         self.cur = here;
         match ran {
             Ok(()) => Ok(()),
@@ -170,21 +182,24 @@ impl Interp {
                 Err(Flow::Crash(message, crashed))
             }
             Err(Flow::Abandoned) => {
-                self.shared.refuse("a generator let go of inside a `with` block".to_owned());
+                self.shared.refuse("a generator let go of inside a `with` block".into());
                 Err(Flow::Abandoned)
             }
             Err(other) => Err(other),
         }
     }
 
-    pub(crate) fn lend_names(&mut self, names: &'static [WithName], lent: Value, span: Span) -> Run<()> {
+    /// Gives a `with`'s names what's lent, as new names of the block's own: a name the function
+    /// has already is hidden until the block ends, not written over. The caller lets them go
+    /// when the block ends, from a [`Interp::mark`] made before.
+    pub(crate) fn lend_names(&mut self, names: &'static [WithName], lent: Value) -> Run<()> {
         match names {
             [] => Ok(()),
-            [name] => self.set_name(&name.name, lent, span),
+            [name] => self.bind(&name.name, lent),
             several => match lent {
                 Value::Tuple(parts) if parts.len() == several.len() => {
                     for (name, part) in several.iter().zip(parts) {
-                        self.set_name(&name.name, part, span)?;
+                        self.bind(&name.name, part)?;
                     }
                     Ok(())
                 }

@@ -1,0 +1,8 @@
+def mean(values: list[float]) -> float:
+    mut running = 0.0
+    for value in values:
+        running += value
+    return running / float(len(values))
+
+def main(stdout: Stdout):
+    stdout.print(mean([0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7]))

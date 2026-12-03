@@ -1,0 +1,66 @@
+# A list given to something that can give it back or keep it: `list(xs)`, a function held in a
+# name, one passed to another function, and ones that put what they're given in a struct or a
+# list. Each then has another owner, so changing the list after copies it and leaves the other
+# as it was (#2776).
+struct Bag:
+    items: list[int]
+
+def same(held: list[int]) -> list[int]:
+    return held
+
+def boxed(held: list[int]) -> Bag:
+    return Bag(items=held)
+
+def paired(held: list[int]) -> list[list[int]]:
+    return [held, held]
+
+def applied(change: (list[int]) -> list[int], held: list[int]) -> list[int]:
+    return change(held)
+
+def listed(stdout: Stdout):
+    mut numbers = [1, 2, 3]
+    other = list(numbers)
+    numbers.append(4)
+    numbers[0] = 100
+    stdout.print(numbers, other)
+    numbers.reverse()
+    stdout.print(numbers, other)
+
+def listed_each_turn(stdout: Stdout):
+    mut numbers = [1, 2, 3]
+    mut seen = list[list[int]]()
+    for turn in range(3):
+        seen.append(list(numbers))
+        numbers.append(turn)
+        numbers[0] += 10
+    snapshot = list(numbers)
+    numbers.clear()
+    stdout.print(numbers, seen, snapshot)
+
+def through_a_name(stdout: Stdout):
+    give = same
+    mut numbers = [1, 2, 3]
+    kept = give(numbers)
+    numbers.append(4)
+    numbers[0] = 100
+    mut more = [5, 6]
+    held = applied(same, held=more)
+    more.append(7)
+    more[0] = 50
+    stdout.print(numbers, kept, more, held)
+
+def kept_inside(stdout: Stdout):
+    box = boxed
+    pair = paired
+    mut numbers = [1, 2, 3]
+    bag = box(numbers)
+    rows = pair(numbers)
+    numbers.append(4)
+    numbers[0] = 100
+    stdout.print(numbers, bag, rows)
+
+def main(stdout: Stdout):
+    listed(stdout)
+    listed_each_turn(stdout)
+    through_a_name(stdout)
+    kept_inside(stdout)

@@ -589,7 +589,7 @@ fn a_value_nobody_uses_is_an_error() {
     assert_eq!(
         in_main("xs = [3, 1]\nsorted(xs)\nlen(xs)\nstdout.print(xs)\n"),
         [
-            "this gives back a list[int], and nothing uses it @ sorted(xs)",
+            "`sorted` gives back a new list and leaves `xs` as it is @ sorted(xs)",
             "this gives back an int, and nothing uses it @ len(xs)",
         ]
     );

@@ -1,0 +1,41 @@
+# Tasks that crash under a write lock while a local holds a text made under it, beside a task that
+# takes the same lock over and over, growing and clearing what it holds. A crash puts back what the
+# lock's value was, and lets go of what the crashing task held while it still has the lock: the
+# text is in the lock's table, which the other task has once the lock's given back, and letting go
+# of it after that raced the other task (#2859).
+from std.concurrent import Crashed
+
+struct Shelf:
+    items: list[str]
+    total: int
+
+def crashes(shelf: shared Shelf, turn: int, limits: list[int]):
+    lock shelf as ref held:
+        note = f"made under the lock in turn {turn}, a text long enough for a block of its own"
+        held.total += limits[turn % 5 + 2]
+        held.items.append(note)
+    return
+
+def adds(shelf: shared Shelf, turn: int):
+    for step in range(200):
+        lock shelf as ref held:
+            held.items.append(f"added in turn {turn} at step {step}, a text long enough for a block")
+            if len(held.items) > 50:
+                held.items.clear()
+    return
+
+def both(shelf: shared Shelf, turn: int) fails Crashed:
+    limits = [1, 2]
+    with launch(() => adds(shelf, turn=turn))?:
+        with launch(() => crashes(shelf, turn=turn, limits=limits))?:
+            pass
+    return
+
+def main(stdout: Stdout):
+    shared shelf = Shelf(items=[], total=0)
+    mut crashed = 0
+    for turn in range(40):
+        both(shelf, turn=turn) except Crashed():
+            crashed += 1
+    lock shelf as held:
+        stdout.print(crashed, len(held.items), held.total)

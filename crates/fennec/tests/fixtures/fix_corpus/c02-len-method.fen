@@ -1,0 +1,3 @@
+def main(stdout: Stdout):
+    names = ["ash", "vex"]
+    stdout.print(names.len() + 1)

@@ -1,0 +1,10 @@
+def evens(numbers: list[int]) -> list[int]:
+    mut kept = []
+    for number in numbers:
+        if number % 2 == 0:
+            kept.append(number)
+    kept.append(100)
+    return kept
+
+def main(stdout: Stdout):
+    stdout.print(evens([1, 2, 3, 4]))

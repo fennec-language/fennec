@@ -1,0 +1,61 @@
+## `data`, bytes or text, compressed with DEFLATE, as zlib and gzip hold it. `level` is from 0, which
+## stores it as it is, to 9, which tries hardest; 6 is the usual.
+##
+## ```fennec
+## from std import compress
+##
+## assert compress.inflate(compress.deflate("fox " * 100))? == ("fox " * 100).encode()
+## ```
+@intrinsic
+export def deflate(data: bytes | str, level = 6) -> bytes
+
+## DEFLATE data made whole again. Data that isn't DEFLATE, or that would make more than `most` bytes,
+## fails with an `InvalidValue`, so a small bomb can't take the program's memory.
+##
+## ```fennec
+## from std import compress
+##
+## assert compress.inflate("not deflate".encode()) fails InvalidValue()
+## ```
+@intrinsic
+export def inflate(data: bytes, most = 67_108_864) -> bytes fails InvalidValue
+
+## `data` compressed with DEFLATE inside zlib's header and checksum.
+##
+## ```fennec
+## from std import compress
+##
+## assert compress.unzlib(compress.zlib("den"))? == "den".encode()
+## ```
+@intrinsic
+export def zlib(data: bytes | str, level = 6) -> bytes
+
+## zlib data made whole again, its checksum checked, at most `most` bytes, as `inflate` reads.
+##
+## ```fennec
+## from std import compress
+##
+## assert compress.unzlib("x".encode()) fails InvalidValue()
+## ```
+@intrinsic
+export def unzlib(data: bytes, most = 67_108_864) -> bytes fails InvalidValue
+
+## `data` compressed as a gzip file, as `gzip` the command and HTTP's `content-encoding` take it.
+##
+## ```fennec
+## from std import compress
+##
+## assert compress.gunzip(compress.gzip("den"))? == "den".encode()
+## ```
+@intrinsic
+export def gzip(data: bytes | str, level = 6) -> bytes
+
+## A gzip file made whole again, its checksum checked, at most `most` bytes, as `inflate` reads.
+##
+## ```fennec
+## from std import compress
+##
+## assert compress.gunzip(bytes([31, 139])) fails InvalidValue()
+## ```
+@intrinsic
+export def gunzip(data: bytes, most = 67_108_864) -> bytes fails InvalidValue

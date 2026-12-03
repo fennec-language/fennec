@@ -14,7 +14,7 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 use crate::kernels::hash;
-use crate::measure::{Counter, Overflow, Program};
+use crate::measure::{Allocator, Counter, Overflow, Program};
 
 /// How far over its pin an operation may go before it fails: counts drift a little between
 /// builds, and the smallest operations take only tens of instructions.
@@ -159,7 +159,7 @@ fn twin_both(out_dir: &Path, name: &str, source: &str, ops: u64) -> Result<(Prog
     let mut programs = Vec::new();
     for (tag, text) in [("all", source), ("none", none.as_str())] {
         let path = written(out_dir, &format!("op_{name}_{tag}.rs"), text)?;
-        let command = crate::measure::build_twin(&path, out_dir, Overflow::Checked)?;
+        let command = crate::measure::build_twin(&path, out_dir, Overflow::Checked, Allocator::Mimalloc)?;
         programs.push(Program { command, args: Vec::new(), stdin: None });
     }
     let none = programs.pop().ok_or("nothing was built")?;

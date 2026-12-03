@@ -30,7 +30,10 @@ fn methods_of_built_in_values_give_back_their_types() {
     let floor = "`/` always gives a float, even between ints; `//` divides ints and gives an int";
     assert_eq!(help("n < 7 / 3"), [floor]);
     assert_eq!(help("n + 7 / 3"), [floor]);
-    assert_eq!(help("n < 2.5 + 1.0"), ["convert one side with `float(...)` or `int(...)`"]);
+    assert_eq!(
+        help("n < 2.5 + 1.0"),
+        ["make the int a float with `float(...)`: `int(...)` on the float would drop what's after its point"]
+    );
     plus_one(setup, "pool.modify(id, n => n)", "can't use `+` on a bool and an int");
     plus_one(setup, "stdout.write('a')", "can't use `+` on nothing and an int");
 }
@@ -267,7 +270,7 @@ fn file_system_methods_give_back_their_types() {
         ]
     );
     let program = "def main(stdout: Stdout, fs: Fs):\n    stdout.print(fs.list_dir())";
-    assert_eq!(problems(program), ["`list_dir` was called with the wrong arguments @ fs.list_dir()"]);
+    assert_eq!(problems(program), ["`list_dir` takes 1 argument, but this gives it 0 @ fs.list_dir()"]);
 }
 
 #[test]

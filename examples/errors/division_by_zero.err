@@ -1,5 +1,7 @@
 error: division by zero
- --> examples/errors/division_by_zero.fen:2:5
+ --> examples/errors/division_by_zero.fen:2:12
   |
-2 |     total // count
-  |     ^^^^^^^^^^^^^^
+2 |     return total // count
+  |            ^^^^^^^^^^^^^^
+  = in `average`
+  = called from `main` at examples/errors/division_by_zero.fen:6:18

@@ -1,0 +1,4 @@
+def main(stdout: Stdout):
+    for number in [1, 2]:
+        pass
+        stdout.print(number)

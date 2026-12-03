@@ -866,8 +866,8 @@ fn a_with_source_that_can_finish_without_lending_is_refused() {
             "on a way that shouldn't lend, `fail` with an error, so the caller's `with` fails rather than skipping its block"
         ]
     );
-    // An `elif` that neither lends nor fails is a way through too, and so is a `match` over an int
-    // that no case takes.
+    // An `elif` that neither lends nor fails is a way through too, and so is a `match`'s case that
+    // does neither.
     assert_eq!(
         found(
             "def picked(n: int) -> with int fails Oops:\n    if n > 0:\n        lend n\n    elif n < 0:\n        fail Oops(code=n)\n    elif n == 0:\n        pass\n    else:\n        fail Oops(code=1)\n"
@@ -876,7 +876,7 @@ fn a_with_source_that_can_finish_without_lending_is_refused() {
     );
     assert_eq!(
         found(
-            "def cased(n: int) -> with int fails Oops:\n    match n:\n        case 1:\n            lend 1\n        case 2:\n            fail Oops(code=2)\n"
+            "def cased(n: int) -> with int fails Oops:\n    match n:\n        case 1:\n            lend 1\n        case 2:\n            fail Oops(code=2)\n        case _:\n            pass\n"
         ),
         [unlent("cased")]
     );

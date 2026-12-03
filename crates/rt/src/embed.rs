@@ -51,7 +51,7 @@ pub mod notes;
 pub mod numbers;
 pub mod objects;
 pub mod parallel;
-pub(crate) use parallel::{stress_asked, workers_wanted};
+pub(crate) use parallel::{MOST_WORKERS, stress_asked, workers_wanted};
 mod plans;
 pub mod regex;
 pub mod report;
@@ -208,6 +208,55 @@ mod table;
 mod tests;
 pub mod text;
 pub mod threads;
+#[cfg(any(test, feature = "threads"))]
+pub(crate) mod writer;
+
+/// Without threads, a program's outputs are written where it prints, as there's only the one thread
+/// for a slow reader to hold (see `writer` in the threads build).
+#[cfg(not(any(test, feature = "threads")))]
+pub(crate) mod writer {
+    use std::io::Write as _;
+
+    /// Which output a burst is for.
+    #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+    pub(crate) enum Stream {
+        Out,
+        Err,
+    }
+
+    /// Writes `bytes` to `stream` now, in one go.
+    pub(crate) fn write(stream: Stream, bytes: &[u8]) -> std::io::Result<()> {
+        match stream {
+            Stream::Out => {
+                let mut stdout = std::io::stdout().lock();
+                stdout.write_all(bytes)?;
+                stdout.flush()
+            }
+            Stream::Err => {
+                let mut stderr = std::io::stderr().lock();
+                stderr.write_all(bytes)?;
+                stderr.flush()
+            }
+        }
+    }
+
+    /// `write`, of bytes the threads build takes as a `Vec` of their own.
+    pub(crate) fn write_owned(stream: Stream, bytes: impl AsRef<[u8]>) -> std::io::Result<()> {
+        write(stream, bytes.as_ref())
+    }
+
+    pub(crate) fn wait_for_room() {}
+
+    /// Everything's written as it's said, so there's only `stream` itself to flush.
+    pub(crate) fn written(stream: Stream) -> std::io::Result<()> {
+        match stream {
+            Stream::Out => std::io::stdout().flush(),
+            Stream::Err => std::io::stderr().flush(),
+        }
+    }
+
+    pub(crate) fn finish() {}
+}
 
 use std::collections::HashMap;
 
@@ -384,11 +433,12 @@ impl Output {
     /// Writes the first `length` bytes kept, in one go, so nothing another thread writes lands
     /// among them.
     fn write_out(&self, length: usize) -> std::io::Result<()> {
-        let mut kept = self.0.borrow_mut();
-        write_whole(kept.get(..length).unwrap_or_default())?;
-        kept.drain(..length);
+        let burst = {
+            let mut kept = self.0.borrow_mut();
+            if length >= kept.len() { std::mem::take(&mut *kept) } else { kept.drain(..length).collect() }
+        };
         self.2.set(Since { written: Some(std::time::Instant::now()), lines: 0 });
-        Ok(())
+        write_whole(burst)
     }
 
     /// Whether this run writes the `kept` bytes' lines now (`due`). A launched task of a run that
@@ -405,14 +455,13 @@ impl Output {
     }
 }
 
-/// Where a live run's output goes: the process's standard output, one call at a time.
-#[cfg(not(test))]
-fn write_whole(bytes: &[u8]) -> std::io::Result<()> {
-    crate::replay::writing(bytes, |bytes| {
-        let mut stdout = std::io::stdout().lock();
-        stdout.write_all(bytes)?;
-        stdout.flush()
-    })
+/// Where a live run's output goes: standard output's writer (`writer`), a burst at a time. A
+/// recording logs each burst as it goes out, and a replay writes them in its recording's order.
+fn write_whole(bytes: Vec<u8>) -> std::io::Result<()> {
+    if !crate::replay::active() {
+        return writer::write_owned(writer::Stream::Out, bytes);
+    }
+    crate::replay::writing(&bytes, |bytes| writer::write(writer::Stream::Out, bytes))
 }
 
 /// What live runs have written, in tests, in the order they wrote it. Every test's runs write here,
@@ -424,6 +473,7 @@ static WRITTEN: std::sync::Mutex<Vec<u8>> = std::sync::Mutex::new(Vec::new());
 /// (`written_since`).
 #[cfg(test)]
 pub(in crate::embed) fn written_mark() -> usize {
+    let _ = writer::written(writer::Stream::Out);
     WRITTEN.lock().unwrap_or_else(std::sync::PoisonError::into_inner).len()
 }
 
@@ -431,16 +481,15 @@ pub(in crate::embed) fn written_mark() -> usize {
 /// running at the same time wrote, which it tells apart by what it looks for.
 #[cfg(test)]
 pub(in crate::embed) fn written_since(mark: usize) -> String {
+    let _ = writer::written(writer::Stream::Out);
     let written = WRITTEN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     String::from_utf8_lossy(written.get(mark..).unwrap_or_default()).into_owned()
 }
 
+/// What standard output's writer writes to, in tests.
 #[cfg(test)]
-fn write_whole(bytes: &[u8]) -> std::io::Result<()> {
-    crate::replay::writing(bytes, |bytes| {
-        WRITTEN.lock().unwrap_or_else(std::sync::PoisonError::into_inner).extend_from_slice(bytes);
-        Ok(())
-    })
+pub(in crate::embed) fn written_to_tests(bytes: &[u8]) {
+    WRITTEN.lock().unwrap_or_else(std::sync::PoisonError::into_inner).extend_from_slice(bytes);
 }
 
 impl Write for Output {
@@ -580,6 +629,14 @@ pub(crate) fn write_kept_output() {
     }
 }
 
+/// Writes everything printed and queued, for a program about to end: what this thread has kept,
+/// and what every output's writer has waiting (`writer::finish`). What's written after goes out
+/// at once, so a stop's last word comes after the lines before it.
+pub(crate) fn write_all_output() {
+    write_kept_output();
+    writer::finish();
+}
+
 /// [`write_kept_output`], with something kept.
 #[inline(never)]
 fn write_kept_output_now() {
@@ -598,6 +655,10 @@ fn write_kept_output_on_panic() {
     ONCE.call_once(|| {
         let earlier = std::panic::take_hook();
         std::panic::set_hook(Box::new(move |panic| {
+            // What's queued goes first, then this thread's, at once: the program's ending. A test
+            // goes on after a panic it expects, so its outputs go on through their writers.
+            #[cfg(not(test))]
+            writer::finish();
             write_kept_output_if_free();
             earlier(panic);
         }));
@@ -818,6 +879,8 @@ pub fn finish() -> (Vec<u8>, Option<Diagnostic>, Leftovers) {
 /// is left for the exit to give back. Freeing them one at a time was most of what an executable
 /// did after its `main`.
 pub(crate) fn finish_for_exit() -> (Vec<u8>, Option<Diagnostic>, Leftovers) {
+    // What every thread's queued comes out before what `main` kept, which the exit writes at once.
+    writer::finish();
     finish_run(true)
 }
 
@@ -943,11 +1006,10 @@ fn report_failure() {
         // Where it happened, as `main`'s failure and a range's say it (#2045).
         let said = aot::rendered_here(&failure).unwrap_or_else(|| format!("error: {}\n", failure.message));
         // In the order its recording said it, in a replay, among other tasks' reports (#2706).
-        let _ = crate::replay::writing_errors(said.as_bytes(), |bytes| {
-            let mut stderr = std::io::stderr().lock();
-            stderr.write_all(bytes)?;
-            stderr.flush()
-        });
+        // Through standard error's writer, so a stuck standard output doesn't hold it, and
+        // after what the task printed where the two go to the same place.
+        let _ =
+            crate::replay::writing_errors(said.as_bytes(), |bytes| writer::write(writer::Stream::Err, bytes));
     }
 }
 
@@ -1447,12 +1509,19 @@ fn print_handed_over(printed: &[u8]) {
     if printed.is_empty() {
         return;
     }
-    attempt(|state: &mut State| io::write(state, &String::from_utf8_lossy(printed)));
+    printing(|state: &mut State| io::write(state, &String::from_utf8_lossy(printed)));
+}
+
+/// `attempt`, for a print: once the runtime's state is free again, what printed waits if its
+/// output's queue is full (`writer::wait_for_room`).
+pub(in crate::embed) fn printing(print: impl FnOnce(&mut State) -> Result<(), Diagnostic>) {
+    attempt(print);
+    writer::wait_for_room();
 }
 
 /// Printing, and the loops native code runs over `Value`s.
 pub mod io {
-    use super::{Span, State, Value, attempt, format, with};
+    use super::{Span, State, Value, format, with};
     use fennec_syntax::Diagnostic;
     use std::io::Write;
 
@@ -1478,29 +1547,29 @@ pub mod io {
     }
 
     pub extern "C" fn print_int(n: i64) {
-        attempt(|state: &mut State| write(state, &n.to_string()));
+        super::printing(|state: &mut State| write(state, &n.to_string()));
     }
 
     pub extern "C" fn print_float(x: f64) {
-        attempt(|state: &mut State| write(state, &format::float(x)));
+        super::printing(|state: &mut State| write(state, &format::float(x)));
     }
 
     /// `print` of a `u64`, its bits in `n`: unsigned.
     pub extern "C" fn print_u64(n: i64) {
-        attempt(|state: &mut State| write(state, &n.cast_unsigned().to_string()));
+        super::printing(|state: &mut State| write(state, &n.cast_unsigned().to_string()));
     }
 
     /// `print` of an `f32`, held as the `f64` that's exactly it.
     pub extern "C" fn print_f32(x: f64) {
-        attempt(|state: &mut State| write(state, &format::float32(x)));
+        super::printing(|state: &mut State| write(state, &format::float32(x)));
     }
 
     pub extern "C" fn print_bool(b: i8) {
-        attempt(|state: &mut State| write(state, if b != 0 { "True" } else { "False" }));
+        super::printing(|state: &mut State| write(state, if b != 0 { "True" } else { "False" }));
     }
 
     pub extern "C" fn print_str(index: i64) {
-        attempt(|state: &mut State| {
+        super::printing(|state: &mut State| {
             let text = usize::try_from(index).ok().and_then(|at| state.tables.strings.get(at)).cloned();
             write(state, text.as_deref().unwrap_or_default())
         });
@@ -1509,7 +1578,7 @@ pub mod io {
     /// Prints the value in a block, read from the block.
     pub extern "C" fn print_block(address: i64) {
         let shown = super::heap::shown::shown(u64::try_from(address).unwrap_or(0));
-        attempt(|state: &mut State| write(state, &shown));
+        super::printing(|state: &mut State| write(state, &shown));
     }
 
     /// How many items a list from `items` has.

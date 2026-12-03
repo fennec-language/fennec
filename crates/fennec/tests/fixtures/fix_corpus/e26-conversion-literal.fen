@@ -1,0 +1,4 @@
+def main(stdout: Stdout, stdin: Stdin):
+    mut text = str("start")
+    text = (stdin.read_line()? else "").strip()
+    stdout.print(text)

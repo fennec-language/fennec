@@ -16,7 +16,9 @@
 //!
 //! Sizes are of the lines as text, without their endings, as std's `text_size` counts them. It
 //! stops reading at a limit, so nothing past the line that crossed it is read, and what comes after
-//! the blank line stays where it is for the body and the next request.
+//! the blank line stays where it is for the body and the next request. Each line is read with what's
+//! left of `most_bytes` as the most it may hold, so a line with no end in sight is refused once it's
+//! past the head's room, not held to the line reader's own 1 MiB first.
 
 use std::rc::Rc;
 
@@ -75,10 +77,12 @@ enum Stopped<E> {
 }
 
 /// A head read with `line`, which gives the next line as `read_line(crlf=True)` gives it, as text
-/// with its ending taken off, or `None` at the end. A line the connection fails on fails the head.
+/// with its ending taken off, or `None` at the end: a line of no more than the bytes it's given,
+/// with its ending, or the line reader's failure for one too long. A line the connection fails
+/// on fails the head.
 pub(crate) fn read<E>(
     limits: Limits,
-    mut line: impl FnMut() -> Result<Result<Option<String>, Failure>, E>,
+    mut line: impl FnMut(usize) -> Result<Result<Option<String>, Failure>, E>,
 ) -> Result<Result<Value, Failure>, E> {
     match head(limits, &mut line) {
         Ok(head) | Err(Stopped::Gave(head)) => Ok(Ok(value(head))),
@@ -90,7 +94,7 @@ pub(crate) fn read<E>(
 /// [`read`] for a connection whose line reader has no failure of its own besides the connection's.
 pub(crate) fn read_lines(
     limits: Limits,
-    line: impl FnMut() -> Result<Option<String>, Failure>,
+    line: impl FnMut(usize) -> Result<Option<String>, Failure>,
 ) -> Result<Value, Failure> {
     read_head(limits, line).map(value)
 }
@@ -98,9 +102,9 @@ pub(crate) fn read_lines(
 /// [`read_lines`] giving the head itself, for a typed call that makes no value of it.
 pub(crate) fn read_head(
     limits: Limits,
-    mut line: impl FnMut() -> Result<Option<String>, Failure>,
+    mut line: impl FnMut(usize) -> Result<Option<String>, Failure>,
 ) -> Result<Head, Failure> {
-    let mut line = || Ok::<_, std::convert::Infallible>(line());
+    let mut line = |most| Ok::<_, std::convert::Infallible>(line(most));
     match head(limits, &mut line) {
         Ok(head) | Err(Stopped::Gave(head)) => Ok(head),
         Err(Stopped::Failed(failure)) => Err(failure),
@@ -110,23 +114,24 @@ pub(crate) fn read_head(
 
 fn head<E>(
     limits: Limits,
-    line: &mut impl FnMut() -> Result<Result<Option<String>, Failure>, E>,
+    line: &mut impl FnMut(usize) -> Result<Result<Option<String>, Failure>, E>,
 ) -> Result<Head, Stopped<E>> {
     // A line too long to read is over the most bytes a head may hold, so it's the head that
     // makes, `too_long`: `LongFirst` for the request line and `TooBig` for a header, the 414 and
-    // the 431. Nothing more is read. Any other failure of a line fails the head.
-    let mut next = |too_long: fn() -> Head| match line() {
+    // the 431. Nothing more is read. Any other failure of a line fails the head. Each line may
+    // hold what's left of the head's room, and two bytes for its ending.
+    let mut next = |too_long: fn() -> Head, room: usize| match line(room.saturating_add(2)) {
         Ok(Ok(read)) => Ok(read),
         Ok(Err(failure)) if super::is_line_too_long(&failure) => Err(Stopped::Gave(too_long())),
         Ok(Err(failure)) => Err(Stopped::Failed(failure)),
         Err(wrong) => Err(Stopped::Call(wrong)),
     };
     let first_too_long = || Head::LongFirst;
-    let Some(mut first) = next(first_too_long)? else { return Ok(Head::Ended) };
+    let Some(mut first) = next(first_too_long, limits.bytes)? else { return Ok(Head::Ended) };
     let mut blank = 0;
     while first.is_empty() && blank < limits.blank {
         blank += 1;
-        let Some(again) = next(first_too_long)? else { return Ok(Head::Ended) };
+        let Some(again) = next(first_too_long, limits.bytes)? else { return Ok(Head::Ended) };
         first = again;
     }
     if first.is_empty() {
@@ -138,7 +143,8 @@ fn head<E>(
     let mut size = first.len();
     let mut lines = vec![first];
     loop {
-        let Some(header) = next(|| Head::TooBig)? else { return Ok(Head::Unended) };
+        let left = limits.bytes.saturating_sub(size);
+        let Some(header) = next(|| Head::TooBig, left)? else { return Ok(Head::Unended) };
         if header.is_empty() {
             return Ok(Head::Lines(lines));
         }

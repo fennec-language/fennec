@@ -1,0 +1,14 @@
+def describe(level: int, bonus: bool) -> str:
+    if level == 1:
+        return "one"
+    elif level == 2:
+        return "two"
+    elif bonus:
+        return "bonus"
+    elif level == 3:
+        return "three"
+    else:
+        return "many"
+
+def main(stdout: Stdout):
+    stdout.print(describe(3, bonus=True), describe(3, bonus=False), describe(2, bonus=True))

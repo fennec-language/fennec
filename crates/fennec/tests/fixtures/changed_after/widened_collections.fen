@@ -1,0 +1,101 @@
+# A collection given where one of wider items goes: a list of ints where a list of optional ints
+# goes, as a declared name, an argument, a return and a struct's field; a list of lists; a list and
+# a dict of one struct where a union of two goes; and a list of structs where optional ones go.
+# Each is a new collection of its own, each item made to fit, so changing it leaves the first as it
+# was. A comprehension too, where a list of optional lists goes. Each checked and didn't build: "it gives list[int] where list[int?] goes" (#2755, #2833).
+struct Circle:
+    radius: float
+
+struct Square:
+    side: float
+    name: str
+
+struct Holder:
+    numbers: list[int?]
+    names: list[str?]
+
+struct Unit:
+    name: str
+    health: int
+
+def firsts(items: list[int?]) -> list[int?]:
+    return items[:2]
+
+def loosened(words: list[str]) -> list[str?]:
+    return words
+
+def declared(stdout: Stdout):
+    ints = [1, 2, 3]
+    mut wide: list[int?] = ints
+    wide.append(None)
+    wide[0] = None
+    stdout.print(f"{ints} {wide}")
+
+def argument(stdout: Stdout):
+    ints = [1, 2, 3]
+    mut got = firsts(ints)
+    got.append(None)
+    stdout.print(f"{ints} {got}")
+
+def nested(stdout: Stdout):
+    rows = [[1, 2], [3]]
+    mut wide: list[list[int?]] = rows
+    wide[0].append(None)
+    wide.append([None, 5])
+    stdout.print(f"{rows} {wide}")
+
+def union_list(stdout: Stdout):
+    circles = [Circle(radius=1.0), Circle(radius=2.0)]
+    mut shapes: list[Circle | Square] = circles
+    shapes.append(Square(side=3.0, name="big"))
+    shapes[0] = Square(side=4.0, name="first")
+    stdout.print(f"{circles} {shapes}")
+
+def union_dict(stdout: Stdout):
+    circles = {"a": Circle(radius=1.0)}
+    mut shapes: dict[str, Circle | Square] = circles
+    shapes["b"] = Square(side=3.0, name="big")
+    stdout.print(f"{circles} {shapes}")
+
+def field(stdout: Stdout):
+    ints = [1, 2]
+    words = ["a", "b"]
+    mut holder = Holder(numbers=ints, names=words)
+    holder.numbers.append(None)
+    holder.names.append(None)
+    holder.names[0] = None
+    stdout.print(f"{ints} {words} {holder}")
+
+def given_back(stdout: Stdout):
+    words = ["a", "b"]
+    mut loose = loosened(words)
+    loose.append(None)
+    loose[1] = None
+    stdout.print(f"{words} {loose}")
+
+def optional_structs(stdout: Stdout):
+    units = [Unit(name="a", health=1), Unit(name="b", health=2)]
+    mut maybe: list[Unit?] = units
+    maybe[0] = None
+    maybe.append(None)
+    for unit in maybe:
+        if unit is not None:
+            stdout.print(unit.name)
+    stdout.print(f"{units} {maybe}")
+
+def comprehension(stdout: Stdout):
+    base = [1, 2]
+    mut rows: list[list[int]?] = [base for at in range(3)]
+    rows[1] = None
+    stdout.print(base, rows, len(rows))
+
+def main(stdout: Stdout):
+    declared(stdout)
+    argument(stdout)
+    nested(stdout)
+    union_list(stdout)
+    union_dict(stdout)
+    field(stdout)
+    given_back(stdout)
+    optional_structs(stdout)
+    comprehension(stdout)

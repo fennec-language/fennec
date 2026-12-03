@@ -1,0 +1,116 @@
+# A sized integer saves as the number it is, through JSON, `std.pack` and TOML, on its own, as a
+# field, in a list or as a dict's key, and loads back only when the number fits its size: one that
+# doesn't fails to load, naming the field, the number and what the size holds.
+from std import json, pack, toml
+
+struct Pixel:
+    red: u8
+    tiny: i8
+    wide: i16
+    count: u16
+    big: i32
+    many: u32
+
+struct Wide:
+    red: int
+
+struct Narrow:
+    red: u8
+
+def json_load(text: str, stdout: Stdout):
+    read = json.loads[Pixel](text) except why:
+        stdout.print("refused", why)
+        return
+    stdout.print(read)
+
+def alone(stdout: Stdout):
+    small: u8 = 200
+    text = json.dumps(small)
+    stdout.print(text)
+    back = json.loads[u8](text) except why:
+        stdout.print("refused", why)
+        return
+    packed = pack.loads[u8](pack.dumps(small)) except why:
+        stdout.print("refused", why)
+        return
+    stdout.print(back, packed)
+    over = json.loads[u8]("256") except why:
+        stdout.print("refused", why)
+        return
+    stdout.print(over)
+
+def as_fields(pixel: Pixel, stdout: Stdout):
+    text = json.dumps(pixel)
+    stdout.print(text)
+    json_load(text, stdout)
+    packed = pack.loads[Pixel](pack.dumps(pixel)) except why:
+        stdout.print("refused", why)
+        return
+    stdout.print(packed)
+    written = toml.dumps(pixel)
+    stdout.print(written)
+    read = toml.loads[Pixel](written) except why:
+        stdout.print("refused", why)
+        return
+    stdout.print(read)
+
+def collections(stdout: Stdout):
+    levels: list[u16] = [0, 1000, 65535]
+    names: dict[u8, str] = {7: "seven", 255: "top"}
+    text = json.dumps(levels)
+    keyed = json.dumps(names)
+    stdout.print(text, keyed)
+    back = json.loads[list[u16]](text) except why:
+        stdout.print("refused", why)
+        return
+    found = json.loads[dict[u8, str]](keyed) except why:
+        stdout.print("refused", why)
+        return
+    stdout.print(back, found)
+    past = json.loads[dict[u8, str]]("{\"256\": \"past\"}") except why:
+        stdout.print("refused", why)
+        return
+    stdout.print(past)
+
+def toml_load(text: str, stdout: Stdout):
+    read = toml.loads[Narrow](text) except why:
+        stdout.print("refused", why)
+        return
+    stdout.print(read)
+
+def pack_load(saved: bytes, stdout: Stdout):
+    read = pack.loads[Narrow](saved) except why:
+        stdout.print("refused", why)
+        return
+    stdout.print(read)
+
+def out_of_range(stdout: Stdout):
+    json_load(
+        "{\"red\": 256, \"tiny\": 0, \"wide\": 0, \"count\": 0, \"big\": 0, \"many\": 0}",
+        stdout,
+    )
+    json_load(
+        "{\"red\": 0, \"tiny\": -129, \"wide\": 0, \"count\": 0, \"big\": 0, \"many\": 0}",
+        stdout,
+    )
+    json_load(
+        "{\"red\": 0, \"tiny\": 0, \"wide\": 0, \"count\": 0, \"big\": 0, \"many\": -1}",
+        stdout,
+    )
+    json_load(
+        "{\"red\": 1.5, \"tiny\": 0, \"wide\": 0, \"count\": 0, \"big\": 0, \"many\": 0}",
+        stdout,
+    )
+    toml_load("red = 300\n", stdout)
+    toml_load("red = -1\n", stdout)
+    pack_load(pack.dumps(Wide(red=300)), stdout)
+    pack_load(pack.dumps(Wide(red=255)), stdout)
+
+def main(stdout: Stdout):
+    alone(stdout)
+    as_fields(
+        Pixel(red=255, tiny=-127, wide=-32767, count=65535, big=-2147483647, many=4294967295),
+        stdout,
+    )
+    collections(stdout)
+    out_of_range(stdout)

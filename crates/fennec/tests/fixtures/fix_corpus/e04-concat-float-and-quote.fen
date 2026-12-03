@@ -1,0 +1,4 @@
+def main(stdout: Stdout):
+    third = 1.0 / 3.0
+    word = "it's"
+    stdout.print("x=" + str(third) + " " + word + "\t" + str(len("ab")))

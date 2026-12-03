@@ -351,7 +351,7 @@ fn types_are_not_values() {
         in_main_after(declarations, "pool = Table[Enemy]\nempty = Table()"),
         [
             "`Table[...]` is a type, not a value @ Table[Enemy]",
-            "`Table` was called with the wrong arguments @ Table()"
+            "`Table` is made with its item's type and nothing else @ Table()"
         ]
     );
     assert_eq!(in_main("optional = [1].index(1)\nstdout.print(optional)"), Vec::<String>::new());

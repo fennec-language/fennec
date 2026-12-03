@@ -182,6 +182,14 @@ impl FnCx<'_> {
             && matches!(interface, "Serializable" | "Deserializable")
             && let Some((place, what, field, owner)) = crate::saving::what_stops_saving(self.checker, ty)
         {
+            if what == crate::saving::PRIVATE_WITHOUT_DEFAULT {
+                return Err((
+                    format!("`{place}` is {what}, so `{owner}` can't be saved"),
+                    format!(
+                        "give `{field}` a default, which a load gives it, or write `def serialize` and `def deserialize` for `{owner}`"
+                    ),
+                ));
+            }
             return Err((
                 format!("`{place}` is {what}, which can't be saved"),
                 format!(

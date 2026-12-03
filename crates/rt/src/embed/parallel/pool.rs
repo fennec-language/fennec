@@ -21,6 +21,7 @@ use std::time::{Duration, Instant};
 use crossbeam_deque::{Injector, Steal, Stealer, Worker};
 
 use super::super::serve::Io;
+use super::MOST_WORKERS;
 
 /// Below this many words of items, a loop isn't worth threads, and its ranges run on the
 /// calling thread.
@@ -147,16 +148,11 @@ pub fn stack_limit() -> usize {
 }
 
 /// How many workers the pool has: as many as the recorded run had, in a replay, so its ranges are
-/// cut the same way, and otherwise what `workers_wanted` says.
+/// cut the same way, and otherwise what `workers_wanted` says. A recording's count is from 1 to
+/// `MOST_WORKERS`: one that says otherwise is refused as damaged before anything runs.
 fn threads_wanted() -> usize {
-    crate::replay::workers().filter(|workers| *workers > 0).unwrap_or_else(workers_wanted)
+    crate::replay::workers().unwrap_or_else(workers_wanted)
 }
-
-/// The most workers the runtime makes, whatever `FENNEC_THREADS` asks for. Each is a thread and a
-/// poll of its own, and more than this many run no more of a program at once on any machine it
-/// runs on: 20,000 took a minute and over a gigabyte just to start, and then went past what the
-/// system lets a process have (runtime exhaustion audit, 2026-11-20).
-const MOST_WORKERS: usize = 256;
 
 /// How many workers `FENNEC_THREADS` asks for, or as many as there are cores, at most
 /// `MOST_WORKERS`. Asking for more says so on standard error, once.

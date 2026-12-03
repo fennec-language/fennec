@@ -3,7 +3,7 @@
 //! so this only has to get the bytes. Plain HTTP is taken only from this machine, for tests.
 
 use std::io::{BufRead, BufReader, Read, Write};
-use std::net::TcpStream;
+use std::net::{TcpStream, ToSocketAddrs as _};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -13,6 +13,11 @@ use fennec_launcher::MOST_BYTES;
 /// How long a connection may wait on the other side before it's given up on.
 const WAIT: Duration = Duration::from_secs(30);
 
+/// How long connecting to one of a host's addresses may take. With no network, or on a network
+/// that lets nothing out, an address can take no connection and send nothing back, and the
+/// system's own limit is over two minutes on Linux.
+const CONNECT_WAIT: Duration = Duration::from_secs(10);
+
 /// How many redirects a fetch follows: a release page sends its files elsewhere, once.
 const MOST_REDIRECTS: usize = 5;
 
@@ -21,8 +26,9 @@ const MOST_REDIRECTS: usize = 5;
 const LONGEST_LINE: u64 = 8 << 10;
 
 /// How long a whole fetch may take, however it's sent: a mirror that sends a byte every few
-/// seconds never trips the wait on each read, and is stopped here.
-const WHOLE_FETCH: Duration = Duration::from_mins(15);
+/// seconds never trips the wait on each read, and is stopped here. `main` holds the whole program
+/// to it too, so looking the host up and the TLS handshake are inside it.
+pub(crate) const WHOLE_FETCH: Duration = Duration::from_mins(15);
 
 /// What one fetch may take in, and until when.
 #[derive(Clone, Copy)]
@@ -96,9 +102,9 @@ fn parts(url: &str) -> Result<(bool, String, u16, String), String> {
 
 fn get(url: &str, limits: Limits) -> Result<Got, String> {
     let (secure, host, port, path) = parts(url)?;
-    let failed = |err: std::io::Error| format!("couldn't fetch {url}: {err}");
-    let tcp =
-        TcpStream::connect((host.trim_start_matches('[').trim_end_matches(']'), port)).map_err(failed)?;
+    let failed = |err: std::io::Error| format!("couldn't fetch {url}: {}", in_words(&host, &err));
+    let tcp = connect(host.trim_start_matches('[').trim_end_matches(']'), port)
+        .map_err(|why| format!("couldn't fetch {url}: {why}"))?;
     tcp.set_read_timeout(Some(WAIT)).map_err(failed)?;
     tcp.set_write_timeout(Some(WAIT)).map_err(failed)?;
     let mut stream: Box<dyn ReadWrite> = if secure { Box::new(tls(tcp, &host)?) } else { Box::new(tcp) };
@@ -158,6 +164,65 @@ fn get(url: &str, limits: Limits) -> Result<Got, String> {
     Ok(Got::Bytes(body))
 }
 
+/// A connection to `host`, trying each of its addresses for at most `CONNECT_WAIT`.
+fn connect(host: &str, port: u16) -> Result<TcpStream, String> {
+    let advice = "check the network: `fennec --offline` runs only what's installed";
+    let addresses = (host, port)
+        .to_socket_addrs()
+        .map_err(|err| format!("{host} can't be looked up, so {advice} (the system said: {err})"))?;
+    let mut last = None;
+    for address in addresses {
+        match TcpStream::connect_timeout(&address, CONNECT_WAIT) {
+            Ok(tcp) => return Ok(tcp),
+            Err(err) => last = Some(err),
+        }
+    }
+    Err(match last {
+        Some(err) if err.kind() == std::io::ErrorKind::TimedOut => format!(
+            "{host} didn't answer within {} seconds, so {advice} (the system said: {err})",
+            CONNECT_WAIT.as_secs()
+        ),
+        Some(err) => format!("{host} can't be reached, so {advice} (the system said: {err})"),
+        None => format!("{host} has no address to connect to"),
+    })
+}
+
+/// Why a fetch from `host` failed, in words for whoever is waiting on it: what the system or TLS
+/// said comes after, for what those words don't cover.
+fn in_words(host: &str, err: &std::io::Error) -> String {
+    if let Some(tls) = err.get_ref().and_then(|inner| inner.downcast_ref::<rustls::Error>()) {
+        return tls_in_words(host, tls);
+    }
+    if err.raw_os_error().is_some()
+        && matches!(err.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut)
+    {
+        return format!("{host} sent nothing for {} seconds", WAIT.as_secs());
+    }
+    if err.kind() == std::io::ErrorKind::UnexpectedEof {
+        return format!("{host} ended the connection before the whole answer came");
+    }
+    err.to_string()
+}
+
+/// What TLS refused, in words. Each is a refusal that's right: only the words are for a person.
+fn tls_in_words(host: &str, err: &rustls::Error) -> String {
+    use rustls::CertificateError as Wrong;
+    match err {
+        rustls::Error::InvalidCertificate(Wrong::UnknownIssuer) => {
+            format!("{host}'s certificate isn't from an authority this system trusts")
+        }
+        rustls::Error::InvalidCertificate(Wrong::Expired | Wrong::ExpiredContext { .. }) => {
+            format!("{host}'s certificate has run out")
+        }
+        rustls::Error::InvalidCertificate(Wrong::NotValidForName | Wrong::NotValidForNameContext { .. }) => {
+            format!("{host}'s certificate is for another name")
+        }
+        rustls::Error::InvalidCertificate(Wrong::Revoked) => format!("{host}'s certificate was revoked"),
+        rustls::Error::InvalidCertificate(_) => format!("{host}'s certificate doesn't check out ({err})"),
+        _ => format!("{host} couldn't be spoken to over TLS ({err})"),
+    }
+}
+
 fn line_status(status: u16) -> String {
     match status {
         404 => "404: there's no such file".to_owned(),
@@ -167,8 +232,12 @@ fn line_status(status: u16) -> String {
 
 fn whole(reader: &mut impl Read, length: Option<u64>, most: u64) -> std::io::Result<Vec<u8>> {
     let mut body = Vec::new();
-    // One byte more than may come, to tell an answer that's too big from one that's just right.
-    reader.take(length.unwrap_or(most).min(most).saturating_add(1)).read_to_end(&mut body)?;
+    // With a length, that many bytes and no more are read, so the end of the connection isn't: a
+    // mirror that closes it under TLS with no close_notify has still sent the whole answer, and
+    // its bytes are checked against the signed manifest anyway. Without one, the answer ends with
+    // the connection, read one byte past what may come, to tell one that's too big from one
+    // that's just right.
+    reader.take(length.map_or(most.saturating_add(1), |length| length.min(most))).read_to_end(&mut body)?;
     if u64::try_from(body.len()).unwrap_or(u64::MAX) > most {
         return Err(std::io::Error::new(
             std::io::ErrorKind::InvalidData,
@@ -266,7 +335,7 @@ fn tls(
 
 #[cfg(test)]
 mod tests {
-    use super::{Limits, fetch_at_most, fetch_within, parts};
+    use super::{Limits, connect, fetch_at_most, fetch_within, in_words, parts, whole};
     use std::io::{Read as _, Write as _};
     use std::time::{Duration, Instant};
 
@@ -320,6 +389,58 @@ mod tests {
         let slow = fetch_within(&format!("{mirror}/drip"), limits).unwrap_err();
         assert!(slow.contains("longer than a whole fetch may"), "{slow}");
         assert!(started.elapsed() < Duration::from_secs(10));
+    }
+
+    /// An answer whose length came is whole, though the connection then ends in a way that's an
+    /// error, as TLS without `close_notify` is: the end isn't read. One that ends short isn't.
+    #[test]
+    fn an_answer_with_its_length_is_whole_however_the_connection_ends() {
+        let answer = |bytes: &'static [u8]| bytes.chain(EndsBadly);
+        assert_eq!(whole(&mut answer(b"abcde"), Some(5), 100).unwrap(), b"abcde");
+        assert!(whole(&mut answer(b"abc"), Some(5), 100).is_err());
+        assert_eq!(whole(&mut b"abcde".as_slice(), Some(3), 100).unwrap(), b"abc");
+        assert!(whole(&mut b"abcde".as_slice(), None, 4).is_err());
+        assert_eq!(whole(&mut b"abcd".as_slice(), None, 4).unwrap(), b"abcd");
+    }
+
+    /// A connection's end that's an error, as TLS's is without `close_notify`.
+    struct EndsBadly;
+
+    impl std::io::Read for EndsBadly {
+        fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+            Err(std::io::Error::new(std::io::ErrorKind::UnexpectedEof, "no close_notify"))
+        }
+    }
+
+    /// Why a fetch failed is said in words, with what the system said after them where it helps.
+    #[test]
+    fn failures_are_said_in_words() {
+        let refused = |wrong| {
+            in_words(
+                "example.com",
+                &std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    rustls::Error::InvalidCertificate(wrong),
+                ),
+            )
+        };
+        assert_eq!(
+            refused(rustls::CertificateError::UnknownIssuer),
+            "example.com's certificate isn't from an authority this system trusts"
+        );
+        assert_eq!(refused(rustls::CertificateError::Expired), "example.com's certificate has run out");
+        let cut = std::io::Error::new(std::io::ErrorKind::UnexpectedEof, "peer closed connection");
+        assert_eq!(
+            in_words("example.com", &cut),
+            "example.com ended the connection before the whole answer came"
+        );
+        // A port on this machine that nothing listens on refuses the connection.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        drop(listener);
+        let unreached = connect("127.0.0.1", port).unwrap_err();
+        assert!(unreached.starts_with("127.0.0.1 can't be reached, so check the network"), "{unreached}");
+        assert!(unreached.contains("(the system said: "), "{unreached}");
     }
 
     #[test]

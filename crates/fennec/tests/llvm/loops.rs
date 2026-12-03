@@ -1,0 +1,911 @@
+//! Loops, generators and `enumerate`: what a loop makes, owns and leaves.
+
+use std::fmt::Write as _;
+use std::process::{Command, Output};
+
+use crate::executables::{FENNEC_DEADLINE, Within};
+
+use super::common::{
+    both, both_built, counts_of, fennec, folder, pinned_outcome, printed_by, prints_in_both_builds,
+    prints_with_nothing_left, read_until_its_last_use, ready, same_as_expected,
+    same_as_expected_in_both_builds, same_as_pinned,
+};
+
+/// Lists and `Table`s a loop changes are made alone once, on the way into the loop, when nothing in
+/// it can give them another owner, and not checked again inside it. Shared before the loop, copied
+/// in it, given to a closure in it, written anew in it, changed by `Id`, and held by a task in it:
+/// each prints what the reference evaluator prints, with nothing left, built either way and built
+/// checking proofs, which checks each value is still alone where the check was left out.
+#[test]
+fn a_value_a_loop_gives_no_owner_is_made_alone_once_on_the_way_in() -> std::io::Result<()> {
+    if !ready() || !crate::executables::threads_runtime_built() {
+        return Ok(());
+    }
+    let source = include_str!("../fixtures/alone_in_loops.fen");
+    let wanted = include_str!("../fixtures/alone_in_loops.out");
+    prints_in_both_builds("alone_in_loops", source, wanted)?;
+    assert!(counts_of("alone_in_loops_counts", source)?.ends_with(" live 0"));
+    let dir = folder("alone_in_loops_proofs")?;
+    let (program, executable) = (dir.join("alone.fen"), dir.join("alone"));
+    std::fs::write(&program, source)?;
+    let built = crate::executables::fennec_command()
+        .args(["build", "--llvm"])
+        .arg(&program)
+        .arg("-o")
+        .arg(&executable)
+        .env("FENNEC_HOME", &dir)
+        .env("FENNEC_CHECK_PROOFS", "1")
+        .output_before(FENNEC_DEADLINE)?;
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+    let ran = Command::new(&executable).output_within()?;
+    std::fs::remove_dir_all(&dir)?;
+    assert_eq!(String::from_utf8_lossy(&ran.stdout), wanted, "{}", String::from_utf8_lossy(&ran.stderr));
+    Ok(())
+}
+
+/// The count `for at, ref item in enumerate(items)` gives is the loop's own, though a `mut` name
+/// outside it has that name, which keeps its value. Before, each pass wrote the count into it.
+#[test]
+fn an_enumerate_s_count_is_the_loop_s_own() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    prints_in_both_builds("enumerate_count_own", ENUMERATE_COUNT_OWN, "101 [10, 21, 32]\n")
+}
+
+const ENUMERATE_COUNT_OWN: &str = r"def main(stdout: Stdout):
+    mut at = 100
+    mut items = [10, 20, 30]
+    for at, ref item in enumerate(items):
+        item += at
+    at += 1
+    stdout.print(at, items)
+";
+
+/// A generator's item and what it keeps across a `yield` are its own: a struct holding a text in a
+/// block of its own, yielded, and another kept from one item to the next, both read whole after.
+#[test]
+fn a_generator_owns_the_struct_it_yields_and_the_one_it_keeps() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let dir = folder("generator_owns_structs")?;
+    let program = dir.join("generator_owns_structs.fen");
+    std::fs::write(
+        &program,
+        r#"struct Note:
+    at: int
+    text: str
+
+def long_text(n: int) -> str:
+    return f"a note long enough to need a block of its own, number {n}"
+
+def notes(count: int) -> Iterator[Note]:
+    mut kept = Note(at=-1, text=long_text(-1))
+    for at in range(count):
+        yield Note(at=at, text=long_text(at))
+        yield kept
+        kept = Note(at=at, text=long_text(at * 10))
+    return
+
+def main(stdout: Stdout):
+    mut whole = 0
+    mut seen = 0
+    for note in notes(6):
+        seen += 1
+        if note.text == long_text(note.at) or note.text == long_text(note.at * 10):
+            whole += 1
+    stdout.print(seen, whole)
+    return
+"#,
+    )?;
+    prints_with_nothing_left(&dir, &program, "12 12\n", &["1"])
+}
+
+/// `for field in fields(T):` is written out for each of `T`'s fields in each copy, with
+/// `field.name` its name and `field.get(x)` its value, so a generic function can walk a struct and
+/// what's inside it. A type with no fields gives none.
+#[test]
+fn a_generic_function_loops_over_a_types_fields_natively() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let printed = printed_by(
+        "fields_of",
+        "struct Inner:
+    depth: int
+
+struct Outer:
+    name: str
+    inner: Inner
+
+def names[T](value: T, ref found: list[str]):
+    for field in fields(T):
+        found.append(field.name)
+        names(field.get(value), ref found)
+
+def say[V](name: str, value: V, stdout: Stdout):
+    stdout.print(name, value)
+
+def describe[T](value: T, stdout: Stdout):
+    for field in fields(T):
+        say(field.name, value=field.get(value), stdout=stdout)
+
+def main(stdout: Stdout):
+    mut found = list[str]()
+    names(Outer(name=\"a\", inner=Inner(depth=1)), ref found)
+    stdout.print(found)
+    describe(Inner(depth=4), stdout)
+",
+    )?;
+    assert_eq!(printed, "[\"name\", \"inner\", \"depth\"]\ndepth 4\n");
+    Ok(())
+}
+
+/// A generator that fails: what asks for its next item gets the failure, by whichever error.
+/// What a generator yields is kept across its stops even when nothing else reads it: a name a
+/// generator expression captures, yielded as it is, and a parameter a generator yields. Natively
+/// they came out empty once, as the stops saved only what the rest of the body read.
+#[test]
+fn a_generator_yielding_a_name_it_was_given_keeps_it() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    same_as_expected_in_both_builds(
+        "yields_a_name",
+        r#"def joined(parts: Iterator[str]) -> str:
+    mut whole = ""
+    for part in parts:
+        whole = whole + part
+    return whole
+
+def repeat(word: str, times: int) -> Iterator[str]:
+    for _ in range(times):
+        yield word
+
+def main(stdout: Stdout):
+    small = "ab"
+    big = "a string long enough to live in a block"
+    n = 7
+    stdout.print(joined(small for _ in range(3)), len(joined(big for _ in range(2))))
+    stdout.print(joined(repeat("kit", times=2)), sum(n for _ in range(4)), list(n for _ in range(2)))
+"#,
+    )
+}
+
+/// A generator copied into the loop over it holds each argument as its parameter's type: a `str`
+/// given for a `str?` is an optional in the copy. The copy once held it as the argument's type,
+/// so `main` didn't build natively, as it read `str` as `str?`.
+#[test]
+fn a_copied_generator_holds_its_arguments_as_its_parameters_types() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    same_as_expected_in_both_builds(
+        "copied_parameter_types",
+        r#"def or_else(word: str?) -> Iterator[str]:
+    yield word else "nothing"
+
+def when_given(word: str?) -> Iterator[str]:
+    if word is not None:
+        yield f"{word}!"
+
+def main(stdout: Stdout):
+    for word in or_else("hi"):
+        stdout.print(word)
+    for word in or_else(None):
+        stdout.print(word)
+    maybe: str? = "kept"
+    for word in when_given(maybe):
+        stdout.print(word)
+    held = or_else("later")
+    stdout.print(list(held), list(when_given("x")))
+"#,
+    )
+}
+
+/// A generator copied into what's made of it holds what it yields as its item: a `1` or a `None`
+/// yielded where it yields `int?` is an `int?` in the copy. The copy once held them as their own
+/// types, so a comprehension over it didn't build natively, as it read `int` as `int?`, and a
+/// `list` of it wrote LLVM text `opt` refused.
+#[test]
+fn a_copied_generator_holds_what_it_yields_as_its_item() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    same_as_expected_in_both_builds(
+        "copied_yield_types",
+        r#"def numbers() -> Iterator[int?]:
+    yield 1
+    yield None
+    yield 3
+
+def words() -> Iterator[str?]:
+    yield "a"
+    yield None
+
+def main(stdout: Stdout):
+    stdout.print([number for number in numbers()])
+    stdout.print(list(numbers()), list(words()))
+    stdout.print([number else 0 for number in numbers()], [word else "-" for word in words()])
+"#,
+    )
+}
+
+/// A generator made in one place and read in another keeps what it captured: one returned from a
+/// function, one held before it's read, and one made each time round a loop.
+#[test]
+fn generators_kept_for_later_match_what_was_pinned() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    same_as_expected_in_both_builds(
+        "kept_generators",
+        r#"def joined(parts: Iterator[str]) -> str:
+    mut whole = ""
+    for part in parts:
+        whole = whole + part
+    return whole
+
+def words_of(word: str, times: int) -> Iterator[str]:
+    return (word for _ in range(times))
+
+def later(word: str) -> Iterator[str]:
+    made = word + "!"
+    return (made for _ in range(2))
+
+def main(stdout: Stdout):
+    small = "ab"
+    held = words_of(small, times=3)
+    stdout.print("before")
+    stdout.print(joined(held), joined(later("hey")))
+    mut gens: list[str] = []
+    for word in ["p", "qq"]:
+        gens.append(joined(word for _ in range(2)))
+    stdout.print(gens)
+    mut total = 0
+    for k in range(3):
+        total += sum(k for _ in range(2))
+    stdout.print(total)
+"#,
+    )
+}
+
+/// A generator made for a loop goes when the loop does, letting go of what it's holding right
+/// then, while one with a name lasts as long as the name, and returning out of the loop lets go
+/// of it before the caller goes on.
+#[test]
+fn a_generator_left_partway_closes_as_pinned() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    same_as_expected(
+        "generator_left",
+        r#"struct Door:
+    out: Stdout
+    name: str
+
+def holding(out: Stdout, name: str) -> Iterator[int]:
+    door = Door(out=out, name=name)
+    yield 1
+    yield 2
+
+def leaves_early(out: Stdout):
+    for n in holding(out, "made for the loop"):
+        out.print("got", n)
+        break
+    out.print("left the loop")
+
+def named(out: Stdout):
+    kept = holding(out, "with a name")
+    for n in kept:
+        out.print("got", n)
+        break
+    out.print("left the second loop")
+
+def finishes(out: Stdout):
+    for n in holding(out, "run to its end"):
+        out.print("got", n)
+    out.print("left the third loop")
+
+def returns_from_it(out: Stdout) -> int:
+    for n in holding(out, "returned from"):
+        return n
+    return 0
+
+def main(stdout: Stdout):
+    leaves_early(stdout)
+    stdout.print("next")
+    named(stdout)
+    stdout.print("next")
+    finishes(stdout)
+    stdout.print(returns_from_it(stdout))
+"#,
+    )
+}
+
+#[test]
+fn generators_and_results_match_what_was_pinned() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    same_as_pinned(
+        "generators",
+        r#"error Fault:
+    reason: str
+
+def count_up(limit: int) -> Iterator[int]:
+    mut at = 0
+    while at < limit:
+        yield at
+        at += 1
+
+def words(count: int) -> Iterator[str]:
+    for at in range(count):
+        yield f"w{at}"
+
+def odd_squares(numbers: Iterator[int]) -> Iterator[int]:
+    for n in numbers:
+        if n % 2 == 1:
+            yield n * n
+
+def running(numbers: Iterator[int]) -> Iterator[int]:
+    mut total = 0
+    for at, n in enumerate(numbers):
+        total += n + at
+        yield total
+
+def first_over(limit: int, over: int) -> int:
+    for n in odd_squares(count_up(limit)):
+        if n > over: return n
+    return 0
+
+def half(n: int) -> int fails Fault:
+    if n % 2 == 1: fail Fault(f"{n} is odd")
+    return n // 2
+
+def show(n: int) -> str:
+    got = half(n) except why:
+        case Fault(reason):
+            return reason
+    return f"half is {got}"
+
+def main(stdout: Stdout):
+    stdout.print(sum(n for n in running(odd_squares(count_up(30)))))
+    for word in words(3):
+        stdout.print(word, len(word))
+    stdout.print(first_over(100, over=50), first_over(5, over=50))
+    kept = words(4)
+    mut joined = ""
+    for word in kept:
+        joined += word
+    stdout.print(joined)
+    stdout.print(show(10), show(7), half(10).expect("ten is even"))
+    names = ["a", "b"]
+    stdout.print(f"{[1, 2]} and {names}")
+"#,
+    )?;
+    // The whole message, as it points at the generator and says what to do.
+    same_as_pinned(
+        "twice",
+        "def count_up(limit: int) -> Iterator[int]:\n    mut at = 0\n    while at < limit:\n        yield at\n        at += 1\n\ndef total(numbers: Iterator[int]) -> int:\n    mut subtotal = 0\n    for n in numbers:\n        subtotal += n\n    return subtotal\n\ndef main(stdout: Stdout):\n    numbers = count_up(3)\n    for _ in range(2):\n        stdout.print(total(numbers))\n",
+    )?;
+    same_as_pinned(
+        "expect",
+        "error Fault:\n    reason: str\n\ndef half(n: int) -> int fails Fault:\n    if n % 2 == 1: fail Fault(\"odd\")\n    return n // 2\n\ndef main(stdout: Stdout):\n    stdout.print(half(4).expect(\"four is even\"))\n    stdout.print(half(3).expect(\"three is even\"))\n",
+    )
+}
+
+/// A list read on each turn of a loop is kept for every turn, though its last read is inside it,
+/// and one replaced on each turn, `current = longer`, is kept until it's replaced.
+#[test]
+fn a_value_read_in_a_loop_is_kept_for_every_turn() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    read_until_its_last_use("read_in_a_loop", READ_IN_A_LOOP, "w0\n11 4 c0\nw1\n11 4 c1\nw2\n11 4 c2\n")
+}
+
+const READ_IN_A_LOOP: &str = r#"def main(stdout: Stdout):
+    rounds = 3
+    for round in range(rounds):
+        words = [f"w{round}", "bb", "ccc"]
+        mut total = 0
+        for at in range(5):
+            total += len(words[at % 3])
+            if at == 4:
+                stdout.print(words[0])
+        mut current = [f"c{round}"]
+        mut steps = 0
+        while steps < 3:
+            longer = current + [f"s{steps}"]
+            current = longer
+            steps += 1
+        stdout.print(total, len(current), current[0])
+"#;
+
+/// A program of ordinary generics, each used with a few types, asks for more than 2,000 copies of
+/// them, as one of about 53,000 lines does, and builds and runs. Past 2,000 the copies were
+/// refused, and the build stopped at a call that "doesn't say what its types stand for", where
+/// `fennec check` said nothing (#1896). Built as a release, which builds it in a few seconds where
+/// a cold dev build takes ten times as long: the copies are made the same way in both.
+#[test]
+fn a_program_asking_for_thousands_of_generic_copies_builds_and_runs() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let (generics, parts) = (800, 8);
+    let mut source = String::new();
+    for at in 0..generics {
+        let _ = writeln!(source, "def kept_{at}[T](value: T) -> T:\n    return value\n");
+    }
+    for part in 0..parts {
+        let _ = writeln!(source, "def part_{part}() -> int:\n    mut total = 0");
+        for at in (part * generics / parts)..((part + 1) * generics / parts) {
+            let _ = writeln!(
+                source,
+                "    total += kept_{at}({at}) + len(kept_{at}(\"some text\")) + len(kept_{at}([{at}, {at}]))"
+            );
+        }
+        source.push_str("    return total\n\n");
+    }
+    let parts_added: Vec<String> = (0..parts).map(|part| format!("part_{part}()")).collect();
+    let _ = writeln!(source, "def main(stdout: Stdout):\n    stdout.print({})", parts_added.join(" + "));
+    let total: usize = (0..generics).map(|at| at + "some text".len() + 2).sum();
+    let dir = folder("thousands_of_copies")?;
+    let (program, executable) = (dir.join("copies.fen"), dir.join("copies"));
+    std::fs::write(&program, &source)?;
+    let built = crate::executables::fennec_command()
+        .args(["build", "--llvm", "--release"])
+        .arg(&program)
+        .arg("-o")
+        .arg(&executable)
+        .env("FENNEC_HOME", &dir)
+        .output_before(FENNEC_DEADLINE)?;
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+    let ran = Command::new(&executable).output_within()?;
+    std::fs::remove_dir_all(&dir)?;
+    assert_eq!(
+        String::from_utf8_lossy(&ran.stdout),
+        format!("{total}\n"),
+        "{}",
+        String::from_utf8_lossy(&ran.stderr)
+    );
+    Ok(())
+}
+
+/// A loop over a variable's field borrows the list while nothing changes the variable, so what
+/// changes it next finds the list with one owner: a `ref` function changing the items, then a
+/// plain loop reading them, round after round, copies nothing.
+#[test]
+fn a_loop_over_a_variables_field_leaves_it_alone_for_the_next_change() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let counts = counts_of(
+        "loop_over_field",
+        "struct Enemy:\n    hp: int\n    x: float\n\nstruct World:\n    enemies = list[Enemy]()\n\ndef step(ref world: World, dt: float):\n    for ref enemy in world.enemies:\n        enemy.x += dt\n        enemy.hp -= 1\n\ndef main(stdout: Stdout):\n    mut world = World()\n    for n in range(1000):\n        world.enemies.append(Enemy(hp=n, x=0.0))\n    mut total = 0\n    for _ in range(100):\n        step(ref world, 0.5)\n        for enemy in world.enemies:\n            total += enemy.hp\n    stdout.print(total)\n",
+    )?;
+    assert!(counts.starts_with("copies 0 "), "{counts}");
+    Ok(())
+}
+
+/// What a borrowed field can't outlast: the variable written while the loop runs, given away
+/// before it's done, or the list grown from inside the loop. Each still says what it did.
+#[test]
+fn a_loop_over_a_variables_field_sees_the_variable_change() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    same_as_expected_in_both_builds(
+        "loop_over_changing_field",
+        r#"struct Bag:
+    items = list[int]()
+    name = "bag"
+
+def grow(ref bag: Bag):
+    bag.items.append(len(bag.items))
+
+def rename(ref bag: Bag, by: int):
+    bag.name = f"{bag.name}-{by}"
+
+def main(stdout: Stdout):
+    mut bag = Bag()
+    for i in range(5):
+        bag.items.append(i)
+    mut seen = []
+    for item in bag.items:
+        seen.append(item)
+        if item == 2:
+            bag = Bag(items=[7, 8], name="other")
+    stdout.print(seen, bag.items, bag.name)
+    mut more = Bag(items=[1, 2, 3])
+    held = more.items
+    mut other = more
+    other = Bag(items=[9])
+    junk = [40, 50, 60]
+    for item in held:
+        stdout.print(item, len(other.items), junk[0])
+    mut grown = Bag(items=[1, 2])
+    for item in grown.items:
+        stdout.print(item, grown.items)
+    grow(ref grown)
+    grown.items.append(30)
+    stdout.print(grown.items)
+    mut renamed = Bag(items=[4, 5])
+    for item in renamed.items:
+        renamed.name = f"{renamed.name}{item}"
+        rename(ref renamed, item)
+    renamed.items[0] = 100
+    stdout.print(renamed.name, renamed.items)
+"#,
+    )
+}
+
+/// `for at, item in enumerate(list)` makes no pairs when the list stays as it is, and still does
+/// when the pairs are kept, looked at whole, or the list grows while it's gone through.
+#[test]
+fn enumerates_match_what_was_pinned() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let source = r#"def total(names: list[str]) -> int:
+    mut subtotal = 0
+    for at, name in enumerate(names):
+        subtotal += at * len(name)
+    return subtotal
+
+def main(stdout: Stdout):
+    names = ["fox", "kit", "den"]
+    stdout.print(total(names))
+    for at, name in enumerate(names):
+        if at > 0:
+            stdout.print(at, name)
+    pairs = enumerate(names)
+    stdout.print(len(pairs), pairs[1])
+    mut grow = [1, 2, 3]
+    grow_before = grow
+    for at, n in enumerate(grow_before):
+        grow.append(n + at)
+    stdout.print(grow)
+    for at, word in enumerate(["a", "b"]):
+        kept = (at, word)
+        stdout.print(kept)
+"#;
+    for (name, how) in [("enumerates", &["--llvm"][..]), ("enumerates_release", &["--llvm", "--release"][..])]
+    {
+        let (ours, wanted) = both_built(name, source, how)?;
+        assert_eq!(ours, wanted);
+    }
+    Ok(())
+}
+
+/// A pool of workers the runtime can't make is said, once, never left silent (runtime exhaustion
+/// audit, 2026-11-20). Asking for 20,000 workers makes the most there are, 256, saying so, where
+/// it spent a minute and a gigabyte starting them. A pool the system can't give polls for, under
+/// a limit of 24 open files, says why, and `parallel` still gives its answer, running its ranges one
+/// after another. A loop of 100,000 items, so it's worth a pool at all.
+#[test]
+fn a_pool_smaller_than_asked_for_says_why() -> std::io::Result<()> {
+    if !ready() || !crate::executables::threads_runtime_built() {
+        return Ok(());
+    }
+    let dir = folder("pool-says-why")?;
+    let program = dir.join("squares.fen");
+    std::fs::write(
+        &program,
+        "def main(stdout: Stdout):\n    squares = [x * x for x in parallel(range(100000))]\n    stdout.print(sum(squares))\n",
+    )?;
+    let executable = dir.join("squares");
+    let built =
+        fennec(&["build", "--llvm", &program.to_string_lossy(), "-o", &executable.to_string_lossy()], &dir)?;
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+    let said = |ran: &Output| {
+        (String::from_utf8_lossy(&ran.stdout).into_owned(), String::from_utf8_lossy(&ran.stderr).into_owned())
+    };
+    let many = said(&Command::new(&executable).env("FENNEC_THREADS", "20000").output_within()?);
+    assert_eq!(
+        many,
+        (
+            "333328333350000\n".to_owned(),
+            "warning: FENNEC_THREADS asks for 20000 workers, more than the 256 the runtime makes, so it makes \
+             256\n"
+                .to_owned()
+        )
+    );
+    if cfg!(unix) {
+        let starved = said(
+            &Command::new("sh")
+                .args(["-c", "ulimit -n 24 && exec \"$0\"", &executable.to_string_lossy()])
+                .env("FENNEC_THREADS", "64")
+                .output_within()?,
+        );
+        assert_eq!(starved.0, "333328333350000\n", "{}", starved.1);
+        assert!(starved.1.starts_with("warning: couldn't start the runtime's 64 workers: "), "{}", starved.1);
+        assert!(
+            starved.1.ends_with(
+                "; `parallel` runs its ranges one after another, and `launch` has nothing to run a task on\n"
+            ),
+            "{}",
+            starved.1
+        );
+    }
+    std::fs::remove_dir_all(&dir)?;
+    Ok(())
+}
+
+/// Rows read into a struct refuse two columns of the same name, as JSON and TOML refuse a field
+/// given twice, rather than one silently taking the other's place.
+#[test]
+fn rows_refuse_two_columns_for_one_field() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let printed = printed_by(
+        "sql_twice",
+        r#"from std import sql
+from std.sql import SqlRows
+
+struct Entry:
+    size: int
+
+def main(stdout: Stdout):
+    rows = SqlRows(columns=["size", "size"], kinds=[1, 1], at=[0, 1], ints=[1, 2], floats=[], texts=[], blobs=[])
+    found = sql.rows_as[Entry](rows) except .Constraint() | .Busy() | .Column() | .Failed():
+        stdout.print("refused")
+        return
+    stdout.print("read", found)
+"#,
+    )?;
+    assert_eq!(printed, "refused\n");
+    Ok(())
+}
+
+/// `reserve(n)` makes room for `n` more than a buffer holds, as Rust's `Vec::reserve` does, so
+/// adding `n` items after it never grows. It once made room for `n` in all: a buffer holding 4
+/// that reserved 20 had room for 20, not 24, and one holding 20 that reserved 20 got none.
+#[test]
+fn a_buffer_reserves_room_for_that_many_more() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let printed = printed_by(
+        "buffer_reserve",
+        "def main(stdout: Stdout):
+    mut squares = Buffer[int]()
+    for i in range(4):
+        squares.push(i * i)
+    squares.reserve(20)
+    stdout.print(squares.capacity() >= len(squares) + 20, squares.capacity())
+    # Adding the 20 leaves its room as it was.
+    mut room = squares.capacity()
+    for i in range(20):
+        squares.push(i)
+    stdout.print(len(squares), squares.capacity() == room)
+    # It holds 24 now, and reserving 20 more makes room for 44, where it once made none.
+    squares.reserve(20)
+    stdout.print(squares.capacity() >= len(squares) + 20)
+    # Room it already has is left alone.
+    room = squares.capacity()
+    squares.reserve(3)
+    stdout.print(squares.capacity() == room, squares[23])
+",
+    )?;
+    assert_eq!(printed, "True 24\n24 True\nTrue\nTrue 19\n");
+    Ok(())
+}
+
+/// A constant is kept for the whole run whatever kind of value it is, and never counted as left
+/// over. A string worked out into a block, an optional held as one word and an optional string
+/// were kept with an owner but not marked as living for the run, so each ended a run as a block
+/// left: 3 for this program, which is `examples/constants_kept.fen`. A list, a dict, a boxed
+/// value and anything held in place were marked already. Its constants can't fail, so a program
+/// that uses `parallel` keeps them too, and it reads them in a `parallel` loop as well.
+#[test]
+fn a_constant_of_any_kind_is_kept_for_the_run_and_never_left_over() -> std::io::Result<()> {
+    if !ready() || !crate::executables::threads_runtime_built() {
+        return Ok(());
+    }
+    let (source, wanted) = (
+        include_str!("../../../../examples/constants_kept.fen"),
+        include_str!("../../../../examples/constants_kept.out"),
+    );
+    prints_in_both_builds("constants_kept", source, wanted)?;
+    assert!(counts_of("constants_kept_counts", source)?.ends_with(" live 0"));
+    Ok(())
+}
+
+/// Optional strings going into a list, whose items hold an optional as an enum.
+/// A loop sees what its body gave a name, on every engine: the checker used to say what the name
+/// held before the loop, and LLVM folded `is None` on that.
+#[test]
+fn a_loop_tests_what_its_body_gave_a_name() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let source = r#"struct Box:
+    v: int
+
+def main(stdout: Stdout):
+    mut x: int? = None
+    for n in range(3):
+        if x is None:
+            stdout.print("none", n)
+            x = n
+        else:
+            stdout.print("some", n)
+    stdout.print(x)
+    mut inferred = None
+    for n in range(3):
+        if inferred is None:
+            stdout.print("no box", n)
+            inferred = Box(v=n)
+        else:
+            stdout.print("box", n)
+    stdout.print(inferred)
+    mut text = None
+    mut i = 0
+    while text is None:
+        stdout.print("no text", i)
+        i += 1
+        if i == 3:
+            text = "a"
+    stdout.print(text)
+    mut nested: int? = None
+    for a in range(2):
+        for b in range(2):
+            stdout.print(nested is None, a, b)
+        nested = a
+    stdout.print(nested)
+"#;
+    let (ours, wanted) = both("a_loop_tests_what_its_body_gave_a_name", source)?;
+    let held = pinned_outcome("a_loop_tests_what_its_body_gave_a_name", source)?;
+    assert_eq!(ours, held);
+    assert_eq!(wanted, held);
+    Ok(())
+}
+
+/// The same when the body gives it a value only some of the time, or leaves early.
+#[test]
+fn a_loop_tests_what_a_path_through_its_body_gave_a_name() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let source = r#"def fill(ref slot: int?):
+    slot = 7
+
+def main(stdout: Stdout):
+    mut inner: int? = None
+    for a in range(2):
+        stdout.print(inner is None, a)
+        for b in range(2):
+            inner = b
+    mut branch: int? = None
+    for at in range(3):
+        if branch is not None:
+            stdout.print(branch + 1, at)
+        if at == 0:
+            branch = 5
+    mut left: int? = None
+    for at in range(4):
+        if left is not None:
+            stdout.print("left", left, at)
+            break
+        if at == 1:
+            left = at
+    mut skipped: int? = None
+    for at in range(4):
+        if skipped is None:
+            if at == 1:
+                skipped = at
+            continue
+        stdout.print("skipped", skipped, at)
+    mut matched: int? = None
+    for at in range(3):
+        match at:
+            case 0:
+                stdout.print(matched is None)
+            case _:
+                stdout.print(matched is None)
+                matched = at
+    mut passed: int? = None
+    for at in range(2):
+        stdout.print(passed is None, at)
+        fill(ref passed)
+    mut shown: int? = None
+    for at in range(2):
+        def show(stdout: Stdout):
+            stdout.print("in", at)
+        show(stdout)
+        stdout.print(shown is None)
+        shown = at
+"#;
+    let (ours, wanted) = both("a_loop_tests_what_a_path_through_its_body_gave_a_name", source)?;
+    let held = pinned_outcome("a_loop_tests_what_a_path_through_its_body_gave_a_name", source)?;
+    assert_eq!(ours, held);
+    assert_eq!(wanted, held);
+    Ok(())
+}
+
+/// The other way round, a name that starts with a value and is given None. Held only to its
+/// outcome in `tests/fixtures/outcomes`, as the one in `tests/fixtures/pinned` stops when it's
+/// given None: #572.
+#[test]
+fn a_loop_tests_a_name_its_body_gave_none() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let source = r#"struct Held:
+    x: int?
+
+    def clear(ref self):
+        self.x = None
+
+def clear(ref slot: int?):
+    slot = None
+
+def main(stdout: Stdout):
+    mut direct: int? = 1
+    for at in range(3):
+        stdout.print(direct is None, at)
+        direct = None
+    stdout.print(direct)
+    mut changed: int? = 1
+    mut count = 0
+    while count < 3:
+        if changed is None:
+            stdout.print("none", count)
+        else:
+            stdout.print("some", count)
+        changed = None
+        count += 1
+    mut outer: int? = 1
+    for a in range(2):
+        for b in range(2):
+            stdout.print(outer is None, a, b)
+        outer = None
+    mut branch: int? = 1
+    for at in range(3):
+        stdout.print(branch is None, at)
+        if at == 1:
+            branch = None
+    mut left: int? = 1
+    for at in range(3):
+        stdout.print(left is None, at)
+        left = None
+        if at == 1:
+            break
+        left = 2
+    stdout.print(left)
+    mut skipped: int? = 1
+    for at in range(3):
+        stdout.print(skipped is None, at)
+        skipped = None
+        if at == 0:
+            continue
+        skipped = 2
+    mut matched: int? = 1
+    for at in range(3):
+        match at:
+            case 0:
+                stdout.print(matched is None)
+            case _:
+                stdout.print(matched is None)
+                matched = None
+    mut passed: int? = 1
+    for at in range(2):
+        stdout.print(passed is None, at)
+        clear(ref passed)
+    mut field = Held(x=1)
+    for at in range(2):
+        stdout.print(field.x is None, at)
+        field.x = None
+    mut method = Held(x=1)
+    for at in range(2):
+        stdout.print(method.x is None, at)
+        method.clear()
+"#;
+    let (ours, _) = both("a_loop_tests_a_name_its_body_gave_none", source)?;
+    assert_eq!(ours, pinned_outcome("a_loop_tests_a_name_its_body_gave_none", source)?);
+    Ok(())
+}

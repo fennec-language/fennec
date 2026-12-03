@@ -14,6 +14,9 @@ struct Shown:
     def f32(ref self, value: f32):
         self.parts.append(str(value))
 
+    def u64(ref self, value: u64):
+        self.parts.append(str(value))
+
     def bool(ref self, value: bool):
         self.parts.append("yes" if value else "no")
 
@@ -112,6 +115,9 @@ struct Counted:
         self.total += 1
 
     def f32(ref self, value: f32):
+        self.total += 1
+
+    def u64(ref self, value: u64):
         self.total += 1
 
     def bool(ref self, value: bool):

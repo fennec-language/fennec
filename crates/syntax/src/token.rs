@@ -150,7 +150,8 @@ impl Kw {
     }
 }
 
-const RESERVED: [&str; 2] = ["extern", "unsafe"];
+/// The words Fennec keeps for what it doesn't have, refused wherever they're written.
+pub(crate) const RESERVED: [&str; 2] = ["extern", "unsafe"];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Punct {

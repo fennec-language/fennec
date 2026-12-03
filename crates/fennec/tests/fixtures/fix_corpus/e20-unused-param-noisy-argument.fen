@@ -1,0 +1,9 @@
+def counted(stdout: Stdout) -> int:
+    stdout.print("counted")
+    return 2
+
+def greet(name: str, times: int) -> str:
+    return f"hello, {name}"
+
+def main(stdout: Stdout):
+    stdout.print(greet("ash", times=counted(stdout)))

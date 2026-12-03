@@ -10,7 +10,10 @@
 //!   `fennec replay` do it for a program, with what it was run with in the log's header.
 //! - **Divergence:** each entry names its call. A replay that asks for a different call than the log
 //!   has next, or for more calls than it has, or ends with entries left, stops with both named. That
-//!   catches any outside input this doesn't record yet.
+//!   catches any outside input this doesn't record yet. A capability's call is named with a hash of
+//!   what it was given, as `Fs.read_text#9c1f04e2a7b3d856`, and a replay that asks for the same call
+//!   with other arguments stops too: a program changed to read another file or variable, or to
+//!   write something else, isn't given the old answer.
 //! - **A normal run** pays one load to see that nothing's recorded.
 //!
 //! - **Tasks:** each entry is logged under the task that made the call, and a replay hands each
@@ -65,20 +68,21 @@
 //!   lines are held to the recording's, and nothing may be left over. A replay of a recording
 //!   that didn't end in a deadlock, and comes to one, has diverged, and says so.
 //!
-//! The log is `FENREP10`, the header's length as four bytes and the header, then the entries. Each
+//! The log is `FENREP11`, the header's length as four bytes and the header, then the entries. Each
 //! entry is its task's name and its call's name, each with its length as two bytes, then what it
 //! gave, with its length as four. All numbers are little-endian. A `FENREPL1` log, from before
-//! tasks were named, has no task names, and replays as `main`'s. A log from an older Fennec, which
-//! recorded less of what tasks do, replays as it did then, saying so when it has tasks: a
-//! `FENREPL9` log has no bursts of standard error, a `FENREPL8` log no deadlock, a `FENREPL7` log
+//! tasks were named, has no task names, and replays as `main`'s. A `FENREP10` log has no hashes of
+//! what calls were given, and its replay holds each call to its name alone. A log from an older
+//! Fennec, which recorded less of what tasks do, replays as it did then, saying so when it has
+//! tasks: a `FENREPL9` log has no bursts of standard error, a `FENREPL8` log no deadlock, a `FENREPL7` log
 //! no piece of blocking work a stop cut short, a `FENREPL6` log no `parallel` ranges a stop kept
 //! from beginning, a `FENREPL5` log no task stopped while it served, a `FENREPL4` log no
 //! `parallel` ranges a failure kept from starting, and a `FENREPL3` or `FENREPL2` log no stops.
-//! `FENREP10` keeps to eight bytes.
+//! `FENREP11` keeps to eight bytes.
 
 use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
-use std::io::Write as _;
+use std::io::{Read as _, Write as _};
 use std::path::Path;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -88,7 +92,11 @@ use fennec_syntax::{Diagnostic, Span};
 
 use crate::value::{Instance, Value};
 
-const MAGIC: &[u8; 8] = b"FENREP10";
+const MAGIC: &[u8; 8] = b"FENREP11";
+
+/// A log from before calls were named with a hash of what they were given: its replay holds each
+/// call to its name alone.
+const MAGIC_BEFORE_ARGUMENTS: &[u8; 8] = b"FENREP10";
 
 /// A log from before standard error's bursts were recorded: its replay writes a crash's report as
 /// it comes, which may not be the order its recording's came in.
@@ -946,8 +954,28 @@ fn opened(doing: &str, path: &Path, mode: std::io::Result<Mode>) -> Mode {
     })
 }
 
+/// The most a recording's header may hold: the path its run was started with, and its arguments.
+/// A process starts with at most 2 MiB of arguments and environment on Linux by default, and 1 MiB
+/// on macOS, so a real header is well under it. `start_log` won't write one past it, so a header
+/// past it is never one a recording wrote.
+const MOST_HEADER: usize = 4 << 20;
+
+/// The most a recording may be, for a replay, which reads it whole and copies each entry out of it.
+const MOST_RECORDING: u64 = 4 << 30;
+
+/// Opens the log at `path` that `start_log` began, to record this run into.
+///
+/// What it's given is everything the run reads, its secrets and its environment included, so it's
+/// opened only as that: not through a link, and only a file that starts as `start_log` starts one
+/// and, on Unix, is this user's alone to read and change. Otherwise whoever could set
+/// `FENNEC_RECORD` for a program, and make a file or swap one in where others may write, would be
+/// given what it reads.
 fn recording(path: &Path) -> std::io::Result<Mode> {
-    let mut file = std::fs::OpenOptions::new().append(true).open(path)?;
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true).append(true);
+    not_through_a_link(&mut options);
+    let mut file = options.open(path).map_err(said_of_a_link)?;
+    held_to_a_log(&mut file)?;
     let workers = u64::try_from(crate::embed::workers_wanted()).unwrap_or(1);
     file.write_all(&entry("", WORKERS, &workers.to_le_bytes()))?;
     if crate::embed::stress_asked() {
@@ -957,7 +985,12 @@ fn recording(path: &Path) -> std::io::Result<Mode> {
 }
 
 fn playing(path: &Path) -> std::io::Result<Mode> {
-    let log = std::fs::read(path)?;
+    let mut log = Vec::new();
+    // One that's grown past the most since it was opened is read no further than one past it.
+    opened_to_read(path)?.take(MOST_RECORDING + 1).read_to_end(&mut log)?;
+    if u64::try_from(log.len()).map_or(true, |length| length > MOST_RECORDING) {
+        return Err(too_big());
+    }
     entries_start(&log).ok_or_else(|| std::io::Error::other("this isn't a recording"))?;
     let player = player_of(&log).ok_or_else(|| std::io::Error::other("this recording is damaged"))?;
     if made_by_an_older_fennec(&log, &player) {
@@ -971,10 +1004,16 @@ fn playing(path: &Path) -> std::io::Result<Mode> {
     Ok(Mode::Replay(Mutex::new(player)))
 }
 
+/// Whether `log` records all of what tasks do that this Fennec records: a deadlock, every stop.
+/// One from before calls were named with what they were given does.
+fn held_to_tasks(log: &[u8]) -> bool {
+    log.starts_with(MAGIC) || log.starts_with(MAGIC_BEFORE_ARGUMENTS)
+}
+
 /// Whether a replay of `log` should say an older Fennec made it: any log older than this one whose
 /// run had tasks, as one may have been stopped, or a `parallel` call's piece may have failed.
 fn made_by_an_older_fennec(log: &[u8], player: &Player) -> bool {
-    !log.starts_with(MAGIC) && player.has_tasks()
+    !held_to_tasks(log) && player.has_tasks()
 }
 
 impl Player {
@@ -996,6 +1035,7 @@ impl Player {
 fn player_of(log: &[u8]) -> Option<Player> {
     let named = [
         MAGIC,
+        MAGIC_BEFORE_ARGUMENTS,
         MAGIC_BEFORE_ERRORS,
         MAGIC_BEFORE_DEADLOCKS,
         MAGIC_BEFORE_WORK_STOPS,
@@ -1018,6 +1058,7 @@ fn player_of(log: &[u8]) -> Option<Player> {
         past: None,
         whole: ![
             MAGIC,
+            MAGIC_BEFORE_ARGUMENTS,
             MAGIC_BEFORE_ERRORS,
             MAGIC_BEFORE_DEADLOCKS,
             MAGIC_BEFORE_WORK_STOPS,
@@ -1044,7 +1085,7 @@ fn player_of(log: &[u8]) -> Option<Player> {
         }
         // Its lines, then a blank line, then its report. Only a log new enough to have one: in an
         // older one, it's an entry of `main`'s like any.
-        if task == "0" && call == DEADLOCK && log.starts_with(MAGIC) {
+        if task == "0" && call == DEADLOCK && held_to_tasks(log) {
             let entry = String::from_utf8_lossy(&payload).into_owned();
             let (lines, said) =
                 entry.split_once("\n\n").map_or((entry.as_str(), None), |(lines, said)| (lines, Some(said)));
@@ -1052,9 +1093,13 @@ fn player_of(log: &[u8]) -> Option<Player> {
             player.deadlock_said = said.map(str::to_owned);
             continue;
         }
+        // The recorder writes the count it was held to, so one outside it is damaged. Taken as it
+        // is, a replay would start that many workers, and a count in the billions stops it.
         if task.is_empty() && call == WORKERS {
             let bytes: [u8; 8] = payload.as_slice().try_into().ok()?;
-            player.workers = usize::try_from(u64::from_le_bytes(bytes)).ok();
+            let workers = usize::try_from(u64::from_le_bytes(bytes)).ok();
+            player.workers =
+                Some(workers.filter(|workers| (1..=crate::embed::MOST_WORKERS).contains(workers))?);
             continue;
         }
         player.streams.entry(task).or_default().push_back((call, payload));
@@ -1095,31 +1140,146 @@ impl Entries<'_> {
 /// A log holds everything the run read, its secrets and its whole environment included, in the
 /// clear, so on Unix only its owner may read or change it, whatever the umask says. A file that was
 /// there already is made so too, before anything is written into it.
+/// A link at `path` is refused, not followed, so the file a run writes into is the one named.
 pub fn start_log(path: &Path, header: &[u8]) -> std::io::Result<()> {
+    if header.len() > MOST_HEADER {
+        return Err(std::io::Error::other(format!(
+            "the program's path and arguments are more than the {} MiB a recording holds",
+            MOST_HEADER >> 20
+        )));
+    }
     let mut log = MAGIC.to_vec();
     log.extend(u32::try_from(header.len()).unwrap_or(u32::MAX).to_le_bytes());
     log.extend(header);
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create(true).truncate(true);
+    not_through_a_link(&mut options);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    let mut file = options.open(path)?;
+    let mut file = options.open(path).map_err(said_of_a_link)?;
+    if file.metadata()?.file_type().is_symlink() {
+        return Err(link_refused());
+    }
     #[cfg(unix)]
     file.set_permissions(std::os::unix::fs::PermissionsExt::from_mode(0o600))?;
     file.write_all(&log)
 }
 
-/// The header of the log at `path`.
+/// The header of the log at `path`: only it is read, however big the log.
 pub fn header_of(path: &Path) -> std::io::Result<Vec<u8>> {
-    let log = std::fs::read(path)?;
-    let start = entries_start(&log).ok_or_else(|| std::io::Error::other("this isn't a recording"))?;
-    Ok(log.get(MAGIC.len() + 4..start).unwrap_or_default().to_vec())
+    let not_a_recording = || std::io::Error::other("this isn't a recording");
+    let mut file = opened_to_read(path)?;
+    let mut front = [0; MAGIC.len() + 4];
+    file.read_exact(&mut front).map_err(|_| not_a_recording())?;
+    let length = header_length(&front).ok_or_else(not_a_recording)?;
+    let mut header = Vec::with_capacity(length);
+    file.take(u64::try_from(length).unwrap_or(u64::MAX)).read_to_end(&mut header)?;
+    if header.len() < length {
+        return Err(not_a_recording());
+    }
+    Ok(header)
+}
+
+/// Opens the recording at `path` to read it, as a regular file of at most `MOST_RECORDING` bytes.
+///
+/// Anything else is refused before it's read, through a link or not: a device that never ends would
+/// be read until memory ran out, and a pipe would be waited on for good. On Unix it's opened without
+/// waiting, so a pipe no one writes to doesn't hold up the open itself.
+fn opened_to_read(path: &Path) -> std::io::Result<std::fs::File> {
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::custom_flags(
+        &mut options,
+        rustix::fs::OFlags::NONBLOCK.bits().cast_signed(),
+    );
+    let file = options.open(path)?;
+    let metadata = file.metadata()?;
+    if !metadata.is_file() {
+        return Err(std::io::Error::other("it isn't a file, and a recording is one"));
+    }
+    if metadata.len() > MOST_RECORDING {
+        return Err(too_big());
+    }
+    Ok(file)
+}
+
+fn too_big() -> std::io::Error {
+    std::io::Error::other(format!("it's more than the {} GiB a recording may be", MOST_RECORDING >> 30))
+}
+
+/// Has `options` open the last part of a path as it is, not what it links to: on Unix a link isn't
+/// opened, and on Windows it's opened as the link, which `held_to_a_log` then refuses.
+fn not_through_a_link(options: &mut std::fs::OpenOptions) {
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::custom_flags(
+        options,
+        (rustix::fs::OFlags::NOFOLLOW | rustix::fs::OFlags::NONBLOCK).bits().cast_signed(),
+    );
+    #[cfg(windows)]
+    {
+        /// `FILE_FLAG_OPEN_REPARSE_POINT`: a link is opened as itself.
+        const AS_ITSELF: u32 = 0x0020_0000;
+        std::os::windows::fs::OpenOptionsExt::custom_flags(options, AS_ITSELF);
+    }
+}
+
+/// A recording opened through a link says so, rather than the system's "too many levels of
+/// symbolic links".
+fn said_of_a_link(error: std::io::Error) -> std::io::Error {
+    #[cfg(unix)]
+    if error.raw_os_error() == Some(rustix::io::Errno::LOOP.raw_os_error()) {
+        return link_refused();
+    }
+    error
+}
+
+fn link_refused() -> std::io::Error {
+    std::io::Error::other("it's a link, and a recording isn't written through one")
+}
+
+/// Whether `file`, opened for `FENNEC_RECORD`, is a log to record into: a regular file, not a link,
+/// that starts as `start_log` starts one, and on Unix this user's own, which no one else may read
+/// or change.
+fn held_to_a_log(file: &mut std::fs::File) -> std::io::Result<()> {
+    let metadata = file.metadata()?;
+    if metadata.file_type().is_symlink() {
+        return Err(link_refused());
+    }
+    if !metadata.is_file() {
+        return Err(std::io::Error::other("it isn't a file, and a recording is one"));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt as _;
+        if metadata.uid() != rustix::process::geteuid().as_raw() {
+            return Err(std::io::Error::other("it isn't yours, and a recording is its owner's alone"));
+        }
+        if metadata.mode() & 0o077 != 0 {
+            return Err(std::io::Error::other(
+                "others may read it or change it, and a recording is its owner's alone",
+            ));
+        }
+    }
+    let mut front = [0; MAGIC.len()];
+    if file.read_exact(&mut front).is_err() || &front != MAGIC {
+        return Err(std::io::Error::other("`fennec run --record` didn't start it"));
+    }
+    Ok(())
 }
 
 fn entries_start(log: &[u8]) -> Option<usize> {
+    let start = MAGIC.len() + 4 + header_length(log)?;
+    (start <= log.len()).then_some(start)
+}
+
+/// How long the header is that `log`'s front says it has: `None` if it isn't a recording's front,
+/// or the header is longer than one a recording writes.
+fn header_length(log: &[u8]) -> Option<usize> {
     let magic = log.get(..MAGIC.len())?;
     if ![
         MAGIC,
+        MAGIC_BEFORE_ARGUMENTS,
         MAGIC_BEFORE_ERRORS,
         MAGIC_BEFORE_DEADLOCKS,
         MAGIC_BEFORE_WORK_STOPS,
@@ -1136,8 +1296,7 @@ fn entries_start(log: &[u8]) -> Option<usize> {
         return None;
     }
     let length = u32::from_le_bytes(log.get(MAGIC.len()..MAGIC.len() + 4)?.try_into().ok()?);
-    let start = MAGIC.len() + 4 + usize::try_from(length).ok()?;
-    (start <= log.len()).then_some(start)
+    usize::try_from(length).ok().filter(|length| *length <= MOST_HEADER)
 }
 
 /// Records this process's run into the log at `path`, which `start_log` began, if nothing's been
@@ -1188,7 +1347,7 @@ fn left_over(player: &Player) -> Option<(String, String)> {
     let mut left: Vec<_> = player.streams.iter().filter(|(_, stream)| !stream.is_empty()).collect();
     left.sort_by_key(|(a, _)| *a);
     let (task, stream) = left.first()?;
-    Some(((*task).clone(), stream.front()?.0.clone()))
+    Some(((*task).clone(), call_of(&stream.front()?.0).0.to_owned()))
 }
 
 /// Where a call was asked for, in what a replay says: nothing for `main`'s, and a place where
@@ -1203,13 +1362,15 @@ fn in_task(task: &str) -> String {
     }
 }
 
-/// The result of a capability's call named `call`: in a normal run what `live` gives, in a
-/// recording what it gives, logged, and in a replay the logged one, without `live` running.
+/// The result of a capability's call named `call`, which was `given` what it was: in a normal run
+/// what `live` gives, in a recording what it gives, logged, and in a replay the logged one, without
+/// `live` running.
 ///
-/// The call's name is written out only in a recording or a replay, so a normal run pays nothing for
-/// it.
+/// The call's name, and the hash of what it was given, are made only in a recording or a replay,
+/// so a normal run pays nothing for them.
 pub(crate) fn value(
     call: std::fmt::Arguments<'_>,
+    given: &[Value],
     span: Span,
     live: impl FnOnce() -> Result<Value, Diagnostic>,
 ) -> Result<Value, Diagnostic> {
@@ -1220,12 +1381,13 @@ pub(crate) fn value(
             let result = in_call(live);
             let mut payload = Vec::new();
             encode_result(&result, &mut payload);
-            log_call(file, &running(), &call.to_string(), &payload, failing);
+            log_call(file, &running(), &with_arguments(call, given), &payload, failing);
             result
         }
         Mode::Replay(player) => {
-            let call = call.to_string();
-            let payload = replayed(player, &call).map_err(|why| Diagnostic::new(why, span))?;
+            let asked = with_arguments(call, given);
+            let call = call_of(&asked).0;
+            let payload = replayed(player, &asked).map_err(|why| Diagnostic::new(why, span))?;
             let result = decode_result(&payload, span).ok_or_else(|| {
                 Diagnostic::new(format!("this replay's recording of `{call}` couldn't be read back"), span)
             })?;
@@ -1240,13 +1402,42 @@ pub(crate) fn value(
 /// program goes on as it did even where the write turns out differently.
 pub(crate) fn written(
     call: std::fmt::Arguments<'_>,
+    given: &[Value],
     span: Span,
     live: impl FnOnce() -> Result<Value, Diagnostic>,
 ) -> Result<Value, Diagnostic> {
-    let Mode::Replay(_) = mode() else { return value(call, span, live) };
+    let Mode::Replay(_) = mode() else { return value(call, given, span, live) };
     // In the call, as it was in the recording, where `value` ran it: its work isn't counted.
     let _ = in_call(live);
-    value(call, span, || unreachable!("a replay gives back what was recorded"))
+    value(call, given, span, || unreachable!("a replay gives back what was recorded"))
+}
+
+/// A call's name as a log keeps it: `call`, then `#` and a hash of what it was `given`, so a replay
+/// holds the call to its arguments as well as to its name. What a write writes is among them.
+fn with_arguments(call: std::fmt::Arguments<'_>, given: &[Value]) -> String {
+    let mut bytes = Vec::new();
+    count(given.len(), &mut bytes);
+    for value in given {
+        encode(value, &mut bytes);
+    }
+    format!("{call}#{:016x}", fnv1a(&bytes))
+}
+
+/// FNV-1a's 64-bit hash of `bytes`: written out, not Rust's own hasher, which Rust doesn't promise
+/// to keep the same, so a recording replays with the same hashes in any later Fennec.
+fn fnv1a(bytes: &[u8]) -> u64 {
+    bytes
+        .iter()
+        .fold(0xcbf2_9ce4_8422_2325, |hash, byte| (hash ^ u64::from(*byte)).wrapping_mul(0x0100_0000_01b3))
+}
+
+/// A call's name in a log and the hash of what it was given, if it has one: an older log's calls,
+/// and words like the clock's, have none.
+fn call_of(logged: &str) -> (&str, Option<&str>) {
+    match logged.rsplit_once('#') {
+        Some((call, hash)) => (call, Some(hash)),
+        None => (logged, None),
+    }
 }
 
 /// A word an outside call gives, like the clock's reading, recorded and replayed as `value` is.
@@ -1503,8 +1694,10 @@ fn entry(task: &str, call: &str, payload: &[u8]) -> Vec<u8> {
     entry
 }
 
-/// The logged result of the running task's next call, which must be `call`.
-fn replayed(player: &Mutex<Player>, call: &str) -> Result<Vec<u8>, String> {
+/// The logged result of the running task's next call, which must be `asked`: the same call, and
+/// given the same, where the log says what it was given.
+fn replayed(player: &Mutex<Player>, asked: &str) -> Result<Vec<u8>, String> {
+    let (call, hash) = call_of(asked);
     let task = running();
     let mut player = player.lock().unwrap_or_else(PoisonError::into_inner);
     let stream = player.streams.get_mut(&*task);
@@ -1518,10 +1711,20 @@ fn replayed(player: &Mutex<Player>, call: &str) -> Result<Vec<u8>, String> {
             in_task(&task)
         ));
     };
+    let (next, next_hash) = call_of(next);
     if next != call {
         return Err(format!(
             "this replay asked for `{call}`{}, where its recording asked for `{next}`, so it isn't the run \
              that was recorded: something it depends on wasn't recorded, or the program has changed",
+            in_task(&task)
+        ));
+    }
+    if let (Some(hash), Some(next_hash)) = (hash, next_hash)
+        && hash != next_hash
+    {
+        return Err(format!(
+            "this replay asked for `{call}`{} with other arguments than its recording's, so it isn't the \
+             run that was recorded: something it depends on wasn't recorded, or the program has changed",
             in_task(&task)
         ));
     }

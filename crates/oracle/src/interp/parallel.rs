@@ -923,7 +923,7 @@ impl Interp {
         }
         let made = ran.made;
         if made.len() > super::MOST_ITEMS {
-            return unsupported("ran too long: a collection too big");
+            return super::past_budget("ran too long: a collection too big");
         }
         Ok(made)
     }
@@ -961,7 +961,8 @@ impl Interp {
             self.parallel_made((elem, None), names, call, cond.as_deref())?;
         made.truncate(before);
         if !lifted {
-            let total = self.summed(ArgVal::Value(None, Value::List(Held::new(made))), start, expr)?;
+            let total =
+                self.summed(ArgVal::Value(None, Value::List(Held::new(made))), start, expr, expr.span)?;
             return match stop {
                 Some(stop) => Err(stop),
                 None => Ok(total),
@@ -977,7 +978,7 @@ impl Interp {
             Ok(tree) => added(start, &tree, span),
             Err((_, TreeFailure::Add(flow))) => Err(flow),
             Err((_, TreeFailure::Round)) => {
-                Err(stop.unwrap_or_else(|| Flow::Unsupported("a `parallel` call was lost".to_owned())))
+                Err(stop.unwrap_or_else(|| Flow::Unsupported("a `parallel` call was lost".into())))
             }
         }
     }

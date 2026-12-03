@@ -37,12 +37,17 @@ impl FnCx<'_> {
         let ty = self.expr(place);
         // The name written is typed too, as the place's, for the typed tree.
         self.record(at, &ty);
+        // A `ref` to text written in the source is given only such text (`literal.rs`).
+        let ty = if self.holds_literal(place) { Type::LiteralStr } else { ty };
         self.declare(name, ty, true, at);
     }
 
     /// Checks an expression names a place that can change. `what` explains what's wrong
     /// when it isn't a place at all.
     pub(crate) fn mut_place(&mut self, expr: &Expr, what: &str) {
+        if self.template_changed(expr) {
+            return;
+        }
         if !matches!(expr.kind, ExprKind::Name(_))
             && let Some(handle) = self.through_shared(expr)
         {
@@ -161,6 +166,9 @@ impl FnCx<'_> {
                 self.own_indexes_can_write(target);
                 let current = self.place_type(target);
                 self.record(target.span, &current);
+                // An item of a `list[LiteralStr]` takes only text written in the source, as the
+                // list does (`literal.rs`), though reading it gives a `str`.
+                let current = if self.holds_literal(target) { Type::LiteralStr } else { current };
                 let adds_literal = op == Some(BinOp::Add) && matches!(current, Type::LiteralStr);
                 // `small += 1`: a number literal takes the size of what it changes.
                 let sized = matches!(current, Type::Sized(_)) && crate::expect::number_literal(value);

@@ -239,3 +239,112 @@ export def check_password(password: Secret[str], stored: str) -> bool fails Pass
     problem = crypto._password_problem(stored)
     if problem != "": fail PasswordError(reason=problem)
     return crypto._check_password(password.expose_secret(), stored)
+
+## The BLAKE3 hash of `data` as 64 lowercase hex digits: text is hashed as its UTF-8 bytes. A list
+## or an iterator of text or `bytes` is hashed chunk by chunk, so a file far bigger than memory
+## hashes as it's read.
+##
+## ```fennec
+## from std import crypto
+##
+## assert crypto.blake3("") == "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262"
+## ```
+@intrinsic
+export def blake3(data: str | bytes) -> str
+
+## The BLAKE3 hash of `data` as its own 32 bytes, as `blake3` gives it in hex.
+##
+## ```fennec
+## from std import crypto
+##
+## assert len(crypto.blake3_digest("den")) == 32
+## ```
+@intrinsic
+export def blake3_digest(data: str | bytes) -> bytes
+
+## The SHA-256 hash of `data` as 64 lowercase hex digits: text is hashed as its UTF-8 bytes. A list
+## or an iterator of text or `bytes` is hashed chunk by chunk.
+##
+## ```fennec
+## from std import crypto
+##
+## assert crypto.sha256("abc") == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+## ```
+@intrinsic
+export def sha256(data: str | bytes) -> str
+
+## The SHA-256 hash of `data` as its own 32 bytes, as `sha256` gives it in hex.
+##
+## ```fennec
+## from std import crypto
+##
+## assert len(crypto.sha256_digest("abc")) == 32
+## ```
+@intrinsic
+export def sha256_digest(data: str | bytes) -> bytes
+
+## The HMAC-SHA256 of `data` under `key`, as 64 lowercase hex digits: what signs a message so only
+## the key's holders could have sent it.
+##
+## ```fennec
+## from std import crypto
+##
+## assert len(crypto.hmac_sha256("key", "message")) == 64
+## ```
+@intrinsic
+export def hmac_sha256(key: str | bytes, data: str | bytes) -> str
+
+## The HMAC-SHA256 of `data` under `key` as its own 32 bytes, for keying another HMAC with.
+##
+## ```fennec
+## from std import crypto
+##
+## assert len(crypto.hmac_sha256_digest("key", "message")) == 32
+## ```
+@intrinsic
+export def hmac_sha256_digest(key: str | bytes, data: str | bytes) -> bytes
+
+## A BLAKE3 key for `context`, a fixed text that names what the key is for, made from `material`, as
+## 64 hex digits: give each use of one secret a key of its own.
+##
+## ```fennec
+## from std import crypto
+##
+## assert len(crypto.derive_key("den 2026 session tokens", "secret")) == 64
+## ```
+@intrinsic
+export def derive_key(context: str, material: str | bytes) -> str
+
+## The BLAKE3 hash of `data` under `key`, 64 hex digits as `derive_key` makes, as 64 lowercase hex
+## digits. A key that isn't 64 hex digits stops the program.
+##
+## ```fennec
+## from std import crypto
+##
+## key = crypto.derive_key("den tags", "secret")
+## assert crypto.keyed_blake3(key, "fox") != crypto.blake3("fox")
+## ```
+@intrinsic
+export def keyed_blake3(key: str, data: str | bytes) -> str
+
+## The keyed BLAKE3 hash of `data` under `key` as its own 32 bytes.
+##
+## ```fennec
+## from std import crypto
+##
+## key = crypto.derive_key("den tags", "secret")
+## assert len(crypto.keyed_blake3_digest(key, "fox")) == 32
+## ```
+@intrinsic
+export def keyed_blake3_digest(key: str, data: str | bytes) -> bytes
+
+## Whether `left` and `right` hold the same bytes, taking the same time however much of them
+## matches, so comparing a secret doesn't say how near a guess came.
+##
+## ```fennec
+## from std import crypto
+##
+## assert crypto.equal("token", "token") and not crypto.equal("token", "tokem")
+## ```
+@intrinsic
+export def equal(left: str | bytes, right: str | bytes) -> bool

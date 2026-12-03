@@ -1,0 +1,5 @@
+def inside(number: int) -> bool:
+    return 0 <= number and number <= 10
+
+def main(stdout: Stdout):
+    stdout.print(inside(5), inside(11), inside(-1))

@@ -26,9 +26,48 @@ from std.intrinsics import new_tag
 from std.string import quoted_input
 
 ## What can go into a query, as a parameter. A `bool` goes in as 1 or 0.
+##
+## ```fennec
+## from std import sqlite
+## from std.sql import SqlValue
+##
+## struct Reading:
+##     place: str
+##     degrees: float
+##     whole: int
+##     fresh: int
+##
+## with sqlite.open(fs, "weather.db")? as db:
+##     _ = db.execute(t"create table readings (place text, degrees real, whole integer, fresh integer)")?
+##     values: list[SqlValue] = ["Ely", 21.5, 21, True]
+##     _ = db.execute(t"insert into readings values ({values[0]}, {values[1]}, {values[2]}, {values[3]})")?
+##     stdout.print(db.query[Reading](t"select place, degrees, whole, fresh from readings")?)
+## ```
+## ```output
+## [Reading(place="Ely", degrees=21.5, whole=21, fresh=1)]
+## ```
 export type SqlValue = int | float | str | bytes | bool
 
 ## How a database failed. `message()` says it in words.
+##
+## ```fennec
+## from std import sqlite
+##
+## with sqlite.open(fs, "users.db")? as db:
+##     _ = db.execute(t"create table users (name text primary key)")?
+##     for name in ["ana", "ana"]:
+##         added = db.execute(t"insert into users values ({name})") except why:
+##             case .Constraint(reason=reason):
+##                 stdout.print("taken:", reason)
+##                 continue
+##             case _:
+##                 fail why
+##         stdout.print("added", added)
+## ```
+## ```output
+## added 1
+## taken: UNIQUE constraint failed: users.name
+## ```
 export error SqlError:
     ## A rule of the table's refused a change: a `unique` or `primary key` already taken, a
     ## `not null`, a `check` or a foreign key.
@@ -41,6 +80,17 @@ export error SqlError:
     Failed(reason: str)
 
     ## What went wrong, in words.
+    ##
+    ## ```fennec
+    ## from std.sql import SqlError
+    ##
+    ## stdout.print(SqlError.Failed(reason="no such table: notes"))
+    ## stdout.print(SqlError.Column(name="age", reason="it holds text, and the field is an int"))
+    ## ```
+    ## ```output
+    ## no such table: notes
+    ## column `age`: it holds text, and the field is an int
+    ## ```
     def message(self) -> str:
         match self:
             case .Column(name, reason):
@@ -49,17 +99,92 @@ export error SqlError:
                 return reason
 
 ## A database, or a transaction in one: what runs queries.
+##
+## ```fennec
+## from std import sqlite
+## from std.sql import Sql, SqlError
+##
+## def adopted[D: Sql](db: D, name: str) fails SqlError:
+##     _ = db.execute(t"insert into pets values ({name})")?
+##
+## with sqlite.open(fs, "pets.db")? as db:
+##     _ = db.execute(t"create table pets (name text)")?
+##     adopted(db, name="rex")?
+##     with db.transaction()? as tx:
+##         adopted(tx, name="tom")?
+##     stdout.print(db.query[str](t"select name from pets order by name")?)
+## ```
+## ```output
+## ["rex", "tom"]
+## ```
 export interface Sql:
     ## Runs a query that changes something, like an `insert`, and gives how many rows it changed.
+    ##
+    ## ```fennec
+    ## from std import sqlite
+    ## from std.sql import Sql, SqlError
+    ##
+    ## def emptied[D: Sql](db: D, stdout: Stdout) fails SqlError:
+    ##     stdout.print(db.execute(t"delete from crumbs")?)
+    ##
+    ## with sqlite.open(fs, "crumbs.db")? as db:
+    ##     _ = db.execute(t"create table crumbs (size integer)")?
+    ##     _ = db.execute(t"insert into crumbs values (1), (2), (3)")?
+    ##     emptied(db, stdout=stdout)?
+    ## ```
+    ## ```output
+    ## 3
+    ## ```
     def execute(self, query: Template[SqlValue]) -> int fails SqlError
 
     ## Runs a query and gives each row it found as a `T`.
+    ##
+    ## ```fennec
+    ## from std import sqlite
+    ## from std.sql import Sql, SqlError
+    ##
+    ## def listed[D: Sql](db: D, stdout: Stdout) fails SqlError:
+    ##     stdout.print(db.query[str](t"select name from towns order by name")?)
+    ##
+    ## with sqlite.open(fs, "towns.db")? as db:
+    ##     _ = db.execute(t"create table towns (name text)")?
+    ##     _ = db.execute(t"insert into towns values ('York'), ('Ely')")?
+    ##     listed(db, stdout=stdout)?
+    ##     with db.transaction()? as tx:
+    ##         listed(tx, stdout=stdout)?
+    ## ```
+    ## ```output
+    ## ["Ely", "York"]
+    ## ["Ely", "York"]
+    ## ```
     def query[T: Deserializable](self, query: Template[SqlValue]) -> list[T] fails SqlError
 
 ## What a query found, as a driver hands it over: each row's cells in column order, one row after
 ## another. `kinds` says what each cell holds: 0 for null, 1 an int, 2 a float, 3 text and 4
 ## bytes, and `at` where it is in the list of its kind. A driver fills one and gives it to
 ## `rows_as`, which reads each row into the type the query asked for.
+##
+## ```fennec
+## from std.sql import SqlRows, rows_as
+##
+## struct City:
+##     name: str
+##     people: int
+##
+## rows = SqlRows(
+##     columns=["name", "people"],
+##     kinds=[3, 1, 3, 1],
+##     at=[0, 0, 1, 1],
+##     ints=[5000, 800],
+##     floats=[],
+##     texts=["Ely", "Ayr"],
+##     blobs=[],
+## )
+## stdout.print(rows_as[City](rows)?)
+## ```
+## ```output
+## [City(name="Ely", people=5000), City(name="Ayr", people=800)]
+## ```
 export struct SqlRows:
     columns: list[str]
     kinds: list[int]
@@ -72,6 +197,27 @@ export struct SqlRows:
 ## Each row as a `T`: a struct's fields by the columns' names, or a single column as a value of
 ## its own. A column that doesn't fit, a field with no column and a column with no field each fail
 ## with `SqlError.Column`, naming it.
+##
+## ```fennec
+## from std.sql import SqlRows, rows_as
+##
+## rows = SqlRows(columns=["count"], kinds=[1], at=[0], ints=[42], floats=[], texts=[], blobs=[])
+## for wanted in ["a number", "words"]:
+##     if wanted == "a number":
+##         numbers = rows_as[int](rows) except why:
+##             stdout.print(why)
+##             continue
+##         stdout.print(numbers)
+##     else:
+##         words = rows_as[str](rows) except why:
+##             stdout.print(why)
+##             continue
+##         stdout.print(words)
+## ```
+## ```output
+## [42]
+## column `count`: it holds an int, not text
+## ```
 export def rows_as[T: Deserializable](rows: SqlRows) -> list[T] fails SqlError:
     width = len(rows.columns)
     count = 0 if width == 0 else len(rows.kinds) // width
@@ -128,6 +274,10 @@ struct SqlRowReader:
         kind = self._kind()?
         if kind != 1: fail self._wrong(kind, "an int")
         return self._rows.ints[self._rows.at[self._here()?]]
+
+    def u64(ref self) -> u64 fails ParseError:
+        n = self.int()?
+        return u64.from(n) except why: fail self.here(why.message)
 
     def float(ref self) -> float fails ParseError:
         kind = self._kind()?

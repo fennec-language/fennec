@@ -37,9 +37,9 @@ pub(super) struct Generating {
     abandoning: Option<LocalId>,
 }
 
-/// Where a generator can go on from: its `pc`, the block, what it kept, by slot, and whether it
-/// goes on there to leave.
-type Place = (i64, crate::BlockId, Vec<(LocalId, usize)>, bool);
+/// Where a generator can go on from: its `pc`, the block, what it kept, by slot, whether it goes
+/// on there to leave, and the crash cleanups marked there, outermost first.
+type Place = (i64, crate::BlockId, Vec<(LocalId, usize)>, bool, Vec<LocalId>);
 
 /// What a generator's `pc` holds when it isn't where to go on from.
 const FINISHED: i64 = -1;
@@ -92,7 +92,7 @@ impl<'a> Lowering<'a> {
         }
         for param in &signature.params {
             if param.is_mut {
-                return Err("a generator has a `mut` parameter".to_owned());
+                return Err("a generator has a `ref` parameter".to_owned());
             }
             params.push(lowering.declare(&super::declared_as(&param.name, &apart), param.ty.clone()));
         }
@@ -195,14 +195,23 @@ impl<'a> Lowering<'a> {
                 .collect()
         };
         let abandon = abandon_function(&name, &generating, failure, span);
-        let mut places = vec![(0, body, saved_at(body), false)];
+        let marked = self.marked_at_yields(&generating.yields);
+        let mut places = vec![(0, body, saved_at(body), false, Vec::new())];
         for (at, stop) in generating.yields.iter().enumerate() {
             let pc = i64::try_from(at).map_err(|_| "too many yields")? + 1;
             let kept = saved_at(stop.next);
+            // A cleanup's closure is kept across the stop: it's read where its block ends.
+            let marks: Vec<LocalId> = marked
+                .get(at)
+                .into_iter()
+                .flatten()
+                .copied()
+                .filter(|cleanup| kept.iter().any(|(local, _)| local == cleanup))
+                .collect();
             self.stop_here(stop, pc, &kept, span);
-            places.push((pc, stop.next, kept.clone(), false));
+            places.push((pc, stop.next, kept.clone(), false, marks.clone()));
             if stop.abandonable {
-                places.push((leaving_from(pc), stop.next, kept, true));
+                places.push((leaving_from(pc), stop.next, kept, true, marks));
             }
         }
         self.finish_returns(span);
@@ -227,6 +236,57 @@ impl<'a> Lowering<'a> {
         functions.extend(abandon);
         functions.insert(0, maker);
         Ok(functions)
+    }
+
+    /// The crash cleanups marked where each `yield` stops, outermost first: a `with` source's
+    /// `lend x except:`, whose block is open there on every way in. What marks one is the resume's
+    /// own, and a resume starts with none marked, so each place the generator goes on from marks
+    /// these again. Otherwise a crash or a stop after the first `yield`, while it waits on a
+    /// channel say, would skip the cleanup.
+    fn marked_at_yields(&self, yields: &[Yield]) -> Vec<Vec<LocalId>> {
+        // What's marked as each block starts, on every way in. `None` is a block not yet reached.
+        let mut marked: Vec<Option<Vec<LocalId>>> = vec![None; self.blocks.len()];
+        for start in marked.iter_mut().take(2) {
+            *start = Some(Vec::new());
+        }
+        let after = |at: usize, marked: &[Option<Vec<LocalId>>]| -> Option<Vec<LocalId>> {
+            let mut here = marked.get(at)?.clone()?;
+            for inst in self.blocks.get(at).into_iter().flat_map(|block| &block.insts) {
+                match &inst.kind {
+                    InstKind::CrashCleanup { cleanup: Operand::Local(local) } if !here.contains(local) => {
+                        here.push(*local);
+                    }
+                    InstKind::CrashCleanupDone { cleanup: Operand::Local(local) } => {
+                        here.retain(|held| held != local);
+                    }
+                    _ => {}
+                }
+            }
+            Some(here)
+        };
+        loop {
+            let mut changed = false;
+            for at in 0..self.blocks.len() {
+                let Some(out) = after(at, &marked) else { continue };
+                let targets =
+                    self.blocks.get(at).and_then(|block| block.end.as_ref()).map(Terminator::targets);
+                for target in targets.into_iter().flatten() {
+                    let Some(slot) = marked.get_mut(target.0) else { continue };
+                    let joined = match slot {
+                        None => out.clone(),
+                        Some(before) => before.iter().copied().filter(|held| out.contains(held)).collect(),
+                    };
+                    if slot.as_ref() != Some(&joined) {
+                        *slot = Some(joined);
+                        changed = true;
+                    }
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+        yields.iter().map(|stop| after(stop.block.0, &marked).unwrap_or_default()).collect()
     }
 
     /// Which locals each block needs from before it.
@@ -346,12 +406,15 @@ impl<'a> Lowering<'a> {
                 lowering.finish(Terminator::Return(Some(Operand::Bool(false))));
             });
         }
-        for (place, next, saved, leaving) in places {
+        for (place, next, saved, leaving, marks) in places {
             self.branch_if_pc(pc, *place, span, |lowering| {
                 lowering.set_slot(slot::PC, Operand::Int(RUNNING), span);
                 for (local, at) in saved {
                     let kind = InstKind::GetSlot { dest: *local, generator: this.clone(), slot: *at };
                     lowering.emit(kind, span);
+                }
+                for cleanup in marks {
+                    lowering.emit(InstKind::CrashCleanup { cleanup: Operand::Local(*cleanup) }, span);
                 }
                 if let Some(flag) = abandoning {
                     lowering.emit(InstKind::Copy { dest: flag, value: Operand::Bool(*leaving) }, span);

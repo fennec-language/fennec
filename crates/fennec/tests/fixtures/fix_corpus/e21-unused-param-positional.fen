@@ -1,0 +1,5 @@
+def greet(name: str, times: int) -> str:
+    return f"hello, {name}"
+
+def main(stdout: Stdout):
+    stdout.print(greet("ash", 2), greet("vex", 3))

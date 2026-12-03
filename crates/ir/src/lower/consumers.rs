@@ -64,7 +64,11 @@ impl Lowering<'_> {
         // A generator kept somewhere is gone through like one written here.
         let item = format!("\0item{}", value.span.start);
         let names = [item.clone()];
-        let read = name_at(&item, Span { start: value.span.start, end: value.span.start });
+        // Read where no name of the program starts: empty, at the end of what's gone through,
+        // which a `)` or `,` follows. A lowered `lock` reads its handle empty at its name's start,
+        // so `sum(entries.values())` under `lock scores as entries:` read its item as that handle
+        // when this was at the start (#2988).
+        let read = name_at(&item, Span { start: value.span.end, end: value.span.end });
         let parts = match written(value) {
             Some(parts) => parts,
             None if self.gives_items(value)

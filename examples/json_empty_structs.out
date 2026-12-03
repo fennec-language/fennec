@@ -1,0 +1,19 @@
+{}
+Nothing()
+Nothing()
+True
+Nothing()
+{"count": 2, "inner": {}}
+Holder(count=2, inner=Nothing())
+Holder(count=2, inner=Nothing())
+count = 2
+
+[inner]
+
+Holder(count=2, inner=Nothing())
+[{}, null]
+[Nothing(), None]
+Nothing()
+refused `Nothing` has no field "extra", but the text has one
+refused the text should be a Nothing, but it's a list
+refused the text should be a Nothing, but it's null

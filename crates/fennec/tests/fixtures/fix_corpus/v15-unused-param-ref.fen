@@ -1,0 +1,11 @@
+def bump(ref counter: int) -> int:
+    counter += 1
+    return 7
+
+def report(label: str, extra: int) -> str:
+    return label
+
+def main(stdout: Stdout):
+    mut counter = 0
+    stdout.print(report("calls", extra=bump(ref counter)))
+    stdout.print(counter)

@@ -36,19 +36,32 @@ const MOST_BYTES: usize = 64 << 20;
 #[derive(Clone, Debug)]
 pub struct Workdir {
     home: Option<Home>,
+    /// The arguments the program is given, without its own name.
+    pub(crate) args: std::sync::Arc<[String]>,
+    /// What it's given on standard input, all of it.
+    pub(crate) stdin: std::sync::Arc<[u8]>,
 }
 
 impl Workdir {
     /// The folder the oracle runs in, as it is: what's in it is looked at, never changed.
     pub fn current() -> Workdir {
         let home = std::env::current_dir().ok().and_then(|folder| home_of(&folder, false));
-        Workdir { home }
+        Workdir { home, args: std::sync::Arc::from([]), stdin: std::sync::Arc::from([]) }
     }
 
     /// A folder at `path`, which has to be absolute, that's empty when the program starts, as a
     /// fresh temporary one is. The disk is never looked at for what's in it.
     pub fn empty(path: &Path) -> Workdir {
-        Workdir { home: home_of(path, true) }
+        Workdir { home: home_of(path, true), args: std::sync::Arc::from([]), stdin: std::sync::Arc::from([]) }
+    }
+
+    /// The same, with the program given `args`, without its own name, and `stdin` on standard
+    /// input, as a compiled run would be.
+    #[must_use]
+    pub fn given(mut self, args: Vec<String>, stdin: Vec<u8>) -> Workdir {
+        self.args = std::sync::Arc::from(args);
+        self.stdin = std::sync::Arc::from(stdin);
+        self
     }
 }
 
@@ -117,8 +130,8 @@ pub(crate) enum Fault {
     /// It fails, with this case of `IoError`, saying this: nothing, for a case that holds only
     /// its path, which the call on `Fs` fills in.
     Fails(&'static str, String),
-    /// It reaches something the oracle doesn't model, named.
-    Refused(String),
+    /// It reaches something the oracle doesn't model, named, or goes past a budget.
+    Refused(super::Refusal),
 }
 
 pub(crate) type Done<T> = Result<T, Fault>;
@@ -127,8 +140,13 @@ fn fails<T>(case: &'static str, reason: &str) -> Done<T> {
     Err(Fault::Fails(case, reason.to_owned()))
 }
 
-fn refused<T>(why: impl Into<String>) -> Done<T> {
+fn refused<T>(why: impl Into<super::Refusal>) -> Done<T> {
     Err(Fault::Refused(why.into()))
+}
+
+/// A write past what a run may write, which is past one of the oracle's budgets.
+fn wrote_too_much<T>() -> Done<T> {
+    Err(Fault::Refused(super::Refusal::PastBudget("ran too long: it wrote too much".to_owned())))
 }
 
 fn nothing_there<T>() -> Done<T> {
@@ -382,7 +400,7 @@ impl Disk {
         };
         let bytes = self.bytes.saturating_sub(old).saturating_add(text.len());
         if bytes > MOST_BYTES {
-            return refused("ran too long: it wrote too much");
+            return wrote_too_much();
         }
         self.bytes = bytes;
         self.known.insert(parts, Entry::File(text));
@@ -726,7 +744,7 @@ impl Disk {
         match self.open.get_mut(&handle) {
             None => closed(),
             Some(Open::Reading { .. }) => fails("Other", "this file was opened to read, not to write"),
-            Some(Open::Writing { .. }) if bytes > MOST_BYTES => refused("ran too long: it wrote too much"),
+            Some(Open::Writing { .. }) if bytes > MOST_BYTES => wrote_too_much(),
             Some(Open::Writing { text, .. }) => {
                 text.push_str(more);
                 self.bytes = bytes;

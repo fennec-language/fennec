@@ -1,7 +1,8 @@
 error: `speed` should be a float, but this is an int
- --> examples/errors/wrong_type.fen:5:28
+ --> examples/errors/wrong_type.fen:5:34
   |
-5 |     stdout.print(move(1.5, 2))
-  |                            ^
+5 |     stdout.print(move(1.5, speed=2))
+  |                                  ^
   |
-  = help: write it with a decimal point, like `1.0`, or convert it with float(...)
+  = help: write a whole number with a decimal point, as `2.0` for `2`, or convert it with `float(...)`
+  = change: write `float(...)` around it

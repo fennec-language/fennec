@@ -1,0 +1,5 @@
+from std import json
+from std.math import floor, sqrt
+
+def main(stdout: Stdout):
+    stdout.print(sqrt(16.0))

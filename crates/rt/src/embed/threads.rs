@@ -427,10 +427,11 @@ pub fn index() -> u16 {
     INDEX.get()
 }
 
-/// The last number a thread can take: those above it mark blocks in a copy lent to other threads,
-/// blocks that are never freed, a `shared` value's own block, and blocks in a `shared` value's
-/// table, and 0 is the main thread's.
-const LAST_INDEX: u16 = 0xFFFB;
+/// The last number a thread can take: those above it are what a thread goes by while it reads
+/// one `shared` value and writes another, and mark blocks in a copy lent to other threads, blocks
+/// that are never freed, a `shared` value's own block, and blocks in a `shared` value's table, and
+/// 0 is the main thread's.
+const LAST_INDEX: u16 = 0xFFFA;
 
 /// The next number from `next`, or `None` once they're all taken: it never comes round again to
 /// 0 or to the numbers that mark blocks.
@@ -444,7 +445,7 @@ fn next_index(next: &AtomicU16) -> Option<u16> {
 /// program stops rather than give two threads one number.
 pub fn take_index() -> u16 {
     let Some(index) = next_index(&NEXT) else {
-        super::write_kept_output();
+        super::write_all_output();
         let _ = writeln!(
             std::io::stderr(),
             "error: more than {LAST_INDEX} threads asked for a number of their own\n  \
@@ -771,7 +772,7 @@ pub extern "C" fn retain_shared(address: i64, owner: i64) {
     if super::with(|state| state.heap.change_lent_owners(address.cast_unsigned(), 1)) {
         return;
     }
-    if counted_behind(address.cast_unsigned(), 1).is_some() {
+    if counted_here(address.cast_unsigned(), 1).is_some() {
         return;
     }
     ANY_SHARED.store(true, Ordering::Relaxed);
@@ -795,7 +796,7 @@ pub extern "C" fn release_shared(address: i64, owner: i64) {
     if super::with(|state| state.heap.change_lent_owners(address, -1)) {
         return;
     }
-    match counted_behind(address, -1) {
+    match counted_here(address, -1) {
         Some(true) => return super::heap::free(address.cast_signed()),
         Some(false) => return,
         None => {}
@@ -820,9 +821,18 @@ pub extern "C" fn release_shared(address: i64, owner: i64) {
 /// by `by` (#2456). Counted in the shared table, a release found nothing there and the block was
 /// left at the end, and a retain made an entry that kept it from ever being freed. Whether the
 /// count reached 0, or `None`, having changed nothing, for any other block.
-fn counted_behind(address: u64, by: i64) -> Option<bool> {
+///
+/// While it also reads another `shared` value, native code counts nothing in place, so a block of
+/// the table it writes, the current one, comes here too, and is counted the same way.
+fn counted_here(address: u64, by: i64) -> Option<bool> {
     super::with(|state| {
-        state.heap.behind_holding(usize::try_from(address).ok()?)?;
+        let at = usize::try_from(address).ok()?;
+        if state.heap.tables_behind() == 0 {
+            return None;
+        }
+        if state.heap.blocks.get(at).is_none() {
+            state.heap.behind_holding(at)?;
+        }
         let count = state.heap.block_mut(address)?.first_mut()?;
         *count = count.saturating_add_signed(by);
         Some(*count == 0)
@@ -1112,6 +1122,7 @@ mod tests {
         assert_eq!(super::next_index(&next), None);
         assert_eq!(super::next_index(&next), None);
         let reserved = [
+            super::super::guarded::READING_WHILE_WRITING_OWNER,
             super::super::guarded::LENT_OWNER,
             heap::NEVER_FREED_OWNER,
             super::super::guarded::HANDLE_OWNER,

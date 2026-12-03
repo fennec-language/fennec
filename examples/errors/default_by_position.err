@@ -4,4 +4,5 @@ error: `times` has a default, so it's passed by name
 5 |     stdout.print(repeat("ab", 3))
   |                               ^
   |
-  = help: write `times=...`
+  = help: write `times=3`
+  = change: write `times=` before it

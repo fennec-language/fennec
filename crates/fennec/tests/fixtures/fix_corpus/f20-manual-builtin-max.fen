@@ -1,0 +1,9 @@
+def largest(numbers: list[int]) -> int:
+    mut best = numbers[0]
+    for number in numbers:
+        if number > best:
+            best = number
+    return best
+
+def main(stdout: Stdout):
+    stdout.print(largest([3, 9, 4]))

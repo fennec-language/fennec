@@ -53,9 +53,12 @@ impl Context<'_> {
             out.push(' ');
         };
         match ty {
-            Type::Int => word("i"),
-            Type::Float => word("f"),
             Type::Sized(Num::F32) => word("g"),
+            // A u64 is the whole number it is, past the largest `int` too.
+            Type::Sized(Num::U64) => word("n"),
+            // A sized integer saves as the `int` it widens to.
+            Type::Int | Type::Sized(_) => word("i"),
+            Type::Float => word("f"),
             Type::Bool => word("b"),
             Type::Str => word("s"),
             Type::Bytes => word("y"),
@@ -240,7 +243,9 @@ fn saved_node<'t>(words: &mut impl Iterator<Item = &'t str>) -> Option<Saved> {
             Saved::Same
         }
         "O" => Saved::Own(words.next()?.to_owned()),
-        letter @ ("i" | "f" | "g" | "b" | "s" | "y" | "I" | "?") => Saved::Plain(letter.chars().next()?),
+        letter @ ("i" | "n" | "f" | "g" | "b" | "s" | "y" | "I" | "?") => {
+            Saved::Plain(letter.chars().next()?)
+        }
         _ => return None,
     })
 }
@@ -297,10 +302,15 @@ impl Context<'_> {
             | (Type::Int | Type::Id(_), Saved::Plain('i' | 'I'))
             | (Type::Float, Saved::Plain('i' | 'f' | 'g'))
             | (Type::Sized(Num::F32), Saved::Plain('g'))
+            | (Type::Sized(Num::U64), Saved::Plain('n'))
+            | (
+                Type::Sized(Num::I8 | Num::I16 | Num::I32 | Num::U8 | Num::U16 | Num::U32 | Num::U64),
+                Saved::Plain('i'),
+            )
             | (Type::Bool, Saved::Plain('b'))
             | (Type::Str, Saved::Plain('s'))
             | (Type::Bytes, Saved::Plain('y')) => {}
-            (Type::Int | Type::Float | Type::Sized(Num::F32) | Type::Bool | Type::Str | Type::Bytes, _) => {
+            (Type::Int | Type::Float | Type::Sized(_) | Type::Bool | Type::Str | Type::Bytes, _) => {
                 mismatch(&described(saved));
             }
             (Type::List(item) | Type::Set(item), Saved::List(held))
@@ -442,6 +452,7 @@ fn described(saved: &Saved) -> String {
         Saved::Plain('i' | 'I') => "an int".to_owned(),
         Saved::Plain('f') => "a float".to_owned(),
         Saved::Plain('g') => "an f32".to_owned(),
+        Saved::Plain('n') => "a u64".to_owned(),
         Saved::Plain('b') => "a bool".to_owned(),
         Saved::Plain('s') => "text".to_owned(),
         Saved::Plain('y') => "bytes".to_owned(),

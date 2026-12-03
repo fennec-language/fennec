@@ -2,34 +2,31 @@
 # `{name}` matches one segment of the path, which its handler reads from `Captured`. A path no
 # route has is a 404, and a path a route has with a method it doesn't take is a 405 that says which
 # it takes. Routes go into a tree as they're added, so finding one walks the path once.
-from std.net import Captured, Request, Response, Router
-
-def said(text: str) -> Response:
-    return Response(status=200, body=text.encode())
+from std.net import Captured, Request, Response, Router, text_response
 
 def notes(request: Request) -> Response:
     words = request.query.get("q") else "everything"
-    return said(f"the notes, with {words}")
+    return text_response(f"the notes, with {words}")
 
 # A handler gives a 404 for a segment that isn't what it takes, as for a path no route has.
 def note(found: Captured) -> Response:
     id = int.parse(found.text_at(0)) except InvalidValue(): return Response.not_found()
-    return said(f"note {id}")
+    return text_response(f"note {id}")
 
 def comment(found: Captured) -> Response:
     id = int.parse(found.text_at(0)) except InvalidValue(): return Response.not_found()
-    return said(f"comment {found.text_at(1)} on note {id}")
+    return text_response(f"comment {found.text_at(1)} on note {id}")
 
 def made() -> Router:
     mut router = Router()
-    router.handle("GET /", (request, found) => said("home"))
+    router.handle("GET /", (request, found) => text_response("home"))
     router.handle("GET /notes", (request, found) => notes(request))
     router.handle("POST /notes", (request, found) => Response(status=201, body=request.body))
-    router.handle("GET /notes/new", (request, found) => said("a form for a new note"))
+    router.handle("GET /notes/new", (request, found) => text_response("a form for a new note"))
     router.handle("GET /notes/{id}", (request, found) => note(found))
     router.handle("DELETE /notes/{id}", (request, found) => Response(status=204))
     router.handle("GET /notes/{id}/comments/{name}", (request, found) => comment(found))
-    router.handle("GET /files/{name}", (request, found) => said(found.text_at(0)))
+    router.handle("GET /files/{name}", (request, found) => text_response(found.text_at(0)))
     return router
 
 # What `router` answers a request, given as its method and path, like `"GET /notes/42"`: its

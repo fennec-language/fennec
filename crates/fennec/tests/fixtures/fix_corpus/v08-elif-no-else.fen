@@ -1,0 +1,11 @@
+def describe(level: int, stdout: Stdout):
+    if level == 1:
+        stdout.print("one")
+    elif level == 2:
+        stdout.print("two")
+    elif level == 3:
+        stdout.print("three")
+
+def main(stdout: Stdout):
+    describe(2, stdout)
+    describe(5, stdout)

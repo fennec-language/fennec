@@ -1,0 +1,10 @@
+def total(values: list[float]) -> float:
+    mut running = 0.0
+    for value in values:
+        running += value
+    return running
+
+def main(stdout: Stdout):
+    values = [0.1 * float(step) + 1e-9 * float(step * step) for step in range(1, 2001)]
+    stdout.print(total(values))
+    stdout.print(total([1e16, 1.0, -1e16, 1.0]))

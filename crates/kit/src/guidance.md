@@ -12,6 +12,8 @@ This project uses Fennec. It reads like Python, but it's statically typed, and e
 - `fennec lint --json`: the same, with the linter's findings and hints about what may copy or allocate, and how often each runs. Hints never fail it.
 - `fennec fix`: make the fixes the type checker and linter suggest. It only makes fixes that keep what the program does, so read each error's help for the rest.
 
+A change is done when `fennec lint` and `fennec test` pass. `fennec check` passing isn't enough: lint runs the type checker and then its own rules, like names too short to say what they are.
+
 ### How the code looks
 
 ```fennec

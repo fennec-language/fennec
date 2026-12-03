@@ -1,0 +1,7 @@
+def find(stdout: Stdout, wanted: str) -> str?:
+    stdout.print("looked")
+    if wanted == "ash": return wanted
+    return None
+
+def main(stdout: Stdout):
+    stdout.print(find(stdout, wanted="ash") if find(stdout, wanted="ash") is not None else "none")

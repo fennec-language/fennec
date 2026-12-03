@@ -49,7 +49,7 @@ The same kind of help covers `lambda`, which is `x => x * 2` here, `class`, whic
 | Forgetting the last step | A `with` block finishes what it lent: a transaction commits and a file closes where the block ends, so there's nothing to forget. |
 | Silencing the compiler | No lint can be switched off: the linter has no settings. |
 | Quietly adding I/O | A function can only use the filesystem, network or clock if it's given one, and that shows in its parameters. |
-| Writing slow code | `fennec lint` hints at what may copy or allocate, a copy on every round of a loop included, and `@hot` proves a function does neither. |
+| Writing slow code | `fennec lint --hints` shows what may copy or allocate, a copy on every round of a loop included, and `@hot` proves a function does neither. |
 
 ## Signatures that tell the truth
 

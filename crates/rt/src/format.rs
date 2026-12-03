@@ -81,11 +81,14 @@ fn instance_repr(instance: &Instance, own: &mut dyn FnMut(&Instance) -> Option<S
         Some(case) => format!("{type_name}.{case}"),
         None => type_name.to_owned(),
     };
-    if instance.fields.is_empty() && instance.case.is_some() {
+    // A `_` field is private to its type's file, so printing, which code anywhere can do, passes
+    // it over.
+    let shown: Vec<_> = instance.fields.iter().filter(|(field, _)| crate::packed::shown(field)).collect();
+    if shown.is_empty() && instance.case.is_some() {
         return name;
     }
     let fields: Vec<String> =
-        instance.fields.iter().map(|(field, value)| format!("{field}={}", repr_with(value, own))).collect();
+        shown.iter().map(|(field, value)| format!("{field}={}", repr_with(value, own))).collect();
     format!("{name}({})", fields.join(", "))
 }
 

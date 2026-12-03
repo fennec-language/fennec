@@ -1,0 +1,3 @@
+def main(stdout: Stdout):
+    small: u8 = 200
+    stdout.print(int(small) + 300)

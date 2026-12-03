@@ -1,0 +1,51 @@
+# A slice of a `ref` parameter, or one ending at a `ref` parameter, read after the parameter is
+# written in the function: as a dict's key, a lookup, by `split` and by `find`. A `ref` parameter
+# arrives holding the caller's value, so one write of it is its second, and the slice reads what it
+# was made from, not what the parameter became (#2886).
+def keyed(ref text: str, ref seen: dict[str, int]):
+    key = text[0:22]
+    text = "x"
+    seen[key] = 7
+
+def parts(ref text: str) -> list[str]:
+    part = text[0:22]
+    text = "x"
+    return part.split(" ")
+
+def where(ref text: str) -> int?:
+    part = text[7:]
+    text = "y"
+    return part.find("hay")
+
+def ended(text: str, ref end: int, ref seen: dict[str, int]):
+    key = text[0:end]
+    end = 60
+    seen[key] = 7
+
+def looked(ref text: str, seen: dict[str, int]) -> int:
+    key = text[0:6]
+    text = "x"
+    return seen.get(key) else 0
+
+def main(stdout: Stdout):
+    mut seen = dict[str, int]()
+    mut text = f"needle in the haystack, and {len(seen)} more words to make it long enough"
+    keyed(ref text, ref seen)
+    stdout.print(seen, text)
+    count = 3
+    mut first_text = f"needle in the haystack, and {count} more words to make it long enough"
+    mut other = f"needle in the haystack, and {count + 1} more words to make it long enough"
+    first = parts(ref first_text)
+    second = where(ref other)
+    stdout.print(first, second, first_text, other)
+    mut ends = dict[str, int]()
+    long = f"needle in the haystack, and {len(ends)} more words to make it long enough to hold sixty"
+    mut end = 6
+    ended(long, ref end, ref ends)
+    stdout.print(ends, end)
+    mut found_in = dict[str, int]()
+    found_in["needle"] = 7
+    found_in["x"] = 1
+    mut looked_at = f"needle in the haystack, and {len(found_in)} more words to make it long enough"
+    found = looked(ref looked_at, seen=found_in)
+    stdout.print(found, looked_at)

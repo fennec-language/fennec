@@ -1,0 +1,8 @@
+struct Cell:
+    x: int
+    y: int
+
+def main(stdout: Stdout):
+    walls = {Cell(x=1, y=2): "stone"}
+    for cell in [Cell(x=1, y=2), Cell(x=0, y=0)]:
+        stdout.print(walls[cell] if cell in walls else "open")

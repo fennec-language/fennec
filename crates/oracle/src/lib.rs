@@ -1,11 +1,14 @@
-//! A test oracle for Fennec: it runs a program a second, independent way, by walking its syntax
-//! tree with plain Rust values, so a difference from the compiled program exposes a bug in the
-//! compiler or the runtime. It's never part of `fennec` itself and never runs a user's program:
-//! see the README.
+//! A test oracle for Fennec: it runs a program a second way, by walking its syntax tree with plain
+//! Rust values, so a difference from the compiled program exposes a bug in the compiler or the
+//! runtime. It's never part of `fennec` itself and never runs a user's program: see the README.
 //!
-//! It shares the parser and the checker with the compiler, and nothing after them. Anything it
-//! doesn't model, it refuses as unsupported rather than guess.
+//! It takes three things from the compiler: the parser, the checker's types (and its word on
+//! whether a program is valid), and the standard library's Fennec source, which it runs as the
+//! compiler builds it. A bug in one of those is the same on both sides, so no comparison shows
+//! it. Everything else is modeled here on its own. Anything it doesn't model, it refuses as
+//! unsupported rather than guess.
 
+mod base64;
 mod interp;
 mod kit;
 mod load;
@@ -33,6 +36,12 @@ pub enum Ended {
     Stopped(String),
     /// It reached something the oracle doesn't model, named.
     Unsupported(String),
+    /// It went past one of the oracle's budgets, of steps, depth, size or what it prints, named.
+    PastBudget(String),
+    /// It doesn't check, saying why: the oracle runs only programs the checker accepts.
+    Invalid(String),
+    /// The oracle itself stopped, which is a bug in the oracle and never the program's.
+    OracleStopped,
 }
 
 /// What a run printed, and how it ended.
@@ -48,12 +57,17 @@ impl Outcome {
         match &self.ended {
             Ended::Exited(code) => Some(*code),
             Ended::Stopped(_) => Some(1),
-            Ended::Unsupported(_) => None,
+            Ended::Unsupported(_) | Ended::PastBudget(_) | Ended::Invalid(_) | Ended::OracleStopped => None,
         }
     }
 
     fn unsupported(why: String) -> Outcome {
-        Outcome { stdout: Vec::new(), ended: Ended::Unsupported(why) }
+        Outcome::unanswered(Ended::Unsupported(why))
+    }
+
+    /// A run the oracle gives no answer for, which prints nothing.
+    fn unanswered(ended: Ended) -> Outcome {
+        Outcome { stdout: Vec::new(), ended }
     }
 }
 
@@ -71,7 +85,7 @@ pub fn run_path_in(path: &std::path::Path, shown: &str, workdir: Workdir) -> Out
     on_a_big_stack(move || match load(&path, &shown) {
         Ok(program) => run_here(program, interp::MOST_STEPS, &workdir),
         Err(Refused::Unsupported(why)) => Outcome::unsupported(why),
-        Err(Refused::Invalid(why)) => Outcome::unsupported(format!("it doesn't load: {why}")),
+        Err(Refused::Invalid(why)) => Outcome::unanswered(Ended::Invalid(why)),
     })
 }
 
@@ -93,7 +107,7 @@ pub fn run_source_within(source: &str, shown: &str, most_steps: u64, workdir: Wo
     on_a_big_stack(move || match load_source(&source, &shown) {
         Ok(program) => run_here(program, most_steps, &workdir),
         Err(Refused::Unsupported(why)) => Outcome::unsupported(why),
-        Err(Refused::Invalid(why)) => Outcome::unsupported(format!("it doesn't load: {why}")),
+        Err(Refused::Invalid(why)) => Outcome::unanswered(Ended::Invalid(why)),
     })
 }
 
@@ -104,7 +118,7 @@ fn on_a_big_stack(work: impl FnOnce() -> Outcome + Send + 'static) -> Outcome {
     });
     match thread.map(std::thread::JoinHandle::join) {
         Ok(Ok(outcome)) => outcome,
-        _ => Outcome::unsupported("the oracle itself stopped".to_owned()),
+        _ => Outcome::unanswered(Ended::OracleStopped),
     }
 }
 
@@ -121,13 +135,13 @@ fn run_here(program: &'static Program, most_steps: u64, workdir: &Workdir) -> Ou
     let mut left = most_steps;
     for tried in 0..MOST_ORDERS {
         let (outcome, mut made, used) = run_once(program, left, workdir, script, tried > 0);
-        if matches!(outcome.ended, Ended::Unsupported(_)) {
+        if outcome.exit_code().is_none() {
             // Out of steps on a later order is the orders' cost together, not a run that's stuck.
             if tried > 0 && used > left {
-                return Outcome::unsupported(format!(
+                return Outcome::unanswered(Ended::PastBudget(format!(
                     "ran out of steps across {} orders of its tasks' messages",
                     tried + 1
-                ));
+                )));
             }
             return outcome;
         }
@@ -154,7 +168,9 @@ fn run_here(program: &'static Program, most_steps: u64, workdir: &Workdir) -> Ou
         }
         script = made.into_iter().map(|(chosen, _)| chosen).collect();
     }
-    Outcome::unsupported(format!("more than {MOST_ORDERS} orders of its tasks' messages to try"))
+    Outcome::unanswered(Ended::PastBudget(format!(
+        "more than {MOST_ORDERS} orders of its tasks' messages to try"
+    )))
 }
 
 /// Where two orders' runs part: the first line one prints differently from the other, or how
@@ -202,7 +218,7 @@ fn run_once(
             Err(_) => Ended::Unsupported("printing the failure `main` ended with".to_owned()),
         },
         interp::MainEnded::Crashed(message, span) => Ended::Stopped(said(program, &message, span)),
-        interp::MainEnded::Unsupported(why) => Ended::Unsupported(why),
+        interp::MainEnded::Unsupported(why) => refused_as(why),
     };
     drop(runner);
     let refused = shared.refused.lock().ok().and_then(|refused| refused.clone());
@@ -213,10 +229,13 @@ fn run_once(
     let outcome = match (refused, ended) {
         // Every task waits on another where the runtime finds it, which stops the program after
         // what it printed.
-        (Some(why), _) | (None, Ended::Unsupported(why)) if why == interp::DEADLOCK => {
+        (Some(interp::Refusal::NotModeled(why)), _) | (None, Ended::Unsupported(why))
+            if why == interp::DEADLOCK =>
+        {
             Outcome { stdout, ended: Ended::Stopped(format!("error: {why}\n")) }
         }
-        (_, Ended::Unsupported(why)) | (Some(why), _) => Outcome::unsupported(why),
+        (_, ended) if !answered(&ended) => Outcome::unanswered(ended),
+        (Some(why), _) => Outcome::unanswered(refused_as(why)),
         (None, ended) => Outcome { stdout, ended },
     };
     (outcome, made, shared.steps_taken())
@@ -228,4 +247,17 @@ fn said(program: &Program, message: &str, span: fennec_syntax::Span) -> String {
         return format!("error: {message}\n");
     }
     program.sources.render(&fennec_syntax::Diagnostic::new(message, span))
+}
+
+/// How a run the oracle gave up on ended: not modeled, or past a budget.
+fn refused_as(why: interp::Refusal) -> Ended {
+    match why {
+        interp::Refusal::NotModeled(why) => Ended::Unsupported(why),
+        interp::Refusal::PastBudget(which) => Ended::PastBudget(which),
+    }
+}
+
+/// Whether the oracle gave an answer for how a run ended, one the compiled program can be held to.
+fn answered(ended: &Ended) -> bool {
+    matches!(ended, Ended::Exited(_) | Ended::Stopped(_))
 }

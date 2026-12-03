@@ -1,0 +1,10 @@
+def label(score: int) -> str:
+    if score > 10:
+        return "high"
+    else:  # the rest
+        note = "low"
+
+        return note
+
+def main(stdout: Stdout):
+    stdout.print(label(12), label(3))

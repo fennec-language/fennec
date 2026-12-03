@@ -1,10 +1,11 @@
 //! `Stderr`, standard error, which a program writes what isn't its output to: warnings, errors and
 //! logs. Its methods are `Writer`'s: `write(data)` for bytes, `write_text(text)`, `write_line(text)`
-//! and `flush()`. Each goes out at once, with nothing held back, and fails with an `IoError` when
-//! standard error is closed. A test's `Stderr` is a fake that keeps what's written, for the test's
-//! `captured()`.
+//! and `flush()`. Each is handed to standard error's writer at once, with nothing held back, so a
+//! slow reader holds up only what writes to it (see `embed::writer`). A write that fails, as when
+//! standard error is closed, is said with an `IoError` by the next write or `flush()`, which waits
+//! for everything written before it to go out. A test's `Stderr` is a fake that keeps what's
+//! written, for the test's `captured()`.
 
-use std::io::Write as _;
 use std::rc::Rc;
 
 use fennec_syntax::{Diagnostic, Span};
@@ -27,11 +28,10 @@ fn what_to_write(method: &str, args: &[Value], at: Span) -> Result<Option<Vec<u8
 
 /// A method of the real `Stderr`.
 pub(crate) fn written(method: &str, args: &[Value], at: Span) -> Result<Value, Diagnostic> {
-    let data = what_to_write(method, args, at)?;
-    let mut out = std::io::stderr().lock();
-    let done = match data {
-        Some(data) => out.write_all(&data).and_then(|()| out.flush()),
-        None => out.flush(),
+    use crate::embed::writer::{Stream, write_owned, written};
+    let done = match what_to_write(method, args, at)? {
+        Some(data) => write_owned(Stream::Err, data),
+        None => written(Stream::Err),
     };
     Ok(match done {
         Ok(()) => Value::Ok(Rc::new(Value::Unit)),

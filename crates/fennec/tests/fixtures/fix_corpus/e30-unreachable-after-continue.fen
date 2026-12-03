@@ -1,0 +1,6 @@
+def main(stdout: Stdout):
+    for number in [1, 2, 3]:
+        if number == 2:
+            continue
+            stdout.print("never")
+        stdout.print(number)

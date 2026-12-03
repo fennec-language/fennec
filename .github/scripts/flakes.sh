@@ -87,8 +87,8 @@ tree_now() {
 
 # What main changed, between the commit that failed and this one, that could have fixed the
 # failure in LOG: the compiler and runtime crates, each failing test's own file, which is where
-# it panicked and the test file its first module is named for (`llvm::a_loop` is in
-# `crates/*/tests/llvm.rs`), and the code of that file's crate, which its tests run (#2535 fixed
+# it panicked and the test file or folder its first module is named for (`llvm::loops::a_loop` is in
+# `crates/*/tests/llvm.rs` or `crates/*/tests/llvm/`), and the code of that file's crate, which its tests run (#2535 fixed
 # `crates/fuzz/tests/kept.rs`'s tests in `crates/fuzz/src`). Prints each such path. It prints none when the commit that failed
 # can't be read, and the failure stays a flake, as before.
 touched_by_main() {

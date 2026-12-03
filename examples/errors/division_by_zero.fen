@@ -2,5 +2,5 @@ def average(total: int, count: int) -> int:
     return total // count
 
 def main(stdout: Stdout):
-    stdout.print(average(10, 2))
-    stdout.print(average(10, 0))
+    stdout.print(average(10, count=2))
+    stdout.print(average(10, count=0))

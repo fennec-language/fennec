@@ -18,12 +18,14 @@ def cut_input(text: str) -> str:
     return escaped(text[0:20]) + "…"
 
 ## `text` with each control character written as an escape, as `\n` or `\u{1b}`, so text from
-## outside can't break a message's line, or send a terminal or a log its codes.
+## outside can't break a message's line, or send a terminal or a log its codes. A line or paragraph
+## separator, which some readers take as a line's end, and a character that changes the direction
+## text is shown in without showing itself, which can make a line read as something else, are
+## written as escapes too, as `\u{2028}` or `\u{202e}`.
 def escaped(text: str) -> str:
     mut plain = True
     for c in text:
-        code = c.code()
-        if code < 32 or (code >= 127 and code < 160):
+        if hidden(c.code()):
             plain = False
             break
     if plain: return text
@@ -37,11 +39,32 @@ def escaped(text: str) -> str:
             out += "\\r"
         elif c == "\t":
             out += "\\t"
-        elif code < 32 or (code >= 127 and code < 160):
+        elif code < 160 and hidden(code):
             out += "\\u{" + hex[code // 16] + hex[code % 16] + "}"
+        elif hidden(code):
+            out += "\\u{" + hex_digits(code) + "}"
         else:
             out += c
     return out
+
+## Whether `escaped` writes the character `code` as an escape: a control character, U+2028 or
+## U+2029, or one of those the compiler refuses in source for changing the direction text is shown
+## in: U+061C, U+200E, U+200F, U+202A to U+202E and U+2066 to U+2069.
+def hidden(code: int) -> bool:
+    if code < 32 or (code >= 127 and code < 160): return True
+    if code < 1564: return False
+    if code == 1564 or code == 8206 or code == 8207: return True
+    return (code >= 8232 and code <= 8238) or (code >= 8294 and code <= 8297)
+
+## `code` in lowercase hexadecimal, with no leading zeros.
+def hex_digits(code: int) -> str:
+    hex = "0123456789abcdef"
+    mut digits = ""
+    mut left = code
+    while left > 0:
+        digits = hex[left % 16] + digits
+        left = left // 16
+    return digits
 
 ## The letters `a` to `z`.
 ## ```fennec

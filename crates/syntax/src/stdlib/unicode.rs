@@ -6,6 +6,6 @@ use super::Module;
 pub(crate) const MODULE: Module = Module {
     name: "unicode",
     names: &["category", "nfc", "nfd", "nfkc", "nfkd", "casefold", "version"],
-    source: "",
+    source: include_str!("unicode.fen"),
     gives: &[],
 };

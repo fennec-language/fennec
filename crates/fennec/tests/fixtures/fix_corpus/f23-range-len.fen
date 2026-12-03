@@ -1,0 +1,6 @@
+def show(enemies: list[str], stdout: Stdout):
+    for at in range(len(enemies)):
+        stdout.print(enemies[at])
+
+def main(stdout: Stdout):
+    show(["rat", "bat"], stdout)

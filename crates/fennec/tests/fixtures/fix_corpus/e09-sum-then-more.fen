@@ -1,0 +1,9 @@
+def total(numbers: list[int]) -> int:
+    mut running = 0
+    for number in numbers:
+        running += number
+    running += 100
+    return running
+
+def main(stdout: Stdout):
+    stdout.print(total([1, 2, 3]))

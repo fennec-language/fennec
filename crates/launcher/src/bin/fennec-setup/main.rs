@@ -12,7 +12,8 @@
 //!                                       none set, they run with the newest stable one installed
 //! fennec new <path>                     a new kit, made by the version for scripts, which it pins
 //! fennec toolchain list                 the toolchains installed, the one for scripts, and this kit's
-//! fennec toolchain install <version>    or `--latest`, the newest release
+//! fennec toolchain install <version>    or `--latest`, the newest release; over one installed that
+//!                                       isn't whole, each file held to what it was installed with
 //! fennec toolchain remove <version>     or unlinks a linked build, leaving it where it is
 //! fennec toolchain link <name> <path>   runs the `fennec` in a folder of your own, like a checkout's
 //!                                       `target/release`, as `<name>`: `fennec = "dev"` in a kit
@@ -97,11 +98,11 @@ fn launched(asked: Asked) -> Result<ExitCode, String> {
         ["toolchain", "link", name, path] => launcher.link(name, Path::new(path)).map(|()| ExitCode::SUCCESS),
         ["toolchain", "install", "--latest"] => {
             let version = launcher.latest()?;
-            launcher.ensure(&version, None)?;
+            launcher.mend(&version)?;
             println!("{version}");
             Ok(ExitCode::SUCCESS)
         }
-        ["toolchain", "install", version] => launcher.ensure(version, None).map(|_| ExitCode::SUCCESS),
+        ["toolchain", "install", version] => launcher.mend(version).map(|_| ExitCode::SUCCESS),
         ["toolchain", "remove", version] => launcher.remove(version).map(|()| ExitCode::SUCCESS),
         ["default", version] => launcher.set_default(version).map(|()| ExitCode::SUCCESS),
         ["default"] => {

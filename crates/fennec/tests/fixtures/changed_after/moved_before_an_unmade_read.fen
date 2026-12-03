@@ -1,0 +1,129 @@
+# What's read where it lies only when it's used, an `enumerate`, a dict's `items()`, `values()` and
+# `keys()`, and a slice used as a dict's key or by `split` and `find`, with what it's read from
+# then copied for the last time or put in a struct, which takes it over. Each reads what it was
+# asked for from, where it used to find an empty slot and stop the program (#2777).
+struct Roster:
+    names: list[str]
+
+struct Held:
+    counts: dict[str, int]
+
+struct Record:
+    text: str
+
+def enumerated(stdout: Stdout):
+    names = [f"name {at} long enough to need a block of its own" for at in range(3)]
+    pairs = enumerate(names)
+    copied = names
+    for at, name in pairs:
+        stdout.print(at, name)
+    stdout.print(len(copied))
+
+def enumerated_then_grown(stdout: Stdout):
+    names = [f"item {at} long enough to need a block of its own" for at in range(4)]
+    pairs = enumerate(names)
+    mut grown = names
+    for turn in range(40):
+        grown.append(f"one more item {turn}, long enough for a block too")
+    mut total = 0
+    for at, name in pairs:
+        total += at + len(name)
+    stdout.print(total, len(grown))
+
+def enumerated_into_a_struct(stdout: Stdout):
+    names = [f"name {at} long enough to need a block of its own" for at in range(3)]
+    pairs = enumerate(names)
+    mut roster = Roster(names=names)
+    for turn in range(40):
+        roster.names.append(f"another name {turn}, long enough for a block")
+    for at, name in pairs:
+        stdout.print(at, name)
+    stdout.print(len(roster.names))
+
+def walked(stdout: Stdout):
+    mut counts = dict[str, int]()
+    for at in range(8):
+        counts[f"key {at} long enough to need a block of its own"] = at
+    pairs = counts.items()
+    mut more = counts
+    for at in range(200):
+        more[f"another key {at}, long enough for a block"] = at
+    mut total = 0
+    for key, count in pairs:
+        total += count + len(key)
+    stdout.print(total, len(more))
+
+def walked_into_a_struct(stdout: Stdout):
+    mut counts = dict[str, int]()
+    for at in range(4):
+        counts[f"key {at} long enough to need a block of its own"] = at
+    pairs = counts.items()
+    held = Held(counts=counts)
+    for key, count in pairs:
+        stdout.print(key, count)
+    stdout.print(len(held.counts))
+
+def values_and_keys(stdout: Stdout):
+    mut counts = dict[str, int]()
+    for at in range(4):
+        counts[f"key {at} long enough to need a block of its own"] = at
+    values = counts.values()
+    keys = counts.keys()
+    kept = counts
+    mut total = 0
+    for value in values:
+        total += value
+    for key in keys:
+        total += len(key)
+    stdout.print(total, len(kept))
+
+def sliced_key(stdout: Stdout):
+    mut seen = dict[str, int]()
+    line = f"alpha: the rest of a line long enough to need a block, {len(seen)}"
+    key = line[0:5]
+    kept = line
+    seen[key] = len(kept)
+    stdout.print(seen)
+
+def sliced_key_into_a_struct(stdout: Stdout):
+    mut seen = dict[str, int]()
+    line = f"alpha: the rest of a line long enough to need a block, {len(seen)}"
+    key = line[0:5]
+    record = Record(text=line)
+    seen[key] = len(record.text)
+    stdout.print(seen)
+
+def sliced_key_then_grown(stdout: Stdout):
+    mut counts = dict[str, int]()
+    counts["needle in the haystack"] = 7
+    text = f"needle in the haystack, and {len(counts)} more words to make it long enough"
+    key = text[0:22]
+    mut other = text
+    for turn in range(30):
+        other += " and yet more text so that it has to grow into a new block"
+    stdout.print(counts.get(key) else 0, len(other))
+
+def sliced_and_split(stdout: Stdout):
+    text = f"one two three four five six seven eight nine ten, said {1} time"
+    part = text[4:28]
+    kept = text
+    stdout.print(part.split(" "), len(kept))
+
+def sliced_and_found(stdout: Stdout):
+    text = f"one two three four five six seven eight nine ten, said {1} time"
+    part = text[4:28]
+    record = Record(text=text)
+    stdout.print(part.find("five"), len(record.text))
+
+def main(stdout: Stdout):
+    enumerated(stdout)
+    enumerated_then_grown(stdout)
+    enumerated_into_a_struct(stdout)
+    walked(stdout)
+    walked_into_a_struct(stdout)
+    values_and_keys(stdout)
+    sliced_key(stdout)
+    sliced_key_into_a_struct(stdout)
+    sliced_key_then_grown(stdout)
+    sliced_and_split(stdout)
+    sliced_and_found(stdout)

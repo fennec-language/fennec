@@ -1,0 +1,58 @@
+# A u64 saves as the whole number it is, past the largest `int` too, through JSON and `std.pack`,
+# on its own, as a field and in a list, and loads back only when the number fits: a negative one,
+# or one past the largest u64, fails to load, naming the field, the number and what a u64 holds.
+# TOML's integers stop at the largest `int`, so TOML can't hold one.
+from std import json, pack
+
+struct Counter:
+    total: u64
+
+struct Signed:
+    total: int
+
+def json_load(text: str, stdout: Stdout):
+    read = json.loads[Counter](text) except why:
+        stdout.print("refused", why)
+        return
+    stdout.print(read)
+
+def pack_load(saved: bytes, stdout: Stdout):
+    read = pack.loads[Counter](saved) except why:
+        stdout.print("refused", why)
+        return
+    stdout.print(read)
+
+def round_trip(value: u64, stdout: Stdout):
+    text = json.dumps(value)
+    back = json.loads[u64](text) except why:
+        stdout.print("refused", why)
+        return
+    packed = pack.loads[u64](pack.dumps(value)) except why:
+        stdout.print("refused", why)
+        return
+    stdout.print(text, back == value, packed == value)
+    held = Counter(total=value)
+    written = json.dumps(held)
+    stdout.print(written)
+    json_load(written, stdout)
+    pack_load(pack.dumps(held), stdout)
+
+def main(stdout: Stdout):
+    largest_int = u64(9223372036854775807)
+    round_trip(u64(0), stdout)
+    round_trip(largest_int, stdout)
+    round_trip(largest_int + 1, stdout)
+    round_trip(largest_int * 2 + 1, stdout)
+    many: list[u64] = [u64(1), largest_int + 1]
+    listed = json.dumps(many)
+    again = json.loads[list[u64]](listed) except why:
+        stdout.print("refused", why)
+        return
+    stdout.print(listed, again == many)
+    json_load("{\"total\": -1}", stdout)
+    json_load("{\"total\": 18446744073709551616}", stdout)
+    json_load("{\"total\": 123456789012345678901234567890123456789012345678901}", stdout)
+    json_load("{\"total\": 1.5}", stdout)
+    json_load("{\"total\": \"7\"}", stdout)
+    pack_load(pack.dumps(Signed(total=-1)), stdout)
+    pack_load(pack.dumps(Signed(total=42)), stdout)

@@ -1,0 +1,8 @@
+struct Leftover:
+    value: int
+
+def make_leftover() -> Leftover:
+    return Leftover(value=1)
+
+def main(stdout: Stdout):
+    stdout.print("hi")

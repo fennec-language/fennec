@@ -15,6 +15,11 @@ use crate::executables::{FENNEC_DEADLINE, Within as _, at_once, fennec_command};
 /// Where the list of public items with no example yet is.
 const WITHOUT_EXAMPLES: &str = "tests/fixtures/std_without_examples.txt";
 
+/// What the doc comment of a public item std's own code alone can call says, as one sentence:
+/// what it takes comes from `std.intrinsics`, so no program can write an example of it.
+const STD_ONLY: &str =
+    "Only std's own code calls it, with what `std.intrinsics` gives, which a program can't import.";
+
 /// What the list says of itself.
 const LIST_HEADER: &str = "# Public items of the standard library with no example in their doc comment yet, one a line,\n# as `file: name`. The list only shrinks: `std_docs.rs` fails on an item here that has one.\n";
 
@@ -142,7 +147,7 @@ fn examples_in(file: &'static str, comment: &[DocLine]) -> Result<Vec<Example>, 
                     return Err(format!("{file}.fen:{}: an output fence has to follow code", open.line));
                 };
                 // What it printed is checked once it's run to its end, which a `return` would skip.
-                if example.code.iter().any(|line| line.trim_start().starts_with("return")) {
+                if leaves_early(&example.code) {
                     return Err(format!(
                         "{file}.fen:{}: an example with an output fence can't `return`, which would skip checking it",
                         example.line
@@ -155,6 +160,29 @@ fn examples_in(file: &'static str, comment: &[DocLine]) -> Result<Vec<Example>, 
         after_code = false;
     }
     Ok(examples)
+}
+
+/// Whether an example has a `return` that leaves its test before what it printed is checked: one
+/// anywhere in a line that runs in the test's body, as in `x = f() else return`, and not one in
+/// a function the example declares, which leaves only that function. Strings and comments are
+/// passed over.
+fn leaves_early(code: &[String]) -> bool {
+    code.iter().zip(places(code)).any(|(line, place)| {
+        if place != Place::Statement {
+            return false;
+        }
+        let mut words = String::new();
+        let mut in_string = false;
+        for c in line.chars() {
+            match c {
+                '"' => in_string = !in_string,
+                '#' if !in_string => break,
+                _ if in_string => {}
+                _ => words.push(c),
+            }
+        }
+        words.split(|c: char| !c.is_alphanumeric() && c != '_').any(|word| word == "return")
+    })
 }
 
 /// Every example in std's doc comments, by file, but `std.intrinsics`', which only std imports.
@@ -193,9 +221,10 @@ fn places(code: &[String]) -> Vec<Place> {
             let first = line.split(|c: char| !c.is_alphanumeric() && c != '_').next().unwrap_or("");
             place = match first {
                 "from" | "import" => Place::Import,
-                "def" | "struct" | "enum" | "error" | "shared" | "interface" | "extend" | "export" => {
-                    Place::Declaration
-                }
+                "def" | "struct" | "enum" | "error" | "interface" | "extend" | "export" => Place::Declaration,
+                // `shared scores = Scores()` makes a shared value in the test's body. Only std
+                // declares a type `shared Name:`.
+                "shared" if line.trim_end().ends_with(':') => Place::Declaration,
                 _ if line.starts_with('@') => Place::Declaration,
                 _ => Place::Statement,
             };
@@ -397,6 +426,16 @@ fn run_examples(
     Ok(Some(shown_in_std(&said, &path.to_string_lossy(), file, &from)))
 }
 
+/// A folder `assets` beside the examples' test files, for `embed_folder("assets")`, which reads a
+/// real folder beside its file as the program's built: `hello.txt`, 6 bytes, and `css/app.css`,
+/// 8. `std.embed`'s examples are written against it.
+fn write_assets(dir: &Path) -> std::io::Result<()> {
+    let assets = dir.join("assets");
+    std::fs::create_dir_all(assets.join("css"))?;
+    std::fs::write(assets.join("hello.txt"), "hello\n")?;
+    std::fs::write(assets.join("css/app.css"), "body {}\n")
+}
+
 /// Every example in std's doc comments runs, as a program would write it, and gives what it says.
 #[test]
 fn every_example_in_the_standard_librarys_docs_runs_and_holds() {
@@ -412,6 +451,7 @@ fn every_example_in_the_standard_librarys_docs_runs_and_holds() {
     let failed = at_once(&files, |worker, (file, examples)| {
         let dir = dir.join(format!("worker-{worker}"));
         std::fs::create_dir_all(&dir)?;
+        write_assets(&dir)?;
         let (checked, run): (Vec<&Example>, Vec<&Example>) =
             examples.iter().partition(|example| example.checked);
         let mut said = vec![run_examples(&dir, file, &run, false)?];
@@ -428,6 +468,7 @@ fn every_example_in_the_standard_librarys_docs_runs_and_holds() {
 /// Each public item std declares in Fennec, as `file: Name` or `file: Type.method`, with whether
 /// its doc comment has an example: an exported function, type or constant, each method not
 /// starting with `_` of an exported type or interface, and each method a file adds with `extend`.
+/// One whose doc comment says `STD_ONLY` is left out, since no program can call it.
 fn public_items() -> Result<Vec<(String, bool)>, fennec_syntax::Diagnostic> {
     let mut items = Vec::new();
     let files: Vec<(&str, &str)> = fennec_syntax::prelude_files().collect();
@@ -448,7 +489,15 @@ fn public_items() -> Result<Vec<(String, bool)>, fennec_syntax::Diagnostic> {
                 .iter()
                 .any(|doc| matches!(fence_language(doc), Some("" | "fennec" | "fennec check")))
         };
-        let mut add = |name: String, line: usize| items.push((format!("{file}: {name}"), has_example(line)));
+        let std_only = |line: usize| {
+            let doc: Vec<String> = doc_above(&lines, line).into_iter().map(|doc| doc.text).collect();
+            doc.join(" ").contains(STD_ONLY)
+        };
+        let mut add = |name: String, line: usize| {
+            if !std_only(line) {
+                items.push((format!("{file}: {name}"), has_example(line)));
+            }
+        };
         for item in &module.items {
             let (name, span, methods) = match item {
                 fennec_syntax::Item::Function(def) => (&def.name, def.span, None),
@@ -547,6 +596,28 @@ fn a_doc_comments_examples_are_its_fennec_fences() {
     // A `return` would leave before what it printed is checked.
     let leaves = "## ```fennec\n## x = 1\n## if x == 1:\n##     return\n## ```\n## ```output\n## 1\n## ```\n";
     assert!(examples_in("leaves", &doc_comments(leaves)[0]).is_err());
+    // Anywhere in a line of the test's body, `else return` too.
+    let otherwise = "## ```fennec\n## x = {1: 2}.get(1) else return\n## stdout.print(x)\n## ```\n## ```output\n## 2\n## ```\n";
+    assert!(examples_in("otherwise", &doc_comments(otherwise)[0]).is_err());
+    // A `return` in a function the example declares leaves only it, and the word in a string or
+    // a comment is no `return` at all.
+    let own_function = "## ```fennec\n## def twice(n: int) -> int:\n##     return n * 2\n## stdout.print(twice(2), \"return\")  # no return\n## ```\n## ```output\n## 4 return\n## ```\n";
+    let examples = examples_in("own_function", &doc_comments(own_function)[0]).unwrap();
+    assert!(examples.len() == 1 && examples[0].output.is_some());
+}
+
+/// A line making a `shared` value runs in the test's body. Only `shared Name:`, a type as std
+/// declares its own, goes beside the tests.
+#[test]
+fn a_shared_value_made_in_an_example_runs_in_its_body() {
+    let code: Vec<String> =
+        ["shared total = Total()", "total.lock((t) => t.add(1))", "shared Total:", "    count: int"]
+            .map(str::to_owned)
+            .to_vec();
+    assert!(
+        places(&code) == [Place::Statement, Place::Statement, Place::Declaration, Place::Declaration],
+        "a `shared` value's line was placed as a declaration"
+    );
 }
 
 /// An example's lines go where a program would write them, and it's given only the capabilities

@@ -145,7 +145,10 @@ fn built_by_loop(declare: &Stmt, loop_stmt: &Stmt, function: &FnDef, sources: &S
             };
             ("manual-comprehension", format!("[{} for {names} in {iter}{cond}]", moved(sources, element)?))
         }
-        ExprKind::Int(0) | ExprKind::Float(0.0) if only_built => {
+        // Only a total of ints: `sum` adds floats in another order than the loop, so a float total
+        // could come out different, as `[1e16, 1.0, -1e16, 1.0]` does, 1.0 by the loop and 0.0 by
+        // `sum`. A total that starts as `0` is an int, and adds only ints.
+        ExprKind::Int(0) if only_built => {
             let [Stmt { kind: StmtKind::Assign { target, op: Some(BinOp::Add), value: added, .. }, .. }] =
                 body.as_slice()
             else {

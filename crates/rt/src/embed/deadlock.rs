@@ -651,8 +651,7 @@ fn report(notes: &[Note]) {
     if REPORTED.swap(true, Ordering::SeqCst) {
         return;
     }
-    super::write_kept_output();
-    let _ = std::io::stdout().flush();
+    super::write_all_output();
     // A replay's task waiting for its turn, with every context stuck, waits for a turn no one left
     // can come to: the replay can't follow its recording, and says so now, however long the work
     // before a turn took, rather than after a turn's wait ran out (#2276).

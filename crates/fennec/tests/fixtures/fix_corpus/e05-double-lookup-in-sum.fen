@@ -1,0 +1,4 @@
+def main(stdout: Stdout):
+    counts = {"ash": 2}
+    for name in ["ash", "vex"]:
+        stdout.print((counts[name] if name in counts else 0) + 1)

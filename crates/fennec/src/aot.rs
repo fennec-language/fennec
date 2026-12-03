@@ -234,13 +234,14 @@ fn packed_note(sources: &fennec_syntax::Sources) -> Option<String> {
 
 /// What a build says it made.
 pub(crate) fn said_built(output: &Path, built: &Built) {
-    // With nothing compiled, "compiled 0 of 23 functions" reads as if nothing was built, so it
-    // says what was used again: the whole program from the store, which takes no link at all, or
-    // every function's compiled code, when only what isn't a function changed. Otherwise, how many
-    // functions' text was written, when the build used any again without writing it.
+    // With nothing compiled or written, "compiled 0 of 23 functions" reads as if nothing was
+    // built, so it says what was used again: the whole program from the store, which takes no
+    // link at all, or every function's compiled code, when only what isn't a function changed.
+    // Otherwise, how many functions' text was written, when the build used any again without
+    // writing it.
     let written = if built.fresh == 0 && built.total > 0 && built.linked.is_zero() {
         " (nothing changed since an earlier build, so its program was used again)".to_owned()
-    } else if built.fresh == 0 && built.total > 0 {
+    } else if built.fresh == 0 && built.total > 0 && built.reused == built.total {
         " (no function changed since an earlier build, so their compiled code was used again)".to_owned()
     } else if built.reused > 0 {
         format!(" (wrote {} of {})", built.total.saturating_sub(built.reused), built.total)

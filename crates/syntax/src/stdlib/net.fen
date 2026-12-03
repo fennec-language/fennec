@@ -759,8 +759,10 @@ LONG_REQUEST_LINE = "the request line is too long"
 ## would read where a request ends differently. A request line longer than a whole head gets
 ## a 414, and a head too big in all a 431, before either is taken apart.
 def next_request(connection: Connection, timeout: Duration) -> RequestRead fails NetError:
-    # The whole request, its head and body, has to come within `timeout`, not each read of it, so
-    # a client sending a byte at a time can't hold the connection for longer than that.
+    # The whole request, its head and body, has to come within `timeout` of its first byte, not
+    # each read of it, so a client sending a byte at a time can't hold the connection for longer
+    # than that. The wait for it is a read of its own, so a client that keeps a connection open
+    # between requests doesn't have that taken from its next one.
     connection._reads_within(timeout)
     head = read_head(
         connection,

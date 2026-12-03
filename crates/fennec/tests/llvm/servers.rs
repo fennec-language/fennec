@@ -1711,6 +1711,73 @@ def main(net: Net, stdout: Stdout):
     Ok(())
 }
 
+/// A request's `timeout` starts with its first byte, so a client that keeps its connection open
+/// between requests doesn't have the wait taken from its next one (#2999).
+#[test]
+fn a_native_server_times_a_next_request_from_its_first_byte_not_from_the_last_answer() -> std::io::Result<()>
+{
+    use std::io::{ErrorKind, Read, Write};
+    use std::time::{Duration, Instant};
+    if !ready() {
+        return Ok(());
+    }
+    let source = r"from std.net import Request, Response
+
+def respond(request: Request) -> Response:
+    return Response(status=200, body=request.path.encode())
+
+def main(net: Net, stdout: Stdout):
+    with net.listen(0)? as server:
+        stdout.print(server.port)
+        server.serve(respond, timeout=3s)
+";
+    let dir = folder("http_server_keep_alive_gap")?;
+    let program = dir.join("serve.fen");
+    std::fs::write(&program, source)?;
+    let (program, executable) = (program.to_string_lossy().into_owned(), dir.join("serve"));
+    let built = fennec(&["build", "--llvm", &program, "-o", &executable.to_string_lossy()], &dir)?;
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+    let mut server = Running(Command::new(&executable).stdout(std::process::Stdio::piped()).spawn()?);
+    let port: u16 = server.first_line()?.trim().parse().map_err(|_| ErrorKind::InvalidData)?;
+    let mut client = std::net::TcpStream::connect(("127.0.0.1", port))?;
+    client.set_read_timeout(Some(Duration::from_millis(100)))?;
+    let mut writer = client.try_clone()?;
+    // What the client hears until `wanted` comes, the connection closes, or `within` passes.
+    let mut hear = |wanted: &str, within: Duration| -> String {
+        let started = Instant::now();
+        let mut heard = Vec::new();
+        while started.elapsed() < within && !String::from_utf8_lossy(&heard).contains(wanted) {
+            let mut buffer = [0; 512];
+            match client.read(&mut buffer) {
+                Ok(0) => break,
+                Ok(read) => heard.extend_from_slice(&buffer[..read]),
+                Err(error) if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {}
+                Err(_) => break,
+            }
+        }
+        String::from_utf8_lossy(&heard).into_owned()
+    };
+    writer.write_all(b"GET /first HTTP/1.1\r\nHost: here\r\n\r\n")?;
+    let first = hear("/first", Duration::from_secs(5));
+    // Two of the three seconds kept open, then the next request a byte at a time over two more:
+    // timed from the first answer, it runs out a second before its last byte.
+    std::thread::sleep(Duration::from_secs(2));
+    let mut sent_all = true;
+    for byte in b"GET /second HTTP/1.1\r\nHost: here\r\n\r\n" {
+        if writer.write_all(&[*byte]).is_err() {
+            sent_all = false;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(55));
+    }
+    let second = hear("/second", Duration::from_secs(3));
+    drop(server);
+    std::fs::remove_dir_all(&dir)?;
+    assert!(first.starts_with("HTTP/1.1 200 OK") && first.ends_with("/first"), "{first}");
+    assert!(sent_all && second.starts_with("HTTP/1.1 200 OK") && second.ends_with("/second"), "{second:?}");
+    Ok(())
+}
+
 /// How many writes a run asked of its connections, from what it said under `FENNEC_COUNTS`.
 fn connection_writes(said: &str) -> Option<u64> {
     let line = said.lines().find(|line| line.starts_with("copies "))?;

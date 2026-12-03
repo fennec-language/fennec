@@ -434,7 +434,9 @@ fn a_deadlock_stops_the_program_and_says_who_waits_for_what() -> std::io::Result
     let error = "error: a deadlock: every task is waiting for another, and nothing can wake them\n";
     let main_for =
         |task: u32| format!("  main is waiting at the end of a `with launch` block, for task {task}\n");
-    let receives = |task: u32| format!("  task {task} is waiting to receive on a channel that's empty\n");
+    // A task's own line says where it was launched: its arrow's place in the fixture (#3001).
+    let task = |number: u32, at: &str| format!("task {number}, launched at <dir>/{at},");
+    let receives = |who: String| format!("  {who} is waiting to receive on a channel that's empty\n");
     let listens = |who: &str| {
         format!(
             "  {who} is waiting to receive as a listener of a channel to `.Every`, with nothing new for it\n"
@@ -442,23 +444,41 @@ fn a_deadlock_stops_the_program_and_says_who_waits_for_what() -> std::io::Result
     };
     let cases = [
         ("receive_alone", "before\n", "  main is waiting to receive on a channel that's empty\n".to_owned()),
-        ("each_other", "both launched\n", format!("{}{}{}", main_for(2), receives(1), receives(2))),
-        ("block_end", "launched\n", format!("{}{}", main_for(1), receives(1))),
+        (
+            "each_other",
+            "both launched\n",
+            format!(
+                "{}{}{}",
+                main_for(2),
+                receives(task(1, "each_other.fen:12:25")),
+                receives(task(2, "each_other.fen:13:29"))
+            ),
+        ),
+        ("block_end", "launched\n", format!("{}{}", main_for(1), receives(task(1, "block_end.fen:10:21")))),
         (
             "send_full",
             "launched\n",
-            format!("{}  task 1 is waiting to send on a channel that's full\n", main_for(1)),
+            format!(
+                "{}  {} is waiting to send on a channel that's full\n",
+                main_for(1),
+                task(1, "send_full.fen:12:21")
+            ),
         ),
-        ("last_ends", "napped\n", format!("{}{}", main_for(2), receives(2))),
+        ("last_ends", "napped\n", format!("{}{}", main_for(2), receives(task(2, "last_ends.fen:15:25")))),
         ("listener_alone", "listening\n", listens("main")),
-        ("listener_in_a_task", "launched\n", format!("{}{}", main_for(1), listens("task 1"))),
+        (
+            "listener_in_a_task",
+            "launched\n",
+            format!("{}{}", main_for(1), listens(&task(1, "listener_in_a_task.fen:12:21"))),
+        ),
         (
             "inside_a_task",
             "launched inside\n",
             format!(
-                "{}  task 1 is waiting at the end of a `with launch` block, for task 2\n{}",
+                "{}  {} is waiting at the end of a `with launch` block, for task 2\n{}",
                 main_for(1),
-                receives(2)
+                task(1, "inside_a_task.fen:18:17"),
+                receives(task(2, "inside_a_task.fen:10:21"))
             ),
         ),
     ];
@@ -492,7 +512,8 @@ fn a_deadlock_through_a_parallel_calls_ranges_says_each_range() -> std::io::Resu
     let joins = "  main is waiting for the ranges of its `parallel` call";
     let in_task = format!(
         "  main is waiting at the end of a `with launch` block, for task 1\n  \
-         task 1 is waiting for the ranges of its `parallel` call\n{}",
+         task 1, launched at <dir>/stuck_ranges_in_task.fen:15:21, is waiting for the ranges of its \
+         `parallel` call\n{}",
         receives(0..4, "task 1")
     );
     let cases = [

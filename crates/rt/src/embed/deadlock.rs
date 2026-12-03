@@ -18,6 +18,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
+use fennec_syntax::Span;
+
 /// How long a wait that blocks its thread waits before it counts as a stuck one, noted and counted
 /// for the check: most end sooner, and a thread that blocks often, as `main` sending to a busy
 /// task's inbox does, would otherwise note and count every one. A deadlock with such a wait in it
@@ -125,9 +127,10 @@ pub(crate) trait Awaited: Send + Sync {
     /// What a wait of `kind` on it waits for, as the report says it, after "is waiting".
     fn said(&self, kind: Kind) -> String;
 
-    /// The number of the task `who` is, if it's the task this is: a block's end knows the one it
-    /// waits for, which its launcher has already taken out of those any wait can find.
-    fn number_of(&self, _who: &Who) -> Option<i64> {
+    /// The number of the task `who` is, and where it was launched, if it's the task this is: a
+    /// block's end knows the one it waits for, which its launcher has already taken out of those any
+    /// wait can find.
+    fn task_of(&self, _who: &Who) -> Option<(i64, Span)> {
         None
     }
 
@@ -192,16 +195,22 @@ impl Who {
     /// then tasks by number, so task 2 comes before task 10. A task's number is found among the
     /// tasks still to be waited for, or else from the block's end waiting for it.
     fn said(&self, notes: &[Note]) -> ((u8, i64), String) {
+        let (order, name, _) = self.named(notes);
+        (order, name)
+    }
+
+    /// `said`, with where a task was launched, which only its own wait's line says.
+    fn named(&self, notes: &[Note]) -> ((u8, i64), String, Option<Span>) {
         if let Who::Main = self {
-            return ((0, 0), "main".to_owned());
+            return ((0, 0), "main".to_owned(), None);
         }
         #[cfg(any(test, feature = "threads"))]
-        let number = super::serve::task_number(self);
+        let task = super::serve::task_of(self);
         #[cfg(not(any(test, feature = "threads")))]
-        let number = None;
-        match number.or_else(|| notes.iter().find_map(|note| note.number_of(self))) {
-            Some(number) => ((1, number), format!("task {number}")),
-            None => ((2, 0), "a task".to_owned()),
+        let task = None;
+        match task.or_else(|| notes.iter().find_map(|note| note.task_of(self))) {
+            Some((number, site)) => ((1, number), format!("task {number}"), Some(site)),
+            None => ((2, 0), "a task".to_owned(), None),
         }
     }
 }
@@ -326,10 +335,10 @@ impl Note {
         }
     }
 
-    fn number_of(&self, who: &Who) -> Option<i64> {
+    fn task_of(&self, who: &Who) -> Option<(i64, Span)> {
         match &self.on {
             On::Channel(_) => None,
-            On::Awaited(on) => on.number_of(who),
+            On::Awaited(on) => on.task_of(who),
         }
     }
 
@@ -344,7 +353,12 @@ impl Note {
             let (rank, number) = range.call.maker(notes);
             ((3, 0, (rank, number, call), i64::try_from(range.from).unwrap_or(i64::MAX)), who)
         } else {
-            let ((rank, number), who) = self.who.said(notes);
+            // A task's own line says where it was launched (#3001).
+            let ((rank, number), who, site) = self.who.named(notes);
+            let who = match site.and_then(super::aot::launch_place) {
+                Some(place) => format!("{who}, launched {place},"),
+                None => who,
+            };
             ((rank, number, (0, 0, String::new()), 0), who)
         };
         let what = match &self.on {

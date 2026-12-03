@@ -60,7 +60,7 @@ struct Launched {
     left_behind: AtomicBool,
     /// Its name in a recording or a replay, which a stuck wait at its block's end is said by there.
     replay: Option<Arc<str>>,
-    /// Where in the source it was launched, which its crash names (#3001).
+    /// Where in the source it was launched, which its crash and a deadlock's report name (#3001).
     site: Span,
 }
 
@@ -105,10 +105,10 @@ fn tasks<T>(use_them: impl FnOnce(&mut HashMap<i64, Arc<Launched>>) -> T) -> T {
     use_them(TASKS.lock().unwrap_or_else(PoisonError::into_inner).get_or_insert_with(HashMap::new))
 }
 
-/// The number of the launched task `who` is, if it's still to be waited for: what a deadlock's
-/// report names it by.
-pub(in crate::embed) fn task_number(who: &deadlock::Who) -> Option<i64> {
-    tasks(|tasks| tasks.values().find_map(|launched| launched.number_of(who)))
+/// The number of the launched task `who` is, and where it was launched, if it's still to be waited
+/// for: what a deadlock's report names it by.
+pub(in crate::embed) fn task_of(who: &deadlock::Who) -> Option<(i64, Span)> {
+    tasks(|tasks| tasks.values().find_map(|launched| launched.task_of(who)))
 }
 
 /// A block's end waits on its task, for the deadlock check: while the task hasn't ended.
@@ -121,7 +121,7 @@ impl Awaited for Launched {
         format!("at the end of a `with launch` block, for task {}", self.number)
     }
 
-    fn number_of(&self, who: &deadlock::Who) -> Option<i64> {
+    fn task_of(&self, who: &deadlock::Who) -> Option<(i64, Span)> {
         let this = match who {
             deadlock::Who::Task(stop) => Arc::ptr_eq(&self.stop, stop),
             deadlock::Who::Parked { pool, at, task } => {
@@ -131,7 +131,7 @@ impl Awaited for Launched {
             }
             deadlock::Who::Main | deadlock::Who::Other => false,
         };
-        this.then_some(self.number)
+        this.then_some((self.number, self.site))
     }
 
     fn replay_place(&self) -> Option<Arc<str>> {

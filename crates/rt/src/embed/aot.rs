@@ -410,16 +410,22 @@ pub(in crate::embed) fn crashed_in(crashed: super::Crashed) -> String {
 /// `crashed_in` for a task `launch` started at `site`.
 #[cfg(any(test, feature = "threads"))]
 fn launched_at(site: fennec_syntax::Span) -> String {
-    let place = SOURCES.with_borrow(|sources| {
-        let sources = sources.as_ref()?;
-        Some(sources.locate(site).map(|(path, line, column, _)| format!("at {path}:{line}:{column}")))
-    });
-    match place {
-        Some(Some(place)) => format!("  = in a task launched {place}\n"),
-        Some(None) => "  = in a task launched in the standard library\n".to_owned(),
-        // A thread without the program's source, as in a test.
+    match launch_place(site) {
+        Some(place) => format!("  = in a task launched {place}\n"),
         None => "  = in a launched task\n".to_owned(),
     }
+}
+
+/// Where a task was launched, after "launched": `at path:line:column`, or `in the standard
+/// library`. `None` on a thread without the program's source, as in a test.
+pub(in crate::embed) fn launch_place(site: fennec_syntax::Span) -> Option<String> {
+    SOURCES.with_borrow(|sources| {
+        let place = sources
+            .as_ref()?
+            .locate(site)
+            .map(|(path, line, column, _)| format!("at {path}:{line}:{column}"));
+        Some(place.unwrap_or_else(|| "in the standard library".to_owned()))
+    })
 }
 
 /// Native code built to trace what it costs is about to do what's at this place in the source.

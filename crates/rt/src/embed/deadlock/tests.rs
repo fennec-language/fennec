@@ -4,6 +4,8 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
+use fennec_syntax::Span;
+
 use super::{
     Awaited, CallName, Counts, Kind, Note, ONE_CONTEXT, ONE_GENERATION, ONE_STUCK, RangeName, ThreadNote,
     Who, said,
@@ -41,9 +43,12 @@ impl Awaited for Told {
         format!("for {kind:?}")
     }
 
-    fn number_of(&self, who: &Who) -> Option<i64> {
+    fn task_of(&self, who: &Who) -> Option<(i64, Span)> {
         let Who::Task(stop) = who else { return None };
-        self.task.as_ref().filter(|(its, _)| Arc::ptr_eq(its, stop)).map(|(_, number)| *number)
+        self.task
+            .as_ref()
+            .filter(|(its, _)| Arc::ptr_eq(its, stop))
+            .map(|(_, number)| (*number, Span::default()))
     }
 }
 

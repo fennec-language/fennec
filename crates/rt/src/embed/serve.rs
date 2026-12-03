@@ -2332,7 +2332,7 @@ mod launch;
 #[cfg(test)]
 pub(in crate::embed) use launch::launch_on;
 pub use launch::{TaskBody, launch, launch_end, task_failed};
-pub(in crate::embed) use launch::{take_failed_with, task_number};
+pub(in crate::embed) use launch::{take_failed_with, task_of};
 
 use super::blocking::{self, Slot, slot_of};
 

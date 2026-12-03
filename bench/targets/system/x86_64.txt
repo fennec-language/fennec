@@ -1,0 +1,41 @@
+# Pinned with rustc 1.99.0 (b940084d7 2026-09-28).
+# Written by `fennec-bench pin`. Only the last column is edited by hand: `yes` once a kernel
+# reaches the floor, so it can't drop below it again.
+# kernel instructions micros output source enforced
+api_handler 665470914 0 5c8e12c673a10e91 81049f4eb7a3a3d0 no
+binary_trees 566566166 0 085da71cd358d51a abe06abe632d1954 no
+chat_server 230892884 0 79a5cc2fd57a5914 7f7e6b06e2d36fc4 no
+closures 144378967 0 543f575536aed548 a60f81e9732fe015 no
+comp_helpers 229799401 0 d936ea6b50a54c61 c398c363d2bd6a90 no
+comprehensions 97377534 0 87157abf370b4b8b b2427335e1fb6287 no
+data_pipeline 129731232 0 054913698e3e51db f749c8a3d833c3ce no
+deltablue 101922461 0 038fdc18a6296043 cb2c518dd2f4924e no
+dict_field 107814751 0 eb0eceb68b3abd67 7f7b65206dc784a3 no
+dicts 97394207 0 03f09d5e6aacdd93 ed903720ac08a19c no
+dicts.std 266359636 0 03f09d5e6aacdd93 7bf686490fc5b99a no
+fannkuch 106986750 0 baaaef315c659f3c 193878a8bf0eafb9 no
+fib 433282079 0 c1a7256e0480b2dc 3332e529010357d7 no
+game_tick 619328415 0 7c609c6d7f2f41d9 b835259dabad40ea no
+generators 272269034 0 c5580b8a0b8c1548 661ee1336c0c87a2 no
+generics 97319788 0 abee1c81ec22e56d 222d3497eb72283a no
+grep_tool 297272602 0 1c75bff61c04236e 9f173571165f6413 no
+id_maps 26706534 0 fc6a5e038e2d4395 6787d7f7c08a8b11 no
+json 153185140 0 5bc9266e7e6f04df 412dab94cab58871 no
+json_unicode 154112353 0 5bc9266e7e6f04df 370c88810df610c1 no
+k_nucleotide 243766286 0 1542cb4fe1d1d1d7 994cd4ca02f0b883 no
+locks 89313556 0 c2b6e6de9abed3e9 d7cab5ca6f9646d2 no
+log_crunch 553568782 0 14c044d330a81483 ba42f6c1a751c45c no
+mandelbrot 78989608 0 c573d05d2a7a670c b60597fd09f4ed9e no
+method_chain 122465237 0 3eeacc007c59ce14 2a3a832f1b86e0b6 no
+nbody 78306947 0 4d092d7db6fae7b2 403b09c73fe29f29 no
+particles 56260978 0 9e927a27bf9d8df9 e59303c2d763cee5 no
+pathfind 265787108 0 ec441b0301540ede 4279a4bf0ccc1f46 no
+physics 221867975 0 ce263b5cc361a948 605b62b5c956e915 no
+regex 300428921 0 bee675fb854041e9 0b0017c7d9327ce4 no
+richards 113199312 0 c34a6cd35b11d1b8 7983119faeb82c69 no
+selfhost 143257670 0 e55d6cd534b189d5 - no
+sieve 110600621 0 84a70b39ecced192 839eeaa29892076b no
+sort 238388704 0 bd713ad39cc2e9f8 c0c7b74a624efc09 no
+spectral_norm 122111087 0 b4e227d5abb9fd3a 4c6596344b168622 no
+strings 190440396 0 f1a0bd22994baaf5 ff111ed1f7e4f79e no
+struct_keys 35344594 0 3d6af1c7caec676c 7e64325c818e852c no

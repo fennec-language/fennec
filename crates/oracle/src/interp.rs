@@ -107,6 +107,11 @@ const MOST_OUTPUT: usize = 64 << 20;
 /// The most items a list, string or other collection may hold.
 pub(crate) const MOST_ITEMS: usize = 20_000_000;
 
+/// The most bytes of text the oracle may hold at once, alive in its values: a gigabyte, a quarter
+/// of what `compare` lets a compiled program hold. A program that holds more, as one made to run
+/// out of memory does, is past the oracle's budget, rather than taking the machine's memory.
+const MOST_TEXT: usize = 1 << 30;
+
 /// How a statement or expression ended, other than with a value.
 #[derive(Debug)]
 pub(crate) enum Flow {
@@ -470,6 +475,9 @@ impl Interp {
         let steps = 1 + crate::value::spent();
         if self.shared.steps.fetch_add(steps, Ordering::Relaxed) > self.shared.most_steps {
             return past_budget("ran too long");
+        }
+        if crate::value::live_text() > MOST_TEXT {
+            return past_budget("held too much: more than a gigabyte of text");
         }
         Ok(())
     }

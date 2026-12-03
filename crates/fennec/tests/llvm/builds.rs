@@ -576,7 +576,10 @@ fn an_unchanged_build_takes_its_program_from_the_store() -> std::io::Result<()> 
     assert!(first.contains("compiled 1 of 1"), "{first}");
     assert!(again.contains("compiled 0 of 1") && again.contains("linked in 0 ms"), "{again}");
     // Said in words, as "compiled 0 of 1" alone reads as if nothing was built.
-    assert!(again.contains("(nothing changed since an earlier build, so its program was used again)"), "{again}");
+    assert!(
+        again.contains("(nothing changed since an earlier build, so its program was used again)"),
+        "{again}"
+    );
     assert_eq!(program, same, "the program from the store is the one built");
     let ran = Command::new(dir.join("built")).output()?;
     assert_eq!(String::from_utf8_lossy(&ran.stdout), "stored\n");

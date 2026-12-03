@@ -204,7 +204,7 @@ Neither fix is applied by `fennec fix`, since each changes what the program does
 **A struct works as a dict key with nothing to write.** It hashes all its fields automatically. A struct that defines its own `def ==` can't be a key, and the compile error suggests keying by a field. There's no `def key`. `==` and `!=` call a type's own `def ==` when it has one; today they don't yet, which is a bug.
 *Why:* A hash can't then disagree with `==`, which is the classic bug in hand-written keys. Float fields are fine, because float equality and hashing agree.
 
-**Dicts use a fast keyed hash with a random seed per process,** fixed in tests and replays. A dict whose probes get suspiciously long rehashes itself with SipHash.
+**Dicts use a fast keyed hash with a random seed per process,** fixed in tests and replays. A dict whose probes get suspiciously long rehashes itself with SipHash, whose key is random in every run, a test's and a replay's too: keys chosen to collide under a seed that's known can't be chosen to collide under it as well.
 *Why:* Normal programs get the fast hash. An attacker can't work out colliding keys without the seed, and if collisions turn up anyway, that one dict pays for the stronger hash. Iteration follows insertion order, so the seed can't change what a program does.
 
 **Collections are values.** `b = a` or passing a `list`, `dict`, `set` or `str` gives a value that never changes under you, like every other value. `mut b = a` gives one that can change separately.
@@ -450,12 +450,14 @@ scan(rows, limit=100)
 This replaces `limit: int = 8` as the written form.
 *Why:* Options read at the call, as `parallel(xs, limit=8)` does, and adding one never moves another argument. A default is a value, so no call can change it for the next one, which is Python's shared-mutable-default trap. The literal already states the type, so the signature stays complete, and the declaration reads like the call. Making the repeated type an error keeps one way to write it.
 
-**Some positional arguments are a hard error.** These are bare `True` or `False`, positional arguments to neighboring parameters of the same type, and three or more positional arguments, unless every two neighboring parameters have types that can't hold each other's values, so a swap wouldn't compile: `report(stdout, world, board)` stays as it is. The first argument and `self` are exempt. The fix names them:
+**Some positional arguments are a hard error.** These are bare `True` or `False`, and positional arguments to neighboring parameters of the same type. The first argument and `self` are exempt, and so are parameters named `a`, `b`, `c` and `d`, which say only which comes first, as in `dot(a, b)`. So are neighbors each written as its own parameter's name, as `spawn(count, seed)` for `spawn(count: int, seed: int)`. The fix names them:
 ```fennec
 copy_file(src, overwrite=True)
 move(from_tile=a, to_tile=b)
 ```
 *Why:* A call like `move(a, b, True)` compiles and reads fine when its arguments are swapped. Naming them makes that mistake visible to people and AI, and the first argument is almost always obvious from the function's name. Where no two neighbors could be swapped and still compile, the compiler already catches the mistake, so names would only add length.
+
+Three or more positional arguments are no longer refused for their number alone (2026-11-29, Chris took Fable 5.2's pick in the simplicity pass, #2796). Only a swap that still compiles is what the rule is for, and two neighbors of one type is where one does. Arguments each named as their parameters are allowed (2026-12-01, the first-hour trials and Fable's newcomer build both tripped on `spawn(count, seed)`): their names already say which is which, so a swap would show.
 
 **A function that can fail says so with `fails Name`, and every exit is visible.**
 ```fennec
@@ -919,7 +921,7 @@ There's no per-format override, like a `def json` method on a type; one `def ser
 
 **Unknown keys are an error when loading,** and `extra=.Ignore` skips them: `json.loads[T](text, extra=.Ignore)`. Against mass assignment, load a request body into a type that holds only the fields a caller may set.
 
-**Every field is serialized by default, private `_` fields included.** This replaces the rule that `_name` fields are skipped.
+**Every public field is serialized by default, and private `_` fields are left out.** A `_` field is private to its type's file, so what the language writes to save and load a type passes it over, as code in another file would, and a load gives it its default, as `@skip` does. A type with a `_` field and no default writes its own `deserialize` to be loaded.
 - `@skip` on a field leaves it out, and the field must have a default, so loading still builds a valid value. `@skip` on a field without a default is a compile error.
 - `where` rules run when a value is loaded, as on any write, so a bad save fails with a clear error.
 - `@skip` is for derived data. There's no after-load hook: derived data is built by the type's normal constructor from what was loaded, like `Map.from_data(json.loads[MapData](text))`, or computed when it's asked for.
@@ -1524,7 +1526,7 @@ Every tool ships in the `fennec` binary and has no configuration unless a settin
 - `fennec explain`: the long explanation of any error or lint.
 - `fennec search`: finds functions by type, locally and on the Den. `fennec search "Path -> str"` lists every function with that shape.
 - `fennec diff`: a semantic diff. It reports renames with their updated call sites, moved functions, changed bodies and API changes with the version bump they need, instead of lines added and removed. A GitHub Action posts it on every pull request.
-- `fennec replay`: replays a recorded run, as described under Determinism.
+- `fennec replay`: replays a recorded run, as described under Determinism. A recording names the program it runs, so `fennec replay` builds it only when the program and its folder are trusted as a kit's are, and says first, to a terminal, which program it replays and with what arguments.
 - The language server: inlay hints for inferred types and error sets, hover docs, go to definition, rename, and lint fixes as code actions (including "export this"). It reuses the compiler's queries and cache.
 - Cost hints: the language server shows each line's copies, allocations and reference-count changes inline, the way it shows inferred types.
 - The copies lint, as above.

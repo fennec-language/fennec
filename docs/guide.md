@@ -14,6 +14,7 @@ That makes a folder:
 hoard/
   kit.toml
   AGENTS.md
+  .gitignore
   src/
     main.fen
     greeting.fen
@@ -27,9 +28,12 @@ version = "0.1.0"
 fennec = "0.0.1"
 
 [dependencies]
+# A kit this one uses, from git, pinned to the commit `git ls-remote <its address> HEAD` gives:
+# physics = { git = "https://example.com/physics", commit = "<the commit's whole hash>" }
 ```
 
 - `src/main.fen` holds `main`. Every other file under `src` is a module: `src/store.fen` is `store`, and `src/net/sync.fen` is `net.sync`.
+- `.gitignore` keeps out the program `fennec build` makes, which is named after the kit. A name with `-`, as `fennec new my-game`, makes the folder `my-game` and the kit `my_game`.
 - `src/main.fen` and `src/greeting.fen` are a start to replace. Hoard's own `src/main.fen` comes later in this guide, and nothing in it uses `greeting`, so delete `src/greeting.fen`.
 - A file uses another's names only after importing them: `from store import save`, or `import store` and then `store.save(...)`.
 - Two files of a kit can't define the same top-level name, so a name means one thing everywhere in the kit.
@@ -45,6 +49,16 @@ physics = { git = "https://git.example.com/studio/physics", commit = "3f9c2a1e7b
 postgres = { git = "https://github.com/fennec-language/fennec", commit = "...", folder = "kits/postgres" }
 tools = { path = "../tools" }
 ```
+
+To add a kit from git:
+
+1. **Find the commit to pin.** `git ls-remote <its address> HEAD` prints the newest commit's whole hash, and `git ls-remote <its address> v1.0` the commit the tag `v1.0` names now. A tag or a branch can move, so a dependency is pinned to a commit, never to either.
+2. **Add its line under `[dependencies]`,** with that hash as `commit`, and a `folder` when the kit isn't at the top of its repository. A dependency is one line, however long.
+3. **Run `fennec update`.** It fetches the kit and pins it in `kit.lock`.
+4. **Import it,** as `import physics` or `from physics import Body`.
+5. **The first time your code hands it a capability,** the build stops until `fennec update --accept` lists the capability and records it in `kit.lock`, as [What a dependency holds](#what-a-dependency-holds) says.
+
+To move to a newer commit, change `commit` and run `fennec update` again. A kit from a path needs only steps 2 and 4.
 
 - `fennec update` fetches each kit from git that isn't fetched yet and pins it in `kit.lock` by the hash of its files. It says what each moved pin changes, file by file. Nothing else changes `kit.lock`, and a `kit.toml` that names another commit than `kit.lock` pins is an error until you run it.
 - Fetching runs nothing: a kit has no install or build scripts, nothing is checked out, and only `kit.toml` and `src` are taken. From a host that allows it, as GitHub and GitLab do, nothing else is fetched. A fetch is stopped once it has taken more than 256 MiB, or when nothing has come for a minute, and what it left is taken away by the next. A kit whose files come to more than 256 MiB is refused before any of it is read, and so is one with two names that differ only by case, or with a module named outside ASCII, as Fennec's names are. Any other file under `src`, like data `embed_folder` takes, keeps its name as it is, and a kit whose names this machine wouldn't keep as they are, as a Mac takes two spellings of `été` as one, is refused when it's fetched.
@@ -555,7 +569,7 @@ test "a hash names its content" for text: str:
 | `fennec fix` | Makes the fixes that can't change what the program does |
 | `fennec fmt` | Formats the kit in the one style |
 
-`fennec lint` has no settings and no off switch. It refuses everything `fennec check` does first. Beyond the checker, it refuses a name of one or two letters, as too short to say what it is. Three kinds are let through: `i`, `j`, `k`, `n`, `x`, `y`, `z`, `w`, `dt`, `id`, `db` and `tx`; two-letter words, like `at` and `to`; and a name that's its type's own in lowercase, like `fs: Fs`. Its hints never fail it. They say where code allocates or copies, for when speed matters: lint only counts them in one line, and `fennec lint --hints` shows each. Its last line says how it went.
+`fennec lint` has no settings and no off switch. It refuses everything `fennec check` does first. Beyond the checker, it refuses a name of one or two letters, as too short to say what it is. Three kinds are let through: `i`, `j`, `k`, `n`, `x`, `y`, `z`, `w`, `dt`, `dx`, `dy`, `dz`, `vx`, `vy`, `vz`, `id`, `db` and `tx`; two-letter words, like `at` and `to`; and a name that's its type's own in lowercase, like `fs: Fs`. Its hints never fail it. They say where code allocates or copies, for when speed matters: lint only counts them in one line, and `fennec lint --hints` shows each. Its last line says how it went.
 
 `fennec fmt` has no settings either. Every body goes on its own lines, `case` arms included. Only a guard clause that fits stays on the `if`'s line, as `if hp <= 0: return`: an `if` with no `else` whose body is one `return`, `fail`, `break` or `continue`. Lines are at most 100 characters, and imports are sorted, `std` first, then other kits, then the kit's own modules.
 

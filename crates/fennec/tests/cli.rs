@@ -424,7 +424,7 @@ fn test_fails_when_a_test_fails() {
 /// and whether the loop was split to an item a range or left whole.
 #[test]
 fn what_tasks_and_parallel_bodies_print_is_captured_by_their_test() {
-    if !crate::executables::threads_runtime_built() {
+    if !crate::llvm::ready_with_threads() {
         return;
     }
     for threads in ["1", "4", "16"] {
@@ -455,7 +455,7 @@ fn what_tasks_and_parallel_bodies_print_is_captured_by_their_test() {
 /// it couldn't find it, and stopped.
 #[test]
 fn a_constant_a_test_s_task_reads_first_is_found_by_the_test() {
-    if !crate::executables::threads_runtime_built() {
+    if !crate::llvm::ready_with_threads() {
         return;
     }
     for threads in ["1", "4", "16"] {
@@ -481,7 +481,7 @@ fn a_constant_a_test_s_task_reads_first_is_found_by_the_test() {
 /// each nearly always catch it.
 #[test]
 fn every_line_a_test_and_its_tasks_print_reaches_it_whole() {
-    if !crate::executables::threads_runtime_built() {
+    if !crate::llvm::ready_with_threads() {
         return;
     }
     for threads in ["1", "4"] {
@@ -1699,10 +1699,7 @@ fn the_references_are_written_and_a_stale_decision_fails() {
 
 /// The tour's samples that don't run yet, each by a line of it and the issue it waits on. Each is
 /// held to failing, so one that starts running is taken off.
-const TOUR_SAMPLES_WAITING: &[(&str, u32)] = &[
-    (r#"scores.get("red").get("vex") else 0"#, 2913),
-    ("def count(word: str, ref seen: dict[str, int]):", 2935),
-];
+const TOUR_SAMPLES_WAITING: &[(&str, u32)] = &[(r#"scores.get("red").get("vex") else 0"#, 2913)];
 
 /// The tour says every sample not marked planned compiles, so each one is checked as it's shown,
 /// in the formatter's style. Where LLVM is here each is run too, as a reader would: one with a
@@ -3694,7 +3691,9 @@ fn lint_reports_and_fix_fixes_and_hints_dont_fail() {
 
 /// Every hint a lint shows has a place in the program's text. What the compiler writes in for
 /// a `with launch` that runs a function that may fail has none, and it isn't the program's to
-/// change, so it isn't shown, as the standard library's isn't.
+/// change, so it isn't shown, as the standard library's isn't. A function holding a `with` is
+/// still the program's, so its own code is hinted: the f-string before `with launch`, and
+/// `main`'s, around `with net.listen`.
 #[test]
 fn every_lint_hint_has_a_place_in_the_program() {
     let dir = scratch("lint-hint-places").unwrap();
@@ -3707,6 +3706,7 @@ def greets(conn: Connection) fails NetError:
     conn.write(\"hello\\n\")?
 
 def launches(conn: Connection) fails NetError | Crashed:
+    conn.write(f\"launching {conn.peer}\\n\")?
     with launch(() => greets(conn)?, stop_after=100ms)?:
         conn.write(\"served\\n\")?
 
@@ -3727,9 +3727,17 @@ def main(net: Net, stdout: Stdout) -> int:
     std::fs::remove_dir_all(&dir).unwrap();
     let shown = text(&hinted.stdout);
     assert!(hinted.status.success(), "{}", text(&hinted.stderr));
-    let serving = "allocates: this f-string may allocate; this runs each time `main` calls it from a loop";
+    let from_main = "this runs each time `main` calls it from a loop";
+    let each_pass = "this runs on every pass of its loop";
     let hints: Vec<&str> = shown.lines().filter(|line| line.starts_with("hint: ")).collect();
-    assert_eq!(hints, [format!("hint: {path}:12:16: {serving}")], "{shown}");
+    let said = [
+        format!("hint: {path}:19:30: allocates: the call to `NetError.message` may allocate; {each_pass}"),
+        format!("hint: {path}:21:30: allocates: the call to `NetError.message` may allocate; {each_pass}"),
+        format!("hint: {path}:8:16: allocates: this f-string may allocate; {from_main}"),
+        format!("hint: {path}:9:17: allocates: this closure may allocate; {from_main}"),
+        format!("hint: {path}:13:16: allocates: this f-string may allocate; {from_main}"),
+    ];
+    assert_eq!(hints, said, "{shown}");
 }
 
 /// `fennec fix` makes the fixes of what `fennec check` refuses, the same-typed arguments side by
@@ -3829,13 +3837,25 @@ fn init_in_an_existing_project_only_touches_the_block() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// `fennec new` makes a kit that runs, passes its test, and passes `fennec lint` and
+/// `fennec fmt --check`, as the `AGENTS.md` it writes says a change has to. It says how to test
+/// it, and writes a `.gitignore` for the program a build makes. A name with `-` makes the folder
+/// as given and the kit as `fennec init` names one, saying so (#3004).
 #[test]
 fn new_makes_a_kit_that_runs_and_passes_its_tests() {
     let dir = scratch("new").unwrap();
     let made = fennec_in(&dir, &["new", "star_fox"], "").unwrap();
     assert!(made.status.success(), "{}", text(&made.stderr));
     assert!(text(&made.stdout).contains("star_fox"));
+    assert!(text(&made.stdout).contains("test it with: fennec test"), "{}", text(&made.stdout));
     let kit = dir.join("star_fox");
+    let ignored = std::fs::read_to_string(kit.join(".gitignore")).unwrap();
+    assert!(ignored.lines().any(|line| line == "/star_fox"), "{ignored}");
+    assert!(ignored.lines().any(|line| line == "/star_fox.exe"), "{ignored}");
+    for args in [&["lint", "."][..], &["fmt", "--check", "."]] {
+        let clean = fennec_in(&kit, args, "").unwrap();
+        assert!(clean.status.success(), "{args:?}: {}{}", text(&clean.stdout), text(&clean.stderr));
+    }
     let manifest = std::fs::read_to_string(kit.join("kit.toml")).unwrap();
     assert!(manifest.contains("name = \"star_fox\""), "{manifest}");
     assert!(manifest.contains(&format!("fennec = \"{}\"", env!("CARGO_PKG_VERSION"))), "{manifest}");
@@ -3850,11 +3870,45 @@ fn new_makes_a_kit_that_runs_and_passes_its_tests() {
     let again = fennec_in(&dir, &["new", "star_fox"], "").unwrap();
     assert_eq!(again.status.code(), Some(1));
     assert!(text(&again.stderr).contains("already exists"));
-    for bad_name in ["Star_Fox", "star-fox", "9lives", ""] {
+    let dashed = fennec_in(&dir, &["new", "my-game"], "").unwrap();
+    assert!(dashed.status.success(), "{}", text(&dashed.stderr));
+    let said = text(&dashed.stdout);
+    assert!(said.contains("made the kit `my_game` in my-game"), "{said}");
+    assert!(said.contains("with `_` where the folder's has `-`"), "{said}");
+    let game = dir.join("my-game");
+    let manifest = std::fs::read_to_string(game.join("kit.toml")).unwrap();
+    assert!(manifest.contains("name = \"my_game\""), "{manifest}");
+    let run = fennec_in(&game, &["run"], "").unwrap();
+    assert_eq!(text(&run.stdout), "Hello from my_game!\n", "{}", text(&run.stderr));
+    for bad_name in ["9lives", "", "my game"] {
         let bad = fennec_in(&dir, &["new", bad_name], "").unwrap();
         assert_eq!(bad.status.code(), Some(1), "{bad_name:?}");
         assert!(text(&bad.stderr).contains("can't name a kit"), "{bad_name:?}");
     }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// A kit can't be named `src`: its code is in its folder `src`, where `fennec build` would write
+/// the program named after the kit, and the `.gitignore` `new` writes, naming the program, would
+/// leave the code out of git. `new` and `init` both refuse it, saying why, and write nothing (#3004).
+#[test]
+fn new_and_init_refuse_src_as_a_kits_name() {
+    let dir = scratch("new-src").unwrap();
+    let made = fennec_in(&dir, &["new", "src"], "").unwrap();
+    let said = text(&made.stderr);
+    assert_eq!(made.status.code(), Some(1), "{said}");
+    assert!(said.contains("`src` can't name a kit: a kit's code is in its folder `src`"), "{said}");
+    assert!(!dir.join("src").exists(), "nothing's made");
+    let folder = dir.join("Src");
+    std::fs::create_dir_all(&folder).unwrap();
+    let made = fennec_in(&folder, &["init"], "").unwrap();
+    let said = text(&made.stderr);
+    assert_eq!(made.status.code(), Some(1), "{said}");
+    assert!(
+        said.contains("the folder `Src` can't name a kit: a kit's code is in its folder `src`"),
+        "{said}"
+    );
+    assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 0, "nothing's written");
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -4760,6 +4814,36 @@ fn a_fennec_folder_in_the_temp_folder_starts_no_daemon() {
     assert!(started.status.success(), "{}", text(&started.stderr));
     let status = text(&with_daemon(&kit, &home, DAEMON_IDLE, &["daemon", "status"]).unwrap().stdout);
     assert!(status.starts_with("running:"), "{status}");
+    with_daemon(&kit, &home, DAEMON_IDLE, &["daemon", "stop"]).unwrap();
+    assert!(stops(&kit, &home), "the daemon didn't stop");
+}
+
+/// The build daemon serves every later build, so a program nested a million deep, which ran the
+/// parser out of stack, gets the error and leaves it serving: the next build runs in it.
+#[cfg(unix)]
+#[test]
+fn a_program_nested_too_deep_leaves_the_build_daemon_serving() {
+    let (_folder, kit, home) = small_kit("nested-daemon").unwrap();
+    let _stopped = DaemonsStopped { home: &home };
+    let manifest =
+        format!("name = \"demo\"\nversion = \"0.1.0\"\nfennec = \"{}\"\n", env!("CARGO_PKG_VERSION"));
+    std::fs::write(kit.join("kit.toml"), manifest).unwrap();
+    let main = kit.join("src/main.fen");
+    let deep = format!(
+        "def main(stdout: Stdout):\n    stdout.print({}1{})\n",
+        "(".repeat(1_000_000),
+        ")".repeat(1_000_000)
+    );
+    std::fs::write(&main, deep).unwrap();
+    let refused = with_daemon(&kit, &home, DAEMON_IDLE, &["run"]).unwrap();
+    assert!(refused.status.code().is_some_and(|code| code != 0), "{}", text(&refused.stderr));
+    assert!(text(&refused.stderr).contains("this nests more than 1000 deep"), "{}", text(&refused.stderr));
+    std::fs::write(&main, "def main(stdout: Stdout):\n    stdout.print(1)\n").unwrap();
+    let ran = with_daemon(&kit, &home, DAEMON_IDLE, &["run"]).unwrap();
+    assert!(ran.status.success(), "{}", text(&ran.stderr));
+    assert_eq!(text(&ran.stdout), "1\n");
+    let status = text(&with_daemon(&kit, &home, DAEMON_IDLE, &["daemon", "status"]).unwrap().stdout);
+    assert!(status.contains("2 requests served"), "both builds didn't run in one daemon: {status}");
     with_daemon(&kit, &home, DAEMON_IDLE, &["daemon", "stop"]).unwrap();
     assert!(stops(&kit, &home), "the daemon didn't stop");
 }
@@ -8076,10 +8160,13 @@ fn a_build_the_daemon_finds_wrong_later_is_taken_back() {
 /// while no cleanup has taken anything. Gone anyway, as deleted by hand, the link finds that and
 /// the build writes every unit again, saying so. A cleanup that took anything is counted, and
 /// the next build looks for every object again, writing only the units whose objects are gone.
+/// Only the daemon that made the last build knows its objects: one started since looks for every
+/// one, as after a cleanup. So one daemon serves every build here, and the test says so if not.
 #[cfg(unix)]
 #[test]
 fn a_daemon_build_knows_its_objects_till_a_cleanup_takes_any() {
     let (folder, kit, home) = small_kit("known-objects").unwrap();
+    let _stopped = DaemonsStopped { home: &home };
     let manifest =
         format!("name = \"demo\"\nversion = \"0.1.0\"\nfennec = \"{}\"\n", env!("CARGO_PKG_VERSION"));
     std::fs::write(kit.join("kit.toml"), manifest).unwrap();
@@ -8090,11 +8177,11 @@ fn a_daemon_build_knows_its_objects_till_a_cleanup_takes_any() {
         );
         std::fs::write(kit.join("src/main.fen"), source).unwrap();
         let mut command = crate::executables::fennec_command();
-        command.args(["run", "."]).current_dir(&kit).env("FENNEC_HOME", &home);
-        command.env("FENNEC_DAEMON_IDLE", "30").env_remove("CI").env_remove("FENNEC_NO_DAEMON");
-        // A test's own daemons, which start for a Fennec folder in the temp folder.
-        command.env("FENNEC_DAEMONS", crate::executables::daemons_of(&home));
-        let ran = command.output().unwrap();
+        let ran = daemons_may_serve(&mut command, &home, DAEMON_IDLE)
+            .args(["run", "."])
+            .current_dir(&kit)
+            .output()
+            .unwrap();
         assert_eq!(ran.status.code(), Some(0), "{}", text(&ran.stderr));
         assert!(text(&ran.stdout).ends_with(&format!("6\n{printed}\n")), "{}", text(&ran.stdout));
         text(&ran.stderr)
@@ -8120,7 +8207,23 @@ fn a_daemon_build_knows_its_objects_till_a_cleanup_takes_any() {
         (found, root)
     };
     let said = "wrote every function again";
+    // The daemon serving, and how many requests it has served, as `fennec daemon status` says.
+    let serving = || {
+        let status = text(&with_daemon(&kit, &home, DAEMON_IDLE, &["daemon", "status"]).unwrap().stdout);
+        let process = status
+            .split_once("process ")
+            .and_then(|(_, rest)| rest.split_once(','))
+            .map(|(id, _)| id.to_owned());
+        (process, status)
+    };
     build(1);
+    // A daemon that has served one request goes after a minute with nothing to do, whatever
+    // `FENNEC_DAEMON_IDLE` says: under two gates, the one that made the first build went before
+    // the second, at 30 seconds, and the one started then didn't know the objects. A second
+    // request has it wait `DAEMON_IDLE`.
+    with_daemon(&kit, &home, DAEMON_IDLE, &["dev", "changes"]).unwrap();
+    let (first, status) = serving();
+    assert!(first.is_some() && status.contains("2 requests served"), "{status}");
     // Gone by hand, with no cleanup counted: the link finds it, and every unit is written again.
     let (gone, root) = objects();
     assert!(!gone.is_empty(), "no objects in the cache");
@@ -8128,6 +8231,8 @@ fn a_daemon_build_knows_its_objects_till_a_cleanup_takes_any() {
         std::fs::remove_file(object).unwrap();
     }
     let stderr = build(2);
+    let (second, status) = serving();
+    assert_eq!(second, first, "the daemon that made the first build went before the second: {status}");
     assert!(stderr.contains(said), "{stderr}");
     // Gone with a cleanup counted: every object is looked for, and only the missing ones written.
     let (gone, _) = objects();
@@ -8140,7 +8245,7 @@ fn a_daemon_build_knows_its_objects_till_a_cleanup_takes_any() {
     std::fs::write(root.join("removals"), next.to_string()).unwrap();
     let stderr = build(3);
     assert!(!stderr.contains(said), "{stderr}");
-    with_daemon(&kit, &home, "30", &["daemon", "stop"]).unwrap();
+    with_daemon(&kit, &home, DAEMON_IDLE, &["daemon", "stop"]).unwrap();
     assert!(stops(&kit, &home), "the daemon didn't stop");
     std::fs::remove_dir_all(folder.join("kit")).unwrap();
 }
@@ -8179,7 +8284,7 @@ fn with_picked_checking(
     std::fs::write(kit.join("src/main.fen"), source)?;
     let mut command = crate::executables::fennec_command();
     command.args(args).current_dir(kit).env("FENNEC_HOME", home);
-    command.env("FENNEC_DAEMON_IDLE", "30").env("FENNEC_CHECK_WHOLE", "0");
+    command.env("FENNEC_DAEMON_IDLE", DAEMON_IDLE).env("FENNEC_CHECK_WHOLE", "0");
     command.env("FENNEC_KEPT_ANALYSIS_RULE_OFF", "ranges").env_remove("CI").env_remove("FENNEC_NO_DAEMON");
     command.env("FENNEC_DAEMONS", crate::executables::daemons_of(home));
     if checking {
@@ -8231,7 +8336,7 @@ fn a_kept_analysis_found_wrong_after_the_build_is_reported_and_let_go_of() {
     // `picked`'s analysis, kept for 2, is used for -2: the check after the build finds it, even
     // with the daemon stopped at once.
     assert_eq!(with_picked(&kit, &home, &build, -2).unwrap().0, Some(0));
-    with_daemon(&kit, &home, "30", &["daemon", "stop"]).unwrap();
+    with_daemon(&kit, &home, DAEMON_IDLE, &["daemon", "stop"]).unwrap();
     assert!(stops(&kit, &home), "the daemon didn't stop");
     assert!(kept_analysis_reported(&home, false), "the daemon ended without checking the build");
     // A release build of the same files, in a new daemon, says so.

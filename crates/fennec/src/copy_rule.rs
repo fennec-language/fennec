@@ -17,7 +17,6 @@ fn positional(module: &Module, sources: &Sources) -> Vec<Diagnostic> {
 pub(crate) fn implicit_copies(
     module: &Module,
     signatures: &fennec_check::Signatures,
-    sources: &Sources,
     positional: Vec<Diagnostic>,
 ) -> Vec<Diagnostic> {
     let mut problems = positional;
@@ -173,7 +172,7 @@ pub(crate) fn check_to_run(
 ) -> Result<fennec_check::Signatures, Vec<Diagnostic>> {
     let written = positional(module, sources);
     let signatures = baked(module, fennec_check::check_to_run)?;
-    let copies = implicit_copies(module, &signatures, sources, written);
+    let copies = implicit_copies(module, &signatures, written);
     if copies.is_empty() { Ok(signatures) } else { Err(copies) }
 }
 
@@ -185,7 +184,7 @@ pub(crate) fn check_rules(
 ) -> Result<fennec_check::Signatures, Vec<Diagnostic>> {
     let written = positional(module, sources);
     let signatures = fennec_check::check_to_run(module)?;
-    let copies = implicit_copies(module, &signatures, sources, written);
+    let copies = implicit_copies(module, &signatures, written);
     if copies.is_empty() { Ok(signatures) } else { Err(copies) }
 }
 
@@ -198,7 +197,7 @@ pub(crate) fn check_rules_to_build(
 ) -> Result<Option<fennec_check::Signatures>, Vec<Diagnostic>> {
     let written = positional(module, sources);
     let (signatures, as_left) = crate::kept::check_to_build(module, sources)?;
-    let copies = implicit_copies(module, &signatures, sources, written);
+    let copies = implicit_copies(module, &signatures, written);
     if copies.is_empty() { Ok(as_left.then_some(signatures)) } else { Err(copies) }
 }
 

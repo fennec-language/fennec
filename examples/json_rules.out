@@ -1,1 +1,1 @@
-in `units[0]`, Unit.health breaks its `where` rule
+in `units[0]`, Unit.health is -1, which breaks its `where` rule `health >= 0`, at line 1, column 12

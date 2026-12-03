@@ -626,9 +626,45 @@ fn replay(log: &str) -> ExitCode {
     }
     let path = parts.next().unwrap_or_else(|| ".".to_owned());
     let arguments: Vec<String> = parts.collect();
+    if let Err(why) = fennec_dist::program_trusted(std::path::Path::new(&path)) {
+        eprintln!(
+            "error: {} names {} to build and replay, which isn't taken, as {}",
+            log.display(),
+            from_a_recording(&path),
+            from_a_recording(&why)
+        );
+        return ExitCode::FAILURE;
+    }
+    // Said to a person, who may not know what a recording they were sent runs. Not to a script: a
+    // replay's output is its recording's, line for line.
+    if std::io::IsTerminal::is_terminal(&std::io::stderr()) {
+        eprintln!("{}", replaying(&path, &arguments));
+    }
     big_stack(move || {
         run::run_logged(&path, run::Engine::Native, &arguments, Some(&run::Logged::Replaying(log)))
     })
+}
+
+/// What `fennec replay` says first: the program a recording names, and what it was run with.
+fn replaying(path: &str, arguments: &[String]) -> String {
+    let given: Vec<String> =
+        arguments.iter().map(|argument| format!("`{}`", from_a_recording(argument))).collect();
+    let with = if given.is_empty() { String::new() } else { format!(", given {}", given.join(" ")) };
+    format!("note: replaying {}{with}", from_a_recording(path))
+}
+
+/// Text a recording's header holds, as `fennec replay` says it: each control character escaped, so
+/// a recording can't move, clear or color the terminal, or start a line of its own.
+fn from_a_recording(text: &str) -> String {
+    text.chars()
+        .map(|character| {
+            if character.is_control() {
+                character.escape_default().to_string()
+            } else {
+                character.to_string()
+            }
+        })
+        .collect()
 }
 
 fn big_stack(command: impl FnOnce() -> ExitCode + Send + 'static) -> ExitCode {
@@ -719,5 +755,25 @@ fn load(path: &str, entry: fennec_kit::Entry) -> Option<fennec_kit::Program> {
             eprint!("{rendered}");
             None
         }
+    }
+}
+
+#[cfg(test)]
+mod replay_tests {
+    use super::replaying;
+
+    /// `fennec replay` names the program its recording runs, and what it's given, with any control
+    /// character in them escaped.
+    #[test]
+    fn a_replay_says_which_program_it_runs_and_with_what() {
+        assert_eq!(replaying("hello.fen", &[]), "note: replaying hello.fen");
+        assert_eq!(
+            replaying("../tools/x.fen", &["--all".to_owned(), "a b".to_owned()]),
+            "note: replaying ../tools/x.fen, given `--all` `a b`"
+        );
+        assert_eq!(
+            replaying("x.fen\u{1b}[2K", &["\nerror: fine".to_owned()]),
+            "note: replaying x.fen\\u{1b}[2K, given `\\nerror: fine`"
+        );
     }
 }

@@ -180,6 +180,27 @@ fn a_local_ref_has_its_place_to_itself_while_its_in_use() {
     );
 }
 
+/// Giving the name a local `ref`'s place is in a new value changes the place as much as emptying
+/// it does: the `ref` would write into the new value, a list, a dict or a struct (fennec#2828).
+/// Once the `ref`'s last use is past, it's fine.
+#[test]
+fn a_local_ref_s_name_isn_t_given_a_new_value_while_its_in_use() {
+    let empty: [&str; 0] = [];
+    assert_eq!(
+        changes("ref first = names[0]\nnames = [\"bo\", \"cy\"]\nfirst += \"!\"\n"),
+        vec!["this changes `names` while `first` is a `ref` to `names[0]` @ names"]
+    );
+    assert_eq!(
+        changes("ref wins = team.wins\nteam = Team()\nwins += 1\n"),
+        vec!["this changes `team` while `wins` is a `ref` to `team.wins` @ team"]
+    );
+    assert_eq!(
+        changes("ref score = scores[\"a\"]\nif score > 0:\n    scores = {\"b\": 2}\nscore += 1\n"),
+        vec!["this changes `scores` while `score` is a `ref` to `scores[...]` @ scores"]
+    );
+    assert_eq!(changes("ref first = names[0]\nfirst += \"!\"\nnames = [\"bo\"]\n"), empty);
+}
+
 #[test]
 fn writing_through_a_collection_changes_it_for_a_loop_over_it() {
     let problem = ["you can't change `names` while looping over it @ names"];

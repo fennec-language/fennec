@@ -1,7 +1,8 @@
 error: an `assert` takes no message after a `,`
- --> examples/errors/assert_message.fen:3:21
+ --> examples/errors/assert_message.fen:6:31
   |
-3 |     assert count > 0, "count must be positive"
-  |                     ^
+6 |     assert doubled(count) == 6, "doubling should double"
+  |                               ^
   |
   = help: take out the `,` and the message: a failed `assert` shows its line and the values in it, and a `#` comment above it can say why
+  = change: take out the `,` and the message

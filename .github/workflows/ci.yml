@@ -729,6 +729,8 @@ jobs:
         run: .github/scripts/ok-needs.sh
       - name: Floors hold each nightly step to the least it does
         run: .github/scripts/test-floor.sh
+      - name: Holding the tests' programs to the oracle, with an oracle standing in
+        run: .github/scripts/test-oracle-programs.sh
       - name: A canary passes only when its step went red and kept what it found
         run: .github/scripts/test-canary.sh
       - name: The landing hook and helper, on a throwaway repository

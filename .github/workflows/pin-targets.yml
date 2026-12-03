@@ -1,7 +1,7 @@
 # Measures the benchmark suite's targets from the kernels' twins, once per architecture, and what
 # one call of each operation in bench/ops costs. Everyday runs only read them. Run this when a
 # kernel's work or a twin changes, or an operation's cost moves, then copy each file this prints
-# into bench/targets/, the unchecked ones too, and bench/ops/.
+# into bench/targets/, the unchecked ones and those on the system's allocator too, and bench/ops/.
 name: Pin benchmark targets
 
 on:
@@ -41,7 +41,7 @@ jobs:
         run: |
           # Each file between lines naming where it begins and ends, so copying one never takes the
           # next file's lines with it.
-          for file in bench/targets/*.txt bench/targets/unchecked/*.txt bench/ops/*.txt; do
+          for file in bench/targets/*.txt bench/targets/unchecked/*.txt bench/targets/system/*.txt bench/ops/*.txt; do
             echo "== $file"
             echo "----- begin $file -----"
             cat "$file"

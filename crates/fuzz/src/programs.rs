@@ -55,6 +55,42 @@ pub(crate) struct OracleShare {
     /// The programs the oracle itself stopped on, or that didn't check, each of which is a bug: the
     /// oracle's own, or the generator's, which writes only programs that check.
     pub(crate) broken: Vec<String>,
+    /// Each form the programs used, with how many used it and how many of those the oracle ran.
+    forms: std::collections::BTreeMap<String, (usize, usize)>,
+}
+
+/// The forms a program is made of: each name its tree is written with, as `Append`, `Summing` or
+/// `Shape`, read from the tree's `Debug`, so a form the generator learns is counted with no list to
+/// keep. A name inside a string the program holds isn't one, nor are `Some` and `None`.
+fn forms(program: &ast::Program) -> std::collections::BTreeSet<String> {
+    let shown = format!("{program:?}");
+    let mut forms = std::collections::BTreeSet::new();
+    let mut chars = shown.chars().peekable();
+    let mut word = String::new();
+    while let Some(c) = chars.next() {
+        if c == '"' {
+            // A string's text, its escapes stepped over.
+            while let Some(inner) = chars.next() {
+                match inner {
+                    '\\' => {
+                        chars.next();
+                    }
+                    '"' => break,
+                    _ => {}
+                }
+            }
+        } else if c.is_ascii_alphanumeric() || c == '_' {
+            word.push(c);
+            continue;
+        }
+        if word.starts_with(|first: char| first.is_ascii_uppercase())
+            && !matches!(word.as_str(), "Some" | "None")
+        {
+            forms.insert(std::mem::take(&mut word));
+        }
+        word.clear();
+    }
+    forms
 }
 
 /// Runs the program each input writes through the oracle alone, and counts how many it ran and
@@ -62,20 +98,51 @@ pub(crate) struct OracleShare {
 pub(crate) fn oracle_share(inputs: impl IntoIterator<Item = Vec<u8>>) -> OracleShare {
     let mut share = OracleShare::default();
     for input in inputs {
-        let outcome = fennec_oracle::run_source(&written(&input), "programs.fen");
+        let program = generate::program(&input);
+        let outcome = fennec_oracle::run_source(&source::source(&program), "programs.fen");
         share.programs += 1;
-        match outcome.ended {
+        let ran = match outcome.ended {
             fennec_oracle::Ended::Unsupported(why) | fennec_oracle::Ended::PastBudget(why) => {
                 let first = why.lines().next().unwrap_or_default();
                 let kind: String = first.chars().filter(|c| !c.is_ascii_digit()).collect();
                 *share.refused.entry(kind).or_default() += 1;
+                false
             }
-            fennec_oracle::Ended::Exited(_) | fennec_oracle::Ended::Stopped(_) => share.ran += 1,
-            fennec_oracle::Ended::Invalid(why) => share.broken.push(format!("it doesn't check: {why}")),
-            fennec_oracle::Ended::OracleStopped => share.broken.push("the oracle itself stopped".to_owned()),
+            fennec_oracle::Ended::Exited(_) | fennec_oracle::Ended::Stopped(_) => true,
+            fennec_oracle::Ended::Invalid(why) => {
+                share.broken.push(format!("it doesn't check: {why}"));
+                false
+            }
+            fennec_oracle::Ended::OracleStopped => {
+                share.broken.push("the oracle itself stopped".to_owned());
+                false
+            }
+        };
+        share.ran += usize::from(ran);
+        for form in forms(&program) {
+            let (used, compared) = share.forms.entry(form).or_default();
+            *used += 1;
+            *compared += usize::from(ran);
         }
     }
     share
+}
+
+impl OracleShare {
+    /// How many forms the programs used.
+    pub(crate) fn forms_used(&self) -> usize {
+        self.forms.len()
+    }
+
+    /// The forms used only in programs the oracle refused, each with how many used it: what the
+    /// builds weren't held to the oracle on at all.
+    pub(crate) fn uncompared_forms(&self) -> Vec<(&str, usize)> {
+        self.forms
+            .iter()
+            .filter(|(_, (_, compared))| *compared == 0)
+            .map(|(form, (used, _))| (form.as_str(), *used))
+            .collect()
+    }
 }
 
 impl std::fmt::Display for OracleShare {
@@ -273,7 +340,27 @@ fn agrees_with_the_evaluators(
 
 #[cfg(test)]
 mod tests {
-    use super::{eval, generate, source};
+    use super::{eval, forms, generate, source};
+
+    /// A program's forms are the names its tree is written with, once each, and never a word in a
+    /// string it holds, an escaped quote in that string included, nor `Some` or `None`.
+    #[test]
+    fn a_programs_forms_are_its_trees_names() {
+        let program = super::ast::Program {
+            body: vec![
+                super::ast::Stmt::Let {
+                    name: "said".to_owned(),
+                    value: super::ast::Expr::Str("Hidden \"Quoted\" Words".to_owned()),
+                    changeable: false,
+                },
+                super::ast::Stmt::Append("held".to_owned(), super::ast::Expr::Int(1)),
+                super::ast::Stmt::Append("held".to_owned(), super::ast::Expr::Int(2)),
+            ],
+            threadless: true,
+        };
+        let found: Vec<String> = forms(&program).into_iter().collect();
+        assert_eq!(found, ["Append", "Int", "Let", "Program", "Str"]);
+    }
 
     /// The evaluator is sure what nearly every program does, or the comparison with it would say
     /// little: it's unsure only where the language doesn't promise an outcome.

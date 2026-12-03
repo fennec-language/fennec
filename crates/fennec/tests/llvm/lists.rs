@@ -330,6 +330,58 @@ def main(stdout: Stdout):
     return
 "#;
 
+/// `reverse=` sorts high to low as Python's does, keeping items that tie in the order they were
+/// in: by themselves and by a key, a copy and in place, given as written or known only as it
+/// runs, of a set, a dict's keys and a str's characters, and in place in a struct's field.
+#[test]
+fn sorting_in_reverse_keeps_ties_in_order_as_python_does() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    prints_in_both_builds(
+        "sort_reverse",
+        r#"struct Board:
+    scores: list[int]
+
+def main(stdout: Stdout):
+    scores = [3, 1, 2, 3, 0]
+    stdout.print(sorted(scores, reverse=True), sorted(scores, reverse=False))
+    names = ["bo", "al", "cy", "al"]
+    stdout.print(sorted(names, reverse=True))
+    words = ["aa", "b", "cc", "d", "eee"]
+    stdout.print(sorted(words, key=(word) => len(word), reverse=True))
+    mut kept = words
+    kept.sort(key=(word) => len(word), reverse=True)
+    stdout.print(kept)
+    mut numbers = [2.5, -1.0, 2.5, 9.0]
+    numbers.sort(reverse=True)
+    stdout.print(numbers)
+    for high_first in [True, False]:
+        stdout.print(sorted(words, key=(word) => len(word), reverse=high_first))
+        mut again = [5, 3, 8]
+        again.sort(reverse=high_first)
+        stdout.print(again)
+    stdout.print(sorted({3, 1, 2}, reverse=True), sorted({"b": 1, "a": 2}, reverse=True), sorted("fox", reverse=True))
+    mut board = Board(scores=[1, 3, 2])
+    board.scores.sort(reverse=True)
+    stdout.print(board.scores)
+    stdout.print(sorted(list[int](), reverse=True), sorted([7], reverse=True))
+"#,
+        "[3, 3, 2, 1, 0] [0, 1, 2, 3, 3]\n\
+         [\"cy\", \"bo\", \"al\", \"al\"]\n\
+         [\"eee\", \"aa\", \"cc\", \"b\", \"d\"]\n\
+         [\"eee\", \"aa\", \"cc\", \"b\", \"d\"]\n\
+         [9.0, 2.5, 2.5, -1.0]\n\
+         [\"eee\", \"aa\", \"cc\", \"b\", \"d\"]\n\
+         [8, 5, 3]\n\
+         [\"b\", \"d\", \"aa\", \"cc\", \"eee\"]\n\
+         [3, 5, 8]\n\
+         [3, 2, 1] [\"b\", \"a\"] [\"x\", \"o\", \"f\"]\n\
+         [3, 2, 1]\n\
+         [] [7]\n",
+    )
+}
+
 /// `sorted` of a type with its own `<` sorts by it: stable, so items `<` says are
 /// neither before nor after keep their order, and the standard library's `Uuid` too.
 #[test]

@@ -532,7 +532,7 @@ impl FnCx<'_> {
         }
         for ((held, ty), item) in names.iter().zip(types).zip(&items) {
             let origin = if self.checker.program.takes_lock(&ty) { Origin::Locked } else { Origin::Local };
-            self.declare_with_name(held, ty, origin, body);
+            self.declare_with_name((held, item), ty, origin, body);
             self.note_to_every(&held.name, item);
         }
         let flow = self.stmts(body, used);
@@ -544,8 +544,30 @@ impl FnCx<'_> {
 
     /// A `with` block's name for what it opens, of type `ty`. What a source lends is the block's
     /// to use, `ref self` methods included: it only can't leave the block (see `lent.rs`).
-    fn declare_with_name(&mut self, held: &WithName, ty: Type, origin: Origin, body: &[Stmt]) {
+    fn declare_with_name(
+        &mut self,
+        (held, value): (&WithName, &Expr),
+        ty: Type,
+        origin: Origin,
+        body: &[Stmt],
+    ) {
         let lends = crate::lend::lent(&ty).is_some();
+        // A source that can fail, as `launch(...)` with no `?`, lends through its result.
+        let lends_through = match self.checker.settled(&ty) {
+            Type::Result(value, _) => crate::lend::lent(&value).is_some(),
+            _ => false,
+        };
+        // A `shared` value given to a `with` is refused as one already: it's reached with `lock`.
+        let shared = self.checker.program.is_shared(&self.checker.settled(&ty));
+        if !lends
+            && !lends_through
+            && !shared
+            && origin != Origin::Locked
+            && self.checker.settled(&ty).is_known()
+        {
+            let settled = self.checker.settled(&ty);
+            self.error(crate::messages::with_takes_a_source((&held.name, value), &settled));
+        }
         let ty = self.lent_to(ty, body);
         self.declare_as(&held.name, ty.clone(), held.is_mut || lends, origin, held.span);
         if lends {

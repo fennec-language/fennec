@@ -232,6 +232,14 @@ error StoreError:
     Missing(hash: str)
     Unreadable(path: str)
 
+    ## What went wrong, in words for whoever ran Hoard.
+    def message(self) -> str:
+        match self:
+            case .Missing(hash):
+                return f"nothing is saved under {hash}"
+            case .Unreadable(path):
+                return f"can't read {path}"
+
 ## The hash that names `data`: the same bytes always give the same name.
 def name_of(data: bytes) -> str:
     return blake3(data)
@@ -255,6 +263,7 @@ def load(fs: Fs, hash: str) -> bytes fails StoreError:
 ```
 
 - `error StoreError:` lists the ways it can fail, each with the data a caller needs.
+- `def message(self) -> str` gives a failure its words, for whoever runs the program. Printing a failure, or `{why}` in an f-string, gives them, and so does `why.message()`, and a failure out of `main` leads with them. An error without one prints as it's written, as `StoreError.Missing(hash="ab12")`, which is for you rather than your users. Every error in `std` has words, as `IoError`'s "nothing is at `notes.txt`".
 - `?` passes a failure up to the caller. It's only for failures, and a function using it must say `fails`, but for `main`: a failure out of `main` is printed to stderr and exits with code 1, so its `fails` may be left out, as the server's `main` below does.
 - `fail .Missing(hash)` leaves with a failure of your own.
 - `except why:` handles a failure in a block, and `case` arms right under it handle each case. A `fail` inside it carries the failure it replaces along as a note, which counts as using `why`. There's no `Ok`, `Err` or `Result`: a failure is always handled at the call.
@@ -349,7 +358,6 @@ def hash_of(index: shared dict[str, Entry], path: str) -> str?:
     lock index as entries:
         found = entries.get(path) else return None
         return found.hash
-    return None
 ```
 
 - `lock x as s:` reads, and `lock x as ref s:` changes. Any way out of the block releases it.
@@ -559,6 +567,38 @@ def main(stdout: Stdout) fails Crashed | Closed | Timeout:
 ```
 
 When the block ends, the task's inbox closes, the task sums what it was sent and prints `10`, and only then does `after` print. `stop_after=1s` is how long the block's end waits for the task: past it, every wait the task is in is cut short and the task ends quietly. Without it, the block waits as long as the task runs, so a task that never returns, like a server, holds the block for good. Channels are always bounded, so `send` waits when the task falls behind.
+
+Several tasks go in one `with`, and each takes work from its own inbox. Their answers come back on a channel of your own, made with `channel` from `std.concurrent`:
+
+```fennec
+from std.concurrent import Closed, Crashed, Inbox, Sender, channel
+
+def squares(inbox: Inbox[int], answers: Sender[int]) fails Closed:
+    for number in inbox:
+        answers.send(number * number)?
+
+def main(stdout: Stdout) fails Crashed | Closed:
+    numbers = [1, 2, 3, 4, 5, 6]
+    with channel[int](size=len(numbers)) as answers:
+        with launch((inbox) => squares(inbox, answers.sender())?)? as left, launch(
+            (inbox) => squares(inbox, answers.sender())?,
+        )? as right:
+            for number in numbers:
+                if number % 2 == 0:
+                    left.send(number)?
+                else:
+                    right.send(number)?
+        mut total = 0
+        for _ in numbers:
+            total += answers.receive() else 0
+        stdout.print(total)
+```
+
+- A channel closes when its `with` block ends, and there's no `close()`. A task's inbox closes when its `with launch` block ends, so a `for` over it ends there, and that's how the workers above stop. A task looping over a channel made outside its block would wait for good, so give each task its own inbox, or send it a message that means stop.
+- `receive()` gives the next message, or `None` once the channel is closed and empty, as `job = jobs.receive() else break`. `send_within(message, d)` and `receive_within(d)` give up after `d` with `Timeout`.
+- `answers.sender()` and `answers.inbox()` hand one end of a channel to a task, typed `Sender[T]` and `Inbox[T]`.
+- A task's inbox holds 16 messages unless `inbox_size=` says otherwise, as `launch(..., inbox_size=256)`.
+- The tasks of one `with` end innermost first, and the block's `?` covers each.
 
 ## Hashing
 

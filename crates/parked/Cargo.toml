@@ -10,6 +10,7 @@ publish.workspace = true
 
 [dependencies]
 corosensei.workspace = true
+psm.workspace = true
 
 [features]
 # Tells AddressSanitizer when a task's stack is switched, for the sanitizer runs.

@@ -4,4 +4,4 @@ error: this might be None
 12 |     stdout.print(find("Vex").greet())
    |                  ^^^^^^^^^^^
    |
-   = help: end the chain with `else` and a default, like `x.name else ""`, or check with `if x is None:` first
+   = help: end the chain with `else` and a default, or check with `if ... is None:` first

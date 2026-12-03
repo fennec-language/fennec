@@ -54,7 +54,7 @@ fn truthiness_hints_say_what_to_write() {
         helps(program),
         [
             "Fennec has no truthiness: write `len(x) > 0`",
-            "Fennec has no truthiness: write `x is None` or `x is not None`",
+            "Fennec has no truthiness: write `maybe is not None`",
             "Fennec has no truthiness: compare explicitly, like `count > 0`",
             "Fennec has no truthiness: compare explicitly, like `len(items) == 0`",
         ]

@@ -4,4 +4,4 @@ error: Fennec doesn't have `finally`
 6 |     finally:
   |     ^^^^^^^
   |
-  = help: a failure is handled at the call: pass it up with `?`, or put `except` after the call, as `x = f() except why:`
+  = help: a failure is handled at the call: pass it up with `?`, or put `except` after the call, as `x = f() except why:` with a block that uses `why`

@@ -440,5 +440,5 @@ fn only_the_value_a_function_ends_with_is_checked_against_its_return_type() {
             x = risky(n)?
             return risky(x)?
     ";
-    assert_eq!(problems(program), ["this is the result of something that can fail @ risky(n)"]);
+    assert_eq!(problems(program), ["this can fail, but `c` doesn't say it `fails` @ risky(n)"]);
 }

@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::measure::{Overflow, Program};
+use crate::measure::{Allocator, Overflow, Program};
 
 /// One program the suite measures.
 pub(crate) struct Kernel {
@@ -113,10 +113,15 @@ impl Kernel {
     }
 
     /// Its twin, built if it needs to be.
-    pub(crate) fn twin(&self, fennec: &Path, out_dir: &Path, checks: Overflow) -> Result<Program, String> {
+    pub(crate) fn twin(
+        &self,
+        fennec: &Path,
+        out_dir: &Path,
+        (checks, allocator): (Overflow, Allocator),
+    ) -> Result<Program, String> {
         match &self.twin {
             Twin::Source(source) => {
-                let command = crate::measure::build_twin(source, out_dir, checks)?;
+                let command = crate::measure::build_twin(source, out_dir, checks, allocator)?;
                 Ok(Program { command, args: Vec::new(), stdin: None })
             }
             Twin::FrontEnd(corpus) => Ok(Program {

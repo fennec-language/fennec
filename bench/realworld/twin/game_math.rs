@@ -23,6 +23,10 @@ fn cloud(count: usize) -> Vec<DVec3> {
     points
 }
 
+// The allocator Fennec's programs use, so the two sides differ only in their own code (#2934).
+#[global_allocator]
+static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 fn main() {
     let points = cloud(50_000);
     let view = DMat4::look_at_rh(DVec3::new(0.0, 5.0, 30.0), DVec3::ZERO, DVec3::Y);

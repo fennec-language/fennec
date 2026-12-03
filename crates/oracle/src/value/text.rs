@@ -3,7 +3,20 @@
 //! time as on a short one, where counting through the characters each time made a program that
 //! indexes a long string over and over take time growing with its length times the indexes.
 
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
+
+/// How many bytes of text every `Text` alive holds, across every run in the process, which the
+/// oracle's budget on what it holds reads (`interp::MOST_TEXT`). Text is what a program can grow
+/// without end a step at a time, a megabyte a step, where each other kind of value takes a step an
+/// item. Runs side by side in one process, as tests are, count one another's text, which a budget
+/// far past what any of them holds leaves out of their answers.
+static LIVE: AtomicUsize = AtomicUsize::new(0);
+
+/// How many bytes of text are alive now.
+pub(crate) fn live_bytes() -> usize {
+    LIVE.load(Ordering::Relaxed)
+}
 
 /// How many characters apart the starts kept are: one in every 64, so what's kept is small beside
 /// the text, and finding a character from the start before it reads at most 63 more.
@@ -15,11 +28,17 @@ const STRIDE: usize = 64;
 #[derive(Clone, Default)]
 pub(crate) struct Text(Arc<Held>);
 
-/// What a `Text` holds.
+/// What a `Text` holds. Its bytes are counted in `LIVE` from when it's made until it's let go.
 #[derive(Default)]
 struct Held {
     text: String,
     chars: OnceLock<Chars>,
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        LIVE.fetch_sub(self.text.len(), Ordering::Relaxed);
+    }
 }
 
 /// What a `Text` has worked out about its characters.
@@ -38,7 +57,15 @@ impl Text {
 
     /// Its text, taken out when nothing else shares it.
     pub(crate) fn into_string(self) -> String {
-        Arc::try_unwrap(self.0).map_or_else(|shared| shared.text.clone(), |held| held.text)
+        Arc::try_unwrap(self.0).map_or_else(
+            |shared| shared.text.clone(),
+            |mut held| {
+                // Taken out, it's a `String` no `Text` counts any more.
+                let text = std::mem::take(&mut held.text);
+                LIVE.fetch_sub(text.len(), Ordering::Relaxed);
+                text
+            },
+        )
     }
 
     fn chars_known(&self) -> &Chars {
@@ -104,6 +131,7 @@ impl std::ops::Deref for Text {
 
 impl From<String> for Text {
     fn from(text: String) -> Text {
+        LIVE.fetch_add(text.len(), Ordering::Relaxed);
         Text(Arc::new(Held { text, chars: OnceLock::new() }))
     }
 }

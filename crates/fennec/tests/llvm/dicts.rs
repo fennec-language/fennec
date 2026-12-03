@@ -642,6 +642,44 @@ def main(stdout: Stdout, stdin: Stdin):
     Ok(())
 }
 
+/// A recorded run hashes with a fixed seed, but its keys made to collide under it go to the strong
+/// hash, whose key is random in the recording and in the replay alike. Keys go in the order they
+/// were added whatever they hash to, so the replay prints what the recording did.
+#[test]
+fn keys_made_to_collide_replay_as_they_ran_with_the_strong_hashs_key_random() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let dir = folder("colliding_replayed")?;
+    let program = dir.join("colliding.fen");
+    std::fs::write(
+        &program,
+        r#"def main(stdout: Stdout, stdin: Stdin):
+    mut seen: dict[int, int] = {}
+    mut order = 0
+    for line in stdin.lines():
+        seen[int.parse(line).expect("a number")] = order
+        order += 1
+    stdout.print(len(seen), sum(seen.values()))
+    stdout.print([key for key in seen][:5])
+    stdout.print([seen[key] for key in seen][-5:])
+"#,
+    )?;
+    let log = dir.join("colliding.log");
+    let recorded = crate::executables::fennec_command()
+        .args(["run", "--no-test", "--record", &log.to_string_lossy()])
+        .arg(&program)
+        .output_given(keys_that_all_collide(20_000).as_bytes(), std::time::Duration::from_secs(50))?;
+    assert!(recorded.status.success(), "{}", String::from_utf8_lossy(&recorded.stderr));
+    let printed = String::from_utf8_lossy(&recorded.stdout).into_owned();
+    assert!(printed.starts_with("20000 199990000\n"), "{printed}");
+    let replayed =
+        crate::executables::fennec_command().args(["replay", &log.to_string_lossy()]).output_within()?;
+    assert!(replayed.status.success(), "{}", String::from_utf8_lossy(&replayed.stderr));
+    assert_eq!(String::from_utf8_lossy(&replayed.stdout), printed);
+    Ok(())
+}
+
 /// `count` values of `next` whose hash, by `hash`, is zero in its low 11 bits, so a dict with 2048
 /// slots or fewer gives them all one first slot.
 fn colliding<T>(count: usize, hash: impl Fn(&T) -> u64, next: impl Fn(u64) -> T) -> Vec<T> {

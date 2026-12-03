@@ -5,7 +5,7 @@
 
 use std::path::Path;
 
-use crate::measure::{Overflow, Program};
+use crate::measure::{Allocator, Overflow, Program};
 use crate::other_twins::Language;
 
 /// Each language's startup, as the best of some runs of its hello-world, in seconds.
@@ -43,9 +43,10 @@ pub(crate) fn measure(
     let fennec_startup = crate::llvm_suite::built(fennec, &source.to_string_lossy(), out_dir, "empty")
         .ok()
         .and_then(|executable| best(&Program { command: executable, args: Vec::new(), stdin: None }, runs));
-    let rust = crate::measure::build_twin(&dir.join("empty.rs"), out_dir, Overflow::Checked)
-        .ok()
-        .and_then(|command| best(&Program { command, args: Vec::new(), stdin: None }, runs));
+    let rust =
+        crate::measure::build_twin(&dir.join("empty.rs"), out_dir, Overflow::Checked, Allocator::Mimalloc)
+            .ok()
+            .and_then(|command| best(&Program { command, args: Vec::new(), stdin: None }, runs));
     let others = installed
         .iter()
         .map(|language| {

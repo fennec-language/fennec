@@ -304,7 +304,7 @@ fn letters_apart(a: &str, b: &str) -> usize {
 pub fn python_module(name: &str) -> Option<String> {
     Some(match name {
         "json" | "math" | "random" | "re" | "time" | "csv" | "uuid" | "base64" | "collections" => {
-            format!("it's `std.{name}`, as `from std.{name} import ...`")
+            format!("it's `std.{name}`: write `from std import {name}`, and `{name}.` reads as it does now")
         }
         "datetime" => "dates and times are in `std.time`, as `from std.time import Time`".to_owned(),
         "typing" => {

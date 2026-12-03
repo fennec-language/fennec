@@ -4,4 +4,5 @@ error: can't use `+` on a str and an int
 3 |     stdout.print("total: " + count)
   |                  ^^^^^^^^^^^^^^^^^
   |
-  = help: join text with an f-string, as `f"{name}{count}"`
+  = help: write it as an f-string: `f"total: {count}"`
+  = change: write `f"total: {count}"`

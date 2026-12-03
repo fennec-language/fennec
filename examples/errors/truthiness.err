@@ -4,4 +4,5 @@ error: `if` needs a bool, but this is a list
 3 |     if items:
   |        ^^^^^
   |
-  = help: Fennec has no truthiness: write `len(x) > 0`
+  = help: Fennec has no truthiness: write `len(items) > 0`
+  = change: write `len(items) > 0`

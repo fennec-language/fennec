@@ -101,6 +101,25 @@ fn a_program_past_a_budget_is_said_so_not_as_one_not_modeled() {
     assert_eq!(verdict, "past its budget: ran too long: calls nested too deeply\n");
 }
 
+/// A program that holds more and more text, as one made to run out of memory does, is past the
+/// oracle's budget at a gigabyte, rather than taking the machine's memory. Run in a process of its
+/// own, so no other test's text counts.
+#[test]
+fn a_program_holding_too_much_text_is_past_a_budget() {
+    let (code, said, verdict) = verdict_of(
+        "memory",
+        "def main(stdout: Stdout):\n    \
+         mut held: list[str] = []\n    \
+         chunk = \"fennec \" * 149796\n    \
+         for round in range(1000000):\n        \
+         held.append(chunk + str(round))\n    \
+         stdout.print(len(held))\n",
+    )
+    .unwrap();
+    assert_eq!(code, Some(3), "{said}");
+    assert_eq!(verdict, "past its budget: held too much: more than a gigabyte of text\n");
+}
+
 #[test]
 fn a_file_left_from_another_run_is_refused_before_this_one_runs() {
     let folder = Folder::new("left").unwrap();
@@ -110,4 +129,63 @@ fn a_file_left_from_another_run_is_refused_before_this_one_runs() {
     assert_eq!(String::from_utf8_lossy(&ran.stdout), "");
     assert!(String::from_utf8_lossy(&ran.stderr).contains("is there already"));
     assert_eq!(std::fs::read_to_string(folder.verdict()).unwrap(), "ran\n");
+}
+
+/// Runs `fennec-oracle compare --verdict <verdict.txt> --fennec <fennec> test.fen` on `program`,
+/// in a folder of its own, giving its exit code and its verdict.
+fn compared(name: &str, program: &str, fennec: &str) -> std::io::Result<(Option<i32>, String)> {
+    let folder = Folder::new(name)?;
+    let path = folder.0.join("test.fen");
+    std::fs::write(&path, program)?;
+    let ran = Command::new(env!("CARGO_BIN_EXE_fennec-oracle"))
+        .args(["compare", "--verdict"])
+        .arg(folder.verdict())
+        .args(["--fennec", fennec])
+        .arg(&path)
+        .current_dir(&folder.0)
+        .stdin(Stdio::null())
+        .output()?;
+    Ok((ran.status.code(), std::fs::read_to_string(folder.verdict())?))
+}
+
+#[test]
+fn a_compare_the_oracle_gives_no_answer_for_says_why_as_a_run_does() {
+    let invalid =
+        compared("compare-invalid", "def main(stdout: Stdout):\n    stdout.print(1 + \"one\")\n", "fennec");
+    let (code, verdict) = invalid.unwrap();
+    assert_eq!(code, Some(3));
+    assert!(verdict.starts_with("doesn't check: "), "{verdict}");
+    let process = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/std_process.fen");
+    let (code, verdict) =
+        compared("compare-unmodeled", &std::fs::read_to_string(process).unwrap(), "fennec").unwrap();
+    assert_eq!(code, Some(3));
+    assert!(verdict.starts_with("not modeled: "), "{verdict}");
+}
+
+/// A compiled program that can't be built or run differs, whatever the oracle gave: here there's
+/// no `fennec` at the path given.
+#[test]
+fn a_compare_whose_compiled_program_cant_run_differs() {
+    let (code, verdict) = compared(
+        "compare-differs",
+        "def main(stdout: Stdout):\n    stdout.print(\"ran\")\n",
+        "/nowhere/fennec",
+    )
+    .unwrap();
+    assert_eq!(code, Some(1));
+    assert_eq!(verdict, "differs\n");
+}
+
+#[test]
+fn a_compare_given_a_flag_twice_or_one_it_doesnt_know_is_refused() {
+    for words in [
+        &["compare", "--verdict", "a", "--verdict", "b", "test.fen"][..],
+        &["compare", "--sorted", "test.fen"],
+        &["compare", "one.fen", "two.fen"],
+        &["compare", "test.fen", "--fennec"],
+    ] {
+        let ran = Command::new(env!("CARGO_BIN_EXE_fennec-oracle")).args(words).output().unwrap();
+        assert_eq!(ran.status.code(), Some(2), "{words:?}");
+        assert!(String::from_utf8_lossy(&ran.stderr).starts_with("usage:"), "{words:?}");
+    }
 }

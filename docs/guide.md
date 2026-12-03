@@ -393,11 +393,10 @@ A `Request` holds:
 - its `headers`, by their names in lower case, as a `dict[str, str]` too;
 - its `body`, as `bytes`.
 
-`request.text()` reads the body as text, and `request.json[T]()` reads it as JSON into a `T`. Both fail with a `ParseError` saying where, which, like `IoError`, needs no import. A `Response` takes `status`, `headers` and `body`:
+`request.text()` reads the body as text, and `request.json[T]()` reads it as JSON into a `T`. Both fail with a `ParseError` saying where, which, like `IoError`, needs no import. A `Response` takes `status`, `headers` and `body`. `json_response(value, status=200)` makes one of a value written as JSON, and `text_response(text, status=200)` one of text, each with its `content-type` set:
 
 ```fennec
-from std import json
-from std.net import Request, Response
+from std.net import Request, Response, json_response, text_response
 
 struct NewNote:
     text: str
@@ -409,10 +408,8 @@ struct Note:
 ## Answers `POST /notes` with the note it makes from the JSON it's sent.
 def add_note(request: Request, next_id: int) -> Response:
     new = request.json[NewNote]() except why:
-        return Response(status=400, body=f"{why}".encode())
-    note = Note(id=next_id, text=new.text)
-    body = json.dumps(note).encode()
-    return Response(status=201, headers={"content-type": "application/json"}, body=body)
+        return text_response(f"{why}", status=400)
+    return json_response(Note(id=next_id, text=new.text), status=201)
 
 test "a note is made from the JSON it's sent":
     sent = Request(method="POST", path="/notes", body="{\"text\": \"hi\"}".encode())
@@ -421,7 +418,7 @@ test "a note is made from the JSON it's sent":
     assert add_note(Request(method="POST", path="/notes"), next_id=8).status == 400
 ```
 
-- `json.dumps` writes a struct as an object of its fields, in the order they're declared, with a space after each `:` and `,`, as `{"id": 7, "text": "hi"}`. `indent=2` puts each on a line of its own.
+- `json_response` writes its value as `json.dumps` does: a struct as an object of its fields, in the order they're declared, with a space after each `:` and `,`, as `{"id": 7, "text": "hi"}`. `json.dumps(value, indent=2)` puts each on a line of its own.
 - `json.loads[T](text)` reads text into a `T`, as `request.json[T]()` does. A key `T` has no field for is refused, saying which, and `extra=.Ignore` lets it be.
 - A server's store, such as the notes so far, is a `shared` value made in `main`, which the arrow handed to `serve` passes to the function that answers. That function changes it inside `lock`, as [Shared state](#shared-state-with-shared-and-lock) says.
 
@@ -625,7 +622,7 @@ test "a hash names its content" for text: str:
 
 `fennec lint` has no settings and no off switch. It refuses everything `fennec check` does first. Beyond the checker, it refuses a name of one or two letters, as too short to say what it is. Three kinds are let through: `i`, `j`, `k`, `n`, `x`, `y`, `z`, `w`, `dt`, `dx`, `dy`, `dz`, `vx`, `vy`, `vz`, `id`, `db` and `tx`; two-letter words, like `at` and `to`; and a name that's its type's own in lowercase, like `fs: Fs`. Its hints never fail it. They say where code allocates or copies, for when speed matters: lint only counts them in one line, and `fennec lint --hints` shows each. Its last line says how it went.
 
-`fennec fmt` has no settings either. Every body goes on its own lines, `case` arms included. Only a guard clause that fits stays on the `if`'s line, as `if hp <= 0: return`: an `if` with no `else` whose body is one `return`, `fail`, `break` or `continue`. Lines are at most 100 characters, and imports are sorted, `std` first, then other kits, then the kit's own modules.
+`fennec fmt` has no settings either. Every body goes on its own lines, `case` arms included. Only a guard clause that fits stays on the `if`'s line, as `if hp <= 0: return`: an `if` with no `else` whose body is one `return`, `fail`, `break` or `continue`. A bracketed list breaks across lines at 100 characters, while a long string or a long import runs past them. Imports are sorted in two groups, `std` first and then the rest, each alphabetically.
 
 Builds go through LLVM a function at a time and are cached, so an edit rebuilds only what changed. Where LLVM can't build something yet, `fennec run` and `fennec build` say why.
 

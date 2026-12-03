@@ -1268,8 +1268,8 @@ fn link_refused() -> std::io::Error {
     std::io::Error::other("it's a link, and a recording isn't written through one")
 }
 
-/// Whether `metadata` is of a regular file, not a link, and on Unix one the user `me` owns: the only
-/// file a run records into.
+/// Whether `metadata` is of a regular file, not a link, and on Unix one the user `me` owns, under
+/// this name alone: the only file a run records into.
 fn its_owners_file(metadata: &std::fs::Metadata, me: u32) -> std::io::Result<()> {
     if metadata.file_type().is_symlink() {
         return Err(link_refused());
@@ -1278,8 +1278,16 @@ fn its_owners_file(metadata: &std::fs::Metadata, me: u32) -> std::io::Result<()>
         return Err(std::io::Error::other("it isn't a file, and a recording is one"));
     }
     #[cfg(unix)]
-    if std::os::unix::fs::MetadataExt::uid(metadata) != me {
-        return Err(std::io::Error::other("it isn't yours, and a recording is its owner's alone"));
+    {
+        use std::os::unix::fs::MetadataExt as _;
+        if metadata.uid() != me {
+            return Err(std::io::Error::other("it isn't yours, and a recording is its owner's alone"));
+        }
+        // A second name for one of the caller's files, made at the log's path in a folder others
+        // can write to, would have a run empty that file and record into it.
+        if metadata.nlink() > 1 {
+            return Err(std::io::Error::other("it has another name, and a recording is a file of its own"));
+        }
     }
     #[cfg(not(unix))]
     let _ = me;
@@ -1919,14 +1927,19 @@ struct Reader<'log> {
     /// How deep in values inside values it's reading: a log is read back with a limit, so one
     /// made to nest without end can't take `fennec replay` down.
     depth: usize,
+    /// How many items it's read so far, in all of the value's lists, tuples, sets, dicts and
+    /// instances, however they nest.
+    items: usize,
 }
 
 /// How deep a recorded value may nest: far past anything a capability gives back.
 const DEEPEST: usize = 256;
 
-/// The most items a recorded list, tuple, set or dict, or a recorded instance's fields, may have.
-/// An item takes a byte in the log and a `Value` in memory, many times that, so a value with no
-/// limit could have a replay hold many times its recording's size.
+/// The most items a recorded value may have in all: its lists', tuples', sets' and dicts' items and
+/// its instances' fields, however they nest, as `std.pack` reads at most 16,000,000. An item takes a
+/// byte in the log and a `Value` in memory, many times that, so a value with no limit could have a
+/// replay hold many times its recording's size. Counted for each collection alone, 250 lists of 16
+/// million inside one were under 4 GiB and 4 billion values.
 const MOST_ITEMS: usize = 16 << 20;
 
 impl Reader<'_> {
@@ -1950,9 +1963,11 @@ impl Reader<'_> {
         usize::try_from(u32::from_le_bytes(self.take(4)?.try_into().ok()?)).ok()
     }
 
-    /// How many items a value has, at most `MOST_ITEMS`.
+    /// How many items a value has, with every item read before them, at most `MOST_ITEMS`.
     fn items(&mut self) -> Option<usize> {
-        self.count().filter(|count| *count <= MOST_ITEMS)
+        let count = self.count()?;
+        self.items = self.items.checked_add(count).filter(|items| *items <= MOST_ITEMS)?;
+        Some(count)
     }
 
     fn text(&mut self) -> Option<Rc<str>> {
@@ -2025,13 +2040,22 @@ impl Reader<'_> {
     }
 }
 
-/// A dict's or a set's pairs, as a dict holds them: `None` if a key is repeated. No run records one
-/// that does, and the native dict it'd be written to would hold the key twice, its length, its loop
-/// and its lookups disagreeing with each other.
+/// How many places, for each key on average, telling a recorded dict's or set's keys apart may
+/// look at. Keys that spread take a few each. Keys made to hash alike sit in one run of the table,
+/// and each lookup walks all of it: a million of them took a replay hours to tell apart.
+const MOST_WALKED: usize = 32;
+
+/// A dict's or a set's pairs, as a dict holds them: `None` if a key is repeated, or its keys hash so
+/// alike that telling them apart walks more than `MOST_WALKED` places for each. No run records a
+/// repeated key, and the native dict it'd be written to would hold the key twice, its length, its
+/// loop and its lookups disagreeing with each other.
 fn distinct(pairs: impl IntoIterator<Item = (Value, Value)>) -> Option<crate::pairs::Pairs> {
     let mut distinct = crate::pairs::Pairs::default();
+    let mut walked = 0;
     for (key, value) in pairs {
-        if distinct.find(&key).is_some() {
+        if distinct.find_walking(&key, &mut walked).is_some()
+            || walked > MOST_WALKED.saturating_mul(distinct.len() + 1)
+        {
             return None;
         }
         distinct.set(key, value);
@@ -2040,7 +2064,7 @@ fn distinct(pairs: impl IntoIterator<Item = (Value, Value)>) -> Option<crate::pa
 }
 
 fn decode_result(payload: &[u8], span: Span) -> Option<Result<Value, Diagnostic>> {
-    let mut reader = Reader { bytes: payload, at: 0, depth: 0 };
+    let mut reader = Reader { bytes: payload, at: 0, depth: 0, items: 0 };
     if payload.first() == Some(&tag::FAILED) {
         reader.byte()?;
         let message = reader.text()?;

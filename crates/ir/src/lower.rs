@@ -118,6 +118,9 @@ fn lower_from(
         generators: those_where(&every, |def| fuse::has_yield(&def.body)),
         mut_forms: those_where(&every, |def| def.name == "[]mut"),
         intrinsics: every.iter().filter(|(_, def)| is_intrinsic(def)).map(|(key, _)| key.clone()).collect(),
+        words_in_fields: those_where(&every, |def| def.name == "message" && returns_own_field(def))
+            .into_keys()
+            .collect(),
         options,
     };
     let mut program = Program::default();
@@ -210,6 +213,17 @@ fn those_where<'a>(
     keep: impl Fn(&FnDef) -> bool,
 ) -> HashMap<String, &'a FnDef> {
     every.iter().filter(|(_, def)| keep(def)).map(|(key, def)| (key.clone(), *def)).collect()
+}
+
+/// Whether a method is only `return self.<field>`, as an error's `def message` whose words are one
+/// of its fields is.
+fn returns_own_field(def: &FnDef) -> bool {
+    let [only] = def.body.as_slice() else { return false };
+    let StmtKind::Return(Some(returned)) = &only.kind else { return false };
+    matches!(
+        &returned.kind,
+        ExprKind::Attr { object, optional: false, .. } if matches!(&object.kind, ExprKind::Name(name) if name == "self")
+    )
 }
 
 /// Whether a function is one of the standard library's `@intrinsic` ones, which have no body.
@@ -359,6 +373,9 @@ struct Context<'a> {
     /// The standard library's `@intrinsic` functions, which have no body: a call to one is an
     /// [`InstKind::Builtin`] of its key, which each engine provides.
     intrinsics: HashSet<String>,
+    /// The `def message` methods that are `return self.<field>`: a failure of their type that
+    /// ends the program shows only its words, which the failure as it is would say again (#3001).
+    words_in_fields: HashSet<String>,
     /// How the backend wants the program lowered.
     options: Options,
 }

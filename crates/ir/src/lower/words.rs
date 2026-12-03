@@ -53,12 +53,22 @@ impl Lowering<'_> {
 
     /// How a failure that ends the program is shown after "`main` failed: ": its words, with the
     /// failure as it is on the next line, or just the failure, when it has no words of its own.
+    /// Words that are one of its own fields, as std's `ParseError`'s are, are said once: the
+    /// failure as it is would say them again (#3001).
     fn shown_ending_main(&mut self, error: Operand, span: Span) -> Lowered<Operand> {
         self.by_member(error, span, &|lowering, error, ty, span| {
+            let own = lowering.own_message(&ty);
+            if let Some(function) =
+                own.clone().filter(|function| lowering.context.words_in_fields.contains(function))
+            {
+                let words = lowering.temporary(Type::Str);
+                lowering.emit(InstKind::Call { dest: Some(words), function, args: vec![error] }, span);
+                return Ok(Operand::Local(words));
+            }
             let raw = lowering.temporary(Type::Str);
             let (name, args) = ("repr".to_owned(), vec![error.clone()]);
             lowering.emit(InstKind::Builtin { dest: Some(raw), name, args, changes: false }, span);
-            let Some(function) = lowering.own_message(&ty) else { return Ok(Operand::Local(raw)) };
+            let Some(function) = own else { return Ok(Operand::Local(raw)) };
             let words = lowering.temporary(Type::Str);
             lowering.emit(InstKind::Call { dest: Some(words), function, args: vec![error] }, span);
             let dest = lowering.temporary(Type::Str);

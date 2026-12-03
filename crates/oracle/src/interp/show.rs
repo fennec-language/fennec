@@ -111,9 +111,28 @@ impl Interp {
         let shown = self.repr(error)?;
         let Value::Instance(instance) = error else { return Ok(shown) };
         match self.own_words(instance) {
+            // Words that are one of its own fields are said once, as compiled code says them:
+            // the failure as it is would say them again (#3001).
+            Some(words) if self.words_are_a_field(instance) => words,
             Some(words) => Ok(format!("{}\n  {shown}", words?)),
             None => Ok(shown),
         }
+    }
+
+    /// Whether an error's words are one of its own fields: its `def message` is `return
+    /// self.<field>`, or, for std's errors the oracle models without their definitions, it's
+    /// `InvalidValue` or `ParseError`, whose words are their `message`.
+    fn words_are_a_field(&self, instance: &Instance) -> bool {
+        let Some(def) = self.program.method(&instance.ty, "message") else {
+            return matches!(instance.ty.as_str(), "InvalidValue" | "ParseError");
+        };
+        let [only] = def.body.as_slice() else { return false };
+        let fennec_syntax::StmtKind::Return(Some(returned)) = &only.kind else { return false };
+        matches!(
+            &returned.kind,
+            fennec_syntax::ExprKind::Attr { object, optional: false, .. }
+                if matches!(&object.kind, fennec_syntax::ExprKind::Name(name) if name == "self")
+        )
     }
 
     /// A new failure raised inside `except why:` carries `why`'s words as a note. One that was made

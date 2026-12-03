@@ -584,7 +584,10 @@ impl FnCx<'_> {
 
     /// `{name}(other=...)`, where `name` takes only `named` by name.
     fn no_parameter(&mut self, name: &str, other: &str, named: &[&str], at: Span) {
-        let help = if named.is_empty() {
+        let help = if name == "enumerate" && other == "start" {
+            "take `start=` off: `enumerate` counts from 0, so write `at + 1` where you'd count from 1"
+                .to_owned()
+        } else if named.is_empty() {
             format!("take `{other}=` off: `{name}` takes nothing by name")
         } else {
             named_help(other, named, &format!("take `{other}=` off: `{name}` takes "))

@@ -1249,6 +1249,32 @@ def main(stdout: Stdout):
     )
 }
 
+/// Counting into a key the dict hasn't got, with `+=`, stops the program saying how to count into a
+/// key that may not be there yet, or to count with a `Counter`; a string key in a header and an int
+/// key both.
+#[test]
+fn counting_into_a_missing_key_says_how_to_start_it() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    for (name, key) in [("count_missing_text", "\"fox\""), ("count_missing_int", "7")] {
+        let source = format!(
+            "def main(stdout: Stdout):\n    mut counts = {{{key}: 1}}\n    counts[{key}] += 1\n    stdout.print(counts[{key}])\n    other = {key}\n    counts[other] += 1\n    stdout.print(counts)\n"
+        );
+        let source = source.replace("other = \"fox\"", "other = \"hen\"").replace("other = 7", "other = 8");
+        let (out, err, code) = both_built_unpinned(name, &source, &["--llvm"])?;
+        assert_eq!((out.as_str(), code), ("2\n", Some(1)), "{err}");
+        assert!(err.contains("the dict has no key"), "{err}");
+        assert!(
+            err.contains(
+                "help: use `d.get(key)`, which gives None instead, or, to count, a `Counter`'s `add(key)`"
+            ),
+            "{err}"
+        );
+    }
+    Ok(())
+}
+
 /// Floats as keys have one equality: `-0.0` is `0.0`, and every NaN is the same, with the key
 /// kept as it was first written.
 #[test]

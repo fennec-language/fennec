@@ -4,6 +4,10 @@ import data from '../data/benchmarks.json';
 import score from '../data/scoreboard.json';
 
 const programs = [...score.programs].sort((a, b) => b.instructions - a.instructions);
+const programLow = Math.min(...programs.map((p) => p.instructions));
+const programHigh = Math.max(...programs.map((p) => p.instructions));
+// CI's clock figures are marked while they're still against the twins on the system's allocator.
+const ciMark = score.ci.basis ? '†' : '';
 
 const base = import.meta.env.BASE_URL;
 const { suite, tests, targets } = data;
@@ -21,6 +25,9 @@ const ms = (value: number) => value.toLocaleString('en-US', { minimumFractionDig
   <section class="wrap head">
     <span class="pill">In progress</span>
     <h1>Benchmarks</h1>
+    <p class="claim">
+      <strong>About as fast as Rust.</strong> Across the suite's {score.suite.kernels} kernels, Fennec runs at {score.suite.instructions.toFixed(1)}% of its Rust twins' speed by instructions on an Apple M5, as the geometric mean, with {score.suite.note}. Kernels range from {score.suite.low}% to {score.suite.high}%, and the eight real programs below from {programLow.toFixed(1)}% to {programHigh.toFixed(1)}%.
+    </p>
     <p class="lede">
       Every kernel is built as a native program and raced against a hand-written twin in Rust. These are CI's own numbers: {suite.source}, from <code>{suite.first_commit}</code> on {suite.first_date} to <code>{suite.commit}</code> on {suite.date}. Anyone can <a href="#run-them-yourself">run them again</a>.
     </p>
@@ -33,7 +40,7 @@ const ms = (value: number) => value.toLocaleString('en-US', { minimumFractionDig
     </p>
     <div class="table">
       <div class="tr th two">
-        <span>Program</span><span>Apple M5 · by instructions</span><span>Linux Arm · clock</span><span>Linux x86-64 · clock</span>
+        <span>Program</span><span>Apple M5 · by instructions</span><span>Linux Arm · clock{ciMark}</span><span>Linux x86-64 · clock{ciMark}</span>
       </div>
       {
         programs.map((program) => (
@@ -53,8 +60,15 @@ const ms = (value: number) => value.toLocaleString('en-US', { minimumFractionDig
       }
     </div>
     <p class="note">
-      The Apple M5 column counts instructions, the fewest of three runs, with game_tick and chat_server on one thread. The Linux columns are {score.ci.note} There, every program runs on all four cores. CI's macOS runner is left out, since its spread is too wide to quote. Where Fennec is behind, it's behind with every check on: speed never comes from dropping one. An HTTP handler, api_handler, runs at about {score.ci.api_handler_linux}% of Rust's speed on x86-64 Linux by clock.
+      The Apple M5 column counts instructions, the fewest of three runs, chat_server's the median of five and grep_tool's the fewest of five, with game_tick and chat_server on one thread. The Linux columns are {score.ci.note} There, every program runs on all four cores. CI's macOS runner is left out, since its spread is too wide to quote. Where Fennec is behind, it's behind with every check on: speed never comes from dropping one. An HTTP handler, api_handler, runs at about {score.ci.api_handler_linux}%{ciMark} of Rust's speed on x86-64 Linux by clock.
     </p>
+    {
+      score.ci.basis && (
+        <p class="note">
+          † The Linux figures are {score.ci.basis}, while Fennec's programs used mimalloc, which flattered Fennec wherever a program allocates much. They'll be measured again once CI has run {suite.runs} times since.
+        </p>
+      )
+    }
   </section>
 
   <section class="wrap">
@@ -62,6 +76,13 @@ const ms = (value: number) => value.toLocaleString('en-US', { minimumFractionDig
     <p class="note">
       100% means as fast as the Rust twin. Across the suite, release builds run at {x86.time}% of the Rust twins' speed on {x86.label}, and {arm.time}% on {arm.label}. That's the whole run of each program, startup included, as the geometric mean of each kernel's best of ten runs, and the median of that across CI's last {suite.runs} runs. Timing the work alone, without startup, gives {x86.kernel}% and {arm.kernel}%. By instructions on x86-64, it's {x86.instructions}%. The goal is {targets.release}% on every kernel, and {atGoal} of {kernels.length} are there on both machines. The twins are built fully optimized, with overflow checks, as Fennec always has.
     </p>
+    {
+      suite.basis && (
+        <p class="note">
+          These are {suite.basis}, while Fennec's programs used mimalloc, so they flatter Fennec wherever a kernel allocates much. By instructions on the M5, against twins on mimalloc, the suite is at {score.suite.instructions.toFixed(1)}%. They'll be measured again once CI has run {suite.runs} times since.
+        </p>
+      )
+    }
     <div class="table">
       <div class="tr th">
         <span>Kernel</span><span>x86-64 Linux</span><span>Arm Linux</span>
@@ -173,6 +194,12 @@ const ms = (value: number) => value.toLocaleString('en-US', { minimumFractionDig
     font-size: 1.5rem;
     letter-spacing: -0.02em;
     margin: 0 0 0.5rem;
+  }
+
+  .claim {
+    font-size: 1.25rem;
+    max-width: 720px;
+    margin: 0 0 1rem;
   }
 
   .lede {

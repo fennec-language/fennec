@@ -186,7 +186,10 @@ impl<'p> Emit<'_, '_, 'p> {
             // `yield`, took the slot's owner too, and a struct's text yielded was freed under it.
             self.release_inline(&kind, &at);
             self.store_field(&kind, &value, &at, "");
-            self.retain_inline(&kind, &at);
+            // A value made for this already has its owner here (#2833).
+            if !fresh {
+                self.retain_inline(&kind, &at);
+            }
         }
         Ok(())
     }

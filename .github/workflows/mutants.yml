@@ -12,7 +12,10 @@ on:
   pull_request:
     # A draft is skipped, so it runs once the pull request is ready for review.
     types: [opened, synchronize, reopened, ready_for_review]
-    paths: ["crates/**", "examples/**", "Cargo.*", ".github/workflows/mutants.yml"]
+    # Only Rust under `crates/`, which is all cargo-mutants changes: a pull request touching only
+    # the standard library's Fennec, examples or `Cargo.lock` has no mutant, and took a runner for
+    # its baseline all the same.
+    paths: ["crates/**/*.rs", ".github/workflows/mutants.yml"]
   schedule:
     - cron: "17 5 * * *"
   workflow_dispatch:
@@ -68,8 +71,18 @@ jobs:
         run: |
           git rev-parse -q --verify 'HEAD^2' > /dev/null || { echo "HEAD isn't the pull request merged into main"; exit 1; }
           git diff HEAD^1 -- crates > changes.diff
+      # A change with no mutant in it, as one only to tests or comments, ends here, before the
+      # baseline builds and runs anything: listing reads the source, building nothing.
+      - name: Anything to mutate
+        id: listed
+        run: |
+          listed=$(cargo mutants --list --in-diff changes.diff)
+          mutants=$(grep -c . <<< "$listed" || true)
+          echo "mutants=$mutants" >> "$GITHUB_OUTPUT"
+          [ "$mutants" -gt 0 ] || echo "No mutant in this change, so nothing to run." >> "$GITHUB_STEP_SUMMARY"
       - name: Run the tests a mutant runs, unmutated, for its limit
         id: baseline
+        if: steps.listed.outputs.mutants != '0'
         run: |
           # Read whole first, so a baseline that failed fails the step.
           timed=$(.github/scripts/mutants-baseline.sh --diff changes.diff)
@@ -78,6 +91,7 @@ jobs:
       # A run that can't end before the job's limit is told so now, red and named, rather than
       # cancelled at the limit with nothing said.
       - name: No verdict unless the run can end within the job's time
+        if: steps.listed.outputs.mutants != '0'
         env:
           STARTED: ${{ steps.started.outputs.at }}
           TOOK: ${{ steps.baseline.outputs.took }}
@@ -92,6 +106,7 @@ jobs:
           tee -a "$GITHUB_STEP_SUMMARY" < fits.txt
           exit "$fits"
       - name: Mutate
+        if: steps.listed.outputs.mutants != '0'
         env:
           LIMIT: ${{ steps.baseline.outputs.limit }}
         run: |
@@ -117,7 +132,7 @@ jobs:
           [ ! -s mutants.out/missed.txt ] || exit 2
           case "$status" in 0 | 2 | 3) ;; *) exit "$status" ;; esac
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
+        if: always() && steps.listed.outputs.mutants != '0'
         with:
           name: mutants-changed-code
           path: mutants.out

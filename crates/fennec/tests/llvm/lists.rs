@@ -360,6 +360,53 @@ def main(stdout: Stdout):
     )
 }
 
+/// Tuples holding a type with its own `<` order item by item through it: `<`, `>`, `<=` and `>=`,
+/// with the type first, in the middle, and beside a text in a block; sorted, as a list of them is
+/// by the merge sort written in Fennec; `min` and `max` of a list of them and of several given,
+/// one tuple inside another; and a `PriorityQueue` with such a type for its priority.
+/// Each checked, and stopped the build: "it uses `<` in a way that isn't lowered yet" (#2922).
+/// It prints what the reference evaluator prints, with nothing left.
+#[test]
+fn tuples_holding_a_types_own_order_are_ordered_by_it() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let (name, source) = ("tuples_by_own_order", TUPLES_BY_OWN_ORDER);
+    let wanted = "True False False True False False False True\nTrue False False\n[\"a\", \"b\", \"c\"] 3\na c 5 1 7\ny x\nold mid new None\n";
+    prints_in_both_builds(name, source, wanted)?;
+    assert!(counts_of(name, source)?.ends_with(" live 0"), "{name}");
+    Ok(())
+}
+
+const TUPLES_BY_OWN_ORDER: &str = r#"from std.collections import PriorityQueue
+
+struct Version:
+    major: int
+    minor: int
+
+    def <(self, other: Version) -> bool:
+        return (self.major, self.minor) < (other.major, other.minor)
+
+def main(stdout: Stdout):
+    old = (Version(major=1, minor=0), 5)
+    new = (Version(major=2, minor=0), 1)
+    same = (Version(major=1, minor=0), 7)
+    stdout.print(old < new, new < old, old > new, old <= same, same <= old, old >= same, old < old, old <= old)
+    named = ("b", Version(major=1, minor=2), "a title long enough to need a block of its own")
+    other = ("b", Version(major=1, minor=2), "a title long enough to need a block of its own, and more")
+    stdout.print(named < other, other < named, named >= other)
+    versions = [(Version(major=3, minor=1), "c"), (Version(major=1, minor=9), "a"), (Version(major=1, minor=9), "b")]
+    stdout.print([name for _, name in sorted(versions)], sorted(versions)[2][0].major)
+    stdout.print(min(versions)[1], max(versions)[1], min(old, new)[1], max(old, new, same)[1], max(same, old)[1])
+    nested = [((Version(major=1, minor=0), 2), "x"), ((Version(major=1, minor=0), 1), "y")]
+    stdout.print(min(nested)[1], max(nested)[1])
+    mut queue = PriorityQueue[str, Version]()
+    queue.push("new", priority=Version(major=2, minor=0))
+    queue.push("old", priority=Version(major=1, minor=0))
+    queue.push("mid", priority=Version(major=1, minor=5))
+    stdout.print(queue.pop(), queue.pop(), queue.pop(), queue.pop())
+"#;
+
 /// Shifts, `~`, sorting a list where it is, a `match` on a bool and `random_choice`.
 #[test]
 fn bits_sorts_and_choices_match_what_was_pinned() -> std::io::Result<()> {

@@ -3121,17 +3121,18 @@ def main(net: Net, stdout: Stdout):
 /// The client's writes then fail, between 1 and 6 seconds after the answer came. The server serves
 /// the next client.
 ///
-/// The server also lets go of a client that's sent nothing for 200 ms (`LINGER_QUIET`), as one
-/// that's done. This client sends every 50 ms, but on a busy machine a sleep can wake past 200 ms,
-/// as on main's macOS CI (run 47067939716), and a server that lets go then is right to. So the
-/// client measures its longest pause between sends, and the server is held to its 2 seconds only
-/// when the client kept sending; after a pause, only to letting it go, and soon.
+/// The server also lets go of a client that's sent nothing for a second (`LINGER_QUIET`), as one
+/// that's done. This client sends every 50 ms, but on a busy machine a sleep can wake late, past
+/// 200 ms when that was the quiet, on main's macOS CI (run 47067939716), and a server that lets go
+/// then is right to. So the client measures its longest pause between sends, and the server is
+/// held to its 2 seconds only when the client kept sending; after a pause, only to letting it go,
+/// and soon.
 #[test]
 fn a_client_still_sending_after_the_server_closes_is_let_go_within_its_linger() -> std::io::Result<()> {
     use std::io::{ErrorKind, Read, Write};
     use std::time::Duration;
     // The server's `LINGER_QUIET`: a client that's sent nothing for this long is taken as done.
-    const QUIET: Duration = Duration::from_millis(200);
+    const QUIET: Duration = Duration::from_secs(1);
     if !ready() {
         return Ok(());
     }
@@ -3193,6 +3194,67 @@ fn a_client_still_sending_after_the_server_closes_is_let_go_within_its_linger() 
              with the client's longest pause {longest_pause:?}"
         );
         still_served(port, &format!("lingered-on-{threads}"), Duration::from_secs(10))?;
+        drop(server);
+    }
+    Ok(())
+}
+
+/// A client that pauses before its last bytes, as one does whose bytes were lost on the way and
+/// are sent again, still gets the server's whole answer and a clean end. The server takes a client
+/// for done after a second of quiet (`LINGER_QUIET`), the least RFC 6298 lets a sender wait before
+/// it sends again. At 200 ms, as it was, the server had closed when the last bytes came, and they
+/// reset the connection: the client's side could no longer be shut, on Linux and macOS, and on
+/// macOS a read after the answer failed. A reset throws away what a client hasn't read yet, here
+/// the answer, where its system does that.
+///
+/// The client leaves the answer unread, pauses 300 ms, then 800 on a second connection, and sends
+/// its last bytes. On a busy machine a sleep can wake late, so it measures the longest the server
+/// could have heard nothing, at most, and holds the server to the clean end only under a second.
+#[test]
+fn a_client_that_pauses_before_its_last_bytes_still_gets_its_whole_answer() -> std::io::Result<()> {
+    use std::io::{Read, Write};
+    use std::time::{Duration, Instant};
+    // The server's `LINGER_QUIET`: a client that's sent nothing for this long is taken as done.
+    const QUIET: Duration = Duration::from_secs(1);
+    if !ready() {
+        return Ok(());
+    }
+    let (_dir, executable) = hostile_built("hostile_paused", "10s")?;
+    let wanted = hostile_refusal("413 Content Too Large", "the body is too big");
+    for threads in ["1", "4"] {
+        let (server, port) = hostile_started(&executable, threads)?;
+        for pause in [300, 800] {
+            let mut stream = std::net::TcpStream::connect(("127.0.0.1", port))?;
+            stream.set_read_timeout(Some(Duration::from_secs(10)))?;
+            let began = Instant::now();
+            stream.write_all(b"POST /up HTTP/1.1\r\ncontent-length: 99999999\r\n\r\nthe first bytes")?;
+            // The answer has come, and is left unread.
+            stream.peek(&mut [0_u8; 1])?;
+            std::thread::sleep(Duration::from_millis(pause));
+            let last = stream.write_all(b"the last bytes");
+            // From before the first bytes went to after the last did: the longest the server heard
+            // nothing, at most.
+            let quiet = began.elapsed();
+            // A reset comes back at once on a connection to this machine; this leaves it the time.
+            // Shut straight after the last bytes, the client could shut before it came, and then
+            // took it for a clean end.
+            std::thread::sleep(Duration::from_millis(100));
+            let shut = stream.shutdown(std::net::Shutdown::Write);
+            let mut heard = Vec::new();
+            let read = stream.read_to_end(&mut heard);
+            let heard = String::from_utf8_lossy(&heard);
+            let ended = last.and(shut).and(read);
+            if quiet < QUIET {
+                assert!(
+                    ended.is_ok() && heard == wanted,
+                    "on {threads} threads, after a pause of {pause} ms, {quiet:?} at most: {ended:?}, \
+                     having heard {heard:?}"
+                );
+            } else {
+                eprintln!("on {threads} threads, the server may have heard nothing for {quiet:?}: {ended:?}");
+            }
+        }
+        still_served(port, &format!("paused-on-{threads}"), Duration::from_secs(10))?;
         drop(server);
     }
     Ok(())

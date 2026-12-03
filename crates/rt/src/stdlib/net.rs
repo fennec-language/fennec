@@ -3188,8 +3188,13 @@ fn say_closing(stream: &Stream) {
 /// How long a connection a server took reads what the other side still sends, as it closes.
 pub(crate) const LINGER: Duration = Duration::from_secs(2);
 
-/// How long that waits for more once the other side has gone quiet.
-pub(crate) const LINGER_QUIET: Duration = Duration::from_millis(200);
+/// How long that waits for more once the other side has gone quiet: a second, the least RFC 6298
+/// lets a sender wait before it sends again what it hasn't heard was received. Bytes lost on the
+/// way can take that long to come again, and a close that took the other side for done before then
+/// was reset when they came, which throws away what it hadn't read yet: the answer. At 200 ms, as
+/// it was, one lost packet could do that. `LINGER` still bounds how long a client that keeps
+/// sending holds the close.
+pub(crate) const LINGER_QUIET: Duration = Duration::from_secs(1);
 
 /// Closes `socket`'s sending side and reads what the other side still sends, until it closes,
 /// goes quiet for `LINGER_QUIET`, or `LINGER` passes. Closing with what it sent still unread

@@ -408,6 +408,13 @@ pub fn builtin_method_changes(ty: &Type, name: &str) -> Option<bool> {
     builtins::method(ty, name).map(|method| method.changes)
 }
 
+/// What a method the engines provide on a type gives: `dict.get` on a `dict[str, int]` gives an
+/// `int?`. `None` when the type has no such method.
+#[must_use]
+pub fn builtin_method_returns(ty: &Type, name: &str) -> Option<Type> {
+    builtins::method(ty, name).map(|method| method.returns)
+}
+
 /// The signature of a method written in Rust, of a built-in type or one of the standard
 /// library's, as a hover shows it: `def split(self, str) -> list[str]`. `None` when the type has
 /// no such method: one written in Fennec has a declaration to show instead.
@@ -581,6 +588,15 @@ fn calls_sorted(module: &Module) -> bool {
     sorts
 }
 
+/// Whether a type orders by a type's own `<`: it has one, or it's a tuple holding one.
+fn own_ordered(ty: &Type, checked: &Checked) -> bool {
+    match ty {
+        Type::Named(name) => checked.signatures.get(&format!("{name}.<")).is_some(),
+        Type::Tuple(items) => items.iter().any(|item| own_ordered(item, checked)),
+        _ => false,
+    }
+}
+
 /// Makes each `sorted(items)` whose items have their own `<` call a merge sort written in Fennec,
 /// which calls that `<` as any code does, so native code sorts them. `checked` is what checking the
 /// module found. Gives back what checking the changed module found, when anything changed. If the
@@ -592,11 +608,12 @@ fn route_sorts_natively(module: &mut Module, checked: &Checked) -> Option<Checke
         .iter()
         .flat_map(|(_, body)| body.exprs().map(|(span, ty)| ((span.start, span.end), ty.clone())))
         .collect();
-    // The type of the items, when they have their own `<`.
+    // The items, when they order by a type's own `<`: with the name of their type, which is
+    // written in for an empty list, or none for a tuple, whose type comes from the list.
     let own_order = |ty: Option<&Type>| match ty {
-        Some(Type::List(item)) => match item.as_ref() {
-            Type::Named(name) if checked.signatures.get(&format!("{name}.<")).is_some() => Some(name.clone()),
-            _ => None,
+        Some(Type::List(item)) if own_ordered(item, checked) => match item.as_ref() {
+            Type::Named(name) => Some(Some(name.clone())),
+            _ => Some(None),
         },
         _ => None,
     };
@@ -614,8 +631,12 @@ fn route_sorts_natively(module: &mut Module, checked: &Checked) -> Option<Checke
         // The type written in, as `fennec_sorted_in_order[Score](scores)`, for an empty list.
         let span = callee.span;
         let named = |name: String| Box::new(Expr { kind: ExprKind::Name(name), span });
-        callee.kind =
-            ExprKind::Index { object: named("fennec_sorted_in_order".to_owned()), index: named(item) };
+        callee.kind = match item {
+            Some(item) => {
+                ExprKind::Index { object: named("fennec_sorted_in_order".to_owned()), index: named(item) }
+            }
+            None => ExprKind::Name("fennec_sorted_in_order".to_owned()),
+        };
         changed = true;
     });
     if !changed {

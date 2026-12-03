@@ -282,7 +282,7 @@ pub(crate) struct Method {
     pub(crate) changes: bool,
     /// The types of its arguments, in order. Arguments past these can be anything.
     pub(crate) params: Vec<Type>,
-    returns: Type,
+    pub(crate) returns: Type,
     arity: (usize, usize),
     /// The types an arrow function passed to it receives, like the item for `remove_where`.
     receives: Vec<Type>,

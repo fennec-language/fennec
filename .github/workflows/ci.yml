@@ -596,9 +596,19 @@ jobs:
       # first test to want it, it was built in the middle of the run, with every other test
       # wanting the machine: that took the tour's test from 1.2 minutes to 9. The library with
       # threads too, which a program with `parallel` or `launch` takes.
+      #
+      # `cargo llvm-cov` cleans its folder of the workspace's builds first, which would take the
+      # plain library copied here, so it's cleaned here, before the copy, and measures with
+      # `--no-clean`. Cargo cleans only a folder whose `CACHEDIR.TAG` says it's Cargo's, a tag it
+      # writes only in a folder it makes itself, so the tag is written first, as Cargo writes it:
+      # without it, in a folder made here or restored from a cache without it, the clean is
+      # refused, as a warning, and old test binaries are measured beside the new.
       - name: Build the runtime libraries
         shell: bash
         run: |
+          mkdir -p target/llvm-cov-target
+          printf 'Signature: 8a477f597d28d172789f06886806bc55\n' > target/llvm-cov-target/CACHEDIR.TAG
+          cargo llvm-cov clean --workspace
           mkdir -p target/llvm-cov-target/debug
           for features in plain threads; do
             name=fennec_runtime
@@ -616,7 +626,9 @@ jobs:
       # `FENNEC_COVERAGE` passes over, a line each in the file it names. The test jobs build each
       # of those with `FENNEC_EXPECT_LLVM` set, as `coverage-passes-over.sh` checks. Cargo's own
       # lines, as which test binary it's running, are kept with the second each came, so how long
-      # each binary took can be said.
+      # each binary took can be said. The step ends only once they're all written: the loop that
+      # writes them holds `tee`'s pipe as its stdout, so `tee` ends only after it does, and bash
+      # waits for `tee`. (`wait` couldn't: the loop belongs to the pipeline's first command.)
       #
       # A step that runs out of time fails, red, where a job that does is cancelled, grey, saying
       # nothing: so this step's limit is under the job's, and the step after it says where it was,
@@ -627,7 +639,7 @@ jobs:
         env:
           FENNEC_COVERAGE: ${{ runner.temp }}/passed-over.txt
         run: |
-          cargo llvm-cov --locked --summary-only -- --skip llvm:: --skip executables:: --skip parallel:: --skip replay:: --skip live:: \
+          cargo llvm-cov --locked --no-clean --summary-only -- --skip llvm:: --skip executables:: --skip parallel:: --skip replay:: --skip live:: \
             2> >(while IFS= read -r line || [ -n "$line" ]; do printf '%(%s)T %s\n' -1 "$line" >> coverage-said.txt; printf '%s\n' "$line" >&2; done) | tee coverage.txt
           echo "$SECONDS" > "$RUNNER_TEMP/coverage-seconds.txt"
       - name: Say where coverage stopped

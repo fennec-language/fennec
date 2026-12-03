@@ -2,7 +2,8 @@
 # Tries `coverage-passes-over.sh` on CI's workflow and on copies of it made wrong each way it
 # checks: it passes the workflow as it is, and fails, saying why, a test job without
 # `FENNEC_EXPECT_LLVM`, a job other than coverage setting `FENNEC_COVERAGE`, coverage measuring
-# without it, and a test job part that no longer runs the tests it ran.
+# without it, in its measuring step or in one that measured rather than only cleaned, and a test
+# job part that no longer runs the tests it ran.
 set -uo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 workflow="$here/../workflows/ci.yml"
@@ -26,6 +27,7 @@ wrong() {
 wrong "/^      FENNEC_EXPECT_LLVM: '1'$/d" "doesn't set \`FENNEC_EXPECT_LLVM\`"
 wrong "s/^      FENNEC_EXPECT_LLVM: '1'$/&\n      FENNEC_COVERAGE: no/" "job \`test\` sets \`FENNEC_COVERAGE\`"
 wrong '/^          FENNEC_COVERAGE: /d' "coverage measures without \`FENNEC_COVERAGE\`"
+wrong 's/cargo llvm-cov clean --workspace/cargo llvm-cov --workspace/' "coverage measures without \`FENNEC_COVERAGE\`, in step \`Build the runtime libraries\`"
 wrong "s/-p fennec -- --skip 'llvm::'/-p fennec -- --skip 'llvm::' --skip 'cli::'/" "part doesn't run \`-p fennec -- --skip 'llvm::'\`"
 
 if [ "$failures" -gt 0 ]; then

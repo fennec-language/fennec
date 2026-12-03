@@ -28,13 +28,14 @@ exec ruby -ryaml -e '
       setting << "`#{name}`, step `#{step["name"] || step["run"]}`" if (step["env"] || {}).key?("FENNEC_COVERAGE")
     end
   end
-  measuring = (jobs.dig("coverage", "steps") || []).find { |step| step["run"].to_s.include?("cargo llvm-cov") }
-  if measuring.nil?
-    wrong << "the coverage job has no step running `cargo llvm-cov`"
-  elsif !(measuring["env"] || {}).key?("FENNEC_COVERAGE")
-    wrong << "coverage measures without `FENNEC_COVERAGE`, so it builds natively what the test jobs build"
+  # Each coverage step that measures: one running `cargo llvm-cov` for more than to clean.
+  measuring = (jobs.dig("coverage", "steps") || []).select { |step| step["run"].to_s.match?(/cargo llvm-cov(?! clean\b)/) }
+  wrong << "the coverage job has no step running `cargo llvm-cov`" if measuring.empty?
+  measuring.reject { |step| (step["env"] || {}).key?("FENNEC_COVERAGE") }.each do |step|
+    wrong << "coverage measures without `FENNEC_COVERAGE`, in step `#{step["name"] || step["run"]}`, so it builds natively what the test jobs build"
   end
-  others = setting.reject { |place| place.start_with?("`coverage`, step `#{measuring && measuring["name"]}`") }
+  places = measuring.map { |step| "`coverage`, step `#{step["name"] || step["run"]}`" }
+  others = setting.reject { |place| places.include?(place) }
   others.each { |place| wrong << "#{place} sets `FENNEC_COVERAGE`, which only coverage may: a test passes over its native builds there" }
 
   test = jobs["test"] || {}

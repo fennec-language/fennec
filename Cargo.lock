@@ -509,6 +509,7 @@ name = "fennec-parked"
 version = "0.0.1"
 dependencies = [
  "corosensei",
+ "psm",
 ]
 
 [[package]]

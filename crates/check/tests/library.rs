@@ -55,6 +55,63 @@ fn std_keeps_its_own_helpers_and_constants() {
 /// program's reach by its bare name: what std keeps to itself is said to be private, and what a
 /// module exports needs importing. Only what the language gives everywhere, like `failure_of`, is
 /// there without an import.
+/// A collection's own fields are private to `collections.fen`, so a program can't build one that
+/// breaks what its methods count on, as `Heap(items=[3, 1, 2])` did, whose `pop` gave 3, or a
+/// `Grid(width=3, height=3)` with no cells, nor change one under them. Each is built empty or by
+/// its named constructors.
+#[test]
+fn a_collection_is_built_only_whole() {
+    let imports = "from std.collections import Counter, Deque, Grid, Heap, PriorityQueue";
+    let broken = "
+        heap = Heap(items=[3, 1, 2])
+        grid = Grid(width=3, height=3)
+        deque = Deque(slots=[1], head=5, count=9)
+        counter = Counter(counts={'a': -1})
+        queue = PriorityQueue[str, int](pushed=-1)
+        forged = Heap(_items=[3, 1, 2])
+        stdout.print(len(heap), len(grid), len(deque), len(counter), len(queue), len(forged))
+    "
+    .replace('\'', "\"");
+    assert_eq!(
+        with_imports(imports, &broken),
+        [
+            "`Heap` has no field called `items` @ [3, 1, 2]",
+            "`Grid` has no field called `width` @ 3",
+            "`Grid` has no field called `height` @ 3",
+            "`Deque` has no field called `slots` @ [1]",
+            "`Deque` has no field called `head` @ 5",
+            "`Deque` has no field called `count` @ 9",
+            "`Counter` has no field called `counts` @ {\"a\": -1}",
+            "`PriorityQueue` has no field called `pushed` @ -1",
+            "`_items` is private to `Heap`'s file @ [3, 1, 2]",
+        ]
+    );
+    let reached = "
+        mut heap = Heap.of([3, 1, 2])
+        heap.items = [9]
+        stdout.print(heap.items, Grid.filled(width=2, height=2, value=0).width)
+        stdout.print(heap._items)
+    ";
+    assert_eq!(
+        with_imports(imports, reached),
+        [
+            "`Heap` has no field `items` @ heap.items",
+            "`Heap` has no field `items` @ heap.items",
+            "`Grid` has no field `width` @ Grid.filled(width=2, height=2, value=0).width",
+            "`_items` is private to `Heap`'s file @ heap._items",
+        ]
+    );
+    let whole = "
+        mut heap = Heap.of([3, 1, 2])
+        mut empty = Heap[int]()
+        empty.push(4)
+        grid = Grid.filled(width=3, height=2, value=0)
+        stdout.print(heap.pop(), empty.pop(), grid.width(), grid.height())
+        stdout.print(len(Deque.of([1])), len(Counter[str]()), len(PriorityQueue[str, int]()))
+    ";
+    assert_eq!(with_imports(imports, whole), Vec::<String>::new());
+}
+
 #[test]
 fn no_name_std_keeps_is_reached_from_a_program() {
     let mut names = std::collections::BTreeSet::new();
@@ -396,12 +453,14 @@ fn json_and_toml_are_called_the_right_way() {
         a = dumps(1)
         b = dumps({'a': 1}, indent=2)
         c = dumps({'a': 1})
+        d = dumps({'a': [None, 1]})
     ";
     assert_eq!(
         with_imports("from std.toml import dumps", program),
         [
             "a TOML document is a table, so `toml.dumps` needs a dict or a struct, not an int @ 1",
             "`toml.dumps` has no parameter called `indent` @ 2",
+            "TOML has no None, so it can write one only as a field's value @ dumps({\"a\": [None, 1]})",
         ]
     );
 }

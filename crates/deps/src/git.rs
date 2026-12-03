@@ -92,6 +92,15 @@ fn fetch_into(
     if git.run(&["cat-file", "-e", &format!("{commit}^{{commit}}")]).is_err() {
         return Err(format!("{url} has no commit {commit}"));
     }
+    // An annotated tag's own hash reaches its commit too, as `git ls-remote` prints it for the
+    // tag. But a tag can be deleted or made again, and then a pin to it is out of reach.
+    let named = git.run(&["rev-parse", "--verify", "--quiet", &format!("{commit}^{{commit}}")])?;
+    let named = String::from_utf8_lossy(&named).trim().to_owned();
+    if named != commit {
+        return Err(format!(
+            "{commit} in {url} is a tag's own hash, not its commit's: a tag can be deleted or made again, which leaves a pin to it out of reach, so write the commit it names, `commit = \"{named}\"`"
+        ));
+    }
     let prefix = folder.map(|folder| format!("{folder}/")).unwrap_or_default();
     // Without `-l`: a file's size is in its bytes, which may not be here yet.
     let listing = git.run(&["ls-tree", "-r", "-z", "--full-tree", commit])?;

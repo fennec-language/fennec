@@ -17,3 +17,34 @@
 export struct Signals:
     @handle
     _given: int
+
+    ## Whether the program's been asked to stop.
+    ##
+    ## ```fennec
+    ## assert not signals.stopping()
+    ## signals.stop()
+    ## assert signals.stopping()
+    ## ```
+    @intrinsic
+    def stopping(self) -> bool
+
+    ## Waits until the program's asked to stop: a server's `main` that runs until Ctrl-C calls it
+    ## last. A task waiting in it parks, and it ends at once once a stop was asked for.
+    ##
+    ## ```fennec
+    ## signals.stop()
+    ## signals.wait()
+    ## assert signals.stopping()
+    ## ```
+    @intrinsic
+    def wait(self)
+
+    ## In a test, asks the fake `Signals` to stop, as Ctrl-C would. Only a test's own body can
+    ## call it, on the `Signals` it was given.
+    ##
+    ## ```fennec
+    ## signals.stop()
+    ## assert signals.stopping()
+    ## ```
+    @intrinsic
+    def stop(self)

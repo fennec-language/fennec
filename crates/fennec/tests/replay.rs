@@ -146,6 +146,36 @@ def main(env: Env, stdout: Stdout):
     Ok(())
 }
 
+/// A recording names the program its replay builds and runs, so `fennec replay` takes it only as a
+/// kit is taken: from a folder anyone may write to, it's refused, saying why and what fixes it, and
+/// nothing runs. Before, a recording sent as a repro could have it build and run whatever was put
+/// at the path it named (Fable 5.2's replay audit, R4).
+#[cfg(unix)]
+#[test]
+fn a_replay_builds_its_program_only_from_a_trusted_folder() -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt as _;
+    if !ready() {
+        return Ok(());
+    }
+    let dir = folder("trusted")?;
+    let place = dir.join("program");
+    std::fs::create_dir(&place)?;
+    let program = place.join("hello.fen");
+    std::fs::write(&program, "def main(stdout: Stdout):\n    stdout.print(\"replayed\")\n")?;
+    let log = dir.join("hello.log");
+    let (recorded, replayed) = recorded_and_replayed(&program, b"", &log)?;
+    assert_eq!(recorded.2, Some(0), "{}", recorded.1);
+    assert_eq!(replayed, recorded);
+    std::fs::set_permissions(&place, std::fs::Permissions::from_mode(0o777))?;
+    let refused = outcome(&fennec_command().args(["replay", &log.to_string_lossy()]).output_within()?);
+    std::fs::set_permissions(&place, std::fs::Permissions::from_mode(0o755))?;
+    assert_eq!((refused.0.as_str(), refused.2), ("", Some(1)), "{}", refused.1);
+    assert!(refused.1.contains("names ") && refused.1.contains("which isn't taken"), "{}", refused.1);
+    assert!(refused.1.contains("can be written by anyone: `chmod o-w "), "{}", refused.1);
+    std::fs::remove_dir_all(&dir)?;
+    Ok(())
+}
+
 /// `fennec run --no-test --record` records as `--no-test` runs, without the program's tests first,
 /// which a replay never runs either: a program whose test fails is recorded and replays the same,
 /// where `--record` alone stops at the failing test and records nothing that ran.

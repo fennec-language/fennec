@@ -37,8 +37,8 @@ fn method(type_name: &str, name: &str) -> Option<Method> {
         ("Connection" | "Server" | "UdpSocket", "close") => reads(&[], Type::Unit),
         ("Server", "_accept") => reads(&[], fails(Type::named("Connection"))),
         // `_stop_on`, what `stop_on` is written with: drains when the program's asked to stop, its
-        // rounds given this long. `_reads_within`: has every read from now on done within this
-        // long, together, as a server gives a request's head and body.
+        // rounds given this long. `_reads_within`: has every read of the next message done within
+        // this long of its first byte, together, as a server gives a request's head and body.
         ("Server", "_stop_on") | ("Connection", "_reads_within") => {
             reads(&[Type::named("Duration")], Type::Unit)
         }

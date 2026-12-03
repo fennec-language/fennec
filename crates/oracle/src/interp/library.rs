@@ -53,6 +53,7 @@ pub(crate) fn has_function(path: &str) -> bool {
             | "std.intrinsics.channel_receive"
             | "std.intrinsics.channel_close"
             | "std.intrinsics.channel_free"
+            | "std.intrinsics.channel_keep_listener"
             | "std.intrinsics.id_tag"
             | "std.intrinsics.table_tag"
             | "std.intrinsics.id_key"

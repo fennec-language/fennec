@@ -2316,7 +2316,7 @@ export struct Grid[T]:
     ## from std.collections import Grid
     ##
     ## sea = Grid.filled(3, height=2, value="~")
-    ## stdout.print(sea.width, sea.height)
+    ## stdout.print(sea.width(), sea.height())
     ## stdout.print(sea)
     ## ```
     ## ```output
@@ -2333,7 +2333,7 @@ export struct Grid[T]:
     ## from std.collections import Grid
     ##
     ## board = Grid.of([[1, 2, 3], [4, 5, 6]])
-    ## stdout.print(board.width, board.height, board[(2, 1)])
+    ## stdout.print(board.width(), board.height(), board[(2, 1)])
     ## ```
     ## ```output
     ## 3 2 6
@@ -3148,7 +3148,7 @@ extend Grid[T: Deserializable]:
     ##     board = json.loads[Grid[int]](text) except why:
     ##         stdout.print(why)
     ##         continue
-    ##     stdout.print(board.width, board[(0, 1)])
+    ##     stdout.print(board.width(), board[(0, 1)])
     ## ```
     ## ```output
     ## 2 3

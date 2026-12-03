@@ -270,6 +270,48 @@ def note(fs: Fs, text: str) fails IoError:
 - `fs.open` reads with `lines()` or `chunks(size)`, and `read_text()` or `read_bytes()` for what's left. Writing to a file opened to read, or reading one made to write, fails with an `IoError` when the program runs.
 - The `?` on the `with` line covers both opening the file and finishing it at the block's end. There's no `close()`.
 
+## Counting and grouping
+
+`std.collections`' `Counter` counts how many times each thing turns up, and `most_common` gives the most common first:
+
+```fennec
+from std.collections import Counter
+
+## The `n` words used most in `text`, each with how many times, the most used first.
+def top_words(text: str, n: int) -> list[(str, int)]:
+    return Counter.of(text.lower().split()).most_common(n)
+
+test "the words used most come first":
+    assert top_words("The cat and the hat", n=1) == [("the", 2)]
+```
+
+`words.add(word)` counts one more, and `words[word]` is how many so far, 0 for a word it hasn't seen.
+
+Grouping puts each item under its key, starting the key's list the first time the key turns up:
+
+```fennec
+struct Order:
+    customer: str
+    total: int
+
+## Each customer's orders, under the customer's name.
+def by_customer(orders: list[Order]) -> dict[str, list[Order]]:
+    mut groups = dict[str, list[Order]]()
+    for order in orders:
+        if order.customer not in groups:
+            groups[order.customer] = list[Order]()
+        groups[order.customer].append(order)
+    return groups
+
+test "orders are grouped by customer":
+    ana = Order(customer="ana", total=3)
+    groups = by_customer([ana, Order(customer="ben", total=5), ana])
+    assert len(groups["ana"]) == 2 and len(groups["ben"]) == 1
+```
+
+- A count kept in a plain dict starts each key at 0, since a key it hasn't got is a failure to read: `counts[key] = (counts.get(key) else 0) + 1`.
+- Sorting by count, most first, then by name, sorts pairs with the count made negative: `sorted([(-count, word) for word, count in counts.items()])`.
+
 ## Shared state with `shared` and `lock`
 
 Most code passes plain values around: `=` gives you your own copy, and `ref` lets a function change yours. When many tasks have to reach the same value, make it `shared` in `main`, pass it down, and touch it inside `lock`. This is `src/index.fen`:

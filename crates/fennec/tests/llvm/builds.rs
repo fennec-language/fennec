@@ -640,14 +640,19 @@ fn a_release_leaves_its_symbols_out_and_fails_saying_the_same() -> std::io::Resu
         stripped.2
     );
     // Where there's an `nm` to read them, the runtime's symbols are in the one that kept them, and
-    // not in the other.
+    // not in the other. A sanitizer build keeps them both ways, as its runtime reads them.
     if !cfg!(windows) {
         let runtime_symbols = |name: &str| -> std::io::Result<Option<usize>> {
             let Ok(listed) = Command::new("nm").arg(dir.join(name)).output() else { return Ok(None) };
             Ok(Some(String::from_utf8_lossy(&listed.stdout).matches("fennec_rt").count()))
         };
+        let sanitized = std::env::var_os("FENNEC_SANITIZE").is_some_and(|sanitizer| !sanitizer.is_empty());
         if let (Some(stripped), Some(kept)) = (runtime_symbols("stripped")?, runtime_symbols("kept")?) {
-            assert_eq!(stripped, 0, "a release leaves the runtime's symbols out");
+            if sanitized {
+                assert!(stripped > 100, "a sanitizer's release keeps the runtime's symbols: {stripped}");
+            } else {
+                assert_eq!(stripped, 0, "a release leaves the runtime's symbols out");
+            }
             assert!(kept > 100, "`--symbols` keeps the runtime's symbols: {kept}");
         }
     }

@@ -15,5 +15,5 @@ linux hello tls | two of rustls's functions a vtable holds: a TLS payload's drop
 # cut lands, and raise it only knowing what grew.
 # system size hello bytes | measured
 macos size hello 925000 | 917,979 on 2026-12-03 at 4807b4d68 with release builds' symbols left out, 1,337,963 with them kept, from the gate's dev build of fennec on arm64: its sections and `__LINKEDIT`, without the pages' padding (the file was 949,624)
-linux size hello 1050000 | 942,288 on 2026-11-14 in CI on x86-64, and 1,004,464 on aarch64, each from a release build of fennec
-windows size hello 1500000 | 1,402,368 on 2026-11-16 in CI at 8e810c58c, from the dev build of fennec; 1,377,792 that morning
+linux size hello 825000 | 814,416 on 2026-12-03 in CI run 47138998020 on x86-64, from a release build of fennec, with release builds' symbols left out; 1,023,632 with them kept, in main's run 47119832028
+windows size hello 1055000 | 1,044,992 on 2026-12-03 in CI run 47138998020, from the dev build of fennec, with release builds' symbols left out; 1,498,112 with them kept, in main's run 47119832028

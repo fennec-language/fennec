@@ -62,12 +62,14 @@ found() {
 }
 
 # The size of a program's code: on macOS its `__TEXT` segment, its code and what it only reads, and
-# elsewhere its `.text` section.
+# elsewhere its `.text` section. Nothing when `size` can't read it.
 code_size() {
   if [ "$os" = macos ]; then
-    size -m -l "$1" | awk '$1 == "Segment" && $2 == "__TEXT:" { print $3; exit }'
+    size -m -l "$1" > "$work/sizes" || return 1
+    awk '$1 == "Segment" && $2 == "__TEXT:" { print $3; exit }' "$work/sizes"
   else
-    size -A "$1" | awk '$1 == ".text" { print $2; exit }'
+    size -A "$1" > "$work/sizes" || return 1
+    awk '$1 == ".text" { print $2; exit }' "$work/sizes"
   fi
 }
 

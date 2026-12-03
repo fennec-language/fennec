@@ -174,19 +174,28 @@ fn hash_in(hash: u64, mix: fn(u64, u64) -> u64, value: &Value) -> u64 {
         Value::Set(items) => {
             let start = mix(hash, 17);
             let sum =
-                items.iter().fold(0_u64, |sum, item| sum.wrapping_add(mix(start, hash_in(start, mix, item))));
+                items.iter().fold(0_u64, |sum, item| sum.wrapping_add(spread(hash_in(start, mix, item))));
             mix(mix(hash, u64::try_from(items.len()).unwrap_or(0)), sum)
         }
         Value::Dict(pairs) => {
             let start = mix(hash, 19);
             let sum = pairs.iter().fold(0_u64, |sum, (key, value)| {
-                sum.wrapping_add(mix(start, hash_in(hash_in(start, mix, key), mix, value)))
+                sum.wrapping_add(spread(hash_in(hash_in(start, mix, key), mix, value)))
             });
             mix(mix(hash, u64::try_from(pairs.len()).unwrap_or(0)), sum)
         }
         // Whatever's left is rare as a key, and looking through those is enough.
         _ => mix(hash, 13),
     }
+}
+
+/// An item's hash spread over all its bits before it's added to the others', by xorshifts and
+/// multiplies (`SplitMix64`'s finish): the fast hash's last step is a multiply, which a sum would only
+/// carry along, so related items would give related sums.
+const fn spread(hash: u64) -> u64 {
+    let hash = (hash ^ (hash >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    let hash = (hash ^ (hash >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    hash ^ (hash >> 31)
 }
 
 #[cfg(test)]

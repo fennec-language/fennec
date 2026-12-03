@@ -674,9 +674,11 @@ thread_local! {
 const TASK_STACK_KEPT: usize = 64 << 10;
 
 /// How big a stack a parked task reads a value into a tree on, when it hashes one by what it holds:
-/// as big as a worker's, since a task's own is small.
+/// as big as a worker's, since a task's own is small. Under `AddressSanitizer`, which only the
+/// sanitizer jobs build with `sanitize`, four times that: each frame carries the sanitizer's
+/// redzones, and 20,000 levels that fit in 64 MB didn't.
 #[cfg(any(test, feature = "threads"))]
-const DEEP_READ_STACK: usize = 64 << 20;
+const DEEP_READ_STACK: usize = if cfg!(feature = "sanitize") { 256 << 20 } else { 64 << 20 };
 
 /// Runs `work`, which reads a value into a tree and is done with it, with as much stack as a
 /// worker has: in a launched task, whose own stack is smaller, on its thread's deep stack, and
@@ -698,8 +700,7 @@ pub(in crate::embed) fn reads_may_reach(lowest: usize) {
 /// Whether there's stack left here to read one more block into a tree, which calls itself for
 /// each block the value holds.
 fn room_to_read() -> bool {
-    let here = 0_u8;
-    let at = std::ptr::from_ref(&here).addr();
+    let at = super::stack_here();
     #[cfg(any(test, feature = "threads"))]
     if let Some(low) = fennec_parked::stack_low() {
         return at > low + TASK_STACK_KEPT;

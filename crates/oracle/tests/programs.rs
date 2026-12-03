@@ -657,6 +657,83 @@ fn a_failure_out_of_main_stops_the_program_with_exit_code_1() {
     );
 }
 
+/// A failure a launched task passes up out of `main` names where it was made, in the task, and a
+/// task's crash passed up names no place, as compiled code's stops do. Before, both named the
+/// `with launch` they came out of.
+#[test]
+fn a_failure_out_of_a_task_names_where_it_was_made() {
+    let (printed, ended) = ran("
+        from std.concurrent import Crashed
+
+        error Late:
+            by: int
+
+        def slow() fails Late:
+            fail Late(by=1)
+
+        def main(stdout: Stdout) fails Late | Crashed:
+            with launch(() => slow()?)?:
+                stdout.print('launched')
+        ");
+    assert_eq!(printed, "launched\n");
+    let Ended::Stopped(said) = ended else { panic!("{ended:?}") };
+    assert!(said.starts_with("error: `main` failed: Late(by=1)\n --> test.fen:7:5"), "{said}");
+    let (printed, ended) = ran("
+        from std.concurrent import Crashed
+
+        def crashes(stdout: Stdout):
+            limits = [1, 2, 3]
+            stdout.print(limits[len(limits) + 40])
+
+        def main(stdout: Stdout) fails Crashed:
+            with launch(() => crashes(stdout))?:
+                stdout.print('launched')
+        ");
+    assert_eq!(printed, "launched\n");
+    let Ended::Stopped(said) = ended else { panic!("{ended:?}") };
+    assert!(
+        said.contains("error: `main` failed: the task crashed\n  Crashed(why=\"the task crashed\")\n"),
+        "{said}"
+    );
+    assert!(!said.contains("-->"), "{said}");
+}
+
+/// A failure that stops the program shows its notes after it, a line each, as compiled code does,
+/// out of `main` and through `.expect`, whose stop says it was expected to succeed. `max` and
+/// `min` of an empty list say so in compiled code's words.
+#[test]
+fn a_stop_shows_a_failures_notes_and_says_what_compiled_code_says() {
+    let program = "
+        error Missing:
+            path: str
+
+        def load(path: str) -> int fails Missing:
+            mut missing = Missing(path=path)
+            missing.add_note('looked everywhere')
+            fail missing
+
+        def main(stdout: Stdout) fails Missing:
+            WHAT
+        ";
+    let stops = [
+        (
+            "stdout.print(load('x')?)",
+            "error: `main` failed: Missing(path=\"x\")\nnote: looked everywhere\n --> test.fen:7:5",
+        ),
+        (
+            "stdout.print(load('x').expect('x is there'))",
+            "error: this was expected to succeed (x is there), but it failed: Missing(path=\"x\")\nnote: looked everywhere\n  --> test.fen:10:18",
+        ),
+        ("stdout.print(max([1][1:]))", "error: `max` of an empty list\n  --> test.fen:10:18"),
+        ("stdout.print(min([1][1:]))", "error: `min` of an empty list\n  --> test.fen:10:18"),
+    ];
+    for (what, stop) in stops {
+        let (_, ended) = ran(&program.replace("WHAT", what));
+        let Ended::Stopped(said) = ended else { panic!("{what}: {ended:?}") };
+        assert!(said.starts_with(stop), "{what}: {said}");
+    }
+}
+
 #[test]
 fn an_int_that_overflows_stops_the_program() {
     let (printed, ended) = ran("
@@ -1195,6 +1272,10 @@ fn a_field_lent_by_ref_is_checked_when_it_comes_back() {
         assert_eq!(got, printed, "{program}");
         assert!(matches!(&ended, Ended::Stopped(said) if said.contains(&broken(field))), "{ended:?}");
     }
+    // A turn a `return` leaves brings its item back at the `return`'s value, where compiled code
+    // says the rule is broken, and not at the loop.
+    let (_, ended) = ran(WHERE_LENT_TO_A_RETURNING_TURN);
+    assert!(matches!(&ended, Ended::Stopped(said) if said.contains(" --> test.fen:7:16\n")), "{ended:?}");
 }
 
 const WHERE_LENT_TO_A_CALL: &str = r#"struct Stats:
@@ -1542,8 +1623,10 @@ fn a_generator_let_go_of_partway_runs_its_cleanup_where_compiled_code_frees_it()
     ] {
         let (printed, ended) = ran(&format!("{LETTING_GO}{body}"));
         assert_eq!(printed, expected, "{body}");
+        // The stop names where the generator function is written, as compiled code's free does.
         if stops {
-            assert!(matches!(&ended, Ended::Stopped(said) if said.contains(stopped)), "{ended:?}");
+            let named = |said: &str| said.contains(stopped) && said.contains(" --> test.fen:14:1\n");
+            assert!(matches!(&ended, Ended::Stopped(said) if named(said)), "{ended:?}");
         } else {
             assert_eq!(ended, Ended::Exited(0));
         }

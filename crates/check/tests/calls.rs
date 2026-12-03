@@ -327,20 +327,6 @@ fn builtins_take_the_right_arguments() {
     );
 }
 
-/// `reverse=`, which Python's `sorted` and `sort` take, is refused with how to sort high to low
-/// instead (the first-hour newcomer pass).
-#[test]
-fn reverse_is_refused_with_how_to_sort_high_to_low() {
-    let program = "def main(stdout: Stdout):\n    mut scores = [3, 1, 2]\n    stdout.print(sorted(scores, reverse=True))\n    scores.sort(reverse=True)\n    stdout.print(scores)\n";
-    assert_eq!(
-        helps(program),
-        [
-            "take `reverse=` off: `reversed(sorted(items))` puts them high to low, or sorting by a number, its negative does, as `sorted(items, key=item => -item.score)`",
-            "take `reverse=` off: `items.sort()` then `items.reverse()` puts them high to low, or sorting by a number, its negative does, as `items.sort(key=item => -item.score)`",
-        ]
-    );
-}
-
 /// `copy` with fields changes fields that exist, to values of their types. `replace` was its old
 /// name, which `fennec fix` moves to `copy`.
 #[test]

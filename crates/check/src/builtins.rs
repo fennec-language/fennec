@@ -586,17 +586,7 @@ impl FnCx<'_> {
 
     /// `{name}(other=...)`, where `name` takes only `named` by name.
     fn no_parameter(&mut self, name: &str, other: &str, named: &[&str], at: Span) {
-        let help = if other == "reverse" && matches!(name, "sorted" | "sort") {
-            // Python's way to sort high to low.
-            let (high_to_low, by_number) = if name == "sort" {
-                ("`items.sort()` then `items.reverse()`", "`items.sort(key=item => -item.score)`")
-            } else {
-                ("`reversed(sorted(items))`", "`sorted(items, key=item => -item.score)`")
-            };
-            format!(
-                "take `reverse=` off: {high_to_low} puts them high to low, or sorting by a number, its negative does, as {by_number}"
-            )
-        } else if named.is_empty() {
+        let help = if named.is_empty() {
             format!("take `{other}=` off: `{name}` takes nothing by name")
         } else {
             named_help(other, named, &format!("take `{other}=` off: `{name}` takes "))

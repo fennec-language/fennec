@@ -492,7 +492,7 @@ fn hovers_show_signatures_docs_and_what_names_hold() {
 /// A method of std's written in Rust that std doesn't declare yet, as a capability's, shows the
 /// signature the checker knows, with what can fail said as a signature says it. One the engines
 /// give a built-in type shows its declaration in std, and a `Table`'s is its own, not every type's
-/// of the same name.
+/// of the same name. One std declares for a capability, as `Stdout`'s `print`, shows it too.
 #[test]
 fn hovers_on_methods_written_in_rust_show_their_signatures() {
     let mut editor = Editor::new("hovers-built-in").unwrap();
@@ -513,8 +513,8 @@ fn hovers_on_methods_written_in_rust_show_their_signatures() {
         "```fennec\ndef read_text(self, str) -> str fails IoError\n```\n\nbuilt into `Fs`"
     );
     assert_eq!(
-        shown(&mut editor, "print(parts"),
-        "```fennec\ndef print(self, ...)\n```\n\nbuilt into `Stdout`"
+        shown(&mut editor, "print(parts").split("\n\n").take(2).collect::<Vec<_>>().join("\n\n"),
+        "```fennec\ndef print[T](self, value: T)\n```\n\nWrites each value it's given as `str()` would, with a space between them, then a new\nline: `stdout.print(\"score:\", 42)`. It takes any number of values, of any type."
     );
     let add = shown(&mut editor, "add(Spot");
     assert_eq!(

@@ -12,6 +12,52 @@ use crate::value::{Cell, Func, Held, Instance, Value};
 /// Why a `Buffer`'s room, beyond what's promised of it, is refused.
 pub(crate) const ROOM_UNPROMISED: &str = "a Buffer's exact room, which `docs/language.md` promises only to be at least what it holds, and n more right after `reserve(n)`";
 
+/// Stops the program as compiled code does on reading or changing a key a dict doesn't have:
+/// `the dict has no key "bo"`. A key whose showing could run the program's own code, as an
+/// instance's, is refused rather than shown another way.
+pub(crate) fn missing_key<T>(key: &Value, span: fennec_syntax::Span) -> Run<T> {
+    let mut shown = String::new();
+    if plain_repr_into(key, &mut shown) {
+        super::crash(format!("the dict has no key {shown}"), span)
+    } else {
+        unsupported(format!("naming a missing key that's a {}", key.kind()))
+    }
+}
+
+/// Writes a key made only of plain values as it shows inside a collection, as `repr` does, giving
+/// false for anything else.
+fn plain_repr_into(value: &Value, out: &mut String) -> bool {
+    match value {
+        Value::None => out.push_str("None"),
+        Value::Some(inner) => return plain_repr_into(inner, out),
+        Value::Bool(true) => out.push_str("True"),
+        Value::Bool(false) => out.push_str("False"),
+        Value::Int(n) => out.push_str(&n.to_string()),
+        Value::Sized(_, n) => out.push_str(&n.to_string()),
+        Value::Float(x) => out.push_str(&text::float(*x)),
+        Value::F32(x) => out.push_str(&text::float32(*x)),
+        Value::Str(text) => out.push_str(&text::quoted(text)),
+        Value::Bytes(data) => {
+            let shown: Vec<String> = data.iter().map(u8::to_string).collect();
+            let _ = write!(out, "bytes([{}])", shown.join(", "));
+        }
+        Value::Tuple(items) => {
+            out.push('(');
+            for (at, item) in items.iter().enumerate() {
+                if at > 0 {
+                    out.push_str(", ");
+                }
+                if !plain_repr_into(item, out) {
+                    return false;
+                }
+            }
+            out.push_str(if items.len() == 1 { ",)" } else { ")" });
+        }
+        _ => return false,
+    }
+    true
+}
+
 impl Interp {
     /// What `stdout.print` and `str()` show: a string as it is, a failure's words, and anything
     /// else as it shows inside a collection.
@@ -189,11 +235,14 @@ impl Interp {
             out.push('.');
             out.push_str(case);
         }
-        if instance.fields.is_empty() && instance.case.is_some() {
+        // A `_` field is private to its type's file, so printing, which code anywhere can do,
+        // passes it over.
+        let shown = instance.fields.iter().filter(|(field, _)| !field.starts_with('_'));
+        if shown.clone().next().is_none() && instance.case.is_some() {
             return Ok(());
         }
         out.push('(');
-        for (at, (field, value)) in instance.fields.iter().enumerate() {
+        for (at, (field, value)) in shown.enumerate() {
             if at > 0 {
                 out.push_str(", ");
             }
@@ -213,7 +262,7 @@ impl Interp {
             vec![("_parts".to_owned(), Value::List(Held::new(Vec::new())))],
         );
         let previous = self.push_frame(vec![("out".to_owned(), Binding::Value(writer))], None)?;
-        let place = Place { frame: self.cur, name: "out".to_owned(), path: Vec::new(), lent: 0 };
+        let place = Place { frame: self.cur, name: "out".to_owned(), slot: None, path: Vec::new(), lent: 0 };
         let receiver = Receiver::Value(Value::Instance(Held::new(instance.clone())));
         let called =
             self.call_def(def, None, Some(receiver), vec![ArgVal::Ref(None, place.clone())], def.span);

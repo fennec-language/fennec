@@ -662,6 +662,10 @@ fn report(visits: &[Visit], db: &Connection, dropped: &[String]) -> rusqlite::Re
     Ok(lines)
 }
 
+// The allocator Fennec's programs use, so the two sides differ only in their own code (#2934).
+#[global_allocator]
+static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let dropped = Mutex::new(Vec::new());
     let folder = std::env::var("TMPDIR").unwrap_or_else(|_| "/tmp".to_owned());

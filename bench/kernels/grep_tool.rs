@@ -60,6 +60,15 @@ fn source(seed: i64) -> String {
     lines.join("\n") + "\n"
 }
 
+/// Writes `text` to `path` whole: into a new file beside it, renamed into its place, so a reader
+/// never finds half of it. That's what Fennec's `write_text` does, so both sides do the same work,
+/// which a write in place isn't (#2934).
+fn write_whole(path: &str, text: &str) -> std::io::Result<()> {
+    let beside = format!("{path}.partial");
+    std::fs::write(&beside, text)?;
+    std::fs::rename(&beside, path)
+}
+
 /// Writes the project's tree, every file at its own path under `ROOT`.
 fn make_tree(seed: i64) -> std::io::Result<()> {
     let mut state = seed;
@@ -69,7 +78,7 @@ fn make_tree(seed: i64) -> std::io::Result<()> {
             std::fs::create_dir_all(&here)?;
             for file in 0..FILES {
                 state = next(state);
-                std::fs::write(format!("{here}/file{file}.src"), source(state))?;
+                write_whole(&format!("{here}/file{file}.src"), &source(state))?;
             }
         }
     }
@@ -154,6 +163,12 @@ fn grep_file(patterns: &[re::Regex], path: &str, counts: &mut Counts) -> std::io
     }
     Ok(())
 }
+
+// The allocator Fennec's programs use, so the two sides differ only in their own code (#2934).
+// `fennec-bench` builds it with `--cfg system_allocator` too, on the system's, for reference.
+#[cfg(not(system_allocator))]
+#[global_allocator]
+static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 fn main() -> std::io::Result<()> {
     let started = std::time::Instant::now();

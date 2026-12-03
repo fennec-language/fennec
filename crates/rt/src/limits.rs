@@ -272,8 +272,11 @@ pub(crate) fn narrowed_net(
 
 /// What makes `path` mean more on Windows than its text says, if anything: a `\\?\` or `\\.\`
 /// start, which turns off Windows' own reading of `..` and names; a part ending in `.` or a space,
-/// which Windows drops, so `.. ` is `..`; or a part that names a device, like `CON` or `NUL.txt`.
-/// It reads `/` and `\` both as separators, as Windows does, so it can be tested anywhere.
+/// which Windows drops, so `.. ` is `..`; a part that names a device, like `CON` or `NUL.txt`; or a
+/// `:` anywhere but a drive's letter in front, as `C:`, which names a stream of a file or folder:
+/// `inside.txt::$DATA` is `inside.txt` by a second name, and a rule a program makes by name, like
+/// serving no `.toml`, let `config.toml::$DATA` through (#2894). It reads `/` and `\` both as
+/// separators, as Windows does, so it can be tested anywhere.
 fn windows_trick(path: &str) -> Option<String> {
     const DEVICES: [&str; 4] = ["CON", "PRN", "AUX", "NUL"];
     let slashed = path.replace('\\', "/");
@@ -282,9 +285,18 @@ fn windows_trick(path: &str) -> Option<String> {
             "it starts with `\\\\?\\` or `\\\\.\\`, which turns off how Windows reads a path".to_owned(),
         );
     }
-    for part in slashed.split('/') {
+    for (at, part) in slashed.split('/').enumerate() {
         if part.is_empty() || part == "." || part == ".." {
             continue;
+        }
+        // A drive's letter in front, `C:` alone, is the one `:` a path may hold: `C:name`, which
+        // Windows reads from that drive's own current folder, is refused with the streams.
+        let drive = at == 0 && part.len() == 2 && part.starts_with(|first: char| first.is_ascii_alphabetic());
+        if part.contains(':') && !(drive && part.ends_with(':')) {
+            let shown = cut(part);
+            return Some(format!(
+                "its part `{shown}` holds a `:`, which names a stream of a file on Windows"
+            ));
         }
         if part.ends_with('.') || part.ends_with(' ') {
             let shown = cut(part);
@@ -519,7 +531,9 @@ fn narrowed_fs<D: Databases>(
         }
         return call(Capability::Fs, method, args);
     }
-    let reason = format!("it's outside what this Fs can reach: {}", limited.listed());
+    // The folders it may reach aren't named: they're whole paths, which say where the program runs
+    // and whose it is, to whatever this `Fs` was handed to, and to a client a server tells why.
+    let reason = "it's outside what this Fs can reach".to_owned();
     Ok(crate::stdlib::fs::io_failed(&crate::stdlib::fs::Fail::permission_denied(&path, reason)))
 }
 
@@ -586,6 +600,20 @@ mod tests {
             },
             other => panic!("not a File: {other:?}"),
         }
+    }
+
+    /// A path outside the folder an `Fs` was narrowed to is refused by the path as it was given,
+    /// without naming the folder: its whole path says where the program runs, and whose it is, to
+    /// whatever was handed the `Fs` (Fable 5.2's audit of 2026-11-29, finding 3).
+    #[test]
+    fn a_narrowed_fs_refuses_a_path_outside_without_naming_its_folder() {
+        let folder = scratch("unnamed");
+        let fs = fs_in(&folder);
+        let refused = format!("{:?}", call(&fs, "read_text", &[Value::str("elsewhere.txt")]));
+        assert!(refused.contains(r#"("path", Str("elsewhere.txt"))"#), "{refused}");
+        assert!(refused.contains(r#"("reason", Str("it's outside what this Fs can reach"))"#), "{refused}");
+        assert!(!refused.contains(&absolute(&folder)), "{refused}");
+        let _ = std::fs::remove_dir_all(&folder);
     }
 
     /// Every method of an `Fs` narrowed to a folder works on what's beneath it, through the
@@ -1015,7 +1043,7 @@ mod tests {
     /// An `Fs` narrowed again, through a link inside, to a folder inside, is used by the path it was
     /// narrowed to, and goes down to the folder the link led to then. Narrowed again from there, it's
     /// still beneath the first folder. A link later found on the way, wherever it points, is refused
-    /// and named, and its messages say its folder as it was written.
+    /// and said to be a link, and its messages don't name its folder, whose path is a whole one.
     #[cfg(unix)]
     #[test]
     fn an_fs_narrowed_again_keeps_the_folder_its_links_led_to_and_refuses_a_link_found_later() {
@@ -1052,8 +1080,11 @@ mod tests {
             said.contains("PermissionDenied") && said.contains("is a link now, and this Fs follows no link"),
             "{said}"
         );
-        let outside = call(&inner, "read_text", &[Value::str(&format!("{outer}/other/note.txt"))]);
-        assert!(format!("{outside:?}").contains(&format!("`{outer}/alias/deeper`")), "{outside:?}");
+        // It names the path it was given, but not its folder, which is a whole path.
+        assert!(!said.contains(&format!("`{outer}/alias/deeper`")), "{said}");
+        // A path outside is refused by the path given, naming no folder this `Fs` reaches.
+        let outside = format!("{:?}", call(&inner, "read_text", &[Value::str("elsewhere.txt")]));
+        assert!(outside.contains("outside what this Fs can reach") && !outside.contains(&outer), "{outside}");
         let _ = std::fs::remove_dir_all(&base);
     }
 
@@ -1360,6 +1391,8 @@ mod tests {
             "saves\\game.json",
             "a/./b/../c",
             "C:/data/x",
+            "c:\\data\\x",
+            "C:",
             "\\\\server\\share\\x",
             "notes.txt",
             ".hidden",
@@ -1382,6 +1415,12 @@ mod tests {
             ("saves\\com1", "device"),
             ("LPT9.log", "device"),
             ("CON .txt", "device"),
+            ("box/inside.txt::$DATA", "holds a `:`"),
+            ("box\\sub::$INDEX_ALLOCATION\\deep.txt", "holds a `:`"),
+            ("box/inside.txt:hidden", "holds a `:`"),
+            ("config.toml::$DATA", "holds a `:`"),
+            ("C:name.txt", "holds a `:`"),
+            ("saves/C:/x", "holds a `:`"),
         ] {
             let found = windows_trick(asked).unwrap_or_default();
             assert!(found.contains(said), "{asked}: {found}");
@@ -1415,6 +1454,61 @@ mod tests {
         let _ = std::fs::remove_dir_all(&folder);
     }
 
+    /// On Windows, a narrowed `Fs` refuses a `:` in a path, which names a stream of a file or
+    /// folder: a second name for what's inside, which got past a rule a program makes by name, as a
+    /// server refusing `.toml` served `config.toml::$DATA`. A read of a file's stream gave the file,
+    /// a folder's was listed, a remove of one removed the file, and a write to one failed and left
+    /// a stray `.name` beside it (#2894). Each is refused before the disk is touched, as is a path
+    /// from a drive's own current folder, `C:name`.
+    #[cfg(windows)]
+    #[test]
+    fn a_narrowed_fs_on_windows_refuses_a_files_streams() {
+        let folder = scratch("windows-streams");
+        std::fs::create_dir_all(format!("{folder}/box/sub")).unwrap();
+        std::fs::write(format!("{folder}/box/inside.txt"), "inside").unwrap();
+        std::fs::write(format!("{folder}/box/victim.txt"), "victim").unwrap();
+        std::fs::write(format!("{folder}/box/sub/deep.txt"), "deep").unwrap();
+        let fs = fs_in(&format!("{folder}/box"));
+        let at = |rest: &str| Value::str(&format!("{folder}/box/{rest}"));
+        let refused =
+            |got: &Value| matches!(got, Value::Err(_)) && format!("{got:?}").contains("holds a `:`");
+        let read = call(&fs, "read_text", &[at("inside.txt::$DATA")]);
+        assert!(refused(&read), "{read:?}");
+        let deep = call(&fs, "read_text", &[at("sub::$INDEX_ALLOCATION/deep.txt")]);
+        assert!(refused(&deep), "{deep:?}");
+        let listed = call(&fs, "list_dir", &[at("sub::$INDEX_ALLOCATION")]);
+        assert!(refused(&listed), "{listed:?}");
+        let removed = call(&fs, "remove", &[at("victim.txt::$DATA")]);
+        assert!(refused(&removed), "{removed:?}");
+        assert_eq!(std::fs::read_to_string(format!("{folder}/box/victim.txt")).unwrap(), "victim");
+        let written = call(&fs, "write_text", &[at("inside.txt:hidden"), Value::str("x")]);
+        assert!(refused(&written), "{written:?}");
+        // A drive's letter is let through only alone in front. `C:` and a path after it with no
+        // separator is read from that drive's own current folder, not the `Fs`'s: with that
+        // folder at the drive's root, as it is when the program runs on another drive, this names
+        // `box/inside.txt`, and it's refused for its `:`. `C:\x` is a whole path, outside the box.
+        let whole = absolute(&format!("{folder}/box"));
+        let (drive, rest) = whole.split_at(2);
+        let from_the_drive = Value::str(&format!("{drive}{}/inside.txt", rest.trim_start_matches('/')));
+        let drive_relative = call(&fs, "read_text", &[from_the_drive]);
+        assert!(refused(&drive_relative), "{drive_relative:?}");
+        let rooted = call(&fs, "read_text", &[Value::str(&format!("{drive}\\x"))]);
+        let outside = format!("{rooted:?}");
+        assert!(
+            matches!(rooted, Value::Err(_)) && outside.contains("outside what this Fs can reach"),
+            "{outside}"
+        );
+        let mut names: Vec<String> = std::fs::read_dir(format!("{folder}/box"))
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        assert_eq!(names, ["inside.txt", "sub", "victim.txt"], "a stray file was left");
+        // The file itself, by its one name, is read as ever.
+        assert_eq!(ok(call(&fs, "read_text", &[at("inside.txt")])), Value::str("inside"));
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
     /// On Windows, `\\` separates a path's parts too, so `..` written with it climbs as with `/`,
     /// and a path the system made whole compares with one written plainly.
     #[cfg(windows)]
@@ -1425,5 +1519,48 @@ mod tests {
         assert!(inside(&absolute("saves\\game.json"), &absolute("saves")));
         assert_eq!(plain(std::path::Path::new("\\\\?\\C:\\Users\\a")), "C:/Users/a");
         assert!(inside("C:/x", "C:/"));
+    }
+
+    /// On Windows, removing a link to a folder takes the link away and leaves the folder, by a
+    /// narrowed `Fs` and the whole one, as on the Mac and Linux, where it was refused as a file. A
+    /// path through a link leading up out of a narrowed `Fs`'s folder is refused for leading
+    /// outside, as it is on the others (#2895).
+    #[cfg(windows)]
+    #[test]
+    fn a_link_to_a_folder_on_windows_is_removed_and_one_leading_up_is_outside() {
+        let folder = scratch("windows-links");
+        std::fs::create_dir_all(format!("{folder}/box/real")).unwrap();
+        std::fs::write(format!("{folder}/box/real/kept.txt"), "kept").unwrap();
+        std::fs::write(format!("{folder}/secret.txt"), "outside").unwrap();
+        let link = |target: &str, name: &str| {
+            std::os::windows::fs::symlink_dir(target, format!("{folder}/box/{name}")).unwrap();
+        };
+        link("real", "narrowed");
+        link("real", "whole");
+        link("..\\..\\..", "up");
+        link("C:\\", "root");
+        link("real\\..\\..\\..", "sub");
+        let fs = fs_in(&format!("{folder}/box"));
+        let at = |rest: &str| Value::str(&format!("{folder}/box/{rest}"));
+        assert_eq!(ok(call(&fs, "remove", &[at("narrowed")])), Value::Unit);
+        let whole = crate::stdlib::fs::real_fs("remove", &[at("whole")], Span::default()).unwrap();
+        assert_eq!(ok(whole), Value::Unit);
+        for name in ["narrowed", "whole"] {
+            assert!(std::fs::symlink_metadata(format!("{folder}/box/{name}")).is_err(), "{name} is left");
+        }
+        assert_eq!(std::fs::read_to_string(format!("{folder}/box/real/kept.txt")).unwrap(), "kept");
+        // cap-std takes `..` alone as leading outside, and these as bad names.
+        for through in ["up/secret.txt", "root/x", "sub/up/secret.txt"] {
+            let read = call(&fs, "read_text", &[at(through)]);
+            let said = format!("{read:?}");
+            assert!(
+                matches!(read, Value::Err(_)) && said.contains("outside what this Fs can reach"),
+                "{through}: {said}"
+            );
+        }
+        // A bad name of the program's own, with no link to blame, is still one.
+        let named = format!("{:?}", call(&fs, "read_text", &[at("real/a<b")]));
+        assert!(named.contains("can't be a file's name"), "{named}");
+        let _ = std::fs::remove_dir_all(&folder);
     }
 }

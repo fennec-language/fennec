@@ -294,9 +294,10 @@ fn dependency_paths(root: &Path) -> Vec<(String, PathBuf)> {
     }
     let has_some = read_manifest(root, "").is_ok_and(|manifest| !manifest.dependencies.is_empty());
     // Dependencies that can't be found are for loading the kit to report.
+    // Like loading, this fetches nothing: only `fennec fetch` and `fennec update` reach a host.
     let found = fennec_deps::Kits::of_this_machine()
         .filter(|_| has_some)
-        .and_then(|kits| kits.ensure(root).ok())
+        .and_then(|kits| kits.for_loading().ensure(root).ok())
         .unwrap_or_default();
     for kit in found.iter().filter(|kit| kit.pin.is_none()) {
         let src = kit.folder.join("src");
@@ -399,8 +400,9 @@ fn folder_prefix(folder: Option<&Path>) -> String {
 
 fn read_manifest(root: &Path, shown_root: &str) -> Result<Manifest, Problems> {
     let shown = format!("{shown_root}kit.toml");
-    let text = std::fs::read_to_string(root.join("kit.toml"))
-        .map_err(|err| Problems::unplaced(format!("error: couldn't read {shown}: {err}\n")))?;
+    let text = std::fs::read_to_string(root.join("kit.toml")).map_err(|err| {
+        Problems::unplaced(format!("error: couldn't read {shown}: {}\n", crate::io_said(&err)))
+    })?;
     fennec_deps::manifest::parse(&text, 0).map_err(|diagnostics| {
         let mut sources = Sources::new();
         sources.add(shown, text);
@@ -408,7 +410,8 @@ fn read_manifest(root: &Path, shown_root: &str) -> Result<Manifest, Problems> {
     })
 }
 
-/// Finds the kits a kit depends on, fetching any that `kit.lock` pins and this machine hasn't got.
+/// Finds the kits a kit depends on. One that `kit.lock` pins and this machine hasn't got is an
+/// error naming it, which says to run `fennec fetch`.
 /// A kit that depends on nothing reads nothing more.
 fn dependencies(root: &Path, manifest: &Manifest) -> Result<Dependencies, Problems> {
     if manifest.dependencies.is_empty() {
@@ -745,7 +748,9 @@ impl<'a> Loader<'a> {
                                     .unwrap_or_else(|| format!("it would be the file {shown}")),
                             ),
                         ),
-                        None => self.unplaced.push(format!("error: couldn't read {shown}: {err}\n")),
+                        None => self
+                            .unplaced
+                            .push(format!("error: couldn't read {shown}: {}\n", crate::io_said(&err))),
                     }
                     return;
                 }

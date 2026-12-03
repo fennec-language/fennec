@@ -8,11 +8,124 @@
 ## `Vec3` of doubles, and `DMat4` the `Mat4`.
 from std import math
 
+## The square root of `number`, an `int` or a `float`. An `f32` gives an `f32`, worked out in
+## `f32`. A negative number stops the program.
+##
+## ```fennec
+## from std import math
+##
+## assert math.sqrt(9.0) == 3.0
+## ```
+@intrinsic
+export def sqrt(number: float) -> float
+
+## The largest `int` at or below `number`.
+##
+## ```fennec
+## from std import math
+##
+## assert math.floor(-1.5) == -2
+## ```
+@intrinsic
+export def floor(number: float) -> int
+
+## The smallest `int` at or above `number`.
+##
+## ```fennec
+## from std import math
+##
+## assert math.ceil(1.2) == 2
+## ```
+@intrinsic
+export def ceil(number: float) -> int
+
+## The sine of an angle in radians. An `f32` gives an `f32`.
+##
+## ```fennec
+## from std import math
+##
+## assert math.sin(0.0) == 0.0
+## ```
+@intrinsic
+export def sin(radians: float) -> float
+
+## The cosine of an angle in radians. An `f32` gives an `f32`.
+##
+## ```fennec
+## from std import math
+##
+## assert math.cos(0.0) == 1.0
+## ```
+@intrinsic
+export def cos(radians: float) -> float
+
+## The tangent of an angle in radians.
+##
+## ```fennec
+## from std import math
+##
+## assert math.tan(0.0) == 0.0
+## ```
+@intrinsic
+export def tan(radians: float) -> float
+
+## The angle in radians, from 0 to `PI`, whose cosine is `cosine`. An `f32` gives an `f32`.
+##
+## ```fennec
+## from std import math
+##
+## assert math.acos(1.0) == 0.0
+## ```
+@intrinsic
+export def acos(cosine: float) -> float
+
+## e to the power `power`.
+##
+## ```fennec
+## from std import math
+##
+## assert math.exp(0.0) == 1.0
+## ```
+@intrinsic
+export def exp(power: float) -> float
+
+## The natural logarithm of `number`: the power e is raised to, to make it.
+##
+## ```fennec
+## from std import math
+##
+## assert math.log(1.0) == 0.0
+## ```
+@intrinsic
+export def log(number: float) -> float
+
 ## Infinity, bigger than every other float: `-INFINITY` is smaller than all of them.
+##
+## ```fennec
+## from std import math
+##
+## stdout.print(math.INFINITY > 1.0e308, -math.INFINITY < -1.0e308)
+## stdout.print(math.INFINITY, -math.INFINITY, math.INFINITY + 1.0 == math.INFINITY)
+## ```
+## ```output
+## True True
+## inf -inf True
+## ```
 export INFINITY = 1e309
 
 ## NaN, the float that isn't a number, as a sum with no answer gives. Every NaN is the same float,
 ## so it equals itself, and `float.parse("nan")` gives it too.
+##
+## ```fennec
+## from std import math
+##
+## stdout.print(math.NAN == math.NAN, math.NAN.is_nan(), (0.0 * math.INFINITY).is_nan())
+## stdout.print(math.NAN, math.NAN + 1.0 == math.NAN)
+## ```
+## ```output
+## True True True
+## nan True
+## ```
 export NAN = INFINITY - INFINITY
 
 ## A 2D vector, or a point in 2D.
@@ -2232,6 +2345,15 @@ def fixed_sum(items: list[float], start = 0.0) -> float:
 
 ## The sum of `a[at] * b[at]` at each place, added in the order `sum` adds floats in, so it's
 ## `sum(a[at] * b[at] for at in range(len(a)))` to the bit. `a` and `b` have to be the same length.
+##
+## ```fennec
+## from std import math
+##
+## stdout.print(math.dot([1.0, 2.0, 3.0], b=[4.0, 5.0, 6.0]))
+## ```
+## ```output
+## 32.0
+## ```
 export def dot(a: list[float], b: list[float]) -> float:
     assert len(a) == len(b)
     n = len(a)
@@ -2273,6 +2395,15 @@ export def dot(a: list[float], b: list[float]) -> float:
     # Added to 0.0 last, as `sum` adds its start.
     return 0.0 + (((a0 + a1) + (a2 + a3)) + ((a4 + a5) + (a6 + a7)))
 
-## The value `amount` of the way from `start` to `end`: `lerp(0.0, 10.0, 0.5)` is `5.0`.
+## The value `amount` of the way from `start` to `end`: `lerp(0.0, end=10.0, amount=0.5)` is `5.0`.
+##
+## ```fennec
+## from std import math
+##
+## stdout.print(math.lerp(0.0, end=10.0, amount=0.5), math.lerp(2.0, end=4.0, amount=0.25))
+## ```
+## ```output
+## 5.0 2.5
+## ```
 export def lerp(start: float, end: float, amount: float) -> float:
     return start + (end - start) * amount

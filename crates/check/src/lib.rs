@@ -25,6 +25,7 @@ mod codec;
 mod constants;
 pub mod copies;
 mod crossing;
+mod defaults;
 mod effects;
 mod enumerate_lowering;
 mod every;
@@ -51,6 +52,7 @@ mod launch;
 mod lend;
 mod lend_lowering;
 mod lent;
+mod literal;
 mod lock;
 mod lock_lowering;
 mod loops;
@@ -90,12 +92,15 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use fennec_syntax::{Diagnostic, Expr, ExprKind, Item, Module, Span};
 
-pub use except_fix::{migration_fixes, reserved_name, std_migration_fixes, syntax_migration_fixes};
+pub use builtins::engine_methods;
+pub use except_fix::{
+    add_reserved_rename_fixes, migration_fixes, reserved_name, std_migration_fixes, syntax_migration_fixes,
+};
 pub use messages::missing_method;
 pub use named::add_pattern_fixes;
 pub use privacy::add_rename_fixes;
 pub use results_fix::result_fixes;
-pub use tuple_lowering::tuple_function;
+pub use tuple_lowering::saving_function;
 
 pub use reach::std_code;
 
@@ -1592,7 +1597,7 @@ fn written_in_round(module: &mut Module, checked: &Checked) -> Round {
     // again, so the signatures and types given back are those of what runs.
     let nested = lend_lowering::nest(module, &checked.opened_apart);
     let sources = cases_named(&checked.sources, &checked.cases);
-    let test_fails = tests_failing(module, &checked.test_errors);
+    let test_fails = tests_failing(module, (&checked.test_errors, &checked.signatures));
     let sources_written =
         lend_lowering::lower(module, &sources, &checked.launches, (&checked.ref_matches, &test_fails));
     // A copy just written in has spans of its own: what the check found in a source's text is
@@ -1614,9 +1619,12 @@ fn written_in_round(module: &mut Module, checked: &Checked) -> Round {
 
 /// What each test fails with, worked out from its body, by its span, as `errors` has it, written. One
 /// that can't fail isn't here.
+/// What each block that holds a `with` and doesn't say what it fails with fails with, worked out
+/// from its body, written as a type, by the block's span: each test, and each function that may
+/// leave its `fails` unwritten, `main` and the one a bench block is built as (#2040, #2096).
 fn tests_failing(
     module: &Module,
-    errors: &BTreeMap<(u32, u32), Type>,
+    (errors, signatures): (&BTreeMap<(u32, u32), Type>, &Signatures),
 ) -> BTreeMap<(u32, u32), fennec_syntax::TypeExpr> {
     // The program's own types, which its files name. Any other is the standard library's, written
     // where that library's code would name it, which needs no import.
@@ -1632,13 +1640,25 @@ fn tests_failing(
         .collect();
     let mut found = BTreeMap::new();
     for item in &module.items {
-        let Item::Test(test) = item else { continue };
-        let at = (test.span.start, test.span.end);
-        if let Some(error) = errors.get(&at)
-            && let Some(mut written) = error.written(test.span)
+        let (span, error) = match item {
+            Item::Test(test) => (test.span, errors.get(&(test.span.start, test.span.end))),
+            // Only a function the checker let leave its `fails` unwritten gets here with an error:
+            // any other is refused for it.
+            Item::Function(def) if def.fails.is_none() && lend_lowering::holds_with(&def.body) => {
+                let returns = signatures.functions.get(&def.name).map(|signature| &signature.returns);
+                let error = match returns {
+                    Some(Type::Result(_, error)) => Some(&**error),
+                    _ => None,
+                };
+                (def.span, error)
+            }
+            _ => continue,
+        };
+        if let Some(error) = error
+            && let Some(mut written) = error.written(span)
         {
             library_named(&mut written, &own);
-            found.insert(at, written);
+            found.insert((span.start, span.end), written);
         }
     }
     found
@@ -2294,7 +2314,9 @@ mod rounds {
                     _ => Vec::new(),
                 };
                 let generated = |def: &&fennec_syntax::FnDef| {
-                    def.name == "deserialize" || def.name.starts_with("fennec_tuple_deserialize")
+                    def.name == "deserialize"
+                        || def.name.starts_with("fennec_tuple_deserialize")
+                        || def.name.starts_with("fennec_union_deserialize")
                 };
                 for def in defs.into_iter().filter(|def| !generated(def)) {
                     let mut body = def.body.clone();

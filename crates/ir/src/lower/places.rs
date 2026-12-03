@@ -9,6 +9,15 @@ use fennec_syntax::{BinOp, Expr, ExprKind, Span, WithName};
 use super::{Lowered, Lowering};
 use crate::{InstKind, LocalId, Operand, Terminator};
 
+/// The help under a broken `where` rule at a write, `copy`'s included.
+pub(super) const WRITTEN: &str = "`where` rules are checked on every write: check the value first";
+
+/// What stops the program where `owner.field`'s `where` rule is broken, with `help`, which the
+/// runtime shows under it, after the marker.
+pub(super) fn broken_rule(owner: &str, field: &str, help: &str) -> String {
+    format!("this breaks the `where` rule on `{owner}.{field}`{}{help}", fennec_syntax::HELP_MARK)
+}
+
 /// One step from a local towards what's changed. An index is worked out once, ahead of time.
 #[derive(Clone)]
 pub(super) enum Step {
@@ -64,6 +73,14 @@ impl Lowering<'_> {
                 {
                     let at = self.expr(index)?;
                     return self.position_place(place, owner, at, target.span);
+                }
+                // A tuple's part, by the number the checker has shown is inside it, is a place as a
+                // field is: it's laid out as one (#2755).
+                if let (Type::Tuple(parts), ExprKind::Int(at)) = (&ty, &index.kind)
+                    && usize::try_from(*at).is_ok_and(|at| at < parts.len())
+                {
+                    place.steps.push(Step::Field(format!("_{at}")));
+                    return Ok(place);
                 }
                 let key = self.key_type(&ty).ok_or("it changes an item of something that has none")?;
                 let lowered = self.expr(index)?;
@@ -141,6 +158,13 @@ impl Lowering<'_> {
     pub(super) fn step_type(&self, ty: &Type, step: &Step) -> Lowered<Type> {
         match step {
             Step::Field(field) => {
+                if let Type::Tuple(parts) = ty {
+                    let part = field.strip_prefix('_').and_then(|at| at.parse::<usize>().ok());
+                    return part
+                        .and_then(|at| parts.get(at))
+                        .cloned()
+                        .ok_or_else(|| format!("a tuple has no part `{field}`"));
+                }
                 let Type::Named(owner) = ty else {
                     return Err(format!("it changes `.{field}` of something else"));
                 };
@@ -272,8 +296,7 @@ impl Lowering<'_> {
         let (then, broken) = (self.new_block(), self.new_block());
         self.finish(Terminator::Branch { cond: cond?, then, otherwise: broken });
         self.current = broken;
-        let message = format!("this breaks the `where` rule on `{owner}.{field}`");
-        self.finish(Terminator::Stop { message, span });
+        self.finish(Terminator::Stop { message: broken_rule(owner, field, WRITTEN), span });
         self.current = then;
         Ok(())
     }

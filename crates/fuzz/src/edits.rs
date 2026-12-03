@@ -796,15 +796,21 @@ mod tests {
     /// indexes, a field added and a declaration moved, a file growing past its span slot, an
     /// import renamed, an enum's module swapped, a function and its import moved to another file
     /// and a default changed, some built with types boxed. Each is built reusing the edit cache and
-    /// with nothing kept, byte for byte the same. It needs `fennec` built beside the tests, and
-    /// says so where it isn't rather than passing.
+    /// with nothing kept, byte for byte the same. It needs `fennec` built beside the tests, found
+    /// as every other test here finds it, on Windows too, where the path it had named no `.exe`. Where building is asked for,
+    /// by `FENNEC_EXPECT_LLVM` as CI and the gate set it, not being able to fails it, saying why;
+    /// elsewhere it says it was skipped.
     #[test]
     fn a_short_run_of_edits_builds_the_same_with_the_cache_and_without() {
-        let fennec = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/debug/fennec");
-        if !fennec.exists() {
-            eprintln!("skipped: {} isn't built", fennec.display());
-            return;
+        match crate::llvm::can_build() {
+            Ok(true) => {}
+            Ok(false) => {
+                eprintln!("skipped: nothing can be built natively here");
+                return;
+            }
+            Err(why) => unreachable!("{why}"),
         }
+        let fennec = crate::llvm::fennec();
         let plan = Plan {
             order: (0..PIECES.len()).collect(),
             edits: vec![

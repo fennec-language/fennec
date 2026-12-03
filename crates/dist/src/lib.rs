@@ -19,6 +19,7 @@
 //! key can't change the launcher, which is what checks everything else. Each kind is signed in
 //! its own namespace, so a signature for one never counts for the other.
 
+pub mod newest;
 mod private;
 mod sshsig;
 mod trust;
@@ -246,6 +247,19 @@ fn plain(word: &str, also: &str) -> bool {
         && word.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '.' || ch == '-' || also.contains(ch))
 }
 
+/// How many of `trusted` signed `text` in `namespace`, in `signatures`. Each key counts once,
+/// however many times it signed or is listed.
+fn vouching(signatures: &str, namespace: &str, text: &[u8], trusted: &[PublicKey]) -> Result<usize, String> {
+    let signers = sshsig::signers(signatures, namespace, text)?;
+    let mut vouched: Vec<&PublicKey> = Vec::new();
+    for signer in signers.iter().filter(|signer| trusted.contains(signer)) {
+        if !vouched.contains(&signer) {
+            vouched.push(signer);
+        }
+    }
+    Ok(vouched.len())
+}
+
 /// The manifest `text`, if it's a release of `kind` that enough of the release keys built in have
 /// signed, in `signatures`: what `ssh-keygen -Y sign` wrote for each key, one after another.
 ///
@@ -267,15 +281,7 @@ pub fn verified_by(
     kind: Kind,
     trusted: &[PublicKey],
 ) -> Result<Manifest, String> {
-    let signers = sshsig::signers(signatures, kind.namespace(), text)?;
-    // Each key counts once, however many times it signed or is listed.
-    let mut vouched: Vec<&PublicKey> = Vec::new();
-    for signer in signers.iter().filter(|signer| trusted.contains(signer)) {
-        if !vouched.contains(&signer) {
-            vouched.push(signer);
-        }
-    }
-    let vouching = vouched.len();
+    let vouching = vouching(signatures, kind.namespace(), text, trusted)?;
     if vouching < kind.needs() {
         let keys = if trusted.len() == 1 { "key" } else { "keys" };
         return Err(format!(

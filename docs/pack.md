@@ -53,9 +53,12 @@ result is read as a signed 64-bit int.
 The layout says what each value is, with every struct's field names and every enum's case names,
 so bytes from another version of the type load by name. It's words apart by single spaces:
 
-- `i`, `f`, `g`, `b`, `s` and `y`: an int, a float, an `f32`, a bool, text and bytes. An `f32` is its
-  4 bytes, low first, and every `f32` NaN is the quiet NaN with no sign and no payload,
-  `0x7FC00000`, as every float NaN is `0x7FF8000000000000`.
+- `i`, `f`, `g`, `b`, `s` and `y`: an int, a float, an `f32`, a bool, text and bytes. A sized integer
+  is an int, and loads back only when it fits. An `f32` is its 4 bytes, low first, and every `f32`
+  NaN is the quiet NaN with no sign and no payload, `0x7FC00000`, as every float NaN is
+  `0x7FF8000000000000`.
+- `n`: a u64, its 64 bits as an unsigned varint, with no zigzag. A u64 also loads from an `i`
+  that isn't negative, so an `int` field can become one.
 - `l` then the item: a list or a set. `m` then the key and the value: a dict. `o` then the item:
   an optional.
 - `t`, the count of items, then each item: a tuple.
@@ -77,7 +80,7 @@ so bytes from another version of the type load by name. It's words apart by sing
 ## Test vectors
 
 Each row is what `pack.dumps` writes for a value of the type, in mode `2`: the shape, its hash as
-the 8 bytes hold it, and the layout. `llvm::pack_headers_are_the_ones_docs_pack_md_pins` holds
+the 8 bytes hold it, and the layout. `llvm::saving::pack_headers_are_the_ones_docs_pack_md_pins` holds
 the compiled program to this table, and each hash to its shape.
 
 | Type | Shape | Hash, as written | Layout |

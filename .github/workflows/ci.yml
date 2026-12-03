@@ -374,15 +374,50 @@ jobs:
           done
 
           # The oracle (crates/oracle) runs each example a second way, from its source. One it runs
-          # has to print what the example's `.out` says and end with 0; one it doesn't model, which
-          # it says by ending with 3, is skipped. A difference fails the job unless main is known
-          # to have it, as `oracle:<path>`, which only warns.
+          # has to print what the example's `.out` says and end with 0. One it gives no answer for, not
+          # modeled or past its budget, has to be listed, with why, in crates/oracle's never.txt,
+          # excluded.txt or gaps.txt, and one listed there that it runs has to come off: no example
+          # goes uncompared without saying so (#2826). One that doesn't check, or that the oracle
+          # stops on, always fails. How a run ended is read from `--verdict`'s file, which a
+          # program can't write, never from exit code 3, which its `main` may return. A difference fails the job unless
+          # main is known to have it, as `oracle:<path>`, which only warns.
           cargo build --locked --quiet -p fennec-oracle
+          unmodelled=$(cat crates/oracle/never.txt crates/oracle/excluded.txt crates/oracle/gaps.txt \
+            | sed -n 's/^\([^#][^ |]*\) |.*/examples\/\1/p')
           differed=0
           for program in examples/*.fen; do
             status=0
-            .github/scripts/within.sh 120 ./target/debug/fennec-oracle run "$program" > "$printed" 2> "$said" || status=$?
-            [ "$status" = 3 ] && continue
+            verdict="$RUNNER_TEMP/verdict.txt"
+            rm -f "$verdict"
+            .github/scripts/within.sh 120 ./target/debug/fennec-oracle run --verdict "$verdict" "$program" \
+              < /dev/null > "$printed" 2> "$said" || status=$?
+            if [ ! -f "$verdict" ]; then
+              cat "$said"
+              echo "::error::the oracle never finished $program: it wrote no verdict, and ended with $status"
+              differed=1
+              continue
+            fi
+            ended=$(< "$verdict")
+            case "$ended" in
+              "the oracle stopped"* | "doesn't check"*)
+                cat "$said"
+                echo "::error::the oracle on $program: $ended"
+                differed=1
+                continue
+                ;;
+            esac
+            if grep -qxF "$program" <<< "$unmodelled"; then
+              [ "$ended" != ran ] && continue
+              echo "::error::the oracle ran $program, which crates/oracle lists as one it doesn't model: take it off the list"
+              differed=1
+              continue
+            fi
+            if [ "$ended" != ran ]; then
+              cat "$said"
+              echo "::error::the oracle gave no answer for $program ($ended): model it, or list it, with why, in crates/oracle/gaps.txt"
+              differed=1
+              continue
+            fi
             if [ "$status" = 0 ] && diff --strip-trailing-cr "${program%.fen}.out" "$printed"; then
               continue
             fi
@@ -451,28 +486,34 @@ jobs:
             cargo build --locked -p fennec-runtime --features "$features" --target-dir "$dir"
             cp "$dir/debug/libfennec_runtime.a" "target/debug/lib$name.a"
           done
-      # A name filter runs every test whose name holds any of them, and `--skip` leaves out every
-      # test whose name holds it, so the parts are: those holding `llvm::a`; those holding
-      # `llvm::b` to `llvm::p`; and every other `llvm::` test, so a test whose name starts with any
-      # other letter, or none, still runs in one of them.
+      # Each `llvm::` test is in a module, as `llvm::locks::a_lock_block_gives_its_last_line`, and
+      # the parts go by the first letter of its own name, after the module: those starting with
+      # `a`; those starting with `b` to `p`; and every other, so a test whose name starts with any
+      # other letter still runs in one of them. They're listed, then run by their whole names.
       - name: Run its part of the LLVM tests
+        shell: bash
         env:
           PART: ${{ matrix.part }}
         run: |
-          middle=(b c d e f g h i j k l m n o p)
-          skips=(--skip 'llvm::a')
-          for letter in "${middle[@]}"; do
-            skips+=(--skip "llvm::$letter")
-          done
-          case "$PART" in
-            'llvm::a') cargo test --locked -p fennec --test fennec 'llvm::a' ;;
-            'llvm::b to p') cargo test --locked -p fennec --test fennec -- "${middle[@]/#/llvm::}" --skip 'llvm::a' ;;
-            'the rest') cargo test --locked -p fennec --test fennec 'llvm::' -- "${skips[@]}" ;;
-            *)
-              echo "there's no part $PART of the LLVM tests"
-              exit 1
-              ;;
-          esac
+          listed=$(cargo test --locked -p fennec --test fennec -- --list 'llvm::' | sed -n 's/: test$//p')
+          part=()
+          while IFS= read -r name; do
+            first=${name##*::}
+            first=${first:0:1}
+            case "$PART" in
+              'llvm::a') [ "$first" = a ] || continue ;;
+              'llvm::b to p') case "$first" in [b-p]) ;; *) continue ;; esac ;;
+              'the rest') case "$first" in [a-p]) continue ;; esac ;;
+              *)
+                echo "there's no part $PART of the LLVM tests"
+                exit 1
+                ;;
+            esac
+            part+=("$name")
+          done <<< "$listed"
+          [ ${#part[@]} -gt 0 ] || { echo "part $PART of the LLVM tests has none"; exit 1; }
+          echo "part $PART: ${#part[@]} of the $(grep -c . <<< "$listed") LLVM tests"
+          cargo test --locked -p fennec --test fennec -- --exact "${part[@]}"
 
   # `std.postgres` against a real server, which only Linux runners can host.
   postgres:
@@ -513,23 +554,25 @@ jobs:
             cargo build --locked -p fennec-runtime --features "$features" --target-dir "$dir"
             cp "$dir/debug/libfennec_runtime.a" "target/debug/lib$name.a"
           done
-      - run: cargo test --locked -p fennec --test fennec 'llvm::postgres_'
+      - run: cargo test --locked -p fennec --test fennec 'llvm::servers::postgres_'
 
   # Only a report, of tests `test` runs too, so a merge group leaves it out. The pull request
   # and the push to main each have it.
   coverage:
     name: Coverage
     needs: changes
-    # A measurement rather than a check, and the slowest job: its tests take 13 to 25 minutes
-    # instrumented, as fast or slow as the runner is. So it runs in the scheduled run every four
-    # hours, and by hand, rather than holding up every push to main. A limit too short cuts each
-    # run off before its cache is saved, so the next starts cold and is cut off sooner still.
+    # A measurement rather than a check, and the slowest job. So it runs in the scheduled run every
+    # four hours, and by hand, rather than holding up every push to main. A limit too short cuts
+    # each run off before its cache is saved, so the next starts cold and is cut off sooner still.
+    # Its step took 29 to 54 minutes until 2026-11-25, as fast or slow as the runner was, and 62 on
+    # 2026-11-29 (run 46322231894): since #2572 the fuzzer's tests build the programs they write,
+    # where before they built nothing. So the step has 80 minutes, and the job 90.
     if: >-
       needs.changes.outputs.docs_only != 'true'
       && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
       && needs.changes.outputs.platforms != 'macos'
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -540,10 +583,29 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       # `tee` would hide a failing test without `pipefail`, which `shell: bash` turns on. The
       # tests that mostly link programs, rather than run the compiler, are the test jobs' to run.
+      #
+      # A step that runs out of time fails, red, where a job that does is cancelled, grey, saying
+      # nothing: so this step's limit is under the job's, and the step after it says where it was,
+      # from what the tests printed and, for which binary, what Cargo said.
       - name: Measure coverage
         shell: bash
+        timeout-minutes: 80
         run: |
-          cargo llvm-cov --locked --summary-only -- --skip llvm:: --skip executables:: --skip parallel:: --skip replay:: --skip live:: | tee coverage.txt
+          cargo llvm-cov --locked --summary-only -- --skip llvm:: --skip executables:: --skip parallel:: --skip replay:: --skip live:: \
+            2> >(tee coverage-said.txt >&2) | tee coverage.txt
+      - name: Say where coverage stopped
+        if: failure()
+        shell: bash
+        run: |
+          {
+            echo '## Coverage stopped short'
+            echo 'In the last test binary it started, with what had run a minute or more and what failed:'
+            echo '```'
+            grep -E 'Running.*(unittests|tests/)' coverage-said.txt | tail -n 1 || true
+            grep -E 'has been running for over 60 seconds|^test .* FAILED$|panicked at' coverage.txt | tail -n 20 || true
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          exit 1
       - name: Show coverage on the run's summary page
         run: |
           {
@@ -663,8 +725,14 @@ jobs:
         run: .github/scripts/check-pipefail.sh
       - name: Finding the pipes with no pipefail, on a throwaway repository
         run: .github/scripts/test-check-pipefail.sh
+      - name: CI passed waits on every job
+        run: .github/scripts/ok-needs.sh
       - name: Floors hold each nightly step to the least it does
         run: .github/scripts/test-floor.sh
+      - name: Holding the tests' programs to the oracle, with an oracle standing in
+        run: .github/scripts/test-oracle-programs.sh
+      - name: A canary passes only when its step went red and kept what it found
+        run: .github/scripts/test-canary.sh
       - name: The landing hook and helper, on a throwaway repository
         run: .github/scripts/test-landing.sh
       - name: Opening a pull request, on a throwaway repository
@@ -701,6 +769,18 @@ jobs:
         run: |
           .github/scripts/known-failures.sh
           .github/scripts/test-known-failures.sh
+      # The gate's watchdog, which stops a test program over its limits. Its test was written for the
+      # Mac, where the gate runs, and passes here too, but nothing ran it.
+      - name: The gate's watchdog stopping what runs too long or holds too much, and nothing else
+        run: .github/scripts/test-gate-watch.sh
+      # So a test of a script isn't written and then never run, as test-gate-watch.sh wasn't.
+      - name: Every test of a script runs in a workflow
+        run: |
+          missing=0
+          for test in .github/scripts/test-*.sh; do
+            grep -rqF "$test" .github/workflows || { echo "::error::$test runs in no workflow: add it to one"; missing=1; }
+          done
+          exit "$missing"
       # The installer runs as `sh` on machines Fennec has never seen, so it keeps to POSIX sh.
       - name: shellcheck the installer
         run: shellcheck --shell=sh site/public/install.sh
@@ -841,13 +921,18 @@ jobs:
             --features sanitize -Zbuild-std --target x86_64-unknown-linux-gnu
           cp target/x86_64-unknown-linux-gnu/release/libfennec_runtime.a target/release/
           # The runtime with threads too, so random programs that launch tasks, and lock and roll
-          # back across threads, run under the sanitizer.
+          # back across threads, run under the sanitizer. `asan-fibers` tells ASan each task's stack
+          # switch.
           RUSTFLAGS=-Zsanitizer=address cargo "+$NIGHTLY" build --release --locked -p fennec-runtime \
-            --features threads,sanitize -Zbuild-std --target x86_64-unknown-linux-gnu --target-dir target/threads
+            --features threads,sanitize,asan-fibers -Zbuild-std --target x86_64-unknown-linux-gnu --target-dir target/threads
           cp target/threads/x86_64-unknown-linux-gnu/release/libfennec_runtime.a \
             target/release/libfennec_runtime_threads.a
       # The half's examples: every other one, in order of their names, from the first or the
       # second.
+      # A read of freed memory has to be reported under this job's options, so a job whose
+      # sanitizer isn't on fails here rather than passing having checked nothing.
+      - name: AddressSanitizer is on
+        run: .github/scripts/asan-selfcheck.sh
       - name: Run every example LLVM takes in this half
         env:
           HALF: ${{ matrix.half }}
@@ -862,8 +947,8 @@ jobs:
               release=()
               [ "$how" = release ] && release=(--release)
               if ! .github/scripts/within.sh 300 ./target/release/fennec build "${release[@]}" "$program" -o checked > /dev/null 2> built.txt; then
-                # Anything but a failed tool or link is the backend saying what it doesn't take yet.
-                grep -qE "linking failed|failed on|couldn't run|once trimmed|panicked|didn't finish" built.txt || continue
+                # Every example builds natively, as the LLVM tests hold them to, so any failure to
+                # build is one: a skip here passed a compiler that looped, crashed or refused one.
                 echo "::error::$program didn't build in $how"; cat built.txt; failed=1; continue
               fi
               if ! nm checked | grep -q __asan_report_load; then
@@ -885,6 +970,38 @@ jobs:
           done
           echo "$built builds ran under AddressSanitizer"
           .github/scripts/floor.sh ci-asan/builds "$built" || failed=1
+          exit "$failed"
+      # Programs whose `main` fails, which no example is, since each must exit 0: each ends with 1,
+      # prints its `.out`, and touches no memory it doesn't own as its failure is reported (#2752).
+      - name: Run every program whose main fails
+        if: matrix.half == 1
+        run: |
+          failed=0
+          ran=0
+          for program in crates/fennec/tests/fixtures/failing_main/*.fen; do
+            for how in dev release; do
+              release=()
+              [ "$how" = release ] && release=(--release)
+              if ! .github/scripts/within.sh 300 ./target/release/fennec build "${release[@]}" "$program" -o checked > /dev/null 2> built.txt; then
+                echo "::error::$program didn't build in $how"; cat built.txt; failed=1; continue
+              fi
+              if ! nm checked | grep -q __asan_report_load; then
+                echo "::error::$program built in $how without AddressSanitizer"; failed=1; continue
+              fi
+              ran=$((ran + 1))
+              status=0
+              .github/scripts/within.sh 120 ./checked > printed.txt 2> said.txt || status=$?
+              if grep -q AddressSanitizer said.txt; then
+                echo "::error::$program built in $how touched memory it doesn't own"; cat said.txt; failed=1
+              elif [ "$status" -ne 1 ]; then
+                echo "::error::$program built in $how ended with $status, not 1"; cat said.txt; failed=1
+              elif ! cmp -s printed.txt "${program%.fen}.out"; then
+                echo "::error::$program built in $how printed something different"; cat said.txt; failed=1
+              fi
+            done
+          done
+          [ "$ran" -gt 0 ] || { echo "::error::no program whose main fails ran"; failed=1; }
+          echo "$ran builds whose main fails ran under AddressSanitizer"
           exit "$failed"
       - name: Fuzz programs built through LLVM
         if: matrix.half == 1
@@ -977,9 +1094,9 @@ jobs:
             # By path, as an example and a kernel can share a name.
             name=${program%.fen}
             if ! ./target/release/fennec build "$program" -o checked > /dev/null 2> built.txt; then
-              # Anything but a failed link is the backend saying what it doesn't take yet.
-              grep -qE "linking failed|Undefined symbols|undefined reference" built.txt || continue
-              echo "::error::$name didn't link"; cat built.txt; failed=1
+              # Every example and kernel builds natively, so any failure to build is one, not only
+              # a failed link.
+              echo "::error::$name didn't build"; cat built.txt; failed=1
               continue
             fi
             built=$((built + 1))
@@ -1061,7 +1178,7 @@ jobs:
           cargo build --locked -p fennec -p fennec-runtime
           .github/scripts/musl-runtime.sh target/debug/musl --debug
       - name: A release build needs nothing from the machine
-        run: cargo test --locked -p fennec --test fennec -- llvm::a_release_build_on_linux_needs_nothing_from_the_machine --exact
+        run: cargo test --locked -p fennec --test fennec -- llvm::builds::a_release_build_on_linux_needs_nothing_from_the_machine --exact
       - name: Examples in an empty container
         run: |
           examples="hello game parallel_loops json_ids std_crypto"
@@ -1156,8 +1273,11 @@ jobs:
           SANITIZE: ${{ matrix.sanitize }}
         run: |
           cargo build --release --locked -p fennec
+          # Under ASan each task's stack switch is told to it (`asan-fibers`), whose calls only ASan has.
+          features=threads,sanitize
+          [ "$SANITIZE" = address ] && features=$features,asan-fibers
           RUSTFLAGS="-Zsanitizer=$SANITIZE" cargo "+$NIGHTLY" build --release --locked -p fennec-runtime \
-            --features threads,sanitize -Zbuild-std --target x86_64-unknown-linux-gnu --target-dir target/threads
+            --features "$features" -Zbuild-std --target x86_64-unknown-linux-gnu --target-dir target/threads
           # A `parallel` loop that stays on one thread links the plain runtime, which this also serves as.
           cp target/threads/x86_64-unknown-linux-gnu/release/libfennec_runtime.a \
             target/release/libfennec_runtime_threads.a
@@ -1214,7 +1334,7 @@ jobs:
 
   # Every program that uses threads, launches tasks, or shares state, and the real programs, built
   # and run under ThreadSanitizer at 4 and 16 threads and with every
-  # call forced onto the pool: see `tsan-programs.sh`. A report fails it, and only a runtime
+  # call forced onto the pool: see `tsan-programs.sh`, which says why not at 1 thread (#2866). A report fails it, and only a runtime
   # function named in `.github/tsan-suppressions.txt`, with why, is ever passed over.
   tsan-programs:
     name: Programs under ThreadSanitizer
@@ -1359,11 +1479,12 @@ jobs:
   # One status for branch protection to require, so adding jobs never means changing settings.
   # A job skipped because the change is only documentation counts as passed, and so do the two a
   # merge group can leave out, the Intel Mac's in a run without macOS, and every job but the macOS
-  # ones in a run of those alone; any other skip, failure or cancellation doesn't.
+  # ones in a run of those alone; any other skip, failure or cancellation doesn't. Every job is
+  # here but those `ok-needs.sh` names, with why.
   ok:
     name: CI passed
     if: always()
-    needs: [changes, lint, test, x86-mac, coverage, audit, deny, site, workflows, budgets, bench, worker-sanitizers, tsan-programs, server-sanitizers, lean-runtime, static, install, asan, llvm-asan, parked-sanitizers]
+    needs: [changes, lint, test, x86-mac, coverage, audit, deny, site, workflows, budgets, bench, postgres, worker-sanitizers, tsan-programs, server-sanitizers, lean-runtime, static, install, asan, llvm-asan, parked-sanitizers]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     # The run's jobs, and their checks' notes, which say when GitHub had no runner for one.

@@ -1121,6 +1121,7 @@ mod tls {
     use rustls::pki_types::pem::PemObject as _;
     use rustls::{ClientConfig, ClientConnection, RootCertStore, StreamOwned};
 
+    use super::super::Io;
     use super::{Conn, Handler, Listened, Served, Stopper, listener, serve};
     use crate::stdlib::http::tls::server;
 
@@ -1144,22 +1145,24 @@ mod tls {
 
     static ROUNDS: AtomicUsize = AtomicUsize::new(0);
 
-    /// Answers each line it's sent with the same line.
-    fn echo() -> Handler {
-        Arc::new(|conn: Conn| {
-            ROUNDS.fetch_add(1, Ordering::SeqCst);
+    /// Answers each line it's sent with the same line, and closes as a program's round does, counting
+    /// its rounds in `rounds`: each test its own, as they run side by side.
+    fn echo(rounds: &'static AtomicUsize) -> Handler {
+        Arc::new(move |conn: Conn| {
+            rounds.fetch_add(1, Ordering::SeqCst);
             while let Ok(Some(mut line)) = conn.read_line(Some(Duration::from_secs(10))) {
                 line.push(b'\n');
                 if conn.write(&line).is_err() {
                     return 1;
                 }
             }
+            conn.linger();
             0
         })
     }
 
     #[test]
-    fn a_served_connection_shakes_hands_before_its_round_and_talks_through_tls() {
+    fn a_served_connection_shakes_hands_before_its_round_talks_through_tls_and_says_when_it_closes() {
         ROUNDS.store(0, Ordering::SeqCst);
         let (listening, address) = listener();
         let (sent, ran) = std::sync::mpsc::channel();
@@ -1185,6 +1188,13 @@ mod tls {
                         stream.read_line(&mut back).unwrap();
                         assert_eq!(back, format!("{line}\n"));
                     }
+                    // The client says it's closing, so the round ends, and the server says so too
+                    // as it closes: read to the end, the connection ends as meant, not cut short.
+                    stream.get_mut().conn.send_close_notify();
+                    stream.get_mut().flush().unwrap();
+                    let mut rest = Vec::new();
+                    let ended = std::io::Read::read_to_end(&mut stream, &mut rest);
+                    assert!(ended.is_ok(), "the server's close read as cut short: {ended:?}");
                     assert_eq!(ROUNDS.load(Ordering::SeqCst), 1);
                 });
                 stopper.stop();
@@ -1197,13 +1207,82 @@ mod tls {
             listening,
             pool,
             None,
-            &echo(),
+            &echo(&ROUNDS),
             (started, None, Listened { tls: Some(tls), stop: None, draining: Arc::default() }),
         );
         if let Ok(Err(panic)) = ran.recv() {
             std::panic::resume_unwind(panic);
         }
         assert_eq!(served.connections, 2);
+    }
+
+    static ENDED_ROUNDS: AtomicUsize = AtomicUsize::new(0);
+
+    /// A TLS connection ended to make room, waiting on its client for a next line, tells its client
+    /// it's closing (`close_notify`) before its file goes: read to the end, the connection ends as
+    /// meant, not cut short. Ended so it closes at once, so it's said with what room the socket has.
+    #[test]
+    fn a_tls_connection_ended_to_make_room_says_it_closes() {
+        let (listening, address) = listener();
+        let (sent, ran) = std::sync::mpsc::channel();
+        let pool = crate::embed::parallel::with_setup(1, &(Arc::new(|| {}) as Arc<dyn Fn() + Send + Sync>));
+        let started = move |stopper: Stopper| {
+            std::thread::spawn(move || {
+                // The pool isn't looked at after a panic, only the panic sent on.
+                let went = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    let tcp = std::net::TcpStream::connect(address).unwrap();
+                    tcp.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+                    let name = ServerName::try_from("localhost").unwrap();
+                    let connection = ClientConnection::new(client(), name).unwrap();
+                    let mut stream = BufReader::new(StreamOwned::new(connection, tcp));
+                    stream.get_mut().write_all(b"one\n").unwrap();
+                    stream.get_mut().flush().unwrap();
+                    let mut back = String::new();
+                    stream.read_line(&mut back).unwrap();
+                    assert_eq!(back, "one\n");
+                    // Its round now waits for a next line, which makes it idle once it's parked:
+                    // asked until there's one to end.
+                    let started = std::time::Instant::now();
+                    loop {
+                        let (told, ended) = std::sync::mpsc::channel();
+                        pool.run_on(
+                            0,
+                            Box::new(move |io: &mut Io| {
+                                let _ = told.send(io.end_longest_idle());
+                            }),
+                        );
+                        if ended.recv().unwrap() {
+                            break;
+                        }
+                        assert!(
+                            started.elapsed() < Duration::from_secs(10),
+                            "the connection never waited idle"
+                        );
+                        std::thread::sleep(Duration::from_millis(10));
+                    }
+                    let mut rest = Vec::new();
+                    let ended = std::io::Read::read_to_end(&mut stream, &mut rest);
+                    assert!(
+                        ended.is_ok(),
+                        "the close of a connection ended to make room read as cut short: {ended:?}"
+                    );
+                }));
+                stopper.stop();
+                let _ = sent.send(went);
+            });
+        };
+        let Ok(tls) = server(CHAIN, KEY) else { panic!("the certificate didn't load") };
+        let served: Served = serve(
+            listening,
+            pool,
+            None,
+            &echo(&ENDED_ROUNDS),
+            (started, None, Listened { tls: Some(tls), stop: None, draining: Arc::default() }),
+        );
+        if let Ok(Err(panic)) = ran.recv() {
+            std::panic::resume_unwind(panic);
+        }
+        assert_eq!(served.connections, 1);
     }
 
     #[test]
@@ -1263,6 +1342,20 @@ fn a_line_longer_than_the_most_a_line_may_hold_fails() {
     assert!(matches!(&read, Err(Failure::Other(why)) if why.contains("longer than")), "{read:?}");
 }
 
+/// A line read with a request head's room is refused once it's past that room, holding no more
+/// than the room and one read: before, the head's line reader held up to a mebibyte of a line with
+/// no end in sight before the head's 16,384 bytes refused it, so a hundred such connections held
+/// 112 MB.
+#[test]
+fn a_line_past_the_room_its_given_is_refused_holding_little_of_it() {
+    let conn = conn_sent(vec![b'x'; 1 << 20]);
+    let room = 16_384 + 2;
+    let read = conn.read_line_within(Some(Duration::from_secs(10)), true, room);
+    assert!(matches!(&read, Err(Failure::Other(why)) if why.contains("longer than")), "{read:?}");
+    let held = super::locked(&conn.ahead).len();
+    assert!(held <= room + super::READ_BYTES, "held {held} bytes of the line");
+}
+
 /// Asked for lines ended `\r\n`, a line ended by a bare `\n` fails, as HTTP has to refuse one.
 #[test]
 fn a_line_with_no_carriage_return_fails_when_one_is_asked_for() {
@@ -1286,6 +1379,31 @@ fn a_write_nobody_reads_times_out() {
     assert!(matches!(wrote, Err(Failure::TimedOut(_))), "{wrote:?}");
     assert!(started.elapsed() < Duration::from_secs(20));
     drop(client);
+}
+
+/// A connection ended to make room when the process ran out of files reads away what its client
+/// sent and it hadn't read yet before it closes, so its client reads the end. Closed with that
+/// unread, it was reset, which throws away anything the client hadn't read yet (#2747).
+#[test]
+fn a_connection_ended_to_make_room_reads_what_came_before_it_closes() {
+    use std::io::Read as _;
+    let (listener, address) = listener();
+    let mut client = std::net::TcpStream::connect(address).unwrap();
+    client.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+    let conn = Conn::new(accepted(&listener));
+    client.write_all(b"GET /next HTTP/1.1\r\nhost: here\r\n\r\n").unwrap();
+    // What the client sent has come, unread.
+    let started = std::time::Instant::now();
+    let mut came = [0_u8; 64];
+    while !matches!(super::locked(&conn.stream).peek(&mut came), Ok(read) if read > 0) {
+        assert!(started.elapsed() < Duration::from_secs(60), "what the client sent never came");
+        std::thread::yield_now();
+    }
+    conn.made_room.store(true, Ordering::Relaxed);
+    conn.linger();
+    drop(conn);
+    let mut back = [0_u8; 16];
+    assert_eq!(client.read(&mut back).map_err(|error| error.kind()), Ok(0));
 }
 
 /// Waits that time out together are woken soonest deadline first and, at one deadline, in the order
@@ -1427,4 +1545,61 @@ fn two_threads_writing_short_lines_to_one_connection_keep_each_whole() {
         .filter(|line| line.len() != 59 || line.iter().any(|byte| Some(byte) != line.first()))
         .count();
     assert_eq!((wrote, lines.len(), cut), (vec![20_000, 20_000], 40_000, 0));
+}
+
+/// However many files the process may open, its servers hold no more than `MOST_CONNECTIONS` at
+/// once (#2999): a process allowed a million files ran out of memory first. Below that, the files
+/// it may open still bound the room, keeping an eighth for the servers' tasks.
+#[cfg(unix)]
+#[test]
+fn the_room_for_connections_is_what_the_files_leave_and_never_past_a_fixed_ceiling() {
+    use super::{FILES_KEPT, MOST_CONNECTIONS, room_for_files};
+    assert_eq!(room_for_files(1_048_576, 17), MOST_CONNECTIONS);
+    assert_eq!(room_for_files(524_288, 17), MOST_CONNECTIONS);
+    assert_eq!(room_for_files(1024, 17), 1024 - 17 - 128);
+    assert_eq!(room_for_files(64, 9), 64 - 9 - FILES_KEPT);
+    assert_eq!(room_for_files(20, 9), 0);
+}
+
+/// Which connection a server out of room ends for a new one (#2999): first any from an address
+/// holding more than its share; then the one waiting idle longest; then, with none idle, the
+/// message that's been arriving longest, once it has for `SLOW_MESSAGE`. A crowd sending heads a
+/// byte at a time is never idle, and held every place for its whole timeout.
+#[test]
+fn a_server_out_of_room_ends_a_crowded_address_first_then_the_longest_idle_then_the_slowest_message() {
+    use std::net::{IpAddr, Ipv4Addr};
+    use std::time::Instant;
+
+    use super::{Idle, SLOW_MESSAGE, over_share, to_end};
+    // Counted forward from when the slowest began, as an `Instant` can't go back past the start.
+    let slower = Instant::now();
+    let slow = slower + Duration::from_secs(5);
+    let now = slow + SLOW_MESSAGE + Duration::from_secs(1);
+    let fresh = now;
+    let (crowd, other) = (IpAddr::V4(Ipv4Addr::new(10, 0, 0, 1)), IpAddr::V4(Ipv4Addr::new(10, 0, 0, 2)));
+    let nobody_crowds = |_: IpAddr| false;
+    let crowd_is_over = |peer: IpAddr| peer == crowd;
+    // Idle before arriving, and the longest idle first.
+    let waits = [
+        (1, 1, Idle::Arriving(slower), Some(other)),
+        (2, 7, Idle::Reading, Some(other)),
+        (3, 4, Idle::Writing, Some(other)),
+    ];
+    assert_eq!(to_end(waits.into_iter(), nobody_crowds, now), Some(3));
+    // With none idle, the message arriving longest, but not one that's only just begun.
+    let arriving = [
+        (1, 1, Idle::Arriving(slow), Some(other)),
+        (2, 2, Idle::Arriving(slower), Some(other)),
+        (3, 3, Idle::Arriving(fresh), None),
+    ];
+    assert_eq!(to_end(arriving.into_iter(), nobody_crowds, now), Some(2));
+    assert_eq!(to_end([(3, 3, Idle::Arriving(fresh), Some(other))].into_iter(), nobody_crowds, now), None);
+    // An address over its share has its own ended first, even its slow message before another's idle one.
+    let crowded = [(1, 1, Idle::Reading, Some(other)), (2, 9, Idle::Arriving(slow), Some(crowd))];
+    assert_eq!(to_end(crowded.into_iter(), crowd_is_over, now), Some(2));
+    assert_eq!(to_end(std::iter::empty(), nobody_crowds, now), None);
+    // An address's share is an eighth of the room, and none is over it while the room isn't known.
+    assert!(!over_share(128, 1024));
+    assert!(over_share(129, 1024));
+    assert!(!over_share(10_000, 0));
 }

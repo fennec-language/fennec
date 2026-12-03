@@ -374,7 +374,7 @@ fn say_failure(
     // test's shrinking say, which says nothing of the test's own failure. The report ends naming
     // the test, so it says which on standard error alone.
     let own = outcome.trace.until(|span| sources.locate(span).is_none());
-    eprint!("{}", sources.render_trace(diagnostic, &own, Some(&outcome.name)));
+    eprint!("{}", sources.render_test_trace(diagnostic, &own, &outcome.name));
 }
 
 /// The tests that failed, one a line, after the totals, when more than three did: their reports

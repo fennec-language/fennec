@@ -1,4 +1,6 @@
-def main(stdout: Stdout):
+def doubled(count: int) -> int:
+    return count * 2
+
+test "a count doubles":
     count = 3
-    assert count > 0, "count must be positive"
-    stdout.print(count)
+    assert doubled(count) == 6, "doubling should double"

@@ -1,0 +1,71 @@
+# Many short-lived listeners of one channel to `.Every` that lives the whole run, each leaving its
+# loop another way: by `break`, by `return`, by a failure, and cut short by a stop while it waits.
+# Each stops listening as it leaves, so the channel keeps nothing for a loop that's over (#2920).
+# So does each inbox, copied into a task of its own, once that copy, its last, goes: what
+# `FENNEC_COUNTS` says was listened to is all unlistened.
+from std.concurrent import Channel, Closed, Crashed, Inbox, Sender, Timeout, channel
+from std.time import Duration
+
+error Boom:
+    at: int
+
+ROUNDS = 40
+
+# Listens, says so once, and leaves as `how` says: 0 by `break`, 1 by `return`, 2 by failing,
+# and 3 never, waiting until it's stopped.
+def listens(hits: Channel[int], ready: Sender[int], how: int) -> int fails Boom | Closed:
+    mut said = False
+    for hit in hits.listen(when_behind=.DropOldest):
+        if not said:
+            ready.send(how)?
+            said = True
+        if how == 0 and hit > 0: break
+        if how == 1 and hit > 0: return hit
+        if how == 2 and hit > 0: fail Boom(at=hit)
+    return 0
+
+# Pings until the listener answers that it's listening, then sends what has it leave.
+def started(hits: Channel[int], ready: Channel[int]) fails Closed | Timeout:
+    while True:
+        hits.send(-1)?
+        heard = ready.receive_within(Duration(nanos=50_000_000)) except Timeout(): continue
+        if heard is not None: break
+    hits.send(1)?
+
+def round(hits: Channel[int], how: int) fails Boom | Closed | Crashed | Timeout:
+    with channel[int](size=4) as ready:
+        back = ready.sender()
+        if how == 3:
+            with launch(() => listens(hits, back, how)?, stop_after=Duration(nanos=1))?:
+                started(hits, ready=ready)?
+        else:
+            with launch(() => listens(hits, back, how)?)?:
+                started(hits, ready=ready)?
+
+# Takes one message from an inbox copied into this task, its copy the last one left.
+def drains(inbox: Inbox[int]) -> int:
+    got = inbox.receive() else 0
+    return got
+
+def main(stdout: Stdout) fails Closed | Crashed | Timeout:
+    with channel[int](size=64, to=.Every) as hits:
+        for how in range(4):
+            mut left = 0
+            mut failed = 0
+            for _ in range(ROUNDS):
+                round(hits, how) except why:
+                    case Boom():
+                        failed += 1
+                        continue
+                    case _:
+                        stdout.print("unexpected:", why)
+                        continue
+                left += 1
+            stdout.print(how, left, failed)
+        mut drained = 0
+        for _ in range(ROUNDS):
+            inbox = hits.inbox()
+            with launch(() => drains(inbox))?:
+                hits.send(1)?
+            drained += 1
+        stdout.print("inbox", drained)

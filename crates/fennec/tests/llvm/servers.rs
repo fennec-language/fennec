@@ -1272,6 +1272,86 @@ def main(net: Net, fs: Fs, stdout: Stdout):
     Ok(())
 }
 
+/// A crowd of clients each sending a head a byte at a time can't hold every place a server has, as
+/// a slowloris attack does (#2999). None of them is ever idle, so before, none could be ended to
+/// make room: each held its place for the server's whole `timeout`, and the next client waited
+/// behind them, or was dropped. Now, with nothing idle, a server out of room ends the request
+/// that's been arriving longest, once it has for two seconds, and one address holding more than an
+/// eighth of the room has its own ended first. Under `ulimit -n 64`, 80 clients start a request
+/// and send the rest of its head a byte every 200 ms, against a 30 s timeout; three seconds later
+/// a client asking is answered, on one worker and on four.
+#[cfg(unix)]
+#[test]
+fn a_crowd_sending_heads_a_byte_at_a_time_is_ended_to_make_room_for_the_next_client() -> std::io::Result<()> {
+    use std::io::{ErrorKind, Read, Write};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::Duration;
+    if !ready() {
+        return Ok(());
+    }
+    let (dir, executable) = hostile_built("hostile_dripping_heads", "30s")?;
+    for threads in ["1", "4"] {
+        let mut server = Running(
+            Command::new("sh")
+                .args(["-c", "ulimit -n 64 && exec \"$0\"", &executable.to_string_lossy()])
+                .env("FENNEC_THREADS", threads)
+                .stdout(std::process::Stdio::piped())
+                .spawn()?,
+        );
+        let port: u16 = server.first_line()?.trim().parse().map_err(|_| ErrorKind::InvalidData)?;
+        let mut crowd = Vec::new();
+        for _ in 0..80 {
+            let Ok(mut stream) = std::net::TcpStream::connect(("127.0.0.1", port)) else { continue };
+            if stream.write_all(b"GET /slow HTTP/1.1\r\nx-slow: ").is_ok() {
+                crowd.push(stream);
+            }
+        }
+        let stopped = Arc::new(AtomicBool::new(false));
+        let dripping = std::thread::spawn({
+            let stopped = Arc::clone(&stopped);
+            move || {
+                while !stopped.load(Ordering::Relaxed) {
+                    // One that's been ended fails its write, and is left out from then on.
+                    crowd.retain_mut(|stream| stream.write_all(b"a").is_ok());
+                    std::thread::sleep(Duration::from_millis(200));
+                }
+                crowd.len()
+            }
+        });
+        std::thread::sleep(Duration::from_secs(3));
+        // The Mac drops a connection that finds no file as it's accepted, and the crowd took every
+        // file: there, the first two tries were lost while places were made, and the third was
+        // answered at once. So a client tries again a moment later, as one would, up to ten times.
+        let mut heard = String::new();
+        let mut tries = 0;
+        while tries < 10 && !heard.starts_with("HTTP/1.1 200 OK") {
+            if tries > 0 {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            tries += 1;
+            let Ok(mut stream) = std::net::TcpStream::connect(("127.0.0.1", port)) else { continue };
+            stream.set_read_timeout(Some(Duration::from_secs(10)))?;
+            if stream.write_all(b"GET /next HTTP/1.1\r\nhost: here\r\nconnection: close\r\n\r\n").is_err() {
+                continue;
+            }
+            let mut answer = Vec::new();
+            let _ = stream.read_to_end(&mut answer);
+            heard = String::from_utf8_lossy(&answer).into_owned();
+        }
+        stopped.store(true, Ordering::Relaxed);
+        let still_dripping =
+            dripping.join().map_err(|_| std::io::Error::other("the crowd's thread panicked"))?;
+        assert!(
+            heard.starts_with("HTTP/1.1 200 OK") && heard.ends_with("/next"),
+            "on {threads} threads, with {still_dripping} of the crowd still sending, a client asking {tries} times heard {heard:?}"
+        );
+        drop(server);
+    }
+    std::fs::remove_dir_all(&dir)?;
+    Ok(())
+}
+
 /// A server that runs out of files ends the connection whose answer has waited longest for room,
 /// as it ends one waiting for its next request (#2732). Under `ulimit -n 24`, clients ask for an
 /// answer of 8 MB, more than a socket's buffers hold, and read its first byte and no more, so
@@ -1597,6 +1677,73 @@ def main(net: Net, stdout: Stdout):
     std::fs::remove_dir_all(&dir)?;
     assert!(closed, "the server still held a request sent a byte at a time after 20 seconds");
     assert!(!String::from_utf8_lossy(&heard).contains("200 OK"), "{}", String::from_utf8_lossy(&heard));
+    Ok(())
+}
+
+/// A request's `timeout` starts with its first byte, so a client that keeps its connection open
+/// between requests doesn't have the wait taken from its next one (#2999).
+#[test]
+fn a_native_server_times_a_next_request_from_its_first_byte_not_from_the_last_answer() -> std::io::Result<()>
+{
+    use std::io::{ErrorKind, Read, Write};
+    use std::time::{Duration, Instant};
+    if !ready() {
+        return Ok(());
+    }
+    let source = r"from std.net import Request, Response
+
+def respond(request: Request) -> Response:
+    return Response(status=200, body=request.path.encode())
+
+def main(net: Net, stdout: Stdout):
+    with net.listen(0)? as server:
+        stdout.print(server.port)
+        server.serve(respond, timeout=3s)
+";
+    let dir = folder("http_server_keep_alive_gap")?;
+    let program = dir.join("serve.fen");
+    std::fs::write(&program, source)?;
+    let (program, executable) = (program.to_string_lossy().into_owned(), dir.join("serve"));
+    let built = fennec(&["build", "--llvm", &program, "-o", &executable.to_string_lossy()], &dir)?;
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+    let mut server = Running(Command::new(&executable).stdout(std::process::Stdio::piped()).spawn()?);
+    let port: u16 = server.first_line()?.trim().parse().map_err(|_| ErrorKind::InvalidData)?;
+    let mut client = std::net::TcpStream::connect(("127.0.0.1", port))?;
+    client.set_read_timeout(Some(Duration::from_millis(100)))?;
+    let mut writer = client.try_clone()?;
+    // What the client hears until `wanted` comes, the connection closes, or `within` passes.
+    let mut hear = |wanted: &str, within: Duration| -> String {
+        let started = Instant::now();
+        let mut heard = Vec::new();
+        while started.elapsed() < within && !String::from_utf8_lossy(&heard).contains(wanted) {
+            let mut buffer = [0; 512];
+            match client.read(&mut buffer) {
+                Ok(0) => break,
+                Ok(read) => heard.extend_from_slice(&buffer[..read]),
+                Err(error) if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {}
+                Err(_) => break,
+            }
+        }
+        String::from_utf8_lossy(&heard).into_owned()
+    };
+    writer.write_all(b"GET /first HTTP/1.1\r\nHost: here\r\n\r\n")?;
+    let first = hear("/first", Duration::from_secs(5));
+    // Two of the three seconds kept open, then the next request a byte at a time over two more:
+    // timed from the first answer, it runs out a second before its last byte.
+    std::thread::sleep(Duration::from_secs(2));
+    let mut sent_all = true;
+    for byte in b"GET /second HTTP/1.1\r\nHost: here\r\n\r\n" {
+        if writer.write_all(&[*byte]).is_err() {
+            sent_all = false;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(55));
+    }
+    let second = hear("/second", Duration::from_secs(3));
+    drop(server);
+    std::fs::remove_dir_all(&dir)?;
+    assert!(first.starts_with("HTTP/1.1 200 OK") && first.ends_with("/first"), "{first}");
+    assert!(sent_all && second.starts_with("HTTP/1.1 200 OK") && second.ends_with("/second"), "{second:?}");
     Ok(())
 }
 

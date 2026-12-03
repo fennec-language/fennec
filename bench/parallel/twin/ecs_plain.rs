@@ -2,6 +2,10 @@
 
 mod world;
 
+// The allocator Fennec's programs use, so the two sides differ only in their own code (#2934).
+#[global_allocator]
+static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 fn main() {
     let (mut units, hazards) = world::world();
     for _ in 0..200 {

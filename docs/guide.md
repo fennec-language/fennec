@@ -14,6 +14,7 @@ That makes a folder:
 hoard/
   kit.toml
   AGENTS.md
+  .gitignore
   src/
     main.fen
     greeting.fen
@@ -30,6 +31,7 @@ fennec = "0.0.1"
 ```
 
 - `src/main.fen` holds `main`. Every other file under `src` is a module: `src/store.fen` is `store`, and `src/net/sync.fen` is `net.sync`.
+- `.gitignore` keeps out the program `fennec build` makes, which is named after the kit. A name with `-`, as `fennec new my-game`, makes the folder `my-game` and the kit `my_game`.
 - `src/main.fen` and `src/greeting.fen` are a start to replace. Hoard's own `src/main.fen` comes later in this guide, and nothing in it uses `greeting`, so delete `src/greeting.fen`.
 - A file uses another's names only after importing them: `from store import save`, or `import store` and then `store.save(...)`.
 - Two files of a kit can't define the same top-level name, so a name means one thing everywhere in the kit.

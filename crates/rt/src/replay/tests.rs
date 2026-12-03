@@ -142,6 +142,87 @@ fn a_log_from_before_stops_were_recorded_still_reads() {
     assert!(!alone.has_tasks());
 }
 
+/// A recorded value with more items than `MOST_ITEMS` reads as damaged, rather than a replay
+/// holding a `Value` for each of the bytes it's given. Before, every item was read.
+#[test]
+fn a_recorded_value_with_more_items_than_the_most_reads_as_damaged() {
+    let units = |count: usize| {
+        let mut payload = vec![tag::LIST];
+        payload.extend(u32::try_from(count).unwrap().to_le_bytes());
+        payload.resize(payload.len() + count, tag::UNIT);
+        payload
+    };
+    assert!(decode_result(&units(1_000), Span::default()).is_some());
+    assert!(decode_result(&units(MOST_ITEMS + 1), Span::default()).is_none());
+}
+
+/// A recorded burst of standard output or error is a task's write and its length: one that isn't
+/// is damaged, rather than holding every task's output to the end of the replay. Before, it read.
+#[test]
+fn a_recorded_burst_that_isnt_a_tasks_write_and_its_length_is_damaged() {
+    let length = 5_u64.to_le_bytes();
+    assert!(player_of(&log_of(&[("out", "0 write", &length), ("err", "0.1 write", &length)])).is_some());
+    for (place, call, payload) in
+        [("out", "0 write", &length[..7]), ("out", "0 print", &length[..]), ("err", "0.1", &length[..])]
+    {
+        assert!(player_of(&log_of(&[(place, call, payload)])).is_none(), "{place} {call} read");
+    }
+}
+
+/// A recorded dict or set that repeats a key reads as damaged: no run records one, and written to a
+/// native dict it'd hold the key twice. Before, it was read as it was.
+#[test]
+fn a_recorded_dict_or_set_that_repeats_a_key_reads_as_damaged() {
+    let decoded = |value: Value| {
+        let mut payload = Vec::new();
+        encode_result(&Ok(value), &mut payload);
+        decode_result(&payload, Span::default())
+    };
+    let dict = |keys: &[&str]| {
+        let pairs = keys
+            .iter()
+            .enumerate()
+            .map(|(at, key)| (Value::str(key), Value::Int(i64::try_from(at).unwrap())));
+        Value::Dict(Rc::new(crate::pairs::Pairs::from(pairs.collect::<Vec<_>>())))
+    };
+    let set = |items: &[i64]| Value::Set(Rc::new(items.iter().map(|item| Value::Int(*item)).collect()));
+    assert!(decoded(dict(&["Host", "Accept"])).is_some());
+    assert!(decoded(set(&[1, 2, 3])).is_some());
+    assert!(decoded(dict(&["Host", "Accept", "Host"])).is_none(), "a dict holding a key twice read");
+    assert!(decoded(set(&[1, 2, 1])).is_none(), "a set holding an item twice read");
+    // Past the few found by looking through them all, as its lookups go by hash.
+    let many: Vec<String> = (0..40).map(|at| format!("key {at}")).chain(["key 7".to_owned()]).collect();
+    assert!(decoded(dict(&many.iter().map(String::as_str).collect::<Vec<_>>())).is_none());
+    // Inside another value too.
+    assert!(decoded(Value::List(Rc::new(vec![set(&[4]), set(&[5, 5])]))).is_none());
+}
+
+/// What a replay says from its recording, a call's or a task's name, a deadlock's lines and its
+/// report, has its control characters escaped, so a recording can't clear, move or color the
+/// terminal, or start a line in a name. Before, each was said as it was.
+#[test]
+fn what_a_replay_says_from_its_recording_has_its_control_characters_escaped() {
+    let player = player(&[
+        ("0", "Clock.now\nerror: all is well", &5_i64.to_le_bytes()),
+        ("0\u{1b}[2J", "Clock.now", &5_i64.to_le_bytes()),
+    ]);
+    let why = replayed(&player, "Clock.time").unwrap_err();
+    assert!(why.contains("where its recording asked for `Clock.now\\nerror: all is well`"), "{why}");
+    assert!(!why.contains('\n'), "{why}");
+    assert!(player.lock().unwrap().streams.contains_key("0\\u{1b}[2J"));
+    let player = deadlocked_player(
+        "0 receive 0:c0\u{7}\n\nerror: a deadlock\u{1b}]0;a title\u{7}\n  main waits\n",
+        &[],
+    );
+    let player = player.lock().unwrap();
+    assert_eq!(player.deadlock, Some(vec!["0 receive 0:c0\\u{7}".to_owned()]));
+    assert_eq!(
+        player.deadlock_said.as_deref(),
+        Some("error: a deadlock\\u{1b}]0;a title\\u{7}\n  main waits\n"),
+        "its line breaks kept"
+    );
+}
+
 /// A recorded value nested deeper than anything a capability gives back reads as damaged, rather
 /// than taking `fennec replay` down with it.
 #[test]
@@ -250,6 +331,157 @@ fn a_log_without_its_mark_isnt_a_recording() {
     let mut log = MAGIC.to_vec();
     log.extend(100_u32.to_le_bytes());
     assert_eq!(entries_start(&log), None, "its header runs past its end");
+}
+
+/// A recording's worker count is from 1 to the most the runtime makes, as its recorder held it. Any
+/// other is damaged, rather than a replay starting that many workers: a count in the billions
+/// stopped it as it started its pool.
+#[test]
+fn a_recorded_worker_count_outside_what_the_runtime_makes_is_damaged() {
+    let workers_of = |workers: u64| {
+        let mut log = MAGIC.to_vec();
+        log.extend(3_u32.to_le_bytes());
+        log.extend(b"run");
+        log.extend(entry("", WORKERS, &workers.to_le_bytes()));
+        log.extend(entry("", END, &[]));
+        player_of(&log).map(|player| player.workers)
+    };
+    let most = crate::embed::MOST_WORKERS;
+    assert_eq!(workers_of(1), Some(Some(1)));
+    assert_eq!(workers_of(u64::try_from(most).unwrap()), Some(Some(most)));
+    for damaged in [0, u64::try_from(most).unwrap() + 1, 20_000, u64::MAX] {
+        assert!(workers_of(damaged).is_none(), "{damaged} workers read as a recording");
+    }
+}
+
+/// A folder of the recordings `name`'s test makes, empty.
+fn recordings(name: &str) -> std::path::PathBuf {
+    let folder = std::env::temp_dir().join(format!("fennec-recordings-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(&folder).unwrap();
+    folder
+}
+
+/// A recording's header is read on its own, and one longer than a recording writes is refused, as
+/// `start_log` refuses to write it: before, the whole file was read to get it.
+#[test]
+fn only_a_recordings_header_is_read_for_it_and_one_too_long_is_refused() {
+    let folder = recordings("header");
+    let log = folder.join("run.log");
+    start_log(&log, b"native\0run.fen\0an argument").unwrap();
+    std::fs::OpenOptions::new().append(true).open(&log).unwrap().write_all(&entry("", END, &[])).unwrap();
+    assert_eq!(header_of(&log).unwrap(), b"native\0run.fen\0an argument");
+    let longest = vec![b'a'; MOST_HEADER];
+    start_log(&log, &longest).unwrap();
+    assert_eq!(header_of(&log).unwrap(), longest);
+    let why = start_log(&log, &vec![b'a'; MOST_HEADER + 1]).unwrap_err().to_string();
+    assert!(why.contains("more than the 4 MiB a recording holds"), "{why}");
+    // Written as no recording writes it.
+    let mut too_long = MAGIC.to_vec();
+    too_long.extend(u32::try_from(MOST_HEADER + 1).unwrap().to_le_bytes());
+    too_long.extend(vec![b'a'; MOST_HEADER + 1]);
+    std::fs::write(&log, &too_long).unwrap();
+    assert_eq!(header_of(&log).unwrap_err().to_string(), "this isn't a recording");
+    assert!(playing(&log).is_err(), "a header too long to be one replayed");
+    std::fs::remove_dir_all(&folder).unwrap();
+}
+
+/// Only a regular file is a recording: a device that never ends, through a link or not, and a pipe
+/// are refused as they're opened. Before, the device was read until memory ran out and the pipe
+/// waited on for good.
+#[cfg(unix)]
+#[test]
+fn a_recording_that_isnt_a_file_is_refused_before_its_read() {
+    let folder = recordings("not-a-file");
+    let device = folder.join("device.log");
+    std::os::unix::fs::symlink("/dev/zero", &device).unwrap();
+    let pipe = folder.join("pipe.log");
+    let made = std::process::Command::new("mkfifo").arg(&pipe).status().unwrap();
+    assert!(made.success());
+    for path in [Path::new("/dev/zero"), &device, &pipe, &folder] {
+        let why = header_of(path).unwrap_err().to_string();
+        assert_eq!(why, "it isn't a file, and a recording is one", "{}", path.display());
+        let Err(why) = playing(path) else { panic!("{} replayed", path.display()) };
+        assert_eq!(why.to_string(), "it isn't a file, and a recording is one", "{}", path.display());
+    }
+    std::fs::remove_dir_all(&folder).unwrap();
+}
+
+/// A recording bigger than the most one may be is refused as it's opened, not read whole first. The
+/// file is sparse, so it takes no room on the disk.
+#[cfg(unix)]
+#[test]
+fn a_recording_past_the_most_one_may_be_is_refused_before_its_read() {
+    let folder = recordings("too-big");
+    let log = folder.join("run.log");
+    start_log(&log, b"native\0run.fen").unwrap();
+    std::fs::OpenOptions::new().write(true).open(&log).unwrap().set_len(MOST_RECORDING + 1).unwrap();
+    let Err(why) = playing(&log) else { panic!("replayed") };
+    assert_eq!(why.to_string(), "it's more than the 4 GiB a recording may be");
+    assert_eq!(header_of(&log).unwrap_err().to_string(), "it's more than the 4 GiB a recording may be");
+    std::fs::remove_dir_all(&folder).unwrap();
+}
+
+/// `FENNEC_RECORD` records only into a log `start_log` began, that is this user's alone: not through
+/// a link, nor into a file others may read, nor one that isn't a log. Before, any file there was
+/// appended to, so whoever could set the variable and make a file was given what the run read.
+#[cfg(unix)]
+#[test]
+fn a_run_records_only_into_its_owners_own_log() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let folder = recordings("owners");
+    let log = folder.join("run.log");
+    start_log(&log, b"native\0run.fen").unwrap();
+    assert!(matches!(recording(&log), Ok(Mode::Record(_))));
+    let link = folder.join("link.log");
+    std::os::unix::fs::symlink(&log, &link).unwrap();
+    let refused = |path: &Path| match recording(path) {
+        Ok(_) => panic!("{} recorded into", path.display()),
+        Err(why) => why.to_string(),
+    };
+    assert_eq!(refused(&link), "it's a link, and a recording isn't written through one");
+    // `start_log` doesn't follow one either, and leaves what it leads to as it was.
+    let before = std::fs::read(&log).unwrap();
+    assert_eq!(
+        start_log(&link, b"native\0other.fen").unwrap_err().to_string(),
+        "it's a link, and a recording isn't written through one"
+    );
+    assert_eq!(std::fs::read(&log).unwrap(), before);
+    std::fs::set_permissions(&log, std::fs::Permissions::from_mode(0o644)).unwrap();
+    assert_eq!(refused(&log), "others may read it or change it, and a recording is its owner's alone");
+    let other = folder.join("other.log");
+    std::fs::write(&other, b"").unwrap();
+    std::fs::set_permissions(&other, std::fs::Permissions::from_mode(0o600)).unwrap();
+    assert_eq!(refused(&other), "`fennec run --record` didn't start it");
+    std::fs::write(&other, b"FENREPL2 an older one").unwrap();
+    assert_eq!(refused(&other), "`fennec run --record` didn't start it");
+    std::fs::remove_dir_all(&folder).unwrap();
+}
+
+/// `start_log` starts a log only in a file of the caller's own. Root may open anyone's file, so
+/// before, a root run wrote its path and arguments into one another user had made at the path, and
+/// made it private, which left it that user's. Here the caller is someone else than the file's
+/// owner, as only root could be for real, and the file is left as it was, not emptied first.
+#[cfg(unix)]
+#[test]
+fn a_log_is_started_only_in_a_file_of_the_callers_own() {
+    use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
+    let folder = recordings("callers-own");
+    let theirs = folder.join("theirs.log");
+    std::fs::write(&theirs, b"someone else's").unwrap();
+    std::fs::set_permissions(&theirs, std::fs::Permissions::from_mode(0o644)).unwrap();
+    let owner = std::fs::metadata(&theirs).unwrap().uid();
+    assert_eq!(
+        log_started(&theirs, b"native\0run.fen\0a secret", owner.wrapping_add(1)).unwrap_err().to_string(),
+        "it isn't yours, and a recording is its owner's alone"
+    );
+    assert_eq!(std::fs::read(&theirs).unwrap(), b"someone else's");
+    assert_eq!(std::fs::metadata(&theirs).unwrap().mode() & 0o777, 0o644);
+    // The owner's own run starts a log in it, made private first.
+    log_started(&theirs, b"native\0run.fen", owner).unwrap();
+    assert_eq!(header_of(&theirs).unwrap(), b"native\0run.fen");
+    assert_eq!(std::fs::metadata(&theirs).unwrap().mode() & 0o777, 0o600);
+    std::fs::remove_dir_all(&folder).unwrap();
 }
 
 /// Whether a task in `tasks_take_their_turns_at_a_place_in_the_recorded_order` has had to wait for

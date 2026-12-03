@@ -15,7 +15,9 @@ pub(crate) enum Node {
     Number(String),
     Str(String),
     Array(Vec<Node>),
-    Object(Vec<Entry>),
+    /// An object's entries, and the line and column its `{` is at, which a value in it that
+    /// breaks its `where` rule is said to be at.
+    Object(Vec<Entry>, (i64, i64)),
 }
 
 /// One of an object's entries.
@@ -46,7 +48,7 @@ pub(crate) struct Parsed {
 
 /// Reads `text` as JSON, or says the first thing wrong with it.
 pub(crate) fn parse(text: &str) -> Result<Parsed, Bad> {
-    let mut reader = Reader { text, at: 0, too_big: None };
+    let mut reader = Reader { text, at: 0, too_big: None, counted: (0, 1, 1) };
     let read = reader.value(0).and_then(|node| {
         if reader.space() >= 0 {
             let found = reader.next_char();
@@ -72,7 +74,7 @@ pub(crate) fn holds_too_big(node: &Node) -> bool {
     match node {
         Node::Number(number) => !is_float_text(number) && number.parse::<i64>().is_err(),
         Node::Array(items) => items.iter().any(holds_too_big),
-        Node::Object(entries) => entries.iter().any(|entry| holds_too_big(&entry.value)),
+        Node::Object(entries, _) => entries.iter().any(|entry| holds_too_big(&entry.value)),
         Node::Null | Node::Bool(_) | Node::Str(_) => false,
     }
 }
@@ -81,6 +83,9 @@ struct Reader<'t> {
     text: &'t str,
     at: usize,
     too_big: Option<Bad>,
+    /// How far lines and columns are counted, and the line and column there, so each object's
+    /// place is counted on from the one before it.
+    counted: (usize, i64, i64),
 }
 
 impl Reader<'_> {
@@ -124,6 +129,26 @@ impl Reader<'_> {
             1
         };
         format!("`{}`", self.part(self.at, self.at + size))
+    }
+
+    /// The line and column at `place`, counted in characters as `bad_at` counts them, on from
+    /// where the last count stopped: objects are met in the order they're written.
+    fn place_of(&mut self, place: usize) -> (i64, i64) {
+        let (from, mut line, mut column) = self.counted;
+        let from = if place < from { 0 } else { from };
+        if from == 0 {
+            (line, column) = (1, 1);
+        }
+        for b in self.text.as_bytes().iter().take(place).skip(from) {
+            if *b == 10 {
+                line += 1;
+                column = 1;
+            } else if *b < 128 || *b >= 192 {
+                column += 1;
+            }
+        }
+        self.counted = (place, line, column);
+        (line, column)
     }
 
     fn bad(&self, message: &str) -> Bad {
@@ -184,11 +209,12 @@ impl Reader<'_> {
     }
 
     fn object(&mut self, depth: usize) -> Result<Node, Bad> {
+        let place = self.place_of(self.at);
         self.at += 1;
         let mut entries = Vec::new();
         if self.space() == 125 {
             self.at += 1;
-            return Ok(Node::Object(entries));
+            return Ok(Node::Object(entries, place));
         }
         loop {
             if self.space() != 34 {
@@ -208,7 +234,7 @@ impl Reader<'_> {
             match self.space() {
                 125 => {
                     self.at += 1;
-                    return Ok(Node::Object(entries));
+                    return Ok(Node::Object(entries, place));
                 }
                 44 => self.at += 1,
                 _ => {

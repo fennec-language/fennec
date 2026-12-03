@@ -452,12 +452,14 @@ fn json_and_toml_are_called_the_right_way() {
         a = dumps(1)
         b = dumps({'a': 1}, indent=2)
         c = dumps({'a': 1})
+        d = dumps({'a': [None, 1]})
     ";
     assert_eq!(
         with_imports("from std.toml import dumps", program),
         [
             "a TOML document is a table, so `toml.dumps` needs a dict or a struct, not an int @ 1",
             "`toml.dumps` has no parameter called `indent` @ 2",
+            "TOML has no None, so it can write one only as a field's value @ dumps({\"a\": [None, 1]})",
         ]
     );
 }

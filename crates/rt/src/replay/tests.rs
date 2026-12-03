@@ -404,6 +404,32 @@ fn a_run_records_only_into_its_owners_own_log() {
     std::fs::remove_dir_all(&folder).unwrap();
 }
 
+/// `start_log` starts a log only in a file of the caller's own. Root may open anyone's file, so
+/// before, a root run wrote its path and arguments into one another user had made at the path, and
+/// made it private, which left it that user's. Here the caller is someone else than the file's
+/// owner, as only root could be for real, and the file is left as it was, not emptied first.
+#[cfg(unix)]
+#[test]
+fn a_log_is_started_only_in_a_file_of_the_callers_own() {
+    use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
+    let folder = recordings("callers-own");
+    let theirs = folder.join("theirs.log");
+    std::fs::write(&theirs, b"someone else's").unwrap();
+    std::fs::set_permissions(&theirs, std::fs::Permissions::from_mode(0o644)).unwrap();
+    let owner = std::fs::metadata(&theirs).unwrap().uid();
+    assert_eq!(
+        log_started(&theirs, b"native\0run.fen\0a secret", owner.wrapping_add(1)).unwrap_err().to_string(),
+        "it isn't yours, and a recording is its owner's alone"
+    );
+    assert_eq!(std::fs::read(&theirs).unwrap(), b"someone else's");
+    assert_eq!(std::fs::metadata(&theirs).unwrap().mode() & 0o777, 0o644);
+    // The owner's own run starts a log in it, made private first.
+    log_started(&theirs, b"native\0run.fen", owner).unwrap();
+    assert_eq!(header_of(&theirs).unwrap(), b"native\0run.fen");
+    assert_eq!(std::fs::metadata(&theirs).unwrap().mode() & 0o777, 0o600);
+    std::fs::remove_dir_all(&folder).unwrap();
+}
+
 /// Whether a task in `tasks_take_their_turns_at_a_place_in_the_recorded_order` has had to wait for
 /// its turn.
 static WAITED: AtomicBool = AtomicBool::new(false);

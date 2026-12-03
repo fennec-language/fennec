@@ -564,9 +564,13 @@ jobs:
     # A measurement rather than a check, and the slowest job. So it runs in the scheduled run every
     # four hours, and by hand, rather than holding up every push to main. A limit too short cuts
     # each run off before its cache is saved, so the next starts cold and is cut off sooner still.
-    # Its step took 29 to 54 minutes until 2026-11-25, as fast or slow as the runner was, and 62 on
-    # 2026-11-29 (run 46322231894): since #2572 the fuzzer's tests build the programs they write,
-    # where before they built nothing. So the step has 80 minutes, and the job 90.
+    # Its step took 29 to 54 minutes until 2026-11-25, as fast or slow as the runner was. Then
+    # tests that build programs natively, which the test jobs run, came to build them here too:
+    # since #2572 the fuzzer's tests build what they write, and since #2997 the tour's samples run.
+    # The step took 62 minutes on 2026-11-29 and was cut off at 80 on 2026-12-02. Now
+    # `FENNEC_COVERAGE` passes every such build over, as a test passes over one where LLVM isn't
+    # here, and the step is held to a time of its own below its limits, so the next thing to slow
+    # it is a red run that says what, not a run cut off. The step has 80 minutes, and the job 90.
     if: >-
       needs.changes.outputs.docs_only != 'true'
       && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
@@ -581,8 +585,50 @@ jobs:
         with:
           tool: cargo-llvm-cov@0.9.1
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      # Which machine it got, since GitHub's come in different speeds: the step's time below means
+      # something only beside it.
+      - name: Say the machine
+        shell: bash
+        run: .github/scripts/machine.sh
+      # A test that runs a program links the runtime library beside `fennec`, here the one coverage
+      # builds in a target folder of its own, so it's built first, as the test jobs build theirs,
+      # and without coverage's counters, which nothing a program links could write. Built by the
+      # first test to want it, it was built in the middle of the run, with every other test
+      # wanting the machine: that took the tour's test from 1.2 minutes to 9. The library with
+      # threads too, which a program with `parallel` or `launch` takes.
+      #
+      # `cargo llvm-cov` cleans its folder of the workspace's builds first, which would take the
+      # plain library copied here, so it's cleaned here, before the copy, and measures with
+      # `--no-clean`. Cargo cleans only a folder whose `CACHEDIR.TAG` says it's Cargo's, a tag it
+      # writes only in a folder it makes itself, so the tag is written first, as Cargo writes it:
+      # without it, in a folder made here or restored from a cache without it, the clean is
+      # refused, as a warning, and old test binaries are measured beside the new.
+      - name: Build the runtime libraries
+        shell: bash
+        run: |
+          mkdir -p target/llvm-cov-target
+          printf 'Signature: 8a477f597d28d172789f06886806bc55\n' > target/llvm-cov-target/CACHEDIR.TAG
+          cargo llvm-cov clean --workspace
+          mkdir -p target/llvm-cov-target/debug
+          for features in plain threads; do
+            name=fennec_runtime
+            extra=()
+            if [ "$features" != plain ]; then
+              name+="_$features"
+              extra=(--features "$features")
+            fi
+            cargo build --locked -p fennec-runtime "${extra[@]}" --target-dir "target/runtime-$features"
+            cp "target/runtime-$features/debug/libfennec_runtime.a" "target/llvm-cov-target/debug/lib$name.a"
+          done
       # `tee` would hide a failing test without `pipefail`, which `shell: bash` turns on. The
-      # tests that mostly link programs, rather than run the compiler, are the test jobs' to run.
+      # tests that mostly link programs, rather than run the compiler, are the test jobs' to run:
+      # the modules skipped here, and every build a test makes only where LLVM is here, which
+      # `FENNEC_COVERAGE` passes over, a line each in the file it names. The test jobs build each
+      # of those with `FENNEC_EXPECT_LLVM` set, as `coverage-passes-over.sh` checks. Cargo's own
+      # lines, as which test binary it's running, are kept with the second each came, so how long
+      # each binary took can be said. The step ends only once they're all written: the loop that
+      # writes them holds `tee`'s pipe as its stdout, so `tee` ends only after it does, and bash
+      # waits for `tee`. (`wait` couldn't: the loop belongs to the pipeline's first command.)
       #
       # A step that runs out of time fails, red, where a job that does is cancelled, grey, saying
       # nothing: so this step's limit is under the job's, and the step after it says where it was,
@@ -590,9 +636,12 @@ jobs:
       - name: Measure coverage
         shell: bash
         timeout-minutes: 80
+        env:
+          FENNEC_COVERAGE: ${{ runner.temp }}/passed-over.txt
         run: |
-          cargo llvm-cov --locked --summary-only -- --skip llvm:: --skip executables:: --skip parallel:: --skip replay:: --skip live:: \
-            2> >(tee coverage-said.txt >&2) | tee coverage.txt
+          cargo llvm-cov --locked --no-clean --summary-only -- --skip llvm:: --skip executables:: --skip parallel:: --skip replay:: --skip live:: \
+            2> >(while IFS= read -r line || [ -n "$line" ]; do printf '%(%s)T %s\n' -1 "$line" >> coverage-said.txt; printf '%s\n' "$line" >&2; done) | tee coverage.txt
+          echo "$SECONDS" > "$RUNNER_TEMP/coverage-seconds.txt"
       - name: Say where coverage stopped
         if: failure()
         shell: bash
@@ -614,6 +663,15 @@ jobs:
             cat coverage.txt
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+      # Held to 60 minutes, so a step that comes to take longer fails, naming its slowest test
+      # binaries and tests, well before the 80-minute limit cuts it off saying nothing. It took 42
+      # on 2026-12-03 (run 47042793099), and the same work has taken up to 40% longer on a slow
+      # runner. First it says how many builds `FENNEC_COVERAGE` passed over, and for which tests.
+      - name: Hold coverage to its time, and say what it passed over
+        shell: bash
+        run: |
+          .github/scripts/coverage-time.sh 60 "$RUNNER_TEMP/coverage-seconds.txt" "$RUNNER_TEMP/passed-over.txt" \
+            coverage-said.txt coverage.txt
 
   # Every example and kit built for a heap audit and run under it: as each ends, every live
   # block's count of owners is checked against the holders actually found for it, and that
@@ -727,6 +785,12 @@ jobs:
         run: .github/scripts/test-check-pipefail.sh
       - name: CI passed waits on every job
         run: .github/scripts/ok-needs.sh
+      - name: Every build coverage passes over is made in a test job with LLVM expected
+        run: .github/scripts/coverage-passes-over.sh
+      - name: The check of what coverage passes over, on workflows made wrong for it
+        run: .github/scripts/test-coverage-passes-over.sh
+      - name: Holding coverage to its time and saying what it passed over, on a step's files
+        run: .github/scripts/test-coverage-time.sh
       - name: Floors hold each nightly step to the least it does
         run: .github/scripts/test-floor.sh
       - name: Holding the tests' programs to the oracle, with an oracle standing in

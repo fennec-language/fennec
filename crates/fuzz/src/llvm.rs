@@ -130,9 +130,14 @@ fn asked_to_build() -> Option<&'static str> {
     }
 }
 
-/// Whether a program can be built and run here, or why not.
+/// Whether a program can be built and run here, or why not. While coverage is measured, nothing's
+/// built here, and each time it's asked is counted: see `fennec_llvm::coverage_passes_over`.
+/// Where building is asked for, that's a failure.
 pub(crate) fn ready() -> Result<(), String> {
     static READY: OnceLock<Result<(), String>> = OnceLock::new();
+    if let Some(why) = fennec_llvm::coverage_passes_over() {
+        return Err(why);
+    }
     READY
         .get_or_init(|| {
             forget_ended();

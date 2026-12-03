@@ -251,14 +251,15 @@ pub(crate) fn said_built(output: &Path, built: &Built) {
 }
 
 /// Builds an executable that runs the functions `tests` of a module with everything else trimmed
-/// away, through LLVM's cached dev build. Gives back the functions that have a flag saying they
-/// ran, in the order the executable numbers them.
+/// away, through LLVM's cached dev build, for the real capabilities when `real` says so. Gives back
+/// the functions that have a flag saying they ran, in the order the executable numbers them.
 pub(crate) fn tests_executable(
     module: &fennec_syntax::Module,
     tests: &[String],
     output: &Path,
+    real: bool,
 ) -> Result<Vec<String>, String> {
-    tests_executable_from(TestsText(emitted(module, true)?), tests, output)
+    tests_executable_from(TestsText(tests_emitted(module, real)?), tests, output)
 }
 
 /// [`tests_executable`] from the text [`tests_take`] wrote for the same trimmed program, so it isn't
@@ -312,13 +313,14 @@ pub(crate) fn tracing_executable(
 
 /// Whether LLVM has text for a trimmed program, or why not, without compiling any of it.
 pub(crate) fn takes(module: &fennec_syntax::Module) -> Result<(), String> {
-    emitted(module, false).map(|_| ())
+    emitted(module).map(|_| ())
 }
 
-/// LLVM's text for a trimmed program of tests, as `tests_executable` writes it, or why it has none:
-/// [`tests_executable_from`] builds the executable from it.
-pub(crate) fn tests_take(module: &fennec_syntax::Module) -> Result<TestsText, String> {
-    emitted(module, true).map(TestsText)
+/// LLVM's text for a trimmed program of tests, as `tests_executable` writes it, for the real
+/// capabilities when `real` says so, or why it has none: [`tests_executable_from`] builds the
+/// executable from it.
+pub(crate) fn tests_take(module: &fennec_syntax::Module, real: bool) -> Result<TestsText, String> {
+    tests_emitted(module, real).map(TestsText)
 }
 
 /// What [`tests_take`] wrote for a trimmed program of tests, to build its executable from.
@@ -326,7 +328,7 @@ pub(crate) struct TestsText(Emitted);
 
 /// The IR a trimmed program's native code is written from, as a build lowers it.
 pub(crate) fn lowered_for_native(module: &fennec_syntax::Module) -> Result<fennec_ir::Program, String> {
-    emitted(module, false).map(|emitted| emitted.lowered)
+    emitted(module).map(|emitted| emitted.lowered)
 }
 
 /// What building an executable through LLVM did.
@@ -725,24 +727,27 @@ struct Emitted {
 }
 
 /// Lowers a trimmed program and writes its text, or says why LLVM can't.
-fn emitted(reached: &fennec_syntax::Module, traced: bool) -> Result<Emitted, String> {
-    emitted_with(
-        reached,
-        if traced { &fennec_llvm::emit_traced } else { &fennec_llvm::emit_for },
-        traced,
-        None,
-    )
+fn emitted(reached: &fennec_syntax::Module) -> Result<Emitted, String> {
+    emitted_with(reached, &fennec_llvm::emit_for, false, None)
+}
+
+/// `emitted` for a trimmed program of tests, which notes what each test ran. With fakes, a server's
+/// connections are taken in order, as the fake network answers them; with the real capabilities,
+/// `fennec test --real`, each gets a task, as a program's do. Taken in order, a real server didn't
+/// take a test's second client until its first had gone, so a test holding both hung.
+fn tests_emitted(reached: &fennec_syntax::Module, real: bool) -> Result<Emitted, String> {
+    emitted_with(reached, &fennec_llvm::emit_traced, !real, None)
 }
 
 /// What LLVM emits for a program: each function's text, and what they share.
 type Emits = Result<(Vec<fennec_llvm::Unit>, fennec_llvm::Shared, fennec_llvm::Layouts), String>;
 
-/// A trimmed program's text from one of LLVM's ways of emitting it. `tests` says it's a program of
-/// tests, whose network is a fake.
+/// A trimmed program's text from one of LLVM's ways of emitting it. `in_order` says a server's
+/// connections are taken one at a time, for tests whose network is a fake.
 fn emitted_with(
     reached: &fennec_syntax::Module,
     emit: &dyn Fn(&fennec_ir::Program, fennec_llvm::Cpu) -> Emits,
-    tests: bool,
+    in_order: bool,
     checked: Option<fennec_check::Signatures>,
 ) -> Result<Emitted, String> {
     // Reading and writing JSON and TOML go through std's code in Fennec, where LLVM can take it.
@@ -751,19 +756,19 @@ fn emitted_with(
     let mut routed = reached.clone();
     match fennec_check::route_natively(&mut routed) {
         fennec_check::Routed::Changed => {
-            let routed_failed = match emitted_as_written(&routed, emit, tests, None) {
+            let routed_failed = match emitted_as_written(&routed, emit, in_order, None) {
                 Ok(emitted) => return Ok(emitted),
                 Err(why) => why,
             };
             // As written, its saving calls aren't routed through std's code, so native code refuses
             // each one: when that doesn't build either, what the routed program said is what's
             // true of it, where the other attempt blamed every function that saves (#2824).
-            emitted_as_written(reached, emit, tests, checked).map_err(|_| routed_failed)
+            emitted_as_written(reached, emit, in_order, checked).map_err(|_| routed_failed)
         }
         fennec_check::Routed::Unchanged(found) => {
             // Routing's own check of the cut module is exact, so it goes before what the build's
             // check handed on.
-            emitted_as_written(reached, emit, tests, found.map(|found| *found).or(checked))
+            emitted_as_written(reached, emit, in_order, found.map(|found| *found).or(checked))
         }
     }
 }
@@ -772,7 +777,7 @@ fn emitted_with(
 fn emitted_as_written(
     reached: &fennec_syntax::Module,
     emit: &dyn Fn(&fennec_ir::Program, fennec_llvm::Cpu) -> Emits,
-    tests: bool,
+    in_order: bool,
     checked: Option<fennec_check::Signatures>,
 ) -> Result<Emitted, String> {
     let checked = match checked {
@@ -795,8 +800,8 @@ fn emitted_as_written(
     let mut lowered = fennec_ir::lower_with(
         reached,
         &checked,
-        // A test's network is a fake, which answers a server's connections in order.
-        fennec_ir::Options { outline_parallel: true, stop_on_failed_main: true, serve_in_order: tests },
+        // A test's fake network answers a server's connections in order.
+        fennec_ir::Options { outline_parallel: true, stop_on_failed_main: true, serve_in_order: in_order },
     );
     if fennec_build::cancelled() {
         return Err(fennec_llvm::STOPPED.to_owned());

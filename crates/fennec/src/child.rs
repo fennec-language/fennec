@@ -80,10 +80,12 @@ struct Job {
     /// For an executable of a module's tests, as `fennec test` runs them, the functions it runs
     /// (see `aot::tests_executable`); for a program, nothing.
     tests: Option<Vec<String>>,
+    /// Whether those tests get the real capabilities, `fennec test --real`, rather than fakes.
+    real: bool,
 }
 
 #[cfg(unix)]
-fennec_syntax::codec_fields!(Job { output, release, baseline, tests });
+fennec_syntax::codec_fields!(Job { output, release, baseline, tests, real });
 
 /// A program as a child needs it: what `aot::executable_checked` reads of a `fennec_kit::Program`.
 #[cfg(unix)]
@@ -302,8 +304,13 @@ mod unix {
         release: bool,
         checked: Option<&fennec_check::Signatures>,
     ) -> Result<Result<Built, String>, NoAnswer> {
-        let job =
-            Job { output: output.to_string_lossy().into_owned(), release, baseline: baseline(), tests: None };
+        let job = Job {
+            output: output.to_string_lossy().into_owned(),
+            release,
+            baseline: baseline(),
+            tests: None,
+            real: false,
+        };
         in_child(&job, &Sent::of(program), checked, read_result)
     }
 
@@ -314,12 +321,14 @@ mod unix {
         module: &fennec_syntax::Module,
         tests: &[String],
         output: &Path,
+        real: bool,
     ) -> Result<Result<Vec<String>, String>, NoAnswer> {
         let job = Job {
             output: output.to_string_lossy().into_owned(),
             release: false,
             baseline: baseline(),
             tests: Some(tests.to_vec()),
+            real,
         };
         in_child(&job, &Sent::of_module(module), None, read_ran)
     }
@@ -658,7 +667,9 @@ mod unix {
         let built = std::thread::Builder::new()
             .stack_size(crate::STACK_BYTES)
             .spawn(move || match &job.tests {
-                Some(tests) => ran_bytes(&crate::aot::tests_executable(&program.module, tests, &output)),
+                Some(tests) => {
+                    ran_bytes(&crate::aot::tests_executable(&program.module, tests, &output, job.real))
+                }
                 None => result_bytes(&crate::aot::executable_checked_here(
                     &program,
                     &output,
@@ -808,6 +819,7 @@ pub(crate) fn tests_built(
     _module: &fennec_syntax::Module,
     _tests: &[String],
     _output: &Path,
+    _real: bool,
 ) -> Result<Result<Vec<String>, String>, NoAnswer> {
     Err(NoAnswer("builds go to their own process only where there's a daemon".to_owned()))
 }

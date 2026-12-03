@@ -685,6 +685,34 @@ def main(stdout: Stdout, stdin: Stdin):
     Ok(())
 }
 
+/// Keys holding sets spread over a dict's table, as a set hashes by what it holds. Before, every set
+/// of one length had one hash, in the fast hash and the strong one alike, so 16,000 keys each
+/// holding a set of one int took 47 seconds to add, and this many minutes.
+#[test]
+fn keys_holding_sets_dont_slow_a_dict_down() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let dir = folder("keys_holding_sets")?;
+    let program = dir.join("holding_sets.fen");
+    std::fs::write(
+        &program,
+        r"def main(stdout: Stdout):
+    mut seen: dict[tuple[set[int], int], int] = {}
+    for number in range(60000):
+        seen[({number}, 0)] = number
+    stdout.print(len(seen), seen[({59999}, 0)], ({60000}, 0) in seen)
+",
+    )?;
+    let run = crate::executables::fennec_command()
+        .arg("run")
+        .arg(&program)
+        .output_given(b"", std::time::Duration::from_secs(50))?;
+    assert_eq!(String::from_utf8_lossy(&run.stderr), "");
+    assert_eq!(String::from_utf8_lossy(&run.stdout), "60000 59999 False\n");
+    Ok(())
+}
+
 /// A recorded run hashes with a fixed seed, but its keys made to collide under it go to the strong
 /// hash, whose key is random in the recording and in the replay alike. Keys go in the order they
 /// were added whatever they hash to, so the replay prints what the recording did.

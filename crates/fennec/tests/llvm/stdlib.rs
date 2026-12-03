@@ -824,7 +824,7 @@ fn a_loop_over_a_split_makes_no_list() -> std::io::Result<()> {
     assert!(!ran.status.success());
     let said = String::from_utf8_lossy(&ran.stderr);
     let mut lines = said.lines();
-    assert_eq!(lines.next(), Some("error: `split` was called with the wrong arguments"), "{said}");
+    assert_eq!(lines.next(), Some("error: can't split by an empty string"), "{said}");
     assert!(lines.next().is_some_and(|place| place.ends_with("empty.fen:3:17")), "{said}");
     Ok(())
 }
@@ -894,7 +894,7 @@ fn a_part_of_a_split_is_found_with_no_list_made() -> std::io::Result<()> {
     let (printed, said) = stopped_by("split_part_empty", empty)?;
     assert_eq!(printed, "");
     let mut lines = said.lines();
-    assert_eq!(lines.next(), Some("error: `split` was called with the wrong arguments"), "{said}");
+    assert_eq!(lines.next(), Some("error: can't split by an empty string"), "{said}");
     assert!(lines.next().is_some_and(|place| place.ends_with("split_part_empty.fen:7:18")), "{said}");
     Ok(())
 }
@@ -3288,7 +3288,7 @@ fn a_split_reads_its_text_and_separator_however_they_are_held() -> std::io::Resu
     assert!(!ran.status.success());
     assert_eq!(
         String::from_utf8_lossy(&ran.stderr).lines().next(),
-        Some("error: `split` was called with the wrong arguments")
+        Some("error: can't split by an empty string")
     );
     Ok(())
 }

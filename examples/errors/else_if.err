@@ -1,0 +1,8 @@
+error: Fennec writes `else if` as `elif`
+ --> examples/errors/else_if.fen:5:5
+  |
+5 |     else if n > 1:
+  |     ^^^^^^^
+  |
+  = help: write `elif`, then the condition
+  = change: write `elif`

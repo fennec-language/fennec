@@ -12,6 +12,18 @@ use crate::value::{Cell, Func, Held, Instance, Value};
 /// Why a `Buffer`'s room, beyond what's promised of it, is refused.
 pub(crate) const ROOM_UNPROMISED: &str = "a Buffer's exact room, which `docs/language.md` promises only to be at least what it holds, and n more right after `reserve(n)`";
 
+/// What a stop says of a failure, `said`, with each of the failure's notes on a line of its own
+/// after, as compiled code says them.
+pub(crate) fn noted(mut said: String, error: &Value) -> String {
+    if let Value::Instance(instance) = error {
+        for note in &instance.notes {
+            said.push_str("\nnote: ");
+            said.push_str(note);
+        }
+    }
+    said
+}
+
 /// Stops the program as compiled code does on reading or changing a key a dict doesn't have:
 /// `the dict has no key "bo"`. A key whose showing could run the program's own code, as an
 /// instance's, is refused rather than shown another way.
@@ -110,10 +122,11 @@ impl Interp {
     pub(crate) fn shown_ending_main(&mut self, error: &Value) -> Run<String> {
         let shown = self.repr(error)?;
         let Value::Instance(instance) = error else { return Ok(shown) };
-        match self.own_words(instance) {
-            Some(words) => Ok(format!("{}\n  {shown}", words?)),
-            None => Ok(shown),
-        }
+        let said = match self.own_words(instance) {
+            Some(words) => format!("{}\n  {shown}", words?),
+            None => shown,
+        };
+        Ok(noted(said, error))
     }
 
     /// A new failure raised inside `except why:` carries `why`'s words as a note. One that was made

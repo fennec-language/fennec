@@ -1,0 +1,2 @@
+def main(stderr: Stderr):
+    stderr.print("something went wrong")

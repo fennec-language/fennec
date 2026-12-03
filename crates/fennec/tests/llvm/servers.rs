@@ -1303,6 +1303,86 @@ def main(net: Net, fs: Fs, stdout: Stdout):
     Ok(())
 }
 
+/// A crowd of clients each sending a head a byte at a time can't hold every place a server has, as
+/// a slowloris attack does (#2999). None of them is ever idle, so before, none could be ended to
+/// make room: each held its place for the server's whole `timeout`, and the next client waited
+/// behind them, or was dropped. Now, with nothing idle, a server out of room ends the request
+/// that's been arriving longest, once it has for two seconds, and one address holding more than an
+/// eighth of the room has its own ended first. Under `ulimit -n 64`, 80 clients start a request
+/// and send the rest of its head a byte every 200 ms, against a 30 s timeout; three seconds later
+/// a client asking is answered, on one worker and on four.
+#[cfg(unix)]
+#[test]
+fn a_crowd_sending_heads_a_byte_at_a_time_is_ended_to_make_room_for_the_next_client() -> std::io::Result<()> {
+    use std::io::{ErrorKind, Read, Write};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::Duration;
+    if !ready() {
+        return Ok(());
+    }
+    let (dir, executable) = hostile_built("hostile_dripping_heads", "30s")?;
+    for threads in ["1", "4"] {
+        let mut server = Running(
+            Command::new("sh")
+                .args(["-c", "ulimit -n 64 && exec \"$0\"", &executable.to_string_lossy()])
+                .env("FENNEC_THREADS", threads)
+                .stdout(std::process::Stdio::piped())
+                .spawn()?,
+        );
+        let port: u16 = server.first_line()?.trim().parse().map_err(|_| ErrorKind::InvalidData)?;
+        let mut crowd = Vec::new();
+        for _ in 0..80 {
+            let Ok(mut stream) = std::net::TcpStream::connect(("127.0.0.1", port)) else { continue };
+            if stream.write_all(b"GET /slow HTTP/1.1\r\nx-slow: ").is_ok() {
+                crowd.push(stream);
+            }
+        }
+        let stopped = Arc::new(AtomicBool::new(false));
+        let dripping = std::thread::spawn({
+            let stopped = Arc::clone(&stopped);
+            move || {
+                while !stopped.load(Ordering::Relaxed) {
+                    // One that's been ended fails its write, and is left out from then on.
+                    crowd.retain_mut(|stream| stream.write_all(b"a").is_ok());
+                    std::thread::sleep(Duration::from_millis(200));
+                }
+                crowd.len()
+            }
+        });
+        std::thread::sleep(Duration::from_secs(3));
+        // The Mac drops a connection that finds no file as it's accepted, and the crowd took every
+        // file: there, the first two tries were lost while places were made, and the third was
+        // answered at once. So a client tries again a moment later, as one would, up to ten times.
+        let mut heard = String::new();
+        let mut tries = 0;
+        while tries < 10 && !heard.starts_with("HTTP/1.1 200 OK") {
+            if tries > 0 {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            tries += 1;
+            let Ok(mut stream) = std::net::TcpStream::connect(("127.0.0.1", port)) else { continue };
+            stream.set_read_timeout(Some(Duration::from_secs(10)))?;
+            if stream.write_all(b"GET /next HTTP/1.1\r\nhost: here\r\nconnection: close\r\n\r\n").is_err() {
+                continue;
+            }
+            let mut answer = Vec::new();
+            let _ = stream.read_to_end(&mut answer);
+            heard = String::from_utf8_lossy(&answer).into_owned();
+        }
+        stopped.store(true, Ordering::Relaxed);
+        let still_dripping =
+            dripping.join().map_err(|_| std::io::Error::other("the crowd's thread panicked"))?;
+        assert!(
+            heard.starts_with("HTTP/1.1 200 OK") && heard.ends_with("/next"),
+            "on {threads} threads, with {still_dripping} of the crowd still sending, a client asking {tries} times heard {heard:?}"
+        );
+        drop(server);
+    }
+    std::fs::remove_dir_all(&dir)?;
+    Ok(())
+}
+
 /// A server that runs out of files ends the connection whose answer has waited longest for room,
 /// as it ends one waiting for its next request (#2732). Under `ulimit -n 24`, clients ask for an
 /// answer of 8 MB, more than a socket's buffers hold, and read its first byte and no more, so

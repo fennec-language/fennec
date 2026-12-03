@@ -200,6 +200,18 @@ impl Until {
     }
 }
 
+/// How long a connection's reads have, as a server reads requests from it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Reads {
+    /// Each as long as it's given.
+    AsGiven,
+    /// Every read of the next message within this long of its first byte, which hasn't come: the
+    /// wait for a next request isn't counted against it (#2999).
+    Within(Duration),
+    /// Every read done by then, and how long that was.
+    By(Instant, Duration),
+}
+
 /// What waiting on a socket came to.
 #[derive(Debug, PartialEq, Eq)]
 enum Waited {
@@ -243,7 +255,12 @@ pub struct Conn {
     /// partway through one says so, so a server out of room can end the one that's been arriving
     /// longest, as it ends one waiting for a next message (#2999).
     began: Mutex<Instant>,
-    /// The address it's from, for each address's share of the room (`PEERS`).
+    /// How many bytes of its current message have arrived since it began: of the messages a server
+    /// out of room may end, the one that's sent the fewest goes first, not an upload that's only
+    /// been arriving longest.
+    arrived: AtomicUsize,
+    /// The address it counts against for each address's share of the room (`PEERS`), by
+    /// `share_of`.
     peer: Option<std::net::IpAddr>,
     /// Whether it was ended, waiting for a next message or for room to write, to make room for a new
     /// connection when the process ran out of files: it closes at once, as nothing's on the way to
@@ -251,8 +268,8 @@ pub struct Conn {
     made_room: AtomicBool,
     /// The label it prints as, given as its server took it.
     label: i64,
-    /// When every read has to be done by, and how long that was, once `reads_within` is called.
-    reads_by: Mutex<Option<(Instant, Duration)>>,
+    /// How long its reads have, set by `reads_within`.
+    reads_by: Mutex<Reads>,
     /// Its share of the room every server's request bodies have, for the body it's reading or
     /// answering: given back as its next request starts, as it ends, or as it goes.
     pub(super) body_held: crate::stdlib::net::BodyHeld,
@@ -272,7 +289,7 @@ impl Conn {
     pub fn new(mut stream: TcpStream) -> Conn {
         crate::stdlib::net::bound_send_buffer(&stream);
         OPEN.fetch_add(1, Ordering::Relaxed);
-        let peer = stream.peer_addr().ok().map(|address| address.ip());
+        let peer = stream.peer_addr().ok().map(|address| share_of(address.ip()));
         if let Some(peer) = peer {
             *locked(&PEERS).entry(peer).or_default() += 1;
         }
@@ -298,10 +315,11 @@ impl Conn {
             draining: None,
             read_since_write: AtomicBool::new(false),
             began: Mutex::new(Instant::now()),
+            arrived: AtomicUsize::new(0),
             peer,
             made_room: AtomicBool::new(false),
             label: 0,
-            reads_by: Mutex::new(None),
+            reads_by: Mutex::new(Reads::AsGiven),
             body_held: crate::stdlib::net::BodyHeld::default(),
         }
     }
@@ -344,9 +362,10 @@ impl Conn {
         let idle = !self.read_since_write.load(Ordering::Relaxed) && locked(&self.ahead).is_empty();
         if !idle {
             // Partway through a message, which a slow client may take as long as its timeout to
-            // send: a server out of room ends the one that's been arriving longest once nothing's
-            // idle (#2999). Ended so, the read ends as at the end of what was sent.
-            PARKS_IDLE.set(Some((Idle::Arriving(*locked(&self.began)), self.peer)));
+            // send: a server out of room ends the one that's sent least once nothing's idle
+            // (#2999). Ended so, the read ends as at the end of what was sent.
+            let arriving = Idle::Arriving(*locked(&self.began), self.arrived.load(Ordering::Relaxed));
+            PARKS_IDLE.set(Some((arriving, self.peer)));
             let waited = self.wait(self.read_interest(), until, call);
             PARKS_IDLE.set(None);
             if self.ended_idle() {
@@ -422,9 +441,18 @@ impl Conn {
             Some(session) => session.read_onto(&mut *stream, bytes, count),
             None => read_onto(&mut stream, bytes, count),
         };
-        if filled.as_ref().is_ok_and(|read| *read > 0) && !self.read_since_write.swap(true, Ordering::Relaxed)
-        {
-            *locked(&self.began) = Instant::now();
+        let read = filled.as_ref().map_or(0, |read| *read);
+        if read > 0 && !self.read_since_write.swap(true, Ordering::Relaxed) {
+            let now = Instant::now();
+            *locked(&self.began) = now;
+            self.arrived.store(read, Ordering::Relaxed);
+            // A next request's time starts with it.
+            let mut reads = locked(&self.reads_by);
+            if let Reads::Within(after) = *reads {
+                *reads = Reads::By(now + after, after);
+            }
+        } else if read > 0 {
+            self.arrived.fetch_add(read, Ordering::Relaxed);
         }
         filled
     }
@@ -438,10 +466,15 @@ impl Conn {
         }
     }
 
-    /// Has every read from now on done within `after`, however long each is given: as a server
-    /// starts on a next request, when the last one's body is let go of too.
+    /// Has every read of the next message done within `after` of its first byte, however long each
+    /// is given: as a server starts on a next request, when the last one's body is let go of too.
+    /// Until that byte, a read waits as long as it's given, so the wait for a next request isn't
+    /// taken from the request's own time (#2999). One whose first bytes are here already, or
+    /// that's partway through, has its time start now.
     pub fn reads_within(&self, after: Duration) {
-        *locked(&self.reads_by) = Some((Instant::now() + after, after));
+        let begun = self.read_since_write.load(Ordering::Relaxed) || !locked(&self.ahead).is_empty();
+        *locked(&self.reads_by) =
+            if begun { Reads::By(Instant::now() + after, after) } else { Reads::Within(after) };
         self.body_held.give_back();
     }
 
@@ -465,11 +498,16 @@ impl Conn {
     fn read_until(&self, timeout: Option<Duration>) -> Until {
         let reads_by = *locked(&self.reads_by);
         match reads_by {
-            Some((by, whole)) if timeout.is_none_or(|timeout| Instant::now() + timeout > by) => {
+            Reads::By(by, whole) if timeout.is_none_or(|timeout| Instant::now() + timeout > by) => {
                 Until { timeout: Some(whole), deadline: Some(by) }
             }
             _ => Until::after(timeout),
         }
+    }
+
+    /// Whether a next message's time hasn't started yet, as its first byte hasn't come.
+    fn before_message(&self) -> bool {
+        matches!(*locked(&self.reads_by), Reads::Within(_))
     }
 
     /// Up to `count` bytes, empty at the end.
@@ -519,7 +557,9 @@ impl Conn {
         most: usize,
     ) -> Result<Option<Vec<u8>>, Failure> {
         let most = most.min(crate::stdlib::net::MOST_LINE_BYTES);
-        let until = self.read_until(timeout);
+        let mut until = self.read_until(timeout);
+        // Waiting for a next request, its first line has from its first byte, not from this wait.
+        let mut waiting = self.before_message();
         // Where in what's held the newline hasn't been looked for yet, so each byte is looked at
         // once however slowly the line comes: unless another reader has taken some since, when
         // what's held starts somewhere else.
@@ -568,7 +608,12 @@ impl Conn {
                     }
                     return Ok(Some(line));
                 }
-                Ok(_) => {}
+                Ok(_) => {
+                    if waiting && !self.before_message() {
+                        waiting = false;
+                        until = self.read_until(timeout);
+                    }
+                }
                 Err(error) if error.kind() == ErrorKind::WouldBlock => {
                     drop(ahead);
                     if self.wait_to_read(until, "read_line")? {
@@ -879,8 +924,9 @@ static NEXT_SERVER: AtomicU64 = AtomicU64::new(0);
 /// How many served connections are open now, in every server.
 static OPEN: AtomicUsize = AtomicUsize::new(0);
 
-/// How many served connections are open now from each address, in every server: an address
-/// holding more than its share of the room has its own ended first to make room (`to_end`).
+/// How many served connections are open now from each address, in every server, counted by
+/// `share_of`: an address holding more than its share of the room has its own ended before
+/// others' of their kind to make room (`to_end`).
 static PEERS: std::sync::LazyLock<Mutex<HashMap<std::net::IpAddr, usize>>> =
     std::sync::LazyLock::new(Mutex::default);
 
@@ -894,6 +940,23 @@ static ROOM: AtomicUsize = AtomicUsize::new(0);
 /// out of files. Past it, a new connection ends one held up by its client, as one past the file
 /// room does, or is refused when nothing here can be ended.
 const MOST_CONNECTIONS: usize = 16_384;
+
+/// `MOST_CONNECTIONS`: the ceiling past which a new connection is refused when nothing can be
+/// ended for it.
+#[cfg(not(test))]
+const fn ceiling() -> usize {
+    MOST_CONNECTIONS
+}
+
+/// In a test, the ceiling it set with `CEILING`, so it can reach it with a few connections.
+#[cfg(test)]
+fn ceiling() -> usize {
+    CEILING.load(Ordering::Relaxed)
+}
+
+/// The ceiling a test sets for its servers, `MOST_CONNECTIONS` unless it sets one.
+#[cfg(test)]
+static CEILING: AtomicUsize = AtomicUsize::new(MOST_CONNECTIONS);
 
 /// The fewest files a server keeps for its tasks, below the most the process may open: a handler
 /// opening a file, a database or a connection of its own has these, however many clients hold
@@ -962,7 +1025,7 @@ fn most_connections() -> usize {
         let soft = rustix::process::getrlimit(rustix::process::Resource::Nofile)
             .current
             .and_then(|soft| usize::try_from(soft).ok());
-        let Some(soft) = soft else { return MOST_CONNECTIONS };
+        let Some(soft) = soft else { return ceiling() };
         // The Mac gives a process 25 files while its limit is 50 or under, whatever the limit
         // says: an accept fails at the 26th, measured from 26 to 50. Above 50 it gives them all.
         #[cfg(target_os = "macos")]
@@ -970,10 +1033,10 @@ fn most_connections() -> usize {
         // Each of the files open now is listed, with the one listing them. A server on four
         // threads holds 17 of them before its first client, the Mac's 25 all but 8.
         let held = std::fs::read_dir("/dev/fd").map_or(0, |files| files.count().saturating_sub(1));
-        room_for_files(soft, held)
+        room_for_files(soft, held).min(ceiling())
     }
     #[cfg(not(unix))]
-    MOST_CONNECTIONS
+    ceiling()
 }
 
 /// The room a process that may open `soft` files and holds `held` has for connections: all but
@@ -1732,7 +1795,7 @@ impl Io {
                 .filter_map(|(token, (task, .., idle))| match idle {
                     Some((order, Idle::Reading, _)) => Some((*order, *token, *task)),
                     // A message arriving is partway through too.
-                    Some((_, Idle::Writing | Idle::Arriving(_), _)) | None => None,
+                    Some((_, Idle::Writing | Idle::Arriving(..), _)) | None => None,
                 })
                 .collect();
             // In the order they parked, not the map's.
@@ -1845,6 +1908,30 @@ impl Io {
         );
     }
 
+    /// Hands `stream`, which came with the program's servers at their ceiling, from the worker
+    /// `from` to the one `hop` after it, which ends one of its connections held up by its client
+    /// (`end_longest_idle`) and takes it in that one's place, or hands it on to the next. Once
+    /// every other worker has had it, it's refused, closed at once.
+    fn take_in_place(&self, stream: TcpStream, id: u64, (from, hop): (usize, usize)) {
+        let workers = self.pool.threads();
+        if hop >= workers {
+            drop(stream);
+            return;
+        }
+        self.pool.run_on(
+            (from + hop) % workers,
+            Box::new(move |io: &mut Io| {
+                if io.end_longest_idle() {
+                    // Numbered as it's taken: one that's refused takes no number.
+                    let label = crate::stdlib::net::next_label(0);
+                    io.take(stream, id, label);
+                } else {
+                    io.take_in_place(stream, id, (from, hop + 1));
+                }
+            }),
+        );
+    }
+
     /// Takes every connection waiting on the server `id`'s listener, handing them out in turn
     /// to the pool's workers, this one among them.
     fn accept(&mut self, id: u64) {
@@ -1898,11 +1985,14 @@ impl Io {
             // taken anyway, and a handler's open can then fail for want of a file; past
             // `MOST_CONNECTIONS` it's refused instead, closed at once (#2999).
             if room.is_some_and(|most| OPEN.load(Ordering::Relaxed) >= most) && !self.end_longest_idle() {
-                self.end_idle_elsewhere();
-                if OPEN.load(Ordering::Relaxed) >= MOST_CONNECTIONS {
-                    drop(stream);
+                // At the ceiling, another worker may hold one to end: it goes to each in turn,
+                // which ends one of its own and takes it in that one's place, and it's refused,
+                // closed at once, only once none has one.
+                if OPEN.load(Ordering::Relaxed) >= ceiling() {
+                    self.take_in_place(stream, id, (self.at, 1));
                     continue;
                 }
+                self.end_idle_elsewhere();
             }
             let Some(here) = self.servers.get(&id) else { return };
             // Its label is taken here, where connections are accepted one after another, so they're
@@ -1970,8 +2060,9 @@ enum Idle {
     Reading,
     /// A write waiting for room, which the client makes by reading.
     Writing,
-    /// A read partway through a message, which began to arrive then.
-    Arriving(Instant),
+    /// A read partway through a message, which began to arrive then, with how many bytes of it
+    /// have arrived.
+    Arriving(Instant, usize),
 }
 
 /// How long a message has to have been arriving before a server out of room may end it, once
@@ -1980,38 +2071,58 @@ enum Idle {
 /// far less, and a slower one is ended only when the server's full.
 const SLOW_MESSAGE: Duration = Duration::from_secs(2);
 
-/// What a wait held up by its client counts as, to choose the one to end to make room: one
-/// waiting idle before one partway through a message, and of each the one there longest.
+/// What a wait held up by its client counts as, to choose the one to end to make room: anyone's
+/// waiting idle before anyone's message arriving, and within each, one from an address over its
+/// share first (`false` before `true`, for whether its address is within its share).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Held {
     /// Waiting for a next message or for room to write, in the order they parked.
-    Waiting(u64),
-    /// A message arriving since then.
-    Arriving(Instant),
+    Waiting(bool, u64),
+    /// A message arriving: the one that's sent the fewest bytes since it began, then the one
+    /// arriving longest.
+    Arriving(bool, usize, Instant),
 }
 
 /// Which of a worker's waits held up by their clients, `(token, order parked, wait, address)`, to
-/// end to make room for a new connection: first any from an address holding more than its share
-/// of the room (`over_share`), so one address's crowd ends its own and not everyone else's; then
-/// the one that's waited idle longest; then, with none idle, the message that's been arriving
-/// longest, once it's been arriving for `SLOW_MESSAGE`.
+/// end to make room for a new connection: the one that's waited idle longest; then, with none
+/// idle, the message that's sent the fewest bytes, once it's been arriving for `SLOW_MESSAGE`, so
+/// a crowd sending a byte at a time goes before an upload at full speed. Within each, one from an
+/// address holding more than its share of the room (`over_share`) goes first, so one address's
+/// crowd ends its own and not everyone else's, but never its upload before another's idle wait.
 fn to_end(
     held: impl Iterator<Item = (usize, u64, Idle, Option<std::net::IpAddr>)>,
     over_share: impl Fn(std::net::IpAddr) -> bool,
     now: Instant,
 ) -> Option<usize> {
     held.filter_map(|(token, order, idle, peer)| {
+        let within = !peer.is_some_and(&over_share);
         let held = match idle {
-            Idle::Reading | Idle::Writing => Held::Waiting(order),
-            Idle::Arriving(began) if now.saturating_duration_since(began) >= SLOW_MESSAGE => {
-                Held::Arriving(began)
+            Idle::Reading | Idle::Writing => Held::Waiting(within, order),
+            Idle::Arriving(began, arrived) if now.saturating_duration_since(began) >= SLOW_MESSAGE => {
+                Held::Arriving(within, arrived, began)
             }
-            Idle::Arriving(_) => return None,
+            Idle::Arriving(..) => return None,
         };
-        Some(((!peer.is_some_and(&over_share), held), token))
+        Some((held, token))
     })
     .min()
     .map(|(_, token)| token)
+}
+
+/// The address a connection counts against for its share of the room: an IPv6 address by its
+/// first 64 bits, which is what one machine is given, so a machine can't spread its connections
+/// over addresses of its own to stay within its share; an IPv4 address written as IPv6, as
+/// itself.
+fn share_of(address: std::net::IpAddr) -> std::net::IpAddr {
+    match address {
+        std::net::IpAddr::V6(address) => match address.to_ipv4_mapped() {
+            Some(address) => std::net::IpAddr::V4(address),
+            None => {
+                std::net::IpAddr::V6(std::net::Ipv6Addr::from(u128::from(address) & !u128::from(u64::MAX)))
+            }
+        },
+        address @ std::net::IpAddr::V4(_) => address,
+    }
 }
 
 /// Whether an address with `held` connections holds more than its share of `room`, an eighth: no

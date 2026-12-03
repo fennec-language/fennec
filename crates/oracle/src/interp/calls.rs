@@ -1123,6 +1123,36 @@ impl Interp {
         Ok(Value::Instance(Held::new(instance)))
     }
 
+    /// What a load says of a value read that breaks its type's `where` rule, as the
+    /// `def deserialize` the checker writes says it (fennec#2917): which field, what was read,
+    /// and what the rule asks, as "Unit.health is -1, which breaks its `where` rule `health >= 0`".
+    pub(crate) fn broken_rule_words(
+        &mut self,
+        instance: &crate::value::Instance,
+        named: &str,
+    ) -> Run<Option<String>> {
+        let Some(broken) = self.broken_rule(instance)? else { return Ok(None) };
+        let field = self
+            .program
+            .types
+            .get(instance.ty.as_str())
+            .and_then(|declared| declared.def.fields.iter().find(|field| field.name == broken));
+        let Some(field) = field else { return Ok(Some(format!("{named}.{broken} breaks its `where` rule"))) };
+        let asks = field.rule.as_ref().and_then(Expr::shown).map(|rule| format!(" `{rule}`"));
+        let asks = asks.unwrap_or_default();
+        let value = instance.fields.iter().find(|(name, _)| *name == broken).map(|(_, value)| value.clone());
+        match (fennec_check::rule_value_shown(field), value) {
+            (Some(text), Some(value)) => {
+                let quote = if text { "\"" } else { "" };
+                let shown = self.display(&value)?;
+                Ok(Some(format!(
+                    "{named}.{broken} is {quote}{shown}{quote}, which breaks its `where` rule{asks}"
+                )))
+            }
+            _ => Ok(Some(format!("{named}.{broken} breaks its `where` rule{asks}"))),
+        }
+    }
+
     /// The first field whose `where` rule a struct breaks, if any.
     pub(crate) fn broken_rule(&mut self, instance: &crate::value::Instance) -> Run<Option<String>> {
         if instance.case.is_some() {

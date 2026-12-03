@@ -1401,7 +1401,7 @@ Holder(order=Order.Move(steps=2), orders=[Order.Wait, Order.Move(steps=5)])
         ),
         (
             SAVED_RULE_THROUGH_PACK,
-            r"refused Gauge.level breaks its `where` rule, at byte 25
+            r"refused Gauge.level is -4, which breaks its `where` rule `level >= 0`, at byte 25
 ",
         ),
     ] {

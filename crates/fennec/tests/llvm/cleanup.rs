@@ -319,8 +319,7 @@ fn a_test_holds_a_source_s_failure_as_a_function_does() -> std::io::Result<()> {
 /// A `main` that doesn't say what it fails with, and a bench, hold a failure leaving a `with` block
 /// as a test does: the inner generator is let go before the outer source's cleanup, which then sees
 /// it closed. Before, the cleanup was written in before the `fail`, inside the loop, and its
-/// `assert` failed (#2096). A `fail` written in the held block is reported past the end of the
-/// file (#2720).
+/// `assert` failed (#2096). A `fail` written in the held block is reported where it is (#2720).
 #[test]
 fn a_main_and_a_bench_hold_a_source_s_failure_as_a_test_does() -> std::io::Result<()> {
     if !ready() {
@@ -343,8 +342,8 @@ fn a_main_and_a_bench_hold_a_source_s_failure_as_a_test_does() -> std::io::Resul
         assert!(!said.contains("assertion failed"), "{name}: {said}");
     }
     // A `fail` written in a held block, here a `for ref` loop's, fails once the loop's item is
-    // written back, either way `main` is written. It's reported at a place past the end of the file,
-    // as any function holding a failure reports one. That's #2720, and its fix flips this.
+    // written back, either way `main` is written, and it's reported at the `fail`. It was reported
+    // at a place past the end of the file, as any function holding a failure reported one (#2720).
     for (name, says) in [("main_holds_a_ref_item", ""), ("main_says_and_holds_a_ref_item", " fails Oops")] {
         let dir = folder(name)?;
         let program = dir.join(format!("{name}.fen"));
@@ -356,8 +355,9 @@ fn a_main_and_a_bench_hold_a_source_s_failure_as_a_test_does() -> std::io::Resul
             format!("{}{}", String::from_utf8_lossy(&ran.stdout), String::from_utf8_lossy(&ran.stderr));
         assert!(said.contains("cleanup sees [11, 2]"), "{name}: {said}");
         assert!(said.contains("`main` failed: Oops(code=11)"), "{name}: {said}");
-        let past_the_end = format!("{name}.fen:{}:1", source.lines().count() + 1);
-        assert!(said.contains(&past_the_end), "{name}: {said}");
+        let line = source.lines().position(|line| line.contains("fail Oops")).map_or(0, |at| at + 1);
+        let at_the_fail = format!("{name}.fen:{line}:13");
+        assert!(said.contains(&at_the_fail), "{name}: {said}");
     }
     Ok(())
 }

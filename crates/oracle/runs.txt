@@ -80,12 +80,16 @@ interfaces.fen
 json.fen
 json_annotations.fen
 json_collections.fen
+json_empty_structs.fen
 json_enums.fen
 json_hostile.fen
 json_ids.fen
 json_names.fen
 json_reads_start_fresh.fen
 json_rules.fen
+json_sized_ints.fen
+json_u64.fen
+json_unions.fen
 list_building.fen
 list_loops.fen
 list_values.fen

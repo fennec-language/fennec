@@ -301,8 +301,14 @@ impl Emit<'_, '_, '_> {
                     let name = self.literal(&format!("{shown}("));
                     text = self.joined(&text, &name, false);
                 }
-                // An error's notes aren't shown with its fields.
-                let shown = layout.fields.iter().filter(|field| !fennec_rt::packed::hidden(&field.name));
+                // An error's notes aren't shown with its fields, nor are `_` ones.
+                let shown = layout.fields.iter().filter(|field| {
+                    if tuple {
+                        !fennec_rt::packed::hidden(&field.name)
+                    } else {
+                        fennec_rt::packed::shown(&field.name)
+                    }
+                });
                 for (at, field) in shown.enumerate() {
                     let field_kind = Kind::from_ty(self.module.layouts, field.ty)
                         .ok_or("a field this backend doesn't take yet")?;

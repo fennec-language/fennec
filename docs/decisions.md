@@ -1044,7 +1044,7 @@ def weather(net: Net, city: str) -> Weather fails NetError:
 ```
 - `net.post(url, json=value)` sends a value as JSON, and `body=` sends bytes. `headers=`, `params=`, `timeout=` and `most_body=`, the most a response's body can be, 64 MB unless given, work on every call.
 - A `Response` has `status`, `headers` and `body`, plus `text()`, `ok()` for a 2xx status, and `json[T]()`. A 404 is a response, not an error, since what it means is the caller's to say.
-- Redirects are followed, up to 10. TLS checks certificates, and there's no option to stop it: a test uses the fake instead.
+- Redirects are followed, up to 10, but never from https to plain http (TLS audit, 2026-11-30): a program that wants that asks the second address itself. TLS checks certificates, and there's no option to stop it: a test uses the fake instead.
 
 **Every call that waits takes `timeout=`, a `Duration`.** Connecting and HTTP requests stop after 30 seconds unless told otherwise, so nothing hangs forever by accident. Reads on an open connection wait as long as it takes unless given a timeout, since a server waits on idle clients.
 *Why:* Python's `requests` has no default timeout, and hung clients are among the most common bugs it causes.
@@ -1069,6 +1069,7 @@ error NetError:
 
 **A test's `Net` is a fake that never touches the network.** `net.script("GET https://api.example.com/weather", Response(status=200, body=...))` sets what a request answers, and `net.requests()` lists what was sent. `listen` and `connect` work in memory, so a test can run a server and a client against each other. `fennec test --real` uses the real network.
 *Why:* One API on every platform, shaped like the libraries people and AI already know. Blocking calls in `parallel` tasks keep server code as plain as a script, which is what the MMO's server needs.
+Not built yet (2026-11-30): a test's `listen` and `connect` in memory. The fake `Net` runs nothing else while a test waits, so a test can't reach a server it started, and a server is tested by calling the function that answers its requests. It's a new feature, after launch: #2916.
 
 **Environment variables and running other programs are capabilities too, `Env` and `Process`,** handed to `main`. `std.process` goes through `Process`. `Process` is the most powerful capability, since a program it runs can reach files and the network too.
 
@@ -1247,6 +1248,9 @@ The build lanes make this one general piece that undoes the writes in a block. O
 
 **`server.serve` takes one handler type, `(Request) -> Response fails E`.** A `Router` is served as `server.serve((request) => router.respond(request))`. This replaces `Router | (Request) -> Response`, the union `serve` took. A method given as a value, as `serve(router.respond)`, is for after launch. Chris decided this on 2026-11-28.
 *Why:* One type is one thing to learn and one thing for the checker and the compiler to carry. A union with a function member, passed on through a program's own functions, needed its own rules in both, for a shape a one-line arrow writes as well.
+
+**`std.net` builds a response with `text_response(text, status=200)` and `json_response(value, status=200)`.** Both are plain functions. `text_response` sends `text` as `text/plain; charset=utf-8`, and `json_response` writes `value` as `json.dumps` does, with `content-type: application/json`. They aren't methods called `Response.text` or `Response.json`, which already read a response's body. Chris decided this on 2026-11-29.
+*Why:* A handler's commonest answers each take one line, with the right `content-type`, rather than a `Response` with its headers and an `encode()` written out each time.
 
 **A crash in a server task stays in that task.** A runtime failure in a task of `parallel(server)` ends that task and closes its connection, and the server goes on, as under `std.net`. A crash inside a `ref` lock rolls back that lock's writes first, as under Concurrency.
 *Why:* One bad index in one request shouldn't drop every connection. Tasks don't share state a failure could corrupt, which makes containment unusually safe here.
@@ -1560,7 +1564,7 @@ bench "collide 10k bullets":
 *Why:* Upgrading Fennec should never be a project.
 
 **`fennec fix` applies only fixes that provably can't change what a program does.** Formatting, removing a redundant type, naming arguments, writing in an inferred return type, removing a needless `else` and the like. It never prompts or asks questions, so agents and CI can run it on a whole kit.
-- A fix that would change what a program does or may do, like adding `mut`, `ref`, `?` or an `else` default, is never applied by `fennec fix`. The compiler error shows it as a hint, "fix: declare it `mut people`", and the person or agent makes the edit by hand, so whoever writes it knows what they're changing. The editor may offer it as an explicit one-click action for people. Built: a diagnostic's `fixes` are the edits `fennec fix` makes, and its `hint` is the one it never makes, shown as `= fix: ...`, given in `--json` as `hint` with its edits, and offered by the language server as an action that isn't the preferred one. Adding `mut` is the first: `name = ...` given a new value gets "fix: declare it `mut name`", unless it was read from a place, where `mut` would change a copy and the help says where to write instead.
+- A fix that would change what a program does or may do, like adding `mut`, `ref`, `?` or an `else` default, is never applied by `fennec fix`. The compiler error shows it as a hint, "fix: declare it `mut people`", and the person or agent makes the edit by hand, so whoever writes it knows what they're changing. The editor may offer it as an explicit one-click action for people. Built: a diagnostic's `fixes` are the edits `fennec fix` makes, and its `hint` is the one it never makes, shown as `= change: ...` (it was `= fix:`, which read as what `fennec fix` makes), given in `--json` as `hint` with its edits, and offered by the language server as an action that isn't the preferred one. Adding `mut` is the first: `name = ...` given a new value gets "fix: declare it `mut name`", unless it was read from a place, where `mut` would change a copy and the help says where to write instead.
 - A check that every automatic fix leaves every example's output unchanged keeps the first group honest.
 
 *Why:* An automatic fix that changes meaning can quietly bless a bug: adding `mut` so `pop` compiles, when the real bug was calling `pop`. Interactive prompts break agents.

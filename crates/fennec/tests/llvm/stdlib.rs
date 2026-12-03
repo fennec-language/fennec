@@ -119,7 +119,7 @@ def main(stdout: Stdout, fs: Fs):
 
 const REST_IN_PLACE_PRINTS: &str = r#"2 True 3
 a label long enough for a block 0 3
-3 {"t1": 1}
+4 {"t1": 1}
 a root long enough for a block: everything sees no-such-file-here: False
 a root long enough for a block: saves can't look at no-such-file-here
 a walk long enough for a block of its own 30
@@ -447,6 +447,59 @@ def main(stdout: Stdout):
     )
 }
 
+/// A nested function with a `ref` parameter, as the tour's `count(word, ref seen)`, changes what
+/// it's given: a dict, an int it gives back too with a default left out or named, a struct item
+/// of a list, a list grown in a loop, with what it captures beside them. A closure's type can't say
+/// which parameters it changes, so the build stopped: "it has a nested function with a `mut`
+/// parameter" (#2935). It prints what the reference evaluator prints, with nothing left.
+#[test]
+fn a_nested_function_changes_what_it_s_given_by_ref() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let (name, source) = ("nested_ref_parameters", NESTED_REF_PARAMETERS);
+    let wanted = "{\"a\": 2, \"b\": 1, \"a text long enough to need a block of its own\": 1}\n10 40 40\nash! [10] vex! [1, 5]\n2 y and more, long enough to need a block of its own\n";
+    prints_in_both_builds(name, source, wanted)?;
+    assert!(counts_of(name, source)?.ends_with(" live 0"), "{name}");
+    Ok(())
+}
+
+const NESTED_REF_PARAMETERS: &str = r#"struct Tally:
+    name: str
+    marks: list[int]
+
+def counts(words: list[str]) -> dict[str, int]:
+    def count(word: str, ref seen: dict[str, int]):
+        seen[word] = (seen.get(word) else 0) + 1
+
+    mut seen = dict[str, int]()
+    for word in words:
+        count(word, ref seen)
+    return seen
+
+def main(stdout: Stdout):
+    stdout.print(counts(["a", "b", "a", "a text long enough to need a block of its own"]))
+    step = 10
+    def bump(ref total: int, by=1) -> int:
+        total += by * step
+        return total
+    mut total = 0
+    stdout.print(bump(ref total), bump(ref total, by=3), total)
+    def mark(ref tally: Tally, point: int):
+        tally.marks.append(point)
+        tally.name = tally.name + "!"
+    mut tallies = [Tally(name="ash", marks=[]), Tally(name="vex", marks=[1])]
+    mark(ref tallies[1], point=5)
+    mark(ref tallies[0], point=step)
+    stdout.print(tallies[0].name, tallies[0].marks, tallies[1].name, tallies[1].marks)
+    def grow(ref items: list[str], word: str):
+        items.append(word + " and more, long enough to need a block of its own")
+    mut items: list[str] = []
+    for word in ["x", "y"]:
+        grow(ref items, word=word)
+    stdout.print(len(items), items[1])
+"#;
+
 /// A nested function called with an argument named, as `scaled(5, by=3)`, or with a default left
 /// out, takes each where it names: the arguments run in the order they're written, and land in
 /// their parameters. So does one a `with` source calls where it's written in. Before, a closure call
@@ -771,7 +824,7 @@ fn a_loop_over_a_split_makes_no_list() -> std::io::Result<()> {
     assert!(!ran.status.success());
     let said = String::from_utf8_lossy(&ran.stderr);
     let mut lines = said.lines();
-    assert_eq!(lines.next(), Some("error: `split` was called with the wrong arguments"), "{said}");
+    assert_eq!(lines.next(), Some("error: can't split by an empty string"), "{said}");
     assert!(lines.next().is_some_and(|place| place.ends_with("empty.fen:3:17")), "{said}");
     Ok(())
 }
@@ -841,7 +894,7 @@ fn a_part_of_a_split_is_found_with_no_list_made() -> std::io::Result<()> {
     let (printed, said) = stopped_by("split_part_empty", empty)?;
     assert_eq!(printed, "");
     let mut lines = said.lines();
-    assert_eq!(lines.next(), Some("error: `split` was called with the wrong arguments"), "{said}");
+    assert_eq!(lines.next(), Some("error: can't split by an empty string"), "{said}");
     assert!(lines.next().is_some_and(|place| place.ends_with("split_part_empty.fen:7:18")), "{said}");
     Ok(())
 }
@@ -3235,7 +3288,7 @@ fn a_split_reads_its_text_and_separator_however_they_are_held() -> std::io::Resu
     assert!(!ran.status.success());
     assert_eq!(
         String::from_utf8_lossy(&ran.stderr).lines().next(),
-        Some("error: `split` was called with the wrong arguments")
+        Some("error: can't split by an empty string")
     );
     Ok(())
 }

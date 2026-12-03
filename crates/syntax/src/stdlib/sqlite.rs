@@ -1,5 +1,4 @@
-//! `std.sqlite`: a SQLite database, through the `Fs` it's in. Its types are declared in Fennec,
-//! and what reaches SQLite is written in Rust, by the handle a `Database` holds.
+//! `std.sqlite`: a SQLite database, through the `Fs` it's in.
 
 use super::Module;
 

@@ -16,7 +16,7 @@ A switch is for something permanent: an option a user or CI sets, or the way `fe
 - `FENNEC_LINKED_AS`: the name the launcher runs a linked build as, which it tells that build when it hands it `fennec new`. Set to `dev`, the new kit asks for `dev` rather than the build's version, of which there's no release to run.
 - `FENNEC_STATIC`: `0` links a built program against the system's libc in place of musl.
 - `FENNEC_THREADS`: how many workers a program's pool has; the number of cores by default. At most 256: asking for more makes 256 and says so on standard error, once. A pool the system won't give the program, as when it has run out of open files, is said once too, and `parallel` then runs its ranges one after another. A worker past the first that the system won't start stops the program, saying how many started and to ask for no more than that.
-- `FENNEC_THREADS_RUNTIME`: `0` or `1` picks the plain runtime or the one with threads, in place of what the program needs.
+- `FENNEC_THREADS_RUNTIME`: `0` or `1` picks the plain runtime or the one with threads, in place of what the program needs. A program that serves or launches a task needs the one with threads, and is refused without it; `0` has a server take its connections one at a time instead.
 - `FENNEC_NO_CACHE`: build without the cache, and run every test rather than reusing results.
 - `FENNEC_TOOLCHAIN_STORE`: the toolchain's store, which every home reads the standard library's parse and the runtime libraries' stamps from, in place of `fennec-store` beside `fennec`; empty turns it off. See [store.md](store.md).
 - `FENNEC_NO_DAEMON`: never start or use the daemon. `fennec build`, `fennec run` and `fennec test` then do their work in their own process, as they do whenever `CI` is set.
@@ -85,11 +85,12 @@ A switch is for something permanent: an option a user or CI sets, or the way `fe
 
 ## Between `fennec` and the programs it builds
 
-- `FENNEC_COUNTS`: the program says, as it ends, what it allocated, copied and wrote. `fennec dev copies` sets it.
+- `FENNEC_COUNTS`: the program says, as it ends, what it allocated, copied and wrote, and what it still held: `live` blocks, and `left_in_tables`, blocks a `shared` value's table held that nothing in it reached when it went. `fennec dev copies` sets it.
 - `FENNEC_RECORD`: the program records its inputs to this file, for `fennec run --record`. On Unix `fennec` makes the file for its owner alone to read and write, since it holds what the run read, secrets and the environment included, in the clear.
 - `FENNEC_REPLAY`: the program replays the inputs recorded in this file, for `fennec replay`.
 - `FENNEC_RUN_AS`: the name `fennec run` gives the program it runs.
 - `FENNEC_TESTS_REAL`: a test binary uses real capabilities, for `fennec test --real`.
+- `FENNEC_REAL_TEST_LIMIT`: how many seconds a test run by `fennec test --real` may go before it's stopped and fails, saying why it likely didn't end; a minute when it's not set. Its tests set it to a second.
 - `FENNEC_TRACE_FILE`: where the program writes what each site cost on each kind of thread (main, a task, a parallel worker or a server worker), for `fennec dev trace`.
 
 ## Set while building Fennec

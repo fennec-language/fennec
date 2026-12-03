@@ -374,15 +374,50 @@ jobs:
           done
 
           # The oracle (crates/oracle) runs each example a second way, from its source. One it runs
-          # has to print what the example's `.out` says and end with 0; one it doesn't model, which
-          # it says by ending with 3, is skipped. A difference fails the job unless main is known
-          # to have it, as `oracle:<path>`, which only warns.
+          # has to print what the example's `.out` says and end with 0. One it gives no answer for, not
+          # modeled or past its budget, has to be listed, with why, in crates/oracle's never.txt,
+          # excluded.txt or gaps.txt, and one listed there that it runs has to come off: no example
+          # goes uncompared without saying so (#2826). One that doesn't check, or that the oracle
+          # stops on, always fails. How a run ended is read from `--verdict`'s file, which a
+          # program can't write, never from exit code 3, which its `main` may return. A difference fails the job unless
+          # main is known to have it, as `oracle:<path>`, which only warns.
           cargo build --locked --quiet -p fennec-oracle
+          unmodelled=$(cat crates/oracle/never.txt crates/oracle/excluded.txt crates/oracle/gaps.txt \
+            | sed -n 's/^\([^#][^ |]*\) |.*/examples\/\1/p')
           differed=0
           for program in examples/*.fen; do
             status=0
-            .github/scripts/within.sh 120 ./target/debug/fennec-oracle run "$program" > "$printed" 2> "$said" || status=$?
-            [ "$status" = 3 ] && continue
+            verdict="$RUNNER_TEMP/verdict.txt"
+            rm -f "$verdict"
+            .github/scripts/within.sh 120 ./target/debug/fennec-oracle run --verdict "$verdict" "$program" \
+              < /dev/null > "$printed" 2> "$said" || status=$?
+            if [ ! -f "$verdict" ]; then
+              cat "$said"
+              echo "::error::the oracle never finished $program: it wrote no verdict, and ended with $status"
+              differed=1
+              continue
+            fi
+            ended=$(< "$verdict")
+            case "$ended" in
+              "the oracle stopped"* | "doesn't check"*)
+                cat "$said"
+                echo "::error::the oracle on $program: $ended"
+                differed=1
+                continue
+                ;;
+            esac
+            if grep -qxF "$program" <<< "$unmodelled"; then
+              [ "$ended" != ran ] && continue
+              echo "::error::the oracle ran $program, which crates/oracle lists as one it doesn't model: take it off the list"
+              differed=1
+              continue
+            fi
+            if [ "$ended" != ran ]; then
+              cat "$said"
+              echo "::error::the oracle gave no answer for $program ($ended): model it, or list it, with why, in crates/oracle/gaps.txt"
+              differed=1
+              continue
+            fi
             if [ "$status" = 0 ] && diff --strip-trailing-cr "${program%.fen}.out" "$printed"; then
               continue
             fi
@@ -694,6 +729,8 @@ jobs:
         run: .github/scripts/ok-needs.sh
       - name: Floors hold each nightly step to the least it does
         run: .github/scripts/test-floor.sh
+      - name: Holding the tests' programs to the oracle, with an oracle standing in
+        run: .github/scripts/test-oracle-programs.sh
       - name: A canary passes only when its step went red and kept what it found
         run: .github/scripts/test-canary.sh
       - name: The landing hook and helper, on a throwaway repository

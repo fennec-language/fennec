@@ -37,6 +37,10 @@ fn m4(label: &str, m: DMat4) {
     line(label, &m.to_cols_array());
 }
 
+// The allocator Fennec's programs use, so the two sides differ only in their own code (#2934).
+#[global_allocator]
+static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 fn main() {
     let flat = DVec2::new(3.0, -4.0);
     let aside = DVec2::new(0.25, 7.5);

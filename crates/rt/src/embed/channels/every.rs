@@ -14,13 +14,13 @@
 //! place of the channel's. A listener of a work-queue channel is the channel itself.
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
 use fennec_syntax::{Diagnostic, Span};
 
 use super::super::table::Table;
-use super::super::{State, attempt, guarded, with};
+use super::super::{State, attempt, guarded, heap, with};
 use super::{
     CLOSED, Channel, DONE, Message, NEXT, Queue, Side, TIMED_OUT, Waited, channels, deadline, find, wait,
 };
@@ -47,6 +47,18 @@ static LISTENING: Mutex<Option<HashMap<i64, i64>>> = Mutex::new(None);
 /// listener's, and with every worker asking for each message it was the most waited-for lock in
 /// `chat_server`: 1,400 waits in the system a run on macOS, where a wait for a lock sleeps.
 static ANY_LISTENING: AtomicBool = AtomicBool::new(false);
+
+/// How many listeners have been given out, and how many of those let go of by
+/// [`channel_unlisten`], not by their channel being freed: what `FENNEC_COUNTS` says at the end, for
+/// a test that a program's short-lived listeners of a long-lived channel are let go of, every way
+/// they end, where the channel's own end would forget them all anyway (#2920).
+static LISTENED: AtomicU64 = AtomicU64::new(0);
+static UNLISTENED: AtomicU64 = AtomicU64::new(0);
+
+/// How many listeners have been given out, and how many [`channel_unlisten`] let go of.
+pub(crate) fn listens() -> (u64, u64) {
+    (LISTENED.load(Ordering::Relaxed), UNLISTENED.load(Ordering::Relaxed))
+}
 
 fn listening_to<T>(use_it: impl FnOnce(&mut HashMap<i64, i64>) -> T) -> T {
     let mut listening = LISTENING.lock().unwrap_or_else(PoisonError::into_inner);
@@ -96,7 +108,53 @@ pub extern "C" fn channel_listen(channel: i64, drop_oldest: i64) -> i64 {
     every.by_number.insert(number, listener);
     drop(queue);
     listening_to(|listening| listening.insert(number, channel));
+    LISTENED.fetch_add(1, Ordering::Relaxed);
     number
+}
+
+/// `fennec_channel_unlisten(listener)`: the listener's done, as its loop or what holds it ends, so
+/// its channel forgets it. A listener is only where it's up to in the channel's one queue, so it
+/// holds no message: this takes out its two entries, in its channel's listeners and in
+/// `LISTENING`. Each listen made both, and only freeing the channel took them out, so a server's
+/// channel that every connection listened to held two more for each connection it had ever
+/// served (#2920). A number that isn't a listener's now, as a work-queue channel's, one already
+/// let go of, or one whose channel is freed, changes nothing.
+pub extern "C" fn channel_unlisten(listener: i64) {
+    let Some(channel) = listening_to(|listening| listening.remove(&listener)) else { return };
+    UNLISTENED.fetch_add(1, Ordering::Relaxed);
+    let Some(found) = find(channel) else { return };
+    let mut queue = found.queue();
+    if let Some(every) = &mut queue.every {
+        every.by_number.remove(&listener);
+    }
+}
+
+/// `fennec_listener_flag(kept, listener)`: the `shared` value `kept`, an `Inbox`'s, lets go of
+/// `listener` when it goes: its last handle, on whatever thread, with threads, and its block's free
+/// with plain locks, where a `shared` value is an ordinary block. An inbox is copied by value, into
+/// other tasks too, so only its last copy going says it's done; each copy holds the one `shared`
+/// value (#2920). A listener let go of already, or a work-queue channel's own number, is let go of
+/// as `channel_unlisten` lets go of any: by doing nothing.
+pub extern "C" fn listener_flag(kept: i64, listener: i64) {
+    let Ok(address) = u64::try_from(kept) else { return };
+    heap::keep_listeners(|listener| channel_unlisten(listener));
+    if guarded::unlisten_when_gone(address, listener) {
+        return;
+    }
+    with(|state| {
+        if state.heap.block(address).is_some() {
+            state.heap.listening.insert(address, listener);
+        }
+    });
+}
+
+/// The listeners a channel has, and those `LISTENING` names for it, for a test.
+#[cfg(test)]
+pub(super) fn listeners_of(channel: i64) -> (usize, usize) {
+    let kept = find(channel)
+        .map_or(0, |found| found.queue().every.as_ref().map_or(0, |every| every.by_number.len()));
+    let named = listening_to(|listening| listening.values().filter(|of| **of == channel).count());
+    (kept, named)
 }
 
 /// The channel a listener listens to, and the listener's number, if `number` is a listener's.

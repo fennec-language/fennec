@@ -100,14 +100,89 @@ pub(crate) fn rustc_version() -> Result<String, String> {
     Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
 }
 
+/// Which allocator a twin allocates through. Targets use mimalloc, as Fennec's programs do, so the
+/// two sides differ only in their own code (#2934). The system's is kept for reference only: on
+/// `binary_trees` it took the twin from 200 M instructions to 607 M on an M5.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Allocator {
+    Mimalloc,
+    System,
+}
+
+/// mimalloc built for the twins, from `bench/twin-alloc` at the runtime's own versions, and the
+/// arguments that let a twin name it. Each twin says `#[global_allocator]` under
+/// `#[cfg(not(system_allocator))]`, so `--cfg system_allocator` builds it on the system's.
+/// Built once for all the twins, with bitcode for their link-time optimization.
+fn allocator_args(out_dir: &Path, allocator: Allocator) -> Result<Vec<String>, String> {
+    static BUILT: std::sync::OnceLock<Result<PathBuf, String>> = std::sync::OnceLock::new();
+    let deps = BUILT
+        .get_or_init(|| {
+            let target = std::path::absolute(out_dir.join("twin-alloc")).map_err(|err| err.to_string())?;
+            let mut flags = vec!["-C", "embed-bitcode=yes", "-C", "codegen-units=1"];
+            flags.extend(twin_cpu());
+            let output = Command::new("cargo")
+                .args([
+                    "build",
+                    "--release",
+                    "--locked",
+                    "--quiet",
+                    "--manifest-path",
+                    "bench/twin-alloc/Cargo.toml",
+                ])
+                .arg("--target-dir")
+                .arg(&target)
+                .env("RUSTFLAGS", flags.join(" "))
+                .output()
+                .map_err(|err| format!("couldn't run cargo: {err}"))?;
+            if !output.status.success() {
+                return Err(format!(
+                    "the twins' mimalloc didn't build: {}",
+                    String::from_utf8_lossy(&output.stderr)
+                ));
+            }
+            Ok(target.join("release/deps"))
+        })
+        .clone()?;
+    let library = std::fs::read_dir(&deps)
+        .map_err(|err| format!("couldn't read {}: {err}", deps.display()))?
+        .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+        .find(|path| {
+            path.file_name().is_some_and(|name| {
+                let name = name.to_string_lossy();
+                name.starts_with("libmimalloc-") && name.ends_with(".rlib")
+            })
+        })
+        .ok_or_else(|| format!("no mimalloc library in {}", deps.display()))?;
+    let mut args = vec![
+        "--extern".to_owned(),
+        format!("mimalloc={}", library.display()),
+        "-L".to_owned(),
+        format!("dependency={}", deps.display()),
+        "--check-cfg".to_owned(),
+        "cfg(system_allocator)".to_owned(),
+    ];
+    if allocator == Allocator::System {
+        args.extend(["--cfg".to_owned(), "system_allocator".to_owned()]);
+    }
+    Ok(args)
+}
+
 /// Compiles a Rust twin, fully optimized, with link-time optimization across everything it uses.
-pub(crate) fn build_twin(source: &Path, out_dir: &Path, checks: Overflow) -> Result<PathBuf, String> {
+pub(crate) fn build_twin(
+    source: &Path,
+    out_dir: &Path,
+    checks: Overflow,
+    allocator: Allocator,
+) -> Result<PathBuf, String> {
     let name = source.file_stem().map_or_else(String::new, |stem| stem.to_string_lossy().into_owned());
-    let binary = match checks {
-        Overflow::Checked => out_dir.join(name),
-        Overflow::Unchecked => out_dir.join(format!("{name}.unchecked")),
+    let binary = match (checks, allocator) {
+        (Overflow::Checked, Allocator::Mimalloc) => out_dir.join(name),
+        (Overflow::Unchecked, Allocator::Mimalloc) => out_dir.join(format!("{name}.unchecked")),
+        (Overflow::Checked, Allocator::System) => out_dir.join(format!("{name}.system")),
+        (Overflow::Unchecked, Allocator::System) => out_dir.join(format!("{name}.unchecked.system")),
     };
-    let engine = engine_for(source, out_dir)?;
+    let mut engine = engine_for(source, out_dir)?;
+    engine.extend(allocator_args(out_dir, allocator)?);
     let crate_name =
         binary.file_name().map_or_else(String::new, |name| name.to_string_lossy().replace('.', "_"));
     let rustc = std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
@@ -142,5 +217,28 @@ mod overflow_tests {
     fn targets_are_built_with_overflow_checks() {
         assert_eq!(Overflow::Checked.flag(), "overflow-checks=on");
         assert_eq!(Overflow::Unchecked.flag(), "overflow-checks=off");
+    }
+
+    /// Every twin `build_twin` builds allocates through mimalloc, as Fennec's programs do, unless
+    /// it's built on the system's for reference: a twin without it would be compared on another
+    /// allocator than Fennec's, as every twin was before #2934.
+    #[test]
+    fn every_twin_allocates_as_fennec_does() {
+        let bench = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../bench");
+        let mut twins = vec![bench.join("startup/empty.rs")];
+        for dir in ["kernels", "ops"] {
+            for entry in std::fs::read_dir(bench.join(dir)).unwrap() {
+                let path = entry.unwrap().path();
+                if path.extension().is_some_and(|ext| ext == "rs") {
+                    twins.push(path);
+                }
+            }
+        }
+        assert!(twins.len() > 50, "found only {} twins", twins.len());
+        let declared = "#[cfg(not(system_allocator))]\n#[global_allocator]\nstatic ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;\n";
+        for twin in &twins {
+            let text = std::fs::read_to_string(twin).unwrap();
+            assert!(text.contains(declared), "{} doesn't allocate through mimalloc", twin.display());
+        }
     }
 }

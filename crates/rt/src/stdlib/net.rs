@@ -29,6 +29,14 @@ const ALREADY_TLS: &str = "this connection already has TLS over it";
 /// The hosts a test's fake network has: its own, where its servers are.
 const FAKE_HOSTS: [&str; 2] = ["localhost", "127.0.0.1"];
 
+/// The port `url` asks for on one of `FAKE_HOSTS`, if it names one: `http://localhost:8080/notes`
+/// asks for 8080.
+fn local_port(url: &str) -> Option<i64> {
+    let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
+    let (host, port) = rest.split('/').next()?.rsplit_once(':')?;
+    FAKE_HOSTS.contains(&host).then(|| port.parse().ok())?
+}
+
 /// The most a UDP packet can hold.
 const MOST_IN_A_PACKET: usize = 65_507;
 
@@ -462,7 +470,7 @@ impl Fake {
                 or_timed_out(self.read_line(handle, *crlf, span), timeout)?
             }
             ("Connection", "_read_head", given) if let Some(limits) = head::Limits::of(given) => {
-                head::read(limits, || {
+                head::read(limits, |_most| {
                     let line = or_timed_out(self.read_line(handle, true, span), timeout)?;
                     Ok(line.map(|line| match line {
                         Value::Str(text) => Some(text.to_string()),
@@ -515,12 +523,23 @@ impl Fake {
         }
         let sent = format!("{} {}", request.method, http::written(request));
         self.requests.push(sent.clone());
-        match self.answers.get(&sent) {
-            Some(answer) => Value::Ok(Rc::new(answer.clone())),
-            None => failed(&Failure::Other(format!(
-                "the test's fake `Net` has no answer for `{sent}`: give it one with `net.script`"
-            ))),
+        if let Some(answer) = self.answers.get(&sent) {
+            return Value::Ok(Rc::new(answer.clone()));
         }
+        // A test's own server can't answer it: nothing else runs while a test waits, a task it
+        // launched included. A server is tested by calling its handler (fennec#2916).
+        let own =
+            local_port(&request.url).filter(|port| self.servers.values().any(|(taken, _)| taken == port));
+        failed(&Failure::Other(match own {
+            Some(port) => format!(
+                "`{sent}` is for the test's own server on port {port}, which can't answer it while the test \
+                 waits: test a server by calling its handler with a `Request`, and give a request to \
+                 anywhere else its answer with `net.script`"
+            ),
+            None => {
+                format!("the test's fake `Net` has no answer for `{sent}`: give it one with `net.script`")
+            }
+        }))
     }
 
     pub(crate) fn listen(&mut self, port: u16, tls: bool) -> Result<Made, Failure> {
@@ -927,8 +946,8 @@ pub(crate) fn real_connection(
             read_line_crlf(handle, timeout, *crlf).map(|line| line_value(line.as_deref()))
         }
         ("_read_head", given) if let Some(limits) = head::Limits::of(given) => {
-            head::read_lines(limits, || {
-                let line = read_line_crlf(handle, timeout, true)?;
+            head::read_lines(limits, |most| {
+                let line = read_line_within(handle, timeout, true, most)?;
                 Ok(line.map(|line| String::from_utf8_lossy(trim_line(&line)).into_owned()))
             })
         }
@@ -1803,8 +1822,10 @@ const MOST_READ_AT_ONCE: usize = 64 * 1024;
 
 /// The most bytes of request bodies the program's servers hold at once, as they read them and
 /// answer. A body is at most 10 MiB (`MOST_BODY` in `std.net`), so it's room for 25 of the biggest
-/// at once. One that would go past it is answered 503 without being read, so many clients each
-/// sending a big body at once can't take a server's memory (runtime exhaustion audit, 2026-11-20).
+/// at once. `std.net` takes a body's room a piece at a time as its bytes come, so it counts what
+/// clients have sent, not what their heads say (HTTP audit, 2026-11-29), and one that would go past
+/// it is answered 503, so many clients each sending a big body at once can't take a server's memory
+/// (runtime exhaustion audit, 2026-11-20).
 pub(crate) const MOST_BODIES_HELD: usize = 256 * 1024 * 1024;
 
 /// The bytes of request bodies the program's servers hold now, out of `MOST_BODIES_HELD`.
@@ -1902,13 +1923,26 @@ fn read_line(handle: i64, timeout: Option<Duration>) -> Result<Option<Vec<u8>>, 
 /// `read_line`, which with `crlf` fails on a line ended by a bare `\n`. A line longer than
 /// `MOST_LINE_BYTES` fails too.
 fn read_line_crlf(handle: i64, timeout: Option<Duration>, crlf: bool) -> Result<Option<Vec<u8>>, Failure> {
+    read_line_within(handle, timeout, crlf, MOST_LINE_BYTES)
+}
+
+/// `read_line_crlf`, failing as too long once the line, with its ending, is past `most` bytes or
+/// `MOST_LINE_BYTES`, whichever is fewer: as a request's head reads each line, with what's left of
+/// its room.
+fn read_line_within(
+    handle: i64,
+    timeout: Option<Duration>,
+    crlf: bool,
+    most: usize,
+) -> Result<Option<Vec<u8>>, Failure> {
+    let most = most.min(MOST_LINE_BYTES);
     let stream = stream(handle)?;
     let mut line = std::mem::take(&mut *stream.partial_line.lock().unwrap_or_else(PoisonError::into_inner));
     let between = line.is_empty() && !stream.read_since_write.load(Ordering::SeqCst);
     // What a read cut short by having to wait got is kept in `line`, and the next adds to it. It
     // reads at most what's left of the most a line may hold, and one more to tell it's too long.
     let read = reading(&stream, timeout, between, |reader| {
-        let left = (MOST_LINE_BYTES + 1).saturating_sub(line.len());
+        let left = (most + 1).saturating_sub(line.len());
         let mut limited = reader.take(u64::try_from(left).unwrap_or(u64::MAX));
         limited.read_until(b'\n', &mut line)
     });
@@ -1918,6 +1952,9 @@ fn read_line_crlf(handle: i64, timeout: Option<Duration>, crlf: bool) -> Result<
     }
     if read? > 0 {
         stream.read_since_write.store(true, Ordering::SeqCst);
+    }
+    if line.len() > most {
+        return Err(Failure::Other(line_too_long()));
     }
     if let Some(why) = line_refused(&line, crlf) {
         return Err(Failure::Other(why));
@@ -2820,17 +2857,33 @@ fn accept_in_the_kernel(
     accepted
 }
 
+/// The next connection on a server, by its handle, within `timeout` if there is one. On a server
+/// with TLS, a connection whose handshake fails is that client's, never the server's: it's closed,
+/// and the server goes on to the next, within what's left of `timeout` (TLS audit, 2026-11-30).
+/// Before, the failure was `accept`'s, so a port scan, or a browser that doesn't trust the
+/// certificate, ended a `for conn in server` loop. Only the listener's own failures are the server's.
 fn accept(handle: i64, timeout: Option<Duration>) -> Result<(i64, String), Failure> {
     let Some(Socket::Listener(listening)) = open(|open| open.get(&handle).cloned()) else {
         return Err(closed_here());
     };
-    #[cfg(any(test, feature = "threads"))]
-    let accepted = accept_on_a_poll(&listening, timeout)?;
-    #[cfg(not(any(test, feature = "threads")))]
-    let accepted = accept_in_the_kernel(&listening.listener, timeout)?;
-    let (stream, peer) = accepted;
-    stream.set_nonblocking(false).map_err(|error| Failure::Other(error.to_string()))?;
-    kept_after_accept(listening.tls.as_ref(), stream, peer.to_string())
+    let deadline = timeout.map(|timeout| Instant::now() + timeout);
+    loop {
+        let left = deadline.map(|deadline| deadline.saturating_duration_since(Instant::now()));
+        #[cfg(any(test, feature = "threads"))]
+        let accepted = accept_on_a_poll(&listening, left);
+        #[cfg(not(any(test, feature = "threads")))]
+        let accepted = accept_in_the_kernel(&listening.listener, left);
+        // Timed out after a handshake failed, it's still the whole `timeout` the caller waited.
+        let (stream, peer) = accepted.map_err(|failure| match failure {
+            Failure::TimedOut(_) => Failure::TimedOut(timeout.unwrap_or_default()),
+            failure => failure,
+        })?;
+        stream.set_nonblocking(false).map_err(|error| Failure::Other(error.to_string()))?;
+        match kept_after_accept(listening.tls.as_ref(), stream, peer.to_string()) {
+            Err(_) if listening.tls.is_some() => {}
+            kept => return kept,
+        }
+    }
 }
 
 /// Keeps a connection a server just took, by its handle, with TLS over it first when the server
@@ -4566,6 +4619,91 @@ pub(crate) mod tests {
             close(server);
         }
 
+        /// Sends `tcp` the head of a 16 KiB handshake record, then the record a byte every 50 ms,
+        /// until the other side goes or 15 s are up: a handshake that waits for the whole record,
+        /// each byte starting its wait again, takes over 13 minutes.
+        fn dripping(mut tcp: TcpStream) {
+            let started = std::time::Instant::now();
+            let mut sent = tcp.write_all(&[0x16, 0x03, 0x03, 0x40, 0x00]);
+            while sent.is_ok() && started.elapsed() < Duration::from_secs(15) {
+                std::thread::sleep(Duration::from_millis(50));
+                sent = tcp.write_all(&[0]);
+            }
+        }
+
+        /// A handshake outside a task waits no longer than its timeout, however the other side
+        /// drips its part: the client's against a server that drips (TLS audit, 2026-11-30:
+        /// `net.get(timeout=3s)` took 32 s), and the server's against a client that does.
+        #[test]
+        fn a_handshake_that_drips_ends_at_its_timeout_on_either_side() {
+            let timeout = Duration::from_secs(1);
+            let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+            let port = listener.local_addr().unwrap().port();
+            let server = std::thread::spawn(move || dripping(listener.accept().unwrap().0));
+            let started = std::time::Instant::now();
+            let shaken = handshake(connected_to(port), "localhost", timeout, client_config(), None);
+            let took = started.elapsed();
+            assert_eq!(shaken.err(), Some(Failure::TimedOut(timeout)), "the client's handshake");
+            assert!(took < Duration::from_secs(4), "the client's handshake took {took:?}");
+            server.join().unwrap();
+
+            let chain = std::str::from_utf8(CHAIN).unwrap();
+            let tls = http::tls::server(chain, std::str::from_utf8(KEY).unwrap()).unwrap();
+            let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+            let port = listener.local_addr().unwrap().port();
+            let client = std::thread::spawn(move || dripping(connected_to(port)));
+            let (tcp, _) = listener.accept().unwrap();
+            let started = std::time::Instant::now();
+            let shaken = tls.accepted(tcp, timeout, None);
+            let took = started.elapsed();
+            assert_eq!(shaken.err(), Some(Failure::TimedOut(timeout)), "the server's handshake");
+            assert!(took < Duration::from_secs(4), "the server's handshake took {took:?}");
+            client.join().unwrap();
+        }
+
+        /// A client whose handshake fails is that client's: `accept` closes it and gives the next
+        /// one through its handshake, so a stranger can't end a `for conn in server` loop (TLS
+        /// audit, 2026-11-30). One client speaks plain HTTP and one hangs up at once, then one does
+        /// TLS, and the one `accept` gives the third.
+        #[test]
+        fn a_failed_handshake_is_its_clients_and_accept_goes_on_to_the_next() {
+            use std::io::Read as _;
+            http::use_tls();
+            let span = Span::default();
+            let listened = real_net("_listen.tls", &[Value::Int(0), certificate()], None, span).unwrap();
+            let (server, port) = (field(&listened, "_handle"), field(&listened, "port"));
+            let serving = std::thread::spawn(move || {
+                let span = Span::default();
+                let taken = real_server(server, "_accept", &[], Some(Duration::from_secs(20)), span).unwrap();
+                let conn = field(&taken, "_handle");
+                let line =
+                    real_connection(conn, "read_line", &[], Some(Duration::from_secs(10)), span).unwrap();
+                let wrote = real_connection(conn, "write", &[Value::str("pong\n")], None, span).unwrap();
+                close(conn);
+                (line == Value::Ok(Rc::new(Value::str("ping"))), matches!(wrote, Value::Ok(_)))
+            });
+            let port = u16::try_from(port).unwrap();
+            let mut plain = connected_to(port);
+            plain.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+            plain.write_all(b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n").unwrap();
+            // The server ends it once its handshake fails.
+            let mut heard = Vec::new();
+            let _ = plain.read_to_end(&mut heard);
+            drop(connected_to(port));
+            let Ok(mut secured) =
+                handshake(connected_to(port), "localhost", Duration::from_secs(10), client_config(), None)
+            else {
+                panic!("the handshake after the failed ones failed");
+            };
+            secured.write_all(b"ping\n").unwrap();
+            secured.flush().unwrap();
+            let mut back = String::new();
+            secured.read_line(&mut back).unwrap();
+            assert_eq!(back, "pong\n");
+            assert_eq!(serving.join().unwrap(), (true, true));
+            close(server);
+        }
+
         /// `tls=` takes a `Certificate`, and one that can't be read is the program's failure.
         #[test]
         fn a_certificate_that_cant_be_read_fails_as_tls() {
@@ -4736,6 +4874,34 @@ pub(crate) mod tests {
             let asked = http::asked("GET", &url, Vec::new(), Duration::from_secs(10));
             assert_eq!(asked.ok(), Some((200, b"ok".to_vec())));
             assert!(server.join().unwrap(), "the server heard the request end with no close_notify");
+        }
+
+        /// An https request isn't followed to plain http, so a 307 doesn't send a POST's body on in
+        /// clear (TLS audit, 2026-11-30). The plain server is never connected to, and the failure
+        /// names both addresses.
+        #[test]
+        fn a_redirect_from_https_to_http_is_refused() {
+            http::use_tls();
+            let plain = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+            let plain_port = plain.local_addr().unwrap().port();
+            let moved = format!(
+                "HTTP/1.1 307 Temporary Redirect\r\nLocation: http://127.0.0.1:{plain_port}/next\r\n\
+                 Content-Length: 0\r\n\r\n"
+            );
+            let (port, server, _trusting) = hearing_the_close(moved.leak().as_bytes());
+            let url = format!("https://localhost:{port}/up");
+            let asked = http::asked("POST", &url, b"hello".to_vec(), Duration::from_secs(10));
+            let Err(Failure::Tls(reason)) = &asked else { panic!("the redirect wasn't refused: {asked:?}") };
+            assert_eq!(
+                reason,
+                &format!(
+                    "`https://localhost:{port}/up` redirects to `http://127.0.0.1:{plain_port}/next`, \
+                     which isn't https, so it isn't followed"
+                )
+            );
+            let _ = server.join();
+            plain.set_nonblocking(true).unwrap();
+            assert_eq!(plain.accept().err().map(|error| error.kind()), Some(std::io::ErrorKind::WouldBlock));
         }
 
         /// The certificate is for `localhost`, so a connection that asked for anything else fails:

@@ -7,7 +7,7 @@ use crate::executables::Within;
 
 use super::common::{
     SHARED_LEAVES_TREE, both_built, count, counts_of, cpu_with_the_sanitizers_cost, fennec, folder, outcome,
-    printed_by, prints_in_both_builds, prints_with_nothing_left_within, ready,
+    printed_by, prints_built_checking_proofs_too, prints_in_both_builds, prints_with_nothing_left_within, ready,
     same_as_expected_in_both_builds, same_as_pinned,
 };
 
@@ -970,6 +970,142 @@ def main(stdout: Stdout):
     )
 }
 
+/// A tuple's part is a place, as a struct's field is: changed by index, through a field, a list's
+/// item or another tuple, in a `for ref` over `parallel`, and a part's own list changed, each
+/// reaching only its own copy. A comprehension goes where a list of optionals goes too. Each
+/// was a program that checked and didn't build: "it changes an item of something that has none",
+/// and "it gives list[list[int]] where list[list[int]?] goes" (#2755).
+const TUPLE_PARTS_CHANGED: &str = r#"struct Box:
+    pair: (list[int], int)
+
+def shown(rows: list[list[int]?]) -> str:
+    return f"{rows}"
+
+def main(stdout: Stdout):
+    base = [1, 2, 3]
+    mut pair = (base, 1)
+    pair[0][0] = 9
+    pair[1] = 5
+    pair[0].append(4)
+    stdout.print(pair, base)
+    mut deep = ((base, 2), 3)
+    deep[0][0][1] = 8
+    deep[0][1] += 1
+    stdout.print(deep, base)
+    mut box = Box(pair=(base, 1))
+    box.pair[0][2] = 7
+    box.pair[1] = 6
+    stdout.print(box.pair, base)
+    mut rows = [(base, at) for at in range(2)]
+    rows[1][0][0] = 9
+    rows[0][1] = 4
+    stdout.print(rows, base)
+    mut named = (base, "a string long enough to need a block of its own")
+    named[1] = "short"
+    named[0][0] = 3
+    stdout.print(named, base)
+    mut pairs = [(base, at) for at in range(3)]
+    for ref each in parallel(pairs):
+        each[0][0] = 6
+        each[1] += 10
+    stdout.print(pairs, base)
+    stdout.print(shown([base for at in range(2)]), base)
+"#;
+
+#[test]
+fn a_tuple_s_part_changes_in_place_as_a_field_does() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    prints_built_checking_proofs_too(
+        "tuple_parts",
+        TUPLE_PARTS_CHANGED,
+        r#"([9, 2, 3, 4], 5) [1, 2, 3]
+(([1, 8, 3], 3), 3) [1, 2, 3]
+([1, 2, 7], 6) [1, 2, 3]
+[([1, 2, 3], 4), ([9, 2, 3], 1)] [1, 2, 3]
+([3, 2, 3], "short") [1, 2, 3]
+[([6, 2, 3], 10), ([6, 2, 3], 11), ([6, 2, 3], 12)] [1, 2, 3]
+[[1, 2, 3], [1, 2, 3]] [1, 2, 3]
+"#,
+    )
+}
+
+/// A tuple indexed by a value, its items all one type or joining to one: ints, texts with one long
+/// enough to need a block of its own, from each end, and an int beside `None`. It checked and didn't
+/// build: "it indexes a Struct(72), which this backend doesn't take yet" (#2988). It prints what the
+/// reference evaluator prints, in a dev build, a release one and one checking proofs, with nothing
+/// left; and one past the end stops the program as a list's does, as the evaluator's does.
+#[test]
+fn a_tuple_indexed_by_a_value_gives_the_item_there() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let (name, source) = ("tuple_indexed_by_a_value", TUPLE_INDEXED_BY_A_VALUE);
+    let wanted = "4\n3\nash\na text long enough to need a block of its own\nvex\nash\n\
+                  a text long enough to need a block of its own\nvex\n1\nNone\n45\n";
+    prints_built_checking_proofs_too(name, source, wanted)?;
+    assert!(counts_of(name, source)?.ends_with(" live 0"), "{name}");
+    let dir = folder("tuple_indexed_past_its_end")?;
+    let program = dir.join("past.fen");
+    std::fs::write(&program, format!("{TUPLE_INDEXED_BY_A_VALUE}    stdout.print(words[at + 3])\n"))?;
+    let (program, output) = (program.to_string_lossy().into_owned(), dir.join("past"));
+    let output = output.to_string_lossy().into_owned();
+    for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
+        let args: Vec<&str> = ["build"]
+            .into_iter()
+            .chain(how.iter().copied())
+            .chain([program.as_str(), "-o", &output])
+            .collect();
+        let built = fennec(&args, &dir)?;
+        assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+        let ran = Command::new(&output).output_within()?;
+        let err = String::from_utf8_lossy(&ran.stderr);
+        assert_eq!(String::from_utf8_lossy(&ran.stdout), wanted, "{how:?}: {err}");
+        assert!(!ran.status.success(), "{how:?}");
+        assert!(err.starts_with("error: index 3 is out of range for length 3\n"), "{how:?}: {err}");
+    }
+    std::fs::remove_dir_all(&dir)
+}
+
+const TUPLE_INDEXED_BY_A_VALUE: &str = r#"def main(stdout: Stdout):
+    pair = (3, 4)
+    mut at = 1
+    stdout.print(pair[at])
+    at -= 1
+    stdout.print(pair[at])
+    words = ("ash", "a text long enough to need a block of its own", "vex")
+    for place in range(-3, 3):
+        stdout.print(words[place])
+    maybe = (1, None)
+    for place in range(2):
+        stdout.print(maybe[place])
+    stdout.print(len(words[at + 1]))
+"#;
+
+/// A collection given where one of wider items goes: a list of ints where a list of optional ints
+/// goes, as a declared name, an argument, a return and a struct's field; a list of lists; a list and
+/// a dict of one struct where a union of two goes; a list of structs where optional ones go; and a
+/// comprehension where a list of optional lists goes. Each is remade, each item made to fit, so
+/// changing it leaves the first as it was. Each checked and didn't build: "it gives list[int] where
+/// list[int?] goes" (#2755, #2833). It prints what the reference evaluator prints, in a dev build,
+/// a release one and one checking proofs, with nothing left.
+#[test]
+fn a_collection_goes_where_one_of_wider_items_goes() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let (name, source) =
+        ("widened_collections", include_str!("../fixtures/changed_after/widened_collections.fen"));
+    prints_built_checking_proofs_too(
+        name,
+        source,
+        include_str!("../fixtures/changed_after/widened_collections.out"),
+    )?;
+    assert!(counts_of(name, source)?.ends_with(" live 0"), "{name}");
+    Ok(())
+}
+
 /// The same for every other way a walked item's parts are read: comprehensions and `sum` over a
 /// dict's keys, values and items, a `for` that takes each tuple apart, `enumerate`, `zip`, a
 /// generator that yields them, `parallel`, and a `Table`'s items and values. Before the fix a
@@ -1502,6 +1638,39 @@ def main(stdout: Stdout):
 "#,
     )
 }
+
+/// A generic function given only a `None` for its type parameter has its copy made with it
+/// standing for nothing, as the checker has it: `same(None)` and `count([None, None])` passed
+/// `fennec check` and didn't build, as a `None` never settled a type parameter, since one given
+/// where a `T?` goes says nothing of `T` (#2842). That one still says nothing: `or_else(None,
+/// otherwise=5)` takes `T` from the `5`.
+#[test]
+fn a_generic_given_only_none_for_its_type_builds_natively() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    prints_in_both_builds("generic_given_none", GENERIC_GIVEN_NONE, GENERIC_GIVEN_NONE_PRINTS)
+}
+
+const GENERIC_GIVEN_NONE: &str = r#"def same[T](item: T) -> T:
+    return item
+
+def kept[T](item: T) -> T?:
+    return item
+
+def count[T](items: list[T]) -> int:
+    return len(items)
+
+def or_else[T](item: T?, otherwise: T) -> T:
+    return item else otherwise
+
+def main(stdout: Stdout):
+    held: int? = same(None)
+    stdout.print(same(None), held, kept(None) is None, count([None, None]))
+    stdout.print(or_else(None, otherwise=5) + 1, or_else(None, otherwise="five"))
+"#;
+
+const GENERIC_GIVEN_NONE_PRINTS: &str = "None None True 2\n6 five\n";
 
 const GENERICS_EXPECTED: &str = r#"struct Box[T]:
     value: T

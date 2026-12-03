@@ -1,0 +1,6 @@
+def main(stdout: Stdout):
+    mut step = 2
+    while step < 5:
+        if step == 4: break
+        stdout.print(step)
+        step += 1

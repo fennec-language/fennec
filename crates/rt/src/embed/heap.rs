@@ -109,6 +109,10 @@ pub(crate) struct Heap {
     taken: Vec<Box<[u64]>>,
     /// A freed block's children, kept up to `SCRATCH_KEPT_WORDS` of room (see `emptied_if_small`).
     found: Vec<u64>,
+    /// `shared` values made with plain locks, ordinary blocks, that let go of a channel's listener
+    /// when they're freed, by address: an `Inbox`'s kept listener, whose last copy going is the
+    /// inbox done with (#2920). With threads a `shared` value is a handle, whose slot does this.
+    pub(super) listening: HashMap<u64, i64, BuildHasherDefault<AddressHasher>>,
     /// The `Value`s cells hold, by the number in each cell, and unused numbers.
     cells: Vec<Value>,
     spare_cells: Vec<usize>,
@@ -202,6 +206,23 @@ pub(super) enum Freed {
     Kept,
     /// Back to the allocator.
     GivenBack,
+}
+
+/// What lets a channel's listener go, given by the first `listener_flag`, the one way a block or a
+/// handle comes to keep a listener. Called through this, not by name, a freed block doesn't take
+/// the channels' code into every program, but only into those that keep a listener (#2920).
+static UNLISTEN: std::sync::OnceLock<fn(i64)> = std::sync::OnceLock::new();
+
+/// Lets freed blocks and handles let go of the listeners they keep, through `unlisten`.
+pub(super) fn keep_listeners(unlisten: fn(i64)) {
+    UNLISTEN.get_or_init(|| unlisten);
+}
+
+/// Lets go of a kept listener, through what `keep_listeners` was given.
+pub(super) fn unlisten(listener: i64) {
+    if let Some(unlisten) = UNLISTEN.get() {
+        unlisten(listener);
+    }
 }
 
 /// Every worker's counts, kept for as long as the run, whether its thread has ended or is still
@@ -957,6 +978,10 @@ impl Heap {
     /// made.
     #[inline]
     pub(super) fn recycle(&mut self, block: Box<[u64]>) {
+        // Every freed block comes here: a kept listener's lets its listener go.
+        if !self.listening.is_empty() {
+            self.unlisten_for(&block);
+        }
         // Under AddressSanitizer every freed block is given back, for it to watch.
         if cfg!(feature = "sanitize") || self.freed == Freed::GivenBack {
             return;
@@ -975,6 +1000,16 @@ impl Heap {
             }
             Some(_) => {}
             None => self.recycle_first(block),
+        }
+    }
+
+    /// A freed block that kept a listener lets it go, once.
+    #[cold]
+    #[inline(never)]
+    fn unlisten_for(&mut self, block: &[u64]) {
+        let address = u64::try_from(block.as_ptr().addr()).unwrap_or(0);
+        if let Some(listener) = self.listening.remove(&address) {
+            unlisten(listener);
         }
     }
 
@@ -1603,9 +1638,16 @@ impl Heap {
         self.owner_bits
     }
 
-    /// The number native code knows this thread by now.
+    /// The number native code knows this thread by now: while it holds a lock to read with one to
+    /// write, one no block carries, so native code counts nothing in place
+    /// ([`super::guarded::READING_WHILE_WRITING_OWNER`]).
     pub(super) fn owner_number(&self) -> i64 {
-        i64::try_from(self.owner_bits >> OWNER_SHIFT).unwrap_or(0)
+        let owner = if self.behind.is_empty() || self.reading.is_empty() {
+            self.owner_bits >> OWNER_SHIFT
+        } else {
+            super::guarded::READING_WHILE_WRITING_OWNER
+        };
+        i64::try_from(owner).unwrap_or(0)
     }
 
     /// Whether `block`, the block at `address`, has one owner and is this thread's to change: a
@@ -2019,7 +2061,7 @@ fn not_copied() -> Diagnostic {
 }
 
 /// Adds the addresses of a block's boxed fields to `found`.
-fn children_into(state: &State, block: &[u64], found: &mut Vec<u64>) {
+pub(super) fn children_into(state: &State, block: &[u64], found: &mut Vec<u64>) {
     let Some(shape) = shape_word(block) else { return };
     if shape == CAPABILITY_SHAPE {
         found.extend(block.get(3).copied().filter(|list| *list != 0));
@@ -2602,6 +2644,11 @@ fn same_here(state: &State, a: u64, b: u64, later: &mut Vec<(u64, u64)>) -> bool
         return super::dicts::equal(state, left, right, later);
     }
     if let Some(element) = super::lists::element_of(state, left) {
+        // As long as each other first: items of no words take no room, so two such lists' items
+        // are both empty whatever their lengths (#2854).
+        if left.get(2) != right.get(2) {
+            return false;
+        }
         // Items compare bit by bit, unless they hold floats or blocks.
         let stride = element.words();
         let (mine, theirs) = (super::lists::items(left, stride), super::lists::items(right, stride));

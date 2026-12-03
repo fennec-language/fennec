@@ -7,8 +7,8 @@ use crate::executables::{FENNEC_DEADLINE, Running, Within};
 
 use super::common::{
     apart_from, count, counts_of, fennec, folder, outcome, pinned_outcome, pinned_outcome_of,
-    printed_and_counts, printed_by, prints_built_checking_proofs_too, prints_in_both_builds, ready,
-    same_as_expected_in_both_builds, same_as_pinned,
+    printed_and_counts, printed_by, prints_built_checking_proofs_too, prints_in_both_builds,
+    prints_with_nothing_left, ready, same_as_expected_in_both_builds, same_as_pinned,
 };
 
 /// A `shared` value is shown as what it holds, read under its lock: printed, in an f-string, by
@@ -99,6 +99,33 @@ const LOCK_BLOCK_VALUE: &str = r#"def main(stdout: Stdout):
             stdout.print("long")
         current[0]
     stdout.print(kept)
+"#;
+
+/// A lock giving the `sum` of a locked dict's values, as the block's value and inside a changing
+/// lock beside a `sum` of a generator over its keys, of ints and of floats. It checked and didn't
+/// build: "it reads int as `Shared__dict_str__int_`", as the sum's item was read where the lock's
+/// handle is (#2988). It prints what the reference evaluator prints.
+#[test]
+fn a_lock_gives_the_sum_of_its_dict_s_values() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    prints_built_checking_proofs_too("lock_sums_values", LOCK_SUMS_VALUES, "7\n16 3.75\n")
+}
+
+const LOCK_SUMS_VALUES: &str = r#"def main(stdout: Stdout):
+    shared scores = {"a": 3, "b": 4}
+    total = lock scores as entries:
+        sum(entries.values())
+    stdout.print(total)
+    lock scores as ref entries:
+        entries["c"] = sum(entries.values()) + sum(len(name) for name in entries.keys())
+    named = lock scores as entries:
+        sum(entries.values())
+    shared prices = {"tea": 1.5, "cake": 2.25}
+    spent = lock prices as listed:
+        sum(listed.values())
+    stdout.print(named, spent)
 "#;
 
 /// A name a `lock` gives, named again inside its block by a loop, a case or an arrow function's
@@ -368,6 +395,230 @@ fn random_changes_under_a_lock_are_undone_by_a_crash() -> std::io::Result<()> {
     )
 }
 
+/// What a struct or a closure holds is let go of when it's freed under a write lock, wherever what
+/// it holds is: in the thread's own table, behind the lock's, or in another value's locked with it
+/// (#2768). Each loop gives a name anew under a write lock, 200 times. A chain of boxed nodes, read
+/// out of a `shared` value into a local. A closure holding what it read. And two values locked
+/// together, each given a new chain. Before, the freed struct's planned walk looked only in the
+/// current table, and each turn left its blocks for good: 600 in the first, 200 in the second, and
+/// 1,200 in the third, in the second value's table, where the run's count didn't look either.
+#[test]
+fn what_a_struct_freed_under_a_write_lock_holds_is_let_go_of_wherever_it_is() -> std::io::Result<()> {
+    if !ready() || !crate::executables::threads_runtime_built() {
+        return Ok(());
+    }
+    let dir = folder("freed_under_a_write_lock")?;
+    let program = dir.join("freed_under_a_write_lock.fen");
+    std::fs::write(
+        &program,
+        r#"from std.concurrent import Crashed
+
+struct Node:
+    name: str
+    next: Node?
+
+struct Holder:
+    chain: Node
+    count: int
+
+struct Room:
+    name: str
+    seen: list[str]
+
+def told(stdout: Stdout):
+    stdout.print("a task ran")
+
+def chain(label: str, turn: int) -> Node:
+    first = f"{label} {turn}, a first node long enough to need a block"
+    second = f"{label} {turn}, a second node long enough to need a block"
+    return Node(name=first, next=Node(name=second, next=None))
+
+def main(stdout: Stdout) fails Crashed:
+    with launch(() => told(stdout))?:
+        pass
+    shared holder = Holder(chain=chain("in", turn=0), count=0)
+    mut mine = chain("mine", turn=0)
+    mut read = 0
+    for turn in range(200):
+        lock holder as ref current:
+            mine = current.chain
+            current.count += 1
+        read += len(mine.name)
+    shared room = Room(name="a room, long enough to need a block", seen=["one string long enough to need a block"])
+    own = ["a string of main's own, long enough to need a block"]
+    mut names = () => own
+    for turn in range(200):
+        lock room as ref here:
+            kept = here.seen
+            names = () => kept
+            here.name = f"turn {turn}, long enough to need a block of its own"
+        read += len(names())
+    shared first = Holder(chain=chain("first", turn=0), count=0)
+    shared second = Holder(chain=chain("second", turn=0), count=0)
+    for turn in range(200):
+        lock first, second as ref one, ref two:
+            one.chain = chain("first", turn=turn)
+            two.chain = chain("second", turn=turn)
+            one.count += 1
+    lock first, second as one, two:
+        stdout.print(read, one.count, len(one.chain.name), len(two.chain.name))
+"#,
+    )?;
+    let wanted = "a task ran\n9400 200 51 52\n";
+    // Under a heap audit too, which reads what a `shared` value's table holds as it goes.
+    if crate::executables::audited_runtimes_built() {
+        let executable = dir.join("audited");
+        let built = crate::executables::fennec_command()
+            .args(["build", "--llvm"])
+            .arg(&program)
+            .arg("-o")
+            .arg(&executable)
+            .env("FENNEC_HOME", &dir)
+            .env("FENNEC_AUDIT", "1")
+            .env("FENNEC_NO_DAEMON", "1")
+            .output_before(FENNEC_DEADLINE)?;
+        assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+        let audited = Command::new(&executable).env("FENNEC_AUDIT", "1").output_within()?;
+        let said = String::from_utf8_lossy(&audited.stderr);
+        assert_eq!(audited.status.code(), Some(0), "under a heap audit: {said}");
+        assert_eq!(String::from_utf8_lossy(&audited.stdout), wanted, "under a heap audit");
+    }
+    prints_with_nothing_left(&dir, &program, wanted, &["1", "4"])
+}
+
+/// A crash under a write lock lets go of what the lock's block made, and keeps everything the value
+/// still holds once its changes are put back (#2768). The block makes a list and puts it inside a
+/// list the value held before the lock, beside the lists that were there, and crashes. Then two
+/// values locked together, the block handing a new list from one to the other, and crashing. After
+/// each crash, every list each value held before reads back whole. Before, each crash under a lock
+/// left what its block had made in the value's table for as long as the value lived.
+#[test]
+fn a_crash_under_a_lock_lets_go_of_what_its_block_made_and_keeps_what_the_value_holds() -> std::io::Result<()>
+{
+    if !ready() || !crate::executables::threads_runtime_built() {
+        return Ok(());
+    }
+    let dir = folder("crash_under_a_lock_lets_go")?;
+    let program = dir.join("crash_under_a_lock_lets_go.fen");
+    std::fs::write(
+        &program,
+        r#"from std.concurrent import Crashed
+
+struct Shelf:
+    rows: list[list[str]]
+    name: str
+
+def row(label: str, n: int) -> list[str]:
+    return [f"{label} {n}, long enough to need a block of its own", f"{label} {n}, its second"]
+
+## A new row put among the rows the shelf held before the lock, then a crash.
+def crash_after_adding(shelf: shared Shelf, n: int):
+    lock shelf as ref held:
+        made = row("made under the lock", n)
+        held.rows.append(made)
+        held.name = f"renamed under the lock {n}, long enough to need a block"
+        at = [0]
+        held.rows[0] = row("never kept", at[n])
+
+## A new row made in one shelf's block handed to the other, then a crash.
+def crash_after_handing(one: shared Shelf, two: shared Shelf, n: int):
+    lock one, two as ref first, ref second:
+        made = row("handed across", n)
+        second.rows.append(made)
+        first.rows.append(second.rows[0])
+        at = [0]
+        first.name = second.name + f"{at[n]}"
+
+def crashed(one: shared Shelf, two: shared Shelf, n: int, both: bool) fails Crashed:
+    if both:
+        with launch(() => crash_after_handing(one, two=two, n=n)) as task:
+            pass
+    else:
+        with launch(() => crash_after_adding(one, n=n)) as task:
+            pass
+
+def shown(shelf: shared Shelf) -> str:
+    lock shelf as held:
+        return f"{len(held.rows)} {held.rows[0][0]} {held.rows[len(held.rows) - 1][1]} {held.name}"
+
+def main(stdout: Stdout):
+    shared one = Shelf(rows=[row("first", 0), row("first", 1)], name="the first shelf, long enough to need a block")
+    shared two = Shelf(rows=[row("second", 0)], name="the second shelf, long enough to need a block")
+    before = (shown(one), shown(two))
+    mut crashes = 0
+    for n in range(1, 41):
+        crashed(one, two=two, n=n, both=n % 2 == 0) except Crashed():
+            crashes += 1
+    stdout.print(crashes, (shown(one), shown(two)) == before)
+    stdout.print(shown(one))
+    stdout.print(shown(two))
+"#,
+    )?;
+    let wanted = "40 True\n2 first 0, long enough to need a block of its own first 1, its second the first shelf, \
+                  long enough to need a block\n1 second 0, long enough to need a block of its own second 0, its \
+                  second the second shelf, long enough to need a block\n";
+    prints_with_nothing_left(&dir, &program, wanted, &["1", "4"])
+}
+
+/// A crash in a call handed a locked value's fields by `ref` leaves each block the value holds
+/// counted once, as before the lock (#2816). A field can be handed as a copy of its word, counted
+/// again for the call, and a crash leaves its frames where they were, so that count was never given
+/// back. The value went on holding the list counted twice, and once it let go
+/// of it, the list was left in its table for good: six times in the random crashes of
+/// `lock_undo_by_crash`'s 3,000 runs. After 40 crashes the value reads as it was, and lets go of
+/// what it holds.
+#[test]
+fn a_crash_in_a_call_handed_a_locked_values_fields_leaves_each_counted_as_it_was() -> std::io::Result<()> {
+    if !ready() || !crate::executables::threads_runtime_built() {
+        return Ok(());
+    }
+    let dir = folder("crash_in_a_call_handed_fields")?;
+    let program = dir.join("crash_in_a_call_handed_fields.fen");
+    std::fs::write(
+        &program,
+        r#"from std.concurrent import Crashed
+
+struct Purse:
+    notes: list[str]
+    numbers: list[int]
+    names: dict[int, str]
+
+## Handed a locked value's fields by `ref`, it changes two of them and crashes.
+def change(ref notes: list[str], ref numbers: list[int], ref names: dict[int, str], n: int):
+    notes.append(f"note {n}, long enough to need a block of its own")
+    names[n] = f"name {n}, long enough to need a block of its own"
+    at = [0]
+    numbers.append(at[n])
+
+def crash_in_a_call(purse: shared Purse, n: int):
+    lock purse as ref held:
+        change(ref held.notes, ref held.numbers, ref held.names, n=n)
+
+def crashed(purse: shared Purse, n: int) fails Crashed:
+    with launch(() => crash_in_a_call(purse, n=n)) as task:
+        pass
+
+def main(stdout: Stdout):
+    shared purse = Purse(
+        notes=["a note held before, long enough to need a block"],
+        numbers=[1, 2, 3],
+        names={0: "a name held before, long enough to need a block"},
+    )
+    mut crashes = 0
+    for n in range(1, 41):
+        crashed(purse, n=n) except Crashed():
+            crashes += 1
+    lock purse as ref held:
+        stdout.print(crashes, len(held.notes), held.numbers, len(held.names), held.notes[0])
+        held.notes = []
+        held.numbers = []
+        held.names = {}
+"#,
+    )?;
+    let wanted = "40 1 [1, 2, 3] 1 a note held before, long enough to need a block\n";
+    prints_with_nothing_left(&dir, &program, wanted, &["1", "4"])
+}
+
 /// A crash in a `lock` of two values puts both back whatever order they're named in. They're taken
 /// in order of address, and named against it a crash gave each back with the other's table: their
 /// ints went back, but their lists and dicts read as `None` after, or kept what the block did to
@@ -384,6 +635,24 @@ fn a_crash_in_a_lock_of_two_values_puts_both_back_whatever_their_order() -> std:
         "crash_in_a_lock_named_against_its_order",
         include_str!("../fixtures/workers/crash_in_a_lock_named_against_its_order.fen"),
         include_str!("../fixtures/workers/crash_in_a_lock_named_against_its_order.out"),
+    )
+}
+
+/// A list of structs with no fields, changed under `lock ... as ref` by an append, an extend, an
+/// insert, pops, a clear, a new list, 40 appends and several at once, then the block fails, or its
+/// task crashes: the list is as long as it was, 3, and then pops to 2. Its items take no words, and
+/// putting it back measured it by its words, so an append, an extend and an insert stayed: 4, 6 and
+/// 7 items where it had 3, and more each turn (#2911). It prints
+/// what the reference evaluator prints. CI's workers jobs run it at 1, 4 and 8 threads.
+#[test]
+fn a_list_of_structs_with_no_fields_is_put_back_by_a_failure_and_a_crash() -> std::io::Result<()> {
+    if !ready() || !crate::executables::threads_runtime_built() {
+        return Ok(());
+    }
+    prints_built_checking_proofs_too(
+        "wordless_lock_undo",
+        include_str!("../fixtures/workers/wordless_lock_undo.fen"),
+        include_str!("../fixtures/workers/wordless_lock_undo.out"),
     )
 }
 

@@ -285,6 +285,22 @@ fn a_parameter_nothing_reads_goes_with_its_arguments() {
     assert!(!all_rules(method).contains(&"unused-param"), "an interface may need it");
     let read_inside = "def f(n: int, scale: int) -> list[int]:\n    return [x * scale for x in range(n)]\n";
     assert!(!all_rules(read_inside).contains(&"unused-param"), "read in a comprehension");
+    // An argument that does something when it's worked out, as a call that prints or bumps a
+    // counter through `ref` does, isn't taken out: the lint stays, with no fix (fennec#2940).
+    for argument in ["counted(stdout)", "bump(ref counter)", "-1", "items[0]"] {
+        let does_something = format!(
+            "def f(n: int, unused: int) -> int:\n    return n\n\ndef g(stdout: Stdout) -> int:\n    return f(1, {argument})\n"
+        );
+        let lints = found(&does_something).unwrap_or_default();
+        let unused: Vec<_> = lints
+            .iter()
+            .filter(|lint| lint.diagnostic.message.contains("`f` never reads `unused`"))
+            .collect();
+        assert!(
+            unused.len() == 1 && unused.iter().all(|lint| lint.diagnostic.fixes.is_empty()),
+            "{argument}: {unused:?}"
+        );
+    }
 }
 
 /// What a kit is held to beyond `lint`.
@@ -976,7 +992,8 @@ fn a_name_in_an_fstring_or_a_type_is_a_use() {
 fn a_local_nothing_reads_keeps_what_its_value_does() {
     let source = "def f() -> int:\n    damage = attack()\n    return 1\n";
     assert_eq!(rules(source), ["unused-name"]);
-    assert_eq!(fixed(source), "def f() -> int:\n    attack()\n    return 1\n");
+    // As `_ = `: a value nobody uses, left on its own, doesn't compile (fennec#2940).
+    assert_eq!(fixed(source), "def f() -> int:\n    _ = attack()\n    return 1\n");
     let read = [
         "def f() -> int:\n    damage = attack()\n    return damage\n",
         "def f() -> int:\n    mut total = 0\n    total += 1\n    return 2\n",
@@ -1075,6 +1092,10 @@ fn a_loop_that_only_adds_is_a_sum() {
     );
     let uses_total = "def f(cart: list[I]) -> int:\n    mut total = 0\n    for item in cart:\n        total += total\n    return total\n";
     assert_eq!(rules(uses_total), NONE);
+    // `sum` adds floats in another order than the loop, which can give another result, so a float
+    // total stays a loop (fennec#2940).
+    let floats = "def f(values: list[float]) -> float:\n    mut total = 0.0\n    for value in values:\n        total += value\n    return total\n";
+    assert_eq!(rules(floats), NONE);
 }
 
 #[test]
@@ -1182,6 +1203,26 @@ fn each_kind_of_name_is_written_its_own_way() {
     );
 }
 
+/// A short name refused says the rule, so whoever wrote it sees why `x` passes and `ch` doesn't. In
+/// the first hour's trial (2026-11-30), two agents met `short-name` with no rule to go by.
+#[test]
+fn a_short_name_refused_says_the_rule() {
+    let lints = found("def area(ch: int) -> int:\n    return ch\n").unwrap();
+    let said: Vec<_> = lints
+        .iter()
+        .filter(|lint| lint.rule == "short-name")
+        .map(|lint| lint.diagnostic.message.clone())
+        .collect();
+    // Each name it allows is listed, so a name like `ch` doesn't look as fine as `x` (first-hour
+    // trial 2, #8).
+    assert_eq!(
+        said,
+        ["short-name: `ch` is too short to say what it is: a name of one or two letters is one of \
+             `i`, `j`, `k`, `n`, `x`, `y`, `z`, `w`, `dt`, `dx`, `dy`, `dz`, `vx`, `vy`, `vz`, `id`, `db` \
+             and `tx`, or a two-letter word like `to`, so write a word"]
+    );
+}
+
 #[test]
 fn a_short_name_is_flagged_unless_it_says_enough() {
     assert_eq!(name_rules("def area(q: int) -> int:\n    return q\n"), ["short-name"]);
@@ -1206,6 +1247,21 @@ fn a_short_name_is_flagged_unless_it_says_enough() {
         NONE,
         "kept apart, see below"
     );
+}
+
+/// A change in each coordinate and a speed along it, `dx` to `vz`, are short enough, as `dt` is:
+/// game and physics code is full of them (Chris, 2026-12-02). Another `d` or `v` name isn't.
+#[test]
+fn a_change_and_a_speed_along_each_coordinate_are_short_enough() {
+    let moving = "struct Body:\n    vx = 0.0\n    vy = 0.0\n    vz = 0.0\n\ndef step(body: Body, dt: float) -> float:\n    dx = body.vx * dt\n    dy = body.vy * dt\n    dz = body.vz * dt\n    return dx + dy + dz\n";
+    assert_eq!(name_rules(moving), NONE, "`vx` to `vz` fields and `dx` to `dz` locals");
+    for other in ["dw", "vw", "du", "vt"] {
+        assert_eq!(
+            name_rules(&format!("def step({other}: float) -> float:\n    return {other}\n")),
+            ["short-name"],
+            "`{other}` still isn't"
+        );
+    }
 }
 
 #[test]
@@ -1293,8 +1349,18 @@ fn std_exceptions() -> Vec<(&'static str, String, &'static str)> {
         }
     }
     // A workaround, not a need: a std module is one file, so a long one can't be split yet (#2241).
-    for file in ["collections.fen", "json.fen", "math.fen", "net.fen", "pack.fen", "postgres.fen", "toml.fen"]
-    {
+    for file in [
+        "collections.fen",
+        "concurrent.fen",
+        "json.fen",
+        "math.fen",
+        "net.fen",
+        "pack.fen",
+        "postgres.fen",
+        "serialize.fen",
+        "sized.fen",
+        "toml.fen",
+    ] {
         exceptions.push((
             file,
             "this file is ".to_owned(),

@@ -1,0 +1,11 @@
+def find(names: list[str], wanted: str) -> str?:
+    for each in names:
+        if each == wanted: return each
+    return None
+
+def main(stdout: Stdout):
+    found = find(["ash"], wanted="kit")
+    if found == None:
+        stdout.print("missing")
+    if found != None:
+        stdout.print("found")

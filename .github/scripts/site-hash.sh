@@ -18,10 +18,17 @@ else
   sha() { shasum -a 256; }
 fi
 # Every file under the paths given, in order of its path, with its own hash, hashed together.
+# Each hash is read by an assignment, so a file that can't be read, or a `find` that fails, stops
+# this: inside `printf` or `echo`, its failure was lost and a line was printed all the same.
 files() {
   find "$@" -type f ! -path site/dist/build-hash.txt -print0 | LC_ALL=C sort -z \
-    | while IFS= read -r -d '' file; do printf '%s %s\n' "$(sha < "$file" | cut -d' ' -f1)" "$file"; done \
+    | while IFS= read -r -d '' file; do
+      hash=$(sha < "$file") || exit 1
+      printf '%s %s\n' "${hash%% *}" "$file"
+    done \
     | sha | cut -d' ' -f1
 }
-echo "site $(files site/dist site/wrangler.jsonc)"
-echo "redirect $(files cloudflare/redirect)"
+site=$(files site/dist site/wrangler.jsonc)
+redirect=$(files cloudflare/redirect)
+echo "site $site"
+echo "redirect $redirect"

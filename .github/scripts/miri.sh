@@ -82,14 +82,20 @@ for target in "${targets[@]}"; do
   # shellcheck disable=SC2086
   miri test --locked -q -p $target --features sanitize --no-run > /dev/null 2>&1 \
     || { echo "::error::$target didn't build for Miri"; miri test --locked -p $target --features sanitize --no-run; exit 1; }
-  # A test marked ignored stays ignored here too.
+  # A test marked ignored stays ignored here too. Each listing under `pipefail`, so one that fails
+  # stops this: through a pipe, a target whose tests couldn't be listed went unchecked, while the
+  # others ran.
+  set -o pipefail
   # shellcheck disable=SC2086
-  miri test --locked -q -p $target --features sanitize -- --list --ignored 2> /dev/null \
-    | sed -n 's/: test$//p' | sort > "$work/ignored"
+  miri test --locked -q -p $target --features sanitize -- --list --ignored 2> "$work/said" \
+    | sed -n 's/: test$//p' | sort > "$work/ignored" \
+    || { echo "::error::$target's ignored tests couldn't be listed under Miri"; cat "$work/said"; exit 1; }
   # shellcheck disable=SC2086
-  miri test --locked -q -p $target --features sanitize -- --list 2> /dev/null \
+  miri test --locked -q -p $target --features sanitize -- --list 2> "$work/said" \
     | sed -n 's/: test$//p' | sort | comm -23 - "$work/ignored" \
-    | sed "s/^/$target|/" >> "$work/all"
+    | sed "s/^/$target|/" >> "$work/all" \
+    || { echo "::error::$target's tests couldn't be listed under Miri"; cat "$work/said"; exit 1; }
+  set +o pipefail
 done
 [ -n "$only" ] && { grep -E -e "$only" "$work/all" > "$work/only"; mv "$work/only" "$work/all"; }
 awk -v first="$first" -v shards="$shards" '(NR - 1) % shards == first - 1' "$work/all" > "$work/mine"
@@ -147,9 +153,14 @@ fi
 # Runs test `$name` of `$target` with `$1` seconds of CPU and Miri's flags `$2`, `$flags` unless
 # given, and says what it came to.
 run_one() {
-  # shellcheck disable=SC2086
-  MIRIFLAGS=${2:-$flags} WITHIN_WALL=$(($1 * 3)) .github/scripts/within.sh "$1" \
-    cargo "+$toolchain" miri test --locked -q -p $target --features sanitize -- --exact "$name" > "$log" 2>&1
+  if [ "$target" = canary ]; then
+    MIRIFLAGS=${2:-$flags} WITHIN_WALL=$(($1 * 3)) .github/scripts/within.sh "$1" \
+      cargo "+$toolchain" miri run -q --manifest-path "$work/check/Cargo.toml" > "$log" 2>&1
+  else
+    # shellcheck disable=SC2086
+    MIRIFLAGS=${2:-$flags} WITHIN_WALL=$(($1 * 3)) .github/scripts/within.sh "$1" \
+      cargo "+$toolchain" miri test --locked -q -p $target --features sanitize -- --exact "$name" > "$log" 2>&1
+  fi
   classify $? "$1"
 }
 # Runs the test with `$1` flags, and if it's slow, once more with `slow_seconds`.
@@ -171,7 +182,10 @@ only_epochs_element_of() {
 }
 passed=0 bad=0 longer=0 slow=0 epoch=0
 : > "$work/outcomes"
-while IFS='|' read -r target name; do
+# What test `$name` of `$target` came to, run as every test is: with room if it's slow, and under
+# Tree Borrows if its only undefined behavior is crossbeam-epoch's. Kept for the report, counted,
+# and for UB or a deadlock, said with all Miri said of it.
+judge() {
   run_with_room "$flags"
   if [ "$outcome" = UB ] && only_epochs_element_of; then
     echo "UB $name: only crossbeam-epoch's element_of (crossbeam-rs/crossbeam#545), again under Tree Borrows"
@@ -191,7 +205,17 @@ while IFS='|' read -r target name; do
       ;;
   esac
   echo "$outcome $name"
+}
+while IFS='|' read -r target name; do
+  judge
 done < "$work/mine"
+# The weekly canaries plant one test more, `MIRI_CANARY`: the self-check's read of freed memory,
+# judged as the shard's tests are, Tree Borrows rerun and all, so the shard has to fail with it in
+# its report. `run_one` runs it for the target `canary`.
+if [ -n "${MIRI_CANARY:-}" ]; then
+  target=canary name="the planted read of freed memory"
+  judge
+fi
 
 {
   echo "## Miri, shard $shard"

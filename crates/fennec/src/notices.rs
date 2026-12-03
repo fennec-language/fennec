@@ -69,7 +69,7 @@ pub(crate) fn command(program: &str) -> ExitCode {
     let bytes = match std::fs::read(program) {
         Ok(bytes) => bytes,
         Err(err) => {
-            eprintln!("error: couldn't read {program}: {err}");
+            eprintln!("error: couldn't read {program}: {}", fennec_kit::io_said(&err));
             return ExitCode::FAILURE;
         }
     };

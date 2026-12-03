@@ -18,7 +18,7 @@ The release workflow writes it from the archives it built, as `fennec-v0.4.2.man
 
 There are three release keys:
 
-- two hardware keys (YubiKeys), whose Ed25519 key never leaves the device and signs only when it's touched;
+- two hardware keys (YubiKeys), whose Ed25519 key never leaves the device and signs only when it's touched and its PIN given;
 - one key kept on paper, offline, for when a hardware key is lost.
 
 | release | signatures it needs | namespace |
@@ -36,7 +36,7 @@ With OpenSSH 8.2 or later, built with FIDO support (Homebrew's `openssh` is; the
 ssh-keygen -t ed25519-sk -O verify-required -O application=ssh:fennec-release -C "fennec release, YubiKey 1" -f ~/.ssh/fennec_release_1
 ```
 
-That's one for each YubiKey. The file it writes is only a handle: the key itself stays on the device. The paper key, on a machine that's never online:
+That's one for each YubiKey. The file it writes is only a handle: the key itself stays on the device. `-O verify-required` has it ask for its PIN as well as a touch, and say so in each signature: the launcher takes a hardware key's signature only when it says both, so a key made without it signs nothing the launcher takes. The paper key, on a machine that's never online:
 
 ```bash
 ssh-keygen -t ed25519 -C "fennec release, paper" -f fennec_release_paper
@@ -47,7 +47,7 @@ Print the private key, then destroy the file. Each `.pub` file's line goes in `R
 ## Signing a release
 
 1. Download `fennec-v0.4.2.manifest` and `fennec-launcher-v0.4.2.manifest` from the prerelease.
-2. Check that the release's `Built twice, the same` job passed. CI builds each archive twice, from checkouts in two places on two machines, and that job holds that both builds made the same bytes, on every platform. One script builds them, `.github/scripts/release-build.sh`, with the environment in `release-env.sh`. On Linux they're built in containers pinned by digest, with their compilers pinned by version in `release-container.sh`, so the same commit builds the same bytes off GitHub too: no path of the machine's, and no time but the commit's, goes in what's built.
+2. Check that the release's `Built twice, the same` job passed. CI builds each archive twice, from checkouts in two places on two machines, and that job holds that both builds made the same bytes, on every platform. One script builds them, `.github/scripts/release-build.sh`, with the environment in `release-env.sh`. On Linux they're built in containers pinned by digest, with their compilers pinned by version in `release-container.sh`, and every Ubuntu package by its SHA-256 in `.github/release-debs.lock`, fetched from Launchpad, which keeps every version (`.github/scripts/release-debs.sh` writes it, and a bump is that one command and a review of the diff), so the same commit builds the same bytes off GitHub too: no path of the machine's, and no time but the commit's, goes in what's built.
 3. Build it again yourself, off GitHub, and sign only if it says every archive is the same:
 
    ```bash

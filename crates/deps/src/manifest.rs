@@ -50,6 +50,7 @@ pub fn parse(text: &str, base: u32) -> Result<Manifest, Vec<Diagnostic>> {
         base,
         errors: Vec::new(),
         table: None,
+        continued: false,
         name: None,
         version: None,
         fennec: None,
@@ -100,6 +101,10 @@ struct Reader {
     errors: Vec<Diagnostic>,
     /// The `[table]` the lines are in, or None before the first one.
     table: Option<String>,
+    /// Whether the lines that follow may be the rest of a dependency written over several, as
+    /// `http = {` with `git = ...` below it, or `[dependencies.http]`: its first line was refused
+    /// saying to write it on one, so its keys and closing brace aren't refused again.
+    continued: bool,
     name: Option<String>,
     version: Option<String>,
     fennec: Option<String>,
@@ -119,6 +124,14 @@ impl Reader {
         if content.is_empty() {
             return;
         }
+        if self.continued {
+            let key = content.split_once('=').map(|(key, _)| key.trim());
+            if content.starts_with('}') || key.is_some_and(|key| DEPENDENCY_KEYS.contains(&key)) {
+                self.continued = !content.trim_end_matches(',').ends_with('}');
+                return;
+            }
+            self.continued = false;
+        }
         if let Some(header) = content.strip_prefix('[') {
             self.header(header, span);
         } else if let Some((key, value)) = content.split_once('=') {
@@ -135,12 +148,19 @@ impl Reader {
         let name = header.strip_suffix(']').map(str::trim);
         if name == Some("dependencies") {
             self.table = Some("dependencies".to_owned());
-        } else {
-            self.errors.push(
-                Diagnostic::new(format!("kit.toml has no table `[{header}`"), span)
-                    .with_help("the only table so far is `[dependencies]`"),
-            );
+            return;
         }
+        // `[dependencies.http]`, as Cargo allows: a dependency is one line here.
+        let help = match name.and_then(|name| name.strip_prefix("dependencies.")) {
+            Some(dependency) => {
+                self.continued = true;
+                format!(
+                    "a dependency is written on one line under `[dependencies]`: `{dependency} = {{ git = \"https://...\", commit = \"<its whole hash>\" }}`"
+                )
+            }
+            None => "the only table so far is `[dependencies]`".to_owned(),
+        };
+        self.errors.push(Diagnostic::new(format!("kit.toml has no table `[{header}`"), span).with_help(help));
     }
 
     fn entry(&mut self, key: &str, value: &str, span: Span) {
@@ -150,7 +170,10 @@ impl Reader {
                     self.errors.push(Diagnostic::new(format!("`{key}` is listed twice"), span));
                 }
                 Ok(dependency) => self.dependencies.push(dependency),
-                Err((message, help)) => self.errors.push(Diagnostic::new(message, span).with_help(help)),
+                Err((message, help)) => {
+                    self.errors.push(Diagnostic::new(message, span).with_help(help));
+                    self.continued = opens_a_table(value);
+                }
             }
             return;
         }
@@ -200,6 +223,9 @@ const RESERVED: [&str; 4] = ["std", "main", "lib", "test"];
 /// What `fennec = ...` says for a kit built with a local build of Fennec.
 pub const DEV: &str = "dev";
 
+/// The keys a dependency's line has inside its braces.
+const DEPENDENCY_KEYS: [&str; 4] = ["git", "commit", "folder", "path"];
+
 const DEPENDENCY_HELP: &str = "write `name = { git = \"https://...\", commit = \"<its whole hash>\" }`, or `name = { path = \"../name\" }`";
 
 /// Why a dependency can't have the name `name`, with what to do instead.
@@ -232,25 +258,17 @@ fn name_refused(name: &str) -> Result<(), (String, String)> {
 /// the kit isn't at the top of its repository, or `tools = { path = "../tools" }`.
 fn dependency(name: &str, value: &str) -> Result<Dependency, (String, String)> {
     name_refused(name)?;
-    if string(value).is_some() {
-        return Err((
-            format!("`{name}` asks for a version from the Den, which isn't built yet"),
-            format!("for now a kit comes from git or a path: {DEPENDENCY_HELP}"),
-        ));
-    }
-    if has_gets(value) {
-        return Err((
-            format!("`{name}`'s capabilities aren't written in kit.toml"),
-            "the compiler works out what each kit is handed, and `fennec update` shows it and records it in kit.lock: take `gets` out".to_owned(),
-        ));
-    }
+    written_as_a_table(name, value)?;
     let Some(pairs) = inline_table(value) else {
         return Err((format!("`{name}` should be a table in braces"), DEPENDENCY_HELP.to_owned()));
     };
     let get = |key: &str| pairs.iter().find(|(had, _)| had == key).map(|(_, value)| value.clone());
-    if let Some((key, _)) =
-        pairs.iter().find(|(key, _)| !matches!(key.as_str(), "git" | "commit" | "folder" | "path"))
+    if let Some((key, given)) =
+        pairs.iter().find(|(key, _)| matches!(key.as_str(), "tag" | "branch" | "rev" | "version"))
     {
+        return Err(unpinned(key, given, get("git").as_deref()));
+    }
+    if let Some((key, _)) = pairs.iter().find(|(key, _)| !DEPENDENCY_KEYS.contains(&key.as_str())) {
         return Err((format!("a dependency has no key called `{key}`"), DEPENDENCY_HELP.to_owned()));
     }
     let source = match (get("git"), get("commit"), get("folder"), get("path")) {
@@ -302,6 +320,75 @@ fn dependency(name: &str, value: &str) -> Result<Dependency, (String, String)> {
         }
     };
     Ok(Dependency { name: name.to_owned(), source })
+}
+
+/// Why a dependency's value isn't one line's table in braces with no `gets`, if it isn't.
+fn written_as_a_table(name: &str, value: &str) -> Result<(), (String, String)> {
+    if string(value).is_some() {
+        return Err(misplaced(name).unwrap_or_else(|| {
+            (
+                format!("`{name}` asks for a version from the Den, which isn't built yet"),
+                format!("for now a kit comes from git or a path: {DEPENDENCY_HELP}"),
+            )
+        }));
+    }
+    if opens_a_table(value) {
+        return Err((
+            format!("`{name}`'s braces don't close on its line"),
+            format!("a dependency is written on one line, however long: {DEPENDENCY_HELP}"),
+        ));
+    }
+    if has_gets(value) {
+        return Err((
+            format!("`{name}`'s capabilities aren't written in kit.toml"),
+            "the compiler works out what each kit is handed, and `fennec update` shows it and records it in kit.lock: take `gets` out".to_owned(),
+        ));
+    }
+    Ok(())
+}
+
+/// What a line below `[dependencies]` is told when it's one of kit.toml's own keys or one of a
+/// dependency's, written where a dependency goes: where it does go. Anything added at the end of
+/// kit.toml lands below `[dependencies]`, and a dependency written over several lines has its keys
+/// on lines of their own.
+fn misplaced(key: &str) -> Option<(String, String)> {
+    match key {
+        "name" | "version" => Some((
+            format!("`{key}` is one of kit.toml's own keys, so it goes above `[dependencies]`"),
+            "every line below `[dependencies]` names a dependency: move this one up, before it".to_owned(),
+        )),
+        _ if DEPENDENCY_KEYS.contains(&key) => Some((
+            format!("`{key}` goes inside a dependency's braces, on the dependency's own line"),
+            format!("a dependency is written on one line: {DEPENDENCY_HELP}"),
+        )),
+        _ => None,
+    }
+}
+
+/// Whether a dependency's value opens a table in braces that doesn't close on its line.
+fn opens_a_table(value: &str) -> bool {
+    value.trim_start().starts_with('{') && !value.trim_end().ends_with('}')
+}
+
+/// What a `tag`, `branch`, `rev` or `version` on a dependency, as Cargo and Go have them, is told:
+/// a dependency is pinned to one commit's whole hash, and how to find the one meant.
+fn unpinned(key: &str, given: &str, url: Option<&str>) -> (String, String) {
+    let address = url.unwrap_or("<its address>");
+    let pin = "write `commit = \"<its whole hash>\"`";
+    match key {
+        "rev" => (
+            "a dependency's commit is written `commit`, not `rev`".to_owned(),
+            format!("{pin}: the whole hash, 40 hex digits, as `git rev-parse {given}` gives it in a clone"),
+        ),
+        "version" => (
+            "a dependency is pinned to a commit, not a `version`".to_owned(),
+            format!("`git ls-remote --tags {address}` lists the kit's tags with their commits: {pin}"),
+        ),
+        _ => (
+            format!("a dependency is pinned to a commit, not a `{key}`, which can move"),
+            format!("`git ls-remote {address} {given}` gives the commit it names now: {pin}"),
+        ),
+    }
 }
 
 /// Whether a dependency's line has a `gets` key, outside any string: what a kit is handed isn't

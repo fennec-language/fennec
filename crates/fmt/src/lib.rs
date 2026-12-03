@@ -47,7 +47,7 @@ pub fn format(source: &str) -> Result<String, Error> {
 /// formatter, so the file is left alone.
 fn check_same(source: &str, before: &fennec_syntax::Module, formatted: &str) -> Result<(), Error> {
     let after = fennec_syntax::parse(formatted).map_err(|_| Error::WouldChange("meaning"))?;
-    if without_spans(&imports_sorted(before)) != without_spans(&imports_sorted(&after)) {
+    if !same_shape(before, &after) {
         return Err(Error::WouldChange("meaning"));
     }
     if comment_texts(source) != comment_texts(formatted) {
@@ -56,22 +56,39 @@ fn check_same(source: &str, before: &fennec_syntax::Module, formatted: &str) -> 
     Ok(())
 }
 
-/// A module with its imports first and sorted, names included, since their order means
-/// nothing.
-fn imports_sorted(module: &fennec_syntax::Module) -> fennec_syntax::Module {
-    let (mut imports, rest): (Vec<_>, Vec<_>) =
-        module.items.iter().cloned().partition(|item| matches!(item, fennec_syntax::Item::Import(_)));
-    for item in &mut imports {
-        if let fennec_syntax::Item::Import(import) = item {
-            let mut pairs: Vec<_> = import.names.drain(..).zip(std::mem::take(&mut import.aliases)).collect();
-            pairs.sort();
-            (import.names, import.aliases) = pairs.into_iter().unzip();
-            import.span = fennec_syntax::Span::default();
+/// Whether two modules hold the same items, wherever each part of them is: the hash of each's
+/// encoding with every span left out, its imports first and sorted, names included, since their
+/// order means nothing. Each tree is walked once, into its hash, so neither's encoding is held.
+fn same_shape(one: &fennec_syntax::Module, other: &fennec_syntax::Module) -> bool {
+    use fennec_syntax::Item;
+    use fennec_syntax::codec::{Encode, Writer};
+    let shape = |module: &fennec_syntax::Module| {
+        // The imports alone are copied, to sort: they're a few lines of a file.
+        let mut imports: Vec<_> = module
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                Item::Import(import) => {
+                    let mut import = import.clone();
+                    let mut pairs: Vec<_> =
+                        import.names.drain(..).zip(std::mem::take(&mut import.aliases)).collect();
+                    pairs.sort();
+                    (import.names, import.aliases) = pairs.into_iter().unzip();
+                    import.span = fennec_syntax::Span::default();
+                    Some(import)
+                }
+                _ => None,
+            })
+            .collect();
+        imports.sort_by_key(|import| format!("{import:?}"));
+        let mut writer = Writer::hashing_without_spans();
+        imports.encode(&mut writer);
+        for item in module.items.iter().filter(|item| !matches!(item, Item::Import(_))) {
+            item.encode(&mut writer);
         }
-    }
-    imports.sort_by_key(|item| format!("{item:?}"));
-    imports.extend(rest);
-    fennec_syntax::Module { items: imports, ..Default::default() }
+        writer.into_hash()
+    };
+    shape(one) == shape(other)
 }
 
 /// A syntax tree written out with every position left out, so trees from differently laid
@@ -143,6 +160,19 @@ mod tests {
             Err(Error::WouldChange("meaning"))
         );
         assert_eq!(check_same(source, &before, "def f(:\n"), Err(Error::WouldChange("meaning")));
+        // A difference deep in a body, and one in a literal, are differences too.
+        let deep = "def f():\n    if go:\n        x = 1 + 2\n";
+        assert_eq!(
+            check_same(deep, &parse(deep), "def f():\n    if go:\n        x = 2 + 1\n"),
+            Err(Error::WouldChange("meaning"))
+        );
+        assert_eq!(
+            check_same(deep, &parse(deep), "def f():\n    if go:\n        x = 1 + 3\n"),
+            Err(Error::WouldChange("meaning"))
+        );
+        // Imports and the names they bring in may be sorted.
+        let imports = "from b import y, x\nfrom a import z\n";
+        assert_eq!(check_same(imports, &parse(imports), "from a import z\nfrom b import x, y\n"), Ok(()));
         assert_eq!(check_same(source, &before, "def f():\n    pass\n"), Err(Error::WouldChange("comments")));
     }
 }

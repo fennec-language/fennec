@@ -35,11 +35,20 @@ trap let_go EXIT
 # as the lanes' two-hourly sweep does, since the warning alone left the disk to fill on 2026-11-18.
 # GATE_LEAST_FREE_GB sets the mark.
 least_free=${GATE_LEAST_FREE_GB:-40}
-free_gb=$(df -Pk "$root" 2> /dev/null | awk 'NR == 2 { print int($4 / 1048576) }')
-if [[ $free_gb =~ ^[0-9]+$ ]] && [ "$free_gb" -lt "$least_free" ]; then
+# The GB free, or a failure. Through a pipe, a `df` that failed was lost, and nothing was swept or
+# said.
+free_space() {
+  local said
+  said=$(df -Pk "$root" 2> /dev/null) || return 1
+  awk 'NR == 2 { print int($4 / 1048576) }' <<< "$said"
+}
+if ! free_gb=$(free_space) || ! [[ $free_gb =~ ^[0-9]+$ ]]; then
+  echo "gate: couldn't read how much of the disk is free, so nothing was swept to make room" >&2
+  free_gb=''
+elif [ "$free_gb" -lt "$least_free" ]; then
   echo "gate: only $free_gb GB free, so the builds idle for two hours go first" >&2
   "$root/.github/scripts/sweep-builds.sh" --hours 2 >&2 || echo "gate: the sweep of idle builds failed" >&2
-  free_gb=$(df -Pk "$root" 2> /dev/null | awk 'NR == 2 { print int($4 / 1048576) }')
+  free_gb=$(free_space) || free_gb=''
 fi
 low_disk=''
 if [[ $free_gb =~ ^[0-9]+$ ]] && [ "$free_gb" -lt "$least_free" ]; then
@@ -57,6 +66,14 @@ export FENNEC_EXPECT_LLVM=1
 # Everything builds in its own process, as a first build and CI do, never through a build daemon
 # kept between commands: what's checked and timed is the build on its own.
 export FENNEC_NO_DAEMON=1
+# As on GitHub's runners, which set `CI` for every step: what reads it does here what it does
+# there. A `fennec run` under `CI` starts no daemon, so #2956's tests started none on Linux, where
+# a daemon was what they waited for, and passed here without it, and main went red.
+export CI=true
+# But with `CI` set, cargo builds without incremental compilation, and the debug runtime a release
+# hello world links came out 64 KB bigger after dead-strip, past `linkage-check`'s budget, measured
+# from builds without it. So the builds stay incremental, as they were.
+export CARGO_INCREMENTAL=1
 # Every executable a build makes as a new file, a line each, which macOS may hold at its first
 # launch: counted for each step at the end.
 export FENNEC_NEW_EXECUTABLES="$logs/new-executables.txt"
@@ -64,7 +81,8 @@ export FENNEC_NEW_EXECUTABLES="$logs/new-executables.txt"
 # How many each step made, as `name|count`.
 made=()
 
-# Each step's outcome, in order, as `name|outcome`: passed, known, failed or didn't run.
+# Each step's outcome, in order, as `name|outcome`: passed, known, unavailable, failed or didn't
+# run.
 outcomes=()
 # What main is known to fail, one name a line, from `.github/known-failures.txt`.
 known="$logs/known.txt"
@@ -74,6 +92,10 @@ known="$logs/known.txt"
 # that fails naming only what main is known to fail is "known"; one that fails naming nothing, or
 # anything else, has failed.
 names="$logs/names.txt"
+# What a step writes in `$names` once it's run to its end, having named every failure: one that
+# stopped part way, as when a build it needs failed, may have named only some, so it can't pass as
+# failing on what's known.
+every_named=':every failure named'
 step() {
   local name=$1 started=$SECONDS status=0 before
   shift
@@ -87,11 +109,24 @@ step() {
     outcomes+=("$name|passed")
     return 0
   fi
-  local unknown
-  unknown=$(grep -vxF -f "$known" "$names" || true)
-  if [ -s "$names" ] && [ -z "$unknown" ]; then
+  # A check this machine can't run, as the Linux one with no VM, exits 75 having said why in a line
+  # `unavailable: <why>`: the gate goes on, and says so wherever it says what passed.
+  local why
+  why=$(sed -n 's/^unavailable: //p' "$logs/step.log" | tail -n 1)
+  if [ "$status" -eq 75 ] && [ -n "$why" ]; then
+    echo "${took}s  $name: unavailable here, $why"
+    outcomes+=("$name (not run here: $why)|unavailable")
+    return 0
+  fi
+  local unknown named complete=no
+  grep -qxF "$every_named" "$names" && complete=yes
+  named=$(grep -vxF "$every_named" "$names" || true)
+  unknown=$(grep -vxF -f "$known" <<< "$named" || true)
+  if [ -n "$named" ] && [ -z "$unknown" ] && [ "$complete" = no ]; then
+    unknown="(it stopped before its end, on something it didn't name)"
+  elif [ -n "$named" ] && [ -z "$unknown" ]; then
     echo "${took}s  $name: failed only on what main is known to fail:"
-    sed 's/^/  /' "$names"
+    printf '%s\n' "$named" | sed 's/^/  /'
     outcomes+=("$name|known")
     return 0
   fi
@@ -209,6 +244,17 @@ none_live() {
   fi
 }
 
+# The SHA-256 of the lines of `$1`, sorted, or a failure. Through a pipe, a `shasum` that failed
+# gave an empty hash for what was printed and for what should have been, and every fixture passed.
+sorted_hash() {
+  local hash
+  LC_ALL=C sort "$1" > "$logs/sorted.txt" || return 1
+  hash=$(shasum -a 256 < "$logs/sorted.txt") || return 1
+  hash=${hash%% *}
+  [[ $hash =~ ^[0-9a-f]{64}$ ]] || return 1
+  echo "$hash"
+}
+
 # Every example and kit through the command, as the first thing a person would do with them, each
 # counting what it holds, so one that ends with a block nothing freed fails too. Each one is
 # tried, and each that fails is named by its path.
@@ -239,13 +285,19 @@ examples() {
   # the threads runtime, run with no arguments at 1 and 4 threads, and holding to its `.out`, sorted,
   # or the hash in its `.sorted.sha256`. A fixture with neither is driven by its own test. Without
   # this, one that ran only with an argument passed the gate and failed three of CI's jobs (#1769).
-  local fixture wanted threads
+  local fixture wanted threads got
   for fixture in crates/fennec/tests/fixtures/workers/*.fen; do
     if [ -f "${fixture%.fen}.out" ]; then
-      wanted=$(LC_ALL=C sort "${fixture%.fen}.out" | shasum -a 256 | cut -d' ' -f1)
+      wanted=$(sorted_hash "${fixture%.fen}.out") || wanted=''
     elif [ -f "${fixture%.fen}.sorted.sha256" ]; then
       wanted=$(cut -d' ' -f1 "${fixture%.fen}.sorted.sha256")
     else
+      continue
+    fi
+    if ! [[ $wanted =~ ^[0-9a-f]{64}$ ]]; then
+      echo "workers: no hash of what $fixture should print" >&2
+      echo "workers:$fixture" >> "$names"
+      failed=1
       continue
     fi
     if ! FENNEC_THREADS_RUNTIME=1 fennec_ok build "$fixture" -o "$logs/worker" > /dev/null 2> "$said"; then
@@ -256,7 +308,7 @@ examples() {
     fi
     for threads in 1 4; do
       if ! FENNEC_THREADS=$threads .github/scripts/within.sh 120 "$logs/worker" < /dev/null > "$printed" 2> "$said" \
-        || [ "$(LC_ALL=C sort "$printed" | shasum -a 256 | cut -d' ' -f1)" != "$wanted" ]; then
+        || ! got=$(sorted_hash "$printed") || [ "$got" != "$wanted" ]; then
         echo "$fixture at $threads threads printed something other than it should, or failed:" >&2
         cat "$said" >&2
         echo "workers:$fixture@$threads" >> "$names"
@@ -264,26 +316,66 @@ examples() {
       fi
     done
   done
-  # The oracle (crates/oracle) runs each example a second way, from its source. One it runs has
-  # to print what the example's `.out` says and end with 0; one it doesn't model, which it says
-  # by ending with 3, is skipped. A difference is named `oracle:<path>`.
+  # The oracle (crates/oracle) runs each example a second way, from its source, as CI does. One it
+  # runs has to print what the example's `.out` says and end with 0. One it gives no answer for,
+  # not modeled or past its budget, has to be listed, with why, in crates/oracle's never.txt,
+  # excluded.txt or gaps.txt, and one listed there that it runs has to come off. One that doesn't
+  # check, or that the oracle stops on, always fails. A difference is named `oracle:<path>`.
   cargo build --locked --quiet -p fennec-oracle || return 1
+  unmodelled=$(sed -n 's/^\([^#][^ |]*\) |.*/examples\/\1/p' \
+    crates/oracle/never.txt crates/oracle/excluded.txt crates/oracle/gaps.txt)
   for program in examples/*.fen; do
     if ! oracle_agrees "$program" "${program%.fen}.out"; then
       echo "oracle:$program" >> "$names"
       failed=1
     fi
   done
+  # The workflows' own checks that read them as text, as CI's workflow lint job runs them: every
+  # pipe with pipefail, and CI passed waiting on every job. #2857 added a pipe with none, and the
+  # gate passed it, as it ran neither.
+  for script in check-pipefail ok-needs; do
+    if ! ".github/scripts/$script.sh" > "$said" 2>&1; then
+      cat "$said"
+      echo "$script" >> "$names"
+      failed=1
+    fi
+  done
+  echo "$every_named" >> "$names"
   return "$failed"
 }
 
 # Whether the oracle, run on the program `$1`, agrees with the output `$2` it should print: it
-# prints that and ends with 0, or it doesn't model the program and ends with 3.
+# prints that and ends with 0, or gives no answer for a program `$unmodelled` lists. How the run
+# ended is read from the verdict file, which a program can't write, never from exit code 3, which
+# its `main` may return. No verdict means the oracle never finished.
 oracle_agrees() {
-  local status=0 printed="$logs/oracle.txt"
-  .github/scripts/within.sh 120 ./target/debug/fennec-oracle run "$1" > "$printed" 2> "$logs/oracle-said.txt" \
-    || status=$?
-  [ "$status" -eq 3 ] && return 0
+  local status=0 printed="$logs/oracle.txt" verdict="$logs/oracle-verdict.txt" said
+  /bin/rm -f "$verdict"
+  .github/scripts/within.sh 120 ./target/debug/fennec-oracle run --verdict "$verdict" "$1" \
+    < /dev/null > "$printed" 2> "$logs/oracle-said.txt" || status=$?
+  if [ ! -f "$verdict" ]; then
+    cat "$logs/oracle-said.txt" >&2
+    echo "the oracle never finished $1: it wrote no verdict, and ended with $status" >&2
+    return 1
+  fi
+  said=$(< "$verdict")
+  case "$said" in
+    "the oracle stopped"* | "doesn't check"*)
+      cat "$logs/oracle-said.txt" >&2
+      echo "the oracle on $1: $said" >&2
+      return 1
+      ;;
+  esac
+  if grep -qxF "$1" <<< "$unmodelled"; then
+    [ "$said" != ran ] && return 0
+    echo "the oracle ran $1, which crates/oracle lists as one it doesn't model: take it off the list" >&2
+    return 1
+  fi
+  if [ "$said" != ran ]; then
+    cat "$logs/oracle-said.txt" >&2
+    echo "the oracle gave no answer for $1 ($said): model it, or list it, with why, in crates/oracle/gaps.txt" >&2
+    return 1
+  fi
   if [ "$status" -ne 0 ]; then
     echo "the oracle ran $1 and it ended with $status:" >&2
     cat "$logs/oracle-said.txt" >&2
@@ -331,12 +423,23 @@ quick() {
     echo "the uses of unsafe" >> "$names"
     failed=1
   fi
-  if ! cargo test --locked -p fennec-llvm --lib -- failure_checks:: > "$said" 2>&1 \
-    || ! cargo test --locked -p fennec --test fennec -- --exact examples::benchmark_kernels_copy_what_was_pinned >> "$said" 2>&1; then
-    cat "$said"
-    .github/scripts/known-failures.sh tests-failed "$said" >> "$names"
-    failed=1
-  fi
+  # Each run on its own, so one failing doesn't leave the other unrun, and each held to run at
+  # least one test: a filter a rename leaves matching nothing passes with none.
+  local filtered
+  for filtered in "-p fennec-llvm --lib -- failure_checks::" \
+    "-p fennec --test fennec -- --exact examples::benchmark_kernels_copy_what_was_pinned"; do
+    # Split into its words on purpose.
+    # shellcheck disable=SC2086
+    if ! cargo test --locked $filtered > "$said" 2>&1; then
+      cat "$said"
+      .github/scripts/known-failures.sh tests-failed "$said" >> "$names"
+      failed=1
+    elif ! grep -qE '^test result: ok\. [1-9][0-9]* passed' "$said"; then
+      cat "$said"
+      echo "cargo test $filtered ran no test" | tee -a "$names" >&2
+      failed=1
+    fi
+  done
   .github/scripts/runtime-crates.sh || { echo "runtime-crates" >> "$names"; failed=1; }
   .github/scripts/tsan-suppressions-check.sh || { echo "tsan-suppressions-check" >> "$names"; failed=1; }
   .github/scripts/test-known-failures.sh > /dev/null || { echo "test-known-failures" >> "$names"; failed=1; }
@@ -356,14 +459,25 @@ quick() {
     echo "cargo doc" >> "$names"
     failed=1
   fi
-  if command -v actionlint > /dev/null && ! actionlint; then
+  # Each is a check the gate claims, so one that isn't installed fails it, saying so, rather than
+  # passing unrun.
+  if ! command -v actionlint > /dev/null; then
+    echo "actionlint isn't installed, so the workflows weren't checked: brew install actionlint" >&2
+    echo "actionlint" >> "$names"
+    failed=1
+  elif ! actionlint; then
     echo "actionlint" >> "$names"
     failed=1
   fi
-  if command -v zizmor > /dev/null && ! zizmor --offline --min-severity low -q .github/workflows; then
+  if ! command -v zizmor > /dev/null; then
+    echo "zizmor isn't installed, so the workflows' security wasn't checked: brew install zizmor" >&2
+    echo "zizmor" >> "$names"
+    failed=1
+  elif ! zizmor --offline --min-severity low -q .github/workflows; then
     echo "zizmor" >> "$names"
     failed=1
   fi
+  echo "$every_named" >> "$names"
   return "$failed"
 }
 
@@ -392,6 +506,7 @@ tests() {
   cat "$said"
   [ "$status" -eq 0 ] && return 0
   .github/scripts/known-failures.sh tests-failed "$said" >> "$names"
+  echo "$every_named" >> "$names"
   return "$status"
 }
 
@@ -405,7 +520,9 @@ watched() {
   local watcher=$!
   wait "$pid"
   local status=$?
-  wait "$watcher" 2> /dev/null
+  # One that couldn't watch said why, and stopped the step: it fails, though what stopped it is
+  # no failure of its own.
+  wait "$watcher" 2> /dev/null || status=1
   return "$status"
 }
 
@@ -477,7 +594,7 @@ passed=1
 for outcome in "${outcomes[@]}"; do
   printf '  %-12s %s\n' "${outcome##*|}" "${outcome%|*}"
   case "${outcome##*|}" in
-    passed | known) ;;
+    passed | known | unavailable) ;;
     *) passed=0 ;;
   esac
 done

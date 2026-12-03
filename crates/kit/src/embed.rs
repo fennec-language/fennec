@@ -196,7 +196,7 @@ impl Place<'_> {
                     "the path starts from the folder this file is in, so it would be {shown}"
                 ))
             } else {
-                Diagnostic::new(format!("couldn't read `{path}` to embed: {err}"), span)
+                Diagnostic::new(format!("couldn't read `{path}` to embed: {}", crate::io_said(&err)), span)
             }
         })
     }
@@ -229,7 +229,10 @@ impl Walk<'_> {
         found: &mut Found,
     ) -> Result<(), Diagnostic> {
         let unreadable = |err: std::io::Error| {
-            Diagnostic::new(format!("couldn't read `{written}` to embed: {err}"), self.span)
+            Diagnostic::new(
+                format!("couldn't read `{written}` to embed: {}", crate::io_said(&err)),
+                self.span,
+            )
         };
         if !self.seen.borrow_mut().insert(real.to_path_buf()) {
             return Err(Diagnostic::new(

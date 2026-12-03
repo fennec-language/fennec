@@ -329,6 +329,22 @@ pub(crate) fn facts_stripped() -> bool {
     FACTS_STRIPPED.load(std::sync::atomic::Ordering::Relaxed)
 }
 
+/// Whether builds plant a false proof, as [`plant_false_proof`] last said.
+static FALSE_PROOF: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Makes builds from here on claim every list index is inside its list, so each bounds check is
+/// left out, or not: a false proof planted for a test, or the nightly's proof checking, to show
+/// that a build checking proofs stops at it. `fennec` does when `FENNEC_PROOF_CANARY=bounds`. A
+/// release compiler never plants one.
+pub fn plant_false_proof(on: bool) {
+    FALSE_PROOF.store(cfg!(debug_assertions) && on, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Whether builds claim every list index is inside its list (see [`plant_false_proof`]).
+pub(crate) fn false_proof() -> bool {
+    FALSE_PROOF.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 pub(crate) fn emit_with(
     program: &Program,
     cpu: Cpu,
@@ -1753,11 +1769,20 @@ impl Emit<'_, '_, '_> {
         if let Some(leave) = self.leave_after_crash.clone() {
             self.start_block("prop");
             self.put_places_back_after_crash()?;
-            if !self.on_crash.is_empty() {
-                self.roll_back_on_crash()?;
-            }
             self.write_kept_lengths_after_crash();
-            self.release_locals_at_prop();
+            if self.on_crash.is_empty() {
+                self.release_locals_at_prop(|_| true);
+            } else {
+                // What the function owns is let go of while it still holds its locks: a block
+                // made under a lock is in that lock's table, which the next thread to take the
+                // lock has, so letting go of it after the lock's given back raced that thread
+                // (#2859). A cleanup a crash runs goes as it's run, and the handles after.
+                let handles = lock_handles(self.function);
+                let on_crash = self.on_crash.clone();
+                self.release_locals_at_prop(|at| !handles.contains(&at) && !on_crash.contains(&at));
+                self.roll_back_on_crash()?;
+                self.release_locals_at_prop(|at| handles.contains(&at));
+            }
             // Leaving as it failed already.
             self.free_owed = false;
             self.line(&leave);
@@ -3213,13 +3238,26 @@ impl Emit<'_, '_, '_> {
             self.line(&format!("{zero} = icmp eq i64 {b}, 0"));
             self.fail_if(&zero, DIVISION_BY_ZERO, span);
         }
-        if matches!(rhs, Operand::Local(_) | Operand::Int(-1)) {
-            let (minus_one, lowest, both) = (self.temp(), self.temp(), self.temp());
+        // Anything `% -1` is 0, the lowest int too, as it is for the smaller sizes: only its `// -1`
+        // is past the top. The machine's remainder can't take the lowest int by -1, so the
+        // remainder is by 1 there, which leaves 0 for every int (#2823).
+        let by_one;
+        let b = if op == BinOp::Mod && matches!(rhs, Operand::Local(_) | Operand::Int(-1)) {
+            let (minus_one, divisor) = (self.temp(), self.temp());
             self.line(&format!("{minus_one} = icmp eq i64 {b}, -1"));
-            self.line(&format!("{lowest} = icmp eq i64 {a}, {}", i64::MIN));
-            self.line(&format!("{both} = and i1 {minus_one}, {lowest}"));
-            self.fail_if(&both, OVERFLOW, span);
-        }
+            self.line(&format!("{divisor} = select i1 {minus_one}, i64 1, i64 {b}"));
+            by_one = divisor;
+            by_one.as_str()
+        } else {
+            if matches!(rhs, Operand::Local(_) | Operand::Int(-1)) {
+                let (minus_one, lowest, both) = (self.temp(), self.temp(), self.temp());
+                self.line(&format!("{minus_one} = icmp eq i64 {b}, -1"));
+                self.line(&format!("{lowest} = icmp eq i64 {a}, {}", i64::MIN));
+                self.line(&format!("{both} = and i1 {minus_one}, {lowest}"));
+                self.fail_if(&both, OVERFLOW, span);
+            }
+            b
+        };
         // By a positive number written out, the machine's remainder has the sign of what's divided,
         // so it's below 0 exactly when the quotient rounded toward zero is one too many and the
         // remainder `b` too few: a shift of the remainder's sign fixes both, with no compare.
@@ -3393,13 +3431,45 @@ impl Emit<'_, '_, '_> {
         Ok(temp)
     }
 
-    /// `a // b` on floats, rounding toward negative infinity.
+    /// `a // b` on floats, the floor of the true quotient, worked out as Python works it: from the
+    /// exact remainder, so `(a // b) * b + a % b` is `a`. The floor of `a / b` is wrong where the
+    /// quotient rounds up to a whole number: `1.0 // 0.1` is 9.0, as a tenth is a little more than
+    /// 0.1, where `floor(1.0 / 0.1)` gives 10.0 (#2823).
     fn float_floor(&mut self, (a, b): (&str, &str)) -> String {
         self.declare("declare double @llvm.floor.f64(double)");
-        let (ratio, floor) = (self.temp(), self.temp());
-        self.line(&format!("{ratio} = fdiv double {a}, {b}"));
-        self.line(&format!("{floor} = call double @llvm.floor.f64(double {ratio})"));
-        floor
+        self.declare("declare double @llvm.copysign.f64(double, double)");
+        let (zero, one, half) = (float_text(0.0), float_text(1.0), float_text(0.5));
+        // What's left of `a` once `b` is taken out as often as it goes, with the sign of `a`, then
+        // how many times that is: a whole number, but for rounding.
+        let (left, taken, ratio) = (self.temp(), self.temp(), self.temp());
+        self.line(&format!("{left} = frem double {a}, {b}"));
+        self.line(&format!("{taken} = fsub double {a}, {left}"));
+        self.line(&format!("{ratio} = fdiv double {taken}, {b}"));
+        // One fewer when what's left and `b` have opposite signs, as `%` moves it by `b` then.
+        let (some, left_below, b_below, differ, shifts, fewer, count) =
+            (self.temp(), self.temp(), self.temp(), self.temp(), self.temp(), self.temp(), self.temp());
+        self.line(&format!("{some} = fcmp une double {left}, {zero}"));
+        self.line(&format!("{left_below} = fcmp olt double {left}, {zero}"));
+        self.line(&format!("{b_below} = fcmp olt double {b}, {zero}"));
+        self.line(&format!("{differ} = xor i1 {left_below}, {b_below}"));
+        self.line(&format!("{shifts} = and i1 {some}, {differ}"));
+        self.line(&format!("{fewer} = fsub double {ratio}, {one}"));
+        self.line(&format!("{count} = select i1 {shifts}, double {fewer}, double {ratio}"));
+        // To the nearest whole number, as rounding can leave it a little either side.
+        let (floor, under, up, raised, nearest) =
+            (self.temp(), self.temp(), self.temp(), self.temp(), self.temp());
+        self.line(&format!("{floor} = call double @llvm.floor.f64(double {count})"));
+        self.line(&format!("{under} = fsub double {count}, {floor}"));
+        self.line(&format!("{up} = fcmp ogt double {under}, {half}"));
+        self.line(&format!("{raised} = fadd double {floor}, {one}"));
+        self.line(&format!("{nearest} = select i1 {up}, double {raised}, double {floor}"));
+        // None at all is a zero with the quotient's sign.
+        let (quotient, signed, nonzero, result) = (self.temp(), self.temp(), self.temp(), self.temp());
+        self.line(&format!("{quotient} = fdiv double {a}, {b}"));
+        self.line(&format!("{signed} = call double @llvm.copysign.f64(double {zero}, double {quotient})"));
+        self.line(&format!("{nonzero} = fcmp une double {count}, {zero}"));
+        self.line(&format!("{result} = select i1 {nonzero}, double {nearest}, double {signed}"));
+        result
     }
 
     /// `a % b` on floats: exact, with the sign of `b`. Worked out from `a / b` it would lose what's
@@ -3509,7 +3579,7 @@ impl Emit<'_, '_, '_> {
         for (at, arg) in args.iter().enumerate() {
             if callee.mut_params.contains(&at) {
                 let Operand::Local(local) = arg else {
-                    return Err("it passes a literal for a `mut` parameter".to_owned());
+                    return Err("it passes a literal for a `ref` parameter".to_owned());
                 };
                 shown.push(format!("ptr {}", self.slot(*local)));
                 continue;
@@ -3957,6 +4027,16 @@ impl Emit<'_, '_, '_> {
         Ok(())
     }
 
+    /// A list read out of something that may hold it too gets its one check here, as a copy or a
+    /// call's result does (`reads_held`): the item a `parallel` range reads into a `for ref` loop's
+    /// name is still held by its list, and by any other name holding the same list, so changing it
+    /// in place would change them too (#2753). One that only borrows never changes.
+    fn alone_from_read(&mut self, dest: LocalId) {
+        if !self.known.is_borrowed(dest) {
+            self.alone_from_here(dest);
+        }
+    }
+
     /// A list that came from somewhere else gets its one check here.
     fn alone_from_here(&mut self, dest: LocalId) {
         if self.kinds.get(dest.0).is_some_and(|kind| matches!(kind, Kind::List(_)))
@@ -3982,6 +4062,14 @@ impl Emit<'_, '_, '_> {
         if let Some(done) = self.place_inst(inst, span) {
             return done;
         }
+        self.inst_of_kind(inst, span, block)?;
+        if let Some(dest) = reads_held(inst) {
+            self.alone_from_read(dest);
+        }
+        Ok(())
+    }
+
+    fn inst_of_kind(&mut self, inst: &InstKind, span: Span, block: usize) -> Result<(), String> {
         match inst {
             // A union is laid out as an enum with a case for each member, named for it.
             InstKind::MakeMember { dest, value, member } => {
@@ -4568,10 +4656,10 @@ impl Emit<'_, '_, '_> {
         ));
     }
 
-    /// Everything local lets go of what it owns at `prop`, but for what each failure let go of
-    /// before getting there.
-    fn release_locals_at_prop(&mut self) {
-        for at in 0..self.kinds.len() {
+    /// Every local `these` picks lets go of what it owns at `prop`, but for what each failure let
+    /// go of before getting there.
+    fn release_locals_at_prop(&mut self, these: impl Fn(usize) -> bool) {
+        for at in (0..self.kinds.len()).filter(|at| these(*at)) {
             // Each way out let go of the short-lived locals it held, so a build that checks proofs
             // checks here that none holds anything: once for each local, rather than at each of
             // the function's ways out, which grew with their product.
@@ -4617,7 +4705,7 @@ impl Emit<'_, '_, '_> {
     }
 
     /// A local lets go of what it owns, unless it's what's leaving.
-    fn release_local(&mut self, at: usize, except: Option<LocalId>) {
+    pub(crate) fn release_local(&mut self, at: usize, except: Option<LocalId>) {
         let local = LocalId(at);
         if Some(local) == except {
             return;
@@ -6232,6 +6320,25 @@ def main(stdout: Stdout):
         Ok(())
     }
 
+    /// A crash under a lock lets go of what the function holds before it gives the lock back: a
+    /// text made under the lock is in the lock's table, which the next thread to take the lock
+    /// has once it's given back, so letting go of it after raced that thread (#2859). On threads,
+    /// where the lock is given back with `fennec_shared_leave`, the texts the function holds are let
+    /// go of before it, and only the handle, the `shared` cell itself, after.
+    #[test]
+    fn a_crash_lets_go_of_what_it_made_under_a_lock_before_leaving_it() -> Result<(), String> {
+        let source = "from std.concurrent import Crashed\n\nstruct Shelf:\n    items: list[str]\n    total: int\n\ndef crashes(shelf: shared Shelf, turn: int, limits: list[int]):\n    lock shelf as ref held:\n        note = f\"made under the lock in turn {turn}, a text long enough for a block of its own\"\n        held.total += limits[turn % 5 + 2]\n        held.items.append(note)\n    return\n\ndef main(stdout: Stdout) fails Crashed:\n    shared shelf = Shelf(items=[], total=0)\n    with launch(() => crashes(shelf, turn=1, limits=[1, 2]))?:\n        pass\n    lock shelf as held:\n        stdout.print(held.total)\n";
+        let text = text_of(source, "crashes")?;
+        let prop = text.get(text.find("prop:").ok_or("no way out on a crash")?..).unwrap_or_default();
+        let left = prop.find("@fennec_shared_leave(").ok_or_else(|| text.clone())?;
+        let after = prop.get(left..).unwrap_or_default();
+        let out = after.find("\n  ret ").unwrap_or(after.len());
+        let texts = |part: &str| part.matches("= load [3 x i64], ptr %l").count();
+        assert!(texts(prop.get(..left).unwrap_or_default()) > 0, "{text}");
+        assert_eq!(texts(after.get(..out).unwrap_or_default()), 0, "{text}");
+        Ok(())
+    }
+
     #[test]
     fn what_it_cant_take_says_which_function() -> Result<(), String> {
         // Sorting lists of lists isn't built natively yet.
@@ -6240,6 +6347,26 @@ def main(stdout: Stdout):
         assert!(error.contains("`f`"), "{error}");
         Ok(())
     }
+}
+
+/// Every handle a function locks, which a crash gives back before letting go of it.
+fn lock_handles(function: &Function) -> HashSet<usize> {
+    let mut found = HashSet::new();
+    for inst in function.blocks.iter().flat_map(|block| &block.insts) {
+        match &inst.kind {
+            InstKind::Lock { handle: Operand::Local(local), .. } => {
+                found.insert(local.0);
+            }
+            InstKind::LockAll { handles } => {
+                found.extend(handles.iter().filter_map(|(handle, _)| match handle {
+                    Operand::Local(local) => Some(local.0),
+                    _ => None,
+                }));
+            }
+            _ => {}
+        }
+    }
+    found
 }
 
 /// Whether a function is the standard library's, by where its code is written.
@@ -6323,6 +6450,30 @@ pub(crate) fn is_test(name: &str) -> bool {
 
 /// Whether a function is one `fennec test` makes for an attempt of a property test's shrinking,
 /// named `test:`, the test's number and `_attempt`.
+/// The local an instruction reads a value into out of something that may hold that value too,
+/// and which gets no check of its own that a list it holds has one owner: an item, a field, a
+/// case's field, a union's member, what a result holds, a tuple's part, and what a closure or a
+/// generator gives back (#2753). A copy, a call's result, an optional's value and a constant are
+/// checked where they're given (`copy`, `call`), and a list made here has one owner. Left out:
+/// a builtin's result, which is new or copied into a name before it changes, and at a lock's
+/// edges is the same local handed back to itself, where a check would copy the list across the
+/// lock's counts; and a generator's own local read back out of its slot after a `yield`, which
+/// only the generator holds, since a copy of a generator shares its block.
+fn reads_held(inst: &InstKind) -> Option<LocalId> {
+    match inst {
+        InstKind::GetField { dest, .. }
+        | InstKind::GetIndex { dest, .. }
+        | InstKind::GetCaseField { dest, .. }
+        | InstKind::GetMember { dest, .. }
+        | InstKind::GetOk { dest, .. }
+        | InstKind::GetErr { dest, .. }
+        | InstKind::GetTupleItem { dest, .. }
+        | InstKind::Resume { dest, .. } => Some(*dest),
+        InstKind::CallClosure { dest, .. } => *dest,
+        _ => None,
+    }
+}
+
 fn is_attempt(name: &str) -> bool {
     name.strip_prefix("test:")
         .and_then(|rest| rest.strip_suffix("_attempt"))

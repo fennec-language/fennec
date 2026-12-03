@@ -10,8 +10,8 @@ const scout = (name: string) => `${base}brand/scout/scout-${name}.webp`;
 
 // Every sample and every line of output below was run with fennec on main; see the PR that added
 // this page for the run. A change here needs the same check.
-// The test the_sites_front_page_program_and_every_pages_sample_compile reads `program` and
-// checks it compiles as shown.
+// The test every_front_page_sample_compiles_and_prints_what_the_page_shows reads `samples`: each
+// compiles as shown, and each the page shows run prints what the page says it prints.
 const program = `struct Player:
     name: str
     health = 100 where health >= 0
@@ -39,7 +39,11 @@ def main(stdout: Stdout, entropy: Entropy):
     mut dice = Random(seed=entropy.seed())
     rolls = [dice.randint(1, high=6) for _ in range(5)]
     stdout.print(rolls)`,
-  values: `def step(ref particles: list[Particle], dt: float):
+  values: `struct Particle:
+    position: float
+    velocity: float
+
+def step(ref particles: list[Particle], dt: float):
     for ref particle in particles:
         particle.position += particle.velocity * dt
 
@@ -67,6 +71,8 @@ const high = Math.max(...programs.map((p) => p.instructions));
 const clocks = programs.flatMap((p) => [p.ci_clock.linux_arm, p.ci_clock.linux_x86]);
 const clockLow = Math.min(...clocks);
 const clockHigh = Math.max(...clocks);
+// The program furthest behind by instructions, named rather than written out by hand.
+const lowest = programs[programs.length - 1];
 // Bars run from 0 to 150%, with Rust at 100%.
 const scale = 150;
 const at = (v: number) => `${(Math.min(v, scale) / scale) * 100}%`;
@@ -94,9 +100,12 @@ const wardrobe = [
         <p class="lede">
           Fennec reads like Python and compiles to native code through LLVM, with <b>no garbage collector</b> and <b>every safety check left on</b>. Its compiler tells people and coding agents exactly what's wrong and how to fix it, every dependency reaches only what it was handed, and a run can be recorded and replayed exactly.
         </p>
+        <p class="today">
+          Today it builds servers, command-line tools, simulations and game logic. Windows, input, audio and graphics are <a href={`${base}roadmap/`}>next</a>.
+        </p>
         <div class="actions">
-          <a class="button primary" href="#install">Install</a>
-          <a class="button" href={`${base}tour/`}>Take the tour</a>
+          <a class="button primary" href={`${base}tour/`}>Take the tour</a>
+          <a class="button" href="#install">Build from source</a>
           <a class="button" href={`${base}benchmarks/`}>Benchmarks</a>
         </div>
       </div>
@@ -170,7 +179,7 @@ kit.lock: `metrics` now holds `Net`, first handed over at src/main.fen:6:12
       <div class="cell">
         <div class="big">{Math.round(low)}–{Math.round(high)}<small>%</small></div>
         <p>of Rust's speed by instructions on an Apple M5, across eight real programs. By clock on Linux in CI, {Math.round(clockLow)}–{Math.round(clockHigh)}%.</p>
-        <span class="src">Scoreboard and CI · {score.date}</span>
+        <span class="src">Scoreboard · {score.date} · CI · {score.ci.date}</span>
       </div>
       <div class="cell">
         <div class="big">0</div>
@@ -183,8 +192,8 @@ kit.lock: `metrics` now holds `Net`, first handed over at src/main.fen:6:12
         <span class="src">The language · Four rules</span>
       </div>
       <div class="cell">
-        <div class="big">1.1<small> MB</small></div>
-        <p>for a native hello-world, with one runtime linked in.</p>
+        <div class="big">0.9<small> MB</small></div>
+        <p>for a native hello-world built for release on x86-64 Linux and on macOS, and 1.0 on Arm Linux, with one runtime linked in. CI holds each to a limit.</p>
         <span class="src">The language · Building</span>
       </div>
     </div>
@@ -350,9 +359,9 @@ kit.lock: `metrics` now holds `Net`, first handed over at src/main.fen:6:12
         </div>
       </div>
       <aside class="aside">
-        <div><b>Physics: 82.6%</b><span>Its bounds and overflow checks stay on. Speed never comes from dropping a check.</span></div>
-        <div><b>HTTP: about {score.ci.api_handler_linux}% of Rust per request</b><span>api_handler, by clock on Linux today. The runtime's allocation and copies are being worked on.</span></div>
-        <div><b>On Linux in CI, by clock: {Math.round(clockLow)}–{Math.round(clockHigh)}%</b><span>The same eight programs on Linux Arm and x86-64. The x86-64 machine is slower than the Mac here: from {Math.round(Math.min(...programs.map((p) => p.ci_clock.linux_x86)))}% to {Math.round(Math.max(...programs.map((p) => p.ci_clock.linux_x86)))}%.</span></div>
+        <div><b>Furthest behind: {lowest.name}, {lowest.instructions.toFixed(1)}%</b><span>By instructions on the M5, {lowest.detail ? `on ${lowest.detail}, ` : ''}with every check on, as in every program. Speed never comes from dropping a check.</span></div>
+        <div><b>HTTP: about {score.ci.api_handler_linux}% of Rust per request</b><span>api_handler, by clock on x86-64 Linux in CI, as the median of its last runs on <code>main</code>.</span></div>
+        <div><b>On Linux in CI, by clock: {Math.round(clockLow)}–{Math.round(clockHigh)}%</b><span>The same eight programs on Arm and x86-64 Linux, on all four cores: from {Math.round(Math.min(...programs.map((p) => p.ci_clock.linux_x86)))}% to {Math.round(Math.max(...programs.map((p) => p.ci_clock.linux_x86)))}% on x86-64, and from {Math.round(Math.min(...programs.map((p) => p.ci_clock.linux_arm)))}% to {Math.round(Math.max(...programs.map((p) => p.ci_clock.linux_arm)))}% on Arm.</span></div>
         <a class="button" href={`${base}benchmarks/`}>Every benchmark →</a>
       </aside>
     </div>
@@ -367,10 +376,10 @@ kit.lock: `metrics` now holds `Net`, first handed over at src/main.fen:6:12
       <div class="trust">
         <div><span class="tag built">Built</span><h3>Checks stay on</h3><p>Overflow, bounds, missing keys and division by zero are checked unless the compiler proves they can't fail. There's no unchecked mode.</p></div>
         <div><span class="tag built">Built</span><h3>Nothing unsafe to reach for</h3><p>No <code>unsafe</code>, no garbage collector, no global state and no lifetimes to write. Every borrow lives in a block you can see.</p></div>
-        <div><span class="tag built">Built</span><h3>Deadlocks can't compile</h3><p>Lock order is checked across the whole program, and a crash inside <code>lock … as ref</code> puts every change back.</p></div>
+        <div><span class="tag built">Built</span><h3>Lock deadlocks can't compile</h3><p>A <code>lock</code> inside another is a compile error, however many calls down, so locks taken together are taken in one. Tasks waiting only on each other stop with a report, and a crash inside <code>lock … as ref</code> puts every change back.</p></div>
         <div><span class="tag built">Built</span><h3>Injection can't be written</h3><p>A <code>str</code> is never a <code>Template</code>, so SQL, HTML and shell commands can't be built by joining strings.</p></div>
-        <div><span class="tag built">Built</span><h3>Reproducible releases</h3><p>A release's archives are the same bytes wherever they're built. CI builds each platform twice and compares them.</p></div>
-        <div><span class="tag soon">At first release</span><h3>Signed toolchains</h3><p>The launcher checks each toolchain against its signed manifest, pinned by hash in <code>kit.lock</code>. The release keys come with the first release.</p></div>
+        <div><span class="tag built">Built</span><h3>Reproducible releases</h3><p>A release's archives are the same bytes wherever they're built. CI's release dry run builds each platform twice, from two checkouts on two machines, and compares them.</p></div>
+        <div><span class="tag soon">At first release</span><h3>Signed toolchains</h3><p>The launcher will check each toolchain against its signed manifest, pinned by hash in <code>kit.lock</code>. It waits for <a href="https://github.com/fennec-language/fennec/issues/2798">the release keys</a>, which come before the first release.</p></div>
       </div>
     </div>
   </section>
@@ -401,25 +410,37 @@ kit.lock: `metrics` now holds `Net`, first handed over at src/main.fen:6:12
   <section class="band" id="install">
     <div class="wrap">
       <div class="head">
-        <span class="eyebrow">Install · at first release</span>
+        <span class="eyebrow">Install</span>
         <h2>One command on your PATH. Every project pinned.</h2>
-        <p><code>fennec</code> is a small launcher. It runs the toolchain each project asks for, and fetches one only when it's missing.</p>
+        <p>There's no release yet, so today <code>fennec</code> is built from source, with Rust installed. From the first release it's a small launcher: it runs the toolchain each project asks for, and fetches one only when it's missing.</p>
       </div>
       <div class="install">
         <div class="readouts">
           <div class="readout">
-            <div class="cap"><span>terminal</span><span>macOS · Linux</span></div>
+            <div class="cap"><span>terminal · today</span><span>macOS · Linux</span></div>
+            <pre class="term"><span class="p">$</span> <span class="c">git clone https://github.com/fennec-language/fennec</span>
+<span class="p">$</span> <span class="c">cd fennec &amp;&amp; .github/scripts/install.sh</span>
+<span class="p">$</span> <span class="c">fennec new hello</span>
+<span class="p">$</span> <span class="c">cd hello &amp;&amp; fennec run</span></pre>
+          </div>
+          <div class="readout">
+            <div class="cap"><span>terminal · at first release</span><span>macOS · Linux</span></div>
             <pre class="term"><span class="p">$</span> <span class="c">curl -fsSL https://fennec-lang.dev/install.sh | sh</span>
 <span class="p">$</span> <span class="c">fennec new hello</span>
 <span class="p">$</span> <span class="c">cd hello &amp;&amp; fennec run</span></pre>
           </div>
           <div class="readout">
+            <div class="cap"><span>PowerShell · at first release</span><span>Windows</span></div>
+            <pre class="term"><span class="p">&gt;</span> <span class="c">irm https://fennec-lang.dev/install.ps1 | iex</span>
+<span class="p">&gt;</span> <span class="c">fennec new hello</span>
+<span class="p">&gt;</span> <span class="c">cd hello; fennec run</span></pre>
+          </div>
+          <div class="readout">
             <div class="cap"><span>kit.toml</span><span>the pin</span></div>
             <pre class="term">name = "hello"
 version = "0.1.0"
-<span class="hl">fennec = "0.4.2"</span></pre>
+<span class="hl">fennec = "0.0.1"</span></pre>
           </div>
-          <p class="note">There's no release yet. Until then, build it from source, with Rust installed: <code>git clone https://github.com/fennec-language/fennec &amp;&amp; cd fennec &amp;&amp; .github/scripts/install.sh</code></p>
         </div>
         <ul class="facts">
           <li><b>Pinned per project</b><span>The version in <code>kit.toml</code> is the one that runs, and only <code>fennec update</code> moves it.</span></li>
@@ -509,6 +530,17 @@ version = "0.1.0"
   .hero .lede b {
     color: #eceaf2;
     font-weight: 550;
+  }
+
+  .hero .today {
+    margin: 0.75rem 0 0;
+    font-size: 0.95rem;
+    color: #b6b1c4;
+    max-width: 34em;
+  }
+
+  .hero .today a {
+    color: #eceaf2;
   }
 
   .hero .button:not(.primary) {
@@ -1134,16 +1166,6 @@ version = "0.1.0"
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(0, 0.8fr);
     gap: 2rem;
-  }
-
-  .note {
-    margin: 0.25rem 0 0;
-    color: var(--muted);
-    font-size: 0.88rem;
-  }
-
-  .note code {
-    word-break: break-all;
   }
 
   .facts {

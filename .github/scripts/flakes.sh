@@ -87,8 +87,8 @@ tree_now() {
 
 # What main changed, between the commit that failed and this one, that could have fixed the
 # failure in LOG: the compiler and runtime crates, each failing test's own file, which is where
-# it panicked and the test file its first module is named for (`llvm::a_loop` is in
-# `crates/*/tests/llvm.rs`), and the code of that file's crate, which its tests run (#2535 fixed
+# it panicked and the test file or folder its first module is named for (`llvm::loops::a_loop` is in
+# `crates/*/tests/llvm.rs` or `crates/*/tests/llvm/`), and the code of that file's crate, which its tests run (#2535 fixed
 # `crates/fuzz/tests/kept.rs`'s tests in `crates/fuzz/src`). Prints each such path. It prints none when the commit that failed
 # can't be read, and the failure stays a flake, as before.
 touched_by_main() {
@@ -132,10 +132,19 @@ touched_by_main() {
 branch_now() {
   git rev-parse --abbrev-ref HEAD
 }
+# Empty when the commits can't be read, which matches nothing. Through a pipe, a `git log` that
+# failed hashed nothing, the same on every branch, and a failure the branch had since fixed was
+# taken for a flake.
 own_now() {
-  local base=origin/main
+  local base=origin/main commits
   git rev-parse --verify --quiet "$base" > /dev/null || base=main
-  git log --no-merges --format=%H "$base..HEAD" | git hash-object --stdin
+  commits=$(git log --no-merges --format=%H "$base..HEAD") || return 1
+  # Hashed as they were through the pipe: a line each, or nothing.
+  if [ -n "$commits" ]; then
+    git hash-object --stdin <<< "$commits"
+  else
+    git hash-object --stdin < /dev/null
+  fi
 }
 
 case "${1:-}" in
@@ -148,7 +157,7 @@ case "${1:-}" in
       echo "step: $step"
       echo "commit: $(git rev-parse HEAD)"
       echo "branch: $(branch_now)"
-      echo "own: $(own_now)"
+      echo "own: $(own_now || true)"
       echo "failed at: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
       echo "load: $(load)"
       echo "---"
@@ -162,7 +171,7 @@ case "${1:-}" in
     # changed, not shown to be a flake, and goes; one from another branch stays for that branch.
     tree=$(tree_now) || exit 1
     branch=$(branch_now)
-    own=$(own_now)
+    own=$(own_now) || { own=""; echo "flakes: this branch's own commits couldn't be read, so a failure kept from another of its gates isn't matched to this one" >&2; }
     passed_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
     [ -d "$pending" ] || exit 0
     for kept in "$pending"/*/*; do
@@ -173,10 +182,10 @@ case "${1:-}" in
       main_moved=false
       if [ "$failed_tree" = "$tree" ]; then
         shown_tree=$tree
-      elif [ -n "$kept_branch" ] && [ "$kept_branch" = "$branch" ] && [ "$kept_own" = "$own" ]; then
+      elif [ -n "$kept_branch" ] && [ "$kept_branch" = "$branch" ] && [ -n "$own" ] && [ "$kept_own" = "$own" ]; then
         shown_tree="$failed_tree, passed on $tree with only main moved"
         main_moved=true
-      elif [ -n "$kept_branch" ] && [ "$kept_branch" = "$branch" ]; then
+      elif [ -n "$kept_branch" ] && [ "$kept_branch" = "$branch" ] && [ -n "$own" ]; then
         rm -f "$kept"
         rmdir "$(dirname "$kept")" 2> /dev/null
         continue

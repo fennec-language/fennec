@@ -1361,8 +1361,8 @@ fn a_line_past_the_room_its_given_is_refused_holding_little_of_it() {
 fn a_line_with_no_carriage_return_fails_when_one_is_asked_for() {
     let conn = conn_sent(b"good\r\nbad\nlast".to_vec());
     let wait = Some(Duration::from_secs(10));
-    assert_eq!(conn.read_line_crlf(wait, true), Ok(Some(b"good".to_vec())));
-    let read = conn.read_line_crlf(wait, true);
+    assert_eq!(conn.read_line_within(wait, true, 1024), Ok(Some(b"good".to_vec())));
+    let read = conn.read_line_within(wait, true, 1024);
     assert!(matches!(&read, Err(Failure::Other(why)) if why.contains("carriage return")), "{read:?}");
 }
 
@@ -1378,15 +1378,15 @@ fn a_message_counts_its_bytes_from_its_first_and_a_write_starts_the_count_again(
     let conn = Conn::new(accepted(&listener));
     let wait = Some(Duration::from_secs(10));
     client.write_all(b"first\r\n").unwrap();
-    assert_eq!(conn.read_line_crlf(wait, true), Ok(Some(b"first".to_vec())));
+    assert_eq!(conn.read_line_within(wait, true, 1024), Ok(Some(b"first".to_vec())));
     client.write_all(b"second\r\n").unwrap();
-    assert_eq!(conn.read_line_crlf(wait, true), Ok(Some(b"second".to_vec())));
+    assert_eq!(conn.read_line_within(wait, true, 1024), Ok(Some(b"second".to_vec())));
     assert_eq!(conn.arrived.load(Ordering::Relaxed), 15);
     conn.write(b"ok\r\n").unwrap();
     let mut back = [0_u8; 4];
     client.read_exact(&mut back).unwrap();
     client.write_all(b"next\r\n").unwrap();
-    assert_eq!(conn.read_line_crlf(wait, true), Ok(Some(b"next".to_vec())));
+    assert_eq!(conn.read_line_within(wait, true, 1024), Ok(Some(b"next".to_vec())));
     assert_eq!(conn.arrived.load(Ordering::Relaxed), 6);
 }
 

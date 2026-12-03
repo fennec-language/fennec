@@ -1175,7 +1175,7 @@ mod tests {
 
     /// Std's private `int` fields with no default that aren't handles: plain numbers std's own code
     /// sets, which a value made from text may hold.
-    const PLAIN_PRIVATE_INTS: [&str; 2] = ["_label", "_width"];
+    const PLAIN_PRIVATE_INTS: [&str; 3] = ["_height", "_label", "_width"];
 
     /// A handle is an `int` the runtime gave, kept in a private field with no default, so every
     /// such field in std is marked `@handle` or named here as a plain number. A new type holding

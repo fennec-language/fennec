@@ -724,21 +724,36 @@ fn parameters_named_only_for_their_place_stay_positional() {
     assert_eq!(rules(&format!("{defs}def main():\n    at(1, 2)\n")), ["positional-arguments"]);
 }
 
+/// Three or more arguments need names only where two neighbors take the same type: how many there
+/// are no longer counts (decided 2026-11-29, fennec#2796).
 #[test]
-fn three_arguments_of_types_that_cant_be_swapped_stay_positional() {
+fn three_arguments_need_names_only_beside_one_of_their_type() {
     let types = "struct World:\n    size: int\n\nstruct Board:\n    wide: int\n\n\
         interface Named:\n    def name(self) -> str\n\ntype Meters = int\n\n";
     let program = |def: &str, call: &str| format!("{types}{def}\n    pass\n\ndef main():\n    {call}\n");
-    let report = "def report(out: Stdout, world: World, board: Board):";
-    assert_eq!(rules(&program(report, "report(stdout, world, board)")), NONE);
+    let twice = "def report(out: Stdout, world: World, again: World):";
+    assert_eq!(rules(&program(twice, "report(stdout, world, other)")), ["positional-arguments"]);
     for (def, call) in [
-        ("def report(out: Stdout, world: World, again: World):", "report(stdout, world, other)"),
+        ("def report(out: Stdout, world: World, board: Board):", "report(stdout, world, board)"),
         ("def place[T](at: T, x: int, label: str):", "place(1, 2, \"a\")"),
         ("def place(at: Named, x: World, label: str):", "place(world, world, \"a\")"),
         ("def place(at: Meters, x: int, label: str):", "place(1, 2, \"a\")"),
         ("def place(at: int?, x: int, label: str):", "place(1, 2, \"a\")"),
     ] {
-        assert_eq!(rules(&program(def, call)), ["positional-arguments"], "{def}");
+        assert_eq!(rules(&program(def, call)), NONE, "{def}");
+    }
+}
+
+/// Neighbors each written as its own parameter's name say which is which already, as in
+/// `spawn(count, seed)`. Anything else beside one of the same type still needs a name.
+#[test]
+fn arguments_named_as_their_parameters_stay_positional() {
+    let program = |call: &str| {
+        format!("def spawn(count: int, seed: int, label: str):\n    pass\n\ndef main():\n    {call}\n")
+    };
+    assert_eq!(rules(&program("spawn(count, seed, \"a\")")), NONE);
+    for call in ["spawn(seed, count, \"a\")", "spawn(count, other, \"a\")", "spawn(total, seed, \"a\")"] {
+        assert_eq!(rules(&program(call)), ["positional-arguments"], "{call}");
     }
 }
 

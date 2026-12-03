@@ -160,6 +160,16 @@ fennec-syntax = { path = "crates/syntax" }
 debug = false
 opt-level = 1
 
+# The runtime library's own crate is built whole every time, never in part. An edit to any file
+# under `crates/`, a test's too, changes the build stamped in it (see `crates/runtime/build.rs`) and
+# nothing else of it, and a build that kept the rest of its objects has left them using
+# `….llvm.<number>` names, for functions of `fennec-rt` inlined across its parts, that the part built
+# again no longer defines: #2848's gate linked one missing 65. Built whole, a hello world built
+# against it is the same size and it takes about as long. `CI` and `CARGO_INCREMENTAL` each choose
+# for every crate at once, over this, so the gate builds the runtime without them (see `gate.sh`).
+[profile.dev.package.fennec-runtime]
+incremental = false
+
 [profile.release]
 lto = true
 codegen-units = 1

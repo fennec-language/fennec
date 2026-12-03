@@ -3888,6 +3888,30 @@ fn new_makes_a_kit_that_runs_and_passes_its_tests() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// A kit can't be named `src`: its code is in its folder `src`, where `fennec build` would write
+/// the program named after the kit, and the `.gitignore` `new` writes, naming the program, would
+/// leave the code out of git. `new` and `init` both refuse it, saying why, and write nothing (#3004).
+#[test]
+fn new_and_init_refuse_src_as_a_kits_name() {
+    let dir = scratch("new-src").unwrap();
+    let made = fennec_in(&dir, &["new", "src"], "").unwrap();
+    let said = text(&made.stderr);
+    assert_eq!(made.status.code(), Some(1), "{said}");
+    assert!(said.contains("`src` can't name a kit: a kit's code is in its folder `src`"), "{said}");
+    assert!(!dir.join("src").exists(), "nothing's made");
+    let folder = dir.join("Src");
+    std::fs::create_dir_all(&folder).unwrap();
+    let made = fennec_in(&folder, &["init"], "").unwrap();
+    let said = text(&made.stderr);
+    assert_eq!(made.status.code(), Some(1), "{said}");
+    assert!(
+        said.contains("the folder `Src` can't name a kit: a kit's code is in its folder `src`"),
+        "{said}"
+    );
+    assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 0, "nothing's written");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// A build the launcher runs as `dev`, linked from a checkout, makes kits that ask for `dev`, as
 /// there's no release of its version to run. Linked by another name, it asks for its version.
 #[test]

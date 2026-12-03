@@ -203,7 +203,9 @@ fn kit_toml_says_what_is_wrong_with_a_dependency() {
 /// A line in the wrong place in kit.toml is told where it goes, not that it asks the Den for a
 /// version: one of kit.toml's own keys below `[dependencies]`, where anything added at the end of
 /// the file lands; a dependency broken over lines, once, with its other lines let be; a
-/// `[dependencies.http]` table, as Cargo writes one; and a dependency's key on a line of its own.
+/// `[dependencies.http]` table, as Cargo writes one, once, with every line up to the next table let
+/// be, Cargo's `version` and `tag` and a dependency TOML reads as the table's key among them; and a
+/// dependency's key on a line of its own.
 /// A `tag`, `branch`, `rev` or `version`, as Cargo and Go pin one, is told a dependency is pinned
 /// to a commit, and how to find it (#3004).
 #[test]
@@ -253,6 +255,28 @@ fn kit_toml_says_where_a_line_in_the_wrong_place_goes() {
     assert!(
         help.starts_with("a dependency is written on one line under `[dependencies]`: `http = {"),
         "{help}"
+    );
+    // Whatever Cargo writes in the table is let be: the table's one message says what to do.
+    for lines in [
+        "version = \"1.0\"\n".to_owned(),
+        format!("git = \"{url}\"\ntag = \"v1.0\"\nfeatures = [\n    \"tls\",\n]\n"),
+        format!("git = \"{url}\"\ncommit = \"{commit}\"\n\nlasers = {{ path = \"../lasers\" }}\n"),
+    ] {
+        let (message, _) = one(&format!("[dependencies.http]\n{lines}"));
+        assert_eq!(message, "kit.toml has no table `[dependencies.http]`", "{lines}");
+    }
+    // Each table is told once, and a line after `[dependencies]` is read again.
+    let tables = said(
+        "[dependencies.http]\nversion = \"1.0\"\n[dependencies.json]\nversion = \"2.0\"\n[dependencies]\nlasers = \"1.0.0\"\n",
+    );
+    let messages: Vec<&str> = tables.iter().map(|(message, _)| message.as_str()).collect();
+    assert_eq!(
+        messages,
+        [
+            "kit.toml has no table `[dependencies.http]`",
+            "kit.toml has no table `[dependencies.json]`",
+            "`lasers` asks for a version from the Den, which isn't built yet"
+        ]
     );
     assert_eq!(one("[package]\n").1, "the only table so far is `[dependencies]`");
     let (message, help) = one(&format!("[dependencies]\ngit = \"{url}\"\n"));

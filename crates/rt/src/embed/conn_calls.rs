@@ -226,8 +226,8 @@ pub extern "C" fn conn_write_parts(
     word_for(answer, |()| 0)
 }
 
-/// `fennec_conn_reads_within(conn, after_ns)`: `conn._reads_within(after)`, after which the rest of
-/// a request has to come within `after` of now. Gives back 0.
+/// `fennec_conn_reads_within(conn, after_ns)`: `conn._reads_within(after)`, after which the next
+/// request has to come within `after` of its first byte. Gives back 0.
 pub extern "C" fn conn_reads_within(handle: i64, after_ns: i64) -> i64 {
     let call = Call::new("_reads_within", NO_TIMEOUT, (0, 0));
     let after = nanos(after_ns);

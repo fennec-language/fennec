@@ -51,7 +51,7 @@ pub mod notes;
 pub mod numbers;
 pub mod objects;
 pub mod parallel;
-pub(crate) use parallel::{stress_asked, workers_wanted};
+pub(crate) use parallel::{MOST_WORKERS, stress_asked, workers_wanted};
 mod plans;
 pub mod regex;
 pub mod report;

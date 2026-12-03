@@ -1,0 +1,7 @@
+error: `Stderr` has no method `print`
+ --> examples/errors/stderr_print.fen:2:5
+  |
+2 |     stderr.print("something went wrong")
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  |
+  = help: `Stderr` writes a line with `write_line`, which can fail: `stderr.write_line(...)?`, from a function that says `fails IoError`

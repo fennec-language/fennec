@@ -252,6 +252,131 @@ fn a_log_without_its_mark_isnt_a_recording() {
     assert_eq!(entries_start(&log), None, "its header runs past its end");
 }
 
+/// A recording's worker count is from 1 to the most the runtime makes, as its recorder held it. Any
+/// other is damaged, rather than a replay starting that many workers: a count in the billions
+/// stopped it as it started its pool.
+#[test]
+fn a_recorded_worker_count_outside_what_the_runtime_makes_is_damaged() {
+    let workers_of = |workers: u64| {
+        let mut log = MAGIC.to_vec();
+        log.extend(3_u32.to_le_bytes());
+        log.extend(b"run");
+        log.extend(entry("", WORKERS, &workers.to_le_bytes()));
+        log.extend(entry("", END, &[]));
+        player_of(&log).map(|player| player.workers)
+    };
+    let most = crate::embed::MOST_WORKERS;
+    assert_eq!(workers_of(1), Some(Some(1)));
+    assert_eq!(workers_of(u64::try_from(most).unwrap()), Some(Some(most)));
+    for damaged in [0, u64::try_from(most).unwrap() + 1, 20_000, u64::MAX] {
+        assert!(workers_of(damaged).is_none(), "{damaged} workers read as a recording");
+    }
+}
+
+/// A folder of the recordings `name`'s test makes, empty.
+fn recordings(name: &str) -> std::path::PathBuf {
+    let folder = std::env::temp_dir().join(format!("fennec-recordings-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(&folder).unwrap();
+    folder
+}
+
+/// A recording's header is read on its own, and one longer than a recording writes is refused, as
+/// `start_log` refuses to write it: before, the whole file was read to get it.
+#[test]
+fn only_a_recordings_header_is_read_for_it_and_one_too_long_is_refused() {
+    let folder = recordings("header");
+    let log = folder.join("run.log");
+    start_log(&log, b"native\0run.fen\0an argument").unwrap();
+    std::fs::OpenOptions::new().append(true).open(&log).unwrap().write_all(&entry("", END, &[])).unwrap();
+    assert_eq!(header_of(&log).unwrap(), b"native\0run.fen\0an argument");
+    let longest = vec![b'a'; MOST_HEADER];
+    start_log(&log, &longest).unwrap();
+    assert_eq!(header_of(&log).unwrap(), longest);
+    let why = start_log(&log, &vec![b'a'; MOST_HEADER + 1]).unwrap_err().to_string();
+    assert!(why.contains("more than the 4 MiB a recording holds"), "{why}");
+    // Written as no recording writes it.
+    let mut too_long = MAGIC.to_vec();
+    too_long.extend(u32::try_from(MOST_HEADER + 1).unwrap().to_le_bytes());
+    too_long.extend(vec![b'a'; MOST_HEADER + 1]);
+    std::fs::write(&log, &too_long).unwrap();
+    assert_eq!(header_of(&log).unwrap_err().to_string(), "this isn't a recording");
+    assert!(playing(&log).is_err(), "a header too long to be one replayed");
+    std::fs::remove_dir_all(&folder).unwrap();
+}
+
+/// Only a regular file is a recording: a device that never ends, through a link or not, and a pipe
+/// are refused as they're opened. Before, the device was read until memory ran out and the pipe
+/// waited on for good.
+#[cfg(unix)]
+#[test]
+fn a_recording_that_isnt_a_file_is_refused_before_its_read() {
+    let folder = recordings("not-a-file");
+    let device = folder.join("device.log");
+    std::os::unix::fs::symlink("/dev/zero", &device).unwrap();
+    let pipe = folder.join("pipe.log");
+    let made = std::process::Command::new("mkfifo").arg(&pipe).status().unwrap();
+    assert!(made.success());
+    for path in [Path::new("/dev/zero"), &device, &pipe, &folder] {
+        let why = header_of(path).unwrap_err().to_string();
+        assert_eq!(why, "it isn't a file, and a recording is one", "{}", path.display());
+        let Err(why) = playing(path) else { panic!("{} replayed", path.display()) };
+        assert_eq!(why.to_string(), "it isn't a file, and a recording is one", "{}", path.display());
+    }
+    std::fs::remove_dir_all(&folder).unwrap();
+}
+
+/// A recording bigger than the most one may be is refused as it's opened, not read whole first. The
+/// file is sparse, so it takes no room on the disk.
+#[cfg(unix)]
+#[test]
+fn a_recording_past_the_most_one_may_be_is_refused_before_its_read() {
+    let folder = recordings("too-big");
+    let log = folder.join("run.log");
+    start_log(&log, b"native\0run.fen").unwrap();
+    std::fs::OpenOptions::new().write(true).open(&log).unwrap().set_len(MOST_RECORDING + 1).unwrap();
+    let Err(why) = playing(&log) else { panic!("replayed") };
+    assert_eq!(why.to_string(), "it's more than the 4 GiB a recording may be");
+    assert_eq!(header_of(&log).unwrap_err().to_string(), "it's more than the 4 GiB a recording may be");
+    std::fs::remove_dir_all(&folder).unwrap();
+}
+
+/// `FENNEC_RECORD` records only into a log `start_log` began, that is this user's alone: not through
+/// a link, nor into a file others may read, nor one that isn't a log. Before, any file there was
+/// appended to, so whoever could set the variable and make a file was given what the run read.
+#[cfg(unix)]
+#[test]
+fn a_run_records_only_into_its_owners_own_log() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let folder = recordings("owners");
+    let log = folder.join("run.log");
+    start_log(&log, b"native\0run.fen").unwrap();
+    assert!(matches!(recording(&log), Ok(Mode::Record(_))));
+    let link = folder.join("link.log");
+    std::os::unix::fs::symlink(&log, &link).unwrap();
+    let refused = |path: &Path| match recording(path) {
+        Ok(_) => panic!("{} recorded into", path.display()),
+        Err(why) => why.to_string(),
+    };
+    assert_eq!(refused(&link), "it's a link, and a recording isn't written through one");
+    // `start_log` doesn't follow one either, and leaves what it leads to as it was.
+    let before = std::fs::read(&log).unwrap();
+    assert_eq!(
+        start_log(&link, b"native\0other.fen").unwrap_err().to_string(),
+        "it's a link, and a recording isn't written through one"
+    );
+    assert_eq!(std::fs::read(&log).unwrap(), before);
+    std::fs::set_permissions(&log, std::fs::Permissions::from_mode(0o644)).unwrap();
+    assert_eq!(refused(&log), "others may read it or change it, and a recording is its owner's alone");
+    let other = folder.join("other.log");
+    std::fs::write(&other, b"").unwrap();
+    std::fs::set_permissions(&other, std::fs::Permissions::from_mode(0o600)).unwrap();
+    assert_eq!(refused(&other), "`fennec run --record` didn't start it");
+    std::fs::write(&other, b"FENREPL2 an older one").unwrap();
+    assert_eq!(refused(&other), "`fennec run --record` didn't start it");
+    std::fs::remove_dir_all(&folder).unwrap();
+}
+
 /// Whether a task in `tasks_take_their_turns_at_a_place_in_the_recorded_order` has had to wait for
 /// its turn.
 static WAITED: AtomicBool = AtomicBool::new(false);

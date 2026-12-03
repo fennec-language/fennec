@@ -1,10 +1,12 @@
-//! A test oracle for Fennec: it runs a program a second, independent way, by walking its syntax
-//! tree with plain Rust values, so a difference from the compiled program exposes a bug in the
-//! compiler or the runtime. It's never part of `fennec` itself and never runs a user's program:
-//! see the README.
+//! A test oracle for Fennec: it runs a program a second way, by walking its syntax tree with plain
+//! Rust values, so a difference from the compiled program exposes a bug in the compiler or the
+//! runtime. It's never part of `fennec` itself and never runs a user's program: see the README.
 //!
-//! It shares the parser and the checker with the compiler, and nothing after them. Anything it
-//! doesn't model, it refuses as unsupported rather than guess.
+//! It takes three things from the compiler: the parser, the checker's types (and its word on
+//! whether a program is valid), and the standard library's Fennec source, which it runs as the
+//! compiler builds it. A bug in one of those is the same on both sides, so no comparison shows
+//! it. Everything else is modeled here on its own. Anything it doesn't model, it refuses as
+//! unsupported rather than guess.
 
 mod base64;
 mod interp;

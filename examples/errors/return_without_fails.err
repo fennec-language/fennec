@@ -1,0 +1,7 @@
+error: this can fail, but `port_of` doesn't say it `fails`
+ --> examples/errors/return_without_fails.fen:2:12
+  |
+2 |     return int.parse(text)
+  |            ^^^^^^^^^^^^^^^
+  |
+  = help: `int.parse(text)` can fail with `InvalidValue`: write `int.parse(text)?` and add `fails InvalidValue` after `port_of`'s return type, or handle it with `except`

@@ -2115,6 +2115,36 @@ fn the_guides_samples_compile_and_its_kit_passes_its_tests() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// Each `kit.toml` the guide shows reads as one, with every dependency it lists taken: a whole
+/// file as it is, and a `[dependencies]` table below a kit's own three keys. A sample a reader
+/// copies that kit.toml refuses, as a short `commit = "..."`, fails here.
+#[test]
+fn the_guides_kit_toml_samples_read() {
+    let guide = std::fs::read_to_string(repo().join("docs/guide.md")).unwrap();
+    let mut lines = guide.lines().enumerate();
+    let mut read = 0;
+    while let Some((at, line)) = lines.next() {
+        if line != "```toml" {
+            continue;
+        }
+        let sample: Vec<&str> =
+            lines.by_ref().map(|(_, line)| line).take_while(|line| !line.starts_with("```")).collect();
+        let sample = sample.join("\n") + "\n";
+        let whole = if sample.starts_with("name = ") {
+            sample.clone()
+        } else {
+            format!("name = \"hoard\"\nversion = \"0.1.0\"\nfennec = \"0.0.1\"\n\n{sample}")
+        };
+        let manifest = fennec_kit::Manifest::parse(&whole);
+        assert!(manifest.is_ok(), "the guide's kit.toml at line {} doesn't read: {manifest:?}", at + 2);
+        let listed = sample.lines().filter(|line| line.contains(" = {") && !line.starts_with('#')).count();
+        let taken = manifest.map(|manifest| manifest.dependencies.len()).unwrap_or_default();
+        assert_eq!(taken, listed, "the guide's kit.toml at line {}", at + 2);
+        read += 1;
+    }
+    assert!(read >= 2, "found only {read} kit.toml samples in the guide");
+}
+
 /// Every Fennec program a script, a workflow or a tool runs is a file of its own, checked here
 /// against the language as it is now: `.github/programs`, with its kits checked as kits, and the AI
 /// test's reference answers in `tools/ai-test/answers`. Written inline, the release dry run's

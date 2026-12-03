@@ -109,7 +109,7 @@ impl Interp {
             },
             None => 16,
         };
-        self.launch_beside(task, (inbox.then_some(size), names), body, call.span)
+        self.launch_beside(task, (inbox.then_some(size), names), body)
     }
 
     /// A method of an end of a task's channel: `send` on the block's, `receive` on the task's.

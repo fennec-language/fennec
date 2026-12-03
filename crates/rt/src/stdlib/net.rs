@@ -1265,7 +1265,7 @@ pub(crate) const SERVED_LINE_BYTES: usize = 64 * 1024;
 /// How long a read on a connection a server took waits for something to come when it's given no
 /// `timeout=`: a client that goes quiet can't hold its connection, and what's serving it, for good.
 /// A client's connection waits as long as it takes.
-pub(crate) const SERVED_READ_WAIT: Duration = Duration::from_secs(5 * 60);
+pub(crate) const SERVED_READ_WAIT: Duration = Duration::from_mins(5);
 
 /// What a line too long to read fails with, the same words wherever it's read, naming the most
 /// it could hold.

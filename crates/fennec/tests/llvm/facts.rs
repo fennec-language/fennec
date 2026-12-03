@@ -31,7 +31,7 @@ def main(stdout: Stdout):
     )?;
     for (canary, said) in [
         (false, "error: the program stopped: index 3 is out of range for length 3"),
-        (true, "error: proof broken: index inside its list"),
+        (true, "error: the program stopped: proof broken: index inside its list"),
     ] {
         let mut command = crate::executables::fennec_command();
         command.args(["build", "--llvm"]).arg(&program).arg("-o").arg(&output);

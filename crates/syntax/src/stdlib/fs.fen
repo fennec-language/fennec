@@ -27,6 +27,139 @@ export struct Metadata:
 export struct Fs:
     _given: int
 
+    ## Whether anything is at `path`, a file or a folder. It fails, rather than say `False`, when
+    ## the path can't be looked at, as when a folder on the way can't be read.
+    ##
+    ## ```fennec
+    ## assert not fs.exists("notes.txt")?
+    ## fs.write_text("notes.txt", "milk")?
+    ## assert fs.exists("notes.txt")?
+    ## ```
+    @intrinsic
+    def exists(self, path: str) -> bool fails IoError
+
+    ## The whole file at `path` as text, which has to be UTF-8. Nothing there fails with
+    ## `IoError.NotFound`: `read_text_if_present` gives `None` for that instead.
+    ##
+    ## ```fennec
+    ## fs.write_text("notes.txt", "milk\neggs")?
+    ## assert fs.read_text("notes.txt")?.split("\n") == ["milk", "eggs"]
+    ## ```
+    @intrinsic
+    def read_text(self, path: str) -> str fails IoError
+
+    ## Puts `text` at `path`, in place of any file there, all at once: it's written into a file of
+    ## its own beside `path`, which then takes `path`'s place, so there's never half a file. It
+    ## waits for the disk unless `durable=False`, for a file that doesn't matter if the power goes.
+    ##
+    ## ```fennec
+    ## fs.write_text("level.txt", "3")?
+    ## fs.write_text("level.txt", "4", durable=False)?
+    ## assert fs.read_text("level.txt")? == "4"
+    ## ```
+    @intrinsic
+    def write_text(self, path: str, text: str, durable = True) fails IoError
+
+    ## The whole file at `path` as bytes.
+    ##
+    ## ```fennec
+    ## fs.write_bytes("blob", bytes([1, 2, 3]))?
+    ## assert fs.read_bytes("blob")? == bytes([1, 2, 3])
+    ## ```
+    @intrinsic
+    def read_bytes(self, path: str) -> bytes fails IoError
+
+    ## Puts `data` at `path`, in place of any file there, all at once, as `write_text` does.
+    ##
+    ## ```fennec
+    ## fs.write_bytes("blob", bytes([255, 0]))?
+    ## assert len(fs.read_bytes("blob")?) == 2
+    ## ```
+    @intrinsic
+    def write_bytes(self, path: str, data: bytes, durable = True) fails IoError
+
+    ## What's in the folder at `path`, each as a `Path` under it, sorted by name so every system
+    ## lists them in the same order. It doesn't go into folders: `walk` does.
+    ##
+    ## ```fennec
+    ## fs.make_dir("saves")?
+    ## fs.write_text("saves/b.txt", "b")?
+    ## fs.write_text("saves/a.txt", "a")?
+    ## assert [found.text for found in fs.list_dir("saves")?] == ["saves/a.txt", "saves/b.txt"]
+    ## ```
+    @intrinsic
+    def list_dir(self, path: str) -> list[Path] fails IoError
+
+    ## Every path under the folder at `path`, each folder's before what's in it, and the things in
+    ## a folder sorted by name. A link to a folder is listed but not gone into, so a loop of links
+    ## can't go on forever.
+    ##
+    ## ```fennec
+    ## fs.make_dir("saves/old")?
+    ## fs.write_text("saves/old/a.txt", "a")?
+    ## fs.write_text("saves/b.txt", "b")?
+    ## found = [path.text for path in fs.walk("saves")?]
+    ## assert found == ["saves/b.txt", "saves/old", "saves/old/a.txt"]
+    ## ```
+    @intrinsic
+    def walk(self, path: str) -> list[Path] fails IoError
+
+    ## Makes a folder at `path`, and any folders on the way to it. One that's already there is
+    ## fine.
+    ##
+    ## ```fennec
+    ## fs.make_dir("saves/2026/december")?
+    ## fs.make_dir("saves/2026/december")?
+    ## assert fs.metadata("saves/2026")?.is_dir
+    ## ```
+    @intrinsic
+    def make_dir(self, path: str) fails IoError
+
+    ## Removes the file at `path`, or the folder, which has to be empty. A link is removed, not
+    ## what it leads to.
+    ##
+    ## ```fennec
+    ## fs.write_text("old.txt", "gone soon")?
+    ## fs.remove("old.txt")?
+    ## assert not fs.exists("old.txt")?
+    ## ```
+    @intrinsic
+    def remove(self, path: str) fails IoError
+
+    ## What's at `path`: its size in bytes, and whether it's a file or a folder.
+    ##
+    ## ```fennec
+    ## fs.write_text("a.txt", "hello")?
+    ## assert fs.metadata("a.txt")?.size == 5
+    ## ```
+    @intrinsic
+    def metadata(self, path: str) -> Metadata fails IoError
+
+    ## An `Fs` that reaches only what's in the folder at `path`: given to code that should touch
+    ## nothing else. Paths are still written as before, `saves/a.txt`, and one outside fails with
+    ## `IoError.PermissionDenied`, saying why. Narrowing again only takes more away.
+    ##
+    ## ```fennec
+    ## fs.make_dir("saves")?
+    ## saves = fs.only("saves")
+    ## saves.write_text("saves/a.txt", "a")?
+    ## assert saves.write_text("notes.txt", "n") fails .PermissionDenied()
+    ## ```
+    @intrinsic
+    def only(self, path: str) -> Fs
+
+    ## An `Fs` that reads and never changes anything: writing, making a folder, removing and
+    ## creating a file fail with `IoError.PermissionDenied`, saying "this Fs only reads".
+    ##
+    ## ```fennec
+    ## fs.write_text("notes.txt", "kept")?
+    ## reader = fs.read_only()
+    ## assert reader.read_text("notes.txt")? == "kept"
+    ## assert reader.remove("notes.txt") fails .PermissionDenied()
+    ## ```
+    @intrinsic
+    def read_only(self) -> Fs
+
     ## A new file at `path` to write, in place of any file there, lent for a `with` block:
     ## `with fs.create("save.txt")? as file:`. What's written goes into a file of its own beside
     ## `path`, which takes `path`'s place when the block ends, and a failure then is the `with`

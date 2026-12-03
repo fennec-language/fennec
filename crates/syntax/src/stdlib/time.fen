@@ -578,3 +578,37 @@ extend Duration:
     ## ```
     def deserialize(ref src: Deserializer) -> Duration fails ParseError:
         return Duration(nanos=src.int()?)
+
+## The clock, given to `main` or a test, as `Fs` is: what reads the time and waits. A test's
+## `Clock` is a fake that stands still, but for sleeping, which moves it on at once.
+extend Clock:
+    ## The moment now, for measuring how long something took: subtract two `Instant`s for the
+    ## `Duration` between them. It only goes forward, whatever the system's clock is set to.
+    ##
+    ## ```fennec
+    ## start = clock.now()
+    ## clock.sleep(2s)
+    ## assert clock.now() - start == 2s
+    ## ```
+    @intrinsic
+    def now(self) -> Instant
+
+    ## The date and time now, as the system's clock says, in UTC.
+    ##
+    ## ```fennec
+    ## before = clock.time()
+    ## clock.sleep(1s)
+    ## assert clock.time() > before
+    ## ```
+    @intrinsic
+    def time(self) -> Time
+
+    ## Waits for `duration`. A task sleeping parks, so others run meanwhile.
+    ##
+    ## ```fennec
+    ## start = clock.now()
+    ## clock.sleep(10ms)
+    ## assert clock.now() - start == 10ms
+    ## ```
+    @intrinsic
+    def sleep(self, duration: Duration)

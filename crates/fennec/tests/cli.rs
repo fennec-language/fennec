@@ -1699,7 +1699,7 @@ fn the_references_are_written_and_a_stale_decision_fails() {
 
 /// The tour's samples that don't run yet, each by a line of it and the issue it waits on. Each is
 /// held to failing, so one that starts running is taken off.
-const TOUR_SAMPLES_WAITING: &[(&str, u32)] = &[(r#"scores.get("red").get("vex") else 0"#, 2913)];
+const TOUR_SAMPLES_WAITING: &[(&str, u32)] = &[];
 
 /// The tour says every sample not marked planned compiles, so each one is checked as it's shown,
 /// in the formatter's style. Where LLVM is here each is run too, as a reader would: one with a
@@ -3888,6 +3888,30 @@ fn new_makes_a_kit_that_runs_and_passes_its_tests() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// A kit can't be named `src`: its code is in its folder `src`, where `fennec build` would write
+/// the program named after the kit, and the `.gitignore` `new` writes, naming the program, would
+/// leave the code out of git. `new` and `init` both refuse it, saying why, and write nothing (#3004).
+#[test]
+fn new_and_init_refuse_src_as_a_kits_name() {
+    let dir = scratch("new-src").unwrap();
+    let made = fennec_in(&dir, &["new", "src"], "").unwrap();
+    let said = text(&made.stderr);
+    assert_eq!(made.status.code(), Some(1), "{said}");
+    assert!(said.contains("`src` can't name a kit: a kit's code is in its folder `src`"), "{said}");
+    assert!(!dir.join("src").exists(), "nothing's made");
+    let folder = dir.join("Src");
+    std::fs::create_dir_all(&folder).unwrap();
+    let made = fennec_in(&folder, &["init"], "").unwrap();
+    let said = text(&made.stderr);
+    assert_eq!(made.status.code(), Some(1), "{said}");
+    assert!(
+        said.contains("the folder `Src` can't name a kit: a kit's code is in its folder `src`"),
+        "{said}"
+    );
+    assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 0, "nothing's written");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// A build the launcher runs as `dev`, linked from a checkout, makes kits that ask for `dev`, as
 /// there's no release of its version to run. Linked by another name, it asks for its version.
 #[test]
@@ -4790,6 +4814,36 @@ fn a_fennec_folder_in_the_temp_folder_starts_no_daemon() {
     assert!(started.status.success(), "{}", text(&started.stderr));
     let status = text(&with_daemon(&kit, &home, DAEMON_IDLE, &["daemon", "status"]).unwrap().stdout);
     assert!(status.starts_with("running:"), "{status}");
+    with_daemon(&kit, &home, DAEMON_IDLE, &["daemon", "stop"]).unwrap();
+    assert!(stops(&kit, &home), "the daemon didn't stop");
+}
+
+/// The build daemon serves every later build, so a program nested a million deep, which ran the
+/// parser out of stack, gets the error and leaves it serving: the next build runs in it.
+#[cfg(unix)]
+#[test]
+fn a_program_nested_too_deep_leaves_the_build_daemon_serving() {
+    let (_folder, kit, home) = small_kit("nested-daemon").unwrap();
+    let _stopped = DaemonsStopped { home: &home };
+    let manifest =
+        format!("name = \"demo\"\nversion = \"0.1.0\"\nfennec = \"{}\"\n", env!("CARGO_PKG_VERSION"));
+    std::fs::write(kit.join("kit.toml"), manifest).unwrap();
+    let main = kit.join("src/main.fen");
+    let deep = format!(
+        "def main(stdout: Stdout):\n    stdout.print({}1{})\n",
+        "(".repeat(1_000_000),
+        ")".repeat(1_000_000)
+    );
+    std::fs::write(&main, deep).unwrap();
+    let refused = with_daemon(&kit, &home, DAEMON_IDLE, &["run"]).unwrap();
+    assert!(refused.status.code().is_some_and(|code| code != 0), "{}", text(&refused.stderr));
+    assert!(text(&refused.stderr).contains("this nests more than 1000 deep"), "{}", text(&refused.stderr));
+    std::fs::write(&main, "def main(stdout: Stdout):\n    stdout.print(1)\n").unwrap();
+    let ran = with_daemon(&kit, &home, DAEMON_IDLE, &["run"]).unwrap();
+    assert!(ran.status.success(), "{}", text(&ran.stderr));
+    assert_eq!(text(&ran.stdout), "1\n");
+    let status = text(&with_daemon(&kit, &home, DAEMON_IDLE, &["daemon", "status"]).unwrap().stdout);
+    assert!(status.contains("2 requests served"), "both builds didn't run in one daemon: {status}");
     with_daemon(&kit, &home, DAEMON_IDLE, &["daemon", "stop"]).unwrap();
     assert!(stops(&kit, &home), "the daemon didn't stop");
 }

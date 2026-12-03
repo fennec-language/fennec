@@ -225,6 +225,9 @@ fn strs(machine: &mut Machine<'_>, name: &str, args: &[Value]) -> Ran<Called> {
         ("str.strip", []) => Value::str(text.trim()),
         ("str.lstrip", []) => Value::str(text.trim_start()),
         ("str.rstrip", []) => Value::str(text.trim_end()),
+        ("str.strip", [Value::Str(chars)]) => Value::str(text.trim_matches(|c| chars.contains(c))),
+        ("str.lstrip", [Value::Str(chars)]) => Value::str(text.trim_start_matches(|c| chars.contains(c))),
+        ("str.rstrip", [Value::Str(chars)]) => Value::str(text.trim_end_matches(|c| chars.contains(c))),
         ("str.contains", [Value::Str(part)]) => Value::Bool(text.contains(part.as_ref())),
         ("str.startswith" | "str.starts_with", [Value::Str(part)]) => {
             Value::Bool(text.starts_with(part.as_ref()))

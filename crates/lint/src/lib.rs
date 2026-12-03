@@ -64,8 +64,8 @@ impl Lint {
 }
 
 /// Each call whose positional arguments are easy to get backwards, which is a compile error
-/// rather than a lint: a bare `True` or `False`, neighbors of one type, or three or more that
-/// could swap unnoticed. Each says which names to write, and its fix writes them.
+/// rather than a lint: a bare `True` or `False`, or neighbors of one type. Each says which names
+/// to write, and its fix writes them.
 #[must_use]
 pub fn positional_arguments(module: &Module, sources: &Sources) -> Vec<Lint> {
     calls::of(module, sources)

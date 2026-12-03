@@ -25,7 +25,7 @@ mod sshsig;
 mod trust;
 
 pub use private::{Refused, private_folder};
-pub use trust::{kit_root, trusted, write_kit_file};
+pub use trust::{kit_root, program_trusted, trusted, write_kit_file};
 
 use std::fmt::Write as _;
 

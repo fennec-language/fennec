@@ -13,15 +13,36 @@ pub(super) fn fennec(args: &[&str], home: &Path) -> std::io::Result<Output> {
 /// isn't under way, which would go past its time limit, as in `executables.rs`. Where
 /// `FENNEC_EXPECT_LLVM` is set, as CI's Linux and Windows test jobs set it, LLVM is the backend
 /// that has to work, so what's missing fails the test rather than skipping it.
+///
+/// While coverage is measured (`FENNEC_COVERAGE`), it's false, and nothing's built for it, not
+/// even the runtime library: see `fennec_llvm::coverage_passes_over`.
 pub(crate) fn ready() -> bool {
-    let tools = fennec_llvm::Tools::find();
-    let runtime = runtime_built();
-    if llvm_expected() {
-        let missing = tools.as_ref().err().map_or("", String::as_str);
-        assert!(tools.is_ok(), "FENNEC_EXPECT_LLVM is set, but {missing}");
-        assert!(runtime, "FENNEC_EXPECT_LLVM is set, but the runtime library didn't build");
+    if !coverage_lets_build() {
+        return false;
     }
-    tools.is_ok() && runtime
+    let tools = fennec_llvm::Tools::find();
+    if let Err(missing) = &tools {
+        assert!(!llvm_expected(), "FENNEC_EXPECT_LLVM is set, but {missing}");
+        return false;
+    }
+    let runtime = runtime_built();
+    assert!(runtime || !llvm_expected(), "FENNEC_EXPECT_LLVM is set, but the runtime library didn't build");
+    runtime
+}
+
+/// As [`ready`], for a program run with the runtime library with threads: false where that isn't
+/// built, or while coverage is measured.
+pub(crate) fn ready_with_threads() -> bool {
+    coverage_lets_build() && crate::executables::threads_runtime_built()
+}
+
+/// Whether a test may build natively for coverage's sake: false while coverage is measured, when
+/// `fennec_llvm::coverage_passes_over` says why and counts it, and where `FENNEC_EXPECT_LLVM` is
+/// set too, the test fails, as a plain job must build it.
+pub(crate) fn coverage_lets_build() -> bool {
+    let Some(why) = fennec_llvm::coverage_passes_over() else { return true };
+    assert!(!llvm_expected(), "FENNEC_EXPECT_LLVM is set, but {why}");
+    false
 }
 
 /// Whether `FENNEC_EXPECT_LLVM` says LLVM is the backend that has to work here, as CI's Linux and

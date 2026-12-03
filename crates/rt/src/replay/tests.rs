@@ -142,6 +142,33 @@ fn a_log_from_before_stops_were_recorded_still_reads() {
     assert!(!alone.has_tasks());
 }
 
+/// A recorded value with more items than `MOST_ITEMS` reads as damaged, rather than a replay
+/// holding a `Value` for each of the bytes it's given. Before, every item was read.
+#[test]
+fn a_recorded_value_with_more_items_than_the_most_reads_as_damaged() {
+    let units = |count: usize| {
+        let mut payload = vec![tag::LIST];
+        payload.extend(u32::try_from(count).unwrap().to_le_bytes());
+        payload.resize(payload.len() + count, tag::UNIT);
+        payload
+    };
+    assert!(decode_result(&units(1_000), Span::default()).is_some());
+    assert!(decode_result(&units(MOST_ITEMS + 1), Span::default()).is_none());
+}
+
+/// A recorded burst of standard output or error is a task's write and its length: one that isn't
+/// is damaged, rather than holding every task's output to the end of the replay. Before, it read.
+#[test]
+fn a_recorded_burst_that_isnt_a_tasks_write_and_its_length_is_damaged() {
+    let length = 5_u64.to_le_bytes();
+    assert!(player_of(&log_of(&[("out", "0 write", &length), ("err", "0.1 write", &length)])).is_some());
+    for (place, call, payload) in
+        [("out", "0 write", &length[..7]), ("out", "0 print", &length[..]), ("err", "0.1", &length[..])]
+    {
+        assert!(player_of(&log_of(&[(place, call, payload)])).is_none(), "{place} {call} read");
+    }
+}
+
 /// A recorded dict or set that repeats a key reads as damaged: no run records one, and written to a
 /// native dict it'd hold the key twice. Before, it was read as it was.
 #[test]
@@ -428,6 +455,32 @@ fn a_run_records_only_into_its_owners_own_log() {
     assert_eq!(refused(&other), "`fennec run --record` didn't start it");
     std::fs::write(&other, b"FENREPL2 an older one").unwrap();
     assert_eq!(refused(&other), "`fennec run --record` didn't start it");
+    std::fs::remove_dir_all(&folder).unwrap();
+}
+
+/// `start_log` starts a log only in a file of the caller's own. Root may open anyone's file, so
+/// before, a root run wrote its path and arguments into one another user had made at the path, and
+/// made it private, which left it that user's. Here the caller is someone else than the file's
+/// owner, as only root could be for real, and the file is left as it was, not emptied first.
+#[cfg(unix)]
+#[test]
+fn a_log_is_started_only_in_a_file_of_the_callers_own() {
+    use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
+    let folder = recordings("callers-own");
+    let theirs = folder.join("theirs.log");
+    std::fs::write(&theirs, b"someone else's").unwrap();
+    std::fs::set_permissions(&theirs, std::fs::Permissions::from_mode(0o644)).unwrap();
+    let owner = std::fs::metadata(&theirs).unwrap().uid();
+    assert_eq!(
+        log_started(&theirs, b"native\0run.fen\0a secret", owner.wrapping_add(1)).unwrap_err().to_string(),
+        "it isn't yours, and a recording is its owner's alone"
+    );
+    assert_eq!(std::fs::read(&theirs).unwrap(), b"someone else's");
+    assert_eq!(std::fs::metadata(&theirs).unwrap().mode() & 0o777, 0o644);
+    // The owner's own run starts a log in it, made private first.
+    log_started(&theirs, b"native\0run.fen", owner).unwrap();
+    assert_eq!(header_of(&theirs).unwrap(), b"native\0run.fen");
+    assert_eq!(std::fs::metadata(&theirs).unwrap().mode() & 0o777, 0o600);
     std::fs::remove_dir_all(&folder).unwrap();
 }
 

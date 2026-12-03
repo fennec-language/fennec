@@ -51,7 +51,7 @@ pub mod notes;
 pub mod numbers;
 pub mod objects;
 pub mod parallel;
-pub(crate) use parallel::{stress_asked, workers_wanted};
+pub(crate) use parallel::{MOST_WORKERS, stress_asked, workers_wanted};
 mod plans;
 pub mod regex;
 pub mod report;
@@ -354,6 +354,15 @@ thread_local! {
     /// `parallel` range's output is kept to come out whole, but tasks talk to each other, and what
     /// one printed before it told another comes first.
     static TASK_WRITES: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Where this thread's stack is now, which every limit on how deep calls go is worked out from and
+/// checked against: its real stack pointer, as compiled code reads its own with
+/// `llvm.frameaddress`. Not a local's address: under `AddressSanitizer` a local whose address is
+/// taken lives on a stack the sanitizer keeps elsewhere, so a limit from it was off the real stack
+/// and a runaway recursion ran past it into the guard page.
+pub(crate) fn stack_here() -> usize {
+    psm::stack_pointer().addr()
 }
 
 /// Whether a task launched from here writes as it goes: as what launches it does, whether that's a

@@ -88,7 +88,7 @@ fn arguments_have_the_parameters_types() {
     );
     assert_eq!(
         helps("def f(n: float):\n    n\n\ndef g():\n    f(1)\n"),
-        ["write it with a decimal point, like `1.0`, or convert it with float(...)"]
+        ["write a whole number with a decimal point, as `2.0` for `2`, or convert it with `float(...)`"]
     );
 }
 
@@ -146,6 +146,18 @@ fn enum_cases_are_built_by_name() {
             "say which one: `Shape.Point` or `Team.Point`"
         ]
     );
+}
+
+/// A case written with no enum is never offered as a case of a std module's own enum, which the
+/// program can't name: `fail .Now` in a `main` was offered `.Row`, as `PgMessage.Row`, of
+/// `std.postgres`'s inside (fennec#2821). An enum of the program's own still is.
+#[test]
+fn a_case_no_enum_has_is_never_offered_one_of_std_s_own() {
+    let help = helps("def main() -> int:\n    x = .Now\n    return 0\n");
+    assert!(help.iter().all(|said| !said.contains("PgMessage")), "{help:?}");
+    let help =
+        helps("enum Weather:\n    Snow\n    Rain\n\ndef main() -> int:\n    x = .Rian\n    return 0\n");
+    assert_eq!(help, ["did you mean `.Rain`, as `Weather.Rain`?"]);
 }
 
 #[test]
@@ -260,14 +272,18 @@ fn a_call_given_the_wrong_number_of_arguments_shows_how_its_written() {
     assert_eq!(helps(program), ["it's written `str.strip()`", "it's written `str.replace(str, str)`"]);
 }
 
-/// A method a built-in type doesn't have names the one spelled most like it, or, for a type with
-/// a few, each of them: `stderr.print` meets `Stderr`'s `write_line` (the first-hour trial).
+/// A method a built-in type doesn't have names the one spelled most like it, or what to write
+/// instead: `stderr.print` is told of `Stderr`'s `write_line`, and how it's called (the first-hour
+/// trial).
 #[test]
 fn a_missing_method_names_what_the_type_has() {
     let program = "def main(stdout: Stdout, stderr: Stderr):\n    stderr.print(\"hi\")\n    stdout.print(\"abc\".uper())\n";
     assert_eq!(
         helps(program),
-        ["`Stderr`'s methods are `flush`, `write`, `write_line` and `write_text`", "did you mean `upper`?"]
+        [
+            "`Stderr` writes a line with `write_line`, which can fail: `stderr.write_line(...)?`, from a function that says `fails IoError`",
+            "did you mean `upper`?",
+        ]
     );
 }
 
@@ -299,7 +315,7 @@ fn builtin_methods_take_the_right_arguments() {
 fn builtins_take_the_right_arguments() {
     let program = "
         _ = [1].len(2)
-        _ = sorted([1], key=n => n, reverse=True)
+        _ = sorted([1], key=n => n, reverse=1)
         _ = sum([1], key=n => n)
         _ = range(1, 2, 3, 4)
         _ = range('a')
@@ -313,7 +329,7 @@ fn builtins_take_the_right_arguments() {
         in_main(program),
         [
             "`len` takes no arguments, but this gives it 1 @ 2",
-            "`sorted` has no parameter called `reverse` @ True",
+            "`reverse` should be a bool, but this is an int @ 1",
             "`sum` doesn't take `key` @ sum([1], key=n => n)",
             "`range` takes 1 to 3 arguments, but this gives it 4 @ 4",
             "`range` takes one to three ints @ range('a')".replace('\'', "\"").as_str(),

@@ -1211,6 +1211,65 @@ def main(stdout: Stdout):
     Ok(())
 }
 
+/// TOML writes a struct with an optional or an enum field, as `toml.loads` reads one (std audit,
+/// 2026-11-29). A field that's `None` has its key left out, which reads back as `None`, and a
+/// case is its name, or a table of its fields under its name. Before, both were compile errors.
+#[test]
+fn toml_writes_optional_and_enum_fields() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let dir = folder("toml_optional_enum")?;
+    let program = dir.join("saved.fen");
+    std::fs::write(
+        &program,
+        r#"from std import toml
+
+enum Kind:
+    Plain
+    Fancy
+
+enum Shape:
+    Dot
+    Circle(radius: float)
+
+struct Inner:
+    name: str
+    size: int? = None
+
+struct Settings:
+    port: int?
+    kind: Kind
+    shape: Shape
+    inner: Inner?
+
+def main(stdout: Stdout):
+    for settings in [
+        Settings(port=None, kind=.Plain, shape=.Dot, inner=None),
+        Settings(port=80, kind=.Fancy, shape=.Circle(radius=1.5), inner=Inner(name="a", size=None)),
+    ]:
+        text = toml.dumps(settings)
+        stdout.print(text)
+        back = toml.loads[Settings](text) except why:
+            stdout.print(why.message)
+            settings
+        stdout.print(back == settings)
+"#,
+    )?;
+    let executable = dir.join("saved");
+    let built =
+        fennec(&["build", "--llvm", &program.to_string_lossy(), "-o", &executable.to_string_lossy()], &dir)?;
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+    let ran = Command::new(&executable).output_within()?;
+    std::fs::remove_dir_all(&dir)?;
+    assert_eq!(
+        String::from_utf8_lossy(&ran.stdout),
+        "kind = \"Plain\"\nshape = \"Dot\"\n\nTrue\n\
+         port = 80\nkind = \"Fancy\"\n\n[shape.Circle]\nradius = 1.5\n\n[inner]\nname = \"a\"\n\nTrue\n"
+    );
+    Ok(())
+}
+
 /// `bytes` are written as standard base64 natively, padded with `=`, and read back; text that
 /// isn't base64 says so.
 #[test]
@@ -1591,7 +1650,7 @@ fn pack_reads_back_what_it_wrote_and_says_why_other_bytes_do_not_load() -> std::
     let printed = printed_by("pack_messages", PACK_MESSAGES)?;
     assert_eq!(
         printed,
-        "245 True vëx -9223372036854775808 {\"a\": 1, \"b\": -1} 2.25\n-0.1 \n`x` isn't in the data, and has no default, at byte 177\nthe data ends too soon, at byte 244\nthese aren't bytes `std.pack` wrote, at byte 0\nthere's more after the value, at byte 15\na length is over the limit of 4, at byte 14\nit nests deeper than the limit of 4, at byte 31 loaded\n`Kind` has no case 9, at byte 51\na bool should be 0 or 1, at byte 14\nGuarded.points breaks its `where` rule, at byte 26\n"
+        "245 True vëx -9223372036854775808 {\"a\": 1, \"b\": -1} 2.25\n-0.1 \n`x` isn't in the data, and has no default, at byte 177\nthe data ends too soon, at byte 244\nthese aren't bytes `std.pack` wrote, at byte 0\nthere's more after the value, at byte 15\na length is over the limit of 4, at byte 14\nit nests deeper than the limit of 4, at byte 31 loaded\n`Kind` has no case 9, at byte 51\na bool should be 0 or 1, at byte 14\nGuarded.points is -1, which breaks its `where` rule `points >= 0`, at byte 26\n"
     );
     Ok(())
 }
@@ -2893,7 +2952,7 @@ fn a_format_reads_a_type_through_its_deserialize() -> std::io::Result<()> {
          failed: `Spot` should be a Unit at 1\n\
          failed: no case `Wander` in Order at 4\n\
          failed: out of words at 4\n\
-         failed: in the text, Unit.health breaks its `where` rule at 6\n\
+         failed: in the text, Unit.health is -1, which breaks its `where` rule `health >= 0` at 6\n\
          1 2 7\n"
     );
     Ok(())

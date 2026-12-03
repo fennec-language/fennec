@@ -27,6 +27,11 @@ type Lock = (Operand, bool);
 /// and the block, the instruction and the count of changes noted where it would have been read.
 type ReadLater = (LocalId, (BlockId, usize, usize));
 
+/// The sorts taking `reverse=`, by the names their named arguments give them, which
+/// `sorted_either_way` lowers to sorts the backend has.
+const SORTS_EITHER_WAY: [&str; 4] =
+    ["sorted.reverse", "sorted.key.reverse", "list.sort.reverse", "list.sort.key.reverse"];
+
 /// The standard library's functions a program's calls reach, which aren't lowered yet.
 pub(super) fn external(program: &Program) -> Vec<String> {
     let mut unlowered = Unlowered::default();
@@ -413,7 +418,11 @@ impl Lowering<'_> {
                 // `items.pop(i)`, is made for that, and lets go of what it gives itself.
                 let keep = keep.or_else(|| self.type_at(span).filter(|ty| !changes && gives_a_value(ty)));
                 dest = keep.map(|ty| self.temporary(ty));
-                self.emit(InstKind::Builtin { dest, name, args: values, changes }, span);
+                if SORTS_EITHER_WAY.contains(&name.as_str()) {
+                    self.sorted_either_way((dest, &name, values, changes), span)?;
+                } else {
+                    self.emit(InstKind::Builtin { dest, name, args: values, changes }, span);
+                }
             }
         } else {
             let (function, values, lock) =
@@ -443,6 +452,91 @@ impl Lowering<'_> {
         }
         self.write_back(write_backs, span)?;
         Ok(dest)
+    }
+
+    /// `sorted(items, reverse=r)` and `items.sort(reverse=r)`, with or without `key=`, as Python
+    /// does them, so items that tie stay in the order they were in: with `r` true, the items are
+    /// reversed, sorted and reversed again, and with it false, only sorted. The backend sees only
+    /// `list`, `reversed`, `sorted` and `list.sort`, as for those written out.
+    fn sorted_either_way(
+        &mut self,
+        (dest, name, mut values, changes): (Option<LocalId>, &str, Vec<Operand>, bool),
+        span: Span,
+    ) -> Lowered<()> {
+        let reverse = values.pop().ok_or("`reverse=` without its value")?;
+        let sorting = name.strip_suffix(".reverse").ok_or("a sort that isn't either way")?.to_owned();
+        let in_place = sorting.starts_with("list.");
+        let target = if in_place {
+            let Some(Operand::Local(list)) = values.first() else {
+                return Err("a list sorted where it isn't held".to_owned());
+            };
+            *list
+        } else if let Some(dest) = dest {
+            dest
+        } else {
+            let ty = self.type_at(span).ok_or("a sort whose list has no type")?;
+            self.temporary(ty)
+        };
+        // Given as written, only one way is lowered. Known only as it runs, both are, and it
+        // branches between them.
+        if let Operand::Bool(high_to_low) = reverse {
+            if high_to_low {
+                return self.sorted_high_to_low(target, (sorting, values, in_place), span);
+            }
+            let dest = (!in_place).then_some(target);
+            self.emit(InstKind::Builtin { dest, name: sorting, args: values, changes }, span);
+            return Ok(());
+        }
+        let (high, low, join) = (self.new_block(), self.new_block(), self.new_block());
+        self.finish(Terminator::Branch { cond: reverse, then: high, otherwise: low });
+        self.current = low;
+        let dest = (!in_place).then_some(target);
+        let (name, args) = (sorting.clone(), values.clone());
+        self.emit(InstKind::Builtin { dest, name, args, changes }, span);
+        self.finish(Terminator::Jump(join));
+        self.current = high;
+        self.sorted_high_to_low(target, (sorting, values, in_place), span)?;
+        self.finish(Terminator::Jump(join));
+        self.current = join;
+        Ok(())
+    }
+
+    /// `sorted_either_way`'s sort high to low into `target`: the items, as a list, reversed, sorted
+    /// as `sorting` says, in place or as a copy, and reversed again.
+    fn sorted_high_to_low(
+        &mut self,
+        target: LocalId,
+        (sorting, mut values, in_place): (String, Vec<Operand>, bool),
+        span: Span,
+    ) -> Lowered<()> {
+        let list_ty = self.local_type(target);
+        let items = values.first().cloned().ok_or("a sort of nothing")?;
+        // A set's items, a dict's keys or a str's characters are made a list to be turned around.
+        let listed = match &items {
+            Operand::Local(local) if matches!(self.local_type(*local), Type::List(_)) => items,
+            _ => Operand::Local(self.made_by("list", vec![items], &list_ty, span)),
+        };
+        let turned = self.made_by("reversed", vec![listed], &list_ty, span);
+        if let Some(first) = values.first_mut() {
+            *first = Operand::Local(turned);
+        }
+        let sorted = if in_place {
+            self.emit(InstKind::Builtin { dest: None, name: sorting, args: values, changes: true }, span);
+            turned
+        } else {
+            self.made_by(&sorting, values, &list_ty, span)
+        };
+        let back = self.made_by("reversed", vec![Operand::Local(sorted)], &list_ty, span);
+        self.emit(InstKind::Copy { dest: target, value: Operand::Local(back) }, span);
+        Ok(())
+    }
+
+    /// A new temporary of type `ty`, which the builtin `name` given `args` makes.
+    fn made_by(&mut self, name: &str, args: Vec<Operand>, ty: &Type, span: Span) -> LocalId {
+        let made = self.temporary(ty.clone());
+        let name = name.to_owned();
+        self.emit(InstKind::Builtin { dest: Some(made), name, args, changes: false }, span);
+        made
     }
 
     /// The intrinsics the IR lowers itself, rather than leave to the backend as they are.
@@ -475,6 +569,19 @@ impl Lowering<'_> {
                 };
                 self.emit(kind, span);
                 Ok(None)
+            }
+            // A failure noted as raised at the place given, where lend lowering wrote a `fail`
+            // in a held block (#2720).
+            "intrinsics.raised" => {
+                let [error, Operand::Int(start), Operand::Int(end)] = values.as_slice() else {
+                    return Err("a raised failure and its place".to_owned());
+                };
+                let place = |at: &i64| u32::try_from(*at).map_err(|_| "a place past the source".to_owned());
+                let at = Span { start: place(start)?, end: place(end)? };
+                let error = self.traced(error.clone(), "error.raised", at)?;
+                let dest = dest.ok_or("a raised failure is kept")?;
+                self.emit(InstKind::Copy { dest, value: error }, span);
+                Ok(Some(dest))
             }
             "intrinsics.abandoning" => {
                 let dest = dest.ok_or("whether it's let go is kept")?;
@@ -675,6 +782,11 @@ impl Lowering<'_> {
         let key = owner_name(&inner).map(|owner| format!("{owner}.{name}"));
         let written =
             key.and_then(|key| self.context.signatures.get(&key)).map(|found| found.returns.clone());
+        // One the engines provide that itself gives an optional, like `dict.get`, gives that: the
+        // chain's `None` and its own are one.
+        let written = written.or_else(|| {
+            fennec_check::builtin_method_returns(&inner, name).filter(|ty| matches!(ty, Type::Optional(_)))
+        });
         let gives = match (&written, dest.map(|dest| self.local_type(dest))) {
             (Some(returns), Some(_)) => Some(returns.clone()),
             (None, Some(Type::Optional(item))) => Some(*item),
@@ -1092,8 +1204,9 @@ fn gives_a_value(ty: &Type) -> bool {
 }
 
 /// The intrinsics the IR lowers itself, rather than leave to the backend as they are.
-const LOWERED: [&str; 6] = [
+const LOWERED: [&str; 7] = [
     "intrinsics.abandoning",
+    "intrinsics.raised",
     "intrinsics.channel_receive",
     "intrinsics.launch_end",
     "intrinsics.launch",

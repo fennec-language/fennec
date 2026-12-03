@@ -6,9 +6,9 @@ use std::process::{Command, Output};
 use crate::executables::{FENNEC_DEADLINE, Within};
 
 use super::common::{
-    both, both_built, counts_of, fennec, folder, pinned_outcome, printed_by, prints_in_both_builds,
-    prints_with_nothing_left, read_until_its_last_use, ready, same_as_expected,
-    same_as_expected_in_both_builds, same_as_pinned,
+    both, both_built, counts_of, fennec, folder, pinned_outcome, printed_by,
+    prints_built_checking_proofs_too, prints_in_both_builds, prints_with_nothing_left,
+    read_until_its_last_use, ready, same_as_expected, same_as_expected_in_both_builds, same_as_pinned,
 };
 
 /// Lists and `Table`s a loop changes are made alone once, on the way into the loop, when nothing in
@@ -171,6 +171,28 @@ def main(stdout: Stdout):
     stdout.print(joined(repeat("kit", times=2)), sum(n for _ in range(4)), list(n for _ in range(2)))
 "#,
     )
+}
+
+/// An optional a check has narrowed, used as what it holds: an optional union narrowed twice, to
+/// holding something and then to one member, and `+=` on an optional, a loop's `ref` item, a local,
+/// one that stays `None`. Each checked and didn't build (#2833). And an optional text set anew as a
+/// list's item, by a `for ref` and by its place, and kept in a generator across a `yield`: each was
+/// owned once too many where it's held, and never let go of. It prints what the reference evaluator
+/// prints, in a dev build, a release one and one checking proofs, with nothing left.
+#[test]
+fn a_narrowed_optional_is_used_as_what_it_holds_and_set_anew_with_one_owner() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let (name, source) =
+        ("narrowed_and_added_to", include_str!("../fixtures/changed_after/narrowed_and_added_to.fen"));
+    prints_built_checking_proofs_too(
+        name,
+        source,
+        include_str!("../fixtures/changed_after/narrowed_and_added_to.out"),
+    )?;
+    assert!(counts_of(name, source)?.ends_with(" live 0"), "{name}");
+    Ok(())
 }
 
 /// A generator copied into the loop over it holds each argument as its parameter's type: a `str`

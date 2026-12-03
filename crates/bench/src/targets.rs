@@ -39,6 +39,11 @@ pub(crate) fn unchecked_path(dir: &Path) -> PathBuf {
     path(&dir.join("unchecked"))
 }
 
+/// This machine's targets from twins on the system's allocator, kept for reference (#2934).
+pub(crate) fn system_path(dir: &Path) -> PathBuf {
+    path(&dir.join("system"))
+}
+
 /// Reads a targets file. A file that isn't there means no targets yet.
 pub(crate) fn read(path: &Path) -> Result<Targets, String> {
     match std::fs::read_to_string(path) {
@@ -113,7 +118,7 @@ mod tests {
         let bench = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../bench");
         let kernels = bench.join("kernels");
         let mut files = Vec::new();
-        for dir in [bench.join("targets"), bench.join("targets/unchecked")] {
+        for dir in [bench.join("targets"), bench.join("targets/unchecked"), bench.join("targets/system")] {
             for entry in std::fs::read_dir(&dir).unwrap() {
                 let path = entry.unwrap().path();
                 if path.extension().is_some_and(|ext| ext == "txt") {

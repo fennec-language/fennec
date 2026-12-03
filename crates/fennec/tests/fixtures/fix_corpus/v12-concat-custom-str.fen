@@ -1,0 +1,10 @@
+struct Point:
+    x: int
+    y: int
+
+    def str(self, ref out: StrWriter):
+        out.write(f"<{self.x},{self.y}>")
+
+def main(stdout: Stdout):
+    spot = Point(x=1, y=2)
+    stdout.print("at " + str(spot) + "!")

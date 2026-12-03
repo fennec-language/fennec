@@ -389,6 +389,11 @@ impl<'p> Check<'p> {
 
     /// The type of a field of a struct type.
     fn field(&self, ty: &Type, field: &str) -> Option<Type> {
+        // A tuple's part is laid out as a field, `_0` and on, as a place reaches it (#2755).
+        if let Type::Tuple(parts) = ty {
+            let at = field.strip_prefix('_')?.parse::<usize>().ok()?;
+            return parts.get(at).cloned();
+        }
         let Type::Named(name) = ty else { return None };
         let def = self.struct_like(name)?;
         def.fields.iter().find(|(written, _)| written == field).map(|(_, ty)| ty.clone())

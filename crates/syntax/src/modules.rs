@@ -173,6 +173,36 @@ pub fn dotted(expr: &Expr) -> Option<String> {
     }
 }
 
+/// A short expression as it's written, for a help to show the code it's about: names, fields,
+/// literals, indexes and calls of those, as `counts.get("b")`. `None` for anything else, or
+/// anything longer than 40 characters, where a help says it in words.
+pub fn short_text(expr: &Expr) -> Option<String> {
+    let text = match &expr.kind {
+        ExprKind::Name(name) => name.clone(),
+        ExprKind::Attr { object, name, optional: false } => format!("{}.{name}", short_text(object)?),
+        ExprKind::Int(n) => n.to_string(),
+        ExprKind::Float(x) => format!("{x:?}"),
+        ExprKind::Bool(truth) => if *truth { "True" } else { "False" }.to_owned(),
+        ExprKind::None => "None".to_owned(),
+        ExprKind::Str(text) if !text.contains(['"', '\\', '\n', '{', '}']) => format!("\"{text}\""),
+        ExprKind::Index { object, index } => format!("{}[{}]", short_text(object)?, short_text(index)?),
+        ExprKind::Call { callee, args } => {
+            let mut given = Vec::new();
+            for arg in args {
+                let value = short_text(&arg.value)?;
+                let value = if arg.is_mut { format!("ref {value}") } else { value };
+                given.push(match &arg.name {
+                    Some(name) => format!("{name}={value}"),
+                    None => value,
+                });
+            }
+            format!("{}({})", short_text(callee)?, given.join(", "))
+        }
+        _ => return None,
+    };
+    (text.chars().count() <= 40).then_some(text)
+}
+
 /// `std.toml` written after `import std.json`, which binds `std` but not `std.toml`; or
 /// `std.json` on its own, which is a module, not a value. `module` is the module `path`
 /// names, if it's imported.
@@ -274,7 +304,7 @@ fn letters_apart(a: &str, b: &str) -> usize {
 pub fn python_module(name: &str) -> Option<String> {
     Some(match name {
         "json" | "math" | "random" | "re" | "time" | "csv" | "uuid" | "base64" | "collections" => {
-            format!("it's `std.{name}`, as `from std.{name} import ...`")
+            format!("it's `std.{name}`: write `from std import {name}`, and `{name}.` reads as it does now")
         }
         "datetime" => "dates and times are in `std.time`, as `from std.time import Time`".to_owned(),
         "typing" => {

@@ -434,16 +434,18 @@ fn call_in<M: Module>(word: i64, method: i64, (count, start, end): (i64, i64, i6
     let result = match &receiver {
         // Standard error is output, not input: a replay writes it as the run did.
         Value::Capability(Capability::Stderr) => {
-            crate::replay::written(format_args!("{:?}.{name}", Capability::Stderr), at, live)
+            crate::replay::written(format_args!("{:?}.{name}", Capability::Stderr), &given, at, live)
         }
         Value::Capability(capability) if !narrows(&name) => {
-            crate::replay::value(format_args!("{capability:?}.{name}"), at, live)
+            crate::replay::value(format_args!("{capability:?}.{name}"), &given, at, live)
         }
         Value::Limited(limited) if !narrows(&name) => {
-            crate::replay::value(format_args!("{:?}.{name}", limited.capability), at, live)
+            crate::replay::value(format_args!("{:?}.{name}", limited.capability), &given, at, live)
         }
         _ => live(),
     };
+    // A task that wrote to standard error waits here if its queue is full, as one that prints does.
+    super::writer::wait_for_room();
     attempt(|state: &mut State| result.map(|value| state.push(value)))
 }
 
@@ -649,7 +651,7 @@ fn database_method(handle: i64, name: &str, given: &[Value], at: Span) -> i64 {
     if crate::replay::active() {
         super::write_kept_output();
     }
-    let done = crate::replay::value(format_args!("{name}"), at, || {
+    let done = crate::replay::value(format_args!("{name}"), given, at, || {
         crate::stdlib::sqlite::call(handle, method, given, at)
     });
     attempt(|state: &mut State| done.map(|value| state.push(value)))
@@ -662,7 +664,7 @@ fn file_method(handle: i64, name: &str, given: &[Value], at: Span) -> i64 {
     if crate::replay::active() {
         super::write_kept_output();
     }
-    let done = crate::replay::value(format_args!("{name}"), at, || {
+    let done = crate::replay::value(format_args!("{name}"), given, at, || {
         crate::stdlib::fs::real_file(handle, method, given, at)
     });
     attempt(|state: &mut State| done.map(|value| state.push(value)))
@@ -683,7 +685,7 @@ pub(in crate::embed) fn socket_method(handle: i64, name: &str, given: &[Value], 
     }
     super::write_kept_output();
     // Whether a wait timed out is in what it gave, so a replay doesn't time it again.
-    let done = crate::replay::value(format_args!("{name}"), at, || {
+    let done = crate::replay::value(format_args!("{name}"), given, at, || {
         crate::stdlib::net::timed(name, given, at).and_then(|(method, args, timeout)| {
             let args = args.as_slice();
             match method.split_once('.') {

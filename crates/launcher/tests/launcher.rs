@@ -466,12 +466,12 @@ mod launcher {
                 .unwrap()
         }
 
-        /// Reads one request, makes its program unless `outcome` stops it short, and answers: what
-        /// it was asked, one line each.
-        fn serve(&self, outcome: &fennec_daemon::Outcome) -> Vec<String> {
+        /// Reads one request `launcher` sends, makes its program unless `outcome` stops it short, and
+        /// answers: what it was asked, one line each.
+        fn serve(&self, launcher: &mut std::process::Child, outcome: &fennec_daemon::Outcome) -> Vec<String> {
             use std::io::{BufRead as _, Write as _};
             use std::os::unix::fs::PermissionsExt as _;
-            let (stream, _) = self.daemon.accept().unwrap();
+            let stream = self.asked_by(launcher);
             let mut lines = Vec::new();
             let mut reader = std::io::BufReader::new(&stream);
             while lines.last().is_none_or(|line| line != "end") {
@@ -487,6 +487,48 @@ mod launcher {
             (&stream).write_all(outcome.encode().as_bytes()).unwrap();
             lines
         }
+
+        /// The connection `launcher` makes to the daemon. A launcher that ends without one, or hasn't
+        /// made one within a minute, fails the test with what it said. Waiting with no end hung the
+        /// test, and every Coverage run from 2026-11-25 was cancelled at its limit, saying nothing.
+        fn asked_by(&self, launcher: &mut std::process::Child) -> std::os::unix::net::UnixStream {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_mins(1);
+            self.daemon.set_nonblocking(true).unwrap();
+            loop {
+                match self.daemon.accept() {
+                    Ok((stream, _)) => {
+                        self.daemon.set_nonblocking(false).unwrap();
+                        // On macOS a connection takes its listener's mode.
+                        stream.set_nonblocking(false).unwrap();
+                        return stream;
+                    }
+                    Err(err) => assert_eq!(err.kind(), std::io::ErrorKind::WouldBlock, "{err}"),
+                }
+                let ended = launcher.try_wait().unwrap();
+                if ended.is_none() && std::time::Instant::now() < deadline {
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                    continue;
+                }
+                let how = ended.map_or_else(
+                    || {
+                        launcher.kill().unwrap();
+                        "within a minute".to_owned()
+                    },
+                    |status| format!("and ended with {status}"),
+                );
+                let (printed, said) = (read_all(launcher.stdout.take()), read_all(launcher.stderr.take()));
+                panic!("the launcher didn't ask the daemon {how}\n--- printed\n{printed}--- said\n{said}");
+            }
+        }
+    }
+
+    /// All that's left to read from a launcher's output.
+    fn read_all(output: Option<impl std::io::Read>) -> String {
+        let mut all = String::new();
+        if let Some(mut output) = output {
+            std::io::Read::read_to_string(&mut output, &mut all).unwrap();
+        }
+        all
     }
 
     /// What a launcher printed, and its exit code.
@@ -505,9 +547,9 @@ mod launcher {
     #[test]
     fn a_plain_run_asks_the_toolchains_daemon_and_becomes_the_program() {
         let stand_in = StandIn::new("daemon");
-        let child = stand_in.launcher(&["+0.4.2", "run", "main.fen", "a", "-b"], &[]);
-        let asked =
-            stand_in.serve(&fennec_daemon::Outcome { stdout: "checked\n".into(), ..Default::default() });
+        let mut child = stand_in.launcher(&["+0.4.2", "run", "main.fen", "a", "-b"], &[]);
+        let asked = stand_in
+            .serve(&mut child, &fennec_daemon::Outcome { stdout: "checked\n".into(), ..Default::default() });
         // A script's `$0` is its own file, whatever it was called: what it's called is held where
         // the toolchain does the same, by the CLI tests of `fennec run`.
         let program = &asked[4];
@@ -527,13 +569,14 @@ mod launcher {
         assert_eq!(asked, expected);
 
         // `run` alone is the folder's program, as the toolchain's is.
-        let child = stand_in.launcher(&["+0.4.2", "run"], &[]);
-        let asked = stand_in.serve(&fennec_daemon::Outcome::default());
+        let mut child = stand_in.launcher(&["+0.4.2", "run"], &[]);
+        let asked = stand_in.serve(&mut child, &fennec_daemon::Outcome::default());
         assert_eq!(ended(child), (format!("program {}: \n", asked[4]), String::new(), Some(5)));
         assert_eq!(asked[3], ".");
 
-        let child = stand_in.launcher(&["+0.4.2", "run", "main.fen"], &[]);
-        let asked = stand_in.serve(&fennec_daemon::Outcome::failure("error: a test failed\n".into()));
+        let mut child = stand_in.launcher(&["+0.4.2", "run", "main.fen"], &[]);
+        let asked =
+            stand_in.serve(&mut child, &fennec_daemon::Outcome::failure("error: a test failed\n".into()));
         assert_eq!(ended(child), (String::new(), "error: a test failed\n".to_owned(), Some(1)));
         assert!(!Path::new(&asked[4]).exists());
     }
@@ -870,6 +913,42 @@ mod launcher {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// `fennec self update` stopped partway leaves `fennec-setup` the old one: it's what runs the
+    /// next `self update`, and says by its own version whether the launcher is the newest already,
+    /// so the next one does it all again. Here `fennec` can't be put in place, as a folder's there.
+    #[test]
+    fn a_self_update_stopped_partway_is_done_again_by_the_next() {
+        let dir = scratch("self-update-stopped");
+        let (first, one) = key();
+        let (second, two) = key();
+        let launchers = dir.join("launchers");
+        let running = installed_launcher(&dir.join("home"));
+        let bin = dir.join("home/bin");
+        let updater = Launcher { trusted: vec![one.clone(), two], ..launcher(&dir, &one) };
+        let folder = launchers.display().to_string();
+        launcher_release(&launchers, "0.0.2", &PROGRAMS, "fennec-launcher", &[&first, &second]);
+        std::fs::remove_file(bin.join("fennec")).unwrap();
+        std::fs::create_dir_all(bin.join("fennec/in the way")).unwrap();
+        assert!(updater.self_update(&folder, &running, "0.0.1").is_err());
+        assert_eq!(
+            std::fs::read(bin.join("fennec-setup")).unwrap(),
+            b"old",
+            "fennec-setup was replaced first"
+        );
+        std::fs::remove_dir_all(bin.join("fennec")).unwrap();
+        std::fs::write(bin.join("fennec"), b"old").unwrap();
+        // The old `fennec-setup` runs the next one, which says it's the old version.
+        assert_eq!(updater.self_update(&folder, &running, "0.0.1").unwrap(), "the launcher: 0.0.1 → 0.0.2\n");
+        for program in PROGRAMS {
+            assert_eq!(
+                std::fs::read(bin.join(program)).unwrap(),
+                launcher_program(program, "0.0.2"),
+                "{program}"
+            );
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     /// Before fetching anything, `fennec self update` refuses when no launcher release could be
     /// trusted, when it mayn't fetch, and when the launcher running isn't the one installed.
     #[test]
@@ -1131,6 +1210,80 @@ mod launcher {
         assert_eq!(code, Some(1));
         assert!(why.contains("where others could write to it"), "{why}");
         std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A toolchain's files are held to what it was installed with. One whose file is gone or of
+    /// another size isn't run, and says so; `fennec toolchain install` holds each file to its hash
+    /// too, and installs again over what isn't whole. A swap of the same size runs until then: a
+    /// command checks sizes only, which reads no file.
+    #[test]
+    fn a_damaged_toolchain_isnt_run_and_toolchain_install_mends_it() {
+        let dir = scratch("mended");
+        let (pair, public) = key();
+        release(&dir.join("dist"), "0.4.2", &pair);
+        let kit = kit(&dir, "0.4.2");
+        let launcher = launcher(&dir, &public);
+        let command = launcher.toolchain_for(&kit).unwrap();
+        let signed = std::fs::read(&command).unwrap();
+        let notice = dir.join("home/toolchains/0.4.2/licenses/notice.txt");
+        let damaged = |path: &str| {
+            format!(
+                "the Fennec 0.4.2 installed isn't whole, so it isn't run: its `{path}` isn't as it was installed; `fennec toolchain install 0.4.2` installs it again"
+            )
+        };
+        let mut swapped = signed.clone();
+        swapped.extend_from_slice(b"echo swapped\n");
+        for broken in [Some(swapped), None] {
+            match &broken {
+                Some(bytes) => std::fs::write(&command, bytes).unwrap(),
+                None => std::fs::remove_file(&command).unwrap(),
+            }
+            assert_eq!(launcher.toolchain_for(&kit).unwrap_err(), damaged("fennec"));
+            launcher.mend("0.4.2").unwrap();
+            assert_eq!(std::fs::read(&command).unwrap(), signed);
+            assert_eq!(
+                ran(&launcher.toolchain_for(&kit).unwrap(), "run"),
+                ("fennec 0.4.2: run\n".to_owned(), Some(3))
+            );
+        }
+        std::fs::write(&notice, b"ballot").unwrap();
+        assert_eq!(launcher.toolchain_for(&kit).unwrap(), command, "a swap of the same size runs");
+        launcher.mend("0.4.2").unwrap();
+        assert_eq!(std::fs::read_to_string(&notice).unwrap(), "notice");
+        // Whole, it's left as it is, and nothing is fetched.
+        std::fs::remove_dir_all(dir.join("dist")).unwrap();
+        launcher.mend("0.4.2").unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A version's folder with no manifest, as a remove stopped part way left, can be installed
+    /// over and removed, and what stopped installs and removes leave goes once it's an hour old.
+    #[test]
+    fn a_folder_with_no_manifest_is_installed_over_or_removed_and_leftovers_go() {
+        let dir = scratch("unmade");
+        let (pair, public) = key();
+        release(&dir.join("dist"), "0.4.2", &pair);
+        let launcher = launcher(&dir, &public);
+        let toolchains = dir.join("home/toolchains");
+        launcher.mend("0.4.2").unwrap();
+        std::fs::remove_file(toolchains.join("0.4.2/manifest")).unwrap();
+        assert_eq!(launcher.installed(), Vec::<String>::new());
+        launcher.mend("0.4.2").unwrap();
+        assert_eq!(launcher.installed(), ["0.4.2"]);
+        std::fs::remove_file(toolchains.join("0.4.2/manifest")).unwrap();
+        launcher.remove("0.4.2").unwrap();
+        assert!(!toolchains.join("0.4.2").exists());
+        // An install's and a remove's leftovers, one old and one not.
+        let old = toolchains.join(".0.4.3.4242.removed");
+        let new = toolchains.join(".0.4.3.4343");
+        for folder in [&old, &new] {
+            std::fs::create_dir_all(folder.join("lib")).unwrap();
+        }
+        let hours_ago = std::time::SystemTime::now() - std::time::Duration::from_hours(2);
+        std::fs::File::open(&old).unwrap().set_modified(hours_ago).unwrap();
+        launcher.mend("0.4.2").unwrap();
+        assert!(!old.exists() && new.exists());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

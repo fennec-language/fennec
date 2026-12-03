@@ -585,6 +585,11 @@ jobs:
         with:
           tool: cargo-llvm-cov@0.9.1
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      # Which machine it got, since GitHub's come in different speeds: the step's time below means
+      # something only beside it.
+      - name: Say the machine
+        shell: bash
+        run: .github/scripts/machine.sh
       # A test that runs a program links the runtime library beside `fennec`, here the one coverage
       # builds in a target folder of its own, so it's built first, as the test jobs build theirs,
       # and without coverage's counters, which nothing a program links could write. Built by the
@@ -609,7 +614,9 @@ jobs:
       # tests that mostly link programs, rather than run the compiler, are the test jobs' to run:
       # the modules skipped here, and every build a test makes only where LLVM is here, which
       # `FENNEC_COVERAGE` passes over, a line each in the file it names. The test jobs build each
-      # of those with `FENNEC_EXPECT_LLVM` set, as `coverage-passes-over.sh` checks.
+      # of those with `FENNEC_EXPECT_LLVM` set, as `coverage-passes-over.sh` checks. Cargo's own
+      # lines, as which test binary it's running, are kept with the second each came, so how long
+      # each binary took can be said.
       #
       # A step that runs out of time fails, red, where a job that does is cancelled, grey, saying
       # nothing: so this step's limit is under the job's, and the step after it says where it was,
@@ -621,7 +628,7 @@ jobs:
           FENNEC_COVERAGE: ${{ runner.temp }}/passed-over.txt
         run: |
           cargo llvm-cov --locked --summary-only -- --skip llvm:: --skip executables:: --skip parallel:: --skip replay:: --skip live:: \
-            2> >(tee coverage-said.txt >&2) | tee coverage.txt
+            2> >(while IFS= read -r line || [ -n "$line" ]; do printf '%(%s)T %s\n' -1 "$line" >> coverage-said.txt; printf '%s\n' "$line" >&2; done) | tee coverage.txt
           echo "$SECONDS" > "$RUNNER_TEMP/coverage-seconds.txt"
       - name: Say where coverage stopped
         if: failure()
@@ -644,12 +651,15 @@ jobs:
             cat coverage.txt
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
-      # Held to 45 minutes, well under the step's limit, so a step that comes to take longer fails
-      # and names its slowest tests, rather than being cut off saying nothing. First it says how
-      # many builds `FENNEC_COVERAGE` passed over, and for which tests.
+      # Held to 60 minutes, so a step that comes to take longer fails, naming its slowest test
+      # binaries and tests, well before the 80-minute limit cuts it off saying nothing. It took 42
+      # on 2026-12-03 (run 47042793099), and the same work has taken up to 40% longer on a slow
+      # runner. First it says how many builds `FENNEC_COVERAGE` passed over, and for which tests.
       - name: Hold coverage to its time, and say what it passed over
         shell: bash
-        run: .github/scripts/coverage-time.sh 45 "$RUNNER_TEMP/coverage-seconds.txt" "$RUNNER_TEMP/passed-over.txt" coverage.txt
+        run: |
+          .github/scripts/coverage-time.sh 60 "$RUNNER_TEMP/coverage-seconds.txt" "$RUNNER_TEMP/passed-over.txt" \
+            coverage-said.txt coverage.txt
 
   # Every example and kit built for a heap audit and run under it: as each ends, every live
   # block's count of owners is checked against the holders actually found for it, and that

@@ -1414,6 +1414,29 @@ fn run_outside_a_kit_says_how_to_start_one() {
     assert!(stderr.contains("fennec new"), "{stderr}");
 }
 
+/// `fennec run notes.txt`, meant to hand the kit's `main` a file, says a command takes a `.fen`
+/// file or a kit's folder first and how to pass the file on, rather than reading the text as
+/// Fennec and refusing it for a `;`. Every command that takes a file says the same.
+#[test]
+fn a_file_that_isnt_fennec_is_told_how_to_pass_it_to_the_program() {
+    let dir = scratch("not-fennec").unwrap();
+    std::fs::write(dir.join("notes.txt"), "The quick brown fox; the lazy dog.\n").unwrap();
+    let said: Vec<Output> = ["run", "check", "test"]
+        .iter()
+        .map(|command| fennec_in(&dir, &[command, "notes.txt"], "").unwrap())
+        .collect();
+    std::fs::remove_dir_all(&dir).unwrap();
+    for (command, output) in ["run", "check", "test"].iter().zip(&said) {
+        let stderr = text(&output.stderr);
+        assert_eq!(output.status.code(), Some(1), "{command}: {stderr}");
+        assert!(
+            stderr.starts_with("error: `notes.txt` isn't a Fennec file, which ends in `.fen`"),
+            "{command}: {stderr}"
+        );
+        assert!(stderr.contains("`fennec run . notes.txt`"), "{command}: {stderr}");
+    }
+}
+
 /// `fennec bench` on a program, with the cache in `home`, as on a person's machine.
 fn bench_in(home: &Path, program: &Path) -> std::io::Result<Output> {
     crate::executables::fennec_command()

@@ -71,6 +71,28 @@ pub fn positional_arguments(module: &Module, sources: &Sources) -> Vec<Lint> {
     calls::of(module, sources)
 }
 
+/// `positional_arguments` as the errors they are: what `fennec check`, a build and the language
+/// server refuse a program for, the program's own calls only, each message without the rule's
+/// name. A call in a copy the compiler wrote in is said where its text is, once, and with no fix:
+/// a fix is worked out from the text at the copy's own spans, which have none.
+#[must_use]
+pub fn positional_argument_errors(module: &Module, sources: &Sources) -> Vec<Diagnostic> {
+    let found: Vec<Diagnostic> = positional_arguments(module, sources)
+        .into_iter()
+        .filter(|lint| !lint.diagnostic.span.in_prelude())
+        .map(|lint| Diagnostic { message: lint.message().to_owned(), ..lint.diagnostic })
+        .collect();
+    let (copied, mut kept): (Vec<Diagnostic>, Vec<Diagnostic>) =
+        found.into_iter().partition(|problem| problem.span.copied_from(&module.copied) != problem.span);
+    for problem in copied {
+        let problem = Diagnostic { fixes: Vec::new(), hint: None, ..problem }.copied_from(&module.copied);
+        if !kept.iter().any(|known| known.span == problem.span && known.message == problem.message) {
+            kept.push(problem);
+        }
+    }
+    kept
+}
+
 /// Everything the lints find in a loaded program, in the order it's written.
 pub fn lint(module: &Module, sources: &Sources) -> Vec<Lint> {
     let mut found = in_each_file(module, sources, &Facts::of(module, sources));

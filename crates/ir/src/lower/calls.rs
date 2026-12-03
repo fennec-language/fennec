@@ -688,6 +688,11 @@ impl Lowering<'_> {
         let key = owner_name(&inner).map(|owner| format!("{owner}.{name}"));
         let written =
             key.and_then(|key| self.context.signatures.get(&key)).map(|found| found.returns.clone());
+        // One the engines provide that itself gives an optional, like `dict.get`, gives that: the
+        // chain's `None` and its own are one.
+        let written = written.or_else(|| {
+            fennec_check::builtin_method_returns(&inner, name).filter(|ty| matches!(ty, Type::Optional(_)))
+        });
         let gives = match (&written, dest.map(|dest| self.local_type(dest))) {
             (Some(returns), Some(_)) => Some(returns.clone()),
             (None, Some(Type::Optional(item))) => Some(*item),

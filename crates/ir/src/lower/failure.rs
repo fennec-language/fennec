@@ -286,13 +286,18 @@ impl Lowering<'_> {
         let Some(read) = read.filter(|read| *read != from) else {
             return Ok(value);
         };
-        match (&from, read) {
+        self.narrowed_as(value, (&from, read), expr.span)
+    }
+
+    /// A value of type `from` read as `read`, the narrower type a check has shown it has.
+    fn narrowed_as(&mut self, value: Operand, (from, read): (&Type, Type), span: Span) -> Lowered<Operand> {
+        match (from, read) {
             // A local given a function by name holds it as a closure.
             (Type::Arrow(..), Type::Function(_)) => Ok(value),
             (Type::Optional(_), Type::None) => Ok(Operand::None),
             (Type::Optional(inner), read) if **inner == read => {
                 let dest = self.temporary(read);
-                self.emit(InstKind::GetSome { dest, value }, expr.span);
+                self.emit(InstKind::GetSome { dest, value }, span);
                 Ok(Operand::Local(dest))
             }
             // A union the checker narrowed to one member, by `is` or a `match`.
@@ -300,7 +305,7 @@ impl Lowering<'_> {
                 if let Some(member) = members.iter().position(|member| *member == read) =>
             {
                 let dest = self.temporary(read);
-                self.emit(InstKind::GetMember { dest, value, member }, expr.span);
+                self.emit(InstKind::GetMember { dest, value, member }, span);
                 Ok(Operand::Local(dest))
             }
             // A union the checker narrowed to some of its members, as what's left after
@@ -316,19 +321,27 @@ impl Lowering<'_> {
             (Type::Errors(members), Type::Errors(left))
                 if left.iter().all(|member| members.contains(member)) =>
             {
-                Ok(self.errors_narrowed(&value, &left, expr.span))
+                Ok(self.errors_narrowed(&value, &left, span))
             }
             // An error from a set the checker narrowed to one, as a `match` whose earlier cases
             // took the others.
             (Type::Errors(members), Type::Named(read)) if members.contains(&read) => {
                 let dest = self.temporary(Type::Named(read));
-                self.emit(InstKind::AsError { dest, value }, expr.span);
+                self.emit(InstKind::AsError { dest, value }, span);
                 Ok(Operand::Local(dest))
             }
             // A tuple held with optional items the checker knows are there, as a name given
             // `(5, Parcel(...))` and kept where `(int, Parcel?)` goes too: each item read as it is.
             (Type::Tuple(held), Type::Tuple(wanted)) if held.len() == wanted.len() => {
-                self.tuple_narrowed(&value, (held, &wanted), expr.span)
+                self.tuple_narrowed(&value, (held, &wanted), span)
+            }
+            // An optional a check has shown holds something, read as something narrower than what it
+            // holds, as a `(Circle | Square)?` after `is not None` and then `is Square`: read out of the
+            // optional first, then narrowed as what it holds (#2833).
+            (Type::Optional(inner), read) if read != Type::None && **inner != read => {
+                let held = self.temporary((**inner).clone());
+                self.emit(InstKind::GetSome { dest: held, value }, span);
+                self.narrowed_as(Operand::Local(held), (inner, read), span)
             }
             (from, read) => Err(format!("it reads {from} as {read}")),
         }

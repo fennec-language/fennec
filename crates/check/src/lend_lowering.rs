@@ -132,9 +132,10 @@ pub(crate) fn lower(
     wrote
 }
 
-/// Writes each `with` that opens several handles, `with a()? as x, b()? as y:`, as one inside
-/// another, saying whether there were any. Then they finish innermost first, and when one fails
-/// to open, the ones opened before it run their `else:`, as their blocks failed.
+/// Writes each `with` that opens several handles, `with a()? as x, b()? as y:`, or `with a()?,
+/// b()?:` naming none, as one inside another, saying whether there were any. Then they finish
+/// innermost first, and when one fails to open, the ones opened before it run their `else:`, as
+/// their blocks failed.
 pub(crate) fn nest(module: &mut Module, opened_apart: &BTreeSet<(u32, u32)>) -> bool {
     if opened_apart.is_empty() {
         return false;
@@ -173,12 +174,13 @@ fn nest_in(body: &mut [Stmt], opened_apart: &BTreeSet<(u32, u32)>, nested: &mut 
             StmtKind::With { value, names, body, lock: false } => {
                 if opened_apart.contains(&(value.span.start, value.span.end))
                     && let ExprKind::Tuple(items) = &value.kind
-                    && items.len() == names.len()
+                    && (items.len() == names.len() || names.is_empty())
                     && let Some(first) = items.first().cloned()
                 {
                     let mut inner = std::mem::take(body);
-                    for (item, held) in items.iter().zip(names.iter()).skip(1).rev() {
-                        let names = vec![held.clone()];
+                    for (at, item) in items.iter().enumerate().skip(1).rev() {
+                        // Each its own name, or none, as `with launch(a)?, launch(b)?:` names none.
+                        let names = names.get(at).cloned().into_iter().collect();
                         let kind = StmtKind::With { value: item.clone(), names, body: inner, lock: false };
                         inner = vec![Stmt { kind, span: each.span }];
                     }

@@ -134,7 +134,7 @@ const COMMANDS: &[Command] = &[
         lines: "  fennec test [path]        run a kit's tests, or a single file's, skipping unchanged ones that passed
   fennec test --all [path]  run every test
   fennec test --real [path]  run every test with real capabilities rather than fakes
-  fennec test --verbose [path]  list the tests that pass too, not only failures and the summary",
+  fennec test --verbose [path]  list the tests that pass too, unchanged ones included",
         options: &["--all", "--real", "--verbose", "-v"],
         valued: &[],
         needs: None,
@@ -183,7 +183,7 @@ const COMMANDS: &[Command] = &[
     Command {
         name: "fmt",
         lines: "  fennec fmt [path...]      format files in place: a kit, a folder or a .fen file
-  fennec fmt --check        list the files that aren't formatted, and fail if any aren't",
+  fennec fmt --check        show the first change in each file that isn't formatted, and fail if any isn't",
         options: &["--check"],
         valued: &[],
         needs: None,

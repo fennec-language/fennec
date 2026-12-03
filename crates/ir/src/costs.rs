@@ -123,8 +123,6 @@ pub fn costs(program: &Program) -> Vec<Finding> {
     findings
 }
 
-/// Whether a function is the program's rather than the standard library's. A copy of a generic
-/// is the program's where the generic is.
 /// What `@hot` functions reach by calling, which has to be shown not to allocate or copy.
 #[derive(Debug, Default)]
 pub struct HotReach {
@@ -175,8 +173,12 @@ pub(crate) fn key_of(name: &str) -> &str {
     name.split_once('[').map_or(name, |(key, _)| key)
 }
 
+/// Whether a function is the program's rather than the standard library's: some of it is the
+/// program's own text. A `with` the program writes takes in the standard library's code for its
+/// source, as `with launch(...)` and `with net.listen(...)` do, so a function of the program's
+/// can hold the library's spans too. A copy of a generic is the program's where the generic is.
 fn is_own(function: &Function) -> bool {
-    !function.blocks.iter().flat_map(|block| &block.insts).any(|inst| inst.span.in_prelude())
+    function.blocks.iter().flat_map(|block| &block.insts).any(|inst| inst.span.start < Span::WRITTEN)
 }
 
 /// Every instruction of a function.

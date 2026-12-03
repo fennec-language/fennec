@@ -87,44 +87,187 @@ fn builds_checking() {
     // A build without the facts the compiler hands LLVM beside the code, which runs the same, only
     // slower: one printing otherwise was handed a wrong fact.
     fennec_llvm::strip_facts(on("FENNEC_STRIP_FACTS"));
+    // A build claiming every list index is inside its list, for a test to show a build checking
+    // proofs stops at a false one. A release compiler ignores it.
+    fennec_llvm::plant_false_proof(
+        std::env::var_os("FENNEC_PROOF_CANARY").is_some_and(|kind| kind == "bounds"),
+    );
 }
 
-const USAGE: &str = "usage:
-  fennec run [path] [args]  run the tests a change affects, then a kit's main or a single .fen file's,
+/// Each command, with its lines of the usage: what `fennec <command> --help` prints, and, in this
+/// order, what `fennec --help` does. Its options, those that take a value after them, and whether
+/// what follows its path is the program's own, so a mistyped option is named rather than read as
+/// a file.
+struct Command {
+    name: &'static str,
+    lines: &'static str,
+    options: &'static [&'static str],
+    valued: &'static [&'static str],
+    /// What to say when it's used with nothing it can take, or none at all.
+    needs: Option<&'static str>,
+}
+
+const COMMANDS: &[Command] = &[
+    Command {
+        name: "run",
+        lines: "  fennec run [path] [args]  run the tests a change affects, then a kit's main or a single .fen file's,
       built through LLVM a function at a time
   fennec run --no-test [path] [args]  run it without running the tests first
-  fennec build [--release] [--cpu baseline] [path] [-o out]  compile it to a native program through LLVM;
+  fennec run --record <recording> [path] [args]  run it, recording every input it takes for
+      `fennec replay`: secrets and the environment it read are in the file in the clear, so it's
+      made for its owner alone to read",
+        options: &["--no-test", "--record"],
+        valued: &["--record"],
+        needs: None,
+    },
+    Command {
+        name: "build",
+        lines: "  fennec build [--release] [--cpu baseline] [path] [-o out]  compile it to a native program through LLVM;
                                      --release optimizes the whole program as one;
-                                     --cpu baseline builds for x86-64 machines older than AVX2
-  fennec test [path]        run a kit's tests, or a single file's, skipping unchanged ones that passed
+                                     --cpu baseline builds for x86-64 machines older than AVX2",
+        options: &["--release", "-o"],
+        valued: &["-o"],
+        needs: None,
+    },
+    Command {
+        name: "test",
+        lines: "  fennec test [path]        run a kit's tests, or a single file's, skipping unchanged ones that passed
   fennec test --all [path]  run every test
   fennec test --real [path]  run every test with real capabilities rather than fakes
-  fennec test --verbose [path]  list the tests that pass too, not only failures and the summary
-  fennec bench [path]       run its `bench` blocks: instructions and times, against the last run
-  fennec new <name>         start a kit in a new folder
-  fennec update             pin the kit's dependencies from git to the commits kit.toml names,
+  fennec test --verbose [path]  list the tests that pass too, not only failures and the summary",
+        options: &["--all", "--real", "--verbose", "-v"],
+        valued: &[],
+        needs: None,
+    },
+    Command {
+        name: "bench",
+        lines: "  fennec bench [path]       run its `bench` blocks: instructions and times, against the last run",
+        options: &[],
+        valued: &[],
+        needs: None,
+    },
+    Command {
+        name: "new",
+        lines: "  fennec new <name>         start a kit in a new folder",
+        options: &[],
+        valued: &[],
+        needs: Some("`fennec new` needs a name for the kit, like `fennec new hello`"),
+    },
+    Command {
+        name: "update",
+        lines: "  fennec update             pin the kit's dependencies from git to the commits kit.toml names,
                             fetching the ones not fetched yet, narrow in kit.lock what each
                             dependency is handed, which a build stops at more of, and say what changed
   fennec update --accept    the same, and accept what each dependency would now hold, which update alone refuses
-  fennec update --check     whether kit.lock's holds are what the program hands each dependency, for CI
-  fennec fetch              fetch the kits kit.lock pins that this machine hasn't got, or that
-                            changed since; no other command reaches the network
-  fennec init               set up this folder: a kit if it's new, and Fennec's guidance in AGENTS.md
-  fennec fmt [path...]      format files in place: a kit, a folder or a .fen file
-  fennec fmt --check        list the files that aren't formatted, and fail if any aren't
-  fennec check [path]       what the type checker finds, without running anything
-  fennec lint [path]        what the checker and linter find, and hints about what may copy or allocate;
-                            add --json to either for JSON on standard output
-  fennec fix [path]         make the fixes the type checker and linter suggest, in a kit or a .fen file
+  fennec update --check     whether kit.lock's holds are what the program hands each dependency, for CI",
+        options: &["--accept", "--check"],
+        valued: &[],
+        needs: None,
+    },
+    Command {
+        name: "fetch",
+        lines: "  fennec fetch              fetch the kits kit.lock pins that this machine hasn't got, or that
+                            changed since; no other command reaches the network",
+        options: &[],
+        valued: &[],
+        needs: None,
+    },
+    Command {
+        name: "init",
+        lines: "  fennec init               set up this folder: a kit if it's new, and Fennec's guidance in AGENTS.md",
+        options: &[],
+        valued: &[],
+        needs: Some("`fennec init` takes nothing after it: it sets up the folder it's run in"),
+    },
+    Command {
+        name: "fmt",
+        lines: "  fennec fmt [path...]      format files in place: a kit, a folder or a .fen file
+  fennec fmt --check        list the files that aren't formatted, and fail if any aren't",
+        options: &["--check"],
+        valued: &[],
+        needs: None,
+    },
+    Command {
+        name: "check",
+        lines: "  fennec check [path]       what the type checker finds, without running anything",
+        options: &["--json"],
+        valued: &[],
+        needs: None,
+    },
+    Command {
+        name: "lint",
+        lines: "  fennec lint [path]        what check refuses and the linter finds, counting what may allocate or copy;
+                            --hints shows each; add --json to check or lint for JSON on standard output",
+        options: &["--json", "--hints"],
+        valued: &[],
+        needs: None,
+    },
+    Command {
+        name: "fix",
+        lines: "  fennec fix [path]         make the fixes the type checker and linter suggest, in a kit or a .fen file
   fennec fix --migrate [path]  move it to the forms of 2026-11-11 instead: `except`, `lend x except:`,
-      a `return` on each `def`'s value, and `len(x)`; `--std` does the standard library's code
-  fennec lsp                the language server, for editors, over standard input and output
-  fennec notices <program>  the third-party notices a program built by `fennec build` holds
-  fennec daemon <action>    the build daemon: `status` or `stop`; commands start it
-  fennec cache clean        keep the cache under its cap now; commands do it by themselves hourly
-  fennec --version          show the version
+      a `return` on each `def`'s value, and `len(x)`; `--std` does the standard library's code",
+        options: &["--migrate", "--std", "--rust-strings"],
+        valued: &[],
+        needs: None,
+    },
+    Command {
+        name: "lsp",
+        lines: "  fennec lsp                the language server, for editors, over standard input and output",
+        options: &[],
+        valued: &[],
+        needs: Some("`fennec lsp` takes nothing after it: an editor starts it and talks to it over standard input"),
+    },
+    Command {
+        name: "notices",
+        lines: "  fennec notices <program>  the third-party notices a program built by `fennec build` holds",
+        options: &[],
+        valued: &[],
+        needs: Some("`fennec notices` needs a program `fennec build` made, like `fennec notices ./hello`"),
+    },
+    Command {
+        name: "replay",
+        lines: "  fennec replay <recording>  run again what `fennec run --record <recording>` recorded, with the inputs it took",
+        options: &[],
+        valued: &[],
+        needs: Some("`fennec replay` needs a recording `fennec run --record <recording>` made"),
+    },
+    Command {
+        name: "daemon",
+        lines: "  fennec daemon <action>    the build daemon: `status` or `stop`; commands start it",
+        options: &[],
+        valued: &[],
+        needs: Some("`fennec daemon` takes `status` or `stop`"),
+    },
+    Command {
+        name: "cache",
+        lines: "  fennec cache clean        keep the cache under its cap now; commands do it by themselves hourly",
+        options: &["--quiet"],
+        valued: &[],
+        needs: Some("`fennec cache` takes `clean`"),
+    },
+];
 
-  path is a .fen file, or a kit's folder; it defaults to the current folder";
+/// What `path` means, under the usage of a command that takes one.
+const PATH_NOTE: &str = "  path is a .fen file, or a kit's folder; it defaults to the current folder";
+
+/// The whole usage, as `fennec --help` prints it.
+fn usage_text() -> String {
+    let mut text = String::from("usage:\n");
+    for command in COMMANDS {
+        text.push_str(command.lines);
+        text.push('\n');
+    }
+    text.push_str("  fennec --version          show the version\n\n");
+    text.push_str(PATH_NOTE);
+    text
+}
+
+/// One command's usage, as `fennec <command> --help` prints it.
+fn command_usage(command: &Command) -> String {
+    let path = if command.lines.contains("[path") { format!("\n\n{PATH_NOTE}") } else { String::new() };
+    format!("usage:\n{}{path}", command.lines)
+}
 
 /// The checker and the lowering recurse for each nested expression, so they get a generous stack.
 pub(crate) const STACK_BYTES: usize = 512 * 1024 * 1024;
@@ -186,6 +329,9 @@ fn command() -> ExitCode {
         return ExitCode::FAILURE;
     };
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
+    if let Some(code) = asked_or_misused(&words) {
+        return code;
+    }
     if !matches!(words.as_slice(), ["cache" | "daemon" | "build-child", ..]) {
         upkeep::start_if_due();
     }
@@ -209,10 +355,9 @@ fn command() -> ExitCode {
         [which @ ("update" | "fetch"), rest @ ..] => dependencies::named(which, rest),
         ["init"] => init(),
         ["fmt", rest @ ..] => fmt::fmt(rest),
-        ["lint"] => on_big_stack(lint::lint, "."),
-        ["lint", "--json"] => on_big_stack(lint::lint_json, "."),
-        ["lint", "--json", path] => on_big_stack(lint::lint_json, path),
-        ["lint", path] => on_big_stack(lint::lint, path),
+        ["lint", "--json", rest @ ..] if rest.len() <= 1 => on_big_stack(lint::lint_json, path_in(rest)),
+        ["lint", "--hints", rest @ ..] if rest.len() <= 1 => on_big_stack(lint::lint_hints, path_in(rest)),
+        ["lint", rest @ ..] if rest.len() <= 1 => on_big_stack(lint::lint, path_in(rest)),
         ["check"] => on_big_stack(lint::check, "."),
         ["check", "--json"] => on_big_stack(lint::check_json, "."),
         ["check", "--json", path] => on_big_stack(lint::check_json, path),
@@ -247,23 +392,139 @@ fn command() -> ExitCode {
         ["dev", "reference", "--check"] => reference(true),
         ["dev", "changes"] => changes::changes("."),
         ["dev", "changes", path] => changes::changes(path),
-        ["--version" | "-V"] => {
+        ["--version" | "-V" | "version"] => {
             println!("🦊 fennec {}", env!("CARGO_PKG_VERSION"));
             ExitCode::SUCCESS
         }
         // Asked for, how it's used is the answer, not a mistake.
         ["--help" | "-h" | "help"] => {
-            println!("{USAGE}");
+            println!("{}", usage_text());
             ExitCode::SUCCESS
         }
-        _ => usage(),
+        _ => wrong_use(&words),
     }
 }
 
-/// What `fennec` says to a command it doesn't know: how it's used.
-fn usage() -> ExitCode {
-    eprintln!("{USAGE}");
+/// The command named `name`, if there is one.
+fn command_named(name: &str) -> Option<&'static Command> {
+    COMMANDS.iter().find(|command| command.name == name)
+}
+
+/// `--help` asked of a command, or `fennec help <command>`: that command's usage, which is no
+/// failure. An option a command doesn't have, or one with nothing after it that needs something:
+/// a mistake, said as one, with how it's used. Otherwise nothing, and the command runs. What
+/// follows a program's path in `fennec run` is the program's own, and isn't looked at.
+fn asked_or_misused(words: &[&str]) -> Option<ExitCode> {
+    let (first, rest) = words.split_first()?;
+    if *first == "help" {
+        return Some(match rest {
+            [] | ["--help" | "-h"] => {
+                println!("{}", usage_text());
+                ExitCode::SUCCESS
+            }
+            [name] => match command_named(name) {
+                Some(command) => {
+                    println!("{}", command_usage(command));
+                    ExitCode::SUCCESS
+                }
+                None => unknown_command(name),
+            },
+            _ => wrong_use(words),
+        });
+    }
+    let command = command_named(first)?;
+    let mut at = 0;
+    while let Some(word) = rest.get(at) {
+        if matches!(*word, "--help" | "-h") {
+            println!("{}", command_usage(command));
+            return Some(ExitCode::SUCCESS);
+        }
+        if word.starts_with('-') && *word != "-" {
+            if !command.options.contains(word) {
+                let nearest = nearest(word, command.options.iter().copied());
+                let hint = nearest.map(|option| format!(": did you mean `{option}`?")).unwrap_or_default();
+                eprintln!("error: `fennec {}` has no option `{word}`{hint}\n", command.name);
+                eprintln!("{}", command_usage(command));
+                return Some(ExitCode::from(2));
+            }
+            if command.valued.contains(word) {
+                if rest.get(at + 1).is_none() {
+                    eprintln!("error: `{word}` needs something after it, in `fennec {}`\n", command.name);
+                    eprintln!("{}", command_usage(command));
+                    return Some(ExitCode::from(2));
+                }
+                at += 1;
+            }
+            // What follows is a list of files.
+            if *word == "--rust-strings" {
+                return None;
+            }
+        } else if command.name == "run" {
+            // The program's path: what comes after it is the program's.
+            return None;
+        }
+        at += 1;
+    }
+    None
+}
+
+/// What `fennec` says to a command used in a way it isn't, or to one it doesn't have: what's
+/// wrong, then how that command is used, or for none at all, the whole usage.
+fn wrong_use(words: &[&str]) -> ExitCode {
+    let Some((first, _)) = words.split_first() else {
+        eprintln!("{}", usage_text());
+        return ExitCode::from(2);
+    };
+    if *first == "version" {
+        if matches!(words, [_, "--help" | "-h"]) {
+            println!("usage:\n  fennec --version          show the version");
+            return ExitCode::SUCCESS;
+        }
+        eprintln!("error: `fennec version` takes nothing after it");
+        return ExitCode::from(2);
+    }
+    let Some(command) = command_named(first) else {
+        return unknown_command(first);
+    };
+    let said = command.needs.map_or_else(
+        || format!("that isn't how `fennec {}` is used: `{}`", command.name, words.join(" ")),
+        str::to_owned,
+    );
+    eprintln!("error: {said}\n");
+    eprintln!("{}", command_usage(command));
     ExitCode::from(2)
+}
+
+/// A command there isn't, with the nearest one there is, as a misspelling would be.
+fn unknown_command(name: &str) -> ExitCode {
+    let names = COMMANDS.iter().map(|command| command.name).chain(["help", "version"]);
+    let hint = nearest(name, names).map(|command| format!(": did you mean `{command}`?")).unwrap_or_default();
+    eprintln!("error: `{name}` isn't a command{hint}");
+    eprintln!("`fennec --help` lists them");
+    ExitCode::from(2)
+}
+
+/// The one of `candidates` that `word` most likely misspells: within two letters added, taken out
+/// or changed, and closer than any other.
+fn nearest<'a>(word: &str, candidates: impl Iterator<Item = &'a str>) -> Option<&'a str> {
+    // How many letters added, taken out or changed make `one` into `other`, a row at a time.
+    let distance = |one: &str, other: &str| {
+        let other: Vec<char> = other.chars().collect();
+        let mut previous: Vec<usize> = (0..=other.len()).collect();
+        for (at, letter) in one.chars().enumerate() {
+            let mut current = Vec::with_capacity(previous.len());
+            current.push(at + 1);
+            for ((theirs, diagonal), above) in other.iter().zip(&previous).zip(previous.iter().skip(1)) {
+                let left = current.last().copied().unwrap_or(0);
+                current.push((diagonal + usize::from(letter != *theirs)).min(above + 1).min(left + 1));
+            }
+            previous = current;
+        }
+        previous.last().copied().unwrap_or(0)
+    };
+    let (best, far) =
+        candidates.map(|candidate| (candidate, distance(word, candidate))).min_by_key(|(_, far)| *far)?;
+    (far <= 2 && far < word.chars().count()).then_some(best)
 }
 
 /// `fennec dev reference [--check]`: writes the language reference, or checks it can be.
@@ -277,6 +538,11 @@ fn reference(check: bool) -> ExitCode {
     }
 }
 
+/// The path a command's last word names, or this folder when it names none.
+fn path_in<'a>(rest: &[&'a str]) -> &'a str {
+    rest.first().copied().unwrap_or(".")
+}
+
 fn on_big_stack(command: fn(&str) -> ExitCode, path: &str) -> ExitCode {
     let path = path.to_owned();
     big_stack(move || command(&path))
@@ -285,8 +551,7 @@ fn on_big_stack(command: fn(&str) -> ExitCode, path: &str) -> ExitCode {
 /// `fennec test [--all] [--real] [--verbose] [path]`, on a big stack for the checker.
 fn test(args: &[&str]) -> ExitCode {
     let Some((path, options)) = test::Options::of(args) else {
-        eprintln!("{USAGE}");
-        return ExitCode::from(2);
+        return wrong_use(&[["test"].as_slice(), args].concat());
     };
     big_stack(move || test::test(&path, options))
 }
@@ -339,7 +604,11 @@ fn replay(log: &str) -> ExitCode {
     let header = match fennec_rt::replay::header_of(&log) {
         Ok(header) => String::from_utf8_lossy(&header).into_owned(),
         Err(err) => {
-            eprintln!("error: couldn't read the recording at {}: {err}", log.display());
+            eprintln!(
+                "error: couldn't read the recording at {}: {}",
+                log.display(),
+                fennec_kit::io_said(&err)
+            );
             return ExitCode::FAILURE;
         }
     };
@@ -374,7 +643,7 @@ fn dev(dump: fn(&str) -> String, path: &str) -> ExitCode {
             ExitCode::SUCCESS
         }
         Err(err) => {
-            eprintln!("error: couldn't read {path}: {err}");
+            eprintln!("error: couldn't read {path}: {}", fennec_kit::io_said(&err));
             ExitCode::FAILURE
         }
     }
@@ -397,7 +666,12 @@ fn new(path: &str) -> ExitCode {
     match fennec_kit::create(std::path::Path::new(path)) {
         Ok(name) => {
             println!("🦊 made the kit `{name}` in {path}");
+            let folder = std::path::Path::new(path).file_name().map(|folder| folder.to_string_lossy());
+            if folder.is_some_and(|folder| folder != name) {
+                println!("   a kit's name is lowercase, with `_` where the folder's has `-`");
+            }
             println!("   run it with: cd {path} && fennec run");
+            println!("   test it with: fennec test");
             ExitCode::SUCCESS
         }
         Err(message) => {

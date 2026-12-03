@@ -37,12 +37,17 @@ impl FnCx<'_> {
         let ty = self.expr(place);
         // The name written is typed too, as the place's, for the typed tree.
         self.record(at, &ty);
+        // A `ref` to text written in the source is given only such text (`literal.rs`).
+        let ty = if self.holds_literal(place) { Type::LiteralStr } else { ty };
         self.declare(name, ty, true, at);
     }
 
     /// Checks an expression names a place that can change. `what` explains what's wrong
     /// when it isn't a place at all.
     pub(crate) fn mut_place(&mut self, expr: &Expr, what: &str) {
+        if self.template_changed(expr) {
+            return;
+        }
         if !matches!(expr.kind, ExprKind::Name(_))
             && let Some(handle) = self.through_shared(expr)
         {
@@ -161,6 +166,9 @@ impl FnCx<'_> {
                 self.own_indexes_can_write(target);
                 let current = self.place_type(target);
                 self.record(target.span, &current);
+                // An item of a `list[LiteralStr]` takes only text written in the source, as the
+                // list does (`literal.rs`), though reading it gives a `str`.
+                let current = if self.holds_literal(target) { Type::LiteralStr } else { current };
                 let adds_literal = op == Some(BinOp::Add) && matches!(current, Type::LiteralStr);
                 // `small += 1`: a number literal takes the size of what it changes.
                 let sized = matches!(current, Type::Sized(_)) && crate::expect::number_literal(value);
@@ -282,13 +290,24 @@ impl FnCx<'_> {
     /// `(int) -> str?` goes, is made to give back what that says, so the name holds that type:
     /// what it holds can't be read back as the narrower function. An optional of an optional,
     /// `int??`, given an `int?` that might be `None` holds an `int??` (#2465): read as the `int?`
-    /// it was given, the `None` inside would be the `None` of the name itself.
+    /// it was given, the `None` inside would be the `None` of the name itself. A collection holds
+    /// the items its declared type says, as `list[list[int]?]` given a comprehension making
+    /// `list[list[int]]`: narrower items would refuse the `None` it can still be given.
     fn held_as(&mut self, declared: &Type, ty: Type) -> Type {
         if let Type::Optional(inner) = self.checker.settled(declared)
             && self.checker.settled(&inner).maybe_none()
             && matches!(self.checker.settled(&ty), Type::Optional(_))
         {
             return declared.clone();
+        }
+        let wanted = self.checker.settled(declared);
+        let given = self.checker.settled(&ty);
+        if holds_items(&wanted.without_none()) && holds_items(&given) && wanted.without_none() != given {
+            return if matches!(wanted, Type::Optional(_)) {
+                wanted.without_none()
+            } else {
+                declared.clone()
+            };
         }
         let Type::Arrow(..) = self.checker.settled(declared) else { return ty };
         let given = match self.checker.settled(&ty) {
@@ -406,4 +425,13 @@ impl FnCx<'_> {
         }
         signature.params.get(2).map_or(Type::Unknown, |param| param.ty.clone())
     }
+}
+
+/// A type whose items can be changed in place: a list, buffer, array, set or dict, or a generic
+/// type of the program's own.
+fn holds_items(ty: &Type) -> bool {
+    matches!(
+        ty,
+        Type::List(_) | Type::Buffer(_) | Type::Array(..) | Type::Set(_) | Type::Dict(..) | Type::Generic(..)
+    )
 }

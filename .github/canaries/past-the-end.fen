@@ -1,0 +1,10 @@
+# The proof canary's program: its second read is past its list's end. Built with
+# `FENNEC_PROOF_CANARY=bounds`, the compiler claims every index is inside its list and leaves the
+# bounds check out, so with `FENNEC_CHECK_PROOFS=1` the proof's assertion has to stop it.
+def item(numbers: list[int], at: int) -> int:
+    return numbers[at]
+
+def main(stdout: Stdout):
+    numbers = [10, 20, 30]
+    stdout.print(item(numbers, 0))
+    stdout.print(item(numbers, len(numbers)))

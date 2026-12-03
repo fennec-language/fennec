@@ -547,6 +547,12 @@ fn end_day(service: &mut Service, day: i64) {
     service.cache.clear();
 }
 
+// The allocator Fennec's programs use, so the two sides differ only in their own code (#2934).
+// `fennec-bench` builds it with `--cfg system_allocator` too, on the system's, for reference.
+#[cfg(not(system_allocator))]
+#[global_allocator]
+static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 fn main() {
     let started = std::time::Instant::now();
     let count = black_box(50_000_i64);

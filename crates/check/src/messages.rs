@@ -124,8 +124,10 @@ pub(crate) fn dropped_failure(span: Span) -> Diagnostic {
     Diagnostic::new("`_ =` would drop this failure", span).with_help(HANDLE_IT)
 }
 
-pub(crate) fn unhandled(span: Span) -> Diagnostic {
-    Diagnostic::new("this can fail, but nothing handles it", span).with_help(HANDLE_IT)
+/// What can fail, of type `ty`, that nothing handles, with the help said from the call.
+pub(crate) fn unhandled(expr: &fennec_syntax::Expr, ty: Option<&Type>) -> Diagnostic {
+    Diagnostic::new("this can fail, but nothing handles it", expr.span)
+        .with_help(crate::plain::handle_it(expr, ty))
 }
 
 /// A condition that isn't a bool: Fennec has no truthiness. A bool from something that can fail,
@@ -175,8 +177,46 @@ pub fn missing_method(diagnostic: &Diagnostic) -> Option<(&str, &str)> {
     Some((who, method.strip_suffix('`')?))
 }
 
-pub(crate) fn wrong_args(function: &str, span: Span) -> Diagnostic {
-    Diagnostic::new(format!("`{function}` was called with the wrong arguments"), span)
+/// A call given another number of arguments than its function takes, at the first one too many,
+/// or the call when it's given too few, with how it's written: `signature`, as `strip()` or
+/// `replace(str, str)`. `takes` is how many it takes: at least, at most.
+pub(crate) fn wrong_count(
+    function: &str,
+    signature: &str,
+    (low, high): (usize, usize),
+    given: &[(Type, Span)],
+    span: Span,
+) -> Diagnostic {
+    let count = |number: usize| match number {
+        0 => "no arguments".to_owned(),
+        1 => "1 argument".to_owned(),
+        number => format!("{number} arguments"),
+    };
+    let takes = match (low, high) {
+        (low, high) if low == high => count(low),
+        (low, usize::MAX) => format!("at least {}", count(low)),
+        (0, high) => format!("at most {}", count(high)),
+        (low, high) => format!("{low} to {high} arguments"),
+    };
+    let at = given.get(high).map_or(span, |(_, at)| *at);
+    let message = format!("`{function}` takes {takes}, but this gives it {}", given.len());
+    Diagnostic::new(message, at).with_help(format!("it's written `{signature}`"))
+}
+
+/// How a function written in Rust is called, from the types of its arguments: `split(str)`, and
+/// for one that may be left out, `split(str = ...)`.
+pub(crate) fn signature_of(function: &str, params: &[Type], (low, high): (usize, usize)) -> String {
+    let mut shown: Vec<String> = params
+        .iter()
+        .take(high)
+        .enumerate()
+        .map(|(at, ty)| if at < low { ty.to_string() } else { format!("{ty} = ...") })
+        .collect();
+    // Arguments past the typed ones can be anything.
+    for at in params.len()..high.min(params.len() + 3) {
+        shown.push(if at < low { "value".to_owned() } else { "value = ...".to_owned() });
+    }
+    format!("{function}({})", shown.join(", "))
 }
 
 pub(crate) fn needless_mut(function: &str, span: Span) -> Diagnostic {
@@ -214,12 +254,17 @@ pub(crate) fn failing_generator_given_to_arrow(name: &str, holds: bool, span: Sp
     Diagnostic::new(message, span).with_help(FAILING_GENERATOR_HELP)
 }
 
-/// `except` on a `def`'s call given a function: the function can make a generator that can fail,
-/// which the call gives back with its failure counted nowhere here.
-pub(crate) fn except_on_a_call_given_a_function(span: Span) -> Diagnostic {
-    let message = "this gives back a generator that can fail, which a function it was given may have made, and `except` on it leaves that generator's failure nowhere to go";
-    Diagnostic::new(message, span)
-        .with_help("write `?`: then this function passes the generator's failure up where it's looped over")
+/// A function giving back a generator that can fail, given where what's called works out what
+/// the function gives back, as `make: () -> T` (#2149): code there can't tell the generator is
+/// one, so it may handle the failure the function's `?` counted, or keep the generator where
+/// nothing counts it.
+pub(crate) fn failing_generator_maker_given(called: &str, param: &str, span: Span) -> Diagnostic {
+    let message = format!(
+        "`{param}` can't hold a function that gives back a generator that can fail: `{called}` works out what that function gives back, so it can't tell the generator's failure is still to come"
+    );
+    Diagnostic::new(message, span).with_help(
+        "give back the generator's items instead, with `list(...)`, or loop over it where it's made, so its failure passes up from there",
+    )
 }
 
 /// `parallel` over items that hold a generator that can fail: each item goes to another task,
@@ -259,6 +304,12 @@ pub(crate) fn mismatch(what: &str, expected: &Type, actual: &Type, span: Span) -
         Diagnostic::new(format!("{what} should be {}, but this is {}", a(expected), a(actual)), span);
     match (expected, actual) {
         (expected, _) if expected.has_literal() => diagnostic.with_help(LITERAL_HELP),
+        (Type::Generic(wanted, _), Type::Generic(given, _)) if wanted == given => diagnostic.with_help(format!(
+            "a generic type's arguments have to be the same on both sides, since a `shared` value or a channel's \
+             end is one value, read and written through every name for it: make both {}, or both {}",
+            a(expected),
+            a(actual)
+        )),
         (Type::Float, Type::Int) => {
             diagnostic.with_help("write it with a decimal point, like `1.0`, or convert it with float(...)")
         }

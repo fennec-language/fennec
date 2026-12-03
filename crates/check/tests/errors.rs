@@ -391,7 +391,7 @@ fn ignored_results_are_mistakes() {
     assert_eq!(
         help,
         [
-            "handle the failure with `except why:`, give a value for the cases it fails with, as `x = f() except Missing(): 0`, or pass it up with `?` from a function that says `fails`"
+            "`risky` can fail with `Oops`: pass it up with `?` from a function that says `fails Oops`, handle it with `except why:` and a block that uses `why`, or give a value in its place with `except`"
         ]
     );
 }
@@ -783,6 +783,38 @@ fn an_arrow_function_passes_a_failure_up_only_with_question_mark() {
     assert_eq!(problems(fine), Vec::<String>::new());
 }
 
+/// An arrow function that can fail is a value `append` keeps, so it goes into a list of arrows
+/// that fail as it does, the list's type written or worked out later, as into a list literal; into
+/// a list of arrows that can't fail it's refused for its type. A function a builtin calls, as
+/// `remove_where`'s, is still refused one that can fail (#2730).
+#[test]
+fn an_arrow_function_that_can_fail_is_appended_as_a_value() {
+    let prelude = "error Shut:\n    name: str\n\ndef number(name: str) -> int fails Shut:\n    if name == \"\":\n        fail Shut(name=name)\n    return 3\n\n";
+    for main in [
+        "def main(stdout: Stdout) fails Shut:\n    mut makers: list[() -> int fails Shut] = []\n    makers.append(() => number(\"a\")?)\n    make = makers[0]\n    stdout.print(make()?)\n",
+        "def first_of(makers: list[() -> int fails Shut]) -> int fails Shut:\n    make = makers[0]\n    return make()?\n\ndef main(stdout: Stdout) fails Shut:\n    mut makers = []\n    makers.append(() => number(\"a\")?)\n    stdout.print(first_of(makers)?)\n",
+    ] {
+        let source = format!("{prelude}{main}");
+        assert_eq!(problems(&source), Vec::<String>::new(), "{main}");
+    }
+    let plain = format!(
+        "{prelude}def main(stdout: Stdout):\n    mut makers: list[() -> int] = []\n    makers.append(() => number(\"a\")?)\n    stdout.print(len(makers))\n"
+    );
+    assert_eq!(
+        problems(&plain),
+        [
+            "`append`'s argument should be a () -> int, but this is a () -> int fails Shut @ () => number(\"a\")?"
+        ]
+    );
+    let called = format!(
+        "{prelude}def main(stdout: Stdout):\n    mut items = [1, 2]\n    items.remove_where((item) => number(\"a\")? > item)\n    stdout.print(items)\n"
+    );
+    assert_eq!(
+        problems(&called),
+        ["this arrow function can fail, but where it's passed takes one that can't @ number(\"a\")? > item"]
+    );
+}
+
 #[test]
 fn an_arrow_function_or_comprehension_cant_leave_with_else() {
     let said = "an arrow function or comprehension can't leave with `else`";
@@ -842,6 +874,26 @@ fn an_else_block_gives_a_value_or_leaves() {
         "{declared}\ndef main(stdout: Stdout):\n    found = find(5) else:\n        'none'\n    stdout.print(found)\n"
     );
     assert_eq!(problems(&wrong).len(), 1, "{:?}", problems(&wrong));
+}
+
+/// On `_ = f() except why:`, nothing reads the value, so the block needn't give one, as
+/// language.md says (#2923). Given to a name, it still must.
+#[test]
+fn an_except_on_a_value_given_to_underscore_needs_no_value() {
+    let declared = "error Oops:\n    pass\n\ndef load(n: int) -> int fails Oops:\n    if n > 1:\n        fail Oops()\n    return n\n";
+    let fine = format!(
+        "{declared}\ndef main(stdout: Stdout):\n    _ = load(3) except why:\n        stdout.print(why)\n    _ = load(2) except why:\n        stdout.print(why)\n        0\n    _ = load(1) except Oops():\n        stdout.print('none')\n"
+    );
+    assert_eq!(problems(&fine), Vec::<String>::new());
+    let named = format!(
+        "{declared}\ndef main(stdout: Stdout):\n    kept = load(3) except why:\n        stdout.print(why)\n    stdout.print(kept)\n"
+    );
+    assert_eq!(
+        problems(&named),
+        [
+            "this `except` block must give an `int` or leave; its last line `stdout.print(...)` gives nothing @ stdout.print(why)"
+        ]
+    );
 }
 
 /// A one-line `if` and a fallback `else` in one expression read two ways, so they need

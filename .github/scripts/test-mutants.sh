@@ -3,6 +3,10 @@
 # counts are each said, a timeout counts as neither caught nor missed, and a run where most mutants
 # that built timed out fails, since it checked next to nothing. And `mutants-equivalent.sh`: a
 # missed mutant the list names, by its file, what it does and its line's whole text, isn't missed.
+# And `mutants-fits.sh`: a run that can't end in the job's time has no verdict, and fails saying so.
+# And `mutants-tests.sh`: a mutant in `fennec-fuzz` runs only its own file's tests, those of the files
+# that name it, and the kept inputs', and no `fennec` tests; one in `fennec-check` runs the test
+# modules of its changed files and a sample, and the kit tests only for `holds.rs`.
 set -u
 here="$(cd "$(dirname "$0")" && pwd)"
 work="$(mktemp -d)"
@@ -161,6 +165,50 @@ check "an entry with more lines than are above the mutant's matches nothing" 1 "
 mkdir -p "$work/nothing"
 check "a run that listed nothing missed is left alone" 0 "$(equivalent nothing; echo $?)"
 check "and gets no equivalent list" no "$([ -e "$work/nothing/equivalent.txt" ] && echo yes || echo no)"
+
+fits() {
+  "$here/mutants-fits.sh" "$@" > "$work/said" 2>&1
+  echo $?
+}
+# #2771's: fennec-fuzz's whole set, about 8 minutes, for each of 91 mutants, with 115 minutes left.
+check "a run that can't end in the job's time fails" 1 "$(fits 91 480 2 6900)"
+check "saying it has no verdict, and why, in one line" \
+  "No verdict: 91 mutants, 2 at a time, each running tests that took 480 seconds unmutated, need 368 minutes of tests at the least, and the job has 115 minutes left. Nothing was mutated. Give the mutated files' tests a set that fits, in \`.github/scripts/mutants-tests.sh\`." \
+  "$(cat "$work/said")"
+check "a run that can passes" 0 "$(fits 12 40 2 6900)"
+check "saying what it reckoned" yes "$(said "12 mutants, 2 at a time, each running tests that took 40 seconds unmutated: 4 minutes of tests at the least, of the 115 minutes the job has left.")"
+check "an odd count takes a round of its own" 1 "$(fits 3 60 2 119)"
+check "and fits with that round's time" 0 "$(fits 3 60 2 120)"
+check "a part of a minute needed counts as a whole one" 1 "$(fits 1 61 2 119)"
+check "saying so in the minutes it was judged in" yes "$(said "need 2 minutes of tests at the least, and the job has 1 minute left")"
+check "a run with nothing to mutate fits" 0 "$(fits 0 40 2 0)"
+
+tests_for() {
+  printf '+++ b/%s\n' "$@" > "$work/changes.diff"
+  "$here/mutants-tests.sh" --diff "$work/changes.diff"
+}
+check "a mutant in fennec-fuzz builds only fennec-fuzz's tests" fennec-fuzz "$(tests_for crates/fuzz/src/http_rules.rs | head -n 1)"
+check "and runs its file's tests, those of the files that name it, and the kept inputs'" \
+  "(package(fennec-fuzz) & (binary(kept) | test(/^(http_rules|http_sessions|llvm|targets)::/)))" \
+  "$(tests_for crates/fuzz/src/http_rules.rs | tail -n 1)"
+check "a file in a folder is its folder's module" yes \
+  "$(tests_for crates/fuzz/src/programs/ast.rs | tail -n 1 | grep -qE '[(|]programs[|)]' && echo yes || echo no)"
+check "a change to main.rs runs all of fennec-fuzz's tests" "package(fennec-fuzz)" "$(tests_for crates/fuzz/src/main.rs | tail -n 1)"
+check "a change beside it in another package still gets fennec's set" "fennec-fuzz,fennec-ir,fennec" \
+  "$(tests_for crates/fuzz/src/http_rules.rs crates/ir/src/lower.rs | head -n 1)"
+check "and only its own package's tests for fennec-fuzz" yes \
+  "$(tests_for crates/fuzz/src/http_rules.rs crates/ir/src/lower.rs | tail -n 1 | grep -qF '(package(fennec-fuzz) & (binary(kept) | test(/^(http_rules|' && echo yes || echo no)"
+check "a package named alone gets its whole set and fennec's" "fennec-ir,fennec" "$("$here/mutants-tests.sh" fennec-ir | head -n 1)"
+check "a mutant in fennec-check runs its tests for the changed files and the sample" yes \
+  "$(tests_for crates/check/src/call.rs crates/check/src/lib.rs | tail -n 1 | grep -qF '(package(fennec-check) & (kind(lib) | test(/^(call)[a-z_]*::/) | test(/[ghnowx]$/)))' && echo yes || echo no)"
+check "and a third of llvm's sample, with no kit tests" yes \
+  "$(tests_for crates/check/src/call.rs | tail -n 1 | grep -F 'test(/^llvm::.*[gx]$/)' | grep -vqF 'cli::' && echo yes || echo no)"
+check "a change to holds.rs runs the kit tests" yes \
+  "$(tests_for crates/check/src/holds.rs | tail -n 1 | grep -qF 'test(=cli::a_kits_grants_belong_to_its_source_not_its_name)' && echo yes || echo no)"
+check "a change to what builds programs keeps llvm's whole sample" yes \
+  "$(tests_for crates/check/src/call.rs crates/ir/src/lower.rs | tail -n 1 | grep -qF 'test(/^llvm::.*[ghnowx]$/)' && echo yes || echo no)"
+check "the nightly's fennec-check runs all of its tests and the kit tests" yes \
+  "$("$here/mutants-tests.sh" fennec-check | tail -n 1 | grep -F 'package(fennec-check) |' | grep -qF 'cli::a_kits_grants' && echo yes || echo no)"
 
 if [ "$failures" -ne 0 ]; then
   echo "$failures failed"

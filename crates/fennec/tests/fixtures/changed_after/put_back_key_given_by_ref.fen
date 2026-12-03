@@ -1,0 +1,56 @@
+# `mut item = items[at]`, changed, then `items[at] = item`, with `at` given by `ref` to a call
+# in between that moves it: the item goes back under the new key, and the one there before is
+# let go of, for a list of lists, a list of structs, in a loop and for a dict (#2776).
+struct Unit:
+    name: str
+    tags: list[str]
+
+def stepped(ref at: int):
+    at += 1
+
+def wrapped(ref at: int):
+    at = (at + 1) % 4
+
+def renamed(ref key: str):
+    key = f"{key}x"
+
+def rows_of_ints(stdout: Stdout):
+    mut rows = [[at] for at in range(3)]
+    mut at = 0
+    mut row = rows[at]
+    stepped(ref at)
+    row.append(9)
+    rows[at] = row
+    stdout.print(rows)
+
+def units(stdout: Stdout):
+    mut all = [Unit(name=f"unit {at} long enough to need a block of its own", tags=[f"tag {at} long enough for a block too"]) for at in range(4)]
+    mut at = 1
+    mut unit = all[at]
+    stepped(ref at)
+    unit.tags.append(f"added to {unit.name}")
+    all[at] = unit
+    stdout.print(all)
+
+def in_a_loop(stdout: Stdout):
+    mut rows = [[f"row {at} long enough to need a block of its own"] for at in range(4)]
+    mut at = 0
+    for turn in range(6):
+        mut row = rows[at]
+        wrapped(ref at)
+        row.append(f"turn {turn}, long enough for a block")
+        rows[at] = row
+    mut held = dict[str, list[str]]()
+    held["k"] = [f"first value, long enough to need a block"]
+    held["kx"] = [f"second value, long enough to need a block"]
+    mut key = "k"
+    mut value = held[key]
+    renamed(ref key)
+    value.append("added")
+    held[key] = value
+    stdout.print(rows, held)
+
+def main(stdout: Stdout):
+    rows_of_ints(stdout)
+    units(stdout)
+    in_a_loop(stdout)

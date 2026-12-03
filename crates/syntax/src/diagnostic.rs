@@ -21,7 +21,7 @@ pub struct Diagnostic {
     /// what the program does as it was.
     pub fixes: Vec<Edit>,
     /// A change that would fix the problem but may change what the program does, like adding
-    /// `mut`. `fennec fix` never makes it: it's shown as `fix: ...`, to be made by hand.
+    /// `mut`. `fennec fix` never makes it: it's shown as `change: ...`, to be made by hand.
     /// Boxed, since few have one and every `Result` that fails carries a diagnostic.
     pub hint: Option<Box<Hint>>,
 }
@@ -157,6 +157,14 @@ impl Diagnostic {
         self
     }
 
+    /// Adds a change to make by hand, saying `says`, made of several edits, as wrapping a value in
+    /// a call is its start and its end.
+    #[must_use]
+    pub fn with_hint_edits(mut self, says: impl Into<String>, edits: Vec<Edit>) -> Self {
+        self.hint = Some(Box::new(Hint { says: says.into(), edits }));
+        self
+    }
+
     /// The help and the fix to make by hand, as lines under the error, each starting with `pad`.
     fn notes(&self, pad: &str) -> String {
         let mut written = String::new();
@@ -164,7 +172,7 @@ impl Diagnostic {
             let _ = writeln!(written, "{pad} = help: {help}");
         }
         if let Some(hint) = &self.hint {
-            let _ = writeln!(written, "{pad} = fix: {}", hint.says);
+            let _ = writeln!(written, "{pad} = change: {}", hint.says);
         }
         written
     }

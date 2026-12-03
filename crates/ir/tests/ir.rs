@@ -1580,7 +1580,10 @@ def g(args: Args, at: int) -> str:
 def h(data: bytes, at: int) -> int:
     return data[at]
 ";
-    assert!(printed(source, "f").unwrap().contains("= _0[_1]"));
+    // A tuple's items go in a list, indexed as any list is, which native code takes (#2988).
+    let tuple = printed(source, "f").unwrap();
+    assert!(tuple.contains("= _0.0") && tuple.contains("= _0.1") && tuple.contains("[_1]"), "{tuple}");
+    assert!(!tuple.contains("= _0[_1]"), "{tuple}");
     assert!(printed(source, "g").unwrap().contains("= _0[_1]"));
     assert!(printed(source, "h").unwrap().contains("= _0[_1]"));
 }
@@ -1732,7 +1735,7 @@ def g() -> Score:
     _3 = make Score(_0)
     jump bb1
   bb3:
-    stop \"this breaks the `where` rule on `Score.value`\"
+    stop \"this breaks the `where` rule on `Score.value`\\u{1}help\\u{1}`where` rules are checked whenever a value is made\"
 "
     );
     assert_eq!(
@@ -1751,7 +1754,7 @@ def g() -> Score:
     _2 = make Score(1)
     jump bb1
   bb3:
-    stop \"this breaks the `where` rule on `Score.value`\"
+    stop \"this breaks the `where` rule on `Score.value`\\u{1}help\\u{1}`where` rules are checked whenever a value is made\"
 "
     );
 }

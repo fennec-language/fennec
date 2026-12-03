@@ -34,6 +34,7 @@ extend float:
     @intrinsic
     def abs(self) -> float
 
-    ## Whether it's NaN, the one float not equal to itself.
+    ## Whether it's NaN, the float a sum with no answer gives. NaN equals itself, as every float
+    ## does, so this is the way to ask.
     @intrinsic
     def is_nan(self) -> bool

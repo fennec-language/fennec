@@ -159,11 +159,13 @@ extend str:
             found += 1
             rest = rest[at + len(part):]
 
-    ## Where the last `part` in the text starts, or `None` if it isn't there.
+    ## Where the last `part` in the text starts, or `None` if it isn't there. An empty `part` is
+    ## found at the end, as Python finds it.
     ##
     ## ```fennec
     ## assert "a/b/c".rfind("/") == 3
     ## assert "abc".rfind("/") is None
+    ## assert "abc".rfind("") == 3
     ## ```
     def rfind(self, part: str) -> int?:
         mut found: int? = None

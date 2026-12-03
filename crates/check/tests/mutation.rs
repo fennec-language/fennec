@@ -583,6 +583,27 @@ fn a_parallel_loop_can_change_a_shared_value_outside_it() {
     assert_eq!(problems(source), Vec::<String>::new());
 }
 
+/// Inside a `ref` case, what the `match` is over changes only through the case's names, as what
+/// a `for ref` loops over does: the case is put back as its body ends, over a write made another
+/// way, or into a place that's gone (fennec#2828). A case without `ref` may change it.
+#[test]
+fn a_ref_case_s_place_changes_only_through_its_names() {
+    let program = |body: &str| {
+        problems(&format!(
+            "enum Kind:\n    Button(clicks: int)\n    Label(text: str)\n\n\
+             def main(stdout: Stdout):\n    mut kinds: list[Kind] = [.Button(clicks=0)]\n    \
+             match kinds[0]:\n        case .Button(ref clicks):\n            clicks += 1\n{body}        \
+             case .Label(text):\n            kinds[0] = .Label(text=text + \"!\")\n    stdout.print(kinds)\n"
+        ))
+    };
+    let refused =
+        |at: &str| vec![format!("you can't change `kinds` while a `ref` case changes `kinds[0]` @ {at}")];
+    assert_eq!(program("            kinds[0] = .Label(text=\"now\")\n"), refused("kinds[0]"));
+    assert_eq!(program("            kinds.clear()\n"), refused("kinds.clear()"));
+    assert_eq!(program("            kinds = []\n"), refused("kinds"));
+    assert_eq!(program(""), Vec::<String>::new());
+}
+
 /// `case .Button(ref clicks):` names the field itself: the `match` is a statement over a place
 /// in a mut name, giving back nothing, and the `ref` is right inside a case's parentheses, beside
 /// names, `_`s and literals.

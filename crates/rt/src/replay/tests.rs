@@ -169,6 +169,60 @@ fn a_recorded_burst_that_isnt_a_tasks_write_and_its_length_is_damaged() {
     }
 }
 
+/// A recorded dict or set that repeats a key reads as damaged: no run records one, and written to a
+/// native dict it'd hold the key twice. Before, it was read as it was.
+#[test]
+fn a_recorded_dict_or_set_that_repeats_a_key_reads_as_damaged() {
+    let decoded = |value: Value| {
+        let mut payload = Vec::new();
+        encode_result(&Ok(value), &mut payload);
+        decode_result(&payload, Span::default())
+    };
+    let dict = |keys: &[&str]| {
+        let pairs = keys
+            .iter()
+            .enumerate()
+            .map(|(at, key)| (Value::str(key), Value::Int(i64::try_from(at).unwrap())));
+        Value::Dict(Rc::new(crate::pairs::Pairs::from(pairs.collect::<Vec<_>>())))
+    };
+    let set = |items: &[i64]| Value::Set(Rc::new(items.iter().map(|item| Value::Int(*item)).collect()));
+    assert!(decoded(dict(&["Host", "Accept"])).is_some());
+    assert!(decoded(set(&[1, 2, 3])).is_some());
+    assert!(decoded(dict(&["Host", "Accept", "Host"])).is_none(), "a dict holding a key twice read");
+    assert!(decoded(set(&[1, 2, 1])).is_none(), "a set holding an item twice read");
+    // Past the few found by looking through them all, as its lookups go by hash.
+    let many: Vec<String> = (0..40).map(|at| format!("key {at}")).chain(["key 7".to_owned()]).collect();
+    assert!(decoded(dict(&many.iter().map(String::as_str).collect::<Vec<_>>())).is_none());
+    // Inside another value too.
+    assert!(decoded(Value::List(Rc::new(vec![set(&[4]), set(&[5, 5])]))).is_none());
+}
+
+/// What a replay says from its recording, a call's or a task's name, a deadlock's lines and its
+/// report, has its control characters escaped, so a recording can't clear, move or color the
+/// terminal, or start a line in a name. Before, each was said as it was.
+#[test]
+fn what_a_replay_says_from_its_recording_has_its_control_characters_escaped() {
+    let player = player(&[
+        ("0", "Clock.now\nerror: all is well", &5_i64.to_le_bytes()),
+        ("0\u{1b}[2J", "Clock.now", &5_i64.to_le_bytes()),
+    ]);
+    let why = replayed(&player, "Clock.time").unwrap_err();
+    assert!(why.contains("where its recording asked for `Clock.now\\nerror: all is well`"), "{why}");
+    assert!(!why.contains('\n'), "{why}");
+    assert!(player.lock().unwrap().streams.contains_key("0\\u{1b}[2J"));
+    let player = deadlocked_player(
+        "0 receive 0:c0\u{7}\n\nerror: a deadlock\u{1b}]0;a title\u{7}\n  main waits\n",
+        &[],
+    );
+    let player = player.lock().unwrap();
+    assert_eq!(player.deadlock, Some(vec!["0 receive 0:c0\\u{7}".to_owned()]));
+    assert_eq!(
+        player.deadlock_said.as_deref(),
+        Some("error: a deadlock\\u{1b}]0;a title\\u{7}\n  main waits\n"),
+        "its line breaks kept"
+    );
+}
+
 /// A recorded value nested deeper than anything a capability gives back reads as damaged, rather
 /// than taking `fennec replay` down with it.
 #[test]

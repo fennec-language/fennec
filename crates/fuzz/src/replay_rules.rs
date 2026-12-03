@@ -1973,15 +1973,21 @@ pub(crate) fn written(input: &[u8]) -> String {
 const DEADLOCKED: &str = "error: a deadlock";
 
 /// What a lock that crashes says on standard error, before the length of the moves it read past.
-const CRASHED: &str = "error: index 99 is out of range for length ";
+const CRASHED: &str = "index 99 is out of range for length ";
+
+/// What a crash report's first line starts with, before what crashed: a crashed task's says so
+/// (#3001), and one before that didn't.
+const CRASH_HEADS: [&str; 2] = ["error: a task crashed: ", "error: "];
 
 /// How many crash reports `said` is, if it's only crash reports: each a [`CRASHED`] line with the
 /// length of the moves, then the lines saying where it happened, ` --> file:line:column` and the
-/// source line under a `|` margin.
+/// source line under a `|` margin, and which task it was.
 fn crash_reports(said: &str) -> Option<usize> {
     let mut reports = 0;
     for line in said.lines() {
-        if let Some(length) = line.strip_prefix(CRASHED) {
+        if let Some(length) =
+            CRASH_HEADS.iter().find_map(|head| line.strip_prefix(head)?.strip_prefix(CRASHED))
+        {
             length.parse::<usize>().ok()?;
             reports += 1;
         } else if reports == 0 || !says_where(line) {
@@ -1991,10 +1997,12 @@ fn crash_reports(said: &str) -> Option<usize> {
     Some(reports)
 }
 
-/// Whether `line` is one of the lines under an error saying where it happened.
+/// Whether `line` is one of the lines under an error saying where it happened: its place, its
+/// source line, and for a crashed task, where it was launched.
 fn says_where(line: &str) -> bool {
     let line = line.trim_start();
     line.starts_with("--> ")
+        || line.starts_with("= in a task launched ")
         || line.trim_start_matches(|c: char| c.is_ascii_digit()).trim_start().starts_with('|')
 }
 
@@ -2119,4 +2127,27 @@ pub(crate) fn replay(input: &[u8]) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::crash_reports;
+
+    /// A lock's crash is read as a crash said it before #3001, and as a crashed task's report says
+    /// it now: that a task crashed, and where the task was launched.
+    #[test]
+    fn crash_reports_are_read_as_a_crashed_task_says_them() {
+        let place = " --> /w/p.fen:9:13\n  |\n9 |     _ = a.moves[99]\n  |         ^^^^^^^^^^^\n";
+        let before = format!("error: index 99 is out of range for length 3\n{place}");
+        let task = format!(
+            "error: a task crashed: index 99 is out of range for length 4\n{place}  = in a task launched at \
+             /w/p.fen:12:17\n"
+        );
+        assert_eq!(crash_reports(&before), Some(1));
+        assert_eq!(crash_reports(&task), Some(1));
+        assert_eq!(crash_reports(&format!("{task}{task}")), Some(2));
+        assert_eq!(crash_reports(""), Some(0));
+        assert_eq!(crash_reports("error: a task crashed: division by zero\n"), None);
+        assert_eq!(crash_reports(&format!("{task}  = in a task launched at nowhere\nmore\n")), None);
+    }
 }

@@ -354,11 +354,7 @@ fn command() -> ExitCode {
         ["new", path] => new(path),
         [which @ ("update" | "fetch"), rest @ ..] => dependencies::named(which, rest),
         ["init"] => init(),
-        // On the big stack, as the formatter recurses for each bracket and block, as checking does.
-        ["fmt", rest @ ..] => {
-            let rest: Vec<String> = rest.iter().map(|arg| (*arg).to_owned()).collect();
-            big_stack(move || fmt::fmt(&rest.iter().map(String::as_str).collect::<Vec<_>>()))
-        }
+        ["fmt", rest @ ..] => fmt_on_big_stack(rest),
         ["lint", "--json", rest @ ..] if rest.len() <= 1 => on_big_stack(lint::lint_json, path_in(rest)),
         ["lint", "--hints", rest @ ..] if rest.len() <= 1 => on_big_stack(lint::lint_hints, path_in(rest)),
         ["lint", rest @ ..] if rest.len() <= 1 => on_big_stack(lint::lint, path_in(rest)),
@@ -550,6 +546,13 @@ fn path_in<'a>(rest: &[&'a str]) -> &'a str {
 fn on_big_stack(command: fn(&str) -> ExitCode, path: &str) -> ExitCode {
     let path = path.to_owned();
     big_stack(move || command(&path))
+}
+
+/// `fennec fmt`, on the big stack, as the formatter recurses for each bracket and block, as
+/// checking does.
+fn fmt_on_big_stack(args: &[&str]) -> ExitCode {
+    let args: Vec<String> = args.iter().map(|arg| (*arg).to_owned()).collect();
+    big_stack(move || fmt::fmt(&args.iter().map(String::as_str).collect::<Vec<_>>()))
 }
 
 /// `fennec test [--all] [--real] [--verbose] [path]`, on a big stack for the checker.

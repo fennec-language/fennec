@@ -1776,6 +1776,36 @@ fn a_failure_of_a_launched_task_cuts_short_the_waits_its_launcher_is_in() -> std
     Ok(())
 }
 
+/// A workers fixture by its name: the name, its source and what it prints.
+macro_rules! workers_fixture {
+    ($name:literal) => {
+        (
+            $name,
+            include_str!(concat!("fixtures/workers/", $name, ".fen")),
+            include_str!(concat!("fixtures/workers/", $name, ".out")),
+        )
+    };
+}
+
+/// The fixtures `a_crash_ends_only_its_own_task_and_its_block_hears_the_rest` runs.
+const CRASH_FIXTURES: [(&str, &str, &str); 15] = [
+    workers_fixture!("crash_loses_nothing_the_others_send"),
+    workers_fixture!("crash_in_a_job_runner"),
+    workers_fixture!("crash_then_requests_and_replies"),
+    workers_fixture!("crash_then_a_pool_take"),
+    workers_fixture!("crash_beside_a_parallel_call"),
+    workers_fixture!("crash_beside_nested_launches"),
+    workers_fixture!("crash_with_a_full_inbox_beside_a_ticker"),
+    workers_fixture!("crash_then_a_timed_receive_beside_a_ticker"),
+    workers_fixture!("crash_with_senders_waiting_for_room"),
+    workers_fixture!("crash_then_a_thousand_pool_borrows"),
+    workers_fixture!("crash_beside_workers_borrowing_from_a_pool"),
+    workers_fixture!("crash_beside_heartbeats"),
+    workers_fixture!("crash_beside_stuck_tasks_under_tasks"),
+    workers_fixture!("crash_beside_a_sleeping_worker"),
+    workers_fixture!("crash_beside_a_socket_read"),
+];
+
 /// A crash ends only its own task: the block that launched it goes on hearing from its other tasks,
 /// and its waits end as a closed channel's do once none of those is still at work, each having
 /// ended, or asleep or waiting on a channel, and so any tasks of their own. `docs/language.md` says
@@ -1794,84 +1824,7 @@ fn a_crash_ends_only_its_own_task_and_its_block_hears_the_rest() -> std::io::Res
         std::env::temp_dir().join(format!("fennec-parallel-crash-hears-{}", std::process::id())),
     );
     std::fs::create_dir_all(&dir)?;
-    let fixtures = [
-        (
-            "crash_loses_nothing_the_others_send",
-            include_str!("fixtures/workers/crash_loses_nothing_the_others_send.fen"),
-            include_str!("fixtures/workers/crash_loses_nothing_the_others_send.out"),
-        ),
-        (
-            "crash_in_a_job_runner",
-            include_str!("fixtures/workers/crash_in_a_job_runner.fen"),
-            include_str!("fixtures/workers/crash_in_a_job_runner.out"),
-        ),
-        (
-            "crash_then_requests_and_replies",
-            include_str!("fixtures/workers/crash_then_requests_and_replies.fen"),
-            include_str!("fixtures/workers/crash_then_requests_and_replies.out"),
-        ),
-        (
-            "crash_then_a_pool_take",
-            include_str!("fixtures/workers/crash_then_a_pool_take.fen"),
-            include_str!("fixtures/workers/crash_then_a_pool_take.out"),
-        ),
-        (
-            "crash_beside_a_parallel_call",
-            include_str!("fixtures/workers/crash_beside_a_parallel_call.fen"),
-            include_str!("fixtures/workers/crash_beside_a_parallel_call.out"),
-        ),
-        (
-            "crash_beside_nested_launches",
-            include_str!("fixtures/workers/crash_beside_nested_launches.fen"),
-            include_str!("fixtures/workers/crash_beside_nested_launches.out"),
-        ),
-        (
-            "crash_with_a_full_inbox_beside_a_ticker",
-            include_str!("fixtures/workers/crash_with_a_full_inbox_beside_a_ticker.fen"),
-            include_str!("fixtures/workers/crash_with_a_full_inbox_beside_a_ticker.out"),
-        ),
-        (
-            "crash_then_a_timed_receive_beside_a_ticker",
-            include_str!("fixtures/workers/crash_then_a_timed_receive_beside_a_ticker.fen"),
-            include_str!("fixtures/workers/crash_then_a_timed_receive_beside_a_ticker.out"),
-        ),
-        (
-            "crash_with_senders_waiting_for_room",
-            include_str!("fixtures/workers/crash_with_senders_waiting_for_room.fen"),
-            include_str!("fixtures/workers/crash_with_senders_waiting_for_room.out"),
-        ),
-        (
-            "crash_then_a_thousand_pool_borrows",
-            include_str!("fixtures/workers/crash_then_a_thousand_pool_borrows.fen"),
-            include_str!("fixtures/workers/crash_then_a_thousand_pool_borrows.out"),
-        ),
-        (
-            "crash_beside_workers_borrowing_from_a_pool",
-            include_str!("fixtures/workers/crash_beside_workers_borrowing_from_a_pool.fen"),
-            include_str!("fixtures/workers/crash_beside_workers_borrowing_from_a_pool.out"),
-        ),
-        (
-            "crash_beside_heartbeats",
-            include_str!("fixtures/workers/crash_beside_heartbeats.fen"),
-            include_str!("fixtures/workers/crash_beside_heartbeats.out"),
-        ),
-        (
-            "crash_beside_stuck_tasks_under_tasks",
-            include_str!("fixtures/workers/crash_beside_stuck_tasks_under_tasks.fen"),
-            include_str!("fixtures/workers/crash_beside_stuck_tasks_under_tasks.out"),
-        ),
-        (
-            "crash_beside_a_sleeping_worker",
-            include_str!("fixtures/workers/crash_beside_a_sleeping_worker.fen"),
-            include_str!("fixtures/workers/crash_beside_a_sleeping_worker.out"),
-        ),
-        (
-            "crash_beside_a_socket_read",
-            include_str!("fixtures/workers/crash_beside_a_socket_read.fen"),
-            include_str!("fixtures/workers/crash_beside_a_socket_read.out"),
-        ),
-    ];
-    for (name, source, wanted) in fixtures {
+    for (name, source, wanted) in CRASH_FIXTURES {
         let built = build_on_threads(&dir, source, name)?;
         for threads in ["1", "4", "16"] {
             let ran = Command::new(&built).env("FENNEC_THREADS", threads).output_within()?;

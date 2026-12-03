@@ -1236,6 +1236,9 @@ impl FnCx<'_> {
             .types
             .values()
             .filter(|info| info.kind == TypeKind::Enum)
+            // Never a std module's own enum, which the program can't name: `fail .Now` in a `main`
+            // was offered `PgMessage.Row`, of `std.postgres`'s inside (fennec#2821).
+            .filter(|info| !(info.prelude && fennec_syntax::std_private_type(&info.def.name)))
             .flat_map(|info| {
                 info.def.cases.iter().map(move |known| format!("{}.{}", info.def.name, known.name))
             })

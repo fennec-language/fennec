@@ -501,7 +501,7 @@ fn bytes_method(name: &str) -> Option<Method> {
 /// The named arguments a method written in Rust takes, past its plain ones, like `sort`'s `key`.
 pub(crate) fn named_arguments(ty: &Type, name: &str) -> &'static [&'static str] {
     match ty.type_name() {
-        _ if name == "sort" => &["key"],
+        _ if name == "sort" => &["key", "reverse"],
         Some("Net") if name == "_connect" => &["timeout", "tls"],
         Some("Net") if name == "_listen" => &["tls"],
         // `crlf=True` takes a line as ending only at `\r\n`, as HTTP and SMTP do.
@@ -859,7 +859,7 @@ impl FnCx<'_> {
                     }
                 }
                 Some("tls") if named.contains(&"tls") => self.tls_option(name, &ty, arg.value.span),
-                Some(option @ ("crlf" | "durable")) if named.contains(&option) => {
+                Some(option @ ("crlf" | "durable" | "reverse")) if named.contains(&option) => {
                     if !self.checker.fits(&Type::Bool, &ty) {
                         self.error(mismatch(&format!("`{option}`"), &Type::Bool, &ty, arg.value.span));
                     }
@@ -947,7 +947,8 @@ impl FnCx<'_> {
             .map_or(Type::Unknown, |arg| self.peek_type(&arg.value));
         let item = peek_item(&first);
         let named: &[&str] = match (name, stdlib::function(name)) {
-            ("min" | "max" | "sorted", _) => &["key"],
+            ("min" | "max", _) => &["key"],
+            ("sorted", _) => &["key", "reverse"],
             ("sum", _) => &["start"],
             (_, Some((_, function))) => function.named,
             _ => &[],

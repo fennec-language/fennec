@@ -517,14 +517,14 @@ fn hovers_show_signatures_docs_and_what_names_hold() {
     assert_eq!(shown(&size), "```fennec\nSIZE = 10\n```\n\nThe arena's size.");
 }
 
-/// A method of std's written in Rust that std doesn't declare yet, as a capability's, shows the
+/// A method of std's written in Rust that std doesn't declare yet, as `Process`'s `run`, shows the
 /// signature the checker knows, with what can fail said as a signature says it. One the engines
 /// give a built-in type shows its declaration in std, and a `Table`'s is its own, not every type's
 /// of the same name. One std declares for a capability, as `Stdout`'s `print`, shows it too.
 #[test]
 fn hovers_on_methods_written_in_rust_show_their_signatures() {
     let mut editor = Editor::new("hovers-built-in").unwrap();
-    let text = "from std.collections import Table\n\nstruct Spot:\n    x = 0\n\nstruct Counter:\n    count = 0\n\n    def add(ref self, more: int):\n        self.count += more\n\ndef main(stdout: Stdout, fs: Fs):\n    parts = \"a,b\".split(\",\")\n    mut spots = Table[Spot]()\n    _ = spots.add(Spot())\n    saved = fs.read_text(\"notes.txt\") except why:\n        stdout.print(f\"couldn't read it: {why}\")\n        return\n    stdout.print(parts, saved)\n";
+    let text = "from std.collections import Table\n\nstruct Spot:\n    x = 0\n\nstruct Counter:\n    count = 0\n\n    def add(ref self, more: int):\n        self.count += more\n\ndef main(stdout: Stdout, process: Process):\n    parts = \"a,b\".split(\",\")\n    mut spots = Table[Spot]()\n    _ = spots.add(Spot())\n    saved = process.run(\"git\", [\"status\"]) except why:\n        stdout.print(f\"couldn't run it: {why}\")\n        return\n    stdout.print(parts, saved)\n";
     editor.open("src/main.fen", text);
     let shown = |editor: &mut Editor, needle: &str| {
         let hover = editor.at("textDocument/hover", "src/main.fen", text, needle, 1);
@@ -537,8 +537,8 @@ fn hovers_on_methods_written_in_rust_show_their_signatures() {
         shown(&mut editor, "split")
     );
     assert_eq!(
-        shown(&mut editor, "read_text"),
-        "```fennec\ndef read_text(self, str) -> str fails IoError\n```\n\nbuilt into `Fs`"
+        shown(&mut editor, "run(\"git"),
+        "```fennec\ndef run(self, value, [list[str]]) -> Output fails ProcessError\n```\n\nbuilt into `Process`"
     );
     assert_eq!(
         shown(&mut editor, "print(parts").split("\n\n").take(2).collect::<Vec<_>>().join("\n\n"),

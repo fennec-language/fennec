@@ -68,7 +68,14 @@ impl std::ops::Deref for Pairs {
 impl Pairs {
     /// A key's place.
     pub(crate) fn find(&self, key: &Value) -> Option<usize> {
+        self.find_walking(key, &mut 0)
+    }
+
+    /// A key's place, adding to `walked` each place looked at to find it: keys that hash alike sit
+    /// in one run of the table, and a lookup walks all of it.
+    pub(crate) fn find_walking(&self, key: &Value, walked: &mut usize) -> Option<usize> {
         if self.items.len() <= FEW {
+            *walked += self.items.len();
             return self.items.iter().position(|(existing, _)| existing == key);
         }
         let mut index = self.index.borrow_mut();
@@ -83,6 +90,7 @@ impl Pairs {
         let mask = index.slots.len() - 1;
         let mut slot = usize::try_from(hash).unwrap_or(0) & mask;
         loop {
+            *walked += 1;
             let place =
                 index.slots.get(slot).and_then(|taken| usize::try_from(*taken).ok())?.checked_sub(1)?;
             if index.hashes.get(place) == Some(&hash)
@@ -159,10 +167,27 @@ fn hash_in(hash: u64, mix: fn(u64, u64) -> u64, value: &Value) -> u64 {
             instance.fields.iter().fold(hash, |hash, (_, field)| hash_in(hash, mix, field))
         }
         Value::Ok(inner) | Value::Err(inner) => hash_in(mix(hash, 11), mix, inner),
-        // Equal sets or dicts can list their items in different orders.
-        Value::Set(items) => mix(hash, u64::try_from(items.len()).unwrap_or(0)),
-        Value::Dict(pairs) => mix(hash, u64::try_from(pairs.len()).unwrap_or(0)),
+        // Equal sets or dicts can list their items in different orders, so each item is hashed on
+        // its own and the hashes are added up, which no order changes. Hashed by their length
+        // alone, every set of one size had one hash, and a dict of keys holding them took as long
+        // to look one up in as it was long.
+        Value::Set(items) => {
+            let start = mix(hash, 17);
+            let sum =
+                items.iter().fold(0_u64, |sum, item| sum.wrapping_add(mix(start, hash_in(start, mix, item))));
+            mix(mix(hash, u64::try_from(items.len()).unwrap_or(0)), sum)
+        }
+        Value::Dict(pairs) => {
+            let start = mix(hash, 19);
+            let sum = pairs.iter().fold(0_u64, |sum, (key, value)| {
+                sum.wrapping_add(mix(start, hash_in(hash_in(start, mix, key), mix, value)))
+            });
+            mix(mix(hash, u64::try_from(pairs.len()).unwrap_or(0)), sum)
+        }
         // Whatever's left is rare as a key, and looking through those is enough.
         _ => mix(hash, 13),
     }
 }
+
+#[cfg(test)]
+mod tests;

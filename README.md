@@ -121,7 +121,7 @@ Every program in [`examples/`](examples) is a test: it must print exactly its `.
 - `crates/rt`: the runtime's code, which `crates/runtime` builds into a library.
 - `crates/runtime` and `crates/layout`: the runtime library compiled programs link against, and how values are laid out in memory.
 - `crates/build`: content hashes, so a run rebuilds and retests only what changed.
-- `crates/kit` and `crates/deps`: kits, `kit.toml` and loading a kit's files as one program, and fetching and pinning its dependencies.
+- `crates/kit` and `crates/deps`: loading a kit's files as one program, and reading `kit.toml`, fetching and pinning a kit's dependencies.
 - `crates/launcher` and `crates/dist`: the `fennec` people install, which runs the toolchain each kit asks for, and the signed release manifests it checks.
 - `crates/loader`: checks a program's compiled objects and links them into memory images.
 - `crates/fmt`, `crates/lint` and `crates/lsp`: the formatter, the linter and the language server.
@@ -129,13 +129,21 @@ Every program in [`examples/`](examples) is a test: it must print exactly its `.
 - `crates/fennec`: the `fennec` command.
 - `crates/bench` and `crates/count`: the benchmark suite, and counting the instructions a program runs.
 - `crates/blake3`, `crates/re` and `crates/parked`: hashing, regular expressions and parked network tasks for the standard library.
-- `crates/reference` and `crates/fuzz`: the language reference, written from the examples, and fuzzing.
-- `crates/oracle`: a test oracle that runs a program a second, independent way, so a difference from the compiled program shows a bug. Fennec itself has no interpreter.
+- `crates/reference` and `crates/fuzz`: the site's generated reference page, written from the examples, and fuzzing.
+- `crates/oracle`: a test oracle that runs a program a second way, so a difference from the compiled program shows a bug. It takes the parser, the checker's types and std's Fennec source from the compiler and models the rest on its own. Fennec itself has no interpreter.
 - `crates/temp`: temporary files and folders for tests, removed however a test ends.
 - `examples/`: example programs, which double as the test suite.
 - `site/`: the website, built with [Astro](https://astro.build) and deployed to Cloudflare on every push to `main`.
 
-To work on the site, from the repository root (Node's version is pinned in `.node-version` for fnm; `dev` and `build` also write the language page from the examples, with cargo):
+### Where to look
+
+- **The language:** [`docs/language.md`](docs/language.md) is the language on one page and the source of truth, and [`docs/decisions.md`](docs/decisions.md) keeps the reasons. The site's reference page, written by `crates/reference`, only gathers the examples under each decision.
+- **The standard library** has three homes: its Fennec source and the list of its modules in `crates/syntax/src/stdlib/`, the types of the functions it writes in Rust in `crates/check/src/stdlib/`, and their code in `crates/rt/src/stdlib/`. `env` and `signals` keep their code in `crates/rt/src/` itself. "Adding a standard library module" in [CONTRIBUTING.md](CONTRIBUTING.md) says what goes where.
+- **The runtime** is `crates/rt/src/embed/`: the heap, lists, dicts, text, channels, tasks and the HTTP server.
+- **Each command** is a function in `crates/fennec/src/`, named in `lib.rs`'s list of commands: `fennec check` and `fennec lint` are in `lint.rs`, `fennec fix` in `fix.rs`, and `fennec run`, `test` and `build` in `run.rs`, `test.rs` and `aot.rs`.
+- **"Reference"** names three things: the site's reference page (`crates/reference`); the oracle (`crates/oracle`), a second way to run a program, which tests hold the compiled program to; and the evaluator of the fuzzer's generated programs (`crates/fuzz/src/programs/eval.rs`), which does the same for them.
+
+To work on the site, from the repository root (Node's version is pinned in `.node-version` for fnm; `dev` and `build` also write the reference page from the examples, with cargo):
 
 ```bash
 npm --prefix site install

@@ -119,7 +119,7 @@ mod deps {
         assert_eq!((pin.name.as_str(), pin.commit.as_str()), ("physics", commit.as_str()));
         assert!(lock.starts_with("# What this kit builds with, by hash."), "{lock}");
 
-        let stored = kits.stored(&pin.hash);
+        let stored = kits.stored(pin);
         assert!(stored.join("kit.toml").is_file() && stored.join("src/lib.fen").is_file());
         assert!(!stored.join("README.md").exists());
 
@@ -243,7 +243,58 @@ mod deps {
 
         let refused = kits.ensure(&root).unwrap_err();
         assert!(refused.contains("isn't what kit.lock pinned"), "{refused}");
-        assert!(!Kits::new(&home, false).stored(&fennec_blake3::Hash::from_hex(&other).unwrap()).exists());
+        let swapped = fennec_deps::Pin { hash: fennec_blake3::Hash::from_hex(&other).unwrap(), ..pin };
+        assert!(!Kits::new(&home, false).stored(&swapped).exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A kit in the store is found only for a `kit.lock` line naming the address and commit it was
+    /// fetched from (#2809). Before, an entry was named by its files' hash alone, so a line naming
+    /// the reviewed repository with another kit's hash found that other kit, fetched once for any
+    /// project on the machine, and loaded it under the reviewed one's name and grants.
+    #[test]
+    fn a_kit_in_the_store_is_found_only_for_the_address_it_was_fetched_from() {
+        let dir = folder("swapped");
+        let (repository, commit) = physics(&dir);
+        let root = game(&dir, &from_git("physics", &repository, &commit));
+        let other = dir.join("other");
+        let other_commit = committed(
+            &other,
+            &[
+                ("kit.toml", &kit_toml("physics", "")),
+                ("src/lib.fen", "export def gravity() -> float:\n    return 1.6\n"),
+            ],
+        );
+        let other_root = dir.join("elsewhere");
+        write(
+            &other_root.join("kit.toml"),
+            &kit_toml("elsewhere", &from_git("physics", &other, &other_commit)),
+        );
+        write(&other_root.join("src/main.fen"), "def main():\n    pass\n");
+        let home = dir.join("home");
+        let kits = Kits::new(&home, false);
+        kits.update(&root).unwrap();
+        kits.update(&other_root).unwrap();
+        let lock = std::fs::read_to_string(root.join("kit.lock")).unwrap();
+        let pin = pins(&lock).unwrap().into_iter().next().unwrap();
+        let theirs = pins(&std::fs::read_to_string(other_root.join("kit.lock")).unwrap()).unwrap();
+        let theirs = theirs.first().unwrap();
+        assert!(kits.stored(theirs).is_dir(), "the other kit is in the store");
+        // One word of kit.lock changed: the other kit's hash, under the reviewed address.
+        std::fs::write(root.join("kit.lock"), lock.replace(&pin.hash.to_hex(), &theirs.hash.to_hex()))
+            .unwrap();
+
+        let loading = kits.clone().for_loading().ensure(&root).unwrap_err();
+        assert!(loading.contains("isn't on this machine yet: `fennec fetch` fetches every kit"), "{loading}");
+        let fetched = kits.ensure(&root).unwrap_err();
+        assert!(
+            fetched.contains("isn't what kit.lock pinned")
+                && fetched.contains("kit.lock's line, or the repository's history, may have been changed"),
+            "{fetched}"
+        );
+        // `fennec update` pins what the reviewed address has, as it did.
+        kits.update(&root).unwrap();
+        assert_eq!(std::fs::read_to_string(root.join("kit.lock")).unwrap(), lock);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -334,6 +385,186 @@ mod deps {
         }
     }
 
+    /// A repository with these files beside the physics kit's, each the same few bytes, written
+    /// into git's index by hash, since a Mac's disk can't hold two names it takes as one.
+    fn physics_with(dir: &Path, paths: &[&str]) -> PathBuf {
+        let (repository, _) = physics(dir);
+        let blob = Command::new("git")
+            .arg("-C")
+            .arg(&repository)
+            .args(["hash-object", "-w", "--stdin"])
+            .stdin(std::process::Stdio::null())
+            .output()
+            .unwrap();
+        let blob = String::from_utf8_lossy(&blob.stdout).trim().to_owned();
+        // As a commit made on Linux has them: git on a Mac would write `e` and an accent as one.
+        git(&repository, &["config", "core.precomposeUnicode", "false"]);
+        for path in paths {
+            git(&repository, &["update-index", "--add", "--cacheinfo", &format!("100644,{blob},{path}")]);
+        }
+        git(&repository, &["commit", "--quiet", "-m", "named"]);
+        let commit = git(&repository, &["rev-parse", "HEAD"]);
+        game(dir, &from_git("physics", &repository, &commit))
+    }
+
+    /// A module's file or folder named outside ASCII is refused, as Fennec's names are ASCII: a
+    /// Mac may keep `café.fen` with its accent as one character or as `e` and the accent.
+    #[test]
+    fn a_module_named_outside_ascii_is_refused() {
+        for path in ["src/caf\u{e9}.fen", "src/donn\u{e9}es/load.fen"] {
+            let dir = folder("ascii");
+            let root = physics_with(&dir, &[path]);
+            let said = Kits::new(&dir.join("home"), false).update(&root).unwrap_err();
+            assert!(said.contains(&format!("has a module at {path}")), "{said}");
+            assert!(said.contains("a module's file and folders are named in ASCII"), "{said}");
+            assert!(!dir.join("home/kits").exists(), "a module named outside ASCII was kept");
+            std::fs::remove_dir_all(&dir).unwrap();
+        }
+    }
+
+    /// Data under `src`, as `embed_folder` takes, keeps its name as it is, in any language: it's
+    /// pinned, kept, and loaded, each name read back byte for byte.
+    #[test]
+    fn a_data_file_keeps_its_name_outside_ascii() {
+        let dir = folder("data-names");
+        let names =
+            ["src/donn\u{e9}es/\u{e9}t\u{e9}.json", "src/\u{6587}\u{5b57}.txt", "src/cafe\u{301}.txt"];
+        let root = physics_with(&dir, &names);
+        let kits = Kits::new(&dir.join("home"), false);
+        let said = kits.update(&root).unwrap();
+        assert!(said.ends_with(", 5 files\n"), "{said}");
+        let found = kits.for_loading().ensure(&root).unwrap();
+        let folder = &found.first().unwrap().folder;
+        for name in names {
+            assert!(folder.join(name).is_file(), "{name} wasn't kept as it is");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Two data files whose names differ only in how an accent is written, as one character or
+    /// as `e` and the accent: a Mac keeps them as one file, so there the kit would never load as
+    /// pinned, and it's refused when it's fetched, naming them. Where they're two files, as on
+    /// Linux, they're kept.
+    #[test]
+    fn data_files_this_machine_keeps_as_one_are_refused_when_fetched() {
+        let composed = "src/caf\u{e9}.txt";
+        let decomposed = "src/cafe\u{301}.txt";
+        let dir = folder("data-pair");
+        let root = physics_with(&dir, &[composed, decomposed]);
+        let kits = Kits::new(&dir.join("home"), false);
+        let kept = kits.update(&root);
+        if cfg!(target_os = "macos") {
+            let said = kept.unwrap_err();
+            assert!(said.contains("this machine doesn't keep the kit's file names as they are"), "{said}");
+            assert!(said.contains(composed) || said.contains(decomposed), "{said}");
+            let left: Vec<_> = std::fs::read_dir(dir.join("home/kits"))
+                .map_or_else(|_| Vec::new(), |items| items.flatten().collect());
+            assert!(left.is_empty(), "a kit this machine can't keep was left in the store");
+        } else {
+            kept.unwrap();
+            kits.for_loading().ensure(&root).unwrap();
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Bytes no one can squeeze, for a file beside `src` that git can't pack small.
+    fn unpackable(bytes: usize) -> Vec<u8> {
+        let mut state: u64 = 0x9e37_79b9_7f4a_7c15;
+        (0..bytes)
+            .map(|_| {
+                state ^= state << 13;
+                state ^= state >> 7;
+                state ^= state << 17;
+                state.to_le_bytes()[0]
+            })
+            .collect()
+    }
+
+    /// The physics kit with 3 MiB beside `src`, three times what the store is let take here.
+    fn physics_with_assets(dir: &Path) -> (PathBuf, String) {
+        let (repository, _) = physics(dir);
+        std::fs::write(repository.join("assets.bin"), unpackable(3 << 20)).unwrap();
+        let commit = commit(&repository, &[]);
+        (repository, commit)
+    }
+
+    /// From a host that lets a fetch take only some of a commit, as GitHub does, a kit's fetch
+    /// takes `kit.toml` and `src` and none of what's beside them.
+    #[test]
+    fn a_fetch_takes_only_kit_toml_and_src_from_a_host_that_allows_it() {
+        let dir = folder("filtered");
+        let (repository, commit) = physics_with_assets(&dir);
+        git(&repository, &["config", "uploadpack.allowFilter", "true"]);
+        let root = game(&dir, &from_git("physics", &repository, &commit));
+        let said = Kits::new(&dir.join("home"), false).with_most_bytes(1 << 20).update(&root).unwrap();
+        assert!(said.ends_with(", 2 files\n"), "{said}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// From a host that sends the whole commit, a fetch is stopped once it has taken more than a
+    /// kit may, and leaves nothing behind.
+    #[test]
+    fn a_fetch_from_a_host_that_sends_everything_is_stopped_at_what_a_kit_may_take() {
+        let dir = folder("unfiltered");
+        let (repository, commit) = physics_with_assets(&dir);
+        let root = game(&dir, &from_git("physics", &repository, &commit));
+        let said = Kits::new(&dir.join("home"), false).with_most_bytes(1 << 20).update(&root).unwrap_err();
+        assert!(
+            said.contains("sent more than a kit may take, 1048576 bytes, before its files could be counted"),
+            "{said}"
+        );
+        assert!(!dir.join("home/kits").exists(), "a kit too big was kept");
+        let left: Vec<_> =
+            std::fs::read_dir(dir.join("home/work")).unwrap().flatten().map(|entry| entry.path()).collect();
+        assert!(left.is_empty(), "the fetch left {left:?}");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A host that takes the connection and never answers is given up on once nothing has come
+    /// for the store's stall, here a second, rather than holding `fennec update` forever.
+    #[test]
+    fn a_host_that_never_answers_is_given_up_on() {
+        let dir = folder("silent");
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("https://{}/studio/physics.git", listener.local_addr().unwrap());
+        let commit = "ab".repeat(20);
+        let root = game(&dir, &format!("physics = {{ git = \"{url}\", commit = \"{commit}\" }}\n"));
+        let started = std::time::Instant::now();
+        let said = Kits::new(&dir.join("home"), false)
+            .with_stall(std::time::Duration::from_secs(1))
+            .update(&root)
+            .unwrap_err();
+        assert!(said.contains(&format!("{url} sent nothing for 1 s, so the fetch was stopped")), "{said}");
+        assert!(started.elapsed() < std::time::Duration::from_secs(20), "{:?}", started.elapsed());
+        drop(listener);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A fetch that was stopped, by Ctrl-C or a kill, leaves its scratch folder in
+    /// `~/.fennec/work`. The next fetch takes away each one that the fetch holding it no longer
+    /// holds, and leaves one that's still going.
+    #[test]
+    fn what_a_stopped_fetch_left_is_taken_away_by_the_next() {
+        let dir = folder("left");
+        let (repository, commit) = physics(&dir);
+        let root = game(&dir, &from_git("physics", &repository, &commit));
+        let work = dir.join("home/work");
+        for left in ["fetch-1-0", "fetch-1-1"] {
+            write(&work.join(left).join("repository/objects/pack/tmp_pack"), "half a fetch");
+            write(&work.join(format!("{left}.held")), "");
+        }
+        let going = std::fs::File::open(work.join("fetch-1-1.held")).unwrap();
+        going.lock().unwrap();
+        Kits::new(&dir.join("home"), false).update(&root).unwrap();
+        assert!(!work.join("fetch-1-0").exists() && !work.join("fetch-1-0.held").exists());
+        assert!(
+            work.join("fetch-1-1/repository/objects/pack/tmp_pack").is_file(),
+            "a fetch still going lost its folder"
+        );
+        drop(going);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     #[test]
     fn a_kit_inside_a_repository_is_found_by_its_folder() {
         let dir = folder("folder");
@@ -367,7 +598,8 @@ mod deps {
     }
 
     /// A kit's dependencies' dependencies are pinned in its kit.lock too, and a kit from a path
-    /// isn't pinned at all. Two different kits under one name are an error.
+    /// isn't pinned at all. Two different kits under one name are an error, which names the kit
+    /// that names each.
     #[test]
     fn dependencies_of_dependencies_are_pinned_and_a_name_means_one_kit() {
         let dir = folder("deeper");
@@ -399,7 +631,8 @@ mod deps {
         let second = commit(&physics, &[("src/lib.fen", "")]);
         write(&tools.join("kit.toml"), &kit_toml("tools", &from_git("physics", &physics, &second)));
         let said = kits.update(&root).unwrap_err();
-        assert!(said.contains("two kits are named `physics`"), "{said}");
+        assert!(said.contains("two kits are named `physics`: `shapes` names one from "), "{said}");
+        assert!(said.contains(", and `tools` names one from "), "{said}");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

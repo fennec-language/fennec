@@ -19,7 +19,7 @@ impl Interp {
     pub(crate) fn eval(&mut self, expr: &'static Expr) -> Run<Value> {
         self.tick()?;
         match &expr.kind {
-            ExprKind::Int(n) => self.int_literal(*n, expr.span),
+            ExprKind::Int(n) => self.int_literal(i128::from(*n), expr.span),
             ExprKind::Float(x) => match self.program.type_at(expr.span) {
                 Some(Type::Sized(num)) if num.is_float() => Ok(Value::F32(as_f32(*x))),
                 Some(Type::Sized(_)) => unsupported("a float written where a sized int goes"),
@@ -99,6 +99,12 @@ impl Interp {
             ExprKind::Comprehension { kind: CompKind::Generator, .. } => self.generator_of(expr),
             ExprKind::Comprehension { kind, elem, value, names, iter, cond } => {
                 self.comprehension(*kind, (elem, value.as_deref()), names, iter, cond.as_deref())
+            }
+            // A `-` in front of a written number is part of the number, so the least of a size,
+            // as `least: i8 = -128`, is held to that size whole, not as `128` first.
+            ExprKind::Unary { op: UnaryOp::Neg, expr: inner } if matches!(inner.kind, ExprKind::Int(_)) => {
+                let ExprKind::Int(n) = inner.kind else { return unsupported("a written number") };
+                self.int_literal(-i128::from(n), inner.span)
             }
             ExprKind::Unary { op, expr: inner } => {
                 let value = self.eval(inner)?;
@@ -226,15 +232,21 @@ impl Interp {
         }
     }
 
-    /// An int written out, which takes the type it goes into: an `int`, or another size.
-    fn int_literal(&self, n: i64, span: Span) -> Run<Value> {
+    /// An int written out, with the `-` in front of it if there's one, which takes the type it
+    /// goes into: an `int`, or another size.
+    fn int_literal(&self, n: i128, span: Span) -> Run<Value> {
         let mut ty = self.program.type_at(span);
         while let Some(Type::Optional(inner)) = ty {
             ty = Some(inner);
         }
+        if let Some(Type::Sized(num)) = ty
+            && !num.is_float()
+        {
+            return sized(*num, n, span);
+        }
+        let Ok(n) = i64::try_from(n) else { return overflow(span) };
         match ty {
-            Some(Type::Sized(num)) if num.is_float() => Ok(Value::F32(as_f32(text::int_as_float(n)))),
-            Some(Type::Sized(num)) => sized(*num, i128::from(n), span),
+            Some(Type::Sized(_)) => Ok(Value::F32(as_f32(text::int_as_float(n)))),
             Some(Type::Float) => Ok(Value::Float(text::int_as_float(n))),
             _ => Ok(Value::Int(n)),
         }
@@ -295,6 +307,7 @@ impl Interp {
                             let number = match value {
                                 Value::Int(n) => Number::Int(n),
                                 Value::Float(x) => Number::Float(x),
+                                Value::F32(x) => Number::F32(x),
                                 Value::Sized(num, n) if !num.is_float() => match i64::try_from(n) {
                                     Ok(n) => Number::Int(n),
                                     Err(_) => {
@@ -449,7 +462,7 @@ impl Interp {
             (Value::Str(a), Value::Int(times)) if op == BinOp::Mul => {
                 let times = usize::try_from(times).unwrap_or(0);
                 if a.len().saturating_mul(times) > MOST_ITEMS {
-                    return unsupported("ran too long: a string too long");
+                    return super::past_budget("ran too long: a string too long");
                 }
                 Ok(Value::Str(Text::from(a.repeat(times))))
             }
@@ -638,7 +651,7 @@ impl Interp {
                     .nth(at)
                     .map(|(_, value)| value)
                     .map_or_else(|| crash("no key", span), Ok),
-                None => crash(format!("{} isn't a key here", self.repr(&key)?), span),
+                None => super::show::missing_key(&key, span),
             },
             // A type's own `def []`, read for its value: the `ref` form for an int position where
             // it has one, and otherwise the plain form, which may take another kind of key.
@@ -659,9 +672,9 @@ impl Interp {
                 }
                 None => unsupported(format!("`[]` on a {}", instance.ty)),
             },
-            (Value::Cap(crate::value::Cap::Args), Value::Int(at)) => {
-                position(at, 0, span)?;
-                unsupported("an argument")
+            (Value::Cap(crate::value::Cap::Args(given)), Value::Int(at)) => {
+                let at = position(at, given.len(), span)?;
+                Ok(Value::Str(given.get(at).cloned().map(Text::from).unwrap_or_default()))
             }
             (Value::Table(mut table), Value::Id(id)) => {
                 match table.find(id).and_then(|at| table.slots.get_mut(at)).and_then(|slot| slot.item.take())
@@ -728,7 +741,7 @@ impl Interp {
                             return unsupported("a dict comprehension's pair");
                         };
                         let [key, made] = <[Value; 2]>::try_from(pair.into_inner())
-                            .map_err(|_| Flow::Unsupported("a dict comprehension's pair".to_owned()))?;
+                            .map_err(|_| Flow::Unsupported("a dict comprehension's pair".into()))?;
                         dict_insert(&mut pairs, key, made)?;
                     }
                     Ok(Value::Dict(Held::new(pairs)))
@@ -759,7 +772,7 @@ impl Interp {
                     _ => made.push(made_item),
                 }
                 if made.len() + pairs.len() > MOST_ITEMS {
-                    return unsupported("ran too long: a collection too big");
+                    return super::past_budget("ran too long: a collection too big");
                 }
             }
             Ok(())
@@ -794,6 +807,26 @@ impl Interp {
 
     /// Runs the first arm whose pattern fits and whose guard holds, giving its block's value.
     /// `place` is where the subject is, for a case with `ref`.
+    /// `assert load(text) fails Oops(line=3)`: the call has to fail, with what the pattern
+    /// matches. One that gives a value, or fails with something else, stops the program as the
+    /// compiled program does, at the asserted expression.
+    pub(crate) fn assert_fails(
+        &mut self,
+        value: &'static Expr,
+        pattern: &'static Pattern,
+        span: Span,
+    ) -> Run<()> {
+        let ran = match &value.kind {
+            ExprKind::Call { callee, args } => self.call_direct(value, callee, args),
+            _ => self.eval(value),
+        };
+        match ran {
+            Err(Flow::Fail(why, _)) if self.fits(pattern, (&why, None), &mut Vec::new())? => Ok(()),
+            Ok(_) | Err(Flow::Fail(..)) => crash("this assertion failed", span),
+            Err(flow) => Err(flow),
+        }
+    }
+
     pub(crate) fn match_value(
         &mut self,
         subject: &Value,
@@ -1030,6 +1063,9 @@ fn int_arithmetic(op: BinOp, a: i64, b: i64, span: Span) -> Run<Value> {
         BinOp::FloorDiv => {
             a.checked_div_euclid(b).map(|q| if b < 0 && a.rem_euclid(b) != 0 { q - 1 } else { q })
         }
+        // Anything `% -1` is 0, the smallest int's too, as Python's and the compiled program's
+        // (#2823): only its quotient overflows.
+        BinOp::Mod if b == -1 => Some(0),
         BinOp::Mod => a.checked_rem_euclid(b).map(|r| if b < 0 && r != 0 { r + b } else { r }),
         BinOp::Pow => {
             let Ok(exponent) = u32::try_from(b) else {
@@ -1109,10 +1145,12 @@ pub(crate) fn as_f32(x: f64) -> f32 {
     x as f32
 }
 
-/// Arithmetic on `f32`s, each step rounded to 32 bits, as Rust's `f32` does it. `//`, `%` and
-/// `**` aren't modeled: what they're built from isn't pinned.
+/// Arithmetic on `f32`s, each step rounded to 32 bits, as `docs/language.md` says: worked as on
+/// floats, each `f32` taken as the float it is, and the answer rounded to the nearest `f32`. For
+/// `+`, `-`, `*` and `/` that's Rust's `f32` arithmetic, since a float holds an `f32`'s every
+/// answer to round once.
 fn f32_arithmetic(op: BinOp, a: f32, b: f32, span: Span) -> Run<Value> {
-    if b == 0.0 && op == BinOp::Div {
+    if b == 0.0 && matches!(op, BinOp::Div | BinOp::FloorDiv | BinOp::Mod) {
         return crash("division by zero", span);
     }
     Ok(Value::F32(match op {
@@ -1120,8 +1158,43 @@ fn f32_arithmetic(op: BinOp, a: f32, b: f32, span: Span) -> Run<Value> {
         BinOp::Sub => a - b,
         BinOp::Mul => a * b,
         BinOp::Div => a / b,
+        BinOp::FloorDiv | BinOp::Mod | BinOp::Pow => {
+            let Value::Float(answer) = float_arithmetic(op, f64::from(a), f64::from(b), span)? else {
+                return unsupported(format!("`{}` on f32s", op.symbol()));
+            };
+            as_f32(answer)
+        }
         _ => return unsupported(format!("`{}` on f32s", op.symbol())),
     }))
+}
+
+/// `a % b` on floats: exact, with the sign of `b`, and 0.0 when nothing's left, as the compiled
+/// program works it. Worked out from `a // b` it lost what's left: `1.0 % 0.1` was 0.0 (#2826).
+fn float_remainder(a: f64, b: f64) -> f64 {
+    let left = a % b;
+    if left == 0.0 {
+        0.0
+    } else if (left < 0.0) != (b < 0.0) {
+        left + b
+    } else {
+        left
+    }
+}
+
+/// `a // b` on floats, the floor of the true quotient, as Python works it: from the exact
+/// remainder, so `(a // b) * b + a % b` is `a`. `(a / b).floor()` gave 10.0 for `1.0 // 0.1`,
+/// as the quotient rounds up to 10 before it's floored (#2823).
+fn float_floor_div(a: f64, b: f64) -> f64 {
+    let left = a % b;
+    let mut count = (a - left) / b;
+    if left != 0.0 && (left < 0.0) != (b < 0.0) {
+        count -= 1.0;
+    }
+    if count == 0.0 {
+        return 0.0_f64.copysign(a / b);
+    }
+    let floor = count.floor();
+    if count - floor > 0.5 { floor + 1.0 } else { floor }
 }
 
 fn float_arithmetic(op: BinOp, a: f64, b: f64, span: Span) -> Run<Value> {
@@ -1133,8 +1206,8 @@ fn float_arithmetic(op: BinOp, a: f64, b: f64, span: Span) -> Run<Value> {
         BinOp::Sub => a - b,
         BinOp::Mul => a * b,
         BinOp::Div => a / b,
-        BinOp::FloorDiv => (a / b).floor(),
-        BinOp::Mod => a - b * (a / b).floor(),
+        BinOp::FloorDiv => float_floor_div(a, b),
+        BinOp::Mod => float_remainder(a, b),
         BinOp::Pow => float_power(a, b),
         _ => return unsupported(format!("`{}` on floats", op.symbol())),
     }))
@@ -1380,7 +1453,17 @@ fn names_in_stmts(body: &[Stmt], names: &mut BTreeSet<String>) {
                 names_in_expr(value, names);
                 names_in_stmts(body, names);
             }
-            _ => {}
+            StmtKind::Assert(expr) => names_in_expr(expr, names),
+            StmtKind::Lend { value, otherwise, .. } => {
+                names_in_expr(value, names);
+                names_in_stmts(otherwise, names);
+            }
+            StmtKind::Def(def) => names_in_stmts(&def.body, names),
+            StmtKind::OnFailure { cleanup, body, .. } => {
+                names_in_stmts(cleanup, names);
+                names_in_stmts(body, names);
+            }
+            StmtKind::Return(None) | StmtKind::Break | StmtKind::Continue | StmtKind::Pass => {}
         }
     }
 }

@@ -732,7 +732,13 @@ impl Layouts {
         let mut offset = start;
         for (name, ty, default) in fields {
             let size = match ty {
-                Ty::Struct(id) => self.get(id)?.size,
+                // A struct with no words takes no room: its type in place holds nothing, so a field
+                // after it is where that type has it, not a word on, where reading it went past the
+                // value (#2854).
+                Ty::Struct(id) => {
+                    self.get(id)?;
+                    self.words_held(id) * WORD
+                }
                 Ty::Str | Ty::Maybe(Block::Str) if self.in_place.text_headers => 3 * WORD,
                 _ => WORD,
             };
@@ -784,6 +790,17 @@ impl Layouts {
             read.insert(id);
         }
         self.all.get(usize::try_from(id).ok()?)
+    }
+
+    /// How many words a value of the layout numbered `id` holds in place, which is what a copy of
+    /// it moves. A struct with no words, no fields or only fields that are such structs, holds
+    /// none: its layout's `size` is a word at least, but its type in place and its block hold
+    /// nothing past the header. A dict that copied a word of one into its block wrote past the
+    /// block's end (#2764).
+    #[must_use]
+    pub fn words_held(&self, id: u32) -> u32 {
+        let Some(layout) = self.get(id) else { return 0 };
+        if layout.cases.is_none() && self.wordless.contains(&layout.name) { 0 } else { layout.size / WORD }
     }
 
     /// Whether a `str` is held in place as its 24-byte header.

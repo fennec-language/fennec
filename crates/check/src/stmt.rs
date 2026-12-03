@@ -46,11 +46,16 @@ impl FnCx<'_> {
             let this = self.stmt(stmt, last && used);
             if matches!(stmt.kind, StmtKind::Expr(_)) && !(last && used) && !this.exits {
                 match self.checker.settled(&this.ty) {
-                    Type::Result(..) => self.error(unhandled(stmt.span)),
+                    ty @ Type::Result(..) => {
+                        if let StmtKind::Expr(expr) = &stmt.kind {
+                            self.error(unhandled(expr, Some(&ty)));
+                        }
+                    }
                     _ if is_text_alone(stmt) => self.error(text_alone(stmt.span)),
-                    ty if gives_something(&ty) => match self.discarding(stmt) {
-                        Some(name) => self.error(removed_unused(&ty, stmt.span, name)),
-                        None => self.error(unused(&ty, stmt.span)),
+                    ty if gives_something(&ty) => match (self.discarding(stmt), self.only_gives(stmt)) {
+                        (Some(name), _) => self.error(removed_unused(&ty, stmt.span, name)),
+                        (None, Some(said)) => self.error(new_value_unused(said, stmt.span)),
+                        (None, None) => self.error(unused(&ty, stmt.span)),
                     },
                     _ => {}
                 }
@@ -193,7 +198,10 @@ impl FnCx<'_> {
         // A function that says `fails E` returns nothing without an arrow, or fails.
         let checked = self.declared.clone().or_else(|| self.fails.as_ref().map(|_| Type::Unit));
         if let (Some(declared), Some(value)) = (checked, value) {
-            self.check_return(&declared, &ty, value.span);
+            match self.returned_failure(value, &ty, &declared) {
+                Some(said) => self.error(said),
+                None => self.check_return(&declared, &ty, value.span),
+            }
         }
         if let (Some(declared), None) = (declared.filter(|ty| *ty != Type::Unit), value) {
             let declared = crate::types::a(&declared);
@@ -207,6 +215,29 @@ impl FnCx<'_> {
         }
         self.returns.push(ty);
         Flow::exit()
+    }
+
+    /// `return int.parse(text)` in a function that says no `fails`: what it gives back fits, and
+    /// its failure has nowhere to go, so the help says both changes, with the call and the failure.
+    fn returned_failure(&mut self, value: &Expr, ty: &Type, declared: &Type) -> Option<Diagnostic> {
+        let Type::Result(held, error) = self.checker.settled(ty) else { return None };
+        if self.fails.is_some() || matches!(declared, Type::Result(..)) || !self.checker.fits(declared, &held)
+        {
+            return None;
+        }
+        let error = match error.as_ref() {
+            Type::Errors(names) => names.join(" | "),
+            other => other.source()?,
+        };
+        let written = fennec_syntax::short_text(value)?;
+        let name = &self.name;
+        Some(
+            Diagnostic::new(format!("this can fail, but `{name}` doesn't say it `fails`"), value.span).with_help(
+                format!(
+                    "`{written}` can fail with `{error}`: write `{written}?` and add `fails {error}` after `{name}`'s return type, or handle it with `except`"
+                ),
+            ),
+        )
     }
 
     /// `yield`, whose items have to fit `-> Iterator[T]`.
@@ -262,6 +293,9 @@ impl FnCx<'_> {
             Some(fails) => self.expr_as(error, &fails),
             None => self.expr(error),
         };
+        // A failure leaves every block it's made in, so what a `with` lends can't go in one
+        // (fennec#2832).
+        self.lent_not_given(error, &ty, "fails with");
         if self.checker.is_error_type(&ty) || matches!(ty, Type::Errors(_)) {
             self.errors.push(ty);
         } else if ty != Type::Unknown {
@@ -437,6 +471,8 @@ impl FnCx<'_> {
             self.no_failing_generator_apart(&item, items.span);
             self.set_apart();
         }
+        // A `for ref` over text written in the source gives only such text (`literal.rs`).
+        let item = if is_mut && self.items_literal(iter) { Type::LiteralStr } else { item };
         self.bind_names(names, &item, is_mut, (iter.span, span));
         self.lent_loop(names, iter);
         self.stmts(body, false);
@@ -535,6 +571,7 @@ impl FnCx<'_> {
             self.item_type(&ty, items.span)
         };
         self.record(iter.span, &Type::iterator(Type::Tuple(vec![Type::Int, item_ty.clone()])));
+        let item_ty = if self.items_literal(items) { Type::LiteralStr } else { item_ty };
         self.forget_changed_in(body);
         let before = self.snapshot();
         self.push(false);
@@ -595,7 +632,17 @@ impl FnCx<'_> {
         ty: Option<&TypeExpr>,
     ) {
         self.note_arrow(target, value);
+        // A value given to `_` is kept apart by span, so an `except` block on it needn't give one.
+        let discarded = op.is_none()
+            && matches!(&target.kind, ExprKind::Name(name)
+                if name == "_" || name.starts_with(&format!("_{}", fennec_syntax::visit::HIDDEN)));
+        if discarded {
+            self.discarded.insert((value.span.start, value.span.end));
+        }
         self.assign(target, op, value, declare_mut, ty);
+        if discarded {
+            self.discarded.remove(&(value.span.start, value.span.end));
+        }
         self.keep_function_value(target, value);
     }
 
@@ -692,7 +739,7 @@ impl FnCx<'_> {
     pub(crate) fn condition(&mut self, cond: &Expr, keyword: &str) {
         let ty = self.expr(cond);
         if !self.checker.fits(&Type::Bool, &ty) {
-            self.error(crate::messages::not_bool(keyword, &ty, cond.span));
+            self.error(crate::messages::not_bool(keyword, &ty, (cond, cond.span)));
         }
     }
 }
@@ -816,6 +863,39 @@ fn text_alone(span: Span) -> Diagnostic {
 impl FnCx<'_> {
     /// Where `remove` is written in a statement that only takes something out of a list, a set or a
     /// dict, as `items.remove(x)`: `discard` is the one that gives nothing back, so it's the fix.
+    /// For a statement that's a call made only for the new value it gives, `sorted(x)`,
+    /// `reversed(x)` or a method of text, what to say: that it leaves what it's given as it was,
+    /// and what to write.
+    fn only_gives(&self, stmt: &Stmt) -> Option<(String, String)> {
+        let StmtKind::Expr(Expr { kind: ExprKind::Call { callee, args }, .. }) = &stmt.kind else {
+            return None;
+        };
+        match (&callee.kind, args.as_slice()) {
+            (ExprKind::Name(name), [given]) if matches!(name.as_str(), "sorted" | "reversed") => {
+                let held = fennec_syntax::short_text(&given.value)?;
+                let in_place = if name == "sorted" { "sort" } else { "reverse" };
+                let message = format!("`{name}` gives back a new list and leaves `{held}` as it is");
+                let said = format!(
+                    "use what it gives, as `{held} = {name}({held})` with `{held}` declared `mut`, or {in_place} it in place with `{held}.{in_place}()`"
+                );
+                Some((message, said))
+            }
+            // One that gives back text, as `upper` and `strip` do: `name = name.upper()` then fits.
+            (ExprKind::Attr { object, name, .. }, _)
+                if [object.span, stmt.span].iter().all(|at| {
+                    self.recorded(*at).is_some_and(|ty| self.checker.settled(&ty) == Type::Str)
+                }) =>
+            {
+                let held = fennec_syntax::short_text(object)?;
+                let written = fennec_syntax::short_text(stmt_expr(stmt)?)?;
+                let message = format!("`{name}` gives back new text and leaves `{held}` as it is");
+                let said = format!("use what it gives, as `{held} = {written}` with `{held}` declared `mut`");
+                Some((message, said))
+            }
+            _ => None,
+        }
+    }
+
     fn discarding(&self, stmt: &Stmt) -> Option<Span> {
         let StmtKind::Expr(expr) = &stmt.kind else { return None };
         let ExprKind::Call { callee, .. } = &expr.kind else { return None };
@@ -836,6 +916,13 @@ fn removed_unused(ty: &Type, span: Span, name: Span) -> Diagnostic {
         .with_fix(name, "discard")
 }
 
+/// A call made only for the new value it gives, which leaves what it's given as it was, thrown
+/// away. `_ = ...` there would keep the mistake, as `_ = sorted(scores)` still prints them
+/// unsorted, so it says what to write instead, from the call.
+fn new_value_unused((message, help): (String, String), span: Span) -> Diagnostic {
+    Diagnostic::new(message, span).with_help(help)
+}
+
 /// A statement's value, thrown away without saying so. Throwing it away could hide a mistake,
 /// like `sorted(scores)` for `scores.sort()`, so it's a fix to make by hand.
 fn unused(ty: &Type, span: Span) -> Diagnostic {
@@ -846,6 +933,14 @@ fn unused(ty: &Type, span: Span) -> Diagnostic {
     )
 }
 
+/// The expression a statement is, if it's one.
+fn stmt_expr(stmt: &Stmt) -> Option<&Expr> {
+    match &stmt.kind {
+        StmtKind::Expr(expr) => Some(expr),
+        _ => None,
+    }
+}
+
 /// The place `x` in `x.items()`, the iterable of `for key, ref value in x.items():`.
 fn items_of(iter: &Expr) -> Option<&Expr> {
     let ExprKind::Call { callee, args } = &iter.kind else { return None };
@@ -853,13 +948,14 @@ fn items_of(iter: &Expr) -> Option<&Expr> {
     (name == "items" && args.is_empty()).then_some(object.as_ref())
 }
 
-/// Each `?` a `for` over `iter` loops over right there: `iter` itself, as in
-/// `for x in made()?`, or each argument of an `enumerate` or `zip` it is.
+/// What a `for` over `iter` loops over right there: `iter` itself when it's a `?`, as in
+/// `for x in made()?`, and each argument of an `enumerate` or `zip` it is, as a named generator
+/// that can fail, or `made()?`, is.
 fn looped_here(iter: &Expr) -> Vec<Span> {
     let wrapped = |expr: &Expr| matches!(expr.kind, ExprKind::Try { .. }).then_some(expr.span);
     match &iter.kind {
         ExprKind::Call { callee, args } if matches!(&callee.kind, ExprKind::Name(name) if name == "enumerate" || name == "zip") => {
-            args.iter().filter_map(|arg| wrapped(&arg.value)).collect()
+            args.iter().map(|arg| arg.value.span).collect()
         }
         _ => wrapped(iter).into_iter().collect(),
     }

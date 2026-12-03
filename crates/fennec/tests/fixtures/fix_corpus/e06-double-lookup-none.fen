@@ -1,0 +1,5 @@
+def main(stdout: Stdout):
+    counts = {"ash": 2}
+    for name in ["ash", "vex"]:
+        found = counts[name] if name in counts else None
+        stdout.print(found else -1)

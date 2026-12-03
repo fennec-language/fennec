@@ -22,7 +22,7 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::hash::BuildHasherDefault;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, PoisonError, RwLock};
 
 use fennec_syntax::{Diagnostic, Span};
@@ -45,6 +45,16 @@ pub const HANDLE_OWNER: u64 = 0xFFFE;
 /// would count a lent block in place, as its own, while another thread did the same.
 pub const LENT_OWNER: u64 = 0xFFFC;
 
+/// The number a thread goes by while it holds a lock to write and another to read, which no block
+/// carries. The table it reads and the one it writes hold blocks of the same owner,
+/// [`GUARDED_OWNER`], so by that number native code counted a block of the table being read in
+/// place, as its own. Other threads may be reading that table, and nothing released the count, as
+/// what's kept past a read lock is copied out: a value given a list it read kept its original in
+/// the other value's table for good (#2815). By this number every count goes to the runtime, which
+/// counts a block of a table it writes in place and leaves one of a table it reads alone, as a
+/// read lock's own counts are.
+pub const READING_WHILE_WRITING_OWNER: u64 = 0xFFFB;
+
 /// Where a `shared` value's table is.
 enum Held {
     /// With nobody holding it. Boxed, so taking it moves a pointer.
@@ -62,6 +72,8 @@ struct Slot {
     held: RwLock<Held>,
     /// How many handles there are to it.
     handles: AtomicU64,
+    /// A channel's listener its last handle lets go of, or 0: an `Inbox`'s kept listener (#2920).
+    unlisten: AtomicI64,
     /// Its name as a place where tasks meet, in a recording or a replay.
     replay: Option<Arc<str>>,
 }
@@ -118,6 +130,12 @@ pub(super) fn release_handle(state: &mut State, cell: u64) {
     }
 }
 
+/// Has the `shared` value at this address let go of a channel's listener when its last handle
+/// goes, whichever thread that's on. False, having done nothing, when it isn't a handle.
+pub(super) fn unlisten_when_gone(cell: u64, listener: i64) -> bool {
+    with_slot(cell, |slot| slot.unlisten.store(listener, Ordering::Release)).is_some()
+}
+
 /// Whether this address is a `shared` value's own block.
 #[inline]
 pub(super) fn is_handle(address: u64) -> bool {
@@ -165,12 +183,24 @@ enum Copying {
 /// value crossing a lock's edge, keeping nothing of this thread's but `shared` handles and the string
 /// literals every thread can read. Gives back the copy's address and the table.
 pub(super) fn copied_for_task(state: &mut State, address: u64) -> Result<(u64, Box<Table>), Diagnostic> {
+    copied_for_task_finding(state, address, 0).map(|(copy, table, _)| (copy, table))
+}
+
+/// [`copied_for_task`], also giving back the block that what's at `inside`, which `address` holds,
+/// became in the copy: `None` where it wasn't copied, as a handle or a string literal isn't. One
+/// block reached twice is one in the copy, so it's that block wherever `address` holds it.
+pub(super) fn copied_for_task_finding(
+    state: &mut State,
+    address: u64,
+    inside: u64,
+) -> Result<(u64, Box<Table>, Option<u64>), Diagnostic> {
     state.heap.enter_table(Box::new(Table::hashed()), LENT_OWNER << OWNER_SHIFT);
     let mut under_way = UnderWay::default();
     let copy = copied_as(state, address, Copying::ForTask, &mut under_way);
+    let found = if inside == 0 { None } else { under_way.copy_made_of(inside) };
     let table = state.heap.leave_table();
     match copy {
-        Ok(copy) => Ok((copy, table)),
+        Ok(copy) => Ok((copy, table, found)),
         // What was copied before it failed goes with its table, and each handle it had counted is
         // given back. Only those: a block copied but not yet walked holds the words of handles
         // nobody has counted, so giving back one for every handle in the table would take counts
@@ -345,6 +375,14 @@ fn copy_of(
         return Ok(address);
     }
     let block = state.heap.block(address).ok_or_else(|| lost(address))?;
+    // A `shared` value with plain locks, in a program with no other threads, is a block: every
+    // copy of a handle to it reaches the one value, as a handle with threads does, so it's taken as
+    // it is, with one more owner. Copied, a message's receiver wrote to a value of its own, and the
+    // sender never saw it (#2890).
+    if super::heap::shape_word(block).is_some_and(|shape| state.tables.cells.contains(&shape)) {
+        bump(state, address);
+        return Ok(address);
+    }
     let kept = match how {
         Copying::ForReaders => everyone_finds(state, address),
         Copying::ForTask => false,
@@ -417,6 +455,7 @@ pub extern "C" fn shared_new(cell: i64) -> i64 {
         let slot = Slot {
             held: RwLock::new(Held::Free(table)),
             handles: AtomicU64::new(count),
+            unlisten: AtomicI64::new(0),
             replay: crate::replay::place("s"),
         };
         // A value kept at this address before, by a run that ended without letting go of it, has
@@ -646,6 +685,11 @@ pub extern "C" fn shared_wait() {
 pub(super) fn free_table(state: &mut State, cell: u64) {
     let Some(slot) = tables(|tables| tables.remove(&cell)) else { return };
     GONE.fetch_add(1, Ordering::Release);
+    // Taken out of the tables once, so its listener's let go of once.
+    let listener = slot.unlisten.load(Ordering::Acquire);
+    if listener != 0 {
+        super::heap::unlisten(listener);
+    }
     let held =
         std::mem::replace(&mut *slot.held.write().unwrap_or_else(PoisonError::into_inner), Held::Taken);
     let table = match held {
@@ -661,6 +705,9 @@ pub(super) fn free_table(state: &mut State, cell: u64) {
         },
         Held::Taken => return,
     };
+    if state.heap.counting() || super::aot::auditing() {
+        super::aot::left_in_a_table(cell, &unreached(state, &table, vec![cell]));
+    }
     let mut handles = Vec::new();
     for block in table.into_blocks() {
         let mut places = Vec::new();
@@ -674,6 +721,29 @@ pub(super) fn free_table(state: &mut State, cell: u64) {
     for handle in handles {
         release_handle(state, handle);
     }
+}
+
+/// The blocks in a `shared` value's table that nothing reaches from `roots`: its own block. Each is a block the value no longer holds that was
+/// never freed. The table goes whole, so without this, what it was left holding would go unseen, by
+/// the run's counts and its heap audit alike, however much it grew while the value lived (#2768).
+fn unreached(state: &State, table: &Table, roots: Vec<u64>) -> Vec<u64> {
+    let mut reached = std::collections::HashSet::new();
+    let mut walk = roots;
+    // What freeing a block lets go of, as the heap audit reads it: strings a struct holds in its
+    // header words too, which a copy's places leave out.
+    while let Some(address) = walk.pop() {
+        if !reached.insert(address) {
+            continue;
+        }
+        let Some(block) = usize::try_from(address).ok().and_then(|at| table.get(at)) else { continue };
+        super::heap::children_into(state, block, &mut walk);
+    }
+    table
+        .all()
+        .filter(|block| !super::heap::is_never_freed(block))
+        .map(|block| block.as_ptr().addr() as u64)
+        .filter(|address| !reached.contains(address))
+        .collect()
 }
 
 /// Forgets each `shared` value whose table goes with this heap, at the end of a run whose heap is freed

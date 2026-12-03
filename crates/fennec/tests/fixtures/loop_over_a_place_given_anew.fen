@@ -1,0 +1,56 @@
+# A loop over a list read out of a variable, a field, a field two deep, a list's item and a dict's
+# value, with the variable given anew inside the loop. The loop walks the list it was given to the
+# end, rather than one let go of when the variable changed (#2763).
+struct Bag:
+    items: list[str]
+    name: str
+
+struct Inner:
+    items: list[str]
+
+struct Outer:
+    inner: Inner
+    label: str
+
+def made(count: int, word: str) -> list[str]:
+    return [f"{word} {at} long enough to need a block of its own" for at in range(count)]
+
+def a_field(stdout: Stdout):
+    mut bag = Bag(items=made(5, word="bag"), name="bag")
+    mut seen = list[str]()
+    for item in bag.items:
+        seen.append(item)
+        if len(seen) == 2:
+            bag = Bag(items=made(2, word="other"), name="other")
+    stdout.print(len(seen), seen[4], bag.items, bag.name)
+
+def a_field_two_deep(stdout: Stdout):
+    mut outer = Outer(inner=Inner(items=made(4, word="item")), label="one")
+    mut total = 0
+    for item in outer.inner.items:
+        outer = Outer(inner=Inner(items=made(1, word="new")), label="two")
+        total += len(item)
+    stdout.print("root", total, len(outer.inner.items), outer.label)
+
+def an_item(stdout: Stdout):
+    mut rows = [made(4, word="row"), made(2, word="other")]
+    mut total = 0
+    for item in rows[0]:
+        rows = [made(1, word="new")]
+        total += len(item)
+    stdout.print("anew", total, len(rows))
+
+def a_dict_s_value(stdout: Stdout):
+    mut held = dict[str, list[str]]()
+    held["first"] = made(4, word="first")
+    mut total = 0
+    for item in held["first"]:
+        held = dict[str, list[str]]()
+        total += len(item)
+    stdout.print("anew", total, len(held))
+
+def main(stdout: Stdout):
+    a_field(stdout)
+    a_field_two_deep(stdout)
+    an_item(stdout)
+    a_dict_s_value(stdout)

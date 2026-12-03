@@ -88,7 +88,7 @@ pub(crate) fn deeper() -> Run<Deeper> {
     WALKED.with(|walked| {
         let depth = walked.get() + 1;
         if depth > most {
-            return unsupported("ran too long: a value nested too deeply");
+            return past_budget("ran too long: a value nested too deeply");
         }
         walked.set(depth);
         // Each part a walk goes into is counted against the run's steps, as copying part by part
@@ -107,6 +107,11 @@ const MOST_OUTPUT: usize = 64 << 20;
 /// The most items a list, string or other collection may hold.
 pub(crate) const MOST_ITEMS: usize = 20_000_000;
 
+/// The most bytes of text the oracle may hold at once, alive in its values: a gigabyte, a quarter
+/// of what `compare` lets a compiled program hold. A program that holds more, as one made to run
+/// out of memory does, is past the oracle's budget, rather than taking the machine's memory.
+const MOST_TEXT: usize = 1 << 30;
+
 /// How a statement or expression ended, other than with a value.
 #[derive(Debug)]
 pub(crate) enum Flow {
@@ -117,16 +122,43 @@ pub(crate) enum Flow {
     Fail(Value, Span),
     /// A bug that stops the program, with what the program says about it.
     Crash(String, Span),
-    /// Something the oracle doesn't model.
-    Unsupported(String),
+    /// Something the oracle doesn't model, or a budget the run went past.
+    Unsupported(Refusal),
     /// The generator this runs in was let go of before it finished.
     Abandoned,
 }
 
 pub(crate) type Run<T> = Result<T, Flow>;
 
-pub(crate) fn unsupported<T>(what: impl Into<String>) -> Run<T> {
+/// Why the oracle gives no answer for a run, typed where it's found, so what a run ended as is
+/// never read back from a message.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Refusal {
+    /// Something the oracle doesn't model, named.
+    NotModeled(String),
+    /// One of the oracle's budgets, of steps, depth, size or what it prints, gone past.
+    PastBudget(String),
+}
+
+impl From<String> for Refusal {
+    fn from(why: String) -> Refusal {
+        Refusal::NotModeled(why)
+    }
+}
+
+impl From<&str> for Refusal {
+    fn from(why: &str) -> Refusal {
+        Refusal::NotModeled(why.to_owned())
+    }
+}
+
+pub(crate) fn unsupported<T>(what: impl Into<Refusal>) -> Run<T> {
     Err(Flow::Unsupported(what.into()))
+}
+
+/// Gives up a run past one of the oracle's budgets, saying which.
+pub(crate) fn past_budget<T>(which: &str) -> Run<T> {
+    Err(Flow::Unsupported(Refusal::PastBudget(which.to_owned())))
 }
 
 pub(crate) fn crash<T>(message: impl Into<String>, span: Span) -> Run<T> {
@@ -144,7 +176,7 @@ pub(crate) struct Shared {
     pub(crate) threads: AtomicUsize,
     /// Something a generator's thread found it couldn't model, after nobody was asking it for
     /// anything.
-    pub(crate) refused: Mutex<Option<String>>,
+    pub(crate) refused: Mutex<Option<Refusal>>,
     /// The tag the next `Table` made gets.
     next_tag: AtomicU64,
     /// The file system an `Fs` reaches.
@@ -172,6 +204,10 @@ pub(crate) struct Shared {
     /// Whether standard error is left unwritten, as it is on every run but the first of a
     /// program whose tasks' messages are tried in each order.
     pub(crate) quiet: std::sync::atomic::AtomicBool,
+    /// The arguments the program was given, without its own name.
+    pub(crate) args: Arc<[String]>,
+    /// Its standard input, and how much of it has been read.
+    pub(crate) stdin: Mutex<(Arc<[u8]>, usize)>,
 }
 
 impl Shared {
@@ -199,6 +235,8 @@ impl Shared {
             slept: AtomicU64::new(0),
             sched: actors::Sched::default(),
             quiet: std::sync::atomic::AtomicBool::new(false),
+            args: Arc::clone(&workdir.args),
+            stdin: Mutex::new((Arc::clone(&workdir.stdin), 0)),
         }
     }
 
@@ -223,7 +261,7 @@ impl Shared {
         self.next_tag.fetch_add(1, Ordering::Relaxed)
     }
 
-    pub(crate) fn refuse(&self, why: String) {
+    pub(crate) fn refuse(&self, why: Refusal) {
         if let Ok(mut refused) = self.refused.lock() {
             refused.get_or_insert(why);
         }
@@ -235,6 +273,11 @@ impl Shared {
 pub(crate) struct Place {
     pub(crate) frame: usize,
     pub(crate) name: String,
+    /// Which of the frame's names it is, by where it's held among them, where a program's name
+    /// made the place: a `ref` reaches what it did, though a loop or block names something the
+    /// same after (Fable's oracle audit, finding 5). `None` finds the latest of `name`, for a
+    /// place the oracle makes under a name of its own that nothing can take.
+    pub(crate) slot: Option<usize>,
     pub(crate) path: Vec<Step>,
     /// How many of the path's steps a `ref` lent it through, a field or an item handed to a
     /// call or a `for ref` loop's turn on its own. The structs those steps pass through don't see
@@ -253,7 +296,7 @@ impl Place {
     pub(crate) fn then(&self, step: Step) -> Place {
         let mut path = self.path.clone();
         path.push(step);
-        Place { frame: self.frame, name: self.name.clone(), path, lent: self.lent }
+        Place { frame: self.frame, name: self.name.clone(), slot: self.slot, path, lent: self.lent }
     }
 
     /// The place a name whose `ref` lends it stands for: every struct along the way is the
@@ -275,7 +318,8 @@ pub(crate) enum Binding {
 pub(crate) struct Frame {
     pub(crate) id: u64,
     pub(crate) vars: Vec<(String, Binding)>,
-    /// The frame of the call a nested function was written in, whose names it reads.
+    /// The frame holding the names a nested function copied when it was written, which its call
+    /// reads.
     pub(crate) parent: Option<u64>,
     /// The type whose method this call runs, which `Self` names.
     pub(crate) owner: Option<String>,
@@ -333,6 +377,10 @@ pub(crate) struct Interp {
     /// The failures `except name:` blocks running name, innermost last, with the frame each runs
     /// in: a new failure raised in one carries that one's words as a note.
     pub(crate) excepts: Vec<(usize, &'static str, Value)>,
+    /// Where the last `return` ran was written: its value, or the statement when it gives none.
+    /// An item lent to a `for ref` turn that a `return` leaves comes back there, so a `where` rule
+    /// it breaks is said there, as compiled code says it.
+    returned_at: Span,
     /// The local `Buffer` a `reserve(n)` was just called on, by its frame and name, and the room
     /// it promised: `n` more than it held. Any write anywhere forgets it, so it holds only until
     /// the buffer, or anything else, changes.
@@ -344,7 +392,7 @@ pub(crate) enum MainEnded {
     Returned(Value),
     Failed(Value, Span),
     Crashed(String, Span),
-    Unsupported(String),
+    Unsupported(Refusal),
 }
 
 impl Interp {
@@ -371,18 +419,20 @@ impl Interp {
             rounds_as: Vec::new(),
             handing: Vec::new(),
             excepts: Vec::new(),
+            returned_at: Span::default(),
             reserved: None,
         }
     }
 
-    /// Runs `main`, with standard output, empty arguments and input, and the file system.
+    /// Runs `main`, with standard output, the arguments and input the run was given, and the
+    /// file system.
     pub(crate) fn run_main(&mut self) -> MainEnded {
         let main = self.program.main;
         let mut given = Vec::new();
         for param in &main.params {
             let cap = match param.ty.as_ref().map(|ty| ty.name.as_str()) {
                 Some("Stdout") => Cap::Stdout,
-                Some("Args") => Cap::Args,
+                Some("Args") => Cap::Args(Arc::clone(&self.shared.args)),
                 Some("Stdin") => Cap::Stdin,
                 Some("Fs") => Cap::Fs(Reach { folders: None, read_only: false }),
                 Some("Stderr") => Cap::Stderr,
@@ -401,7 +451,7 @@ impl Interp {
                     given.push(calls::ArgVal::Value(None, Value::Instance(Held::new(env))));
                     continue;
                 }
-                _ => return MainEnded::Unsupported("a capability main takes".to_owned()),
+                _ => return MainEnded::Unsupported("a capability main takes".into()),
             };
             given.push(calls::ArgVal::Value(None, Value::Cap(cap)));
         }
@@ -413,9 +463,9 @@ impl Interp {
             Err(Flow::Fail(error, span)) => MainEnded::Failed(error, span),
             Err(Flow::Crash(message, span)) => MainEnded::Crashed(message, span),
             Err(Flow::Unsupported(why)) => MainEnded::Unsupported(why),
-            Err(Flow::Abandoned) => MainEnded::Unsupported("a generator was let go of".to_owned()),
+            Err(Flow::Abandoned) => MainEnded::Unsupported("a generator was let go of".into()),
             Err(Flow::Return(_) | Flow::Break | Flow::Continue) => {
-                MainEnded::Unsupported("a `break`, `continue` or `return` left its place".to_owned())
+                MainEnded::Unsupported("a `break`, `continue` or `return` left its place".into())
             }
         }
     }
@@ -424,7 +474,10 @@ impl Interp {
     pub(crate) fn tick(&self) -> Run<()> {
         let steps = 1 + crate::value::spent();
         if self.shared.steps.fetch_add(steps, Ordering::Relaxed) > self.shared.most_steps {
-            return unsupported("ran too long");
+            return past_budget("ran too long");
+        }
+        if crate::value::live_text() > MOST_TEXT {
+            return past_budget("held too much: more than a gigabyte of text");
         }
         Ok(())
     }
@@ -437,7 +490,7 @@ impl Interp {
         let Value::Table(table) = value else { return Ok(()) };
         let count = u64::try_from(table.slots.len()).unwrap_or(u64::MAX);
         if self.shared.steps.fetch_add(count, Ordering::Relaxed) > self.shared.most_steps {
-            return unsupported("ran too long");
+            return past_budget("ran too long");
         }
         Ok(())
     }
@@ -448,7 +501,7 @@ impl Interp {
         self.outside_in_order(parallel::Outside::Printing)?;
         let Ok(mut out) = self.shared.out.lock() else { return unsupported("standard output was lost") };
         if out.len() + text.len() > MOST_OUTPUT {
-            return unsupported("ran too long: it printed too much");
+            return past_budget("ran too long: it printed too much");
         }
         out.extend_from_slice(text.as_bytes());
         Ok(())
@@ -460,7 +513,7 @@ impl Interp {
         self.depth += 1;
         if self.depth > MOST_DEPTH {
             self.depth -= 1;
-            return unsupported("ran too long: calls nested too deeply");
+            return past_budget("ran too long: calls nested too deeply");
         }
         let id = self.next_id;
         self.next_id += 1;
@@ -474,15 +527,16 @@ impl Interp {
     }
 
     /// What letting go of a generator partway came to: a stop with compiled code's words where its
-    /// cleanup failed.
-    pub(crate) fn came_of_letting_go(&mut self, came: Option<stream::LetGo>, span: Span) -> Run<()> {
+    /// cleanup failed, naming where the generator function is written, as compiled code's free
+    /// does.
+    pub(crate) fn came_of_letting_go(&mut self, came: Option<stream::LetGo>) -> Run<()> {
         match came {
             None | Some(stream::LetGo::Ended) => Ok(()),
-            Some(stream::LetGo::Failed(error)) => {
+            Some(stream::LetGo::Failed(error, written_at)) => {
                 let shown = self.display(&error)?;
                 crash(
                     format!("a generator's cleanup failed as it was let go by its last owner: {shown}"),
-                    span,
+                    written_at,
                 )
             }
             Some(stream::LetGo::Refused(why)) => unsupported(why),
@@ -522,12 +576,14 @@ impl Interp {
     }
 
     /// Where a name is bound: in this frame, or in the frames a nested function reads.
-    fn binding_of(&self, name: &str) -> Option<(usize, &Binding)> {
+    fn binding_of(&self, name: &str) -> Option<(usize, usize, &Binding)> {
         let mut at = self.cur;
         loop {
             let frame = self.frames.get(at)?;
-            if let Some((_, binding)) = frame.vars.iter().rev().find(|(bound, _)| bound == name) {
-                return Some((at, binding));
+            if let Some(slot) = frame.vars.iter().rposition(|(bound, _)| bound == name)
+                && let Some((_, binding)) = frame.vars.get(slot)
+            {
+                return Some((at, slot, binding));
             }
             let parent = frame.parent?;
             at = self.frames.iter().rposition(|frame| frame.id == parent)?;
@@ -542,11 +598,11 @@ impl Interp {
     /// The value a name holds, if it's bound.
     pub(crate) fn lookup(&self, name: &str, span: Span) -> Run<Option<Value>> {
         match self.binding_of(name) {
-            Some((_, Binding::Value(value))) => {
+            Some((_, _, Binding::Value(value))) => {
                 self.charge(value)?;
                 Ok(Some(value.clone()))
             }
-            Some((_, Binding::Ref(place))) => {
+            Some((_, _, Binding::Ref(place))) => {
                 let place = place.clone();
                 self.read_place(&place, span).map(Some)
             }
@@ -583,7 +639,7 @@ impl Interp {
             Some((_, Binding::Value(held))) => {
                 let before = std::mem::replace(held, value);
                 let came = stream::letting_go(|| drop(before));
-                self.came_of_letting_go(came, span)
+                self.came_of_letting_go(came)
             }
             Some((_, Binding::Ref(place))) => {
                 let place = place.clone();
@@ -600,9 +656,9 @@ impl Interp {
     pub(crate) fn place_of(&mut self, expr: &'static Expr) -> Run<Option<Place>> {
         match &expr.kind {
             ExprKind::Name(name) => Ok(match self.binding_of(name) {
-                Some((_, Binding::Ref(place))) => Some(place.clone()),
-                Some((frame, Binding::Value(_))) => {
-                    Some(Place { frame, name: name.clone(), path: Vec::new(), lent: 0 })
+                Some((_, _, Binding::Ref(place))) => Some(place.clone()),
+                Some((frame, slot, Binding::Value(_))) => {
+                    Some(Place { frame, name: name.clone(), slot: Some(slot), path: Vec::new(), lent: 0 })
                 }
                 None => None,
             }),
@@ -622,8 +678,12 @@ impl Interp {
     fn root(&self, place: &Place) -> Run<&Value> {
         let frame =
             self.frames.get(place.frame).map_or_else(|| unsupported("a place outlived its frame"), Ok)?;
-        match frame.vars.iter().rev().find(|(bound, _)| *bound == place.name) {
-            Some((_, Binding::Value(value))) => Ok(value),
+        let held = match place.slot {
+            Some(slot) => frame.vars.get(slot),
+            None => frame.vars.iter().rev().find(|(bound, _)| *bound == place.name),
+        };
+        match held {
+            Some((bound, Binding::Value(value))) if *bound == place.name => Ok(value),
             _ => unsupported("a place whose name is gone"),
         }
     }
@@ -631,8 +691,12 @@ impl Interp {
     fn root_mut(&mut self, place: &Place) -> Run<&mut Value> {
         let frame =
             self.frames.get_mut(place.frame).map_or_else(|| unsupported("a place outlived its frame"), Ok)?;
-        match frame.vars.iter_mut().rev().find(|(bound, _)| *bound == place.name) {
-            Some((_, Binding::Value(value))) => Ok(value),
+        let held = match place.slot {
+            Some(slot) => frame.vars.get_mut(slot),
+            None => frame.vars.iter_mut().rev().find(|(bound, _)| *bound == place.name),
+        };
+        match held {
+            Some((bound, Binding::Value(value))) if *bound == place.name => Ok(value),
             _ => unsupported("a place whose name is gone"),
         }
     }
@@ -871,12 +935,13 @@ impl Interp {
                 }
             }
             StmtKind::Return(value) => {
-                let value = match value {
-                    Some(value) => {
-                        let given = self.eval(value)?;
-                        self.returned(given, value.span)
-                    }
-                    None => Value::Unit,
+                let value = if let Some(value) = value {
+                    let given = self.eval(value)?;
+                    self.returned_at = value.span;
+                    self.returned(given, value.span)
+                } else {
+                    self.returned_at = stmt.span;
+                    Value::Unit
                 };
                 Err(Flow::Return(value))
             }
@@ -886,26 +951,47 @@ impl Interp {
                 self.yield_value(value)
             }
             StmtKind::Assert(cond) => {
-                if cond.asserted_failure().is_some() {
-                    return unsupported("`assert ... fails`");
+                if let Some((value, pattern)) = cond.asserted_failure() {
+                    return self.assert_fails(value, pattern, cond.span);
                 }
-                if self.truth(cond)? { Ok(()) } else { crash("this assertion failed", stmt.span) }
+                // It stops at what's asserted, not at `assert`, as the compiled program does.
+                if self.truth(cond)? { Ok(()) } else { crash("this assertion failed", cond.span) }
             }
             StmtKind::With { value, names, body, lock: true } => {
                 self.lock(value, names, body, false).map(drop)
             }
             StmtKind::With { value, names, body, lock: false } => self.with(value, names, body),
             StmtKind::Def(def) => {
-                let frame = self.frame_id();
-                let func = crate::value::Func::Nested { def, frame };
+                let func = self.nested_func(def, stmt.span)?;
                 self.bind(&def.name, Value::Func(Box::new(func)))
             }
-            StmtKind::Lend { value, otherwise, .. } => self.lend(value, otherwise, stmt.span),
+            StmtKind::Lend { value, otherwise, .. } => self.lend(value, otherwise),
             StmtKind::OnFailure { .. } => unsupported("a written-in failure block"),
             StmtKind::Break => Err(Flow::Break),
             StmtKind::Continue => Err(Flow::Continue),
             StmtKind::Pass => Ok(()),
         }
+    }
+
+    /// A function written inside this one, holding the names around it that it reads as they are
+    /// here, as an arrow function does and as the compiled program does.
+    fn nested_func(&self, def: &'static fennec_syntax::FnDef, span: Span) -> Run<crate::value::Func> {
+        let mut reads = std::collections::BTreeSet::new();
+        fennec_syntax::read::in_function(def, &mut |seen| {
+            if let ExprKind::Name(name) = &seen.kind {
+                reads.insert(name.clone());
+            }
+        });
+        let mut captured = Vec::new();
+        for name in reads {
+            if name == def.name || def.params.iter().any(|param| param.name == name) {
+                continue;
+            }
+            if let Some(value) = self.lookup(&name, span)? {
+                captured.push((name, value));
+            }
+        }
+        Ok(crate::value::Func::Nested { def, frame: self.frame_id(), captured: Held::new(captured) })
     }
 
     /// An assignment, a declaration, a `shared` one, or a local `ref`.
@@ -1259,7 +1345,8 @@ impl Interp {
             let came_back =
                 matches!(ran, Ok(()) | Err(Flow::Continue | Flow::Break | Flow::Return(_) | Flow::Fail(..)));
             if own.is_none() && lent_here && came_back {
-                self.rules_along(&place.then(Step::At(position)), span)?;
+                let at = if matches!(ran, Err(Flow::Return(_))) { self.returned_at } else { span };
+                self.rules_along(&place.then(Step::At(position)), at)?;
             }
             match ran {
                 Ok(()) | Err(Flow::Continue) => {}
@@ -1367,11 +1454,11 @@ fn step_into<'v>(value: &'v Value, step: &Step, span: Span) -> Run<Reached<'v>> 
                 .get(at)
                 .map(|(_, value)| Reached::Inside(value))
                 .map_or_else(|| unsupported("a key"), Ok),
-            None => crash(format!("{} isn't a key here", plain_key(key)), span),
+            None => show::missing_key(key, span),
         },
-        (Value::Cap(Cap::Args), Step::At(Value::Int(at))) => {
-            position(*at, 0, span)?;
-            unsupported("an argument")
+        (Value::Cap(Cap::Args(given)), Step::At(Value::Int(at))) => {
+            let at = position(*at, given.len(), span)?;
+            Ok(Reached::Made(Value::Str(given.get(at).cloned().map(Text::from).unwrap_or_default())))
         }
         (Value::Table(table), Step::At(Value::Id(id))) => {
             match table.find(*id).and_then(|at| table.slots.get(at)).and_then(|slot| slot.item.as_ref()) {
@@ -1402,7 +1489,7 @@ fn step_into_mut<'v>(value: &'v mut Value, step: &Step, span: Span, adding: bool
                     pairs.push((key.clone(), Value::Unit));
                     pairs.len() - 1
                 }
-                None => return crash(format!("{} isn't a key here", plain_key(key)), span),
+                None => return show::missing_key(key, span),
             };
             pairs.get_mut(at).map(|(_, value)| value).map_or_else(|| unsupported("a key"), Ok)
         }
@@ -1425,15 +1512,6 @@ pub(crate) fn find_key(pairs: &[(Value, Value)], key: &Value) -> Run<Option<usiz
         }
     }
     Ok(None)
-}
-
-/// A key as a message names it.
-fn plain_key(key: &Value) -> String {
-    match key {
-        Value::Str(text) => crate::text::quoted(text),
-        Value::Int(n) => n.to_string(),
-        other => other.kind().to_owned(),
-    }
 }
 
 /// Whether a loop's generator is made for the loop: a call's, as `for x in counts()?:` makes one,

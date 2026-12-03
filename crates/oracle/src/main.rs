@@ -10,12 +10,22 @@ use std::time::{Duration, Instant};
 use fennec_oracle::{Ended, Outcome, Workdir, report};
 
 const USAGE: &str = "usage:
-  fennec-oracle run <program.fen>                    run it the oracle's way
-  fennec-oracle compare <program.fen> [--fennec PATH]  hold the compiled program, debug and release, to the oracle
+  fennec-oracle run [--verdict FILE] <program.fen> [ARG...]
+                                                     run it the oracle's way, given ARGs and standard input
+  fennec-oracle compare [--verdict FILE] [--fennec PATH] <program.fen>
+                                                     hold the compiled program, debug and release, to the oracle
   fennec-oracle coverage [examples dir]              run the oracle over the examples, and say what it covers
 
 exit codes: run gives the program's own; compare gives 0 when they agree and 1 when they differ;
-3 means the oracle doesn't model something the program uses";
+3 means the oracle gave no answer. A program's `main` can return 3 too, so `run --verdict FILE`
+also writes how the run ended to FILE, which mustn't be there yet, as one line:
+  ran                      it ran, ending as the program says
+  not modeled: WHY         it uses something the oracle doesn't model
+  past its budget: WHICH   it went past one of the oracle's budgets
+  doesn't check: WHY       the checker refuses it
+  the oracle stopped       the oracle itself crashed, which is a bug in the oracle
+A program can't write FILE, as the oracle never writes the disk for one. No FILE means the oracle
+never finished. `compare --verdict FILE` writes `agrees` or `differs` in place of `ran`";
 
 /// How much a step of a compare may take before it's stopped.
 ///
@@ -45,10 +55,10 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
     match words.as_slice() {
-        ["run", path] => run(path),
-        ["compare", path] => compare(path, None),
-        ["compare", path, "--fennec", fennec] | ["compare", "--fennec", fennec, path] => {
-            compare(path, Some(fennec))
+        ["run", "--verdict", file, path, given @ ..] => run(path, given, Some(file)),
+        ["run", path, given @ ..] => run(path, given, None),
+        ["compare", rest @ ..] if let Some((path, fennec, verdict)) = compare_args(rest) => {
+            compare(path, fennec, verdict)
         }
         ["coverage"] => coverage("examples"),
         ["coverage", dir] => coverage(dir),
@@ -56,6 +66,47 @@ fn main() -> ExitCode {
             say_err(USAGE);
             ExitCode::from(2)
         }
+    }
+}
+
+/// The program, `--fennec` and `--verdict` of `compare`'s words, each flag at most once and in any
+/// order around the program.
+fn compare_args<'a>(words: &[&'a str]) -> Option<(&'a str, Option<&'a str>, Option<&'a str>)> {
+    let (mut path, mut fennec, mut verdict) = (None, None, None);
+    let mut words = words.iter();
+    while let Some(word) = words.next() {
+        let (slot, value) = match *word {
+            "--fennec" => (&mut fennec, *words.next()?),
+            "--verdict" => (&mut verdict, *words.next()?),
+            flag if flag.starts_with("--") => return None,
+            program => (&mut path, program),
+        };
+        if slot.replace(value).is_some() {
+            return None;
+        }
+    }
+    Some((path?, fennec, verdict))
+}
+
+/// Refuses a verdict file that's there already, so only this run can have written what it says.
+fn fresh_verdict(verdict: Option<&str>) -> Result<(), ExitCode> {
+    match verdict {
+        Some(file) if std::fs::symlink_metadata(file).is_ok() => {
+            say_err(&format!("{file} is there already: remove it, so only this run can write it"));
+            Err(ExitCode::from(2))
+        }
+        _ => Ok(()),
+    }
+}
+
+/// Writes `said` to the verdict file, if there's one, as its one line.
+fn write_verdict(verdict: Option<&str>, said: &str) -> Result<(), ExitCode> {
+    match verdict {
+        Some(file) => std::fs::write(file, format!("{said}\n")).map_err(|err| {
+            say_err(&format!("couldn't write {file}: {err}"));
+            ExitCode::from(2)
+        }),
+        None => Ok(()),
     }
 }
 
@@ -70,11 +121,36 @@ fn say_err(text: &str) {
     let _ = writeln!(err, "{text}");
 }
 
-fn run(path: &str) -> ExitCode {
-    let outcome = fennec_oracle::run_path(Path::new(path), path);
+/// Runs the program at `path` given `args`, and what this was given on standard input, read
+/// whole first. Standard input that's a terminal gives it nothing, as the oracle isn't
+/// interactive: the program reads none.
+///
+/// Given `verdict`, how the run ended is written to that file, as `--verdict` says in `USAGE`.
+/// Exit code 3 alone can't say it, as a program's `main` may return 3, nor can a line of
+/// standard error, which the program writes to as well. The program can't write the file: what it
+/// writes is held in memory. The file mustn't be there before, so one left from another run
+/// can't say it either.
+fn run(path: &str, args: &[&str], verdict: Option<&str>) -> ExitCode {
+    use std::io::{IsTerminal as _, Read as _};
+    if let Err(code) = fresh_verdict(verdict) {
+        return code;
+    }
+    let mut stdin = Vec::new();
+    let input = std::io::stdin();
+    if !input.is_terminal()
+        && let Err(err) = input.lock().read_to_end(&mut stdin)
+    {
+        say_err(&format!("couldn't read standard input: {err}"));
+        return ExitCode::from(2);
+    }
+    let args = args.iter().map(|arg| (*arg).to_owned()).collect();
+    let outcome = fennec_oracle::run_path_in(Path::new(path), path, Workdir::current().given(args, stdin));
     let mut out = std::io::stdout().lock();
     let _ = out.write_all(&outcome.stdout);
     let _ = out.flush();
+    if let Err(code) = write_verdict(verdict, &verdict_of(&outcome.ended)) {
+        return code;
+    }
     match outcome.ended {
         Ended::Exited(code) => ExitCode::from(code),
         Ended::Stopped(said) => {
@@ -82,11 +158,38 @@ fn run(path: &str) -> ExitCode {
             let _ = err.write_all(said.as_bytes());
             ExitCode::from(1)
         }
-        Ended::Unsupported(why) => {
-            say_err(&format!("unsupported: {why}"));
+        unanswered => {
+            say_err(&unanswered_said(&unanswered));
             ExitCode::from(UNSUPPORTED)
         }
     }
+}
+
+/// The line `--verdict` writes for how a run ended.
+fn verdict_of(ended: &Ended) -> String {
+    match ended {
+        Ended::Exited(_) | Ended::Stopped(_) => "ran".to_owned(),
+        Ended::Unsupported(why) => format!("not modeled: {}", first_line(why)),
+        Ended::PastBudget(which) => format!("past its budget: {}", first_line(which)),
+        Ended::Invalid(why) => format!("doesn't check: {}", first_line(why)),
+        Ended::OracleStopped => "the oracle stopped".to_owned(),
+    }
+}
+
+/// What the oracle says on standard error for a run it gave no answer for.
+fn unanswered_said(ended: &Ended) -> String {
+    match ended {
+        Ended::Unsupported(why) => format!("unsupported: {why}"),
+        Ended::PastBudget(which) => format!("past its budget: {which}"),
+        Ended::Invalid(why) => format!("it doesn't check: {why}"),
+        Ended::OracleStopped => "the oracle itself stopped, which is a bug in the oracle".to_owned(),
+        Ended::Exited(_) | Ended::Stopped(_) => String::new(),
+    }
+}
+
+/// The first line of a message, so a verdict is one line.
+fn first_line(text: &str) -> &str {
+    text.lines().next().unwrap_or_default()
 }
 
 fn coverage(dir: &str) -> ExitCode {
@@ -121,7 +224,13 @@ struct Compiled {
 /// Holds the compiled program, built for debugging and for release, to the oracle. Each compiled
 /// run starts in a fresh empty folder of its own, at one path, so what it writes goes nowhere
 /// else and every run starts the same, and the oracle runs as if in an empty folder at that path.
-fn compare(path: &str, fennec: Option<&str>) -> ExitCode {
+///
+/// Given `verdict`, it writes `agrees`, `differs`, or why the oracle gave no answer, as `run`
+/// writes it, to that file, so a script reads what happened and never the exit code alone.
+fn compare(path: &str, fennec: Option<&str>, verdict: Option<&str>) -> ExitCode {
+    if let Err(code) = fresh_verdict(verdict) {
+        return code;
+    }
     let work = std::env::temp_dir().join(format!("fennec-oracle-{}-work", std::process::id()));
     let Some(work) = fresh(&work) else {
         say_err(&format!("couldn't make an empty folder at {} to run the program in", work.display()));
@@ -130,10 +239,9 @@ fn compare(path: &str, fennec: Option<&str>) -> ExitCode {
     let outcome = fennec_oracle::run_path_in(Path::new(path), path, Workdir::empty(&work));
     let Some((code, _)) = report::oracle_side(&outcome) else {
         let _ = std::fs::remove_dir_all(&work);
-        if let Ended::Unsupported(why) = &outcome.ended {
-            say_err(&format!("unsupported: {why}"));
-        }
-        return ExitCode::from(UNSUPPORTED);
+        say_err(&unanswered_said(&outcome.ended));
+        return write_verdict(verdict, &verdict_of(&outcome.ended))
+            .map_or_else(|code| code, |()| ExitCode::from(UNSUPPORTED));
     };
     let fennec = fennec.map_or_else(default_fennec, PathBuf::from);
     // The compiled program runs in another folder, so a path given relative to this one is made
@@ -174,6 +282,9 @@ fn compare(path: &str, fennec: Option<&str>) -> ExitCode {
     let _ = std::fs::remove_file(&built);
     let _ = std::fs::remove_dir_all(&work);
     agree &= judged("release", &outcome, code, release, sorted);
+    if let Err(code) = write_verdict(verdict, if agree { "agrees" } else { "differs" }) {
+        return code;
+    }
     if agree { ExitCode::SUCCESS } else { ExitCode::from(1) }
 }
 
@@ -217,6 +328,13 @@ fn judged(
             "{which}: standard output differs (- compiled, + oracle)\n{}",
             report::diff(&theirs, &ours)
         ));
+        same = false;
+    }
+    if let Ended::Stopped(said) = &outcome.ended
+        && compiled.code == Some(1)
+        && let Err(why) = report::same_stop(said, &String::from_utf8_lossy(&compiled.stderr))
+    {
+        say(&format!("{which}: {why}\n"));
         same = false;
     }
     if compiled.code != Some(i32::from(code)) {

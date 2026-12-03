@@ -112,7 +112,10 @@ const COMMANDS: &[Command] = &[
         name: "run",
         lines: "  fennec run [path] [args]  run the tests a change affects, then a kit's main or a single .fen file's,
       built through LLVM a function at a time
-  fennec run --no-test [path] [args]  run it without running the tests first",
+  fennec run --no-test [path] [args]  run it without running the tests first
+  fennec run --record <recording> [path] [args]  run it, recording every input it takes for
+      `fennec replay`: secrets and the environment it read are in the file in the clear, so it's
+      made for its owner alone to read",
         options: &["--no-test", "--record"],
         valued: &["--record"],
         needs: None,
@@ -193,9 +196,9 @@ const COMMANDS: &[Command] = &[
     },
     Command {
         name: "lint",
-        lines: "  fennec lint [path]        what the checker and linter find, and hints about what may copy or allocate;
-                            add --json to either for JSON on standard output",
-        options: &["--json"],
+        lines: "  fennec lint [path]        what check refuses and the linter finds, counting what may allocate or copy;
+                            --hints shows each; add --json to check or lint for JSON on standard output",
+        options: &["--json", "--hints"],
         valued: &[],
         needs: None,
     },
@@ -352,10 +355,9 @@ fn command() -> ExitCode {
         [which @ ("update" | "fetch"), rest @ ..] => dependencies::named(which, rest),
         ["init"] => init(),
         ["fmt", rest @ ..] => fmt::fmt(rest),
-        ["lint"] => on_big_stack(lint::lint, "."),
-        ["lint", "--json"] => on_big_stack(lint::lint_json, "."),
-        ["lint", "--json", path] => on_big_stack(lint::lint_json, path),
-        ["lint", path] => on_big_stack(lint::lint, path),
+        ["lint", "--json", rest @ ..] if rest.len() <= 1 => on_big_stack(lint::lint_json, path_in(rest)),
+        ["lint", "--hints", rest @ ..] if rest.len() <= 1 => on_big_stack(lint::lint_hints, path_in(rest)),
+        ["lint", rest @ ..] if rest.len() <= 1 => on_big_stack(lint::lint, path_in(rest)),
         ["check"] => on_big_stack(lint::check, "."),
         ["check", "--json"] => on_big_stack(lint::check_json, "."),
         ["check", "--json", path] => on_big_stack(lint::check_json, path),
@@ -536,6 +538,11 @@ fn reference(check: bool) -> ExitCode {
     }
 }
 
+/// The path a command's last word names, or this folder when it names none.
+fn path_in<'a>(rest: &[&'a str]) -> &'a str {
+    rest.first().copied().unwrap_or(".")
+}
+
 fn on_big_stack(command: fn(&str) -> ExitCode, path: &str) -> ExitCode {
     let path = path.to_owned();
     big_stack(move || command(&path))
@@ -659,7 +666,12 @@ fn new(path: &str) -> ExitCode {
     match fennec_kit::create(std::path::Path::new(path)) {
         Ok(name) => {
             println!("🦊 made the kit `{name}` in {path}");
+            let folder = std::path::Path::new(path).file_name().map(|folder| folder.to_string_lossy());
+            if folder.is_some_and(|folder| folder != name) {
+                println!("   a kit's name is lowercase, with `_` where the folder's has `-`");
+            }
             println!("   run it with: cd {path} && fennec run");
+            println!("   test it with: fennec test");
             ExitCode::SUCCESS
         }
         Err(message) => {

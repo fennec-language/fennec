@@ -504,6 +504,35 @@ fn keeps_an_argument(name: &str) -> bool {
     )
 }
 
+/// Each local an instruction may change: what it writes, as [`visit`] sees, and a local it gives
+/// by `ref` to a call, which changes it where it lies. Whether a local is "written once", or
+/// "not written between" two places, is asked of this, so a `ref` call moving a string, a slice's
+/// end or a list's index between them counts as the change it is (#2776).
+fn each_write(inst: &InstKind, changes: Changes<'_>, mut write: impl FnMut(LocalId)) {
+    visit(inst, |_| {}, &mut write);
+    if let InstKind::Call { function: callee, args, .. } = inst {
+        for at in changes(callee) {
+            if let Some(Operand::Local(local)) = args.get(at) {
+                write(*local);
+            }
+        }
+    }
+}
+
+/// Whether a builtin can give back the block it's given, rather than one of its own: `list(xs)`
+/// and `parallel(xs)` of a list, and `set(s)` of a set, are what they're given, shared until one
+/// changes (`emit.rs`). What's given then has another owner, as a copy's source does.
+fn gives_back_its_argument(function: &Function, name: &str, args: &[Operand]) -> Option<LocalId> {
+    let [Operand::Local(given)] = args else { return None };
+    let ty = &function.locals.get(given.0)?.ty;
+    let same = match name {
+        "list" | "parallel" => matches!(ty, Type::List(_)),
+        "set" => matches!(ty, Type::Set(_)),
+        _ => false,
+    };
+    same.then_some(*given)
+}
+
 /// What the facts leave to say about one instruction.
 fn note(
     function: &Function,
@@ -706,9 +735,9 @@ fn analyze(
     find_borrows(function, changes, &mut known);
     find_live_borrows(function, changes, &mut known);
     find_path_takes(function, changes, &mut known);
-    find_aliases(function, &mut known);
+    find_aliases(function, changes, &mut known);
     settle_place_takes(function, &mut known);
-    find_loop_takes(function, &mut known);
+    find_loop_takes(function, changes, &mut known);
     find_last_copies(function, &mut known);
     // A copy shares its source, unless the source is never read again, and a block put inside
     // something else is shared by that.
@@ -766,6 +795,20 @@ fn analyze(
             }
             InstKind::Builtin { name, args, .. } if keeps_an_argument(name) => {
                 for arg in args.iter().skip(1) {
+                    if let Operand::Local(local) = arg {
+                        known.shared.insert(local.0);
+                    }
+                }
+            }
+            InstKind::Builtin { name, args, .. } => {
+                if let Some(given) = gives_back_its_argument(function, name, args) {
+                    known.shared.insert(given.0);
+                }
+            }
+            // A call through a function value can give back or keep what it's given, and which
+            // function it is isn't known here, as it is for a call by name.
+            InstKind::CallClosure { args, .. } => {
+                for arg in args {
                     if let Operand::Local(local) = arg {
                         known.shared.insert(local.0);
                     }
@@ -2025,8 +2068,9 @@ fn write_range(
 fn find_slice_keys(function: &Function, in_entries: InEntries<'_>, known: &mut Analysis) {
     let insts: Vec<&InstKind> =
         function.blocks.iter().flat_map(|block| &block.insts).map(|inst| &inst.kind).collect();
+    let moved = moved_out(function, known);
     let steady = |operand: &Operand, known: &Analysis| match operand {
-        Operand::Local(local) => known.writes.get(local.0).copied().unwrap_or(2) <= 1,
+        Operand::Local(local) => known.stays_as_given(function, *local),
         Operand::Int(_) => true,
         _ => false,
     };
@@ -2045,6 +2089,7 @@ fn find_slice_keys(function: &Function, in_entries: InEntries<'_>, known: &mut A
         let Operand::Local(text) = object else { continue };
         if function.locals.get(text.0).map(|local| &local.ty) != Some(&Type::Str)
             || known.writes.get(slice.0) != Some(&1)
+            || moved.contains(&text.0)
             || !steady(object, known)
             || !start.iter().chain(end).all(|at| steady(at, known))
         {
@@ -2101,8 +2146,9 @@ fn find_slice_keys(function: &Function, in_entries: InEntries<'_>, known: &mut A
 fn find_slice_ranges(function: &Function, known: &mut Analysis) {
     let insts: Vec<&InstKind> =
         function.blocks.iter().flat_map(|block| &block.insts).map(|inst| &inst.kind).collect();
+    let moved = moved_out(function, known);
     let steady = |operand: &Operand, known: &Analysis| match operand {
-        Operand::Local(local) => known.writes.get(local.0).copied().unwrap_or(2) <= 1,
+        Operand::Local(local) => known.stays_as_given(function, *local),
         Operand::Int(_) => true,
         _ => false,
     };
@@ -2111,6 +2157,7 @@ fn find_slice_ranges(function: &Function, known: &mut Analysis) {
         let Operand::Local(text) = object else { continue };
         if known.unmade.contains(&slice.0)
             || function.locals.get(text.0).map(|local| &local.ty) != Some(&Type::Str)
+            || moved.contains(&text.0)
             || known.writes.get(slice.0) != Some(&1)
             || !steady(object, known)
             || !start.iter().chain(end).all(|at| steady(at, known))
@@ -3075,7 +3122,7 @@ fn find_path_takes(function: &Function, changes: Changes<'_>, known: &mut Analys
 /// holds has one owner while the body runs, so changing that changes it in place. The list's
 /// place is out of date meanwhile, so nothing may read it on any path to a write-back. A failure
 /// the runtime stops on leaves with no write-back, but nothing can catch it and read the list.
-fn find_loop_takes(function: &Function, known: &mut Analysis) {
+fn find_loop_takes(function: &Function, changes: Changes<'_>, known: &mut Analysis) {
     for (start, block) in function.blocks.iter().enumerate() {
         for (at, inst) in block.insts.iter().enumerate() {
             let InstKind::GetIndex { dest, object: Operand::Local(from), index } = &inst.kind else {
@@ -3097,15 +3144,21 @@ fn find_loop_takes(function: &Function, known: &mut Analysis) {
             }
             let Some((root, path)) = written_back_to(function, *dest, index) else { continue };
             if comes_from(function, known, *from, (root, &path))
-                && stays_apart(function, known, (start, at + 1), (*dest, *from, index), (root, &path))
+                && stays_apart(
+                    (function, changes),
+                    known,
+                    (start, at + 1),
+                    (*dest, *from, index),
+                    (root, &path),
+                )
                 && known.take_item(*dest, (root, path))
             {
                 known.loop_taken.insert(dest.0);
             }
         }
     }
-    find_slot_takes(function, known);
-    find_put_back_takes(function, known);
+    find_slot_takes(function, changes, known);
+    find_put_back_takes(function, changes, known);
     find_slot_borrows(function, known);
 }
 
@@ -3208,7 +3261,7 @@ fn reads_in_end(end: &Terminator, local: LocalId) -> bool {
 /// is taken out rather than copied, as a `for ref` item is, when it goes back by the same key on
 /// every way on and nothing reads the collection meanwhile. The IR reads it into a temporary
 /// copied into the name, so both are taken: the copy only hands it over.
-fn find_put_back_takes(function: &Function, known: &mut Analysis) {
+fn find_put_back_takes(function: &Function, changes: Changes<'_>, known: &mut Analysis) {
     for (start, block) in function.blocks.iter().enumerate() {
         for (at, inst) in block.insts.iter().enumerate() {
             let InstKind::GetIndex { dest: read, object: Operand::Local(from), index } = &inst.kind else {
@@ -3237,7 +3290,13 @@ fn find_put_back_takes(function: &Function, known: &mut Analysis) {
             }
             let Some((root, path)) = put_back_to(function, known, *item, index) else { continue };
             if comes_from(function, known, *from, (root, &path))
-                && stays_apart(function, known, (start, at + 2), (*item, *from, index), (root, &path))
+                && stays_apart(
+                    (function, changes),
+                    known,
+                    (start, at + 2),
+                    (*item, *from, index),
+                    (root, &path),
+                )
                 && read_before_put_back_again(function, (start, at), *item)
             {
                 let read_taken = known.take_item(*read, (root, path.clone()));
@@ -3326,9 +3385,10 @@ fn same_key(function: &Function, known: &Analysis, one: &Operand, other: &Operan
         return true;
     }
     let (Operand::Local(one), Operand::Local(other)) = (one, other) else { return false };
-    let once = |local: &LocalId| known.writes.get(local.0) == Some(&1);
+    let once =
+        |local: &LocalId| known.writes.get(local.0) == Some(&1) && known.stays_as_given(function, *local);
     let steady = |operand: &Operand| match operand {
-        Operand::Local(local) => known.writes.get(local.0).copied().unwrap_or(0) <= 1,
+        Operand::Local(local) => known.stays_as_given(function, *local),
         Operand::Int(_) | Operand::Str(_) | Operand::Bool(_) => true,
         _ => false,
     };
@@ -3366,7 +3426,7 @@ fn same_key(function: &Function, known: &Analysis, one: &Operand, other: &Operan
 /// `for ref item in table`: the same for a `Table`'s slot, read into the loop's name and put
 /// back by the `Id` asked of the same slot just before. Taken, the item has one owner while the
 /// body runs, so changing it changes it where it is, and putting it back moves it home.
-fn find_slot_takes(function: &Function, known: &mut Analysis) {
+fn find_slot_takes(function: &Function, changes: Changes<'_>, known: &mut Analysis) {
     for (start, block) in function.blocks.iter().enumerate() {
         for (at, inst) in block.insts.iter().enumerate() {
             let InstKind::Builtin { dest: Some(dest), name, args, .. } = &inst.kind else { continue };
@@ -3398,7 +3458,13 @@ fn find_slot_takes(function: &Function, known: &mut Analysis) {
             // Both read the same `Table`: the one the item goes back into.
             if comes_from(function, known, *from, (root, &path))
                 && comes_from(function, known, asked_of, (root, &path))
-                && stays_apart(function, known, (start, at + 1), (*dest, *from, &index), (root, &path))
+                && stays_apart(
+                    (function, changes),
+                    known,
+                    (start, at + 1),
+                    (*dest, *from, &index),
+                    (root, &path),
+                )
             {
                 known.taken.insert(dest.0);
                 known.loop_taken.insert(dest.0);
@@ -3452,7 +3518,7 @@ fn comes_from(
 /// Whether, on every path from here, the item gets written back before anything could read the
 /// place it came from, and every read of the item is on those paths.
 fn stays_apart(
-    function: &Function,
+    (function, changes): (&Function, Changes<'_>),
     known: &Analysis,
     from: (usize, usize),
     (item, list, index): (LocalId, LocalId, &Operand),
@@ -3478,8 +3544,11 @@ fn stays_apart(
         let Some(block) = function.blocks.get(at) else { return false };
         let mut written_back = false;
         for inst in block.insts.get(first..).unwrap_or_default() {
-            let (mut read_here, mut written_here) = (Vec::new(), Vec::new());
+            let (mut read_here, mut written_here, mut changed_here) = (Vec::new(), Vec::new(), Vec::new());
             visit(&inst.kind, |operand| read_here.push(operand.clone()), |local| written_here.push(local));
+            // The key the item goes back under has to be the one it came from: a call given it by
+            // `ref` moves it as much as a write does (#2776).
+            each_write(&inst.kind, changes, |local| changed_here.push(local));
             for operand in &read_here {
                 if *operand == Operand::Local(item) {
                     reads += 1;
@@ -3497,7 +3566,7 @@ fn stays_apart(
                 || writes(list)
                 || writes(whole)
                 || writes(item)
-                || matches!(index, Operand::Local(local) if writes(*local))
+                || matches!(index, Operand::Local(local) if changed_here.contains(local))
             {
                 return false;
             }
@@ -3831,7 +3900,7 @@ fn loop_touches(body: &[&InstKind], list: LocalId, at_count: &dyn Fn(&Operand) -
 /// `for mut item in list` reads from a copy of the list and writes each item back, and a loop
 /// over a list that changes only the item it's on can't tell the copy from the list. So the copy
 /// can be the list, as long as nothing in the loop does anything else to it.
-fn find_aliases(function: &Function, known: &mut Analysis) {
+fn find_aliases(function: &Function, changes: Changes<'_>, known: &mut Analysis) {
     let insts = || function.blocks.iter().flat_map(|held| &held.insts);
     for (header, block) in function.blocks.iter().enumerate() {
         let Terminator::Branch { cond: Operand::Local(cond), then, .. } = &block.end else { continue };
@@ -3889,7 +3958,15 @@ fn find_aliases(function: &Function, known: &mut Analysis) {
                     _ => {}
                 }
             }
-            if reads > 0 && known.reads.get(copy.0) == Some(&reads) && !loop_touches(&body, *list, &at_count)
+            // A copy standing for the list owns nothing, so what it stands for has to hold the
+            // list all through the loop. A list borrowed out of a variable's field or item holds
+            // it only while that variable does: a loop that gives the variable anew, or hands it
+            // to a call to change, lets go of the list it's still walking, which was read after it
+            // was freed (#2763). Then the copy holds the list itself.
+            if reads > 0
+                && !lender_changed_in(&body, known, *list, changes)
+                && known.reads.get(copy.0) == Some(&reads)
+                && !loop_touches(&body, *list, &at_count)
             {
                 known.aliases.insert(copy.0, *list);
             }
@@ -3897,6 +3974,30 @@ fn find_aliases(function: &Function, known: &mut Analysis) {
     }
 }
 
+/// Whether a loop's body writes what a borrowed list is borrowed from, on the way to the local
+/// that holds it, or gives one of those to a call to change: either can let go of the list.
+fn lender_changed_in(body: &[&InstKind], known: &Analysis, list: LocalId, changes: Changes<'_>) -> bool {
+    let mut lenders = Vec::new();
+    let mut held = list;
+    while known.is_borrowed(held)
+        && let Some(lender) = known.lender(held)
+        && !lenders.contains(&lender)
+    {
+        lenders.push(lender);
+        held = lender;
+    }
+    body.iter().any(|inst| {
+        let mut written = false;
+        visit(inst, |_| {}, |local| written |= lenders.contains(&local));
+        let given = match inst {
+            InstKind::Call { function: callee, args, .. } => changes(callee)
+                .iter()
+                .any(|at| matches!(args.get(*at), Some(Operand::Local(local)) if lenders.contains(local))),
+            _ => false,
+        };
+        written || given
+    })
+}
 /// A list a loop fills, made once the loop's count is known (see `Analysis::reservations`).
 #[derive(Clone, Debug, Hash)]
 pub(crate) struct Reserved {
@@ -4389,6 +4490,18 @@ impl Analysis {
 
     /// Whether reading `from` is the only thing that ever reads what it holds, so a copy can
     /// take over its owner rather than sharing.
+    /// Whether a local holds the one value it was given wherever it's read: written at most once,
+    /// and never given by `ref` to a call, which changes it where it lies with no write of its own
+    /// to count. "Nothing writes it again" alone isn't that: a slice read where it lies then read
+    /// the text a call had changed, or past an end a call had moved (#2776). A `ref` parameter arrives
+    /// holding the caller's value, so any write of it here is its second: a slice of it read after
+    /// one read what the parameter became (#2886).
+    pub(crate) fn stays_as_given(&self, function: &Function, local: LocalId) -> bool {
+        let writes = self.writes.get(local.0).copied().unwrap_or(2);
+        let given = u32::from(function.mut_params.contains(&local.0));
+        writes + given <= 1 && !self.given_mut.contains(&local.0)
+    }
+
     pub(crate) fn moves(&self, from: LocalId) -> bool {
         self.reads.get(from.0) == Some(&1)
             && self.writes.get(from.0) == Some(&1)
@@ -4687,6 +4800,7 @@ fn to_read_comes_back(to_read: &HashSet<usize>, before: &HashMap<usize, Vec<usiz
 /// to take apart right away: neither it nor the pairs are made. A pair's count is where its
 /// index points in the list, and its item is the list's there, as nothing here changes the list.
 fn find_unmade_enumerates(function: &Function, known: &mut Analysis) {
+    let moved = moved_out(function, known);
     let insts: Vec<(usize, usize, &InstKind)> = function
         .blocks
         .iter()
@@ -4716,7 +4830,11 @@ fn find_unmade_enumerates(function: &Function, known: &mut Analysis) {
                 steady = !function.mut_params.contains(&held.0);
                 break;
             }
-            if known.is_taken(held) || known.alias(held).is_some() || changed_here(held) {
+            if known.is_taken(held)
+                || known.alias(held).is_some()
+                || changed_here(held)
+                || moved.contains(&held.0)
+            {
                 break;
             }
             if let Some(lender) = known.lender(held) {
@@ -4737,7 +4855,12 @@ fn find_unmade_enumerates(function: &Function, known: &mut Analysis) {
         // owner of its own for the walk, which makes such a change copy it.
         let holds_it = !known.is_borrowed(*list) && !known.is_taken(*list) && known.alias(*list).is_none();
         let steady = steady || (walks && holds_it);
-        if !(name == "enumerate" || walks) || of_text || !steady || known.writes.get(made.0) != Some(&1) {
+        if !(name == "enumerate" || walks)
+            || of_text
+            || !steady
+            || moved.contains(&list.0)
+            || known.writes.get(made.0) != Some(&1)
+        {
             continue;
         }
         // The result and the copies of it, each written once.
@@ -4905,6 +5028,39 @@ fn find_last_copies(function: &Function, known: &mut Analysis) {
     }
 }
 
+/// The locals a last copy, a last read of a result or a last `Make` moves out of, leaving the slot
+/// empty. Nothing may read one where it lies after that, as an unmade slice, `enumerate` or dict
+/// walk would: those read their source when they're used, not when they're asked for, which
+/// `find_last_copies` doesn't see, and they found the slot empty and stopped the program (#2777).
+fn moved_out(function: &Function, known: &Analysis) -> HashSet<usize> {
+    let mut moved = HashSet::new();
+    for (at, block) in function.blocks.iter().enumerate() {
+        for (index, inst) in block.insts.iter().enumerate() {
+            match &inst.kind {
+                InstKind::Copy { value: Operand::Local(from), .. } if known.is_last_copy(at, index) => {
+                    moved.insert(from.0);
+                }
+                InstKind::GetOk { value: Operand::Local(from), .. }
+                | InstKind::GetErr { value: Operand::Local(from), .. }
+                    if known.last_reads.contains(&(at, index)) =>
+                {
+                    moved.insert(from.0);
+                }
+                InstKind::Make { fields, .. } => {
+                    for field in fields {
+                        if let Operand::Local(from) = field
+                            && known.is_last_made((at, index), *from)
+                        {
+                            moved.insert(from.0);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    moved
+}
 /// Whether anything a function does itself can fail. Calling something counts, since a call is
 /// where the stack is checked.
 pub(crate) fn is_socket_method(name: &str) -> bool {

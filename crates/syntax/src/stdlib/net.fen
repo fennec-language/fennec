@@ -15,7 +15,7 @@
 from std import json
 from std.concurrent import Worded
 from std.crypto import Secret
-from std.intrinsics import report, stop, text_byte, text_part, text_same_at, text_size
+from std.intrinsics import bytes_push_bytes, report, stop, text_byte, text_part, text_same_at, text_size
 from std.log import Log
 from std.url import decode_query, unquote
 
@@ -56,14 +56,15 @@ export error NetError:
                 return f"the response's status was {code}"
 
 ## What a server answered. A 404 is an answer like any other, so `ok()` says which it was. Its
-## `text()`, written in Rust, gives the body as text, with anything that isn't text replaced.
+## `text()` gives the body as text, with anything that isn't text replaced.
 export struct Response:
     status: int
     ## By their names in lower case. A header sent twice has its values joined with `, `, as HTTP
     ## says they can be.
     headers = dict[str, str]()
     body = bytes([])
-    ## Each `Set-Cookie` header's value, in order: the one header whose values can't be joined.
+    ## Each `Set-Cookie` header's value, in order: the one header whose values can't be joined. A
+    ## handler's are each sent as a header of their own.
     set_cookies = list[str]()
 
     ## A 404, for a path nothing's at, or a route's parameter its handler doesn't take.
@@ -97,7 +98,7 @@ export struct Certificate:
     chain: str
     key: Secret[str]
 
-## One end of a TCP connection. Its methods, written in Rust: `read(n)` gives up to `n` bytes,
+## One end of a TCP connection. Its methods: `read(n)` gives up to `n` bytes,
 ## or empty bytes once the other side is done; `read_line()` gives the next line without its
 ## ending, or `None` at the end; `write(data)` sends `bytes` or a `str`; and `close()`. Reads
 ## wait as long as it takes, unless given `timeout=`.
@@ -184,7 +185,7 @@ export struct Packet:
     data: bytes
     sender: str
 
-## A UDP port. Looping over it gives each packet as it arrives. Its methods, written in Rust:
+## A UDP port. Looping over it gives each packet as it arrives. Its methods:
 ## `receive()` gives the next `Packet`, waiting as long as it takes unless given `timeout=`;
 ## `send_to(data, address)` sends `bytes` or a `str` to an address like `"127.0.0.1:9001"`; and
 ## `close()`.
@@ -207,7 +208,7 @@ export shared UdpSocket:
             if packet is None: return
             yield packet
 
-## The network, given to `main` or a test, as `Fs` is. Its methods written in Rust are `get`,
+## The network, given to `main` or a test, as `Fs` is. Its methods are `get`,
 ## `post` and `request`, and a test's `script` and `requests`. Only `main` and tests are given
 ## one: it can't be made.
 export struct Net:
@@ -230,7 +231,8 @@ export struct Net:
         conn.close()
 
     ## A server listening on `port`, or on a port the system picks for 0, lent for a `with` block
-    ## and closed when it ends. With `tls=`, each connection is TLS, shown by that certificate.
+    ## and closed when it ends. It listens on every IPv4 address the machine has, not only
+    ## `localhost`, so other machines on its network can reach it. With `tls=`, each connection is TLS, shown by that certificate.
     ## Connections wait for the server to take them in a queue as long as the system allows:
     ## 4,096 by default on Linux, where connections past it wait, and may time out, until there's
     ## room, but 128 on macOS, where they're reset. `sudo sysctl kern.ipc.somaxconn=4096` raises
@@ -242,7 +244,8 @@ export struct Net:
         server.close()
 
     ## A UDP socket on `port`, or on a port the system picks for 0, lent for a `with` block and
-    ## closed when it ends.
+    ## closed when it ends. Like `listen`, it takes packets sent to any IPv4 address the machine
+    ## has.
     def udp(self, port = 0) -> with UdpSocket fails NetError:
         socket = self._udp(port=port)?
         lend socket except:
@@ -263,7 +266,8 @@ export shared Server:
         out.write(f"Server(#{self._label})")
 
     ## The next connection, lent for a `with` block and closed when it ends. It waits for one as
-    ## long as it takes, or up to `timeout`.
+    ## long as it takes, or up to `timeout`. On a server with TLS, a client whose handshake fails is
+    ## closed, and it waits on for the next: that failure is the client's, not the server's.
     def accept(self, timeout: Duration? = None) -> with Connection fails NetError:
         conn = accepted(self, timeout=timeout)?
         lend conn except:
@@ -271,7 +275,8 @@ export shared Server:
         conn.close()
 
     ## Each connection as it arrives, until the server is closed or fails. Each is closed when the
-    ## loop goes on to the next.
+    ## loop goes on to the next. On a server with TLS, a client whose handshake fails is closed and
+    ## passed over, as `accept` passes it over, so a stranger can't end the loop.
     def iter(self) -> Iterator[Connection]:
         while True:
             conn = accepted(self, timeout=None) except .NotFound() | .Refused() | .TimedOut(
@@ -335,10 +340,12 @@ def answered[E: Worded](
     return response
 
 ## Says that a request failed, `why`, in one line: to `log` as an error, which writes its control
-## characters as escapes, or with none to standard error as `report` writes it. The line is cut
-## to `MOST_FAILURE_LINE` characters.
+## characters as escapes, or with none to standard error as `report` writes it. The path is in
+## quotes, any `"` of its own written `%22`, so a path can't hold the line's own words, as
+## `/a%20failed:%20nothing` would. The line is cut to `MOST_FAILURE_LINE` characters.
 def tell_failure(log: Log?, request: Request, why: str):
-    whole = f"{request.method} {request.path} failed: {why}"
+    path = request.path.replace("\"", "%22")
+    whole = f"{request.method} \"{path}\" failed: {why}"
     line = whole if len(whole) <= MOST_FAILURE_LINE else whole[0:MOST_FAILURE_LINE] + "…"
     if log is not None:
         log.error(line)
@@ -429,6 +436,42 @@ struct RouteNode:
 
 ## The 404 a router answers a path no route has with, made once.
 NOT_FOUND = Response(status=404, body="there's nothing here".encode())
+
+## A response whose body is `text`, sent as UTF-8 plain text, with `status`.
+##
+## ```fennec
+## from std.net import text_response
+##
+## answer = text_response("hello")
+## assert answer.status == 200 and answer.body == "hello".encode()
+## assert answer.headers["content-type"] == "text/plain; charset=utf-8"
+## assert text_response("no such note", status=404).status == 404
+## ```
+export def text_response(text: str, status = 200) -> Response:
+    return Response(
+        status=status,
+        headers={"content-type": "text/plain; charset=utf-8"},
+        body=text.encode(),
+    )
+
+## A response whose body is `value` written as JSON, as `json.dumps` writes it, with `status`.
+##
+## ```fennec
+## from std.net import json_response
+##
+## struct Note:
+##     text: str
+##
+## answer = json_response(Note(text="hi"), status=201)
+## assert answer.status == 201 and answer.body == "{\"text\": \"hi\"}".encode()
+## assert answer.headers["content-type"] == "application/json"
+## ```
+export def json_response[T: Serializable](value: T, status = 200) -> Response:
+    return Response(
+        status=status,
+        headers={"content-type": "application/json"},
+        body=json.native_dumps(value, names=None, indent=-1).encode(),
+    )
 
 ## Sends each request to the handler of the route its method and path match:
 ##
@@ -631,10 +674,8 @@ enum BodyRead:
     Read(body: bytes)
     Refused(status: int, reason: str)
 
-## A request's body, as long as its `content-length`, `written`, says. It's read whole into room
-## made once at its size, after taking its share of the room every server's bodies have: past
-## 256 MiB held at once it's refused unread, so many clients each sending a big body at once can't
-## take the program's memory.
+## A request's body, as long as its `content-length`, `written`, says, read a piece at a time
+## under the room every server's bodies have, as `read_pieces` reads it.
 def read_body(connection: Connection, written: str, timeout: Duration) -> BodyRead fails NetError:
     if not only_digits(written):
         return .Refused(status=400, reason="the content length isn't a number")
@@ -643,14 +684,49 @@ def read_body(connection: Connection, written: str, timeout: Duration) -> BodyRe
         reason="the content length isn't a number",
     )
     if length > MOST_BODY: return .Refused(status=413, reason="the body is too big")
-    if not connection._room_for_body(length):
-        return .Refused(
-            status=503,
-            reason="the server is reading as many bodies as it holds at once: try again",
-        )
-    body = connection._body(length, timeout=timeout)?
-    if len(body) < length: return .Refused(status=400, reason="the body ended early")
-    return .Read(body=body)
+    mut body = bytes([])
+    pieces = read_pieces(connection, ref body, length, timeout)?
+    match pieces:
+        case .All:
+            return .Read(body=body)
+        case .NoRoom:
+            return .Refused(status=503, reason=NO_ROOM_FOR_BODY)
+        case .Ended:
+            return .Refused(status=400, reason="the body ended early")
+
+## The most of a body read at once, and so the most room it takes for bytes that haven't come.
+BODY_PIECE = 65_536
+
+## What a body is refused with when the room every server's bodies have is taken.
+NO_ROOM_FOR_BODY = "the server is reading as many bodies as it holds at once: try again"
+
+## How reading part of a body went: all of it read, the room every server's bodies have taken
+## first, or the client stopped sending first.
+enum Pieces:
+    All
+    NoRoom
+    Ended
+
+## Reads `size` more bytes of a request's body onto `body`, a `BODY_PIECE` at a time. Before each
+## piece it takes room for the body so far and that piece, among every server's bodies: past
+## 256 MiB held at once it stops, so many clients each sending a big body at once can't take the
+## program's memory. The room counts what a client has sent, not what its head says is coming, so
+## heads that only name big lengths take next to none of it.
+def read_pieces(
+    connection: Connection,
+    ref body: bytes,
+    size: int,
+    timeout: Duration,
+) -> Pieces fails NetError:
+    mut left = size
+    while left > 0:
+        piece = min(left, BODY_PIECE)
+        if not connection._room_for_body(len(body) + piece): return .NoRoom
+        data = connection._body(piece, timeout=timeout)?
+        bytes_push_bytes(ref body, data)
+        if len(data) < piece: return .Ended
+        left -= piece
+    return .All
 
 ## The runtime's words for a line ended by a bare line feed, which it won't read.
 BARE_LINE_FEED = "a line ended without a carriage return"
@@ -991,8 +1067,9 @@ def only_digits(text: str) -> bool:
     return True
 
 ## Writes a response, saying the connection closes after it when it does. The answer to a `HEAD`
-## says how long its body is and doesn't send it. A header that can't be written, as a value from
-## outside with a line break would start a header of its own, makes it a 500 instead.
+## says how long its body is and doesn't send it. Each of `set_cookies` is a `set-cookie` header
+## of its own. A header that can't be written, as a value from outside with a line break would
+## start a header of its own, makes it a 500 instead.
 def write_response(
     connection: Connection,
     response: Response,
@@ -1001,16 +1078,21 @@ def write_response(
     timeout: Duration,
 ) fails NetError:
     mut head = status_line(response.status)
+    mut writable = True
     for name, value in response.headers.items():
-        if not is_token(name) or has_control(value, True):
-            refused = Response(status=500, body="a response header can't be written".encode())
-            write_response(connection, refused, keep, head_only, timeout)?
-            return
+        writable = writable and is_token(name) and not has_control(value, True)
         # The server writes how the body's sent and whether the connection stays itself. A
         # `transfer-encoding` beside its `content-length` would have a client read the body as
         # chunks, which it isn't, and take what follows for the next response.
         if not is_framing(name):
             head += f"{name}: {value}\r\n"
+    for cookie in response.set_cookies:
+        writable = writable and not has_control(cookie, True)
+        head += f"set-cookie: {cookie}\r\n"
+    if not writable:
+        refused = Response(status=500, body="a response header can't be written".encode())
+        write_response(connection, refused, keep, head_only, timeout)?
+        return
     if keep:
         head += f"content-length: {len(response.body)}\r\n\r\n"
     else:

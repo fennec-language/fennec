@@ -4,4 +4,4 @@ error: `case _:` takes every other failure, so it uses `why`
 15 |             return
    |             ^^^^^^
    |
-   = help: use it, as `log.warn(f"{why}")`, or pass it on with `fail why`
+   = help: use it, as `stdout.print(f"{why}")`, or pass it on with `fail why`

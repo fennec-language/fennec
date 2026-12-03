@@ -59,7 +59,10 @@ pub(crate) fn str_method(text: &str, method: &str, args: &[Value], span: Span) -
         ("lstrip", []) => Value::str(text.trim_start()),
         ("rstrip", []) => Value::str(text.trim_end()),
         ("split", []) => words(text.split_whitespace().collect()),
-        ("split", [Value::Str(sep)]) if !sep.is_empty() => words(text.split(sep.as_ref()).collect()),
+        ("split", [Value::Str(sep)]) if sep.is_empty() => {
+            return Err(Diagnostic::new("can't split by an empty string", span));
+        }
+        ("split", [Value::Str(sep)]) => words(text.split(sep.as_ref()).collect()),
         ("replace", [Value::Str(from), Value::Str(to)]) => Value::str(&text.replace(from.as_ref(), to)),
         ("find", [Value::Str(part)]) => text.find(part.as_ref()).map_or(Value::None, |at| {
             Value::Int(i64::try_from(text.get(..at).map_or(0, |b| b.chars().count())).unwrap_or(0))

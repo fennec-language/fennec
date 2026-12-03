@@ -731,6 +731,12 @@ impl Lowering<'_> {
             return self.fail(otherwise, span);
         }
         let error = self.expr(raised)?;
+        // A failure held for a `with` source's cleanup, failed again after it, was raised where
+        // it was first failed, or passed up into the block by a `?`: it leaves keeping that
+        // place (#2720).
+        if matches!(&raised.kind, ExprKind::Name(held) if held.starts_with("failed__")) {
+            return self.leave_with_error(error, span);
+        }
         let error = self.with_cause_noted(raised, error, span)?;
         let error = self.traced(error, "error.raised", span)?;
         self.leave_with_error(error, span)
@@ -739,7 +745,7 @@ impl Lowering<'_> {
     /// An error leaving here, by `fail` (`error.raised`) or `?` (`error.passed`), with this place
     /// put in its call chain, which goes under it if it ends the program. Only an error, which
     /// has notes to keep it in, carries one.
-    fn traced(&mut self, error: Operand, how: &str, span: Span) -> Lowered<Operand> {
+    pub(super) fn traced(&mut self, error: Operand, how: &str, span: Span) -> Lowered<Operand> {
         let ty = type_in(&self.locals, &error).ok_or("a value has no type")?;
         if !self.takes_notes(&ty) {
             return Ok(error);

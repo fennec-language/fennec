@@ -148,6 +148,18 @@ fn enum_cases_are_built_by_name() {
     );
 }
 
+/// A case written with no enum is never offered as a case of a std module's own enum, which the
+/// program can't name: `fail .Now` in a `main` was offered `.Row`, as `PgMessage.Row`, of
+/// `std.postgres`'s inside (fennec#2821). An enum of the program's own still is.
+#[test]
+fn a_case_no_enum_has_is_never_offered_one_of_std_s_own() {
+    let help = helps("def main() -> int:\n    x = .Now\n    return 0\n");
+    assert!(help.iter().all(|said| !said.contains("PgMessage")), "{help:?}");
+    let help =
+        helps("enum Weather:\n    Snow\n    Rain\n\ndef main() -> int:\n    x = .Rian\n    return 0\n");
+    assert_eq!(help, ["did you mean `.Rain`, as `Weather.Rain`?"]);
+}
+
 #[test]
 fn named_constructors_and_methods_exist() {
     let program = "

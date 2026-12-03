@@ -30,11 +30,3 @@ tests/fennec__replay__DRAWN_IN_A_TASK.fen | it prints random numbers, for a repl
 tests/fennec__replay__NAP.fen | it prints the time, for a replay to hold
 tests/fennec__replay__WAITS_TIMED_OUT_OR_NOT.fen | it prints how long waits took, for a replay to hold
 tests/fennec__replay__a_recording_that_cant_be_opened_stops_the_program.fen | it prints an instant of the clock
-
-# Splitting by empty text, found the first night this ran (2026-12-02): the oracle says "can't
-# split by an empty string", and compiled code is to say so too, which is std's to change. Each
-# comes off as it does.
-tests/fennec__llvm_stdlib__a_loop_over_a_split_makes_no_list.fen | splitting by empty text: the oracle says "can't split by an empty string", compiled code "`split` was called with the wrong arguments"; compiled code is to take the oracle's words
-tests/fennec__llvm_stdlib__a_part_of_a_split_is_found_with_no_list_made-2.fen | splitting by empty text, as above
-tests/fennec__llvm_stdlib__a_split_reads_its_text_and_separator_however_they_are_held-2.fen | splitting by empty text, as above
-tests/ir__eval__a_loop_over_a_split_is_worked_out_a_part_at_a_time.fen | splitting by empty text, as above

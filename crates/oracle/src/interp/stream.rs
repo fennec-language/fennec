@@ -69,6 +69,9 @@ pub(crate) struct GenLink {
     /// Whether it's a generator function's that can fail. Such a generator stays in the function
     /// that made it, so its last owner lets go of it where compiled code frees it.
     can_fail: bool,
+    /// Where its generator function is written, which a stop for its cleanup failing names, as
+    /// compiled code's does.
+    written_at: Span,
 }
 
 thread_local! {
@@ -95,8 +98,9 @@ fn failed_on(side: usize, flow: Flow) -> Flow {
 
 /// What came of letting go of a generator partway, where it ran its cleanup.
 pub(crate) enum LetGo {
-    /// Its cleanup failed with this, which stops the program, as compiled code's free does.
-    Failed(Value),
+    /// Its cleanup failed with this, which stops the program, as compiled code's free does, naming
+    /// where the generator function is written.
+    Failed(Value, Span),
     /// Something the oracle doesn't model came of it, or a budget gone past.
     Refused(super::Refusal),
     /// It ran its cleanup and ended.
@@ -148,7 +152,7 @@ impl GenLink {
     fn leave_for_good(&mut self) {
         let came = match self.let_go() {
             None => LetGo::Ended,
-            Some(Flow::Fail(error, _)) => LetGo::Failed(error),
+            Some(Flow::Fail(error, _)) => LetGo::Failed(error, self.written_at),
             Some(Flow::Unsupported(why)) => LetGo::Refused(why),
             Some(_) => LetGo::Refused("a generator let go of whose cleanup crashed".into()),
         };
@@ -429,6 +433,7 @@ impl Interp {
             }
         })?;
         link.can_fail = def.fails.is_some();
+        link.written_at = def.span;
         Ok(Interp::stream_of(Source::Gen(link), shown))
     }
 
@@ -536,6 +541,7 @@ impl Interp {
             thread: Some(thread),
             made,
             can_fail: false,
+            written_at: Span::default(),
         })
     }
 

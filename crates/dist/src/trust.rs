@@ -66,6 +66,23 @@ pub fn kit_root(from: &Path) -> Result<Option<PathBuf>, String> {
     Ok(None)
 }
 
+/// Whether the program at `path`, which a recording names, may be built and run for its replay: the
+/// file and the folder holding it are trusted, as a kit's are, once links are followed. A recording
+/// sent as a repro then can't have `fennec replay` build and run a program another user could have
+/// put there. A path that leads nowhere is left to the build, which says so.
+///
+/// # Errors
+///
+/// When it isn't trusted, saying why and what fixes it.
+pub fn program_trusted(path: &Path) -> Result<(), String> {
+    let Ok(found) = std::fs::canonicalize(path) else { return Ok(()) };
+    let folder = found.parent().unwrap_or(&found);
+    for each in [folder, found.as_path()] {
+        judge(each).map_err(|why| format!("{why}: {}", fix(each, &why)))?;
+    }
+    Ok(())
+}
+
 /// Whether a folder or file can be trusted: see the top of this file. Where there are no owners
 /// to tell, as on Windows, everything is.
 pub fn trusted(path: &Path) -> bool {

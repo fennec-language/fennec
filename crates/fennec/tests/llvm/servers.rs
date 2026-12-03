@@ -1720,11 +1720,19 @@ def main(net: Net, stdout: Stdout):
 
 /// A request's `timeout` starts with its first byte, so a client that keeps its connection open
 /// between requests doesn't have the wait taken from its next one (#2999).
+///
+/// The server gives up on a client that keeps it waiting past its 3 seconds for a next request, or
+/// whose request takes longer than that, as it should. On a busy machine the client's sleeps can
+/// wake late, as on main's macOS CI (run 47088161906), so it measures both at most, and the server
+/// is held to answering only when the client kept within them. Each byte is sent at its own time
+/// from the first, so one late wake doesn't push every byte after it later.
 #[test]
 fn a_native_server_times_a_next_request_from_its_first_byte_not_from_the_last_answer() -> std::io::Result<()>
 {
     use std::io::{ErrorKind, Read, Write};
     use std::time::{Duration, Instant};
+    // The server's `timeout`: for the wait for a next request, and for a request from its first byte.
+    const TIMEOUT: Duration = Duration::from_secs(3);
     if !ready() {
         return Ok(());
     }
@@ -1764,24 +1772,45 @@ def main(net: Net, stdout: Stdout):
         }
         String::from_utf8_lossy(&heard).into_owned()
     };
+    let asked_first = Instant::now();
     writer.write_all(b"GET /first HTTP/1.1\r\nHost: here\r\n\r\n")?;
     let first = hear("/first", Duration::from_secs(5));
     // Two of the three seconds kept open, then the next request a byte at a time over two more:
     // timed from the first answer, it runs out a second before its last byte.
     std::thread::sleep(Duration::from_secs(2));
     let mut sent_all = true;
-    for byte in b"GET /second HTTP/1.1\r\nHost: here\r\n\r\n" {
-        if writer.write_all(&[*byte]).is_err() {
+    // How long the server waited for the next request, at most: from before the first was sent to
+    // after the next one's first byte.
+    let mut kept_waiting = Duration::ZERO;
+    let began = Instant::now();
+    for (at, byte) in b"GET /second HTTP/1.1\r\nHost: here\r\n\r\n".iter().enumerate() {
+        let due = began + Duration::from_millis(55) * u32::try_from(at).unwrap_or(u32::MAX);
+        std::thread::sleep(due.saturating_duration_since(Instant::now()));
+        let sent = writer.write_all(&[*byte]);
+        if at == 0 {
+            kept_waiting = asked_first.elapsed();
+        }
+        if sent.is_err() {
             sent_all = false;
             break;
         }
-        std::thread::sleep(Duration::from_millis(55));
     }
+    // How long the request took, at most: from before its first byte to after its last.
+    let took = began.elapsed();
     let second = hear("/second", Duration::from_secs(3));
     drop(server);
     std::fs::remove_dir_all(&dir)?;
     assert!(first.starts_with("HTTP/1.1 200 OK") && first.ends_with("/first"), "{first}");
-    assert!(sent_all && second.starts_with("HTTP/1.1 200 OK") && second.ends_with("/second"), "{second:?}");
+    if kept_waiting < TIMEOUT && took < TIMEOUT {
+        assert!(
+            sent_all && second.starts_with("HTTP/1.1 200 OK") && second.ends_with("/second"),
+            "{second:?}, with the server kept waiting {kept_waiting:?} and the request taking {took:?}"
+        );
+    } else {
+        eprintln!(
+            "the server was kept waiting {kept_waiting:?} and the request took {took:?}, so it may give up"
+        );
+    }
     Ok(())
 }
 
@@ -2787,9 +2816,16 @@ fn a_flood_of_pipelined_requests_is_answered_in_order_and_the_next_is_served() -
 /// a time, and 24 kept alive between requests. While they're held, an ordinary client is answered
 /// within 3 seconds, half the server's 6 second timeout, and a kept-alive one's second request is
 /// answered. Each is then closed, with nothing more said, within 30 seconds.
+///
+/// A kept-alive client's second request is held to an answer only when it came within the server's
+/// 6 seconds of waiting for it, measured at most from before its first: on a busy machine this
+/// client can take longer than that to get to it, and then the server may have closed it, as it
+/// should.
 #[test]
 fn slow_and_idle_clients_are_cut_off_and_dont_hold_up_the_next() -> std::io::Result<()> {
     use std::io::{ErrorKind, Read, Write};
+    // The server's `timeout`, here for the wait for a kept-alive client's next request.
+    const TIMEOUT: std::time::Duration = std::time::Duration::from_secs(6);
     if !ready() {
         return Ok(());
     }
@@ -2814,20 +2850,27 @@ fn slow_and_idle_clients_are_cut_off_and_dont_hold_up_the_next() -> std::io::Res
         let mut idle = Vec::new();
         let mut slow = Vec::new();
         for _ in 0..24 {
+            let asked = std::time::Instant::now();
             let mut kept = connect(port, b"GET /idle HTTP/1.1\r\n\r\n")?;
             answered(&mut kept, "/idle")?;
-            idle.push(kept);
+            idle.push((asked, kept));
             slow.push(connect(port, b"GET /slow-head HTTP/1.1\r\nx-a: ")?);
             slow.push(connect(port, b"POST /slow-body HTTP/1.1\r\ncontent-length: 1000\r\n\r\n")?);
         }
         still_served(port, &format!("held-on-{threads}"), std::time::Duration::from_secs(3))?;
-        for kept in &mut idle {
-            kept.write_all(b"GET /again HTTP/1.1\r\n\r\n")?;
-            answered(kept, "/again")?;
+        for (asked, kept) in &mut idle {
+            let wrote = kept.write_all(b"GET /again HTTP/1.1\r\n\r\n");
+            let waited = asked.elapsed();
+            let again = wrote.and_then(|()| answered(kept, "/again"));
+            if waited < TIMEOUT {
+                again?;
+            } else if let Err(error) = again {
+                eprintln!("on {threads} threads, a kept-alive client asked again after {waited:?}: {error}");
+            }
         }
         let mut held: Vec<(bool, std::net::TcpStream)> = idle
             .into_iter()
-            .map(|kept| (false, kept))
+            .map(|(_, kept)| (false, kept))
             .chain(slow.into_iter().map(|kept| (true, kept)))
             .collect();
         for (_, stream) in &held {
@@ -3084,9 +3127,18 @@ def main(net: Net, stdout: Stdout):
 /// server reads and drops it for that long, so its answer isn't lost to a reset, and no longer.
 /// The client's writes then fail, between 1 and 6 seconds after the answer came. The server serves
 /// the next client.
+///
+/// The server also lets go of a client that's sent nothing for 200 ms (`LINGER_QUIET`), as one
+/// that's done. This client sends every 50 ms, but on a busy machine a sleep can wake past 200 ms,
+/// as on main's macOS CI (run 47067939716), and a server that lets go then is right to. So the
+/// client measures its longest pause between sends, and the server is held to its 2 seconds only
+/// when the client kept sending; after a pause, only to letting it go, and soon.
 #[test]
 fn a_client_still_sending_after_the_server_closes_is_let_go_within_its_linger() -> std::io::Result<()> {
     use std::io::{ErrorKind, Read, Write};
+    use std::time::Duration;
+    // The server's `LINGER_QUIET`: a client that's sent nothing for this long is taken as done.
+    const QUIET: Duration = Duration::from_millis(200);
     if !ready() {
         return Ok(());
     }
@@ -3101,13 +3153,22 @@ fn a_client_still_sending_after_the_server_closes_is_let_go_within_its_linger() 
         let mut heard = Vec::new();
         let mut answered = None;
         let mut let_go = None;
+        // The longest a send came after the one before, at most: from when that one began to when
+        // this one ended.
+        let mut longest_pause = Duration::ZERO;
+        let mut last_began = started.elapsed();
         // A kibibyte each twentieth of a second, steadily, so the server never finds it quiet.
         let sent = [b'x'; 1024];
         let mut chunk = [0_u8; 256];
-        while let_go.is_none() && started.elapsed() < std::time::Duration::from_secs(20) {
+        while let_go.is_none() && started.elapsed() < Duration::from_secs(20) {
+            let began = started.elapsed();
             match stream.write(&sent) {
+                Ok(_) => {
+                    longest_pause = longest_pause.max(started.elapsed().saturating_sub(last_began));
+                    last_began = began;
+                }
                 Err(error) if error.kind() != ErrorKind::WouldBlock => let_go = Some(started.elapsed()),
-                _ => {}
+                Err(_) => {}
             }
             match stream.read(&mut chunk) {
                 Ok(read) => heard.extend_from_slice(chunk.get(..read).unwrap_or_default()),
@@ -3117,16 +3178,28 @@ fn a_client_still_sending_after_the_server_closes_is_let_go_within_its_linger() 
             if answered.is_none() && heard.len() >= wanted.len() {
                 answered = Some(started.elapsed());
             }
-            std::thread::sleep(std::time::Duration::from_millis(50));
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        // The client finds it's let go only as it next sends or reads, a pause after its last send.
+        if let Some(let_go) = let_go {
+            longest_pause = longest_pause.max(let_go.saturating_sub(last_began));
         }
         assert_eq!(String::from_utf8_lossy(&heard), wanted, "on {threads} threads");
         let lingered = let_go.zip(answered).map(|(let_go, answered)| let_go.saturating_sub(answered));
-        let within = std::time::Duration::from_secs(1)..std::time::Duration::from_secs(6);
+        let kept_sending = longest_pause < QUIET;
+        if !kept_sending {
+            eprintln!(
+                "on {threads} threads, the client paused {longest_pause:?} and was let go after {lingered:?}"
+            );
+        }
+        let held = if kept_sending { Duration::from_secs(1) } else { Duration::ZERO };
+        let within = held..Duration::from_secs(6) + longest_pause;
         assert!(
             lingered.is_some_and(|lingered| within.contains(&lingered)),
-            "on {threads} threads, answered at {answered:?} and let go at {let_go:?}"
+            "on {threads} threads, answered at {answered:?} and let go at {let_go:?}, \
+             with the client's longest pause {longest_pause:?}"
         );
-        still_served(port, &format!("lingered-on-{threads}"), std::time::Duration::from_secs(10))?;
+        still_served(port, &format!("lingered-on-{threads}"), Duration::from_secs(10))?;
         drop(server);
     }
     Ok(())

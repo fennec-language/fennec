@@ -2888,29 +2888,21 @@ fn accept_in_the_kernel(
 }
 
 /// The next connection on a server, by its handle, within `timeout` if there is one. On a server
-/// with TLS, a connection whose handshake fails is that client's, never the server's: it's closed,
-/// and the server goes on to the next, within what's left of `timeout` (TLS audit, 2026-11-30).
-/// Before, the failure was `accept`'s, so a port scan, or a browser that doesn't trust the
-/// certificate, ended a `for conn in server` loop. Only the listener's own failures are the server's.
+/// with TLS, the handshake comes on the connection's first read or write (`shaken`), so a client
+/// that never shakes hands holds up no one taking connections one at a time, and a handshake that
+/// fails is that client's, never the server's: a port scan, or a browser that doesn't trust the
+/// certificate, never ends a `for conn in server` loop. Only the listener's own failures are the
+/// server's.
 fn accept(handle: i64, timeout: Option<Duration>) -> Result<(i64, String), Failure> {
     let Some(Socket::Listener(listening)) = open(|open| open.get(&handle).cloned()) else {
         return Err(closed_here());
     };
-    let deadline = timeout.map(|timeout| Instant::now() + timeout);
-    loop {
-        let left = deadline.map(|deadline| deadline.saturating_duration_since(Instant::now()));
-        #[cfg(any(test, feature = "threads"))]
-        let accepted = accept_on_a_poll(&listening, left);
-        #[cfg(not(any(test, feature = "threads")))]
-        let accepted = accept_in_the_kernel(&listening.listener, left);
-        // Timed out after a handshake failed, it's still the whole `timeout` the caller waited.
-        let (stream, peer) = accepted.map_err(|failure| match failure {
-            Failure::TimedOut(_) => Failure::TimedOut(timeout.unwrap_or_default()),
-            failure => failure,
-        })?;
-        stream.set_nonblocking(false).map_err(|error| Failure::Other(error.to_string()))?;
-        return kept_after_accept(listening.tls.as_ref(), stream, peer.to_string());
-    }
+    #[cfg(any(test, feature = "threads"))]
+    let (stream, peer) = accept_on_a_poll(&listening, timeout)?;
+    #[cfg(not(any(test, feature = "threads")))]
+    let (stream, peer) = accept_in_the_kernel(&listening.listener, timeout)?;
+    stream.set_nonblocking(false).map_err(|error| Failure::Other(error.to_string()))?;
+    kept_after_accept(listening.tls.as_ref(), stream, peer.to_string())
 }
 
 /// Keeps a connection a server just took, by its handle. When the server has TLS, the server's
@@ -2940,22 +2932,19 @@ fn shaken(stream: &Stream) -> bool {
     let mut handshake = lock_parking(&stream.handshake);
     if let Handshake::Due(tls) = &*handshake {
         let tls = Arc::clone(tls);
-        *handshake = match accepted_securely(&tls, &stream.socket) {
-            Ok((secured, never_blocks)) => {
-                *stream.reader.lock().unwrap_or_else(PoisonError::into_inner) = Reading::Tls(secured);
-                if never_blocks {
-                    stream.never_blocks.store(true, Ordering::SeqCst);
-                    #[cfg(windows)]
-                    stream.reader_never_blocks.store(true, Ordering::SeqCst);
-                }
-                stream.handshake_due.store(false, Ordering::SeqCst);
-                Handshake::Done
+        *handshake = if let Ok((secured, never_blocks)) = accepted_securely(&tls, &stream.socket) {
+            *stream.reader.lock().unwrap_or_else(PoisonError::into_inner) = Reading::Tls(secured);
+            if never_blocks {
+                stream.never_blocks.store(true, Ordering::SeqCst);
+                #[cfg(windows)]
+                stream.reader_never_blocks.store(true, Ordering::SeqCst);
             }
+            stream.handshake_due.store(false, Ordering::SeqCst);
+            Handshake::Done
+        } else {
             // The client's to blame, so it's let go of as if it had hung up.
-            Err(_) => {
-                let _ = stream.socket.shutdown(Shutdown::Both);
-                Handshake::Failed
-            }
+            let _ = stream.socket.shutdown(Shutdown::Both);
+            Handshake::Failed
         };
     }
     matches!(*handshake, Handshake::Done)

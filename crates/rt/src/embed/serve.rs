@@ -200,6 +200,18 @@ impl Until {
     }
 }
 
+/// How long a connection's reads have, as a server reads requests from it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Reads {
+    /// Each as long as it's given.
+    AsGiven,
+    /// Every read of the next message within this long of its first byte, which hasn't come: the
+    /// wait for a next request isn't counted against it (#2999).
+    Within(Duration),
+    /// Every read done by then, and how long that was.
+    By(Instant, Duration),
+}
+
 /// What waiting on a socket came to.
 #[derive(Debug, PartialEq, Eq)]
 enum Waited {
@@ -251,8 +263,8 @@ pub struct Conn {
     made_room: AtomicBool,
     /// The label it prints as, given as its server took it.
     label: i64,
-    /// When every read has to be done by, and how long that was, once `reads_within` is called.
-    reads_by: Mutex<Option<(Instant, Duration)>>,
+    /// How long its reads have, set by `reads_within`.
+    reads_by: Mutex<Reads>,
     /// Its share of the room every server's request bodies have, for the body it's reading or
     /// answering: given back as its next request starts, as it ends, or as it goes.
     pub(super) body_held: crate::stdlib::net::BodyHeld,
@@ -301,7 +313,7 @@ impl Conn {
             peer,
             made_room: AtomicBool::new(false),
             label: 0,
-            reads_by: Mutex::new(None),
+            reads_by: Mutex::new(Reads::AsGiven),
             body_held: crate::stdlib::net::BodyHeld::default(),
         }
     }
@@ -424,7 +436,13 @@ impl Conn {
         };
         if filled.as_ref().is_ok_and(|read| *read > 0) && !self.read_since_write.swap(true, Ordering::Relaxed)
         {
-            *locked(&self.began) = Instant::now();
+            let now = Instant::now();
+            *locked(&self.began) = now;
+            // A next request's time starts with it.
+            let mut reads = locked(&self.reads_by);
+            if let Reads::Within(after) = *reads {
+                *reads = Reads::By(now + after, after);
+            }
         }
         filled
     }
@@ -438,10 +456,15 @@ impl Conn {
         }
     }
 
-    /// Has every read from now on done within `after`, however long each is given: as a server
-    /// starts on a next request, when the last one's body is let go of too.
+    /// Has every read of the next message done within `after` of its first byte, however long each
+    /// is given: as a server starts on a next request, when the last one's body is let go of too.
+    /// Until that byte, a read waits as long as it's given, so the wait for a next request isn't
+    /// taken from the request's own time (#2999). One whose first bytes are here already, or
+    /// that's partway through, has its time start now.
     pub fn reads_within(&self, after: Duration) {
-        *locked(&self.reads_by) = Some((Instant::now() + after, after));
+        let begun = self.read_since_write.load(Ordering::Relaxed) || !locked(&self.ahead).is_empty();
+        *locked(&self.reads_by) =
+            if begun { Reads::By(Instant::now() + after, after) } else { Reads::Within(after) };
         self.body_held.give_back();
     }
 
@@ -465,11 +488,16 @@ impl Conn {
     fn read_until(&self, timeout: Option<Duration>) -> Until {
         let reads_by = *locked(&self.reads_by);
         match reads_by {
-            Some((by, whole)) if timeout.is_none_or(|timeout| Instant::now() + timeout > by) => {
+            Reads::By(by, whole) if timeout.is_none_or(|timeout| Instant::now() + timeout > by) => {
                 Until { timeout: Some(whole), deadline: Some(by) }
             }
             _ => Until::after(timeout),
         }
+    }
+
+    /// Whether a next message's time hasn't started yet, as its first byte hasn't come.
+    fn before_message(&self) -> bool {
+        matches!(*locked(&self.reads_by), Reads::Within(_))
     }
 
     /// Up to `count` bytes, empty at the end.
@@ -519,7 +547,9 @@ impl Conn {
         most: usize,
     ) -> Result<Option<Vec<u8>>, Failure> {
         let most = most.min(crate::stdlib::net::MOST_LINE_BYTES);
-        let until = self.read_until(timeout);
+        let mut until = self.read_until(timeout);
+        // Waiting for a next request, its first line has from its first byte, not from this wait.
+        let mut waiting = self.before_message();
         // Where in what's held the newline hasn't been looked for yet, so each byte is looked at
         // once however slowly the line comes: unless another reader has taken some since, when
         // what's held starts somewhere else.
@@ -568,7 +598,12 @@ impl Conn {
                     }
                     return Ok(Some(line));
                 }
-                Ok(_) => {}
+                Ok(_) => {
+                    if waiting && !self.before_message() {
+                        waiting = false;
+                        until = self.read_until(timeout);
+                    }
+                }
                 Err(error) if error.kind() == ErrorKind::WouldBlock => {
                     drop(ahead);
                     if self.wait_to_read(until, "read_line")? {

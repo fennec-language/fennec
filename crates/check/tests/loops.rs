@@ -75,6 +75,75 @@ fn a_ref_over_items_changes_only_the_values() {
     );
 }
 
+/// Each way a newcomer tries to change the structs a dict holds is pointed at `for key, ref value
+/// in d.items():`, with the loop's own names where they say which is which, and a `for ref` that's
+/// refused says nothing more of its body. Before, `.values()` had no help, a loop over the keys
+/// was told of indexes, a plain loop's name got `for ref m in ...`, and `for ref m in monsters:`
+/// went on to say an int has no field.
+#[test]
+fn changing_what_a_dict_holds_points_at_a_ref_over_its_items() {
+    let program = |body: &str| {
+        format!(
+            "struct Monster:\n    health: int\n\ndef main(stdout: Stdout):\n    mut monsters = {{1: Monster(health=3)}}\n{body}    stdout.print(monsters)\n"
+        )
+    };
+    let said = |body: &str| {
+        let text = program(body);
+        problems(&text)
+            .into_iter()
+            .zip(helps(&text))
+            .map(|(problem, help)| format!("{problem}: {help}"))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        said("    for ref m in monsters.values():\n        m.health -= 1\n"),
+        [
+            "`for ref` can't change what `.values()` gives: each is a copy @ monsters.values(): change each value where it is with `for key, ref m in monsters.items():`"
+        ]
+    );
+    assert_eq!(
+        said("    for ref id in monsters.keys():\n        id += 1\n"),
+        [
+            "`for ref` can't go over a dict's keys: they're what find its values, so they can't change where they are @ monsters.keys(): change each value where it is with `for key, ref value in monsters.items():`"
+        ]
+    );
+    assert_eq!(
+        said("    for ref m in monsters:\n        m.health -= 1\n"),
+        [
+            "`for ref` can't go over a dict: its keys are what find its values, so they can't change where they are @ monsters: change each value where it is with `for key, ref m in monsters.items():`"
+        ]
+    );
+    assert_eq!(
+        said("    for id in monsters.keys():\n        monsters[id].health = 2\n"),
+        [
+            "you can't change `monsters` while looping over it @ monsters[id].health: change each value where it is with `for id, ref value in monsters.items():`"
+        ]
+    );
+    assert_eq!(
+        said("    for id, m in monsters.items():\n        m.health -= 1\n"),
+        [
+            "`m` isn't `ref` @ m.health: loop with `for id, ref m in monsters.items():` to change each item where it is"
+        ]
+    );
+    assert_eq!(
+        said("    for m in monsters.values():\n        m.health -= 1\n"),
+        [
+            "`m` isn't `ref` @ m.health: loop with `for key, ref m in monsters.items():` to change each item where it is"
+        ]
+    );
+    let names = |body: &str| {
+        helps(&format!("def main(stdout: Stdout):\n    mut names = [\"a\"]\n{body}    stdout.print(names)\n"))
+    };
+    assert_eq!(
+        names("    for name in names:\n        name = name.upper()\n"),
+        ["loop with `for ref name in names:` to change each item where it is"]
+    );
+    assert_eq!(
+        names("    for at, name in enumerate(names):\n        name = name.upper()\n"),
+        ["loop with `for at, ref name in enumerate(names):` to change each item where it is"]
+    );
+}
+
 /// A dict's keys and a set's items are what find them, so `for ref` can't change them where they
 /// are: it's refused, saying what to write. Over a list, it changes each item.
 #[test]

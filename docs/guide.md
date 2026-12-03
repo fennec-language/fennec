@@ -20,7 +20,7 @@ hoard/
     greeting.fen
 ```
 
-`kit.toml` names the kit and the Fennec it's built with:
+`kit.toml` names the kit, the Fennec it's built with, and the kits it uses. [kit.toml's keys](#kittoml), below, says what each one means:
 
 ```toml
 name = "hoard"
@@ -41,16 +41,37 @@ fennec = "0.0.1"
 
 ### Dependencies
 
-`[dependencies]` names other kits, from git pinned to a commit's whole hash, or from a folder on this machine:
+`[dependencies]` names the kits this one uses, a line each, by the name its code imports. A kit comes from a folder on this machine, or from git, pinned to one commit by its whole hash:
 
 ```toml
 [dependencies]
-physics = { git = "https://git.example.com/studio/physics", commit = "3f9c2a1e7b4d3f9c2a1e7b4d3f9c2a1e7b4d3f9c" }
-postgres = { git = "https://github.com/fennec-language/fennec", commit = "...", folder = "kits/postgres" }
 tools = { path = "../tools" }
+physics = { git = "https://git.example.com/studio/physics", commit = "3f9c2a1e7b4d3f9c2a1e7b4d3f9c2a1e7b4d3f9c" }
+audio = { git = "https://git.example.com/studio/engine", commit = "b5e3d0c47a1f9e2b8c6d4a0f7e3b1c9d5a2f8e60", folder = "kits/audio" }
 ```
 
-To add a kit from git:
+`import physics` reaches the kit's `src/lib.fen`, `import physics.shapes` its `src/shapes.fen`, and `from physics import Body` works as it does for a kit's own files. Another kit reaches only what's marked `export`. A kit imports only what its own `kit.toml` names, so a dependency's dependencies stay its own.
+
+#### A kit from a folder
+
+A kit beside yours is named by its folder, from the folder your `kit.toml` is in:
+
+```text
+projects/
+  hoard/
+    kit.toml         tools = { path = "../tools" }
+    src/main.fen     import tools
+  tools/
+    kit.toml
+    src/lib.fen
+```
+
+- **Add its line and import it.** There's nothing to fetch, so it needs no `fennec update` until your code first hands it a capability: then `fennec update --accept`, as for a kit from git.
+- **It isn't pinned,** as it's work in progress: the next run sees a change to it.
+- **It's a kit of its own,** with a `kit.toml` read as yours is, and its own dependencies.
+- **A kit from git can't name a path,** where a path means nothing.
+
+#### A kit from git
 
 1. **Find the commit to pin.** `git ls-remote <its address> HEAD` prints the newest commit's whole hash, and `git ls-remote <its address> v1.0` the commit the tag `v1.0` names now. A tag or a branch can move, so a dependency is pinned to a commit, never to either.
 2. **Add its line under `[dependencies]`,** with that hash as `commit`, and a `folder` when the kit isn't at the top of its repository. A dependency is one line, however long.
@@ -58,14 +79,20 @@ To add a kit from git:
 4. **Import it,** as `import physics` or `from physics import Body`.
 5. **The first time your code hands it a capability,** the build stops until `fennec update --accept` lists the capability and records it in `kit.lock`, as [What a dependency holds](#what-a-dependency-holds) says.
 
-To move to a newer commit, change `commit` and run `fennec update` again. A kit from a path needs only steps 2 and 4.
+To move to a newer commit, change `commit` and run `fennec update` again.
 
 - `fennec update` fetches each kit from git that isn't fetched yet and pins it in `kit.lock` by the hash of its files. It says what each moved pin changes, file by file. Nothing else changes `kit.lock`, and a `kit.toml` that names another commit than `kit.lock` pins is an error until you run it.
 - Fetching runs nothing: a kit has no install or build scripts, nothing is checked out, and only `kit.toml` and `src` are taken. From a host that allows it, as GitHub and GitLab do, nothing else is fetched. A fetch is stopped once it has taken more than 256 MiB, or when nothing has come for a minute, and what it left is taken away by the next. A kit whose files come to more than 256 MiB is refused before any of it is read, and so is one with two names that differ only by case, or with a module named outside ASCII, as Fennec's names are. Any other file under `src`, like data `embed_folder` takes, keeps its name as it is, and a kit whose names this machine wouldn't keep as they are, as a Mac takes two spellings of `été` as one, is refused when it's fetched.
 - Only `fennec update` and `fennec fetch` reach the network. `fennec fetch` gets each kit `kit.lock` pins that this machine hasn't got, as on a fresh clone. Checking, running, testing and the language server fetch nothing, and say to run `fennec fetch` when a kit is missing. `--offline` refuses to fetch at all.
 - A fetched kit is kept in `~/.fennec/kits/`, under the address, commit and folder it was fetched from, so it's found only for a `kit.lock` line naming them. It's checked against its pin each time it's loaded: one whose files changed since, by hand or by a tool, isn't built, and `fennec fetch` gets it again whole.
-- A dependency can't be named `std`, `fennec`, `main`, `lib` or `test`.
-- A kit from a path isn't pinned, since it's work in progress. A kit from git can't name a path.
+
+#### Versions
+
+- **A dependency has no version range.** A kit from git is one commit, and `kit.lock` pins it again by the hash of its files, so every machine builds the same code, and nothing moves until you change `commit` and run `fennec update`.
+- **A `tag`, `branch`, `rev` or `version` on a dependency is refused,** each saying how to find the commit it means: `git ls-remote <its address> v1.0` for a tag or a branch, and `git ls-remote --tags <its address>` for the list. To follow a kit's releases, look up the new tag's commit when you move to it.
+- **A dependency written as a version alone,** as `physics = "1.0"`, asks for it from the Den, the place for Fennec's kits, which isn't built yet.
+- **A kit's own `version` isn't read by anything yet.** It's for the Den.
+- **A program has one kit of each name.** A kit is known by the name the `kit.toml` naming it gives it, and the whole program shares those names. When two kits name `http` from two places, or at two commits, `fennec update` stops and says which kit names each. So two kits that use a third at different commits can't be used together yet. Two that name the same kit from the same place share it.
 
 #### What a dependency holds
 
@@ -87,9 +114,41 @@ holds saves path:../saves Clock Fs
 
 `kit.toml` has no `gets`: what a kit is handed is worked out, and accepted in `kit.lock`.
 
-`import physics` reaches the kit's `src/lib.fen`, and `import physics.shapes` its `src/shapes.fen`, and `from physics import Body` works as it does for a kit's own files. A kit imports only what its own `kit.toml` names, so a dependency's dependencies stay its own.
+Each kit keeps its own names: a program's `Circle` and a dependency's `Circle` are different types, and neither gets in the other's way. A dependency's tests and lints are its own, so `fennec test` and `fennec lint` leave them out, and a change to `kit.lock`, or to a kit from a path, is seen by the next run.
 
-Each kit keeps its own names: a program's `Circle` and a dependency's `Circle` are different types, and neither gets in the other's way. Another kit reaches only what's marked `export`. A dependency's tests and lints are its own, so `fennec test` and `fennec lint` leave them out, and a change to `kit.lock`, or to a kit from a path, is seen by the next run.
+### kit.toml
+
+`kit.toml` is a small part of TOML: keys with values in double quotes, without escapes, `#` comments, and one table, `[dependencies]`. Every error in it points at its line, with a help saying what to write.
+
+Its own three keys come first, before `[dependencies]`, and each is needed:
+
+| Key | What it says |
+|---|---|
+| `name` | The kit's name: lowercase letters, digits and `_`, starting with a letter. `fennec build` names the program after it. A kit that uses this one imports it by the name its own `kit.toml` gives it, not by this one. `fennec new` and `fennec init` don't take `src`, the folder a kit's code is in. |
+| `version` | The kit's own version, as three numbers, like `"0.1.0"`. Nothing reads it yet: it's for the Den. |
+| `fennec` | The version of Fennec the kit is built with, as three numbers. The launcher runs that version, fetching it the first time, and `fennec new` writes the one it is. A Fennec older than it refuses the kit: "this kit needs Fennec 0.4.2, and this is Fennec 0.4.0". `"dev"` is a build of Fennec linked with `fennec toolchain link dev <path>`, for working on Fennec itself. |
+
+Any other key, as `description`, `license` or `authors`, is refused: "kit.toml has no key called `description`".
+
+Each line under `[dependencies]` is `name = { ... }`, on one line however long. The name is the one the code imports: lowercase letters, digits and `_`, starting with a letter, and not `std`, `fennec`, `main`, `lib` or `test`. Inside the braces:
+
+| Key | What it says |
+|---|---|
+| `path` | A kit in a folder on this machine, from the folder this `kit.toml` is in, as `"../tools"`. Not with `git`. |
+| `git` | A kit from git: its repository's address, as `https://...`, `ssh://...` or `git@host:path`. `file://...`, a repository on this machine, is for your own kits: a kit fetched from git can't name one. |
+| `commit` | Needed with `git`: the commit's whole hash, 40 hex digits as `git rev-parse` gives it, or 64 in a repository that uses SHA-256. |
+| `folder` | With `git`, when the kit isn't at the top of its repository: its folder from there, as `"kits/audio"`. |
+
+What's refused, and what it's told:
+
+| Written | Told |
+|---|---|
+| a `tag`, `branch`, `rev` or `version` in a dependency's braces | that a dependency is pinned to a commit, with the `git` command that finds it |
+| a version alone, as `physics = "1.0"` | that it asks for a version from the Den, which isn't built yet |
+| `[dependencies.physics]`, as Cargo writes one | to write it on one line under `[dependencies]` |
+| a dependency's braces over several lines | to write it on one line |
+| `gets = [...]` in a dependency's braces | that the compiler works out what a kit is handed |
+| `name` or `version` below `[dependencies]` | that it goes above, since every line below names a dependency |
 
 ## `main` and capabilities
 

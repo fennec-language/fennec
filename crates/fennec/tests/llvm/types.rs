@@ -6,9 +6,9 @@ use std::process::Command;
 use crate::executables::Within;
 
 use super::common::{
-    SHARED_LEAVES_TREE, both_built, count, counts_of, fennec, folder, outcome, printed_by,
-    prints_built_checking_proofs_too, prints_in_both_builds, prints_with_nothing_left, ready,
-    same_as_expected_in_both_builds, same_as_pinned,
+    SHARED_LEAVES_TREE, both_built, count, counts_of, cpu_with_the_sanitizers_cost, fennec, folder, outcome,
+    printed_by, prints_built_checking_proofs_too, prints_in_both_builds, prints_with_nothing_left_within,
+    ready, same_as_expected_in_both_builds, same_as_pinned,
 };
 
 /// A struct's field defaulting to an empty list, dict or set reads one made once, so a value
@@ -1322,7 +1322,9 @@ fn a_value_millions_deep_is_compared_written_and_sent() -> std::io::Result<()> {
                   in a task: True False 20888916 True True\n\
                   3000000 True False 64888916 True True 3000000\n\
                   in a task: True False 64888916 True True\n";
-    prints_with_nothing_left(&dir, &program, wanted, &["4"])
+    // On CI's runner, under the sanitizer, this program took 74 seconds of CPU time by itself,
+    // and past 120 among the other tests.
+    prints_with_nothing_left_within(&dir, &program, wanted, &["4"], cpu_with_the_sanitizers_cost())
 }
 
 /// A program holding enums with strings and lists in every way: each case's blocks are owned by

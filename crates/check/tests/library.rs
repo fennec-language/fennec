@@ -362,6 +362,62 @@ fn a_capability_is_never_saved_or_loaded() {
     );
 }
 
+/// What the runtime keeps open for this run, a file, a channel's end, a database, is never saved or
+/// loaded, nor anything holding one, through a field, a collection or a generic struct: std marks
+/// each such field `@handle`, and the checker carries it to whatever holds it. Before, loading a
+/// `File` from `{"_handle": 1}` checked, and only native code refused it, as not built yet.
+#[test]
+fn what_holds_a_handle_is_never_saved_or_loaded() {
+    let program = "
+        a = json.loads[File]('{}')
+        b = json.loads[Feed[int]]('{}')
+        c = toml.loads[Kept]('')
+        d = pack.loads[Pooled](bytes([]))
+    ";
+    let declarations = "from std import json, pack, toml\nfrom std.concurrent import Borrowed, Sender\n\
+                        from std.fs import File\nfrom std.sqlite import Database\n\n\
+                        struct Feed[T]:\n    out: Sender[T]\n\n\
+                        struct Kept:\n    open: list[Database]\n\n\
+                        struct Pooled:\n    lent: Borrowed[int]?\n\n\
+                        def shown(files: list[File]) -> str:\n    return json.dumps(files)\n";
+    let held = "kept open by the runtime for this run";
+    assert_eq!(
+        with_imports(declarations, program),
+        [
+            format!("JSON can't hold a `File`, {held} @ json.dumps(files)"),
+            format!("JSON can't hold a `File`, {held} @ File"),
+            format!("JSON can't hold `Feed.out`, which is a `Sender`, {held} @ Feed[int]"),
+            format!("TOML can't hold `Kept.open`, which is a `Database`, {held} @ Kept"),
+            format!(
+                "`Pooled` isn't a `Deserializable`: `Pooled.lent` is a `Borrowed`, {held}, which can't be saved @ \
+                 pack.loads[Pooled](bytes([]))"
+            ),
+        ]
+    );
+    // Std's own types that hold one, unmarked themselves, hold it in a private field with no
+    // default, which a load can't give a value: a pool its channel's end, Postgres's database its
+    // connection. So they're refused for that, before what the field holds is looked at.
+    let nested = "
+        a = json.loads[Pool[int]]('{}')
+        b = json.loads[PgDatabase]('{}')
+    ";
+    let imports =
+        "from std import json\nfrom std.concurrent import Pool\nfrom std.postgres import PgDatabase\n";
+    assert_eq!(
+        with_imports(imports, nested),
+        [
+            "JSON can't hold `Pool`, whose `_notes` is private, with no default for a load to give it @ Pool[int]",
+            "JSON can't hold `PgDatabase`, whose `_conn` is private, with no default for a load to give it @ \
+             PgDatabase",
+        ]
+    );
+    // A program's own field can't be marked: it's an annotation that doesn't exist there.
+    let marked = "struct Ticket:\n    @handle\n    _number: int\n";
+    let said = problems(marked);
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(said[0].starts_with("there's no annotation called `@handle`"), "{said:?}");
+}
+
 /// A database URL written in the source can't hold its password, which would be in a plain `str`
 /// and in the source too. Without one, or as a `Secret`, it's fine.
 #[test]
@@ -453,12 +509,14 @@ fn json_and_toml_are_called_the_right_way() {
         a = dumps(1)
         b = dumps({'a': 1}, indent=2)
         c = dumps({'a': 1})
+        d = dumps({'a': [None, 1]})
     ";
     assert_eq!(
         with_imports("from std.toml import dumps", program),
         [
             "a TOML document is a table, so `toml.dumps` needs a dict or a struct, not an int @ 1",
             "`toml.dumps` has no parameter called `indent` @ 2",
+            "TOML has no None, so it can write one only as a field's value @ dumps({\"a\": [None, 1]})",
         ]
     );
 }

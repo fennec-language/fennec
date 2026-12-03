@@ -4,5 +4,5 @@ failed at 7
 failed at 7
 failed at 7
 exit 1
-error: index 4 is out of range for length 4
+error: the program stopped: index 4 is out of range for length 4
 --> s05_let_go.fen:13:17

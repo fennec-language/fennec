@@ -1,4 +1,4 @@
-error: division by zero
+error: the program stopped: division by zero
  --> examples/errors/division_by_zero.fen:2:12
   |
 2 |     return total // count

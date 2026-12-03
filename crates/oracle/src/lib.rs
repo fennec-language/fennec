@@ -215,7 +215,10 @@ fn run_once(
             Ok(shown) => Ended::Stopped(said(program, &format!("`main` failed: {shown}"), span)),
             Err(_) => Ended::Unsupported("printing the failure `main` ended with".to_owned()),
         },
-        interp::MainEnded::Crashed(message, span) => Ended::Stopped(said(program, &message, span)),
+        // As compiled code says a stop, apart from a compile error (#3001).
+        interp::MainEnded::Crashed(message, span) => {
+            Ended::Stopped(said(program, &format!("the program stopped: {message}"), span))
+        }
         interp::MainEnded::Unsupported(why) => refused_as(why),
     };
     drop(runner);

@@ -30,7 +30,7 @@ def main(stdout: Stdout):
 ",
     )?;
     for (canary, said) in [
-        (false, "error: index 3 is out of range for length 3"),
+        (false, "error: the program stopped: index 3 is out of range for length 3"),
         (true, "error: proof broken: index inside its list"),
     ] {
         let mut command = crate::executables::fennec_command();
@@ -183,7 +183,10 @@ fn a_read_between_two_bucket_items_checked_once_fails_where_it_always_did() -> s
                 "{how:?} {proofs}: {err}"
             );
             assert!(!ran.status.success(), "{how:?} {proofs}");
-            assert!(err.contains("error: index 6 is out of range for length 6\n"), "{how:?} {proofs}: {err}");
+            assert!(
+                err.contains("error: the program stopped: index 6 is out of range for length 6\n"),
+                "{how:?} {proofs}: {err}"
+            );
             assert!(err.contains("bucket_reads.fen:9:22"), "{how:?} {proofs}: {err}");
         }
     }
@@ -337,7 +340,10 @@ def main(stdout: Stdout):
             "4.477991\n7 -7 5\n9223372036854775807\n",
             "{how:?}: {err}"
         );
-        assert!(err.starts_with("error: this calculation overflows an int"), "{how:?}: {err}");
+        assert!(
+            err.starts_with("error: the program stopped: this calculation overflows an int"),
+            "{how:?}: {err}"
+        );
         assert_eq!(ran.status.code(), Some(1), "{how:?}: {err}");
     }
     Ok(())
@@ -441,11 +447,15 @@ fn a_write_through_ref_undoes_what_was_proved() -> std::io::Result<()> {
     }
     for (name, call, wanted) in [
         ("ref_negative_index", "past_the_end([1, 2, 3, 4])", Ok("15\n")),
-        ("ref_after_a_guard", "after_a_guard(1, b=5)", Err("error: this calculation overflows an int")),
+        (
+            "ref_after_a_guard",
+            "after_a_guard(1, b=5)",
+            Err("error: the program stopped: this calculation overflows an int"),
+        ),
         (
             "ref_down_after_a_guard",
             "down_after_a_guard(5, b=1)",
-            Err("error: this calculation overflows an int"),
+            Err("error: the program stopped: this calculation overflows an int"),
         ),
     ] {
         let source = format!("{REF_WRITES}def main(stdout: Stdout):\n    stdout.print({call})\n");

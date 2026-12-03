@@ -1,4 +1,4 @@
 1893
 exit 1
-error: division by zero
+error: the program stopped: division by zero
 --> s16_divide_in_copy.fen:5:18

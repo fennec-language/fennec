@@ -4,8 +4,8 @@ stdout 14
 0 2
 1 26
 2 72
-stderr 289
-error: index 4 is out of range for length 4
+stderr 310
+error: the program stopped: index 4 is out of range for length 4
  --> <dir>/adjacent_second_outside.fen:4:38
   |
 4 |         total += starts[near] * 10 + starts[near + 1]

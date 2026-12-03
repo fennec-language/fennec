@@ -2,8 +2,8 @@ source 3370571a993e01fb823ff92e91acc1ab880a7061ca7f7d1ee610ee4d03b944be
 code 1
 stdout 2
 1
-stderr 215
-error: this assertion failed
+stderr 236
+error: the program stopped: this assertion failed
   --> <dir>/assert_10.fen:31:12
    |
 31 |     assert Light.Red == .Green

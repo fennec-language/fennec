@@ -1,4 +1,4 @@
-error: the dict has no key "vex"
+error: the program stopped: the dict has no key "vex"
  --> examples/errors/missing_dict_key.fen:3:18
   |
 3 |     stdout.print(hp["vex"])

@@ -23,8 +23,8 @@ a! [1, 2] [2, 3] [2, 3]
 ["1x", "2x"] [1, 2]
 []
 before
-stderr 166
-error: division by zero
+stderr 187
+error: the program stopped: division by zero
    --> <dir>/replacing_its_source.fen:111:16
     |
 111 |     failing = [10 // number for number in failing]

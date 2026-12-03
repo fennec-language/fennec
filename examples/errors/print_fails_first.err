@@ -1,4 +1,4 @@
-error: this calculation overflows an int
+error: the program stopped: this calculation overflows an int
  --> examples/errors/print_fails_first.fen:6:25
   |
 6 |         stdout.print(i, i + big)

@@ -19,8 +19,8 @@ t 50 ü
 0
 日 本 é é 本é 日 3
 HÉLLO WÖRLD ÇA 0 日本語 3 héllo wöé héll! True True
-stderr 166
-error: index 100000 is out of range for length 482
+stderr 187
+error: the program stopped: index 100000 is out of range for length 482
   --> <dir>/character_places.fen:88:18
    |
 88 |     stdout.print(text[100000])

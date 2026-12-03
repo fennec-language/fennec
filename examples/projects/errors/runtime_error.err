@@ -1,4 +1,4 @@
-error: index 5 is out of range for length 2
+error: the program stopped: index 5 is out of range for length 2
  --> examples/projects/errors/runtime_error/src/inventory.fen:2:12
   |
 2 |     return items[slot]

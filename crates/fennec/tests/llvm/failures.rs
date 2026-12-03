@@ -865,7 +865,7 @@ fn a_print_that_fails_stops_the_program() -> std::io::Result<()> {
             .output_within()?;
         std::fs::remove_dir_all(&dir)?;
         let err = String::from_utf8_lossy(&ran.stderr);
-        assert!(err.starts_with("error: couldn't write output"), "{how:?}: {err}");
+        assert!(err.starts_with("error: the program stopped: couldn't write output"), "{how:?}: {err}");
         assert!(!err.contains("went on"), "{how:?}: {err}");
         assert_eq!(ran.status.code(), Some(1), "{how:?}: {err}");
     }
@@ -909,7 +909,7 @@ fn a_program_piped_into_head_stops_at_the_print_that_fails() -> std::io::Result<
         let status = child.wait()?;
         std::fs::remove_dir_all(&dir)?;
         assert_eq!(&first, b"0", "{how:?}");
-        assert!(err.starts_with("error: couldn't write output"), "{how:?}: {err}");
+        assert!(err.starts_with("error: the program stopped: couldn't write output"), "{how:?}: {err}");
         assert!(!err.contains("went on"), "{how:?}: {err}");
         assert_eq!(status.code(), Some(1), "{how:?}: {status:?} {err}");
     }
@@ -969,8 +969,9 @@ fn what_overflows_a_size_stops_the_program() -> std::io::Result<()> {
     if !ready() {
         return Ok(());
     }
-    let overflow =
-        |size: &str, range: &str| format!("error: this calculation overflows {size}, which holds {range}");
+    let overflow = |size: &str, range: &str| {
+        format!("error: the program stopped: this calculation overflows {size}, which holds {range}")
+    };
     for (at, (body, said)) in [
         ("x: i8 = -128\n    stdout.print(-x)", overflow("an i8", "-128 to 127")),
         ("big: i32 = 2147483647\n    stdout.print(big + 1)", overflow("an i32", "-2147483648 to 2147483647")),
@@ -979,11 +980,11 @@ fn what_overflows_a_size_stops_the_program() -> std::io::Result<()> {
         ("z: u8 = 0\n    stdout.print(z - 1)", overflow("a u8", "0 to 255")),
         (
             "n = 300\n    stdout.print(u8(n))",
-            "error: it doesn't fit in u8, which holds 0 to 255: 300".to_owned(),
+            "error: the program stopped: it doesn't fit in u8, which holds 0 to 255: 300".to_owned(),
         ),
         (
             "n = -1\n    stdout.print(u32(n))",
-            "error: it doesn't fit in u32, which holds 0 to 4294967295: -1".to_owned(),
+            "error: the program stopped: it doesn't fit in u32, which holds 0 to 4294967295: -1".to_owned(),
         ),
         ("z: u64 = 0\n    stdout.print(z - 1)", overflow("a u64", "0 to 18446744073709551615")),
         ("stdout.print(5 - u64(6))", overflow("a u64", "0 to 18446744073709551615")),
@@ -993,15 +994,15 @@ fn what_overflows_a_size_stops_the_program() -> std::io::Result<()> {
         ),
         (
             "x: u8 = 200\n    n = 9\n    stdout.print(x >> n)",
-            "error: can't shift u8 by a count outside 0 to 7".to_owned(),
+            "error: the program stopped: can't shift u8 by a count outside 0 to 7".to_owned(),
         ),
         (
             "x: u8 = 16\n    n = 60\n    stdout.print(x << n)",
-            "error: can't shift u8 by a count outside 0 to 7".to_owned(),
+            "error: the program stopped: can't shift u8 by a count outside 0 to 7".to_owned(),
         ),
         (
             "x: i32 = 2\n    n = 63\n    stdout.print(x << n)",
-            "error: can't shift i32 by a count outside 0 to 31".to_owned(),
+            "error: the program stopped: can't shift i32 by a count outside 0 to 31".to_owned(),
         ),
         (
             "h: u64 = 9223372036854775807\n    stdout.print(h * 3)",
@@ -1009,15 +1010,15 @@ fn what_overflows_a_size_stops_the_program() -> std::io::Result<()> {
         ),
         (
             "n = -1\n    stdout.print(u64(n))",
-            "error: it doesn't fit in u64, which holds 0 to 18446744073709551615: -1".to_owned(),
+            "error: the program stopped: it doesn't fit in u64, which holds 0 to 18446744073709551615: -1".to_owned(),
         ),
         (
             "h: u64 = 9223372036854775807\n    stdout.print(i8(h))",
-            "error: it doesn't fit in i8, which holds -128 to 127: 9223372036854775807".to_owned(),
+            "error: the program stopped: it doesn't fit in i8, which holds -128 to 127: 9223372036854775807".to_owned(),
         ),
         (
             "h: u64 = 9223372036854775807\n    stdout.print(int(h + 1))",
-            "error: it doesn't fit in int, which holds -9223372036854775808 to 9223372036854775807: \
+            "error: the program stopped: it doesn't fit in int, which holds -9223372036854775808 to 9223372036854775807: \
              9223372036854775808"
                 .to_owned(),
         ),

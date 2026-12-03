@@ -5,8 +5,8 @@ stdout 5057
 héllo  that héllo wörld, ünïcode ✓ and 🦊 fox; then plain ascii after all that l that héllo  🦊
 héht|éléa|lllh|lolt|o o | w l|wöwl|öröa|rlr |ldlr|d,de|, ,t| ü f|ünüa|nïn |ïcïi|coci|odoc|deds|e ea| ✓  |✓ ✓n| a i|anaa|ndnl|d dp| 🦊  |🦊 🦊n| f e|fofh|oxot|x;x |; ;;| t x|thto|hehf|ene |n n🦊| p  |plpd|laln|aiaa|ini |n n✓| a  |asae|scsd|cico|iiic|i iï| a n|afaü|ftf |tet,|ered|r rl| a r|alaö|lllw|l l | t o|thtl|hahl
 ["l", " ", "ö", " ", "h", "t", " ", "🦊", " ", "t", "é"] héllo wörld, ünïcode ✓ and 🦊 fox; then p  wörld, ünïcode ✓ and 🦊 fox; then plain ascii after all that
-stderr 146
-error: index 65 is out of range for length 65
+stderr 167
+error: the program stopped: index 65 is out of range for length 65
   --> <dir>/wide_slices.fen:18:18
    |
 18 |     stdout.print(text[n])

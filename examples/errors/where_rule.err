@@ -1,4 +1,4 @@
-error: this breaks the `where` rule on `Player.level`
+error: the program stopped: this breaks the `where` rule on `Player.level`
  --> examples/errors/where_rule.fen:5:18
   |
 5 |     stdout.print(Player(level=0))

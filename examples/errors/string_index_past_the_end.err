@@ -1,4 +1,4 @@
-error: index 5 is out of range for length 5
+error: the program stopped: index 5 is out of range for length 5
  --> examples/errors/string_index_past_the_end.fen:2:12
   |
 2 |     return word[at + 1]

@@ -11,8 +11,8 @@ gave up after 0.02s
 there's no host called `no-such-host.invalid`
 last
 done
-stderr 158
-error: 99999 isn't a port: ports go from 0 to 65535
+stderr 179
+error: the program stopped: 99999 isn't a port: ports go from 0 to 65535
   --> <dir>/network_bytes.fen:44:9
    |
 44 |     _ = net.udp(port=99999)

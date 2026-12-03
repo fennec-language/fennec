@@ -3,8 +3,8 @@ code 1
 stdout 14
 -3 203
 -4 305
-stderr 269
-error: index -5 is out of range for length 4
+stderr 290
+error: the program stopped: index -5 is out of range for length 4
  --> <dir>/adjacent_before_the_front.fen:4:18
   |
 4 |         total += starts[near] * 100 + starts[near + 1]

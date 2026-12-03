@@ -1,4 +1,4 @@
-error: can't choose from an empty list
+error: the program stopped: can't choose from an empty list
  --> examples/errors/random_choice_empty.fen:4:12
   |
 4 |     return rng.choice(names)

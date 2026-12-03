@@ -62,8 +62,8 @@ dot
 31 é b
 30 é
 32 z é
-stderr 173
-error: division by zero
+stderr 194
+error: the program stopped: division by zero
    --> <dir>/given_mut.fen:364:34
     |
 364 |     stdout.print(half, one_half, 1.0 / one_half)

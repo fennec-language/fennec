@@ -10,8 +10,8 @@ stdout 178
 16 13.995108078196314
 17 15.647739657143681
 1000 49955.98746786554
-stderr 180
-error: index 4 is out of range for length 4
+stderr 201
+error: the program stopped: index 4 is out of range for length 4
   --> <dir>/eight_a_turn.fen:31:30
    |
 31 |         total += items[at] + items[at + 2]

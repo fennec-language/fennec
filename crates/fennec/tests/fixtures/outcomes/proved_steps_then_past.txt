@@ -4,8 +4,8 @@ stdout 143
 (9223372036854775803, 9223372036854775802) (-9223372036854775804, -9223372036854775805) (5, 1)
 9223372036854775807 10 4588
 9223372036854775807
-stderr 214
-error: this calculation overflows an int
+stderr 235
+error: the program stopped: this calculation overflows an int
   --> <dir>/proved_steps_then_past.fen:32:5
    |
 32 |     x += 1

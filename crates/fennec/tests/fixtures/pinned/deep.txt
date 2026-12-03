@@ -2,8 +2,8 @@ source c271099c0035de2aa5c3f8d16bba726aba887fa83a2f18145c3bbb61c87a9ed7
 code 1
 stdout 7
 before
-stderr 279
-error: calls nested too deeply
+stderr 300
+error: the program stopped: calls nested too deeply
  --> <dir>/deep.fen:2:12
   |
 2 |     return f(n + 1) + 1

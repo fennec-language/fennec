@@ -1063,7 +1063,10 @@ fn a_tuple_indexed_by_a_value_gives_the_item_there() -> std::io::Result<()> {
         let err = String::from_utf8_lossy(&ran.stderr);
         assert_eq!(String::from_utf8_lossy(&ran.stdout), wanted, "{how:?}: {err}");
         assert!(!ran.status.success(), "{how:?}");
-        assert!(err.starts_with("error: index 3 is out of range for length 3\n"), "{how:?}: {err}");
+        assert!(
+            err.starts_with("error: the program stopped: index 3 is out of range for length 3\n"),
+            "{how:?}: {err}"
+        );
     }
     std::fs::remove_dir_all(&dir)
 }

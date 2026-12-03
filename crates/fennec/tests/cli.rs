@@ -407,7 +407,7 @@ fn run_stops_runaway_recursion_with_an_error() {
     let source = "def forever(n: int) -> int:\n    return forever(n + 1)\n\ndef main(stdout: Stdout):\n    stdout.print(forever(0))\n";
     let output = fennec_on("run", "forever", source).unwrap();
     assert_eq!(output.status.code(), Some(1));
-    assert!(text(&output.stderr).starts_with("error: calls nested too deeply"));
+    assert!(text(&output.stderr).starts_with("error: the program stopped: calls nested too deeply"));
 }
 
 #[test]

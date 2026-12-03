@@ -3,8 +3,8 @@ code 1
 stdout 4
 1
 2
-stderr 170
-error: index 2 is out of range for length 1
+stderr 191
+error: the program stopped: index 2 is out of range for length 1
   --> <dir>/given_mut_fails_2.fen:10:22
    |
 10 |         stdout.print(box.items[at])

@@ -2,8 +2,8 @@ source 036634d59a473bd19d420a6681da4a64236723b7c721d347346f018c6b59555e
 code 1
 stdout 2
 1
-stderr 182
-error: this assertion failed
+stderr 203
+error: the program stopped: this assertion failed
   --> <dir>/assert_2.fen:31:12
    |
 31 |     assert 2.5 <= 1.5

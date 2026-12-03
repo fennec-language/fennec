@@ -824,7 +824,11 @@ fn a_loop_over_a_split_makes_no_list() -> std::io::Result<()> {
     assert!(!ran.status.success());
     let said = String::from_utf8_lossy(&ran.stderr);
     let mut lines = said.lines();
-    assert_eq!(lines.next(), Some("error: `split` was called with the wrong arguments"), "{said}");
+    assert_eq!(
+        lines.next(),
+        Some("error: the program stopped: `split` was called with the wrong arguments"),
+        "{said}"
+    );
     assert!(lines.next().is_some_and(|place| place.ends_with("empty.fen:3:17")), "{said}");
     Ok(())
 }
@@ -886,7 +890,11 @@ fn a_part_of_a_split_is_found_with_no_list_made() -> std::io::Result<()> {
     let (printed, said) = stopped_by("split_part_past", past)?;
     assert_eq!(printed, "b\n");
     let mut lines = said.lines();
-    assert_eq!(lines.next(), Some("error: index 3 is out of range for length 2"), "{said}");
+    assert_eq!(
+        lines.next(),
+        Some("error: the program stopped: index 3 is out of range for length 2"),
+        "{said}"
+    );
     assert!(lines.next().is_some_and(|place| place.ends_with("split_part_past.fen:4:18")), "{said}");
     let empty = "def place(stdout: Stdout) -> int:\n    stdout.print(\"the place\")\n    return 0\n\n\
                  def main(stdout: Stdout):\n    separator = \"\"\n    \
@@ -894,7 +902,11 @@ fn a_part_of_a_split_is_found_with_no_list_made() -> std::io::Result<()> {
     let (printed, said) = stopped_by("split_part_empty", empty)?;
     assert_eq!(printed, "");
     let mut lines = said.lines();
-    assert_eq!(lines.next(), Some("error: `split` was called with the wrong arguments"), "{said}");
+    assert_eq!(
+        lines.next(),
+        Some("error: the program stopped: `split` was called with the wrong arguments"),
+        "{said}"
+    );
     assert!(lines.next().is_some_and(|place| place.ends_with("split_part_empty.fen:7:18")), "{said}");
     Ok(())
 }
@@ -3288,7 +3300,7 @@ fn a_split_reads_its_text_and_separator_however_they_are_held() -> std::io::Resu
     assert!(!ran.status.success());
     assert_eq!(
         String::from_utf8_lossy(&ran.stderr).lines().next(),
-        Some("error: `split` was called with the wrong arguments")
+        Some("error: the program stopped: `split` was called with the wrong arguments")
     );
     Ok(())
 }

@@ -893,6 +893,8 @@ remaining = deadline - now
 
 There are three outcomes. A missing value is `T?`, handled with `else`. A failure is `fails E`, passed up with `?` or handled with `except`. A bug stops the program.
 
+A bug's report goes to standard error, and its first line says the program stopped, so it reads apart from a compile error: `error: the program stopped: index 3 is out of range for length 3`. A failure `main` passes out says ``error: `main` failed: ...``, and a launched task's crash says `error: a task crashed: ...`, since the program goes on. Each then says where, and the calls that led there.
+
 <!-- checked as:
 struct Item:
     name: str

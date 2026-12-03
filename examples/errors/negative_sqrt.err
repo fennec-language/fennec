@@ -1,4 +1,4 @@
-error: can't take the square root of a negative number
+error: the program stopped: can't take the square root of a negative number
  --> examples/errors/negative_sqrt.fen:4:12
   |
 4 |     return math.sqrt(squared)

@@ -994,6 +994,10 @@ fn clear_failure() {
     set_failed(0);
 }
 
+/// What the report of a failure `main` passed out starts with, which a stop's report doesn't
+/// (#3001).
+pub(in crate::embed) const MAIN_FAILED: &str = "`main` failed: ";
+
 /// A task that crashed without ending the program, for its report to say which (#3001).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::embed) enum Crashed {
@@ -1288,7 +1292,7 @@ pub mod temps {
                         chain = super::notes::chain_in(notes);
                     }
                     Err(Diagnostic::new(
-                        format!("`main` failed: {}", crate::format::failure(&error, shown)),
+                        format!("{}{}", super::MAIN_FAILED, crate::format::failure(&error, shown)),
                         span(start, end),
                     ))
                 }

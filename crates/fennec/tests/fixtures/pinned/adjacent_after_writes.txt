@@ -3,8 +3,8 @@ code 1
 stdout 14
 [11]
 [11, 13]
-stderr 282
-error: index 3 is out of range for length 3
+stderr 303
+error: the program stopped: index 3 is out of range for length 3
  --> <dir>/adjacent_after_writes.fen:4:36
   |
 4 |         made.append(starts[near] + starts[near + 1])

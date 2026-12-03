@@ -1,4 +1,4 @@
-error: this breaks the `where` rule on `Stats.level`
+error: the program stopped: this breaks the `where` rule on `Stats.level`
  --> examples/errors/where_through_an_item.fen:6:5
   |
 6 |     party[0].level = 0

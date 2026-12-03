@@ -2,8 +2,8 @@ source 5dc9de414d05d729ee31893c6447fa2b3d7d94f5d472b5660c868b414f532a2e
 code 1
 stdout 2
 1
-stderr 178
-error: this assertion failed
+stderr 199
+error: the program stopped: this assertion failed
   --> <dir>/assert_0.fen:31:12
    |
 31 |     assert 1 + 1 == 3

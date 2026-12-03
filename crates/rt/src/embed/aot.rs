@@ -369,7 +369,7 @@ fn execute(entry: extern "C" fn(i64), bytes: &[u8]) -> (Vec<u8>, String) {
                 fennec_syntax::Span::default(),
             ))
         }
-        (failure, None, None) => failure,
+        (failure, None, None) => failure.map(stopped),
         (None, None, Some(why)) => Some(fennec_syntax::Diagnostic::new(why, fennec_syntax::Span::default())),
         (Some(crash), None, Some(why)) => {
             // The crash's call chain isn't this one's.
@@ -382,6 +382,16 @@ fn execute(entry: extern "C" fn(i64), bytes: &[u8]) -> (Vec<u8>, String) {
     };
     report_counts(&leftovers.counts, leftovers.boxes);
     (output, failure.map(|failure| rendered(&sources, &failure)).unwrap_or_default())
+}
+
+/// What a run ending for `failure` says first: a stop says the program stopped, so it reads apart
+/// from a compile error, as a crashed task's report says a task crashed (#3001). `main`'s failure
+/// says so already.
+fn stopped(mut failure: fennec_syntax::Diagnostic) -> fennec_syntax::Diagnostic {
+    if !failure.message.starts_with(super::MAIN_FAILED) {
+        failure.message = format!("the program stopped: {}", failure.message);
+    }
+    failure
 }
 
 /// A failure as it's shown when it ends the program: with its call chain under it.
@@ -617,7 +627,7 @@ pub(super) fn stop_for_failure() {
     let Some(sources) = SOURCES.take() else { return };
     let (output, failure, leftovers) = super::finish_for_exit();
     report_counts(&leftovers.counts, leftovers.boxes);
-    let failure = failure.map(|failure| rendered(&sources, &failure)).unwrap_or_default();
+    let failure = failure.map(|failure| rendered(&sources, &stopped(failure))).unwrap_or_default();
     let code = report(&output, &failure);
     if let Some(stop) = STOP.get() {
         stop(code);

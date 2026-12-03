@@ -1,8 +1,8 @@
 source 2db26384cc26e6ea1022ba138cd70d0d9abf0677de330f6706c7d02de83f3925
 code 1
 stdout 0
-stderr 173
-error: calls nested too deeply
+stderr 194
+error: the program stopped: calls nested too deeply
  --> <dir>/deep.fen:4:16
   |
 4 |     return 1 + deep(n - 1)

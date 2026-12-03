@@ -1,4 +1,4 @@
-error: a fill has to be at least one character, to pad text with
+error: the program stopped: a fill has to be at least one character, to pad text with
  --> examples/errors/ljust_empty_fill.fen:4:18
   |
 4 |     stdout.print("ab".ljust(5, fill="") + "|")

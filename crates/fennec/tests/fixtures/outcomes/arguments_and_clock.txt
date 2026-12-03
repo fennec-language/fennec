@@ -6,8 +6,8 @@ one
 two
 one two
 True
-stderr 140
-error: index 5 is out of range for length 2
+stderr 161
+error: the program stopped: index 5 is out of range for length 2
   --> <dir>/program.fen:11:18
    |
 11 |     stdout.print(args[5])

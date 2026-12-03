@@ -1459,7 +1459,7 @@ fn a_crash_runs_a_cleanup_with_a_question_mark_until_one_fails() -> std::io::Res
             assert!(!ran.status.success(), "{how:?} {code}");
             assert!(err.contains(&format!("index {code} is out of range for length 1")), "{err}");
             // A failure is a note under the crash's message, on the line after it.
-            let crashed = format!("error: index {code} is out of range for length 1\n");
+            let crashed = format!("error: the program stopped: index {code} is out of range for length 1\n");
             let noted = failed.map(|failure| format!("{crashed}note: the cleanup failed: {failure}\n"));
             assert!(err.contains(noted.as_deref().unwrap_or(&crashed)), "{how:?} {code}: {err}");
             assert_eq!(err.matches("note: ").count(), usize::from(failed.is_some()), "{how:?} {code}: {err}");
@@ -1505,7 +1505,7 @@ fn a_crash_s_cleanup_ends_where_an_else_as_block_or_a_question_mark_from_fails()
             let err = String::from_utf8_lossy(&ran.stderr);
             assert_eq!(String::from_utf8_lossy(&ran.stdout), out, "{how:?} {code}: {err}");
             assert!(!ran.status.success(), "{how:?} {code}");
-            let crashed = format!("error: index {code} is out of range for length 1\n");
+            let crashed = format!("error: the program stopped: index {code} is out of range for length 1\n");
             let noted = failed.map(|failure| format!("{crashed}note: the cleanup failed: {failure}\n"));
             assert!(err.contains(noted.as_deref().unwrap_or(&crashed)), "{how:?} {code}: {err}");
             assert_eq!(err.matches("note: ").count(), usize::from(failed.is_some()), "{how:?} {code}: {err}");
@@ -1563,7 +1563,7 @@ fn a_crash_runs_a_cleanup_as_its_written_whatever_is_in_it() -> std::io::Result<
             let err = String::from_utf8_lossy(&ran.stderr);
             assert_eq!(String::from_utf8_lossy(&ran.stdout), out, "{how:?} {which} crash: {err}");
             assert!(!ran.status.success(), "{how:?} {which} crash");
-            let crashed = format!("error: index {which} is out of range for length 1\n");
+            let crashed = format!("error: the program stopped: index {which} is out of range for length 1\n");
             let said = noted.map(|failure| format!("{crashed}note: the cleanup failed: {failure}\n"));
             assert!(err.contains(said.as_deref().unwrap_or(&crashed)), "{how:?} {which} crash: {err}");
             assert_eq!(

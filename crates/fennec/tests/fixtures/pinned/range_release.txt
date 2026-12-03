@@ -6,8 +6,8 @@ stdout 12
 3
 7
 6
-stderr 152
-error: index 2 is out of range for length 2
+stderr 173
+error: the program stopped: index 2 is out of range for length 2
   --> range_release.fen:27:18
    |
 27 |     stdout.print(bag.items[at])

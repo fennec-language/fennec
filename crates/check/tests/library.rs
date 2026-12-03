@@ -337,8 +337,9 @@ fn what_holds_a_handle_is_never_saved_or_loaded() {
             ),
         ]
     );
-    // Std's own types that hold one, unmarked themselves, are refused through what they hold: a
-    // pool through its channel's end, Postgres's database through its connection.
+    // Std's own types that hold one, unmarked themselves, hold it in a private field with no
+    // default, which a load can't give a value: a pool its channel's end, Postgres's database its
+    // connection. So they're refused for that, before what the field holds is looked at.
     let nested = "
         a = json.loads[Pool[int]]('{}')
         b = json.loads[PgDatabase]('{}')
@@ -348,8 +349,9 @@ fn what_holds_a_handle_is_never_saved_or_loaded() {
     assert_eq!(
         with_imports(imports, nested),
         [
-            format!("JSON can't hold `Pool._notes`, which is a `Sender`, {held} @ Pool[int]"),
-            format!("JSON can't hold `PgDatabase._conn`, which is a `Connection`, {held} @ PgDatabase"),
+            "JSON can't hold `Pool`, whose `_notes` is private, with no default for a load to give it @ Pool[int]",
+            "JSON can't hold `PgDatabase`, whose `_conn` is private, with no default for a load to give it @ \
+             PgDatabase",
         ]
     );
     // A program's own field can't be marked: it's an annotation that doesn't exist there.

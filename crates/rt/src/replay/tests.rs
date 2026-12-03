@@ -142,6 +142,53 @@ fn a_log_from_before_stops_were_recorded_still_reads() {
     assert!(!alone.has_tasks());
 }
 
+/// A recorded value with more items than `MOST_ITEMS` reads as damaged, rather than a replay
+/// holding a `Value` for each of the bytes it's given. Before, every item was read.
+#[test]
+fn a_recorded_value_with_more_items_than_the_most_reads_as_damaged() {
+    let units = |count: usize| {
+        let mut payload = vec![tag::LIST];
+        payload.extend(u32::try_from(count).unwrap().to_le_bytes());
+        payload.resize(payload.len() + count, tag::UNIT);
+        payload
+    };
+    assert!(decode_result(&units(1_000), Span::default()).is_some());
+    assert!(decode_result(&units(MOST_ITEMS + 1), Span::default()).is_none());
+}
+
+/// The most items is for the whole value, however its collections nest: a list of one list of
+/// `MOST_ITEMS` holds one too many. Before, each collection was held to it alone, so 250 lists of
+/// 16 million inside one read as 4 billion values.
+#[test]
+fn a_recorded_value_whose_collections_hold_more_than_the_most_in_all_reads_as_damaged() {
+    let nested = |outer: usize, inner: usize| {
+        let mut payload = vec![tag::LIST];
+        payload.extend(u32::try_from(outer).unwrap().to_le_bytes());
+        for _ in 0..outer {
+            payload.push(tag::LIST);
+            payload.extend(u32::try_from(inner).unwrap().to_le_bytes());
+            payload.resize(payload.len() + inner, tag::UNIT);
+        }
+        payload
+    };
+    assert!(decode_result(&nested(1_000, 1_000), Span::default()).is_some());
+    assert!(decode_result(&nested(1, MOST_ITEMS), Span::default()).is_none());
+    assert!(decode_result(&nested(2, MOST_ITEMS / 2), Span::default()).is_none());
+}
+
+/// A recorded burst of standard output or error is a task's write and its length: one that isn't
+/// is damaged, rather than holding every task's output to the end of the replay. Before, it read.
+#[test]
+fn a_recorded_burst_that_isnt_a_tasks_write_and_its_length_is_damaged() {
+    let length = 5_u64.to_le_bytes();
+    assert!(player_of(&log_of(&[("out", "0 write", &length), ("err", "0.1 write", &length)])).is_some());
+    for (place, call, payload) in
+        [("out", "0 write", &length[..7]), ("out", "0 print", &length[..]), ("err", "0.1", &length[..])]
+    {
+        assert!(player_of(&log_of(&[(place, call, payload)])).is_none(), "{place} {call} read");
+    }
+}
+
 /// A recorded dict or set that repeats a key reads as damaged: no run records one, and written to a
 /// native dict it'd hold the key twice. Before, it was read as it was.
 #[test]
@@ -168,6 +215,42 @@ fn a_recorded_dict_or_set_that_repeats_a_key_reads_as_damaged() {
     assert!(decoded(dict(&many.iter().map(String::as_str).collect::<Vec<_>>())).is_none());
     // Inside another value too.
     assert!(decoded(Value::List(Rc::new(vec![set(&[4]), set(&[5, 5])]))).is_none());
+}
+
+/// A recorded dict whose keys are made to hash alike reads as damaged once telling them apart walks
+/// more than `MOST_WALKED` places a key, rather than walking all of them for each: n keys took n²
+/// steps, hours for a million. Keys that spread read, sets among them, which hash by what they
+/// hold. Before, the keys made to collide read, after every step.
+#[test]
+fn a_recorded_dict_whose_keys_hash_alike_reads_as_damaged_without_walking_them_all() {
+    let decoded = |keys: Vec<Value>| {
+        let pairs = keys.into_iter().map(|key| (key, Value::Unit)).collect::<Vec<_>>();
+        let mut payload = Vec::new();
+        encode_result(&Ok(Value::Dict(Rc::new(crate::pairs::Pairs::from(pairs)))), &mut payload);
+        decode_result(&payload, Span::default())
+    };
+    // An int's hash is its bits times an odd number, then the top 29 shifted over them: each step
+    // undone gives the int hashing to whatever's asked, here a different one with low bits of 0.
+    let mix: u64 = 0x9E37_79B9_7F4A_7C15;
+    let undo_mix = (0..6)
+        .fold(mix, |inverse: u64, _| inverse.wrapping_mul(2_u64.wrapping_sub(mix.wrapping_mul(inverse))));
+    let alike: Vec<Value> = (1..=20_000_u64)
+        .map(|at| {
+            let hash = at << 32;
+            Value::Int((hash ^ (hash >> 29) ^ (hash >> 58)).wrapping_mul(undo_mix).cast_signed())
+        })
+        .collect();
+    for key in &alike[..3] {
+        assert_eq!(crate::pairs::hash_of(key) & 0xFFFF_FFFF, 0, "{key:?} hashes so");
+    }
+    assert!(decoded(alike).is_none(), "keys made to hash alike read");
+    assert!(decoded((0..100_000).map(Value::Int).collect()).is_some());
+    let holding_a_set =
+        |at: i64| Value::Tuple(Rc::new(vec![Value::Set(Rc::new(vec![Value::Int(at)])), Value::Int(0)]));
+    assert!(
+        decoded((0..20_000).map(holding_a_set).collect()).is_some(),
+        "keys holding sets read as hashing alike"
+    );
 }
 
 /// What a replay says from its recording, a call's or a task's name, a deadlock's lines and its
@@ -428,6 +511,57 @@ fn a_run_records_only_into_its_owners_own_log() {
     assert_eq!(refused(&other), "`fennec run --record` didn't start it");
     std::fs::write(&other, b"FENREPL2 an older one").unwrap();
     assert_eq!(refused(&other), "`fennec run --record` didn't start it");
+    std::fs::remove_dir_all(&folder).unwrap();
+}
+
+/// `start_log` starts a log only in a file of the caller's own. Root may open anyone's file, so
+/// before, a root run wrote its path and arguments into one another user had made at the path, and
+/// made it private, which left it that user's. Here the caller is someone else than the file's
+/// owner, as only root could be for real, and the file is left as it was, not emptied first.
+#[cfg(unix)]
+#[test]
+fn a_log_is_started_only_in_a_file_of_the_callers_own() {
+    use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
+    let folder = recordings("callers-own");
+    let theirs = folder.join("theirs.log");
+    std::fs::write(&theirs, b"someone else's").unwrap();
+    std::fs::set_permissions(&theirs, std::fs::Permissions::from_mode(0o644)).unwrap();
+    let owner = std::fs::metadata(&theirs).unwrap().uid();
+    assert_eq!(
+        log_started(&theirs, b"native\0run.fen\0a secret", owner.wrapping_add(1)).unwrap_err().to_string(),
+        "it isn't yours, and a recording is its owner's alone"
+    );
+    assert_eq!(std::fs::read(&theirs).unwrap(), b"someone else's");
+    assert_eq!(std::fs::metadata(&theirs).unwrap().mode() & 0o777, 0o644);
+    // The owner's own run starts a log in it, made private first.
+    log_started(&theirs, b"native\0run.fen", owner).unwrap();
+    assert_eq!(header_of(&theirs).unwrap(), b"native\0run.fen");
+    assert_eq!(std::fs::metadata(&theirs).unwrap().mode() & 0o777, 0o600);
+    std::fs::remove_dir_all(&folder).unwrap();
+}
+
+/// A log isn't started in, or recorded into, a second name of one of the caller's own files: made
+/// at the log's path in a folder others can write to, it'd have a run empty that file. Before, the
+/// file was emptied and the recording written into it.
+#[cfg(unix)]
+#[test]
+fn a_log_is_started_only_in_a_file_with_no_other_name() {
+    let folder = recordings("other-name");
+    let kept = folder.join("kept.txt");
+    std::fs::write(&kept, b"the caller's own").unwrap();
+    let log = folder.join("run.log");
+    std::fs::hard_link(&kept, &log).unwrap();
+    assert_eq!(
+        start_log(&log, b"native\0run.fen").unwrap_err().to_string(),
+        "it has another name, and a recording is a file of its own"
+    );
+    assert_eq!(std::fs::read(&kept).unwrap(), b"the caller's own");
+    let Err(why) = recording(&log) else { panic!("recorded into a second name") };
+    assert_eq!(why.to_string(), "it has another name, and a recording is a file of its own");
+    // Once it's the file's only name, it's a log like any.
+    std::fs::remove_file(&kept).unwrap();
+    start_log(&log, b"native\0run.fen").unwrap();
+    assert!(matches!(recording(&log), Ok(Mode::Record(_))));
     std::fs::remove_dir_all(&folder).unwrap();
 }
 

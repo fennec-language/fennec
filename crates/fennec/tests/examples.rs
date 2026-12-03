@@ -36,10 +36,7 @@ fn check_errors(source: &str, shown_as: &str) -> Option<String> {
         // build, whatever its `.err` says it does when it runs (fennec#2939).
         let mut sources = fennec_syntax::Sources::new();
         sources.add(shown_as, source);
-        let refused: Vec<fennec_syntax::Diagnostic> = fennec_lint::positional_arguments(&module, &sources)
-            .into_iter()
-            .map(|lint| fennec_syntax::Diagnostic { message: lint.message().to_owned(), ..lint.diagnostic })
-            .collect();
+        let refused = fennec_lint::positional_argument_errors(&module, &sources);
         if refused.is_empty() {
             return None;
         }

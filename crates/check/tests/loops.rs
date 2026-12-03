@@ -1,7 +1,7 @@
 //! A collection can't change while a loop goes over it, in the loop's body or in anything the
 //! body calls.
 
-use crate::{helps, in_main_after, problems};
+use crate::{dedent, helps, in_main_after, problems};
 
 const TEAM: &str = "struct Team:
     names = list[str]()
@@ -142,6 +142,38 @@ fn changing_what_a_dict_holds_points_at_a_ref_over_its_items() {
         names("    for at, name in enumerate(names):\n        name = name.upper()\n"),
         ["loop with `for at, ref name in enumerate(names):` to change each item where it is"]
     );
+}
+
+/// A `_` key in `for _, ref value in x.items()` throws the key away, over a dict or a `Table`,
+/// checked as written and as it's written in to run. Before, the loop was written in with `_` as
+/// the key it reads, which stopped with an internal error.
+#[test]
+fn a_ref_over_items_can_throw_its_key_away() {
+    let program = "
+        from std.collections import Table
+
+        struct Unit:
+            health: int
+
+        def main(stdout: Stdout):
+            mut healths = {1: 3, 2: 9}
+            for _, ref health in healths.items():
+                health -= 1
+            mut units = Table[Unit]()
+            _ = units.add(Unit(health=1))
+            for _, ref unit in units.items():
+                unit.health += 1
+            stdout.print(healths, units)
+    ";
+    assert_eq!(problems(program), Vec::<String>::new());
+    let mut module = fennec_syntax::parse(&dedent(program)).unwrap();
+    let to_run: Vec<String> = fennec_check::check_to_run(&mut module)
+        .err()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|problem| problem.message)
+        .collect();
+    assert_eq!(to_run, Vec::<String>::new());
 }
 
 /// A dict's keys and a set's items are what find them, so `for ref` can't change them where they

@@ -476,6 +476,19 @@ impl Lowering<'_> {
                 self.emit(kind, span);
                 Ok(None)
             }
+            // A failure noted as raised at the place given, where lend lowering wrote a `fail`
+            // in a held block (#2720).
+            "intrinsics.raised" => {
+                let [error, Operand::Int(start), Operand::Int(end)] = values.as_slice() else {
+                    return Err("a raised failure and its place".to_owned());
+                };
+                let place = |at: &i64| u32::try_from(*at).map_err(|_| "a place past the source".to_owned());
+                let at = Span { start: place(start)?, end: place(end)? };
+                let error = self.traced(error.clone(), "error.raised", at)?;
+                let dest = dest.ok_or("a raised failure is kept")?;
+                self.emit(InstKind::Copy { dest, value: error }, span);
+                Ok(Some(dest))
+            }
             "intrinsics.abandoning" => {
                 let dest = dest.ok_or("whether it's let go is kept")?;
                 self.abandoning(dest, span)?;
@@ -675,6 +688,11 @@ impl Lowering<'_> {
         let key = owner_name(&inner).map(|owner| format!("{owner}.{name}"));
         let written =
             key.and_then(|key| self.context.signatures.get(&key)).map(|found| found.returns.clone());
+        // One the engines provide that itself gives an optional, like `dict.get`, gives that: the
+        // chain's `None` and its own are one.
+        let written = written.or_else(|| {
+            fennec_check::builtin_method_returns(&inner, name).filter(|ty| matches!(ty, Type::Optional(_)))
+        });
         let gives = match (&written, dest.map(|dest| self.local_type(dest))) {
             (Some(returns), Some(_)) => Some(returns.clone()),
             (None, Some(Type::Optional(item))) => Some(*item),
@@ -1092,8 +1110,9 @@ fn gives_a_value(ty: &Type) -> bool {
 }
 
 /// The intrinsics the IR lowers itself, rather than leave to the backend as they are.
-const LOWERED: [&str; 6] = [
+const LOWERED: [&str; 7] = [
     "intrinsics.abandoning",
+    "intrinsics.raised",
     "intrinsics.channel_receive",
     "intrinsics.launch_end",
     "intrinsics.launch",

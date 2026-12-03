@@ -2,4 +2,4 @@ def move(position: float, speed: float) -> float:
     return position + speed
 
 def main(stdout: Stdout):
-    stdout.print(move(1.5, 2))
+    stdout.print(move(1.5, speed=2))

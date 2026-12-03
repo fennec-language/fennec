@@ -1,0 +1,5 @@
+def port_of(text: str) -> int:
+    return int.parse(text)
+
+def main(stdout: Stdout):
+    stdout.print(port_of("8080"))

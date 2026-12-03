@@ -5,6 +5,10 @@
 use petgraph::algo::{astar, toposort};
 use petgraph::graph::DiGraph;
 
+// The allocator Fennec's programs use, so the two sides differ only in their own code (#2934).
+#[global_allocator]
+static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 fn main() {
     let count: i64 = 100_000;
     let mut graph = DiGraph::<i64, f64>::new();

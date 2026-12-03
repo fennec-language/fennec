@@ -538,7 +538,8 @@ impl Kits {
 /// any repository of the user's, and have it fetched into the build. `local_git_chains` lets a
 /// `file://` through for fennec-deps' own tests.
 fn walk(root: &Path, local_git_chains: bool, resolve: Resolve<'_>) -> Result<Vec<Found>, String> {
-    let mut found: Vec<(Found, String)> = Vec::new();
+    // Each kit found, with where it's from and which kit named it there.
+    let mut found: Vec<(Found, String, String)> = Vec::new();
     let mut queue: VecDeque<(Dependency, Named)> = VecDeque::new();
     let first = Named { folder: root.to_path_buf(), by: "this kit".to_owned(), from_git: false };
     follow(&first, &manifest_of(root)?, &mut queue);
@@ -553,7 +554,7 @@ fn walk(root: &Path, local_git_chains: bool, resolve: Resolve<'_>) -> Result<Vec
                     ));
                 }
                 let place = lock::shown(url, commit, folder.as_deref());
-                if seen(&found, name, &place)? {
+                if seen(&found, name, (&place, &named.by))? {
                     continue;
                 }
                 let (pin, at) = resolve(name, url, commit, folder.as_deref())?;
@@ -571,7 +572,7 @@ fn walk(root: &Path, local_git_chains: bool, resolve: Resolve<'_>) -> Result<Vec
                     format!("{} names `{name}` at {}, which isn't there: {err}", named.by, folder.display())
                 })?;
                 let place = folder.display().to_string();
-                if seen(&found, name, &place)? {
+                if seen(&found, name, (&place, &named.by))? {
                     continue;
                 }
                 (place, folder, None)
@@ -582,9 +583,9 @@ fn walk(root: &Path, local_git_chains: bool, resolve: Resolve<'_>) -> Result<Vec
         let by = format!("`{name}`");
         follow(&Named { folder: folder.clone(), by, from_git: pin.is_some() }, &manifest, &mut queue);
         let uses = manifest.dependencies.iter().map(|used| used.name.clone()).collect();
-        found.push((Found { name: name.to_owned(), folder, pin, uses }, place));
+        found.push((Found { name: name.to_owned(), folder, pin, uses }, place, named.by));
     }
-    Ok(found.into_iter().map(|(found, _)| found).collect())
+    Ok(found.into_iter().map(|(found, ..)| found).collect())
 }
 
 /// Where a kit comes from, as `kit.lock`'s `holds` lines record it beside what it holds: its
@@ -620,12 +621,13 @@ fn follow(named: &Named, manifest: &Manifest, queue: &mut VecDeque<(Dependency, 
     }
 }
 
-/// Whether a kit named `name` was found already, from `place`. One from elsewhere is an error.
-fn seen(found: &[(Found, String)], name: &str, place: &str) -> Result<bool, String> {
-    match found.iter().find(|(found, _)| found.name == name) {
-        Some((_, had)) if had == place => Ok(true),
-        Some((_, had)) => Err(format!(
-            "two kits are named `{name}`: one from {had}, and one from {place}; a kit's dependencies can have only one kit of a name"
+/// Whether a kit named `name` was found already, from `place`, which the kit `by` names it from.
+/// One from elsewhere is an error, saying which kit names each (#3004).
+fn seen(found: &[(Found, String, String)], name: &str, (place, by): (&str, &str)) -> Result<bool, String> {
+    match found.iter().find(|(found, ..)| found.name == name) {
+        Some((_, had, _)) if had == place => Ok(true),
+        Some((_, had, had_by)) => Err(format!(
+            "two kits are named `{name}`: {had_by} names one from {had}, and {by} names one from {place}; a kit's dependencies can have only one kit of a name"
         )),
         None => Ok(false),
     }

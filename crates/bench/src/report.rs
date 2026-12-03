@@ -36,6 +36,9 @@ pub(crate) struct Result {
     pub(crate) target: Option<Target>,
     /// The target's instructions from a twin with no overflow checks, for reference only.
     pub(crate) unchecked: Option<u64>,
+    /// The target's instructions from a twin on the system's allocator, not mimalloc, for
+    /// reference only (#2934).
+    pub(crate) system: Option<u64>,
     /// How many places in its compiled code aren't native.
     pub(crate) not_native: Option<usize>,
 }
@@ -44,6 +47,11 @@ impl Result {
     /// Its speed against a twin with no overflow checks, which isn't the same work.
     fn speed_unchecked(&self) -> Option<f64> {
         Some(as_f64(self.unchecked?) / as_f64(self.work_instructions()?).max(1.0))
+    }
+
+    /// Its speed against a twin on the system's allocator, which Rust has unless it's given another.
+    fn speed_system(&self) -> Option<f64> {
+        Some(as_f64(self.system?) / as_f64(self.work_instructions()?).max(1.0))
     }
 
     /// The instructions the kernel's work takes, without reaching `main`.
@@ -142,9 +150,9 @@ fn or_dash(value: Option<String>) -> String {
 /// The results as a Markdown table.
 pub(crate) fn table(results: &[Result]) -> String {
     let mut lines = vec![
-        "| Kernel | Startup | Startup instructions | Work | Target time | % by time | Work instructions | Target instructions | % of target | Floor (80%) | Not native | Previous commit | Instructions vs previous | % without overflow checks, for reference only |"
+        "| Kernel | Startup | Startup instructions | Work | Target time | % by time | Work instructions | Target instructions | % of target | Floor (80%) | Not native | Previous commit | Instructions vs previous | % without overflow checks, for reference only | % against a twin on the system's allocator, for reference only |"
             .to_owned(),
-        "|---|---:|---:|---:|---:|---:|---:|---:|---:|---|---:|---:|---:|---:|".to_owned(),
+        "|---|---:|---:|---:|---:|---:|---:|---:|---:|---|---:|---:|---:|---:|---:|".to_owned(),
     ];
     for result in results {
         let floor = match (result.speed(), result.target.as_ref().is_some_and(|target| target.enforced)) {
@@ -160,7 +168,7 @@ pub(crate) fn table(results: &[Result]) -> String {
         };
         let extra = result.extra_instructions().map(|extra| format!("{:+.1}%", extra * 100.0));
         lines.push(format!(
-            "| {} | {} | {} | {} | {} | {} | {} | {} | {} | {floor} | {} | {previous} | {} | {} |",
+            "| {} | {} | {} | {} | {} | {} | {} | {} | {} | {floor} | {} | {previous} | {} | {} | {} |",
             result.kernel,
             millis(result.startup),
             or_dash(result.startup_instructions.map(millions)),
@@ -173,6 +181,7 @@ pub(crate) fn table(results: &[Result]) -> String {
             or_dash(result.not_native.map(|count| count.to_string())),
             or_dash(extra),
             or_dash(result.speed_unchecked().map(percent)),
+            or_dash(result.speed_system().map(percent)),
         ));
     }
     lines.join("\n") + "\n"
@@ -284,6 +293,13 @@ mod tests {
     }
 
     #[test]
+    fn the_system_allocator_percentage_is_against_its_own_twin() {
+        let result = Result { system: Some(3_000_000), ..counted(2_000_000, 1_000_000, false) };
+        assert_eq!(result.speed_system(), Some(1.5));
+        assert_eq!(counted(2_000_000, 1_000_000, false).speed_system(), None);
+    }
+
+    #[test]
     fn the_table_tells_startup_and_work_apart_and_never_names_a_language() {
         let mut partly = Result {
             total: Duration::from_millis(30),
@@ -299,9 +315,9 @@ mod tests {
         assert_eq!(
             rows,
             [
-                "| k | 10.0 ms | 0.0 M | 20.0 ms | 0.0 ms | - | 2.0 M | 1.0 M | 50% | not yet | - | 40.0 ms (-25%) | +0.0% | - |",
-                "| k | 0.0 ms | 0.0 M | 0.0 ms | 0.0 ms | - | 1.0 M | 0.9 M | 90% | met, enforced | - | - | - | - |",
-                "| k | 0.0 ms | - | 5.0 ms | - | - | - | - | - | - | - | - | - | - |",
+                "| k | 10.0 ms | 0.0 M | 20.0 ms | 0.0 ms | - | 2.0 M | 1.0 M | 50% | not yet | - | 40.0 ms (-25%) | +0.0% | - | - |",
+                "| k | 0.0 ms | 0.0 M | 0.0 ms | 0.0 ms | - | 1.0 M | 0.9 M | 90% | met, enforced | - | - | - | - | - |",
+                "| k | 0.0 ms | - | 5.0 ms | - | - | - | - | - | - | - | - | - | - | - |",
             ]
         );
     }

@@ -548,10 +548,21 @@ pub(crate) fn look() {
     }
     let Some(notes) = proven(before) else { return };
     // A task that crashed, with its block's end still to say so, leaves its launcher waiting on it
-    // here: its launcher's waits are cut short instead, and its block ends in `Crashed`.
+    // here: its launcher's waits are cut short instead, and its block ends in `Crashed`. Two
+    // threads can prove the same deadlock at once, as a worker going to sleep and `main` about to
+    // wait: the second finds the crash already cut for and would report, before what was woken has
+    // run. The counts as they were proven say which deadlock it was, as a woken wait moves them.
     #[cfg(any(test, feature = "threads"))]
-    if super::threads::Launcher::backstop() {
-        return;
+    {
+        static CUT_AT: Mutex<Option<Counts>> = Mutex::new(None);
+        let mut cut_at = CUT_AT.lock().unwrap_or_else(PoisonError::into_inner);
+        if super::threads::Launcher::backstop() {
+            *cut_at = Some(before);
+            return;
+        }
+        if *cut_at == Some(before) {
+            return;
+        }
     }
     report(&notes);
 }

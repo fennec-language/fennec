@@ -4292,6 +4292,77 @@ fn a_hub_on_another_worker_writes_to_every_members_connection() -> std::io::Resu
     Ok(())
 }
 
+/// A server whose rounds each write through a task of their own, as a chat's do: each line a
+/// client sends comes back to it through its writer task, while its round reads the next.
+const WRITER_TASK_PER_CONNECTION: &str = r#"from std.concurrent import Closed, Crashed, Inbox
+from std.net import Connection, NetError
+
+## Writes each line it's sent to its connection.
+def deliver(inbox: Inbox[str], conn: Connection) fails NetError:
+    for line in inbox:
+        conn.write(line)?
+    return
+
+## A round: each line its client sends goes back through the round's writer task.
+def attend(conn: Connection) fails NetError | Closed | Crashed:
+    with launch((inbox) => deliver(inbox, conn)?, inbox_size=64)? as mailbox:
+        for line in conn.lines()?:
+            mailbox.send(f"{line}\n")?
+    return
+
+def main(net: Net, stdout: Stdout, stderr: Stderr) fails NetError | IoError:
+    with net.listen(0)? as server:
+        stdout.print(server.port)
+        for conn in parallel(server):
+            attend(conn) except why:
+                stderr.write_line(f"{why}")?
+    return
+"#;
+
+/// As many clients as the server has workers each send 4 MB and never read what comes back, so
+/// each one's writer task waits on it, and another client is still answered at once, on 1 worker
+/// and on 2. Such a write parked only when no other wait on its connection had, and its round was
+/// waiting to read, so it blocked its worker's thread, and every task there, until its client read:
+/// the server answered no one else.
+#[test]
+fn writer_tasks_waiting_on_clients_that_never_read_leave_their_workers_to_the_rest() -> std::io::Result<()> {
+    use std::io::{BufRead as _, Write as _};
+    if !ready() || !crate::executables::threads_runtime_built() {
+        return Ok(());
+    }
+    let dir = folder("writer-tasks")?;
+    let executable = built_in(&dir, "writers", WRITER_TASK_PER_CONNECTION)?;
+    let line = [vec![b'y'; 500_000], b"\n".to_vec()].concat();
+    for threads in ["1", "2"] {
+        let mut server = Running(
+            Command::new(&executable)
+                .env("FENNEC_THREADS", threads)
+                .stdout(std::process::Stdio::piped())
+                .spawn()?,
+        );
+        let port: u16 = server.first_line()?.trim().parse().map_err(|_| std::io::ErrorKind::InvalidData)?;
+        let mut never_reading = Vec::new();
+        for _ in 0..threads.parse().unwrap_or(1) {
+            let mut client = std::net::TcpStream::connect(("127.0.0.1", port))?;
+            client.set_write_timeout(Some(std::time::Duration::from_secs(20)))?;
+            for _ in 0..8 {
+                client.write_all(&line)?;
+            }
+            never_reading.push(client);
+        }
+        // Their answers fill what the sockets hold well within this, and their writer tasks wait.
+        std::thread::sleep(std::time::Duration::from_secs(1));
+        let mut other = std::net::TcpStream::connect(("127.0.0.1", port))?;
+        other.set_read_timeout(Some(std::time::Duration::from_secs(20)))?;
+        other.write_all(b"hello\n")?;
+        let mut said = String::new();
+        std::io::BufReader::new(&other).read_line(&mut said)?;
+        assert_eq!(said, "hello\n", "on {threads} threads");
+        drop(never_reading);
+    }
+    std::fs::remove_dir_all(&dir)
+}
+
 /// On one thread, a handler only computing, given to `serve` by name or kept in a `Router`, still
 /// lets another request be answered: it reaches its round as a value, not by a call, and once never
 /// counted its loops' turns, so it held the thread until it finished.

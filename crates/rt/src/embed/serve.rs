@@ -115,6 +115,9 @@ thread_local! {
     /// process ran out of files: each one's read ends, as at the end of what was sent, and each
     /// one's write fails as closed.
     static ENDED_IDLE: RefCell<HashSet<usize>> = RefCell::new(HashSet::new());
+    /// Whether the wait that just ended on this worker, parked on a copy of its connection's socket,
+    /// was one of those ended: under the copy's token, not the connection's (`Conn::ended_idle`).
+    static ENDED_ON_A_COPY: Cell<bool> = const { Cell::new(false) };
     /// When the task running on this worker was last resumed.
     static SLICE: Cell<Option<Instant>> = const { Cell::new(None) };
     /// The task this worker is running, for a server it starts to know where it was started.
@@ -279,11 +282,11 @@ pub struct Conn {
     /// through part of it for a newline looks again from the start once another has taken some.
     taken: AtomicU64,
     /// The registry of the worker whose poll it's registered with, when it is. Only a task on that
-    /// worker parks on it: a wait on another thread blocks it, moving the socket off that poll and
-    /// back as a second wait there does.
+    /// worker parks on it: a task on another worker parks on a copy of it (`park_on_its_copy`), and
+    /// a wait outside any task blocks its thread, moving the socket off that poll and back.
     home: Option<Arc<Registry>>,
-    /// Whether a task is parked on it. The poll knows one task for each socket, so a second waits
-    /// blocking its thread.
+    /// Whether a task is parked on it. The poll knows one task for each socket, so a second, as a
+    /// task writing to it while its round waits to read, parks on a copy of it.
     parked: AtomicBool,
     /// Held by a wait that blocks its thread while it has the socket off its worker's poll, so two
     /// such waits, on two threads, take turns at it.
@@ -436,6 +439,11 @@ impl Conn {
     /// Whether it was ended to make room for another connection, as it waited for a next message or
     /// for room to write. Nearly always none has been, which is looked at first.
     fn ended_idle(&self) -> bool {
+        // A wait on a copy of it was ended under the copy's token, which the wait looked for.
+        if ENDED_ON_A_COPY.take() {
+            self.made_room.store(true, Ordering::Relaxed);
+            return true;
+        }
         let ended = !ENDED_IDLE.with_borrow(HashSet::is_empty)
             && self.is_home()
             && ENDED_IDLE.with_borrow_mut(|ended| ended.remove(&self.token.0));
@@ -848,6 +856,7 @@ impl Conn {
         }
         // What a task has printed comes out before it waits, however long that is.
         super::write_kept_output();
+        ENDED_ON_A_COPY.set(false);
         let waited =
             if self.is_home() && !super::state_is_borrowed() && !self.parked.swap(true, Ordering::Acquire) {
                 parking(interest, until.deadline, None);
@@ -868,6 +877,8 @@ impl Conn {
                     Some(Wake::Ready(_)) => Waited::Ready,
                     None => self.block(interest, until, call)?,
                 }
+            } else if can_park() {
+                self.park_on_its_copy(interest, until)
             } else {
                 self.block(interest, until, call)?
             };
@@ -875,6 +886,35 @@ impl Conn {
             Waited::Ready => Ok(()),
             Waited::TimedOut => Err(Failure::TimedOut(until.timeout.unwrap_or_default())),
             Waited::Cancelled => Err(Failure::Cancelled),
+        }
+    }
+
+    /// Parks this task on a copy of the socket, in its own worker's poll, under a token of its own:
+    /// for a task that can park, when another task is parked on the socket itself, or this one is
+    /// on another worker. A task that writes a connection's answers while its round waits to read,
+    /// as a chat's writer task does, blocked its worker's thread here, and every task there with it,
+    /// for as long as its client didn't read: as many such clients as workers froze the server.
+    /// Its client holding it up, it's ended to make room as a wait on the socket itself is, under
+    /// the copy's token (`ENDED_ON_A_COPY`).
+    fn park_on_its_copy(&self, interest: Interest, until: Until) -> Waited {
+        let token = next_token();
+        let copy = || {
+            let stream = locked(&self.stream);
+            #[cfg(unix)]
+            let copied =
+                std::os::fd::AsFd::as_fd(&*stream).try_clone_to_owned().map(std::net::TcpStream::from);
+            #[cfg(windows)]
+            let copied = std::os::windows::io::AsSocket::as_socket(&*stream)
+                .try_clone_to_owned()
+                .map(std::net::TcpStream::from);
+            copied.ok().map(|copy| Box::new(TcpStream::from_std(copy)) as PollCopy)
+        };
+        let parked = park_on_a_copy(token, copy, interest, until.deadline);
+        ENDED_ON_A_COPY.set(ENDED_IDLE.with_borrow_mut(|ended| ended.remove(&token.0)));
+        match parked {
+            Parked::Ready => Waited::Ready,
+            Parked::TimedOut => Waited::TimedOut,
+            Parked::Cancelled => Waited::Cancelled,
         }
     }
 

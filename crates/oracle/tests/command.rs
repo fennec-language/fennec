@@ -101,6 +101,25 @@ fn a_program_past_a_budget_is_said_so_not_as_one_not_modeled() {
     assert_eq!(verdict, "past its budget: ran too long: calls nested too deeply\n");
 }
 
+/// A program that holds more and more text, as one made to run out of memory does, is past the
+/// oracle's budget at a gigabyte, rather than taking the machine's memory. Run in a process of its
+/// own, so no other test's text counts.
+#[test]
+fn a_program_holding_too_much_text_is_past_a_budget() {
+    let (code, said, verdict) = verdict_of(
+        "memory",
+        "def main(stdout: Stdout):\n    \
+         mut held: list[str] = []\n    \
+         chunk = \"fennec \" * 149796\n    \
+         for round in range(1000000):\n        \
+         held.append(chunk + str(round))\n    \
+         stdout.print(len(held))\n",
+    )
+    .unwrap();
+    assert_eq!(code, Some(3), "{said}");
+    assert_eq!(verdict, "past its budget: held too much: more than a gigabyte of text\n");
+}
+
 #[test]
 fn a_file_left_from_another_run_is_refused_before_this_one_runs() {
     let folder = Folder::new("left").unwrap();

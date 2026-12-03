@@ -726,7 +726,8 @@ impl Interp {
                     _ => return unsupported("`expect` with a reason that isn't written out"),
                 };
                 let shown = self.repr(&error)?;
-                crash(format!("{reason}: {shown}"), expr.span)
+                let said = format!("this was expected to succeed ({reason}), but it failed: {shown}");
+                crash(super::show::noted(said, &error), expr.span)
             }
             Err(other) => Err(other),
         }
@@ -940,7 +941,7 @@ impl Interp {
         // Letting go of a generator partway, its cleanup failing, stops the program where the
         // function ends, as compiled code's free does, unless it's stopped already.
         if !matches!(ran, Err(Flow::Crash(..) | Flow::Unsupported(_))) {
-            self.came_of_letting_go(came, span)?;
+            self.came_of_letting_go(came)?;
         }
         match ran {
             Ok(()) => Ok(Value::Unit),
@@ -1102,6 +1103,36 @@ impl Interp {
             return crash(format!("this breaks the `where` rule on `{}.{broken}`", instance.ty), span);
         }
         Ok(Value::Instance(Held::new(instance)))
+    }
+
+    /// What a load says of a value read that breaks its type's `where` rule, as the
+    /// `def deserialize` the checker writes says it (fennec#2917): which field, what was read,
+    /// and what the rule asks, as "Unit.health is -1, which breaks its `where` rule `health >= 0`".
+    pub(crate) fn broken_rule_words(
+        &mut self,
+        instance: &crate::value::Instance,
+        named: &str,
+    ) -> Run<Option<String>> {
+        let Some(broken) = self.broken_rule(instance)? else { return Ok(None) };
+        let field = self
+            .program
+            .types
+            .get(instance.ty.as_str())
+            .and_then(|declared| declared.def.fields.iter().find(|field| field.name == broken));
+        let Some(field) = field else { return Ok(Some(format!("{named}.{broken} breaks its `where` rule"))) };
+        let asks = field.rule.as_ref().and_then(Expr::shown).map(|rule| format!(" `{rule}`"));
+        let asks = asks.unwrap_or_default();
+        let value = instance.fields.iter().find(|(name, _)| *name == broken).map(|(_, value)| value.clone());
+        match (fennec_check::rule_value_shown(field), value) {
+            (Some(text), Some(value)) => {
+                let quote = if text { "\"" } else { "" };
+                let shown = self.display(&value)?;
+                Ok(Some(format!(
+                    "{named}.{broken} is {quote}{shown}{quote}, which breaks its `where` rule{asks}"
+                )))
+            }
+            _ => Ok(Some(format!("{named}.{broken} breaks its `where` rule{asks}"))),
+        }
     }
 
     /// The first field whose `where` rule a struct breaks, if any.

@@ -424,7 +424,7 @@ fn test_fails_when_a_test_fails() {
 /// and whether the loop was split to an item a range or left whole.
 #[test]
 fn what_tasks_and_parallel_bodies_print_is_captured_by_their_test() {
-    if !crate::executables::threads_runtime_built() {
+    if !crate::llvm::ready_with_threads() {
         return;
     }
     for threads in ["1", "4", "16"] {
@@ -455,7 +455,7 @@ fn what_tasks_and_parallel_bodies_print_is_captured_by_their_test() {
 /// it couldn't find it, and stopped.
 #[test]
 fn a_constant_a_test_s_task_reads_first_is_found_by_the_test() {
-    if !crate::executables::threads_runtime_built() {
+    if !crate::llvm::ready_with_threads() {
         return;
     }
     for threads in ["1", "4", "16"] {
@@ -481,7 +481,7 @@ fn a_constant_a_test_s_task_reads_first_is_found_by_the_test() {
 /// each nearly always catch it.
 #[test]
 fn every_line_a_test_and_its_tasks_print_reaches_it_whole() {
-    if !crate::executables::threads_runtime_built() {
+    if !crate::llvm::ready_with_threads() {
         return;
     }
     for threads in ["1", "4"] {

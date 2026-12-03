@@ -1677,8 +1677,10 @@ impl Checker {
         for at in 0..self.diagnostics.len() {
             let Some(diagnostic) = self.diagnostics.get(at) else { continue };
             let message = diagnostic.message.as_str();
-            let unhandled =
-                message == crate::messages::UNHANDLED_RESULT || message == crate::messages::UNHANDLED;
+            let unhandled = message == crate::messages::UNHANDLED_RESULT
+                || message == crate::messages::UNHANDLED
+                || message.ends_with(crate::messages::UNHANDLED_GIVEN)
+                || message.ends_with(crate::messages::RETURNED_WITHOUT_FAILS);
             let span = diagnostic.span;
             if !unhandled || !diagnostic.fixes.is_empty() || span.in_prelude() {
                 continue;

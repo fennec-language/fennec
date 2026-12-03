@@ -1,0 +1,7 @@
+error: `width` and `height` both take `int`, so swapping them would still compile: name it, as `height=`
+ --> examples/errors/positional_arguments.fen:5:26
+  |
+5 |     stdout.print(area(3, 4))
+  |                          ^
+  |
+  = help: an argument named at the call shows which parameter it's for, so a swap can't hide

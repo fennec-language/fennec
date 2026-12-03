@@ -43,10 +43,12 @@ permissions:
 # commit before it. Anything else, like a scheduled run, a merge group or a run for
 # `staging.yml`, gets a group of its own, since sharing one would drop some that are needed.
 # Called by `ci-macos.yml`, `github.workflow` is that one's name, so its runs on main have a group
-# apart from these, and never wait on them.
+# apart from these, and never wait on them. A run by hand on a branch other than main is cancelled
+# by a newer one on that branch for the same platforms, as a pull request's is, so an older
+# commit's jobs don't hold runners main's run is waiting for.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.ref == 'refs/heads/main' && github.event_name == 'push' && 'main' || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.ref == 'refs/heads/main' && github.event_name == 'push' && 'main' || github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main' && format('by-hand-{0}-{1}', github.ref, inputs.platforms) || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main' }}
 
 env:
   CARGO_TERM_COLOR: always
@@ -564,9 +566,13 @@ jobs:
     # A measurement rather than a check, and the slowest job. So it runs in the scheduled run every
     # four hours, and by hand, rather than holding up every push to main. A limit too short cuts
     # each run off before its cache is saved, so the next starts cold and is cut off sooner still.
-    # Its step took 29 to 54 minutes until 2026-11-25, as fast or slow as the runner was, and 62 on
-    # 2026-11-29 (run 46322231894): since #2572 the fuzzer's tests build the programs they write,
-    # where before they built nothing. So the step has 80 minutes, and the job 90.
+    # Its step took 29 to 54 minutes until 2026-11-25, as fast or slow as the runner was. Then
+    # tests that build programs natively, which the test jobs run, came to build them here too:
+    # since #2572 the fuzzer's tests build what they write, and since #2997 the tour's samples run.
+    # The step took 62 minutes on 2026-11-29 and was cut off at 80 on 2026-12-02. Now
+    # `FENNEC_COVERAGE` passes every such build over, as a test passes over one where LLVM isn't
+    # here, and the step is held to a time of its own below its limits, so the next thing to slow
+    # it is a red run that says what, not a run cut off. The step has 80 minutes, and the job 90.
     if: >-
       needs.changes.outputs.docs_only != 'true'
       && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
@@ -577,12 +583,54 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
+      - uses: taiki-e/install-action@75a7c0f87bd666af3cdb75c5b9e9d03ab6044e6f # v2.90.6
         with:
           tool: cargo-llvm-cov@0.9.1
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      # Which machine it got, since GitHub's come in different speeds: the step's time below means
+      # something only beside it.
+      - name: Say the machine
+        shell: bash
+        run: .github/scripts/machine.sh
+      # A test that runs a program links the runtime library beside `fennec`, here the one coverage
+      # builds in a target folder of its own, so it's built first, as the test jobs build theirs,
+      # and without coverage's counters, which nothing a program links could write. Built by the
+      # first test to want it, it was built in the middle of the run, with every other test
+      # wanting the machine: that took the tour's test from 1.2 minutes to 9. The library with
+      # threads too, which a program with `parallel` or `launch` takes.
+      #
+      # `cargo llvm-cov` cleans its folder of the workspace's builds first, which would take the
+      # plain library copied here, so it's cleaned here, before the copy, and measures with
+      # `--no-clean`. Cargo cleans only a folder whose `CACHEDIR.TAG` says it's Cargo's, a tag it
+      # writes only in a folder it makes itself, so the tag is written first, as Cargo writes it:
+      # without it, in a folder made here or restored from a cache without it, the clean is
+      # refused, as a warning, and old test binaries are measured beside the new.
+      - name: Build the runtime libraries
+        shell: bash
+        run: |
+          mkdir -p target/llvm-cov-target
+          printf 'Signature: 8a477f597d28d172789f06886806bc55\n' > target/llvm-cov-target/CACHEDIR.TAG
+          cargo llvm-cov clean --workspace
+          mkdir -p target/llvm-cov-target/debug
+          for features in plain threads; do
+            name=fennec_runtime
+            extra=()
+            if [ "$features" != plain ]; then
+              name+="_$features"
+              extra=(--features "$features")
+            fi
+            cargo build --locked -p fennec-runtime "${extra[@]}" --target-dir "target/runtime-$features"
+            cp "target/runtime-$features/debug/libfennec_runtime.a" "target/llvm-cov-target/debug/lib$name.a"
+          done
       # `tee` would hide a failing test without `pipefail`, which `shell: bash` turns on. The
-      # tests that mostly link programs, rather than run the compiler, are the test jobs' to run.
+      # tests that mostly link programs, rather than run the compiler, are the test jobs' to run:
+      # the modules skipped here, and every build a test makes only where LLVM is here, which
+      # `FENNEC_COVERAGE` passes over, a line each in the file it names. The test jobs build each
+      # of those with `FENNEC_EXPECT_LLVM` set, as `coverage-passes-over.sh` checks. Cargo's own
+      # lines, as which test binary it's running, are kept with the second each came, so how long
+      # each binary took can be said. The step ends only once they're all written: the loop that
+      # writes them holds `tee`'s pipe as its stdout, so `tee` ends only after it does, and bash
+      # waits for `tee`. (`wait` couldn't: the loop belongs to the pipeline's first command.)
       #
       # A step that runs out of time fails, red, where a job that does is cancelled, grey, saying
       # nothing: so this step's limit is under the job's, and the step after it says where it was,
@@ -590,9 +638,12 @@ jobs:
       - name: Measure coverage
         shell: bash
         timeout-minutes: 80
+        env:
+          FENNEC_COVERAGE: ${{ runner.temp }}/passed-over.txt
         run: |
-          cargo llvm-cov --locked --summary-only -- --skip llvm:: --skip executables:: --skip parallel:: --skip replay:: --skip live:: \
-            2> >(tee coverage-said.txt >&2) | tee coverage.txt
+          cargo llvm-cov --locked --no-clean --summary-only -- --skip llvm:: --skip executables:: --skip parallel:: --skip replay:: --skip live:: \
+            2> >(while IFS= read -r line || [ -n "$line" ]; do printf '%(%s)T %s\n' -1 "$line" >> coverage-said.txt; printf '%s\n' "$line" >&2; done) | tee coverage.txt
+          echo "$SECONDS" > "$RUNNER_TEMP/coverage-seconds.txt"
       - name: Say where coverage stopped
         if: failure()
         shell: bash
@@ -614,6 +665,15 @@ jobs:
             cat coverage.txt
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+      # Held to 60 minutes, so a step that comes to take longer fails, naming its slowest test
+      # binaries and tests, well before the 80-minute limit cuts it off saying nothing. It took 42
+      # on 2026-12-03 (run 47042793099), and the same work has taken up to 40% longer on a slow
+      # runner. First it says how many builds `FENNEC_COVERAGE` passed over, and for which tests.
+      - name: Hold coverage to its time, and say what it passed over
+        shell: bash
+        run: |
+          .github/scripts/coverage-time.sh 60 "$RUNNER_TEMP/coverage-seconds.txt" "$RUNNER_TEMP/passed-over.txt" \
+            coverage-said.txt coverage.txt
 
   # Every example and kit built for a heap audit and run under it: as each ends, every live
   # block's count of owners is checked against the holders actually found for it, and that
@@ -669,7 +729,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
+      - uses: taiki-e/install-action@75a7c0f87bd666af3cdb75c5b9e9d03ab6044e6f # v2.90.6
         with:
           tool: cargo-deny@0.20.2
       - run: cargo deny --locked check
@@ -714,7 +774,7 @@ jobs:
           persist-credentials: false
       - name: actionlint
         run: docker run --rm -v "$PWD:/repo" --workdir /repo rhysd/actionlint:1.7.12 -color
-      - uses: taiki-e/install-action@cfdb7ed4ccc7c7dce37759eae89dc5674b469b39 # v2.90.3
+      - uses: taiki-e/install-action@75a7c0f87bd666af3cdb75c5b9e9d03ab6044e6f # v2.90.6
         with:
           tool: zizmor@1.31.1
       - name: zizmor
@@ -727,8 +787,16 @@ jobs:
         run: .github/scripts/test-check-pipefail.sh
       - name: CI passed waits on every job
         run: .github/scripts/ok-needs.sh
+      - name: Every build coverage passes over is made in a test job with LLVM expected
+        run: .github/scripts/coverage-passes-over.sh
+      - name: The check of what coverage passes over, on workflows made wrong for it
+        run: .github/scripts/test-coverage-passes-over.sh
+      - name: Holding coverage to its time and saying what it passed over, on a step's files
+        run: .github/scripts/test-coverage-time.sh
       - name: Floors hold each nightly step to the least it does
         run: .github/scripts/test-floor.sh
+      - name: Holding the tests' programs to the oracle, with an oracle standing in
+        run: .github/scripts/test-oracle-programs.sh
       - name: A canary passes only when its step went red and kept what it found
         run: .github/scripts/test-canary.sh
       - name: The landing hook and helper, on a throwaway repository
@@ -745,6 +813,8 @@ jobs:
         run: .github/scripts/test-fetch.sh
       - name: One gate a worktree, a second refused at once, on a throwaway repository
         run: .github/scripts/test-gate-lock.sh
+      - name: Runtime libraries from other source, missing a .llvm. name, or missing, refused before the tests, on ones made with cc
+        run: .github/scripts/test-runtimes-current.sh
       - name: Telling flakes from failures main fixed, on a throwaway repository
         run: .github/scripts/test-flakes.sh
       - name: Saying plainly a job never got a runner, against a GitHub answering from files
@@ -1036,15 +1106,27 @@ jobs:
   # The LLVM tests with every program they build instrumented by AddressSanitizer, so touching
   # memory a program doesn't own stops its test. Native blocks, the ones generated code makes
   # and frees itself outside the runtime's table, go through the system's allocator here, which
-  # the sanitizer watches, so one used after it's freed, or freed twice, is caught. The runtime
-  # library isn't instrumented here, since the tests build their own; the `asan` job covers it.
+  # the sanitizer watches, so one used after it's freed, or freed twice, is caught. So do the
+  # blocks of the runtime's table: each runtime library the tests link is built with ASan and
+  # `sanitize`, as the `asan` job's is, so a block the table frees is given back for the
+  # sanitizer to watch, rather than kept for reuse where it can't see it, and the runtime's own
+  # reads are checked too. Without it, compiled code reading a table block after it was freed
+  # read the kept block, and passed (fennec#2752).
+  #
+  # In two halves, each with every other LLVM test: in one job, with the runtimes instrumented, the
+  # tests took 29 minutes of its 40.
   llvm-asan:
-    name: LLVM tests under AddressSanitizer
+    name: LLVM tests under AddressSanitizer (${{ matrix.half }} of 2)
     needs: changes
     if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.platforms != 'macos' && needs.changes.outputs.covered != 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        half: [1, 2]
     runs-on: ubuntu-latest
     timeout-minutes: 40
     env:
+      NIGHTLY: nightly-2026-10-15
       FENNEC_EXPECT_LLVM: 1
       FENNEC_SANITIZE: address
       ASAN_OPTIONS: detect_leaks=0:exitcode=86
@@ -1052,19 +1134,54 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-      - name: Build the runtime libraries
+      - name: Install the nightly compiler AddressSanitizer needs
         run: |
-          cargo build --locked -p fennec-runtime
-          # With the two audited ones, which tests of a program built for an audit link, so none
-          # builds them in the middle of the run (see the test job).
-          for features in threads audit threads,audit; do
-            dir="target/${features//,/-}"
-            name="fennec_runtime_${features//,/_}"
-            cargo build --locked -p fennec-runtime --features "$features" --target-dir "$dir"
-            cp "$dir/debug/libfennec_runtime.a" "target/debug/lib$name.a"
+          rustup toolchain install "$NIGHTLY" --profile minimal --component rust-src
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Build the tests
+        run: cargo test --locked -p fennec --test fennec --no-run
+      # Each runtime library beside the tests' `fennec`, built with ASan and `sanitize`, and those
+      # with threads with `asan-fibers` too: the plain one, the one with threads, and the two audited ones, which tests of a program built for an
+      # audit link. A library from this source is kept by the tests rather than built again
+      # (`runtime_built` in the tests), so these are the ones every test links.
+      - name: Build the runtime libraries with AddressSanitizer
+        run: |
+          for kind in plain threads audit threads,audit; do
+            dir="target/asan-${kind//,/-}"
+            features=sanitize
+            name=fennec_runtime
+            if [ "$kind" != plain ]; then
+              features="$kind,sanitize"
+              name="fennec_runtime_${kind//,/_}"
+            fi
+            # A runtime with threads switches stacks for its tasks, so ASan is told of each switch.
+            case "$kind" in threads*) features="$features,asan-fibers" ;; esac
+            RUSTFLAGS=-Zsanitizer=address cargo "+$NIGHTLY" build --locked -p fennec-runtime \
+              --features "$features" -Zbuild-std --target x86_64-unknown-linux-gnu --target-dir "$dir"
+            cp "$dir/x86_64-unknown-linux-gnu/debug/libfennec_runtime.a" "target/debug/lib$name.a"
           done
-      - run: cargo test --locked -p fennec --test fennec 'llvm::'
+          # Each has the sanitizer's checks in it, so none is the plain library linked unchecked.
+          for library in target/debug/libfennec_runtime*.a; do
+            nm "$library" > symbols.txt 2> /dev/null || true
+            grep -q __asan_report_load symbols.txt || { echo "::error::$library has no AddressSanitizer checks"; exit 1; }
+          done
+      # The half's tests: every other one of the LLVM tests, in the order they're listed, from the
+      # first or the second.
+      - name: Run this half of the LLVM tests
+        env:
+          HALF: ${{ matrix.half }}
+        run: |
+          cargo test --locked -p fennec --test fennec -- --list 'llvm::' > listed.txt
+          half=()
+          at=0
+          while read -r line; do
+            case "$line" in *': test') ;; *) continue ;; esac
+            at=$((at + 1))
+            if [ $((at % 2)) = $((HALF % 2)) ]; then half+=("${line%: test}"); fi
+          done < listed.txt
+          [ "${#half[@]}" -gt 0 ] || { echo "::error::no LLVM tests listed for this half"; cat listed.txt; exit 1; }
+          echo "${#half[@]} of the $at LLVM tests"
+          cargo test --locked -p fennec --test fennec -- --exact "${half[@]}"
 
   # Every example and kernel builds natively, links against the runtime, and prints what it
   # should, on one thread and on several.

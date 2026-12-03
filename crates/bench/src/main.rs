@@ -57,7 +57,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use kernels::Kernel;
-use measure::{Counter, Overflow, time_together};
+use measure::{Allocator, Counter, Overflow, time_together};
 use report::Result;
 use targets::{Target, Targets};
 
@@ -296,9 +296,10 @@ fn pin(options: &Options) -> std::result::Result<(), String> {
     let before = targets::read(&path)?;
     let mut pinned = Targets::new();
     let mut unchecked = Targets::new();
+    let mut system = Targets::new();
     for kernel in &kernels {
         eprintln!("pinning {}", kernel.name);
-        let twin = kernel.twin(&options.fennec, &out_dir, Overflow::Checked)?;
+        let twin = kernel.twin(&options.fennec, &out_dir, (Overflow::Checked, Allocator::Mimalloc))?;
         let printed = time_together(&[twin, kernel.built(&options.fennec, &out_dir, "ours")?], 1)?;
         let [twin_timing, ours] = printed.as_slice() else { return Err("nothing was run".to_owned()) };
         if kernel.output_hash(&ours.output) != kernels::hash(&twin_timing.output) {
@@ -307,7 +308,7 @@ fn pin(options: &Options) -> std::result::Result<(), String> {
                 kernel.name, ours.output, twin_timing.output
             ));
         }
-        let twin = kernel.twin(&options.fennec, &out_dir, Overflow::Checked)?;
+        let twin = kernel.twin(&options.fennec, &out_dir, (Overflow::Checked, Allocator::Mimalloc))?;
         let instructions = counter.count(&twin).ok_or_else(|| format!("couldn't count {}", kernel.name))?;
         let timed = time_together(&[twin], PIN_RUNS)?;
         let micros =
@@ -315,21 +316,26 @@ fn pin(options: &Options) -> std::result::Result<(), String> {
         let enforced = before.get(&kernel.name).is_some_and(|target| target.enforced);
         let output = kernel.output_hash(&ours.output);
         let source = kernel.source_hash()?;
-        let plain = kernel.twin(&options.fennec, &out_dir, Overflow::Unchecked)?;
-        let plain = counter.count(&plain).ok_or_else(|| format!("couldn't count {}", kernel.name))?;
-        let reference = Target {
-            instructions: plain,
-            micros: 0,
-            output: output.clone(),
-            source: source.clone(),
-            enforced: false,
+        let reference = |(checks, allocator)| -> std::result::Result<Target, String> {
+            let twin = kernel.twin(&options.fennec, &out_dir, (checks, allocator))?;
+            let instructions =
+                counter.count(&twin).ok_or_else(|| format!("couldn't count {}", kernel.name))?;
+            Ok(Target {
+                instructions,
+                micros: 0,
+                output: output.clone(),
+                source: source.clone(),
+                enforced: false,
+            })
         };
-        unchecked.insert(kernel.name.clone(), reference);
+        unchecked.insert(kernel.name.clone(), reference((Overflow::Unchecked, Allocator::Mimalloc))?);
+        system.insert(kernel.name.clone(), reference((Overflow::Checked, Allocator::System))?);
         pinned.insert(kernel.name.clone(), Target { instructions, micros, output, source, enforced });
     }
     let compiler = measure::rustc_version()?;
     targets::write(&path, &pinned, &compiler)?;
     targets::write(&targets::unchecked_path(&options.targets), &unchecked, &compiler)?;
+    targets::write(&targets::system_path(&options.targets), &system, &compiler)?;
     println!("pinned {} kernels in {}", pinned.len(), path.display());
     Ok(())
 }
@@ -340,7 +346,7 @@ fn pin(options: &Options) -> std::result::Result<(), String> {
 /// counts and times pinned before stay: re-pin with `pin` when the work changes.
 fn rehash(options: &Options) -> std::result::Result<(), String> {
     let (_, kernels) = prepared(options)?;
-    let dirs = [options.targets.clone(), options.targets.join("unchecked")];
+    let dirs = [options.targets.clone(), options.targets.join("unchecked"), options.targets.join("system")];
     let files = dirs
         .iter()
         .filter_map(|dir| std::fs::read_dir(dir).ok())
@@ -376,6 +382,7 @@ fn suite(options: &Options) -> std::result::Result<Found, String> {
     let (out_dir, kernels) = prepared(options)?;
     let targets = targets::read(&targets::path(&options.targets))?;
     let unchecked = targets::read(&targets::unchecked_path(&options.targets))?;
+    let system = targets::read(&targets::system_path(&options.targets))?;
     if targets.is_empty() {
         eprintln!("no targets for {} yet: `fennec-bench pin` measures them", std::env::consts::ARCH);
     }
@@ -400,9 +407,12 @@ fn suite(options: &Options) -> std::result::Result<Found, String> {
     for kernel in &kernels {
         eprintln!("running {}", kernel.name);
         let target = targets.get(&kernel.name);
-        let plain = unchecked.get(&kernel.name).map(|target| target.instructions);
+        let references = References {
+            unchecked: unchecked.get(&kernel.name).map(|target| target.instructions),
+            system: system.get(&kernel.name).map(|target| target.instructions),
+        };
         let built = (out_dir.as_path(), &startup);
-        match run_kernel(kernel, options, options.runs, counter.as_ref(), (target, plain), built) {
+        match run_kernel(kernel, options, options.runs, counter.as_ref(), (target, references), built) {
             Ok(result) => {
                 found.slowdowns.extend(result.failure());
                 found.errors.extend(result.below_floor());
@@ -437,6 +447,14 @@ fn lock_problems(kernels: &[Kernel], targets: &Targets) -> std::result::Result<V
     Ok(problems)
 }
 
+/// A kernel's twin counted other ways than its target, for reference only: with no overflow
+/// checks, and on the system's allocator rather than mimalloc.
+#[derive(Clone, Copy)]
+struct References {
+    unchecked: Option<u64>,
+    system: Option<u64>,
+}
+
 /// Whether a kernel is compared with the previous `fennec`: only when it's as native there, and
 /// then only if it runs, which is tried last since a run can be long.
 fn comparable(native: bool, runs: impl FnOnce() -> bool) -> bool {
@@ -457,7 +475,7 @@ fn run_kernel(
     options: &Options,
     runs: usize,
     counter: Option<&Counter>,
-    (target, unchecked): (Option<&Target>, Option<u64>),
+    (target, references): (Option<&Target>, References),
     (out_dir, startup): (&Path, &measure::Program),
 ) -> std::result::Result<Result, String> {
     let built = kernel
@@ -494,7 +512,8 @@ fn run_kernel(
         previous_instructions: None,
         not_native: kernel.not_native(&options.fennec),
         target: target.cloned(),
-        unchecked,
+        unchecked: references.unchecked,
+        system: references.system,
     };
     if result.failure().is_some() {
         match (counter, previous) {
@@ -509,7 +528,7 @@ fn run_kernel(
                     options,
                     runs * 3,
                     counter,
-                    (target, unchecked),
+                    (target, references),
                     (out_dir, startup),
                 );
             }

@@ -1,0 +1,32 @@
+# The tests' fixtures and programs whose compiled output differs from the oracle's on purpose,
+# each with why: `name | why`, the name as `oracle-programs.sh` gives it. A program belongs here
+# only when differing is its point, as one printing the time or a random number does; anything
+# else that differs is a bug, in the compiler or in the oracle, to be filed and fixed. One that
+# comes to agree is said so each night, to be taken off.
+#
+# The list only shrinks: each line names its reason or the issue fixing it, and a new difference is
+# fixed, not added here, unless its program's point is to differ.
+
+# The build applies rules after the checker that the oracle never does: lints `fennec run` holds a
+# program to, `@hot`'s, the positional-argument rule, and forms lowering doesn't take yet. Each of
+# these tests is about one of those rules, or breaks one on the way, so the build refuses what the
+# oracle runs.
+tests/check__crossing__a_nested_generic_function_sends_its_outer_types_as_the_outer_copy_has_them.fen | lowering doesn't take a nested generic function yet, which the test pins
+tests/fennec__cli__a_build_refuses_what_a_check_refuses.fen | the test's point: the build refuses on a lint the checker passes
+tests/fennec__cli__a_hot_function_and_what_it_calls_cant_allocate.fen | `@hot`'s rules, the test's point
+tests/fennec__cli__a_hot_function_keeps_no_checks.fen | `@hot`'s rules, the test's point
+tests/fennec__cli__a_hot_function_keeps_no_checks-4.fen | `@hot`'s rules, the test's point
+tests/fennec__cli__fix_names_an_argument_beside_one_of_its_type.fen | the positional-argument rule, which `fennec fix` is tested on
+tests/ir__lengths__a_list_of_a_known_size_is_as_long_as_that_wherever_its_handed.fen | it breaks the positional-argument rule; the test reads its lengths, not its run
+tests/ir__lengths__one_call_that_disagrees_drops_what_every_other_says.fen | its short names break a lint; the test reads its lengths, not its run
+tests/ir__lengths__what_a_closure_a_task_or_a_generator_is_handed_isnt_known.fen | its short names break a lint; the test reads its lengths, not its run
+tests/ir__ranges__a_branch_says_nothing_after_its_comparison_is_overwritten.fen | it breaks the positional-argument rule; the test reads its ranges, not its run
+tests/ir__ranges__a_field_holds_what_every_write_of_it_gives.fen | it breaks the positional-argument rule; the test reads its ranges, not its run
+
+# Their point is a random number, the time or a wait, which a replay holds and two runs don't.
+tests/fennec__replay__DICE.fen | it prints random numbers and the time, for a replay to hold
+tests/fennec__replay__DRAWN.fen | it prints random numbers and the time, for a replay to hold
+tests/fennec__replay__DRAWN_IN_A_TASK.fen | it prints random numbers, for a replay to hold
+tests/fennec__replay__NAP.fen | it prints the time, for a replay to hold
+tests/fennec__replay__WAITS_TIMED_OUT_OR_NOT.fen | it prints how long waits took, for a replay to hold
+tests/fennec__replay__a_recording_that_cant_be_opened_stops_the_program.fen | it prints an instant of the clock

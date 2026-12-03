@@ -1366,6 +1366,30 @@ fn a_line_with_no_carriage_return_fails_when_one_is_asked_for() {
     assert!(matches!(&read, Err(Failure::Other(why)) if why.contains("carriage return")), "{read:?}");
 }
 
+/// A message counts the bytes that have arrived since its first, so a server out of room ends the
+/// one sending least, not an upload that's only been arriving longest; the server's write starts
+/// the count again for the next message.
+#[test]
+fn a_message_counts_its_bytes_from_its_first_and_a_write_starts_the_count_again() {
+    use std::io::Read as _;
+    let (listener, address) = listener();
+    let mut client = std::net::TcpStream::connect(address).unwrap();
+    client.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+    let conn = Conn::new(accepted(&listener));
+    let wait = Some(Duration::from_secs(10));
+    client.write_all(b"first\r\n").unwrap();
+    assert_eq!(conn.read_line_crlf(wait, true), Ok(Some(b"first".to_vec())));
+    client.write_all(b"second\r\n").unwrap();
+    assert_eq!(conn.read_line_crlf(wait, true), Ok(Some(b"second".to_vec())));
+    assert_eq!(conn.arrived.load(Ordering::Relaxed), 15);
+    conn.write(b"ok\r\n").unwrap();
+    let mut back = [0_u8; 4];
+    client.read_exact(&mut back).unwrap();
+    client.write_all(b"next\r\n").unwrap();
+    assert_eq!(conn.read_line_crlf(wait, true), Ok(Some(b"next".to_vec())));
+    assert_eq!(conn.arrived.load(Ordering::Relaxed), 6);
+}
+
 /// A write to a client that never reads gives up once its `timeout=` passes, rather than hold its
 /// round forever.
 #[test]
@@ -1545,4 +1569,210 @@ fn two_threads_writing_short_lines_to_one_connection_keep_each_whole() {
         .filter(|line| line.len() != 59 || line.iter().any(|byte| Some(byte) != line.first()))
         .count();
     assert_eq!((wrote, lines.len(), cut), (vec![20_000, 20_000], 40_000, 0));
+}
+
+/// A replayed server's rounds start no more at once than its recording had running, and the next
+/// as one ends: before, every recorded round became a task at once, a million of them for a
+/// recording of a busy day's server (Fable 5.2's replay audit, R3). A recording from before the
+/// most was noted still starts them all at once.
+#[test]
+fn a_replayed_servers_rounds_start_no_more_at_once_than_its_recording_had_running() {
+    static RUNNING: AtomicUsize = AtomicUsize::new(0);
+    static MOST: AtomicUsize = AtomicUsize::new(0);
+    static RAN: AtomicUsize = AtomicUsize::new(0);
+    let round: super::Replayed = Arc::new(|_: i64| {
+        let now = RUNNING.fetch_add(1, Ordering::SeqCst) + 1;
+        MOST.fetch_max(now, Ordering::SeqCst);
+        // Making way for the others, as a round waiting on its connection does.
+        for _ in 0..20 {
+            super::yield_now();
+        }
+        RUNNING.fetch_sub(1, Ordering::SeqCst);
+        RAN.fetch_add(1, Ordering::SeqCst);
+        0
+    });
+    let pool = crate::embed::parallel::with_setup(2, &(Arc::new(|| {}) as Arc<dyn Fn() + Send + Sync>));
+    for (most_open, at_most) in [(Some(3), 3), (None, 300)] {
+        MOST.store(0, Ordering::SeqCst);
+        RAN.store(0, Ordering::SeqCst);
+        let call = crate::replay::task_named("0.7");
+        let served = super::serve_replayed((300, most_open), pool, None, (Arc::clone(&round), &call));
+        assert_eq!((served.connections, RAN.load(Ordering::SeqCst)), (300, 300), "{most_open:?}");
+        let most = MOST.load(Ordering::SeqCst);
+        assert!(most <= at_most, "{most} rounds ran at once, noted {most_open:?}");
+        if most_open.is_none() {
+            assert!(most > 3, "an older recording's rounds didn't all start at once: {most}");
+        }
+    }
+}
+
+/// The most rounds a recording notes it had running at once is rounded up to a power of two, at
+/// least 1024, so two runs serving the same clients note the same.
+#[test]
+fn the_most_rounds_running_at_once_is_noted_rounded_up() {
+    assert_eq!(super::noted_most_open(0), 1024);
+    assert_eq!(super::noted_most_open(3), 1024);
+    assert_eq!(super::noted_most_open(1024), 1024);
+    assert_eq!(super::noted_most_open(1025), 2048);
+    assert_eq!(super::noted_most_open(1 << 62), 1 << 62);
+    assert_eq!(super::noted_most_open(u64::MAX), u64::MAX);
+}
+
+/// However many files the process may open, its servers hold no more than `MOST_CONNECTIONS` at
+/// once (#2999): a process allowed a million files ran out of memory first. Below that, the files
+/// it may open still bound the room, keeping an eighth for the servers' tasks.
+#[cfg(unix)]
+#[test]
+fn the_room_for_connections_is_what_the_files_leave_and_never_past_a_fixed_ceiling() {
+    use super::{FILES_KEPT, MOST_CONNECTIONS, room_for_files};
+    assert_eq!(room_for_files(1_048_576, 17), MOST_CONNECTIONS);
+    assert_eq!(room_for_files(524_288, 17), MOST_CONNECTIONS);
+    assert_eq!(room_for_files(1024, 17), 1024 - 17 - 128);
+    assert_eq!(room_for_files(64, 9), 64 - 9 - FILES_KEPT);
+    assert_eq!(room_for_files(20, 9), 0);
+}
+
+/// At the ceiling, a new connection the accepting worker has nothing to end for goes to another
+/// worker that has, which ends its idle one and takes it in that one's place: before, it was
+/// refused while another worker held a connection waiting idle. Here the accepting worker's only
+/// connection is a message that's just begun, which can't be ended, and the other worker's is idle.
+/// It's run alone, in a process of its own (`at_the_ceiling_alone`), as it lowers the ceiling of
+/// every server the process starts and counts every connection the process holds.
+#[test]
+fn a_new_connection_at_the_ceiling_takes_another_workers_idle_place_rather_than_being_refused() {
+    let mut child = std::process::Command::new(std::env::current_exe().expect("this test's binary"))
+        .args(["--exact", "embed::serve::tests::at_the_ceiling_alone", "--ignored", "--quiet"])
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .expect("this test's binary runs");
+    let deadline = std::time::Instant::now() + Duration::from_secs(60);
+    let status = loop {
+        if let Some(status) = child.try_wait().expect("the run can be waited for") {
+            break status;
+        }
+        if std::time::Instant::now() > deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("the run at the ceiling was still going after 60 s");
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    assert!(status.success(), "the run at the ceiling failed: {status}");
+}
+
+/// What `a_new_connection_at_the_ceiling_takes_another_workers_idle_place_rather_than_being_refused`
+/// runs in a process of its own.
+#[test]
+#[ignore = "it lowers the ceiling of every server in this process, so a test of its own runs it alone"]
+fn at_the_ceiling_alone() {
+    use std::io::Read as _;
+    super::CEILING.store(2, Ordering::Relaxed);
+    let answers: Handler = Arc::new(|conn: Conn| {
+        if let Ok(Some(_)) = conn.read_line(Some(Duration::from_secs(30))) {
+            let _ = conn.write(b"ok\n");
+        }
+        0
+    });
+    run(2, &answers, |address| {
+        let connect = || {
+            let stream = std::net::TcpStream::connect(address).unwrap();
+            stream.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+            stream
+        };
+        // On the accepting worker, a message that's just begun; on the other, one waiting idle.
+        let mut arriving = connect();
+        arriving.write_all(b"partial").unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        let mut idle = connect();
+        std::thread::sleep(Duration::from_millis(300));
+        let mut newcomer = connect();
+        newcomer.write_all(b"hello\n").unwrap();
+        let mut answer = [0_u8; 3];
+        let answered = newcomer.read_exact(&mut answer).map_err(|error| error.kind());
+        assert_eq!((answered, &answer), (Ok(()), b"ok\n"), "the new connection was refused");
+        assert_eq!(
+            idle.read(&mut [0_u8; 8]).map_err(|error| error.kind()),
+            Ok(0),
+            "the idle one wasn't ended"
+        );
+        arriving.write_all(b"\n").unwrap();
+        arriving.read_exact(&mut answer).unwrap();
+        assert_eq!(&answer, b"ok\n");
+    });
+}
+
+/// Which connection a server out of room ends for a new one (#2999): the one waiting idle longest;
+/// then, with none idle, the message that's sent the fewest bytes, once it's been arriving for
+/// `SLOW_MESSAGE`. Within each, one from an address over its share goes first. A crowd sending heads
+/// a byte at a time is never idle, and held every place for its whole timeout.
+#[test]
+fn a_server_out_of_room_ends_the_longest_idle_then_the_message_sending_least_crowds_first_within_each() {
+    use std::net::{IpAddr, Ipv4Addr};
+    use std::time::Instant;
+
+    use super::{Idle, SLOW_MESSAGE, over_share, to_end};
+    // Counted forward from when the slowest began, as an `Instant` can't go back past the start.
+    let slower = Instant::now();
+    let slow = slower + Duration::from_secs(2);
+    let now = slow + SLOW_MESSAGE + Duration::from_secs(1);
+    let fresh = now;
+    let (crowd, other) = (IpAddr::V4(Ipv4Addr::new(10, 0, 0, 1)), IpAddr::V4(Ipv4Addr::new(10, 0, 0, 2)));
+    let nobody_crowds = |_: IpAddr| false;
+    let crowd_is_over = |peer: IpAddr| peer == crowd;
+    // Idle before arriving, and the longest idle first.
+    let waits = [
+        (1, 1, Idle::Arriving(slower, 10), Some(other)),
+        (2, 7, Idle::Reading, Some(other)),
+        (3, 4, Idle::Writing, Some(other)),
+    ];
+    assert_eq!(to_end(waits.into_iter(), nobody_crowds, now), Some(3));
+    // With none idle, the message that's sent least, not the one that's been arriving longest: an
+    // upload at full speed that began first goes after a slow sender that began after it (N1).
+    let arriving = [
+        (1, 1, Idle::Arriving(slower, 10 << 20), Some(other)),
+        (2, 2, Idle::Arriving(slow, 300), Some(other)),
+        (3, 3, Idle::Arriving(fresh, 0), None),
+    ];
+    assert_eq!(to_end(arriving.into_iter(), nobody_crowds, now), Some(2));
+    // Of two that sent as much, the one arriving longer.
+    let even =
+        [(1, 1, Idle::Arriving(slow, 300), Some(other)), (2, 2, Idle::Arriving(slower, 300), Some(other))];
+    assert_eq!(to_end(even.into_iter(), nobody_crowds, now), Some(2));
+    // Not one that's only just begun, however little it's sent.
+    assert_eq!(to_end([(3, 3, Idle::Arriving(fresh, 0), Some(other))].into_iter(), nobody_crowds, now), None);
+    // An address over its share has its own ended first among idle waits, and among arriving ones,
+    // but never its message arriving before another's idle wait (N3).
+    let idle_first = [(1, 1, Idle::Reading, Some(other)), (2, 9, Idle::Arriving(slow, 1), Some(crowd))];
+    assert_eq!(to_end(idle_first.into_iter(), crowd_is_over, now), Some(1));
+    let crowd_idle = [(1, 1, Idle::Reading, Some(other)), (2, 9, Idle::Writing, Some(crowd))];
+    assert_eq!(to_end(crowd_idle.into_iter(), crowd_is_over, now), Some(2));
+    let crowd_arriving =
+        [(1, 1, Idle::Arriving(slower, 5), Some(other)), (2, 9, Idle::Arriving(slow, 10 << 20), Some(crowd))];
+    assert_eq!(to_end(crowd_arriving.into_iter(), crowd_is_over, now), Some(2));
+    assert_eq!(to_end(std::iter::empty(), nobody_crowds, now), None);
+    // An address's share is an eighth of the room, and none is over it while the room isn't known.
+    assert!(!over_share(128, 1024));
+    assert!(over_share(129, 1024));
+    assert!(!over_share(10_000, 0));
+}
+
+/// An address counts against its share of the room by what one machine is given (N2): IPv6 by its
+/// first 64 bits, so the addresses one machine picks from its prefix count as one, and IPv4 as
+/// itself, written as IPv6 or not.
+#[test]
+fn an_ipv6_address_counts_against_its_share_by_its_first_64_bits() {
+    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+
+    use super::share_of;
+    let one: IpAddr = "2001:db8:1:2:aaaa::1".parse().unwrap();
+    let same_machine: IpAddr = "2001:db8:1:2:ffff:ffff:ffff:ffff".parse().unwrap();
+    let next_prefix: IpAddr = "2001:db8:1:3::1".parse().unwrap();
+    assert_eq!(share_of(one), "2001:db8:1:2::".parse::<IpAddr>().unwrap());
+    assert_eq!(share_of(one), share_of(same_machine));
+    assert_ne!(share_of(one), share_of(next_prefix));
+    let four = IpAddr::V4(Ipv4Addr::new(192, 0, 2, 7));
+    assert_eq!(share_of(four), four);
+    assert_eq!(share_of(IpAddr::V6(Ipv4Addr::new(192, 0, 2, 7).to_ipv6_mapped())), four);
+    assert_ne!(share_of(four), share_of(IpAddr::V4(Ipv4Addr::new(192, 0, 2, 8))));
+    assert_eq!(share_of(IpAddr::V6(Ipv6Addr::LOCALHOST)), IpAddr::V6(Ipv6Addr::UNSPECIFIED));
 }

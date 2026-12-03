@@ -724,21 +724,36 @@ fn parameters_named_only_for_their_place_stay_positional() {
     assert_eq!(rules(&format!("{defs}def main():\n    at(1, 2)\n")), ["positional-arguments"]);
 }
 
+/// Three or more arguments need names only where two neighbors take the same type: how many there
+/// are no longer counts (decided 2026-11-29, fennec#2796).
 #[test]
-fn three_arguments_of_types_that_cant_be_swapped_stay_positional() {
+fn three_arguments_need_names_only_beside_one_of_their_type() {
     let types = "struct World:\n    size: int\n\nstruct Board:\n    wide: int\n\n\
         interface Named:\n    def name(self) -> str\n\ntype Meters = int\n\n";
     let program = |def: &str, call: &str| format!("{types}{def}\n    pass\n\ndef main():\n    {call}\n");
-    let report = "def report(out: Stdout, world: World, board: Board):";
-    assert_eq!(rules(&program(report, "report(stdout, world, board)")), NONE);
+    let twice = "def report(out: Stdout, world: World, again: World):";
+    assert_eq!(rules(&program(twice, "report(stdout, world, other)")), ["positional-arguments"]);
     for (def, call) in [
-        ("def report(out: Stdout, world: World, again: World):", "report(stdout, world, other)"),
+        ("def report(out: Stdout, world: World, board: Board):", "report(stdout, world, board)"),
         ("def place[T](at: T, x: int, label: str):", "place(1, 2, \"a\")"),
         ("def place(at: Named, x: World, label: str):", "place(world, world, \"a\")"),
         ("def place(at: Meters, x: int, label: str):", "place(1, 2, \"a\")"),
         ("def place(at: int?, x: int, label: str):", "place(1, 2, \"a\")"),
     ] {
-        assert_eq!(rules(&program(def, call)), ["positional-arguments"], "{def}");
+        assert_eq!(rules(&program(def, call)), NONE, "{def}");
+    }
+}
+
+/// Neighbors each written as its own parameter's name say which is which already, as in
+/// `spawn(count, seed)`. Anything else beside one of the same type still needs a name.
+#[test]
+fn arguments_named_as_their_parameters_stay_positional() {
+    let program = |call: &str| {
+        format!("def spawn(count: int, seed: int, label: str):\n    pass\n\ndef main():\n    {call}\n")
+    };
+    assert_eq!(rules(&program("spawn(count, seed, \"a\")")), NONE);
+    for call in ["spawn(seed, count, \"a\")", "spawn(count, other, \"a\")", "spawn(total, seed, \"a\")"] {
+        assert_eq!(rules(&program(call)), ["positional-arguments"], "{call}");
     }
 }
 
@@ -1213,13 +1228,13 @@ fn a_short_name_refused_says_the_rule() {
         .filter(|lint| lint.rule == "short-name")
         .map(|lint| lint.diagnostic.message.clone())
         .collect();
-    // Each name it allows is listed, so `dx` and `vx` don't look as fine as `x` (first-hour trial
-    // 2, #8).
+    // Each name it allows is listed, so a name like `ch` doesn't look as fine as `x` (first-hour
+    // trial 2, #8).
     assert_eq!(
         said,
         ["short-name: `ch` is too short to say what it is: a name of one or two letters is one of \
-             `i`, `j`, `k`, `n`, `x`, `y`, `z`, `w`, `dt`, `id`, `db` and `tx`, or a two-letter word \
-             like `to`, so write a word"]
+             `i`, `j`, `k`, `n`, `x`, `y`, `z`, `w`, `dt`, `dx`, `dy`, `dz`, `vx`, `vy`, `vz`, `id`, `db` \
+             and `tx`, or a two-letter word like `to`, so write a word"]
     );
 }
 
@@ -1247,6 +1262,21 @@ fn a_short_name_is_flagged_unless_it_says_enough() {
         NONE,
         "kept apart, see below"
     );
+}
+
+/// A change in each coordinate and a speed along it, `dx` to `vz`, are short enough, as `dt` is:
+/// game and physics code is full of them (Chris, 2026-12-02). Another `d` or `v` name isn't.
+#[test]
+fn a_change_and_a_speed_along_each_coordinate_are_short_enough() {
+    let moving = "struct Body:\n    vx = 0.0\n    vy = 0.0\n    vz = 0.0\n\ndef step(body: Body, dt: float) -> float:\n    dx = body.vx * dt\n    dy = body.vy * dt\n    dz = body.vz * dt\n    return dx + dy + dz\n";
+    assert_eq!(name_rules(moving), NONE, "`vx` to `vz` fields and `dx` to `dz` locals");
+    for other in ["dw", "vw", "du", "vt"] {
+        assert_eq!(
+            name_rules(&format!("def step({other}: float) -> float:\n    return {other}\n")),
+            ["short-name"],
+            "`{other}` still isn't"
+        );
+    }
 }
 
 #[test]

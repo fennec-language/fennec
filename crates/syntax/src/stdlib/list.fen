@@ -150,9 +150,16 @@ extend list[T]:
     def remove_where(ref self, test: (T) -> bool)
 
     ## Puts the items in order, smallest first, or by what `key` gives for each. Items that compare
-    ## equal keep the order they had.
+    ## equal keep the order they had. With `reverse=True` they go largest first, and items that
+    ## compare equal still keep their order, as Python's do.
+    ##
+    ## ```fennec
+    ## mut words = ["bb", "a", "cc"]
+    ## words.sort(key=(word) => len(word), reverse=True)
+    ## assert words == ["bb", "cc", "a"]
+    ## ```
     @intrinsic
-    def sort[K](ref self, key: ((T) -> K)? = None)
+    def sort[K](ref self, key: ((T) -> K)? = None, reverse = False)
 
     ## Takes out the last item and gives it back, or `None` when there's none. `pop(at)`, with the
     ## position given by position, takes out the item at `at` instead and gives it, a `T`, and a

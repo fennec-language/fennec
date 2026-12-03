@@ -1,9 +1,9 @@
 error NotANumber:
     text: str
 
-def parse(text: str) -> int fails InvalidValue | NotANumber:
+def label(text: str) -> str fails NotANumber:
     if not text.isdigit(): fail NotANumber(text)
-    return int.parse(text)?
+    return f"#{text}"
 
 def main(stdout: Stdout):
-    stdout.print(parse("12").wrapping_add(1))
+    stdout.print(label("12").upper())

@@ -1529,7 +1529,7 @@ Every tool ships in the `fennec` binary and has no configuration unless a settin
 - `fennec explain`: the long explanation of any error or lint.
 - `fennec search`: finds functions by type, locally and on the Den. `fennec search "Path -> str"` lists every function with that shape.
 - `fennec diff`: a semantic diff. It reports renames with their updated call sites, moved functions, changed bodies and API changes with the version bump they need, instead of lines added and removed. A GitHub Action posts it on every pull request.
-- `fennec replay`: replays a recorded run, as described under Determinism. A recording names the program it runs, so `fennec replay` builds it only when the program and its folder are trusted as a kit's are, and says first, to a terminal, which program it replays and with what arguments.
+- `fennec replay`: replays a recorded run, as described under Determinism. A recording names the program it runs, so `fennec replay` builds it only from a place `fennec run` would take: a kit's folder trusted as a kit's is, or a program and its folder trusted so, and says first, to a terminal, which program it replays and with what arguments.
 - The language server: inlay hints for inferred types and error sets, hover docs, go to definition, rename, and lint fixes as code actions (including "export this"). It reuses the compiler's queries and cache.
 - Cost hints: the language server shows each line's copies, allocations and reference-count changes inline, the way it shows inferred types.
 - The copies lint, as above.

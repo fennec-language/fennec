@@ -823,7 +823,13 @@ def main(net: Net, stdout: Stdout):
     let built =
         fennec(&["build", "--llvm", &program.to_string_lossy(), "-o", &executable.to_string_lossy()], &dir)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
-    let mut server = Running(Command::new(&executable).stdout(std::process::Stdio::piped()).spawn()?);
+    // What it holds is measured, in `many_stalled_bodies_hold_what_they_sent_not_what_they_named`.
+    let mut server = Running(
+        Command::new(&executable)
+            .envs(measured_asan_options())
+            .stdout(std::process::Stdio::piped())
+            .spawn()?,
+    );
     let port: u16 = server.first_line()?.trim().parse().map_err(|_| std::io::ErrorKind::InvalidData)?;
     Ok((server, port, dir))
 }

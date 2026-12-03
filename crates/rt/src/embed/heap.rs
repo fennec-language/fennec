@@ -700,8 +700,7 @@ pub(in crate::embed) fn reads_may_reach(lowest: usize) {
 /// Whether there's stack left here to read one more block into a tree, which calls itself for
 /// each block the value holds.
 fn room_to_read() -> bool {
-    let here = 0_u8;
-    let at = std::ptr::from_ref(&here).addr();
+    let at = super::stack_here();
     #[cfg(any(test, feature = "threads"))]
     if let Some(low) = fennec_parked::stack_low() {
         return at > low + TASK_STACK_KEPT;

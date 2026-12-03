@@ -497,16 +497,19 @@ pub(super) fn peak_memory_with(
 }
 
 /// What a run whose memory is measured has for `ASAN_OPTIONS` under `AddressSanitizer`, which only
-/// CI's sanitizer jobs run: the job's own, with no quarantine. The sanitizer keeps each block freed,
-/// up to 256 MB of them, to catch a read of one, so once the runtime gave the blocks its table frees
-/// back for it to watch, a bound on what the program holds measured the quarantine instead. These
-/// runs still catch an overflow, and every other run a read of a freed block.
+/// CI's sanitizer jobs run: the job's own, with no quarantine and no stacks of the sanitizer's own.
+/// The sanitizer keeps each block freed, up to 256 MB of them, to catch a read of one, so once the
+/// runtime gave the blocks its table frees back for it to watch, a bound on what the program holds
+/// measured the quarantine instead. It also keeps each call's locals on a stack it makes, to catch
+/// a read of one after the call returns, and a server's crashing tasks left theirs: 10,000 rounds
+/// grew a server by 2.9 GB. These runs still catch an overflow, and every other run a read of a
+/// freed block or a returned call's local.
 pub(super) fn measured_asan_options() -> Option<(&'static str, String)> {
     if std::env::var_os("FENNEC_SANITIZE").is_none_or(|kind| kind != "address") {
         return None;
     }
     let options = std::env::var("ASAN_OPTIONS").unwrap_or_default();
-    let none_kept = "quarantine_size_mb=0";
+    let none_kept = "quarantine_size_mb=0:detect_stack_use_after_return=0";
     Some((
         "ASAN_OPTIONS",
         if options.is_empty() { none_kept.to_owned() } else { format!("{options}:{none_kept}") },

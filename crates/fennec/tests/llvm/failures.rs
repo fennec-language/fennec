@@ -6,8 +6,8 @@ use std::process::Command;
 use crate::executables::{FENNEC_DEADLINE, Running, Within};
 
 use super::common::{
-    apart_from, both, both_built_unpinned, counts_of, fennec, folder, outcome, pinned_outcome,
-    pinned_outcome_of, printed_and_counts, printed_by, prints_built_checking_proofs_too,
+    apart_from, both, both_built_unpinned, counts_of, fennec, folder, measured_asan_options, outcome,
+    pinned_outcome, pinned_outcome_of, printed_and_counts, printed_by, prints_built_checking_proofs_too,
     prints_in_both_builds, read_until_its_last_use, ready, same_as_expected_in_both_builds, same_as_pinned,
 };
 
@@ -3000,6 +3000,8 @@ def main(net: Net, stdout: Stdout) fails NetError:
     let mut server = Running(
         Command::new(&executable)
             .env("FENNEC_THREADS", "2")
+            // What it holds is measured.
+            .envs(measured_asan_options())
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::null())
             .spawn()?,

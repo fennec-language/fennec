@@ -126,6 +126,13 @@ ctrlc = { version = "=3.4.7", default-features = false }
 # Standard Rust can't set it, and doing so ourselves would be new `unsafe`. It's used for nothing
 # else. rust-lang's own crate, under MIT or Apache-2.0.
 socket2 = { version = "=0.6.5", default-features = false }
+# Where a thread's stack is now, for how deep native calls and the runtime's reads may go: its real
+# stack pointer, as compiled code's own check reads it. A local's address isn't that under
+# AddressSanitizer, which keeps a local whose address is taken on a stack of its own, elsewhere.
+# Standard Rust can't read the stack pointer, and doing so ourselves would be new `unsafe`. Its one
+# function here is safe; it assembles a file of its own for each target. rust-lang's own crate,
+# what `stacker` is built on, under MIT or Apache-2.0.
+psm = { version = "=0.1.32", default-features = false }
 fennec-bench = { path = "crates/bench" }
 fennec-blake3 = { path = "crates/blake3" }
 fennec-build = { path = "crates/build" }

@@ -747,6 +747,8 @@ jobs:
         run: .github/scripts/test-fetch.sh
       - name: One gate a worktree, a second refused at once, on a throwaway repository
         run: .github/scripts/test-gate-lock.sh
+      - name: Runtime libraries from other source, missing a .llvm. name, or missing, refused before the tests, on ones made with cc
+        run: .github/scripts/test-runtimes-current.sh
       - name: Telling flakes from failures main fixed, on a throwaway repository
         run: .github/scripts/test-flakes.sh
       - name: Saying plainly a job never got a runner, against a GitHub answering from files

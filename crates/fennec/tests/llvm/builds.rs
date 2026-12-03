@@ -575,6 +575,8 @@ fn an_unchanged_build_takes_its_program_from_the_store() -> std::io::Result<()> 
     let (again, same) = build(&["build", "main.fen", "-o", "built"])?;
     assert!(first.contains("compiled 1 of 1"), "{first}");
     assert!(again.contains("compiled 0 of 1") && again.contains("linked in 0 ms"), "{again}");
+    // Said in words, as "compiled 0 of 1" alone reads as if nothing was built.
+    assert!(again.contains("(nothing changed since an earlier build, so its program was used again)"), "{again}");
     assert_eq!(program, same, "the program from the store is the one built");
     let ran = Command::new(dir.join("built")).output()?;
     assert_eq!(String::from_utf8_lossy(&ran.stdout), "stored\n");
@@ -690,7 +692,7 @@ fn an_edit_recompiles_only_the_function_it_touches() -> std::io::Result<()> {
     let said = build(source(""))?;
     assert!(said.contains("compiled 3 of 3"), "{said}");
     let said = build(source("## nothing here\n\n"))?;
-    assert!(said.contains("compiled 0 of 3"), "{said}");
+    assert!(said.contains("compiled 0 of 3") && said.contains("changed since an earlier build"), "{said}");
     let said = build(source("").replace("n * 33", "n * 34"))?;
     assert!(said.contains("compiled 1 of 3"), "{said}");
     std::fs::remove_dir_all(&dir)

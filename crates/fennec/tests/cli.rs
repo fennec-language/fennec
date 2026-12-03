@@ -3911,6 +3911,34 @@ fn fix_names_an_argument_beside_one_of_its_type() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// An argument written as its parameter's name needn't be named however the name was bound, as
+/// by `with ... as name`, and a swap is still refused. Checking a program to run gives a `with`'s
+/// name one of the compiler's own, and the rule was asked after that, so `act(name, line)` was told
+/// to name `line=`, though `name` was a plain local's.
+#[test]
+fn an_argument_bound_by_a_with_and_named_as_its_parameter_stays_positional() {
+    let dir = scratch("with_named_argument").unwrap();
+    let program = dir.join("greet.fen");
+    let path = program.to_string_lossy().into_owned();
+    let greet = |call: &str| {
+        format!(
+            "def act(name: str, line: str) -> str:\n    return f\"{{name}}: {{line}}\"\n\n\
+             def named(who: str) -> with str:\n    lend who\n\n\
+             def main(stdout: Stdout):\n    with named(\"ann\") as name:\n        \
+             for line in [\"hello\", \"bye\"]:\n            stdout.print({call})\n"
+        )
+    };
+    std::fs::write(&program, greet("act(name, line)")).unwrap();
+    let checked = fennec(&["check", &path], "").unwrap();
+    assert!(checked.status.success(), "{}", text(&checked.stderr));
+    assert_eq!(text(&fennec(&["run", "--no-test", &path], "").unwrap().stdout), "ann: hello\nann: bye\n");
+    std::fs::write(&program, greet("act(line, name)")).unwrap();
+    let swapped = fennec(&["check", &path], "").unwrap();
+    assert_eq!(swapped.status.code(), Some(1));
+    assert!(text(&swapped.stderr).contains("both take `str`, so swapping them would still compile"));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// Every command the guidance tells an agent to run has to exist.
 #[test]
 fn the_guidance_names_only_commands_there_are() {

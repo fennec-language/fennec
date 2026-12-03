@@ -88,7 +88,7 @@ fn arguments_have_the_parameters_types() {
     );
     assert_eq!(
         helps("def f(n: float):\n    n\n\ndef g():\n    f(1)\n"),
-        ["write it with a decimal point, like `1.0`, or convert it with float(...)"]
+        ["write a whole number with a decimal point, as `2.0` for `2`, or convert it with `float(...)`"]
     );
 }
 
@@ -260,14 +260,18 @@ fn a_call_given_the_wrong_number_of_arguments_shows_how_its_written() {
     assert_eq!(helps(program), ["it's written `str.strip()`", "it's written `str.replace(str, str)`"]);
 }
 
-/// A method a built-in type doesn't have names the one spelled most like it, or, for a type with
-/// a few, each of them: `stderr.print` meets `Stderr`'s `write_line` (the first-hour trial).
+/// A method a built-in type doesn't have names the one spelled most like it, or what to write
+/// instead: `stderr.print` is told of `Stderr`'s `write_line`, and how it's called (the first-hour
+/// trial).
 #[test]
 fn a_missing_method_names_what_the_type_has() {
     let program = "def main(stdout: Stdout, stderr: Stderr):\n    stderr.print(\"hi\")\n    stdout.print(\"abc\".uper())\n";
     assert_eq!(
         helps(program),
-        ["`Stderr`'s methods are `flush`, `write`, `write_line` and `write_text`", "did you mean `upper`?"]
+        [
+            "`Stderr` writes a line with `write_line`, which can fail: `stderr.write_line(...)?`, from a function that says `fails IoError`",
+            "did you mean `upper`?",
+        ]
     );
 }
 

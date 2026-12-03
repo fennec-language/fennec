@@ -31,6 +31,24 @@ fn isdigit_matches_what_was_pinned() -> std::io::Result<()> {
     )
 }
 
+/// `isalpha`, `isalnum`, `isspace`, `isupper` and `islower` say what Python says: empty text,
+/// letters of other languages, numbers that aren't 0 to 9, white space past ASCII, a title case
+/// letter, and a mark or a symbol, which none of them take.
+#[test]
+fn letter_checks_match_what_was_pinned() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    same_as_pinned(
+        "letter_checks",
+        r#"def main(stdout: Stdout):
+    texts = ["", "a", "Z", "Zoë", "é", "ß", "漢字", "R2D2", "R2-D2", "7", "٣", "½", "Ⅻ", " ", " \t\n\r\u000b\u000c", "\u001c\u001f", "\u0085", "\u00a0", "\u3000", "\u2028", "\u200b", "x y", "HP 100", "Hp", "100", "level 3", "Level", "ÉCOLE", "école", "ǅ", "ΣΑΣ", "ς", "🦊", "a\u0301", "नमस्ते"]
+    for at, text in enumerate(texts):
+        stdout.print(at, text.isalpha(), text.isalnum(), text.isspace(), text.isupper(), text.islower())
+"#,
+    )
+}
+
 /// A remainder by a positive number is known to be from 0 up to it, which lets LLVM drop the work
 /// for a sign it can't have: the remainders of either sign, by any positive or negative number,
 /// still match, and so do ones fed back in, compared or cut again.

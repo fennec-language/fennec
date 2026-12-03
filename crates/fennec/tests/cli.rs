@@ -1417,6 +1417,29 @@ fn run_outside_a_kit_says_how_to_start_one() {
     assert!(stderr.contains("fennec new"), "{stderr}");
 }
 
+/// `fennec run notes.txt`, meant to hand the kit's `main` a file, says a command takes a `.fen`
+/// file or a kit's folder first and how to pass the file on, rather than reading the text as
+/// Fennec and refusing it for a `;`. Every command that takes a file says the same.
+#[test]
+fn a_file_that_isnt_fennec_is_told_how_to_pass_it_to_the_program() {
+    let dir = scratch("not-fennec").unwrap();
+    std::fs::write(dir.join("notes.txt"), "The quick brown fox; the lazy dog.\n").unwrap();
+    let said: Vec<Output> = ["run", "check", "test"]
+        .iter()
+        .map(|command| fennec_in(&dir, &[command, "notes.txt"], "").unwrap())
+        .collect();
+    std::fs::remove_dir_all(&dir).unwrap();
+    for (command, output) in ["run", "check", "test"].iter().zip(&said) {
+        let stderr = text(&output.stderr);
+        assert_eq!(output.status.code(), Some(1), "{command}: {stderr}");
+        assert!(
+            stderr.starts_with("error: `notes.txt` isn't a Fennec file, which ends in `.fen`"),
+            "{command}: {stderr}"
+        );
+        assert!(stderr.contains("`fennec run . notes.txt`"), "{command}: {stderr}");
+    }
+}
+
 /// `fennec bench` on a program, with the cache in `home`, as on a person's machine.
 fn bench_in(home: &Path, program: &Path) -> std::io::Result<Output> {
     crate::executables::fennec_command()
@@ -2116,6 +2139,36 @@ fn the_guides_samples_compile_and_its_kit_passes_its_tests() {
         assert!(text(&tested.stdout).contains("3 passed, 0 failed"), "{}", text(&tested.stdout));
     }
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// Each `kit.toml` the guide shows reads as one, with every dependency it lists taken: a whole
+/// file as it is, and a `[dependencies]` table below a kit's own three keys. A sample a reader
+/// copies that kit.toml refuses, as a short `commit = "..."`, fails here.
+#[test]
+fn the_guides_kit_toml_samples_read() {
+    let guide = std::fs::read_to_string(repo().join("docs/guide.md")).unwrap();
+    let mut lines = guide.lines().enumerate();
+    let mut read = 0;
+    while let Some((at, line)) = lines.next() {
+        if line != "```toml" {
+            continue;
+        }
+        let sample: Vec<&str> =
+            lines.by_ref().map(|(_, line)| line).take_while(|line| !line.starts_with("```")).collect();
+        let sample = sample.join("\n") + "\n";
+        let whole = if sample.starts_with("name = ") {
+            sample.clone()
+        } else {
+            format!("name = \"hoard\"\nversion = \"0.1.0\"\nfennec = \"0.0.1\"\n\n{sample}")
+        };
+        let manifest = fennec_kit::Manifest::parse(&whole);
+        assert!(manifest.is_ok(), "the guide's kit.toml at line {} doesn't read: {manifest:?}", at + 2);
+        let listed = sample.lines().filter(|line| line.contains(" = {") && !line.starts_with('#')).count();
+        let taken = manifest.map(|manifest| manifest.dependencies.len()).unwrap_or_default();
+        assert_eq!(taken, listed, "the guide's kit.toml at line {}", at + 2);
+        read += 1;
+    }
+    assert!(read >= 2, "found only {read} kit.toml samples in the guide");
 }
 
 /// Every Fennec program a script, a workflow or a tool runs is a file of its own, checked here

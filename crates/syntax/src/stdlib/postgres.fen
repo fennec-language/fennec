@@ -28,9 +28,9 @@
 ## `borrow()` each lend one to a block, waiting up to `wait=`, `30s` unless it's set, for one to
 ## come free. Its connections are TLS unless `tls=False` says otherwise.
 ##
-## Underneath, `startup`, `password` and `terminate` give the bytes a client sends, and a `PgReader`
-## is fed the bytes a server sends and gives back each whole message, with no network of their
-## own, so the same code runs against a socket or against bytes a test wrote.
+## Inside this module, which a program doesn't call into, what a client sends is made as bytes
+## and what a server sends is read from bytes, with no network of their own, so the same code
+## runs against a socket or against bytes a test wrote.
 
 from std import base64, crypto
 from std.concurrent import Pool, Timeout, pool
@@ -616,6 +616,18 @@ def failure_from_fields(fields: dict[str, str]) -> SqlError:
 
 ## What `postgres.connect` reads from its URL, `postgres://user@host:5432/database`, and the
 ## arguments beside it.
+##
+## ```fennec
+## from std import postgres
+##
+## found = postgres.settings("postgres://ana@localhost", tls=False)?
+## stdout.print(found.host, found.port, found.user, found.database)
+## stdout.print(found.pool_size, found.wait, found.tls)
+## ```
+## ```output
+## localhost 5432 ana ana
+## 10 30s False
+## ```
 export struct PgSettings:
     host: str
     port: int
@@ -633,6 +645,18 @@ export struct PgSettings:
 ## `env.secret("DATABASE_URL")?` reads one: a plain `str` with one is refused, so a
 ## password is never in text that could be printed or logged. A failure shows the URL with its
 ## password as `****`.
+##
+## ```fennec
+## from std import postgres
+##
+## found = postgres.settings("postgres://app@db.internal:6000/shop?pool_size=20&wait=5s")?
+## stdout.print(found.host, found.port, found.user, found.database)
+## stdout.print(found.pool_size, found.wait, found.tls)
+## ```
+## ```output
+## db.internal 6000 app shop
+## 20 5s True
+## ```
 export def settings(
     url: str | Secret[str],
     pool_size: int? = None,
@@ -748,6 +772,19 @@ def duration_of(text: str) -> Duration fails SqlError:
 ## `pool_size=1` for one. One connects now, so a wrong URL or password fails here, and the rest
 ## when they're first needed. `db.transaction()` and `db.borrow()` wait up to `wait`, `30s`
 ## unless it's set, for a connection to come free.
+##
+## ```fennec check
+## from std import postgres
+## from std.concurrent import Timeout
+## from std.crypto import Secret
+## from std.sql import SqlError
+##
+## def main(net: Net, entropy: Entropy, stdout: Stdout) fails SqlError | Timeout:
+##     secret = Secret.of("hunter2")
+##     with postgres.connect(net, entropy, "postgres://app@db.internal/shop", password=secret)? as db:
+##         with db.borrow()? as conn:
+##             stdout.print(conn.query[int](t"select count(*) from orders")?)
+## ```
 export def connect(
     net: Net,
     entropy: Entropy,
@@ -793,12 +830,41 @@ def signed_in(
     return db
 
 ## Connections to a database, lent one block at a time, made by `postgres.connect`.
+##
+## ```fennec check
+## from std import postgres
+## from std.concurrent import Timeout
+## from std.postgres import PgPool
+## from std.sql import SqlError
+##
+## def ordered(db: PgPool, item: str) fails SqlError | Timeout:
+##     with db.transaction()? as tx:
+##         _ = tx.execute(t"insert into orders (item) values ({item})")?
+##
+## def main(net: Net, entropy: Entropy) fails SqlError | Timeout:
+##     with postgres.connect(net, entropy, "postgres://app@localhost/shop", tls=False)? as db:
+##         ordered(db, item="kettle")?
+##         ordered(db, item="teapot")?
+## ```
 export struct PgPool:
     _pool: Pool[PgDatabase]
 
     ## A transaction for a `with` block, on a connection of its own: it commits when the block
     ## ends, and rolls back if the block fails or crashes. Waits up to the pool's `wait` for a
     ## connection, then fails with `Timeout`.
+    ##
+    ## ```fennec check
+    ## from std import postgres
+    ## from std.concurrent import Timeout
+    ## from std.sql import SqlError
+    ##
+    ## def main(net: Net, entropy: Entropy) fails SqlError | Timeout:
+    ##     with postgres.connect(net, entropy, "postgres://app@localhost/bank", tls=False)? as db:
+    ##         cents = 250
+    ##         with db.transaction()? as tx:
+    ##             _ = tx.execute(t"update accounts set cents = cents - {cents} where owner = 'ana'")?
+    ##             _ = tx.execute(t"update accounts set cents = cents + {cents} where owner = 'bo'")?
+    ## ```
     def transaction(self) -> with PgTransaction fails SqlError | Timeout:
         with self.borrow()? as db:
             with db.transaction()? as tx:
@@ -807,6 +873,18 @@ export struct PgPool:
 
     ## A connection of its own for a `with` block, for queries that go together without a
     ## transaction. Waits up to the pool's `wait` for one, then fails with `Timeout`.
+    ##
+    ## ```fennec check
+    ## from std import postgres
+    ## from std.concurrent import Timeout
+    ## from std.sql import SqlError
+    ##
+    ## def main(net: Net, entropy: Entropy, stdout: Stdout) fails SqlError | Timeout:
+    ##     with postgres.connect(net, entropy, "postgres://app@localhost/shop", tls=False)? as db:
+    ##         with db.borrow()? as conn:
+    ##             _ = conn.execute(t"set statement_timeout = '5s'")?
+    ##             stdout.print(conn.query[str](t"select item from orders order by item")?)
+    ## ```
     def borrow(self) -> with PgDatabase fails SqlError | Timeout:
         borrowed = self._pool.borrowed() except failure:
             case .Timeout(waited):
@@ -818,20 +896,80 @@ export struct PgPool:
         borrowed.give_back(True)
 
 ## A connection to a database, lent by `postgres.connect`.
+##
+## ```fennec check
+## from std import postgres
+## from std.concurrent import Timeout
+## from std.postgres import PgDatabase
+## from std.sql import SqlError
+##
+## def stock(conn: PgDatabase, item: str) -> int fails SqlError:
+##     found = conn.query[int](t"select count from stock where item = {item}")?
+##     return found[0] if len(found) > 0 else 0
+##
+## def main(net: Net, entropy: Entropy, stdout: Stdout) fails SqlError | Timeout:
+##     with postgres.connect(net, entropy, "postgres://app@localhost/shop", tls=False)? as db:
+##         with db.borrow()? as conn:
+##             stdout.print(stock(conn, item="kettle")?)
+## ```
 export struct PgDatabase:
     _conn: Connection
 
     ## Runs a query that changes something, like an `insert`, and gives how many rows it changed.
+    ##
+    ## ```fennec check
+    ## from std import postgres
+    ## from std.concurrent import Timeout
+    ## from std.sql import SqlError
+    ##
+    ## def main(net: Net, entropy: Entropy, stdout: Stdout) fails SqlError | Timeout:
+    ##     with postgres.connect(net, entropy, "postgres://app@localhost/shop", tls=False)? as db:
+    ##         with db.borrow()? as conn:
+    ##             item = "kettle"
+    ##             changed = conn.execute(t"update stock set count = count - 1 where item = {item}")?
+    ##             stdout.print(changed)
+    ## ```
     def execute(self, query: Template[SqlValue]) -> int fails SqlError:
         return changed(self._run(query)?.tag)
 
     ## Runs a query and gives each row it found as a `T`, a struct's fields by the columns' names.
+    ##
+    ## ```fennec check
+    ## from std import postgres
+    ## from std.concurrent import Timeout
+    ## from std.sql import SqlError
+    ##
+    ## struct Line:
+    ##     item: str
+    ##     count: int
+    ##
+    ## def main(net: Net, entropy: Entropy, stdout: Stdout) fails SqlError | Timeout:
+    ##     with postgres.connect(net, entropy, "postgres://app@localhost/shop", tls=False)? as db:
+    ##         with db.borrow()? as conn:
+    ##             least = 3
+    ##             for line in conn.query[Line](t"select item, count from stock where count < {least}")?:
+    ##                 stdout.print(line.item, line.count)
+    ## ```
     def query[T: Deserializable](self, query: Template[SqlValue]) -> list[T] fails SqlError:
         found = self._run(query)?
         return rows_as[T](rows_of(found.names, types=found.types, rows=found.rows)?)?
 
     ## A transaction for a `with` block: it commits when the block ends, and rolls back if the
     ## block fails.
+    ##
+    ## ```fennec check
+    ## from std import postgres
+    ## from std.concurrent import Timeout
+    ## from std.sql import SqlError
+    ##
+    ## def main(net: Net, entropy: Entropy) fails SqlError | Timeout:
+    ##     with postgres.connect(net, entropy, "postgres://app@localhost/shop", tls=False)? as db:
+    ##         with db.borrow()? as conn:
+    ##             _ = conn.execute(t"set lock_timeout = '2s'")?
+    ##             with conn.transaction()? as tx:
+    ##                 _ = tx.execute(t"delete from stock where count = 0")?
+    ##                 _ = tx.execute(t"insert into log (what) values ('cleared empty stock')")?
+    ## ```
     def transaction(self) -> with PgTransaction fails SqlError:
         _ = self._run(t"begin")?
         tx = PgTransaction(_db=self)
@@ -985,6 +1123,20 @@ export struct PgDatabase:
     ## open, and says whether the connection is fit to use again. It is only once the server has
     ## answered a query asked for here, so whatever an interrupted query left unread is passed
     ## over first, and the server is idle, in no transaction.
+    ##
+    ## ```fennec check
+    ## from std import postgres
+    ## from std.concurrent import Timeout
+    ## from std.sql import SqlError
+    ##
+    ## def main(net: Net, entropy: Entropy, stdout: Stdout) fails SqlError | Timeout:
+    ##     with postgres.connect(net, entropy, "postgres://app@localhost/shop", tls=False)? as db:
+    ##         with db.borrow()? as conn:
+    ##             _ = conn.execute(t"begin")?
+    ##             _ = conn.execute(t"delete from stock")?
+    ##             # rolls back what's open, and says whether the connection can go on being used
+    ##             stdout.print(conn.reset())
+    ## ```
     def reset(self) -> bool:
         return self._settled() except .Constraint() | .Busy() | .Column() | .Failed(): False
 
@@ -1007,20 +1159,70 @@ export struct PgDatabase:
         return False
 
     ## Says goodbye to the server and closes the connection, when its pool ends or replaces it.
+    ##
+    ## ```fennec check
+    ## from std.postgres import PgDatabase
+    ##
+    ## def dropped(conn: PgDatabase):
+    ##     # a pool calls this when it ends or replaces a connection
+    ##     conn.close()
+    ##
+    ## def main():
+    ##     pass
+    ## ```
     def close(self):
         self._goodbye()
         self._conn.close()
 
 ## A transaction, lent by `db.transaction()`. Its queries see what it's changed so far, and the
 ## rest of the program sees none of it until it's kept.
+##
+## ```fennec check
+## from std import postgres
+## from std.concurrent import Timeout
+## from std.postgres import PgTransaction
+## from std.sql import SqlError
+##
+## def moved(tx: PgTransaction, cents: int) fails SqlError:
+##     _ = tx.execute(t"update accounts set cents = cents - {cents} where owner = 'ana'")?
+##     _ = tx.execute(t"update accounts set cents = cents + {cents} where owner = 'bo'")?
+##
+## def main(net: Net, entropy: Entropy) fails SqlError | Timeout:
+##     with postgres.connect(net, entropy, "postgres://app@localhost/bank", tls=False)? as db:
+##         with db.transaction()? as tx:
+##             moved(tx, cents=250)?
+## ```
 export struct PgTransaction:
     _db: PgDatabase
 
     ## Runs a query that changes something, like an `insert`, and gives how many rows it changed.
+    ##
+    ## ```fennec check
+    ## from std import postgres
+    ## from std.concurrent import Timeout
+    ## from std.sql import SqlError
+    ##
+    ## def main(net: Net, entropy: Entropy, stdout: Stdout) fails SqlError | Timeout:
+    ##     with postgres.connect(net, entropy, "postgres://app@localhost/shop", tls=False)? as db:
+    ##         with db.transaction()? as tx:
+    ##             stdout.print(tx.execute(t"delete from orders where item = 'kettle'")?)
+    ## ```
     def execute(self, query: Template[SqlValue]) -> int fails SqlError:
         return self._db.execute(query)?
 
     ## Runs a query and gives each row it found as a `T`.
+    ##
+    ## ```fennec check
+    ## from std import postgres
+    ## from std.concurrent import Timeout
+    ## from std.sql import SqlError
+    ##
+    ## def main(net: Net, entropy: Entropy, stdout: Stdout) fails SqlError | Timeout:
+    ##     with postgres.connect(net, entropy, "postgres://app@localhost/shop", tls=False)? as db:
+    ##         with db.transaction()? as tx:
+    ##             _ = tx.execute(t"insert into orders (item) values ('teapot')")?
+    ##             stdout.print(tx.query[int](t"select count(*) from orders")?)
+    ## ```
     def query[T: Deserializable](self, query: Template[SqlValue]) -> list[T] fails SqlError:
         return self._db.query[T](query)?
 

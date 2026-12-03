@@ -60,6 +60,8 @@ rustix.workspace = true
 fennec = { path = ".", features = ["std-private"] }
 fennec-loader.workspace = true
 fennec-temp.workspace = true
+# A TLS client for the tests of a server with TLS, as the runtime's own TLS tests have.
+rustls.workspace = true
 socket2.workspace = true
 
 [lints]

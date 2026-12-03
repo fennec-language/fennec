@@ -393,7 +393,7 @@ pub(crate) struct Checker {
     /// What a nested function's check couldn't tell about a generator that can fail, its types
     /// still open: handed up to the function around it, which looks again once its own are worked
     /// out (`FnCx::check_pending_generators`).
-    pub(crate) generators_handed_up: Vec<(String, Type, Span, bool)>,
+    pub(crate) generators_handed_up: Vec<crate::function::PendingGenerator>,
     /// The `!=`s on a type with its own `def ==`, which become `not (a == b)`.
     pub(crate) not_equals: BTreeSet<(u32, u32)>,
     /// The calls `len(x)` and `abs(x)`, which become `x.len()` and `x.abs()`.
@@ -890,6 +890,7 @@ impl Checker {
         let structs = self.structs(TypeKind::Struct);
         let errors = self.structs(TypeKind::Error);
         self.check_annotations();
+        self.check_defaults_end();
         self.check_saving_pairs();
         self.check_function_annotations();
         self.check_shared_types();
@@ -1313,6 +1314,12 @@ impl Checker {
         Some(self.program.resolve_in(entry.def.fails.as_ref()?, &generics).unwrap_or(Type::Unknown))
     }
 
+    /// A function's parameters as written, without checking it or noting a caller: the same
+    /// whether its check is done or not.
+    pub(crate) fn declared_params(&self, key: &str) -> Vec<ParamType> {
+        self.program.functions.get(key).map(|entry| self.params(entry)).unwrap_or_default()
+    }
+
     /// A function's signature once its check is done, without checking it or noting a caller.
     pub(crate) fn signature_found(&self, key: &str) -> Option<&Signature> {
         match self.states.get(key) {
@@ -1470,6 +1477,22 @@ impl Checker {
         self.check_with(key, captured);
     }
 
+    /// Whether a body's last line is a value of the type it gives back, which then needs a
+    /// `return`. One whose type isn't known yet, as in a function that calls itself, which is
+    /// checked again once it is, counts as that value, so both checks say the same.
+    fn ends_on_value(&self, key: &str, body: &[Stmt], value: &Type) -> bool {
+        let Some(fennec_syntax::StmtKind::Expr(last)) = body.last().map(|stmt| &stmt.kind) else {
+            return false;
+        };
+        match self.typed.get(key).and_then(|body| body.expr(last.span)) {
+            Some(ty) => {
+                let ty = self.settled(ty);
+                ty == *value || !ty.is_known()
+            }
+            None => true,
+        }
+    }
+
     /// Whether a body ends in a call made for what it changes: one that takes something `mut`,
     /// or a method that changes what it's called on, like `board.add(score)`.
     fn ends_in_change(&self, key: &str, body: &[Stmt]) -> bool {
@@ -1526,7 +1549,8 @@ impl Checker {
         // A value that isn't fully known has been reported already.
         if def.ret.is_none() && gives_back && value.is_known() && !prelude {
             let fixable = self.can_write(&value, def.span);
-            self.diagnostics.push(missing_return_type(&def, &value, effects.yields, fixable));
+            let ends_on = self.ends_on_value(key, &def.body, &value) && !effects.yields;
+            self.diagnostics.push(missing_return_type(&def, &value, (effects.yields, ends_on), fixable));
         }
         if let (Some(ret), Some(arrow)) = (&def.ret, def.arrow)
             && matches!(ret.name.as_str(), "None" | "nothing")
@@ -2086,8 +2110,14 @@ fn arrow_to_nothing(name: &str, arrow: Span, ret: Span) -> Diagnostic {
         .with_fix(arrow.to(ret), "")
 }
 
-/// A `def` with no arrow that gives back a value anyway, with the fix that writes in its type.
-fn missing_return_type(def: &FnDef, value: &Type, generator: bool, fixable: bool) -> Diagnostic {
+/// A `def` with no arrow that gives back a value anyway, with the fix that writes in its type and
+/// a `return` before a last line that is that value.
+fn missing_return_type(
+    def: &FnDef,
+    value: &Type,
+    (generator, ends_on): (bool, bool),
+    fixable: bool,
+) -> Diagnostic {
     let params: Vec<String> = def
         .params
         .iter()
@@ -2125,9 +2155,17 @@ fn missing_return_type(def: &FnDef, value: &Type, generator: bool, fixable: bool
         ));
     };
     let end = Span { start: def.span.end, end: def.span.end };
-    Diagnostic::new(message, def.span)
+    let fixed = Diagnostic::new(message, def.span)
         .with_help(format!("write it after the parameters: `{signature}{written}:`"))
-        .with_fix(end, written)
+        .with_fix(end, written);
+    // A `def` gives its value with `return`, so a last line that's the value it ends on gets one
+    // too, or the fix would only lead to that error.
+    match def.body.last() {
+        Some(last) if ends_on => {
+            fixed.with_fix(Span { start: last.span.start, end: last.span.start }, "return ")
+        }
+        _ => fixed,
+    }
 }
 
 /// Whether lowering may call a standard library method that a program never names: an

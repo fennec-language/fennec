@@ -13,7 +13,8 @@
 #
 # Each line of the report says what ran and what broke. It exits 1 if anything did. To try it on
 # a few programs, `NIGHTLY_ONLY` names a pattern each one's path must match, as `case` does, and
-# the floor on how many builds ran doesn't apply.
+# the floor on how many builds ran doesn't apply. `PROOFS_CANARY` names one program more, for the
+# weekly canaries.
 set -u
 fennec=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
 report=$2
@@ -100,6 +101,11 @@ done
 for kernel in bench/kernels/*.fen; do
   check "$kernel" bench/kernels ""
 done
+# The weekly canaries plant a program, `PROOFS_CANARY`, whose read past its list's end only a
+# false proof lets by: built with `FENNEC_PROOF_CANARY=bounds` by a dev compiler, every index is
+# claimed inside its list. Checked as every program is, it has to break a proof.
+[ -n "${PROOFS_CANARY:-}" ] && check "$PROOFS_CANARY" . ""
 said "- $builds builds ran with every proof checked, $stripped with facts stripped$([ "$strip" = yes ] || echo " (\`FENNEC_STRIP_FACTS\` isn't built yet)")."
-[ -n "${NIGHTLY_ONLY:-}" ] || [ "$builds" -ge 100 ] || broke "only $builds builds ran"
+# Held to the least the night builds, which `NIGHTLY_ONLY` lifts for a try on part of it.
+"$(dirname "$0")/floor.sh" proofs/builds "$builds" || broke "only $builds builds ran"
 exit "$broken"

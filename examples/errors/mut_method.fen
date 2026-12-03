@@ -7,3 +7,4 @@ struct Enemy:
 def main(stdout: Stdout):
     enemy = Enemy()
     enemy.take_damage(10)
+    stdout.print(enemy.health)

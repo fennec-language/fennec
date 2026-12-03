@@ -221,7 +221,8 @@ fn a_type_the_program_cant_name_gets_no_fix() {
     let module = fennec_syntax::parse(&source).unwrap();
     let diagnostics = fennec_check::check(&module).err().unwrap_or_default();
     let fixes: Vec<usize> = diagnostics.iter().map(|diagnostic| diagnostic.fixes.len()).collect();
-    assert_eq!(fixes, [1, 1]);
+    // Each its type and a `return` before the last line, which is the value it gives back.
+    assert_eq!(fixes, [2, 2]);
     let program = "
         from std.collections import Table
 
@@ -274,6 +275,109 @@ fn len_calls_the_values_own_len() {
     );
 }
 
+/// A local can't take a builtin's name either, and the refusal says what the name is and a name
+/// to take in its place, for what such a local likely holds.
+#[test]
+fn a_local_named_after_a_builtin_is_told_a_name_to_take() {
+    let program = "def main(stdout: Stdout):\n    sum = 1\n    max = 2\n    len = 3\n    min = 4\n    \
+                   range = 5\n    str = \"a\"\n    stdout.print(sum + max + len + min + range, str)\n";
+    assert_eq!(
+        problems_as_written(program),
+        [
+            "`sum` is a built-in function, so a local can't take its name: try `total` @ sum",
+            "`max` is a built-in function, so a local can't take its name: try `largest` @ max",
+            "`len` is a built-in function, so a local can't take its name: try `count` @ len",
+            "`min` is a built-in function, so a local can't take its name: try `smallest` @ min",
+            "`range` is a built-in function, so a local can't take its name: try `span` @ range",
+            "`str` is a built-in type, so a local can't take its name: try `text` @ str",
+        ]
+    );
+}
+
+/// A program with the rename fixes `fennec fix` makes for locals named after builtins made, round
+/// after round.
+fn reserved_renamed(text: &str) -> String {
+    let mut source = dedent(text);
+    for _ in 0..4 {
+        let mut sources = fennec_syntax::Sources::new();
+        let base = sources.add("program.fen", source.as_str());
+        let Ok(parsed) = fennec_syntax::parse_at(&source, base) else { return source };
+        let mut module = parsed;
+        module.files = sources.spans();
+        let mut diagnostics = fennec_check::check(&module).err().unwrap_or_default();
+        fennec_check::add_reserved_rename_fixes(&mut diagnostics, &module, &sources);
+        match fennec_syntax::apply_fixes(&source, base, &diagnostics) {
+            Some(changed) if changed != source => source = changed,
+            _ => return source,
+        }
+    }
+    source
+}
+
+/// `fennec fix` renames a local named after a builtin to the name its refusal says, everywhere in
+/// its function, an f-string's braces included. A parameter keeps its name, since a call can
+/// give it by name, and so does a local whose new name the function has already.
+#[test]
+fn fix_renames_a_local_named_after_a_builtin_through_its_function() {
+    let program = "
+        def tally(prices: list[int]) -> int:
+            mut sum = 0
+            for price in prices:
+                sum += price
+            return sum
+
+        def clamp(value: int, max: int) -> int:
+            if value < max:
+                return value
+            return max
+
+        def counted(words: list[str]) -> str:
+            mut len = 0
+            for word in words:
+                len += 1
+            return f\"{len} words\"
+
+        def taken(prices: list[int]) -> int:
+            total = 1
+            sum = total + 1
+            return sum
+
+        def main(stdout: Stdout):
+            for range in [1, 2]:
+                stdout.print(range)
+            stdout.print(tally([1, 2]), clamp(5, max=3), counted([\"a\"]), taken([]))
+    ";
+    let expected = "
+        def tally(prices: list[int]) -> int:
+            mut total = 0
+            for price in prices:
+                total += price
+            return total
+
+        def clamp(value: int, max: int) -> int:
+            if value < max:
+                return value
+            return max
+
+        def counted(words: list[str]) -> str:
+            mut count = 0
+            for word in words:
+                count += 1
+            return f\"{count} words\"
+
+        def taken(prices: list[int]) -> int:
+            total = 1
+            sum = total + 1
+            return sum
+
+        def main(stdout: Stdout):
+            for span in [1, 2]:
+                stdout.print(span)
+            stdout.print(tally([1, 2]), clamp(5, max=3), counted([\"a\"]), taken([]))
+    ";
+    assert_eq!(reserved_renamed(program), dedent(expected));
+}
+
 /// A top-level function, type or constant can't take a builtin's name, as a local can't: a
 /// `def len` would hide the language's `len` everywhere it's seen, a dependency's code included.
 /// A method or a field may, as `len(x)` calls `x.len()`.
@@ -300,6 +404,18 @@ fn a_top_level_name_cant_be_a_builtins() {
              def main(stdout: Stdout):\n    stdout.print(Box(len=2).sum())\n"
         ),
         Vec::<String>::new()
+    );
+    // A type parameter can't either: `int` there would mean the builtin all the same
+    // (fennec#2832).
+    assert_eq!(
+        problems_as_written(
+            "def same[int](value: int) -> int:\n    return value\n\nstruct Held[str]:\n    item: str\n\n\
+             def main(stdout: Stdout):\n    stdout.print(same(3))\n"
+        ),
+        [
+            "`int` is a builtin's name, which a type parameter can't take @ int",
+            "`str` is a builtin's name, which a type parameter can't take @ str",
+        ]
     );
 }
 

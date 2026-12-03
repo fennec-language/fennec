@@ -11,11 +11,11 @@
 # signs up, signs in, writes notes, lists them and searches them, and tries a few things it
 # shouldn't. The summary is the same on any number of threads.
 
-from std import html, json, sqlite
+from std import html, sqlite
 from std.concurrent import Crashed
 from std.crypto import Secret, equal, hmac_sha256
 from std.html import Html, HtmlError
-from std.net import NetError, Request, Response, Router, Server
+from std.net import NetError, Request, Response, Router, Server, json_response
 from std.sql import SqlError
 from std.sqlite import Database
 
@@ -100,15 +100,11 @@ def good_name(name: str) -> bool:
     if len(name) < 3 or len(name) > 20: return False
     return all(letter in NAME_LETTERS for letter in name)
 
-# An answer of JSON, as `json.dumps` wrote it.
-def answer(status: int, text: str) -> Response:
-    return Response(status=status, headers={"content-type": "application/json"}, body=text.encode())
-
 def problem(status: int, error: str) -> Response:
-    return answer(status, text=json.dumps(Problem(error=error)))
+    return json_response(Problem(error=error), status=status)
 
 def sign_up(app: App, entropy: Entropy, request: Request) -> Response fails SqlError:
-    wanted = json.loads[Credentials](request.text()) except why:
+    wanted = request.json[Credentials]() except why:
         return problem(400, error=why.message)
     if not good_name(wanted.name):
         return problem(400, error="a name is 3 to 20 lowercase letters and digits")
@@ -119,10 +115,10 @@ def sign_up(app: App, entropy: Entropy, request: Request) -> Response fails SqlE
         t"insert into users (name, salt, hash) values ({wanted.name}, {salt}, {hash}) on conflict (name) do nothing",
     )?
     if added == 0: return problem(409, error=f"{wanted.name} is taken")
-    return answer(201, text=json.dumps(Account(name=wanted.name)))
+    return json_response(Account(name=wanted.name), status=201)
 
 def sign_in(app: App, clock: Clock, request: Request) -> Response fails SqlError:
-    given = json.loads[Credentials](request.text()) except why:
+    given = request.json[Credentials]() except why:
         return problem(400, error=why.message)
     found = app.db.query[Stored](t"select salt, hash from users where name = {given.name}")?
     # A name nobody has takes as long to refuse as a wrong password.
@@ -131,20 +127,20 @@ def sign_in(app: App, clock: Clock, request: Request) -> Response fails SqlError
     if len(found) == 0 or not equal(tried, kept.hash):
         return problem(401, error="that name and password don't match")
     token = signed_token(app.key, name=given.name, expires=seconds_now(clock) + TOKEN_LIFE)
-    return answer(200, text=json.dumps(Signed(token=token)))
+    return json_response(Signed(token=token))
 
 def add_note(app: App, owner: str, request: Request) -> Response fails SqlError:
-    note = json.loads[Note](request.text()) except why:
+    note = request.json[Note]() except why:
         return problem(400, error=why.message)
     if note.title == "": return problem(400, error="a note needs a title")
     _ = app.db.execute(
         t"insert into notes (owner, title, body) values ({owner}, {note.title}, {note.body})",
     )?
-    return answer(201, text=json.dumps(note))
+    return json_response(note, status=201)
 
 def notes_of(app: App, owner: str) -> Response fails SqlError:
     found = app.db.query[Note](t"select title, body from notes where owner = {owner} order by id")?
-    return answer(200, text=json.dumps(found))
+    return json_response(found)
 
 # The page of what a search found, with everything a user wrote in it escaped.
 def results_page(owner: str, words: str, found: list[Note]) -> Html fails HtmlError:
@@ -281,7 +277,7 @@ def client(net: Net, port: int, number: int) -> Visit:
 # what each client saw.
 def run_load(net: Net, server: Server, router: Router) -> list[Visit] fails Crashed:
     port = server.port
-    with launch(() => server.serve(router))?:
+    with launch(() => server.serve((request) => router.respond(request)))?:
         visits = [client(net, port=port, number=number) for number in parallel(range(CLIENTS))]
         server.close()
         return visits

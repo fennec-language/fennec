@@ -151,6 +151,27 @@ pub fn embedded_name(path: &Path) -> String {
 /// What starts the name of a file `embed` read.
 pub const EMBEDDED: &str = "embed:";
 
+/// What a failed read or write says to a person, in words: what went wrong, with none of the
+/// system's codes. Rust's own text ends in `(os error 2)`, which tells a newcomer nothing.
+#[must_use]
+pub fn io_said(err: &std::io::Error) -> String {
+    use std::io::ErrorKind;
+    match err.kind() {
+        ErrorKind::NotFound => "there's no such file or folder".to_owned(),
+        ErrorKind::PermissionDenied => "this user isn't allowed to".to_owned(),
+        ErrorKind::IsADirectory => "it's a folder, not a file".to_owned(),
+        ErrorKind::NotADirectory => "part of the path is a file, not a folder".to_owned(),
+        ErrorKind::InvalidData => "it isn't UTF-8 text".to_owned(),
+        _ => {
+            let said = err.to_string();
+            match said.rsplit_once(" (os error ") {
+                Some((words, _)) if said.ends_with(')') => words.to_owned(),
+                _ => said,
+            }
+        }
+    }
+}
+
 /// A folder `embed_folder` reads, from one listing of it: the names it reads, sorted, leaving out
 /// hidden ones, and what it's noted as, so the caches look at it as it does.
 ///

@@ -50,7 +50,7 @@ pub fn parse(text: &str, base: u32) -> Result<Manifest, Vec<Diagnostic>> {
         base,
         errors: Vec::new(),
         table: None,
-        continued: false,
+        continued: Continued::No,
         name: None,
         version: None,
         fennec: None,
@@ -101,14 +101,23 @@ struct Reader {
     errors: Vec<Diagnostic>,
     /// The `[table]` the lines are in, or None before the first one.
     table: Option<String>,
-    /// Whether the lines that follow may be the rest of a dependency written over several, as
-    /// `http = {` with `git = ...` below it, or `[dependencies.http]`: its first line was refused
-    /// saying to write it on one, so its keys and closing brace aren't refused again.
-    continued: bool,
+    /// Whether the lines that follow may be the rest of a dependency written over several, whose
+    /// first line was refused saying to write it on one, so they aren't refused again.
+    continued: Continued,
     name: Option<String>,
     version: Option<String>,
     fennec: Option<String>,
     dependencies: Vec<Dependency>,
+}
+
+/// What the lines after a refused first line of a dependency written over several may be.
+#[derive(Clone, Copy)]
+enum Continued {
+    No,
+    /// `http = {` with `git = ...` below it: its keys, up to the line its brace closes on.
+    Braces,
+    /// `[dependencies.http]`, as Cargo writes one: every line up to the next `[table]`.
+    Table,
 }
 
 impl Reader {
@@ -124,13 +133,22 @@ impl Reader {
         if content.is_empty() {
             return;
         }
-        if self.continued {
-            let key = content.split_once('=').map(|(key, _)| key.trim());
-            if content.starts_with('}') || key.is_some_and(|key| DEPENDENCY_KEYS.contains(&key)) {
-                self.continued = !content.trim_end_matches(',').ends_with('}');
-                return;
+        match self.continued {
+            Continued::Braces => {
+                let key = content.split_once('=').map(|(key, _)| key.trim());
+                if content.starts_with('}') || key.is_some_and(|key| DEPENDENCY_KEYS.contains(&key)) {
+                    if content.trim_end_matches(',').ends_with('}') {
+                        self.continued = Continued::No;
+                    }
+                    return;
+                }
+                self.continued = Continued::No;
             }
-            self.continued = false;
+            // What Cargo writes in a dependency's own table, as `version = "1.0"`, and a dependency
+            // below it that TOML would read as one of that table's keys, belong to the table
+            // refused already.
+            Continued::Table if !content.starts_with('[') => return,
+            Continued::Table | Continued::No => self.continued = Continued::No,
         }
         if let Some(header) = content.strip_prefix('[') {
             self.header(header, span);
@@ -153,7 +171,7 @@ impl Reader {
         // `[dependencies.http]`, as Cargo allows: a dependency is one line here.
         let help = match name.and_then(|name| name.strip_prefix("dependencies.")) {
             Some(dependency) => {
-                self.continued = true;
+                self.continued = Continued::Table;
                 format!(
                     "a dependency is written on one line under `[dependencies]`: `{dependency} = {{ git = \"https://...\", commit = \"<its whole hash>\" }}`"
                 )
@@ -172,7 +190,9 @@ impl Reader {
                 Ok(dependency) => self.dependencies.push(dependency),
                 Err((message, help)) => {
                     self.errors.push(Diagnostic::new(message, span).with_help(help));
-                    self.continued = opens_a_table(value);
+                    if opens_a_table(value) {
+                        self.continued = Continued::Braces;
+                    }
                 }
             }
             return;

@@ -617,7 +617,7 @@ test "a hash names its content" for text: str:
 | `fennec run` | Runs the tests a change affects, then the kit's `main`. Arguments after the path go to `main`: `fennec run . src`. |
 | `fennec run --no-test` | Runs it without the tests first |
 | `fennec test` | Runs the kit's tests, skipping unchanged ones that passed. `--all` runs every one |
-| `fennec build` | Makes a native program. `--release` optimizes the whole program as one, and `-o hoard` names it |
+| `fennec build` | Makes a native program. `--release` optimizes the whole program as one and leaves out its symbols, `--symbols` with it keeps them for a profiler or a debugger, and `-o hoard` names it |
 | `fennec check` | Type-checks without running anything |
 | `fennec lint` | What the checker finds, and the linter's rules on top. A kit is done when it passes. `--json` for tools |
 | `fennec fix` | Makes the fixes that can't change what the program does |

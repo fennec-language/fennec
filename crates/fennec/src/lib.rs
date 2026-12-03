@@ -122,8 +122,9 @@ const COMMANDS: &[Command] = &[
     },
     Command {
         name: "build",
-        lines: "  fennec build [--release] [--cpu baseline] [path] [-o out]  compile it to a native program through LLVM;
-                                     --release optimizes the whole program as one;
+        lines: "  fennec build [--release [--symbols]] [--cpu baseline] [path] [-o out]  compile it to a native program through LLVM;
+                                     --release optimizes the whole program as one, and leaves out its symbols;
+                                     --symbols keeps them, for a profiler or a debugger to name its functions;
                                      --cpu baseline builds for x86-64 machines older than AVX2",
         options: &["--release", "-o"],
         valued: &["-o"],
@@ -273,7 +274,8 @@ fn command_usage(command: &Command) -> String {
 pub(crate) const STACK_BYTES: usize = 512 * 1024 * 1024;
 
 /// The command's arguments, with `--cpu baseline` taken out wherever it's put: it builds for the
-/// first processors of the architecture. Nothing when `--cpu` is given something else.
+/// first processors of the architecture. And `--symbols`, which keeps a release build's symbols.
+/// Nothing when `--cpu` is given something else, or `--symbols` isn't for a release build.
 fn arguments() -> Option<Vec<String>> {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     if let Some(at) = args.iter().position(|arg| arg == "--cpu") {
@@ -283,6 +285,16 @@ fn arguments() -> Option<Vec<String>> {
         }
         args.drain(at..at + 2);
         aot::BASELINE.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+    if let Some(at) = args.iter().position(|arg| arg == "--symbols") {
+        if args.first().map(String::as_str) != Some("build") || !args.iter().any(|arg| arg == "--release") {
+            eprintln!(
+                "error: `--symbols` keeps a release build's symbols, as `fennec build --release --symbols`: a dev build keeps them already"
+            );
+            return None;
+        }
+        args.remove(at);
+        aot::SYMBOLS.store(true, std::sync::atomic::Ordering::Relaxed);
     }
     // `build --llvm` is what asked for LLVM before every build went through it. It's still taken,
     // as the benchmarks build the commit before this one with the same command.

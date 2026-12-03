@@ -604,6 +604,63 @@ fn a_release_build_optimized_as_a_whole_matches_what_was_pinned() -> std::io::Re
     Ok(())
 }
 
+/// A release program leaves its symbols out, and `--symbols` keeps them, for a profiler or a
+/// debugger to name its functions with. Either way a failure, and the calls it came through, says
+/// the same: each is named from the program's own table of where in its source each call is, not
+/// from a symbol. The two builds are kept apart, and `--symbols` is for a release only.
+#[test]
+fn a_release_leaves_its_symbols_out_and_fails_saying_the_same() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let dir = folder("release_symbols")?;
+    let source = "def pick(items: list[int], at: int) -> int:\n    return items[at]\n\ndef deeper(at: int) -> int:\n    return pick([1, 2, 3], at)\n\ndef main(stdout: Stdout):\n    stdout.print(deeper(1))\n    stdout.print(deeper(7))\n";
+    std::fs::write(dir.join("main.fen"), source)?;
+    let home = dir.join("home");
+    let mut ran = Vec::new();
+    for (how, name) in [(&["--release"][..], "stripped"), (&["--release", "--symbols"][..], "kept")] {
+        let built = crate::executables::fennec_command()
+            .arg("build")
+            .args(how)
+            .args(["main.fen", "-o", name])
+            .current_dir(&dir)
+            .env("FENNEC_HOME", &home)
+            .output_before(FENNEC_DEADLINE)?;
+        assert!(built.status.success(), "{how:?}: {}", String::from_utf8_lossy(&built.stderr));
+        let output = Command::new(dir.join(name)).output_within()?;
+        let said = (String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+        ran.push((output.status.code(), said.0.into_owned(), said.1.into_owned()));
+    }
+    let (stripped, kept) = (&ran[0], &ran[1]);
+    assert_eq!(stripped, kept, "a release says what one with its symbols does");
+    assert_eq!(stripped.1, "2\n");
+    assert!(
+        stripped.2.contains("main.fen:2:12") && stripped.2.contains("called from `main`"),
+        "{}",
+        stripped.2
+    );
+    // Where there's an `nm` to read them, the runtime's symbols are in the one that kept them, and
+    // not in the other.
+    if !cfg!(windows) {
+        let runtime_symbols = |name: &str| -> std::io::Result<Option<usize>> {
+            let Ok(listed) = Command::new("nm").arg(dir.join(name)).output() else { return Ok(None) };
+            Ok(Some(String::from_utf8_lossy(&listed.stdout).matches("fennec_rt").count()))
+        };
+        if let (Some(stripped), Some(kept)) = (runtime_symbols("stripped")?, runtime_symbols("kept")?) {
+            assert_eq!(stripped, 0, "a release leaves the runtime's symbols out");
+            assert!(kept > 100, "`--symbols` keeps the runtime's symbols: {kept}");
+        }
+    }
+    let dev = fennec(&["build", "--symbols", "main.fen"], &home)?;
+    std::fs::remove_dir_all(&dir)?;
+    assert!(!dev.status.success());
+    assert_eq!(
+        String::from_utf8_lossy(&dev.stderr),
+        "error: `--symbols` keeps a release build's symbols, as `fennec build --release --symbols`: a dev build keeps them already\n"
+    );
+    Ok(())
+}
+
 /// On Linux, with the `musl` folder beside `fennec`, a release build is a program on its own: it
 /// asks for no loader and no shared library, so it runs in an empty container. Where that folder
 /// isn't there, nothing is checked, unless `FENNEC_EXPECT_STATIC` says it has to be.

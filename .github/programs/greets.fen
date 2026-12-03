@@ -1,0 +1,3 @@
+# `test-oracle-programs.sh` copies this in as each of its fixtures, whose verdicts it gives itself.
+def main(stdout: Stdout):
+    stdout.print("hi")

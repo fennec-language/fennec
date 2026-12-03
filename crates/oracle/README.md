@@ -1,9 +1,11 @@
 # fennec-oracle
 
-A reference evaluator for Fennec, used as a test oracle. It runs a Fennec program a second,
-independent way: it walks the program's syntax tree with plain Rust values, and never touches the
-compiler's IR, LLVM or the runtime. When it and the compiled program print different things or
-end differently, one of them has a bug.
+A reference evaluator for Fennec, used as a test oracle. It runs a Fennec program a second way:
+it walks the program's syntax tree with plain Rust values, and never touches the compiler's IR,
+LLVM or the runtime. When it and the compiled program print different things or end differently,
+one of them has a bug. It isn't independent of the compiler in everything: it takes the parser,
+the checker's types and the standard library's Fennec source from it, below, and a bug in one of
+those is the same on both sides, so no comparison shows it.
 
 ## A test oracle only
 
@@ -14,12 +16,22 @@ program. Fennec has no interpreter, on purpose. A test in this crate fails if an
 ## What it shares with the compiler
 
 Of Fennec's crates, it depends only on `fennec-syntax` and `fennec-check`, and besides them only
-on `libm` and `rusqlite`, below. It uses the compiler's parser to read a
-program and its checker to accept it and to type its expressions, where the source alone can't
-say what a value is, as for a leading-dot case like `.Circle`. So a bug in the parser or the
-checker can hide from it: both sides would see the same wrong tree. Everything after the checker,
-how values are held, copied, compared and printed, is modeled here on its own, from
-`docs/language.md` and the examples.
+on `libm` and `rusqlite`, below. It takes three things from the compiler:
+
+- **The parser** (`fennec-syntax`). It reads each program into the compiler's syntax tree, so a bug
+  in the parser gives both sides the same wrong tree.
+- **The checker's types** (`fennec-check`). The checker accepts the program, and the oracle runs
+  only a program it accepts. It also gives an expression's type where the source alone can't say
+  what a value is, as for a leading-dot case like `.Circle`. So a program the checker accepts that
+  it should refuse, or an expression it types wrongly, is the same on both sides.
+- **The standard library's Fennec source.** Most of std, and the core's functions written in
+  Fennec, are run from their own source, as the compiler builds them, below. Only what the runtime
+  writes in Rust beneath them is modeled here, so a mistake in a module's Fennec is the same on
+  both sides.
+
+Everything else, how values are held, copied, compared and printed, the core's operations and
+what the runtime writes in Rust, is modeled here on its own, from `docs/language.md`,
+`docs/pack.md` and the examples.
 
 Where a standard library module is written in Fennec, the oracle can run its own source, as
 `fennec-syntax` gives it to the compiler, and model only the functions the runtime writes in Rust

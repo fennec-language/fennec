@@ -16,6 +16,7 @@ fennec-blake3.workspace = true
 fennec-re.workspace = true
 fennec-syntax.workspace = true
 libm.workspace = true
+psm.workspace = true
 cap-primitives.workspace = true
 cap-std.workspace = true
 getrandom.workspace = true
@@ -50,6 +51,11 @@ made-up-inputs = []
 # For AddressSanitizer runs only: a freed block is given back at once rather than kept for
 # reuse, so ASan poisons it and holds it in quarantine, and native code that touches it fails.
 sanitize = []
+# For AddressSanitizer runs of the threads runtime only: a parked task's stack switch is told to
+# ASan, through corosensei's own fiber calls, so it knows which stack is running and reads a task's
+# frames against its own stack. Apart from `sanitize`, which ThreadSanitizer builds use too, since
+# ASan's fiber calls aren't in TSan's runtime.
+asan-fibers = ["sanitize", "fennec-parked?/sanitizer"]
 # For audited test builds only: the heap's audit, which counts every live block's holders again at
 # the end of a run under `FENNEC_AUDIT` and compares them with its count. A runtime that ships is
 # built without it.

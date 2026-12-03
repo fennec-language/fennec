@@ -36,8 +36,11 @@ impl FnCx<'_> {
             ));
         } else if let Err(problem) = self.holds(&format, first, (call, None, false), &mut Vec::new()) {
             self.error(problem);
-        } else if format == "TOML" && mentions_none(first, &self.checker.program) {
-            self.error(Diagnostic::new("TOML has no None, so leave the key out instead", call));
+        } else if format == "TOML" && none_outside_a_field(first, &self.checker.program) {
+            self.error(
+                Diagnostic::new("TOML has no None, so it can write one only as a field's value", call)
+                    .with_help("a field that's `None` is written by leaving its key out; a list, a dict or a tuple can't hold one"),
+            );
         } else if self.fits_bound(first, WRITES).is_ok() {
             self.checker
                 .native_formats
@@ -70,7 +73,13 @@ impl FnCx<'_> {
                     format!("`{name}` has no parameter called `{other}`"),
                     arg.value.span,
                 )),
-                None => self.error(crate::messages::wrong_args(name, span)),
+                None => {
+                    let message = format!("`{name}` takes its text as a plain argument, not by `ref`");
+                    self.error(
+                        Diagnostic::new(message, arg.value.span)
+                            .with_help(format!("it's written `{}`", loads_signature(name))),
+                    );
+                }
             }
         }
         match plain.as_slice() {
@@ -79,7 +88,7 @@ impl FnCx<'_> {
                     self.error(mismatch("the text to read", &Type::Str, text, *at));
                 }
             }
-            _ => self.error(crate::messages::wrong_args(name, span)),
+            _ => self.error(crate::messages::wrong_count(name, &loads_signature(name), (1, 1), &plain, span)),
         }
         let Some(written) = index.as_type() else {
             let message = format!("write the type to read in brackets, like `{name}[Settings]`");
@@ -166,10 +175,49 @@ impl FnCx<'_> {
         true
     }
 
+    /// A type with a `_` field, which isn't saved, and no default for it, which a load would give
+    /// it: it can't be loaded, unless it loads itself.
+    fn private_without_default(
+        &self,
+        format: &str,
+        name: &str,
+        (span, field): (Span, Option<&str>),
+    ) -> Result<(), Diagnostic> {
+        let private = self.checker.program.type_info(name).and_then(|info| {
+            crate::saving::private_without_default(&info.def).map(|field| field.name.clone())
+        });
+        let Some(private) = private.filter(|_| self.checker.program.method(name, "deserialize").is_none())
+        else {
+            return Ok(());
+        };
+        let what = format!("`{name}`, whose `{private}` is {}", crate::saving::PRIVATE_WITHOUT_DEFAULT);
+        Err(Diagnostic::new(cant_hold(format, field, &what), span).with_help(format!(
+            "give `{private}` a default, which a load gives it, or write `def serialize` and `def deserialize` for `{name}`"
+        )))
+    }
+
     /// Whether a format can hold values of a type. `field` is the struct field the value is
     /// in, if any, as `Type.field`, which a message names. `loading` says it's being read, where
     /// a `Secret` may go though it's never written. `seen` are the structs being looked at, so a
     /// struct that holds itself is looked at once.
+    /// Why no format holds a value of this type, whatever it holds: what the runtime keeps open for
+    /// this run, a `File` or a `Connection`, or a `shared` value, reached only inside its lock.
+    fn never_held(&self, format: &str, ty: &Type, (span, field): (Span, Option<&str>)) -> Option<Diagnostic> {
+        if let Some(name) = ty.type_name()
+            && crate::saving::holds_handle(&self.checker.program, name)
+        {
+            return Some(
+                Diagnostic::new(cant_hold(format, field, &crate::saving::handle_named(name)), span)
+                    .with_help(crate::saving::HANDLE_INSTEAD),
+            );
+        }
+        self.checker.program.is_shared(ty).then(|| {
+            let what = format!("a `{}`", ty.source().unwrap_or_else(|| ty.kind()));
+            Diagnostic::new(cant_hold(format, field, &what), span)
+                .with_help("a `shared` value is reached inside a `lock`: save what it holds, read there")
+        })
+    }
+
     fn holds(
         &mut self,
         format: &str,
@@ -178,12 +226,11 @@ impl FnCx<'_> {
         seen: &mut Vec<String>,
     ) -> Result<(), Diagnostic> {
         let cannot = |what: &Type| Diagnostic::new(cant_hold(format, field, &article(&what.kind())), span);
-        if self.checker.program.is_shared(ty) {
-            let what = format!("a `{}`", ty.source().unwrap_or_else(|| ty.kind()));
-            return Err(Diagnostic::new(cant_hold(format, field, &what), span)
-                .with_help("a `shared` value is reached inside a `lock`: save what it holds, read there"));
+        if let Some(refused) = self.never_held(format, ty, (span, field)) {
+            return Err(refused);
         }
         match ty {
+            Type::Sized(crate::types::Num::U64) if format == "TOML" => Err(toml_u64(field, span)),
             // `bytes` are written as base64 text, and an `Id` as its slot and generation, whatever
             // it's for.
             Type::Unknown
@@ -192,7 +239,7 @@ impl FnCx<'_> {
             | Type::Bool
             | Type::Int
             | Type::Float
-            | Type::Sized(crate::types::Num::F32)
+            | Type::Sized(_)
             | Type::Str
             | Type::Bytes
             | Type::Id(_) => Ok(()),
@@ -235,13 +282,9 @@ impl FnCx<'_> {
             }
             Type::Named(name) | Type::Generic(name, _) => {
                 let kind = self.checker.program.type_info(name).map(|info| info.kind);
-                let fits = match kind {
-                    Some(TypeKind::Struct) => true,
-                    // A case is its name, or an object holding its fields, which TOML can't write.
-                    Some(TypeKind::Enum) => format == "JSON",
-                    _ => false,
-                };
-                if !fits {
+                // A struct is a table, and an enum's case is its name, or a table holding its
+                // fields under its name.
+                if !matches!(kind, Some(TypeKind::Struct | TypeKind::Enum)) {
                     return Err(cannot(ty));
                 }
                 // Each set of type arguments is looked at once.
@@ -250,6 +293,7 @@ impl FnCx<'_> {
                     return Ok(());
                 }
                 seen.push(key);
+                self.private_without_default(format, name, (span, field))?;
                 for (case, own) in self.fields_of(name) {
                     let given = self.checker.program.type_args(ty);
                     let field_type = self.checker.field_type(name, case.as_deref(), &own).substitute(&given);
@@ -314,7 +358,21 @@ pub(crate) fn formats_at_calls(checker: &mut Checker) {
 const WRITES: &str = "Serializable";
 const READS: &str = "Deserializable";
 
+/// That TOML can't hold a `u64`: its integers stop at the largest `int`, and past it a document
+/// isn't TOML.
+fn toml_u64(field: Option<&str>, span: Span) -> Diagnostic {
+    Diagnostic::new(cant_hold("TOML", field, "a u64"), span).with_help(
+        "TOML's integers stop at the largest int, 9223372036854775807: save it as JSON or `std.pack`, or as an `int`",
+    )
+}
+
 /// That a format can't hold `what`, naming the field it's in, if there is one.
+/// How `json.loads` or `toml.loads` is written.
+fn loads_signature(name: &str) -> String {
+    let options = if name == "json.loads" { ", names=..., extra=..." } else { "" };
+    format!("{name}[T](str{options})")
+}
+
 fn cant_hold(format: &str, field: Option<&str>, what: &str) -> String {
     match field {
         Some(field) => format!("{format} can't hold `{field}`, which is {what}"),
@@ -322,8 +380,10 @@ fn cant_hold(format: &str, field: Option<&str>, what: &str) -> String {
     }
 }
 
-/// Whether a value of this type could hold `None` somewhere inside.
-fn mentions_none(ty: &Type, program: &crate::program::Program) -> bool {
+/// Whether a TOML document of `ty` would have to write a `None` anywhere but as a field's whole
+/// value, whose key is then left out, as `toml.loads` reads a missing key as `None`. TOML has no
+/// None to write in a list, a dict's value, a tuple or an optional of an optional.
+fn none_outside_a_field(ty: &Type, program: &crate::program::Program) -> bool {
     let mut seen = Vec::new();
     let mut pending = vec![ty.clone()];
     while let Some(ty) = pending.pop() {
@@ -331,20 +391,18 @@ fn mentions_none(ty: &Type, program: &crate::program::Program) -> bool {
             Type::None | Type::Optional(_) => return true,
             Type::Named(name) if !seen.contains(name) => {
                 seen.push(name.clone());
-                let fields = program.type_info(name).map(|info| info.def.fields.clone()).unwrap_or_default();
-                for field in fields {
+                let Some(info) = program.type_info(name) else { continue };
+                let cases = info.def.cases.iter().flat_map(|case| case.fields.iter());
+                for field in info.def.fields.iter().chain(cases) {
                     if field.is_skipped() {
                         continue;
                     }
                     let written = field.ty.as_ref().and_then(|ty| program.resolve(ty).ok());
-                    pending.extend(written);
-                    if field
-                        .default
-                        .as_ref()
-                        .is_some_and(|default| matches!(default.kind, fennec_syntax::ExprKind::None))
-                    {
-                        return true;
-                    }
+                    // A field's own `None` is its key left out.
+                    pending.extend(written.map(|ty| match ty {
+                        Type::Optional(item) => *item,
+                        other => other,
+                    }));
                 }
             }
             other => pending.extend(other.children().into_iter().cloned()),

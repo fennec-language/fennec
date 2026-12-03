@@ -934,7 +934,7 @@ fn workers_take_turns_at_shared_values_holding_blocks() -> std::io::Result<()> {
 /// and 4 threads and stressed.
 #[test]
 fn a_closure_crosses_a_lock_as_any_block_does() -> std::io::Result<()> {
-    if !threads_runtime_built() {
+    if !ready() || !threads_runtime_built() {
         return Ok(());
     }
     changed_apart(
@@ -942,6 +942,62 @@ fn a_closure_crosses_a_lock_as_any_block_does() -> std::io::Result<()> {
         include_str!("fixtures/closures_across_a_lock.fen"),
         include_str!("fixtures/closures_across_a_lock.out"),
     )
+}
+
+/// A `shared` value written while another is read, under one lock, given a list the other holds
+/// (#2815). It's a copy in the written value's own table, and what's appended to it there is its
+/// own, both ways round: the list read is as it was. Native code once counted the read value's list in place, as the thread's
+/// own, in a table other threads were reading, and nothing gave the count back: a list and its
+/// string were left in that table every turn, about 4,000 of them in `shared_blocks`. Every
+/// program a test runs fails if it leaves any.
+const GIVEN_WHAT_WAS_READ: &str = r#"struct Purse:
+    notes = list[str]()
+
+struct Unit:
+    x: int
+
+def main(stdout: Stdout):
+    shared first = Purse()
+    shared second = Purse()
+    mut units = [Unit(x=n) for n in range(400)]
+    for ref unit in parallel(units):
+        note = f"note {unit.x}, long enough to need a block of its own"
+        lock second as ref theirs:
+            theirs.notes = [note]
+        lock first, second as ref held, looked:
+            read = len(looked.notes)
+            held.notes = looked.notes
+            held.notes.append("added")
+            if len(looked.notes) != read or len(held.notes) != read + 1 or held.notes[0] != looked.notes[0]:
+                stdout.print("first was given the wrong list")
+        lock first as ref theirs:
+            theirs.notes = [note]
+        lock second, first as ref held, looked:
+            read = len(looked.notes)
+            held.notes = looked.notes
+            held.notes.append("added")
+            if len(looked.notes) != read or len(held.notes) != read + 1 or held.notes[0] != looked.notes[0]:
+                stdout.print("second was given the wrong list")
+    lock first, second as read_first, read_second:
+        for notes in [read_first.notes, read_second.notes]:
+            if len(notes) == 0 or len(notes[0]) < 40:
+                stdout.print("a list didn't read back whole")
+    stdout.print("done")
+"#;
+
+#[test]
+fn a_value_written_while_another_is_read_is_given_its_own_copy_of_what_it_reads() -> std::io::Result<()> {
+    if !ready() || !threads_runtime_built() {
+        return Ok(());
+    }
+    let dir = fennec_temp::Temp::at(
+        std::env::temp_dir().join(format!("fennec-parallel-given-what-was-read-{}", std::process::id())),
+    );
+    std::fs::create_dir_all(&dir)?;
+    let built = build_on_threads(&dir, GIVEN_WHAT_WAS_READ, "given_what_was_read")?;
+    matches_on_workers(&built, "given_what_was_read", Some(0), "done\n")?;
+    std::fs::remove_dir_all(&dir)?;
+    Ok(())
 }
 
 /// What `embed` gives lives for the whole run, so every task gets all of it, not just the first.
@@ -1005,6 +1061,35 @@ fn a_crash_under_a_read_lock_ends_only_its_task() -> std::io::Result<()> {
     let built = build_on_threads(&dir, source, "crash_under_a_read_lock")?;
     let wanted = "failed: the task crashed\n2\n";
     matches_on_workers(&built, "crash_under_a_read_lock", Some(0), wanted)?;
+    std::fs::remove_dir_all(&dir)?;
+    Ok(())
+}
+
+/// An `assert` that fails in a launched task lets go of the texts it made to say what happened,
+/// each side of a comparison and what an `assert ... fails` got, once the failure has their words,
+/// and under a lock too: the task ends and the program goes on, and they were left, two blocks for
+/// each failed comparison, live or in the lock's table (#2867). On 1, 2, 4 and 8 threads it prints
+/// as pinned and ends with nothing live.
+#[test]
+fn an_assert_failed_in_a_task_leaves_nothing_of_what_it_said() -> std::io::Result<()> {
+    if !ready() || !threads_runtime_built() {
+        return Ok(());
+    }
+    let dir = fennec_temp::Temp::at(
+        std::env::temp_dir().join(format!("fennec-parallel-asserts-failed-{}", std::process::id())),
+    );
+    std::fs::create_dir_all(&dir)?;
+    let source = include_str!("fixtures/workers/asserts_failed_in_tasks.fen");
+    let built = build_on_threads(&dir, source, "asserts_failed_in_tasks")?;
+    let wanted = include_str!("fixtures/workers/asserts_failed_in_tasks.out");
+    matches_on_workers(&built, "asserts_failed_in_tasks", Some(0), wanted)?;
+    for threads in ["1", "4"] {
+        let ran =
+            Command::new(&built).env("FENNEC_THREADS", threads).env("FENNEC_COUNTS", "1").output_within()?;
+        let said = String::from_utf8_lossy(&ran.stderr);
+        let counts = said.lines().find(|line| line.starts_with("copies ")).unwrap_or_default();
+        assert!(counts.ends_with(" live 0"), "on {threads} threads: {said}");
+    }
     std::fs::remove_dir_all(&dir)?;
     Ok(())
 }

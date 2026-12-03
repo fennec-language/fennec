@@ -1,7 +1,7 @@
 //! Checking expressions and working out their types: names, operators, fields, indexing,
 //! comprehensions, arrow functions, `?` and `else`.
 
-use fennec_syntax::{BinOp, CompKind, Diagnostic, Expr, ExprKind, FStrPart, Span, StmtKind, UnaryOp};
+use fennec_syntax::{BinOp, CompKind, Diagnostic, Edit, Expr, ExprKind, FStrPart, Span, StmtKind, UnaryOp};
 
 use crate::builtins;
 use crate::function::FnCx;
@@ -103,6 +103,10 @@ impl FnCx<'_> {
                 }
                 let (left, right) = self.operator_operands(*op, lhs, rhs);
                 self.direct_read = outer;
+                if let Some(joined) = self.text_joined(*op, (lhs, &left), (rhs, &right), span) {
+                    self.error(joined);
+                    return Type::Unknown;
+                }
                 self.binary(*op, &left, &right, span, (lhs.span, rhs.span))
             }
             ExprKind::Cond { then, cond, otherwise } => self.cond_value((then, cond, otherwise), None, span),
@@ -498,13 +502,58 @@ impl FnCx<'_> {
     /// An operator on two values. `spans` are the two sides', for pointing at one of them.
     /// What to do about an int and a float mixed: `//` when the float is an int `/` an int,
     /// which always gives a float, or else convert one side.
-    fn mix_help(&self, (left, right): (Span, Span)) -> &'static str {
+    /// Text joined with `+` to what isn't text, as `"total: " + count`: said with the f-string
+    /// that writes it, built from the two sides, and the change that makes it. `None` where one
+    /// side is too long to show, or both or neither are text.
+    fn text_joined(
+        &self,
+        op: BinOp,
+        (lhs, left): (&Expr, &Type),
+        (rhs, right): (&Expr, &Type),
+        span: Span,
+    ) -> Option<Diagnostic> {
+        let text = |ty: &Type| matches!(self.checker.settled(ty), Type::Str | Type::LiteralStr);
+        // A side that can fail or be None is told that instead.
+        let known = |ty: &Type| {
+            let ty = self.checker.settled(ty);
+            !matches!(ty, Type::Unknown | Type::Var(_) | Type::Result(..)) && !ty.maybe_none()
+        };
+        if op != BinOp::Add || text(left) == text(right) || !known(left) || !known(right) {
+            return None;
+        }
+        let piece = |side: &Expr| match &side.kind {
+            ExprKind::Str(written) if !written.contains(['"', '\\', '\n', '{', '}']) => Some(written.clone()),
+            _ => fennec_syntax::short_text(side).map(|shown| format!("{{{shown}}}")),
+        };
+        let written = format!("f\"{}{}\"", piece(lhs)?, piece(rhs)?);
+        let message = format!(
+            "can't use `+` on {} and {}",
+            article(&self.checker.settled(left).kind()),
+            article(&self.checker.settled(right).kind())
+        );
+        Some(
+            Diagnostic::new(message, span)
+                .with_help(format!("write it as an f-string: `{written}`"))
+                .with_hint(format!("write `{written}`"), span, written),
+        )
+    }
+
+    /// An int and a float that meet, `int_side` being where the int is: the help, and the change
+    /// that makes the int a float, since `int(...)` on the float would drop what's after its point.
+    fn mixed(&self, message: String, span: Span, (left, right): (Span, Span), int_side: Span) -> Diagnostic {
         let divided = |span: Span| self.int_divisions.contains(&(span.start, span.end));
         if divided(left) || divided(right) {
-            "`/` always gives a float, even between ints; `//` divides ints and gives an int"
-        } else {
-            "convert one side with `float(...)` or `int(...)`"
+            return Diagnostic::new(message, span).with_help(
+                "`/` always gives a float, even between ints; `//` divides ints and gives an int",
+            );
         }
+        let edits = vec![
+            Edit { span: Span { start: int_side.start, end: int_side.start }, text: "float(".to_owned() },
+            Edit { span: Span { start: int_side.end, end: int_side.end }, text: ")".to_owned() },
+        ];
+        Diagnostic::new(message, span)
+            .with_help("make the int a float with `float(...)`: `int(...)` on the float would drop what's after its point")
+            .with_hint_edits("write `float(...)` around the int", edits)
     }
 
     /// `a if c else b`, each side narrowed by the condition. Where a `LiteralStr` is `expected`,
@@ -535,7 +584,8 @@ impl FnCx<'_> {
         }
         let sides = [then_ty.without_literal(), otherwise_ty.without_literal()];
         if let Some(failing) = self.failing_side((then, otherwise), &sides) {
-            self.error(crate::messages::unhandled(failing.span));
+            let ty = self.recorded(failing.span).map(|ty| self.checker.settled(&ty));
+            self.error(crate::messages::unhandled(failing, ty.as_ref()));
             return Type::Unknown;
         }
         self.join_or_report(&sides, span, "the two sides of this `if` give")
@@ -642,11 +692,9 @@ impl FnCx<'_> {
             }
             (Type::Unknown, _) | (_, Type::Unknown) => Type::Unknown,
             (Type::Int, Type::Float) | (Type::Float, Type::Int) => {
-                let help = self.mix_help(spans);
-                self.error(
-                    Diagnostic::new(format!("can't mix int and float in `{}`", op.symbol()), span)
-                        .with_help(help),
-                );
+                let int_side = if left == Type::Int { spans.0 } else { spans.1 };
+                let message = format!("can't mix int and float in `{}`", op.symbol());
+                self.error(self.mixed(message, span, spans, int_side));
                 Type::Unknown
             }
             _ => {
@@ -815,11 +863,9 @@ impl FnCx<'_> {
             (Type::Unknown, _) | (_, Type::Unknown) => {}
             _ if sizes_mixed(left, right) => self.error(mixed_sizes(op, left, right, span)),
             (Type::Int, Type::Float) | (Type::Float, Type::Int) => {
-                let help = self.mix_help(spans);
-                self.error(
-                    Diagnostic::new(format!("can't mix int and float in `{}`", op.symbol()), span)
-                        .with_help(help),
-                );
+                let int_side = if *left == Type::Int { spans.0 } else { spans.1 };
+                let message = format!("can't mix int and float in `{}`", op.symbol());
+                self.error(self.mixed(message, span, spans, int_side));
             }
             _ if left == right && self.is_ordered(left) => {}
             _ => {
@@ -850,7 +896,7 @@ impl FnCx<'_> {
         false
     }
 
-    fn unary(&mut self, op: UnaryOp, inner: &Expr, span: Span) -> Type {
+    pub(crate) fn unary(&mut self, op: UnaryOp, inner: &Expr, span: Span) -> Type {
         let ty = self.expr(inner);
         match (op, &ty) {
             (_, Type::Unknown)
@@ -866,7 +912,7 @@ impl FnCx<'_> {
                 Type::Unknown
             }
             (UnaryOp::Not, Type::Result(value, _)) if **value == Type::Bool => {
-                self.error(crate::messages::not_bool("not", &ty, span));
+                self.error(crate::messages::not_bool("not", &ty, (inner, span)));
                 Type::Bool
             }
             (UnaryOp::Not, _) => {
@@ -955,6 +1001,21 @@ impl FnCx<'_> {
             && let Some(problem) = self.changed_since_checked(object, span)
         {
             self.error(problem);
+            return Type::Unknown;
+        }
+        // `player.name` where `player` might be None: said with the code, before `field_of`, which
+        // has only the type.
+        if !optional
+            && self.checker.settled(&ty).maybe_none()
+            && let Some(written) = fennec_syntax::short_text(object)
+        {
+            let inner = self.checker.settled(&ty).without_none();
+            let field = inner
+                .type_name()
+                .and_then(|owner| self.checker.field_type_known(owner, None, name))
+                .map_or(Type::Unknown, |field| self.checker.settled(&field));
+            let checked = fennec_syntax::dotted(object).is_some();
+            self.error(crate::messages::missing_field((&written, checked), name, &field, span));
             return Type::Unknown;
         }
         if name == "message" && self.words_are_a_method(&ty) {
@@ -1266,6 +1327,27 @@ impl FnCx<'_> {
         matches!(sized, Type::Sized(_)).then_some(sized)
     }
 
+    /// The value after `else` that isn't a block. `speed else 0.5` on an `f32?`: a number written
+    /// out takes the size it stands in for.
+    fn default_value(&mut self, value: &Type, value_expr: &Expr, default: &Expr) -> Type {
+        match self.checker.settled(value) {
+            Type::Optional(inner) | Type::Result(inner, _)
+                if crate::expect::number_literal(default)
+                    && matches!(self.checker.settled(&inner), Type::Sized(_)) =>
+            {
+                self.expr_as(default, &inner)
+            }
+            // A name known to be `None` here, as `found: f32? = None` is, still stands for what
+            // it was declared to hold, so the number takes that size, as it would with nothing
+            // known.
+            Type::None if crate::expect::number_literal(default) => match self.declared_sized(value_expr) {
+                Some(sized) => self.expr_as(default, &sized),
+                None => self.expr(default),
+            },
+            _ => self.expr(default),
+        }
+    }
+
     /// `value else default`: what's inside the value, or the default, or nothing more if the default
     /// leaves.
     fn else_value(&mut self, value: &Expr, default: &Expr, except: bool, span: Span) -> Type {
@@ -1297,8 +1379,8 @@ impl FnCx<'_> {
                     .with_help("write a loop, or give a value after `else`"),
             );
         }
-        if except && !matches!(self.checker.settled(&value), Type::Result(..) | Type::Unknown) {
-            self.nothing_to_except(&value, value_expr);
+        if except {
+            self.what_except_follows(&value, value_expr);
         }
         if except
             && let Type::Result(made, _) = self.checker.settled(&value)
@@ -1306,10 +1388,14 @@ impl FnCx<'_> {
         {
             self.except_on_failing_generator(value_expr);
         }
+        let mut gives_nothing = false;
         let default = match default.else_block() {
             Some((failure, block)) => {
-                let given = self.else_block((failure, except), block, &value, written);
+                // On `_ = f() except why:`, the block needn't give a value, as nothing reads it.
+                let discarded = except && self.discarded.contains(&(span.start, span.end));
+                let given = self.else_block((failure, except, discarded), block, &value, written);
                 leaves |= given.is_none();
+                gives_nothing = discarded && given == Some(Type::Unit);
                 let given = given.unwrap_or(Type::Unit);
                 // The block is an expression too, typed as what it gives, over the value nothing
                 // wrote that it's written in with.
@@ -1319,26 +1405,11 @@ impl FnCx<'_> {
                 }
                 given
             }
-            // `speed else 0.5` on an `f32?`: a number written out takes the size it stands in for.
-            None => match self.checker.settled(&value) {
-                Type::Optional(inner) | Type::Result(inner, _)
-                    if crate::expect::number_literal(default)
-                        && matches!(self.checker.settled(&inner), Type::Sized(_)) =>
-                {
-                    self.expr_as(default, &inner)
-                }
-                // A name known to be `None` here, as `found: f32? = None` is, still stands for what
-                // it was declared to hold, so the number takes that size, as it would with nothing
-                // known.
-                Type::None if crate::expect::number_literal(default) => {
-                    match self.declared_sized(value_expr) {
-                        Some(sized) => self.expr_as(default, &sized),
-                        None => self.expr(default),
-                    }
-                }
-                _ => self.expr(default),
-            },
+            None => self.default_value(&value, value_expr, default),
         };
+        if gives_nothing {
+            return Type::Unit;
+        }
         match value {
             Type::Optional(inner) if matches!(*inner, Type::Result(..)) => {
                 self.error(crate::messages::else_through_failure(written));
@@ -1346,7 +1417,12 @@ impl FnCx<'_> {
             }
             Type::Optional(inner) | Type::Result(inner, _) if leaves => *inner,
             Type::Optional(inner) | Type::Result(inner, _) => {
-                self.join_or_report(&[*inner, default], span, "the two sides of this `else` give")
+                let what = if except {
+                    "the call and this `except` give"
+                } else {
+                    "the two sides of this `else` give"
+                };
+                self.join_or_report(&[*inner, default], span, what)
             }
             Type::None => default,
             other => other,
@@ -1355,10 +1431,11 @@ impl FnCx<'_> {
 
     /// An `else:` block, or `except failure:`, whose block sees what failed under that name. It
     /// leaves, and then gives `None` here, or its last line is the value in place of the one that
-    /// failed or was `None`, of that one's type.
+    /// failed or was `None`, of that one's type. An `except` block on a value given to `_`
+    /// needn't give one, as nothing reads it.
     fn else_block(
         &mut self,
-        (failure, except): (Option<&str>, bool),
+        (failure, except, discarded): (Option<&str>, bool, bool),
         block: &[fennec_syntax::Stmt],
         value: &Type,
         written: Span,
@@ -1396,6 +1473,8 @@ impl FnCx<'_> {
         let gives_nothing = matches!(self.checker.settled(&flow.ty), Type::Unit)
             || !matches!(block.last().map(|last| &last.kind), Some(StmtKind::Expr(_)));
         match instead {
+            // Given to `_`, the whole `except` gives nothing, and the value is only run.
+            Some(_) if gives_nothing && discarded => Some(Type::Unit),
             Some(instead) if gives_nothing && !matches!(self.checker.settled(&instead), Type::Unit) => {
                 if let Some(last) = last_line(block) {
                     self.error(gives_nothing_or_leaves(&instead, last, except));
@@ -1540,7 +1619,7 @@ fn operator_help(op: BinOp, left: &Type, right: &Type) -> &'static str {
         // Python's `"%d items" % count`.
         (Type::Str | Type::LiteralStr, _) if op == BinOp::Mod => crate::messages::F_STRINGS,
         (Type::Str, _) | (_, Type::Str) if op == BinOp::Add => {
-            "join text with an f-string, as `f\"{name}{count}\"`"
+            "join text with an f-string, with each value that isn't text in `{...}`"
         }
         (Type::Str, Type::Str) => "change text with its methods, as `text.replace(old, new)`",
         (Type::List(_), Type::List(_)) => {

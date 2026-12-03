@@ -82,6 +82,12 @@ impl Within for Command {
 /// out why. There are none. A new one isn't added here: it's a leak to fix.
 const MAY_LEAVE_BLOCKS: &[&str] = &[];
 
+/// The programs known to leave blocks in a `shared` value's table, each with the most it leaves and
+/// the issue that fixes it, as its name starts: each fails once it leaves more. There are none, and
+/// every program that ends normally has to leave none (#2768). A new one isn't added here: it's a
+/// leak to fix.
+const MAY_LEAVE_IN_TABLES: &[(&str, usize, &str)] = &[];
+
 /// Has a built program count what it leaves, as every one a test runs does: its name, and whether
 /// the test asked for the counts itself. `None` for the compiler and for anything that isn't a
 /// program a test built.
@@ -114,6 +120,20 @@ fn left_nothing(counted: Option<(String, bool)>, output: &mut Output) {
     assert!(
         output.status.code() != Some(0) || left == "0" || excused,
         "`{name}` ended normally holding {left} blocks it never let go of: {counts}"
+    );
+    let in_tables: usize = counts
+        .split_once(" left_in_tables ")
+        .and_then(|(_, after)| after.split_whitespace().next()?.parse().ok())
+        .unwrap_or(0);
+    let (most, issue) = MAY_LEAVE_IN_TABLES
+        .iter()
+        .find(|(known, ..)| name.starts_with(known))
+        .map_or((0, ""), |(_, most, issue)| (*most, *issue));
+    assert!(
+        output.status.code() != Some(0) || in_tables <= most,
+        "`{name}` ended normally with {in_tables} blocks left in `shared` values' tables, more than the \
+         {most} it's known to leave{}: {counts}",
+        if issue.is_empty() { String::new() } else { format!(" until {issue} is fixed") }
     );
     if !asked {
         let mut kept = String::with_capacity(said.len());
@@ -603,8 +623,8 @@ pub(crate) fn fennec_command_with_empty_store() -> Command {
 /// linking while another builds it could find it missing. `llvm.rs` uses this too.
 pub(crate) fn runtime_built() -> bool {
     static BUILT: OnceLock<bool> = OnceLock::new();
-    *BUILT.get_or_init(|| {
-        let library = Path::new(env!("CARGO_BIN_EXE_fennec")).with_file_name(runtime_file());
+    let library = Path::new(env!("CARGO_BIN_EXE_fennec")).with_file_name(runtime_file());
+    let built = *BUILT.get_or_init(|| {
         if current(&library) {
             threads_up_to_date();
             return true;
@@ -631,7 +651,10 @@ pub(crate) fn runtime_built() -> bool {
         let plain = build.status().is_ok_and(|status| status.success());
         threads_up_to_date();
         plain
-    })
+    });
+    let checked = if built { whole(&library) } else { Ok(()) };
+    assert!(checked.is_ok(), "{}", checked.err().unwrap_or_default());
+    built
 }
 
 /// Brings the threads library beside `fennec` up to date, or takes it away when it can't be. A
@@ -653,13 +676,7 @@ fn threads_up_to_date() {
 /// finding it missing as another put it in place again. What a library's stamp says is kept beside
 /// it, by its size and when it changed, so each process needn't read all of it again.
 fn current(path: &Path) -> bool {
-    let Ok(metadata) = fs::metadata(path) else { return false };
-    let changed = metadata
-        .modified()
-        .ok()
-        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
-        .map_or(0, |since| since.as_nanos());
-    let seen = format!("{} {changed}", metadata.len());
+    let Some(seen) = seen(path) else { return false };
     let kept = path.with_extension("a.stamp");
     if let Ok(text) = fs::read_to_string(&kept)
         && let Some((was, build)) = text.split_once('\n')
@@ -674,6 +691,61 @@ fn current(path: &Path) -> bool {
         let _ = fs::rename(&writing, &kept);
     }
     build == env!("FENNEC_BUILD")
+}
+
+/// A file's size and when it changed, which tell one build of a library from another.
+fn seen(path: &Path) -> Option<String> {
+    let metadata = fs::metadata(path).ok()?;
+    let changed = metadata
+        .modified()
+        .ok()
+        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0, |since| since.as_nanos());
+    Some(format!("{} {changed}", metadata.len()))
+}
+
+/// Whether the runtime library at `path` is whole: every name of Fennec's own its objects use is
+/// defined in it, as `.github/scripts/whole-archive.sh` reads it. An incremental build has left
+/// libraries that weren't, and every test linking one then failed with undefined `….llvm.<number>`
+/// names, as if each program were at fault: #2848's pre-gate linked one missing 65, built by
+/// `cargo build -p fennec -p fennec-runtime`, which nothing checked. So a library is checked before
+/// any test links it, whoever built it, and one that isn't whole fails the tests saying so.
+///
+/// The answer is kept beside it, as its stamp is (see `current`), so each process needn't read it
+/// again. Not on Windows, where the script's `bash` and `nm` may not be.
+fn whole(path: &Path) -> Result<(), String> {
+    if cfg!(windows) {
+        return Ok(());
+    }
+    let Some(seen) = seen(path) else { return Ok(()) };
+    let kept = path.with_extension("a.whole");
+    if let Ok(text) = fs::read_to_string(&kept)
+        && let Some((was, missing)) = text.split_once('\n')
+        && was == seen
+    {
+        return if missing.is_empty() { Ok(()) } else { Err(missing.to_owned()) };
+    }
+    let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.github/scripts/whole-archive.sh");
+    let checked = Command::new("bash")
+        .arg(&script)
+        .arg(path)
+        .output()
+        .map_err(|err| format!("couldn't run {}: {err}", script.display()))?;
+    let missing = if checked.status.success() {
+        String::new()
+    } else {
+        format!(
+            "{}\nso every program linking it fails. Build it again from nothing: \
+             .github/scripts/clean-workspace.sh, then the tests again",
+            String::from_utf8_lossy(&checked.stderr).trim()
+        )
+    };
+    // Written under another name and renamed, as `current` writes its note.
+    let writing = path.with_extension(format!("a.whole.{}", std::process::id()));
+    if fs::write(&writing, format!("{seen}\n{missing}")).is_ok() {
+        let _ = fs::rename(&writing, &kept);
+    }
+    if missing.is_empty() { Ok(()) } else { Err(missing) }
 }
 
 /// The build a runtime library's bytes are stamped with: the 64 hex digits after its marker, as
@@ -741,13 +813,20 @@ pub(crate) fn audited_runtimes_built() -> bool {
 }
 
 /// Builds the runtime library with `features`, in a folder of its own named `folder`, beside the
-/// plain build's `target/debug`, and puts it next to `fennec` as `name`.
+/// plain build's `target/debug`, and puts it next to `fennec` as `name`. As `runtime_built` takes
+/// the plain library: built again only when it isn't this build's, and failing the tests when it
+/// isn't whole.
 fn runtime_variant_built(features: &str, folder: &str, name: &str) -> bool {
     let Some(beside) = Path::new(env!("CARGO_BIN_EXE_fennec")).parent() else { return false };
-    // As `runtime_built` takes the plain library: built again only when it isn't this build's.
-    if current(&beside.join(format!("lib{name}.a"))) {
-        return true;
-    }
+    let placed = beside.join(format!("lib{name}.a"));
+    let built = current(&placed) || variant_put_in_place(features, folder, name, beside);
+    let checked = if built { whole(&placed) } else { Ok(()) };
+    assert!(checked.is_ok(), "{}", checked.err().unwrap_or_default());
+    built
+}
+
+/// Builds the runtime library with `features` in `folder`, and puts it beside `fennec` as `name`.
+fn variant_put_in_place(features: &str, folder: &str, name: &str, beside: &Path) -> bool {
     let Some(own) = beside.parent().map(|target| target.join(folder)) else { return false };
     let profile = if cfg!(debug_assertions) { "debug" } else { "release" };
     let mut cargo = cargo();
@@ -876,8 +955,24 @@ fn failing_examples_fail_the_same_way_as_executables() {
     // For each that built, what was wrong with it, if anything.
     let found = at_once(&paths, |_, path| {
         let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
-        // Most error examples are mistakes the checker catches, which don't build.
-        let Ok(executable) = build(path, &work)? else { return Ok(None) };
+        // Most error examples are mistakes the checker catches, which don't build: their build
+        // fails with the mistake their `.err` starts with (`examples.rs` holds the rest of it).
+        // One that fails for anything else is an example of a run-time failure that no longer
+        // builds, whose `.err` would otherwise go untested (fennec#2939).
+        let executable = match build(path, &work)? {
+            Ok(executable) => executable,
+            Err(built) => {
+                let expected = fs::read_to_string(path.with_extension("err"))?;
+                let mistake = expected.lines().next().unwrap_or_default();
+                let said = String::from_utf8_lossy(&built.stderr);
+                if said.contains(mistake) {
+                    return Ok(None);
+                }
+                return Ok(Some(Some(format!(
+                    "{name} doesn't build, for another reason than its `.err`'s `{mistake}`:\n{said}"
+                ))));
+            }
+        };
         let ran = run(&executable)?;
         // An executable's failure is held to its `.err`, with the path it was built from.
         let theirs = fs::read_to_string(path.with_extension("err"))?

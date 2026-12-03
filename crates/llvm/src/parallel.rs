@@ -36,10 +36,21 @@ use crate::lists::list_item;
 
 /// Whether a builtin needs TLS: an HTTP request, a raw socket asked for it with `tls=True`, or a
 /// plain connection upgraded to it.
+///
+/// A raw socket's named arguments follow its name in the order they're written, as in
+/// `Net._connect.timeout.tls`, so `tls` is looked for among them, wherever it is: matching
+/// `Net._connect.tls` alone missed it after a `timeout`, and the program was built without TLS
+/// unless a request elsewhere linked it (#2902).
 pub(crate) fn is_request(name: &str) -> bool {
-    ["Net.get", "Net.post", "Net.request", "Net._connect.tls", "Net._listen.tls", "Connection.start_tls"]
+    let asks_for_tls = |raw: &str| {
+        name.strip_prefix(raw)
+            .is_some_and(|named| named.starts_with('.') && named.split('.').any(|part| part == "tls"))
+    };
+    ["Net.get", "Net.post", "Net.request", "Connection.start_tls"]
         .iter()
         .any(|request| name.starts_with(request))
+        || asks_for_tls("Net._connect")
+        || asks_for_tls("Net._listen")
 }
 
 /// Whether a program makes HTTP requests.
@@ -74,15 +85,35 @@ pub fn uses_launch(program: &Program) -> bool {
     })
 }
 
+/// Whether a program serves, `for conn in parallel(server)`, each connection a task on the
+/// runtime's threads. On the plain runtime it takes one connection at a time, so one slow client
+/// holds up the rest for as long as its `timeout`, again and again.
+pub fn uses_serve(program: &Program) -> bool {
+    program.functions.iter().chain(&program.constants).flat_map(|function| &function.blocks).any(|block| {
+        block
+            .insts
+            .iter()
+            .any(|inst| matches!(&inst.kind, InstKind::Builtin { name, .. } if name == "parallel.serve"))
+    })
+}
+
 /// Whether a builtin runs code on another of the runtime's threads: `parallel`'s, and
 /// `with launch`'s task.
 fn runs_beside(name: &str) -> bool {
     name.starts_with("parallel.") || name == "intrinsics.launch"
 }
 
-/// Whether a program has any `shared` type.
+/// Whether a program has any `shared` type: one of its own, or std's `HeldListener` where it makes
+/// one, as a loop over a channel or an inbox does (#2920). Every program has std's declared, and
+/// one that never makes it pays nothing for it: not every function counting as one a worker may
+/// run, and not a thread's number read again after each call.
 pub(crate) fn has_cells(program: &Program) -> bool {
-    program.structs.iter().any(|def| def.shared)
+    program.structs.iter().any(|def| def.shared && def.name != fennec_ir::SHARED_IN_STD)
+        || program.functions.iter().chain(&program.constants).any(|function| {
+            function.blocks.iter().flat_map(|block| &block.insts).any(|inst| {
+                matches!(&inst.kind, InstKind::Make { type_name, .. } if type_name == fennec_ir::SHARED_IN_STD)
+            })
+        })
 }
 
 /// The functions that can run on a thread `parallel` uses. A range is a closure, and anything
@@ -791,8 +822,9 @@ impl Emit<'_, '_, '_> {
 
     /// `parallel.for(list, range)`: each range of the list's positions, as the runtime splits
     /// them. A `for ref` loop writes each item back where it is, so it calls the runtime's
-    /// `_in_place` entries: a plain `for` gives nothing back through its list, and the runtime may
-    /// hand its ranges a copy of it, which a `for ref` can't be given.
+    /// `_in_place` entries: a plain `for` gives nothing back through its list, and a launched
+    /// task's ranges may read a copy of it. A `for ref`'s ranges write into a copy of the list,
+    /// which the task's list takes the items of when they've finished.
     fn parallel_for(&mut self, list: &Operand, range: &Operand, in_place: bool) -> Result<(), String> {
         let call =
             format!("fennec_parallel_for{}{}", if in_place { "_in_place" } else { "" }, self.weighed(range));

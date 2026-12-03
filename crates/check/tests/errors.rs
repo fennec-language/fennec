@@ -140,6 +140,27 @@ fn except_handles_a_failure_in_three_forms() {
     );
 }
 
+/// Leaving an `except why:` block without using `why`, on a call that fails with one error with no
+/// cases, is shown the form that leaves without it: the error named on the line, which checks.
+/// Before, the help said only to use it, and a newcomer put a parse error in a 404's body.
+#[test]
+fn leaving_without_the_failure_names_it_on_the_line() {
+    let declared = "error NotFound:\n    why: str\n\n\
+        def find(n: int) -> int fails NotFound:\n    if n == 1: fail NotFound(why=\"one\")\n    return n\n\n";
+    let program =
+        |handled: &str| format!("{declared}def f(n: int) -> str:\n    {handled}\n    return f\"{{x}}\"\n");
+    assert_eq!(
+        helps(&program("x = find(n) except why:\n        return \"not found\"")),
+        [
+            "pass it on with `fail why`, or show it with what the function was given; or, to leave without it, name it on the line: `except NotFound(): return ...`"
+        ]
+    );
+    assert_eq!(
+        problems(&program("x = find(n) except NotFound(): return \"not found\"")),
+        Vec::<String>::new()
+    );
+}
+
 /// What `except` names goes somewhere on every way out: read into an argument, an f-string, a
 /// field read or `fail why`. Looking at it with `match` or `is`, or throwing it away with `_ =`,
 /// drops it. A `case _:` under it uses it too, and nothing else may drop every failure.
@@ -204,8 +225,13 @@ fn except_drops_no_failure_without_a_word() {
         "{declared}def f(n: int) -> int:\n    x = maybe(n) except why:\n        return 1\n    return 0\n"
     ));
     assert!(optional.iter().any(|help| help.contains("takes `else`")), "{optional:?}");
+    // What can't fail is told only that, and what can, but isn't a call, where `except` goes.
+    assert_eq!(
+        body("x = n except why:\n        return len(why.notes())"),
+        ["this can't fail, so `except` has nothing to handle"]
+    );
     assert!(
-        body("x = n except why:\n        return len(why.notes())")
+        body("x = (load(n) if n > 0 else load(1)) except why:\n        return len(why.notes())")
             .contains(&"`except` goes right after the call it handles".to_owned())
     );
 }
@@ -391,7 +417,7 @@ fn ignored_results_are_mistakes() {
     assert_eq!(
         help,
         [
-            "handle the failure with `except why:`, give a value for the cases it fails with, as `x = f() except Missing(): 0`, or pass it up with `?` from a function that says `fails`"
+            "`risky` can fail with `Oops`: pass it up with `?` from a function that says `fails Oops`, handle it with `except why:` and a block that uses `why`, or give a value in its place with `except`"
         ]
     );
 }
@@ -421,6 +447,9 @@ fn a_function_passes_a_failure_up_only_with_a_question_mark() {
     assert_eq!(fixed.matches("risky(n)?").count(), 3, "{fixed}");
 }
 
+/// What can fail, given where a plain value goes, is said with where it goes. An `except` on the
+/// call it's given to handles only that call's own failure, which the help says: before, the
+/// headline said only "this is the result of something that can fail".
 #[test]
 fn passing_a_result_where_a_value_is_wanted_is_a_mistake() {
     let program = "
@@ -430,10 +459,23 @@ fn passing_a_result_where_a_value_is_wanted_is_a_mistake() {
         def main(stdout: Stdout):
             _ = double(risky(1))
             stdout.print(risky(1))
+            total = risky(double(risky(2))) except why:
+                stdout.print(f\"{why}\")
+                0
+            stdout.print(total)
     ";
+    let program = format!("{RISKY}\n{}", crate::dedent(program));
     assert_eq!(
-        problems(&format!("{RISKY}\n{}", crate::dedent(program))),
-        ["this is the result of something that can fail @ risky(1)"]
+        problems(&program),
+        [
+            "`n` should be an int, but this can fail, and nothing handles that here @ risky(1)",
+            "`n` should be an int, but this can fail, and nothing handles that here @ risky(2)",
+        ]
+    );
+    assert_eq!(
+        helps(&program),
+        ["write `?` after it to pass the failure up, from a function that says `fails`, or give it a line of its own with `except`: an `except` after the call it's given to handles only that call's own failure";
+            2]
     );
 }
 
@@ -783,6 +825,38 @@ fn an_arrow_function_passes_a_failure_up_only_with_question_mark() {
     assert_eq!(problems(fine), Vec::<String>::new());
 }
 
+/// An arrow function that can fail is a value `append` keeps, so it goes into a list of arrows
+/// that fail as it does, the list's type written or worked out later, as into a list literal; into
+/// a list of arrows that can't fail it's refused for its type. A function a builtin calls, as
+/// `remove_where`'s, is still refused one that can fail (#2730).
+#[test]
+fn an_arrow_function_that_can_fail_is_appended_as_a_value() {
+    let prelude = "error Shut:\n    name: str\n\ndef number(name: str) -> int fails Shut:\n    if name == \"\":\n        fail Shut(name=name)\n    return 3\n\n";
+    for main in [
+        "def main(stdout: Stdout) fails Shut:\n    mut makers: list[() -> int fails Shut] = []\n    makers.append(() => number(\"a\")?)\n    make = makers[0]\n    stdout.print(make()?)\n",
+        "def first_of(makers: list[() -> int fails Shut]) -> int fails Shut:\n    make = makers[0]\n    return make()?\n\ndef main(stdout: Stdout) fails Shut:\n    mut makers = []\n    makers.append(() => number(\"a\")?)\n    stdout.print(first_of(makers)?)\n",
+    ] {
+        let source = format!("{prelude}{main}");
+        assert_eq!(problems(&source), Vec::<String>::new(), "{main}");
+    }
+    let plain = format!(
+        "{prelude}def main(stdout: Stdout):\n    mut makers: list[() -> int] = []\n    makers.append(() => number(\"a\")?)\n    stdout.print(len(makers))\n"
+    );
+    assert_eq!(
+        problems(&plain),
+        [
+            "`append`'s argument should be a () -> int, but this is a () -> int fails Shut @ () => number(\"a\")?"
+        ]
+    );
+    let called = format!(
+        "{prelude}def main(stdout: Stdout):\n    mut items = [1, 2]\n    items.remove_where((item) => number(\"a\")? > item)\n    stdout.print(items)\n"
+    );
+    assert_eq!(
+        problems(&called),
+        ["this arrow function can fail, but where it's passed takes one that can't @ number(\"a\")? > item"]
+    );
+}
+
 #[test]
 fn an_arrow_function_or_comprehension_cant_leave_with_else() {
     let said = "an arrow function or comprehension can't leave with `else`";
@@ -801,13 +875,7 @@ fn else_as_is_for_what_can_fail_and_its_block_leaves() {
     let found = problems(
         "def main(stdout: Stdout):\n    held: int? = None\n    value = held except failure:\n        stdout.print(failure)\n        return\n    stdout.print(value)\n",
     );
-    assert_eq!(
-        found,
-        [
-            "`except` goes right after the call it handles @ held",
-            "this can't fail, so `except` has nothing to handle @ held"
-        ]
-    );
+    assert_eq!(found, ["this can't fail, so `except` has nothing to handle @ held"]);
     let ends_on_nothing = problems(
         "error Oops:\n    pass\n\ndef risky() -> int fails Oops:\n    fail Oops()\n\ndef main(stdout: Stdout):\n    value = risky() except failure:\n        stdout.print(failure)\n    stdout.print(value)\n",
     );
@@ -842,6 +910,26 @@ fn an_else_block_gives_a_value_or_leaves() {
         "{declared}\ndef main(stdout: Stdout):\n    found = find(5) else:\n        'none'\n    stdout.print(found)\n"
     );
     assert_eq!(problems(&wrong).len(), 1, "{:?}", problems(&wrong));
+}
+
+/// On `_ = f() except why:`, nothing reads the value, so the block needn't give one, as
+/// language.md says (#2923). Given to a name, it still must.
+#[test]
+fn an_except_on_a_value_given_to_underscore_needs_no_value() {
+    let declared = "error Oops:\n    pass\n\ndef load(n: int) -> int fails Oops:\n    if n > 1:\n        fail Oops()\n    return n\n";
+    let fine = format!(
+        "{declared}\ndef main(stdout: Stdout):\n    _ = load(3) except why:\n        stdout.print(why)\n    _ = load(2) except why:\n        stdout.print(why)\n        0\n    _ = load(1) except Oops():\n        stdout.print('none')\n"
+    );
+    assert_eq!(problems(&fine), Vec::<String>::new());
+    let named = format!(
+        "{declared}\ndef main(stdout: Stdout):\n    kept = load(3) except why:\n        stdout.print(why)\n    stdout.print(kept)\n"
+    );
+    assert_eq!(
+        problems(&named),
+        [
+            "this `except` block must give an `int` or leave; its last line `stdout.print(...)` gives nothing @ stdout.print(why)"
+        ]
+    );
 }
 
 /// A one-line `if` and a fallback `else` in one expression read two ways, so they need

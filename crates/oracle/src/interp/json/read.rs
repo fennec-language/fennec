@@ -12,7 +12,7 @@ use std::collections::HashMap;
 use fennec_check::Type;
 use fennec_syntax::{Expr, Span};
 
-use super::parse::{self, Entry, Node, cut_input, holds_too_big, is_float_text};
+use super::parse::{self, Entry, Node, cut_input, grouped, holds_too_big, is_float_text};
 use super::{Names, Options, SavedField, article, parse_error, spelled_as, type_name};
 use crate::interp::calls::ArgVal;
 use crate::interp::{Flow, Interp, Run, unsupported};
@@ -118,7 +118,7 @@ fn refused<T>(why: &str) -> Run<T> {
 /// What the next value is, as a message names it.
 fn found(node: &Node) -> &'static str {
     match node {
-        Node::Object(_) => "an object",
+        Node::Object(..) => "an object",
         Node::Null => "null",
         Node::Str(_) => "a str",
         Node::Array(_) => "a list",
@@ -178,6 +178,13 @@ impl Interp {
                 }
             }
             (Type::Sized(fennec_check::Num::F32), _) => Err(reading.misfit("f32", node)),
+            (Type::Sized(fennec_check::Num::U64), _) => read_u64(node, reading, in_key),
+            // Read as an `int`, as std's `deserialize` for one does, and then it has to fit.
+            (Type::Sized(num), _) => {
+                let read = read_int(node, reading, in_key)?;
+                crate::interp::saving::sized_fits(*num, i128::from(read))
+                    .map_err(|message| says(format!("{} {message}", reading.here())))
+            }
             (Type::Bool, Node::Bool(truth)) => Ok(Value::Bool(*truth)),
             (Type::Bool, _) => Err(reading.misfit("bool", node)),
             (Type::Str | Type::LiteralStr, Node::Str(text)) => Ok(Value::Str(Text::from(text.clone()))),
@@ -203,7 +210,11 @@ impl Interp {
             (Type::Named(name), _) => self.read_declared(node, name, &[], reading),
             (Type::Generic(name, args), _) => self.read_declared(node, name, args, reading),
             (Type::Union(members), _) => self.read_union(node, members, reading),
-            (Type::Bytes, _) => unsupported("loading bytes from JSON"),
+            // Text in base64, as std's `JsonReader.bytes` reads it.
+            (Type::Bytes, Node::Str(text)) => crate::base64::decode(text)
+                .map(Value::Bytes)
+                .ok_or_else(|| says(format!("{} should be bytes, written in base64", reading.here()))),
+            (Type::Bytes, _) => Err(reading.misfit("bytes", node)),
             (other, _) => unsupported(format!("loading a {} from JSON", type_name(other))),
         }
     }
@@ -214,7 +225,7 @@ impl Interp {
     fn read_union(&mut self, node: &Node, members: &[Type], reading: &mut Reading) -> Run<Value> {
         let names: Vec<String> = members.iter().map(member_name).collect();
         let union = names.join(" | ");
-        let Node::Object(entries) = node else { return Err(reading.misfit(&union, node)) };
+        let Node::Object(entries, _) = node else { return Err(reading.misfit(&union, node)) };
         let Some(first) = entries.first() else { return Err(reading.misfit(&union, node)) };
         let Some(member) = names.iter().position(|name| *name == first.key).and_then(|at| members.get(at))
         else {
@@ -297,8 +308,12 @@ impl Interp {
         reading: &mut Reading,
     ) -> Run<Vec<(Value, Value)>> {
         match node {
-            Node::Array(items) => self.read_pairs(items, (key_ty, value_ty), reading),
-            Node::Object(entries) => {
+            // Only a dict whose keys can't be an object's is written as `[key, value]` pairs, as
+            // std's `JsonKey` has it: one with text or int keys is always an object (#2826).
+            Node::Array(items) if !matches!(key_ty, Type::Str | Type::LiteralStr | Type::Int) => {
+                self.read_pairs(items, (key_ty, value_ty), reading)
+            }
+            Node::Object(entries, _) => {
                 let mut pairs = Vec::with_capacity(entries.len());
                 for entry in entries {
                     let key = self.read(&Node::Str(entry.key.clone()), key_ty, reading, true)?;
@@ -380,16 +395,18 @@ impl Interp {
         }
         match self.saved_type(name)? {
             Kind::Struct => {
-                let Node::Object(entries) = node else { return Err(reading.misfit(shown, node)) };
+                let Node::Object(entries, (line, column)) = node else {
+                    return Err(reading.misfit(shown, node));
+                };
                 let fields = self.saved_fields(name, None, args)?;
                 let values = self.read_record(entries, &fields, shown, reading)?;
                 let instance =
                     Instance { ty: name.to_owned(), case: None, fields: values, notes: Vec::new() };
-                if let Some(broken) = self.broken_rule(&instance)? {
-                    return Err(says(format!(
-                        "in {}, {shown}.{broken} breaks its `where` rule",
-                        reading.here()
-                    )));
+                // A value breaking its rule is said with what was read and the place of its object
+                // (fennec#2917), as `json`'s reader says it.
+                if let Some(words) = self.broken_rule_words(&instance, shown)? {
+                    let message = format!("in {}, {words}, at line {line}, column {column}", reading.here());
+                    return Err(Flow::Fail(parse_error(message, *line, *column), Span::default()));
                 }
                 Ok(Value::Instance(Held::new(instance)))
             }
@@ -446,8 +463,10 @@ impl Interp {
     ) -> Run<Value> {
         let reading = &mut loading.reading;
         match (name, args) {
-            ("exact", []) => return Ok(Value::Bool(false)),
-            ("none_next", []) => return Ok(Value::Bool(matches!(loading.node, Node::Null))),
+            // JSON is never read exactly, and its reader never says a value is left out: a null is
+            // a value, so a field that isn't optional fails on it rather than taking its default
+            // (json.fen's `exact` and `none_next`).
+            ("exact" | "none_next", []) => return Ok(Value::Bool(false)),
             ("at_item", [Value::Int(at), Value::Str(message)]) => {
                 reading.path.push(format!("[{at}]"));
                 let here = reading.here();
@@ -487,15 +506,12 @@ impl Interp {
         let [key_ty, value_ty] = types.as_slice() else {
             return unsupported("`map` read as what isn't a list of pairs");
         };
-        if !matches!(loading.node, Node::Object(_) | Node::Array(_)) {
+        if !matches!(loading.node, Node::Object(..) | Node::Array(_)) {
             return unsupported("a map read from what's neither an object nor an array");
         }
+        // Every pair as the text gives it, a key given twice too, as json.fen's `map` reads them:
+        // what the pairs are made into decides which one holds, as `SortedMap.of` keeps the last.
         let pairs = self.read_entries(&loading.node, (key_ty, value_ty), &mut loading.reading)?;
-        for (at, (key, _)) in pairs.iter().enumerate() {
-            if crate::interp::find_key(pairs.get(..at).unwrap_or_default(), key)?.is_some() {
-                return unsupported("a map read with a key given twice");
-            }
-        }
         Ok(Value::List(
             pairs.into_iter().map(|(key, value)| Value::Tuple(Held::new(vec![key, value]))).collect(),
         ))
@@ -528,10 +544,10 @@ impl Interp {
                 }
                 return Ok(Value::instance(name, Some(key), Vec::new()));
             }
-            Node::Object(entries) => entries,
+            Node::Object(entries, _) => entries,
             _ => return Err(reading.misfit(shown, node)),
         };
-        let Some(Entry { key, value: Node::Object(inner), .. }) = entries.first() else {
+        let Some(Entry { key, value: Node::Object(inner, _), .. }) = entries.first() else {
             return Err(reading.misfit(shown, node));
         };
         let Some(case) = cases.iter().find(|case| case.name == *key) else {
@@ -654,7 +670,7 @@ fn wanted(ty: &Type) -> Run<String> {
     Ok(match ty {
         Type::Int | Type::Id(_) => "int".to_owned(),
         Type::Float => "float".to_owned(),
-        Type::Sized(fennec_check::Num::F32) => "f32".to_owned(),
+        Type::Sized(num) => num.name().to_owned(),
         Type::Bool => "bool".to_owned(),
         Type::Str | Type::LiteralStr => "str".to_owned(),
         Type::List(inner) => format!("list[{}]", type_name(inner)),
@@ -671,6 +687,36 @@ fn not_a_pair(reading: &Reading) -> Flow {
 }
 
 /// An int, written as one, or for a dict's key in quotes, as its plain digits.
+/// A u64, as std's `JsonReader.u64` reads one: plain digits, 19 or more of them and not starting
+/// with 0, read past the largest `int`; anything else read as an `int`, which says what's wrong
+/// with it, and then it can't be negative.
+fn read_u64(node: &Node, reading: &Reading, in_key: bool) -> Run<Value> {
+    let doesnt_fit = |shown: &str| {
+        says(format!("{} {shown} doesn't fit in u64, which holds 0 to 18446744073709551615", reading.here()))
+    };
+    if let Node::Number(number) = node
+        && number.len() >= 19
+        && !number.starts_with('0')
+        && number.bytes().all(|b| b.is_ascii_digit())
+    {
+        return match number.parse::<u64>() {
+            Ok(n) => Ok(Value::Sized(fennec_check::Num::U64, i128::from(n))),
+            // Only digits, but as many as it likes: past 40, its first 20 and its length.
+            Err(_) if number.len() > 40 => Err(doesnt_fit(&format!(
+                "{}… ({} digits)",
+                number.chars().take(20).collect::<String>(),
+                grouped(number.len())
+            ))),
+            Err(_) => Err(doesnt_fit(number)),
+        };
+    }
+    let n = read_int(node, reading, in_key)?;
+    if n < 0 {
+        return Err(doesnt_fit(&n.to_string()));
+    }
+    Ok(Value::Sized(fennec_check::Num::U64, i128::from(n)))
+}
+
 fn read_int(node: &Node, reading: &Reading, in_key: bool) -> Run<i64> {
     match node {
         // One too big for an int fails the read, and the text is said to be wrong for it.
@@ -716,7 +762,8 @@ fn unknown(key: &str, listed: &[(String, String)], (owner, here): (&str, &str), 
     for (saved, own) in listed {
         if spelled_as(own, names) == key {
             if saved.is_empty() {
-                return format!("`{owner}` doesn't save `{own}`, which has `@skip`, but {here} has it");
+                let why = if own.starts_with('_') { "is private" } else { "has `@skip`" };
+                return format!("`{owner}` doesn't save `{own}`, which {why}, but {here} has it");
             }
             return format!("`{owner}` saves `{own}` as \"{saved}\", but {here} has \"{key}\"");
         }

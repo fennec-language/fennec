@@ -603,7 +603,7 @@ fn who(rounds_as: &mut [Option<usize>], actor: usize, state: &mut State) -> Run<
             continue;
         }
         if state.actors.len() >= MOST_TASKS {
-            return unsupported("ran too long: too many tasks and `parallel` rounds using channels");
+            return super::past_budget("ran too long: too many tasks and `parallel` rounds using channels");
         }
         let number = state.actors.len();
         let mut clock = state.actors.get(parent).map(|actor| actor.clock.clone()).unwrap_or_default();
@@ -669,7 +669,7 @@ impl Interp {
                 let caller =
                     who(self.rounds_as.get_mut(..level).unwrap_or_default(), self.actor, &mut state)?;
                 if state.actors.len() >= MOST_TASKS {
-                    return unsupported("ran too long: too many tasks");
+                    return super::past_budget("ran too long: too many tasks");
                 }
                 let clock = state.actors.get(caller).map(|actor| actor.clock.clone()).unwrap_or_default();
                 let cut_short =
@@ -816,7 +816,7 @@ impl Interp {
             // Every thread that's waiting says this, whichever found it, so it's noted first.
             let said = state.stuck_said();
             if let Ok(mut refused) = self.shared.refused.lock() {
-                refused.get_or_insert_with(|| said.to_owned());
+                refused.get_or_insert_with(|| said.into());
             }
             state.given_up = true;
             drop(state);
@@ -845,7 +845,7 @@ impl Interp {
     /// Why a wait ends with the run given up: what a task found it couldn't model, or that it was.
     fn given_up_why<T>(&self) -> Run<T> {
         let refused = self.shared.refused.lock().ok().and_then(|refused| refused.clone());
-        unsupported(refused.unwrap_or_else(|| "a task ran on after the run was given up".to_owned()))
+        unsupported(refused.unwrap_or_else(|| "a task ran on after the run was given up".into()))
     }
 
     /// Notes printing, or reaching the file system, refusing it where it could come before or after
@@ -896,7 +896,6 @@ impl Interp {
         task: Value,
         (inbox, names): (Option<usize>, &'static [WithName]),
         body: &'static [Stmt],
-        span: Span,
     ) -> Run<()> {
         // A task with an inbox has a channel of its own, which its block sends on through what it
         // lends, `as sends`, and which closes when the block ends.
@@ -915,7 +914,7 @@ impl Interp {
         self.push_scope(Scope::Launch(launched))?;
         let mark = self.mark();
         let lent = channel.map_or(Value::Int(0), |number| end(true, number));
-        let ran = self.lend_names(names, lent, span).and_then(|()| self.stmts(body));
+        let ran = self.lend_names(names, lent).and_then(|()| self.stmts(body));
         self.restore(mark);
         self.pop_scope();
         let pending = match ran {
@@ -973,10 +972,15 @@ impl Interp {
         }
         match ended {
             Ok(()) => pending.map_or(Ok(()), Err),
-            Err(Flow::Fail(error, _)) => Err(Flow::Fail(error, span)),
+            // A failure out of the task keeps the place it was made, which is where a stop names
+            // it, as compiled code's does.
+            Err(Flow::Fail(error, at)) => Err(Flow::Fail(error, at)),
+            // A crash becomes a failure made by no line of the program, so a stop names no place,
+            // as compiled code's doesn't: the crash itself was said where it happened.
             Err(Flow::Crash(..)) => {
                 let why = Value::Str(Text::from("the task crashed".to_owned()));
-                Err(Flow::Fail(Value::instance("Crashed", None, vec![("why".to_owned(), why)]), span))
+                let nowhere = Span { start: Span::PRELUDE, end: Span::PRELUDE };
+                Err(Flow::Fail(Value::instance("Crashed", None, vec![("why".to_owned(), why)]), nowhere))
             }
             Err(Flow::Return(_) | Flow::Break | Flow::Continue) => {
                 unsupported("a `return`, `break` or `continue` leaving a launched task")
@@ -1015,7 +1019,7 @@ impl Interp {
         let number = {
             let mut state = self.sched_state()?;
             if state.actors.len() >= MOST_TASKS {
-                return unsupported("ran too long: too many tasks");
+                return super::past_budget("ran too long: too many tasks");
             }
             let number = state.actors.len();
             let mut clock = state.actors.get(self.actor).map(|actor| actor.clock.clone()).unwrap_or_default();
@@ -1151,6 +1155,9 @@ impl Interp {
                 state.listeners.retain(|_, listener| listener.channel != *number);
                 Ok(Value::Unit)
             }
+            // What lets a listener go when its last copy goes: the evaluator doesn't free values, so
+            // its listeners are kept to the end, as every one was before it was let go.
+            ("keep_listener", [_, Value::Int(_)]) => Ok(Value::Unit),
             _ => unsupported(format!("std.intrinsics.channel_{name}")),
         }
     }
@@ -1621,7 +1628,7 @@ fn rest_thread(shared: &Arc<super::Shared>, slot: usize, rest: Rest) {
             // What the rounds couldn't be run through gives up the whole run, saying what.
             let why = match other {
                 Flow::Unsupported(why) => why,
-                _ => "a `parallel` round handed on ended the way no round can".to_owned(),
+                _ => "a `parallel` round handed on ended the way no round can".into(),
             };
             if let Ok(mut refused) = shared.refused.lock() {
                 refused.get_or_insert(why);
@@ -1644,7 +1651,7 @@ fn rest_thread(shared: &Arc<super::Shared>, slot: usize, rest: Rest) {
         state.given_up = true;
         let said = state.stuck_said();
         if let Ok(mut refused) = shared.refused.lock() {
-            refused.get_or_insert_with(|| said.to_owned());
+            refused.get_or_insert_with(|| said.into());
         }
     }
     drop(state);
@@ -1731,7 +1738,7 @@ fn task_thread(
         state.given_up = true;
         let said = state.stuck_said();
         if let Ok(mut refused) = shared.refused.lock() {
-            refused.get_or_insert_with(|| said.to_owned());
+            refused.get_or_insert_with(|| said.into());
         }
     }
     drop(state);

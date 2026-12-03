@@ -1,7 +1,7 @@
 //! What a `with` lends stays in its block, whose end finishes it: it can't be given back, yielded,
-//! kept in a place made outside the block, sent on a channel, or read by an arrow function kept
-//! outside it. A second name for it in the block is fine, and so are reading it, handing it to a
-//! function and building values from what's read from it.
+//! kept in a place made outside the block, sent on a channel, put in a `shared` value, or read by
+//! an arrow function kept outside it. A second name for it in the block is fine, and so are reading
+//! it, handing it to a function and building values from what's read from it.
 
 use crate::problems;
 
@@ -40,6 +40,48 @@ fn with_store(body: &str) -> Vec<String> {
 /// Where its block is.
 const OUTSIDE: &str = "is made outside the block of the `with` that lends it";
 
+/// A `with` takes a source, which lends something for a block. Given a plain value, as
+/// `with total as ref running: running += 10`, its name would only be a copy, so a change through
+/// it would change nothing: that's a compile error that shows a plain change and `ref` (#2817). A
+/// source that can fail, `launch(...)` with no `?`, still lends through its result.
+#[test]
+fn a_with_takes_only_a_source() {
+    let program = "
+        struct Tally:
+            count = 0
+
+        def main(stdout: Stdout):
+            mut total = 5
+            with total as ref running:
+                running += 10
+            tally = Tally()
+            with tally as held:
+                stdout.print(held.count)
+            with [1, 2] as items:
+                stdout.print(items)
+            stdout.print(total)
+    ";
+    let refused = |what: &str, at: &str| {
+        format!("a `with` takes a source, which lends something for a block, but this is {what} @ {at}")
+    };
+    assert_eq!(
+        problems(program),
+        [refused("an int", "total"), refused("a Tally", "tally"), refused("a list[int]", "[1, 2]")]
+    );
+    assert_eq!(
+        crate::helps(
+            "def main(stdout: Stdout):\n    mut total = 5\n    with total as ref running:\n        running += 10\n    stdout.print(total)\n"
+        ),
+        [
+            "to change `total`, change it where it is, as `total += 1`, or give it another name for several changes with `ref running = total`"
+        ]
+    );
+    let launched = "from std.concurrent import Crashed\n\ndef work() -> int:\n    return 1\n\n\
+                    def main() fails Crashed:\n    with launch(() => work()) as task:\n        \
+                    pass\n";
+    assert_eq!(problems(launched), Vec::<String>::new());
+}
+
 #[test]
 fn what_a_with_lends_cant_be_given_back_or_yielded() {
     let gives = "this gives back `tx`, which its `with` lends only for its block";
@@ -52,6 +94,12 @@ fn what_a_with_lends_cant_be_given_back_or_yielded() {
     let yielded =
         "def each(store: Store) -> Iterator[Tx]:\n    with store.transaction() as tx:\n        yield tx\n";
     assert_eq!(with_store(yielded), ["this yields `tx`, which its `with` lends only for its block @ tx"]);
+    // A failure leaves every block it's made in, so it can't hold it either (fennec#2832).
+    let failed = "error Leak:\n    Held(tx: Tx)\n\ndef kept(store: Store) fails Leak:\n    with store.transaction() as tx:\n        fail .Held(tx)\n";
+    assert_eq!(
+        with_store(failed),
+        ["this fails with `tx`, which its `with` lends only for its block @ .Held(tx)"]
+    );
 }
 
 #[test]
@@ -78,6 +126,30 @@ fn what_a_with_lends_cant_be_kept_outside_its_block() {
     );
     let sent = "def sent(store: Store, out: Sender[Tx]) fails Closed:\n    with store.transaction() as tx:\n        out.send(tx)?\n";
     assert_eq!(with_store(sent), [format!("this puts `tx` in `out`, which {OUTSIDE} @ tx")]);
+}
+
+/// A `shared` value is reached by every task and outlives any block, so it can't hold what a `with`
+/// lent: not through a lock's name, even one taken inside the block, and not made from it.
+#[test]
+fn what_a_with_lends_cant_be_put_in_a_shared_value() {
+    let shared_in = "a `shared` value's, which its `with` lends only for its block";
+    let in_a_field = "def kept(store: Store) -> int:\n    shared holder = Kept(tx=Tx(log='none'))\n    with store.transaction() as tx:\n        lock holder as ref held:\n            held.tx = tx\n    lock holder as held:\n        return len(held.tx.log)\n";
+    assert_eq!(with_store(in_a_field), [format!("this keeps `tx` in `held`, {shared_in} @ tx")]);
+    let appended = "def kept(store: Store) -> int:\n    shared all = list[Tx]()\n    with store.transaction() as tx:\n        lock all as ref held:\n            held.append(tx)\n    lock all as held:\n        return len(held)\n";
+    assert_eq!(with_store(appended), [format!("this puts `tx` in `held`, {shared_in} @ tx")]);
+    let by_ref = "def kept(store: Store) -> int:\n    shared all = list[Tx]()\n    with store.transaction() as tx:\n        lock all as ref held:\n            keep(ref held, tx)\n    lock all as held:\n        return len(held)\n";
+    assert_eq!(with_store(by_ref), [format!("this puts `tx` in `held`, {shared_in} @ tx")]);
+    // Made inside the block, it can still be handed to a task that outlives it.
+    let made_inside = "def kept(store: Store) -> int:\n    with store.transaction() as tx:\n        shared holder = Kept(tx=Tx(log='none'))\n        lock holder as ref held:\n            held.tx = tx\n    return 0\n";
+    assert_eq!(with_store(made_inside), [format!("this keeps `tx` in `held`, {shared_in} @ tx")]);
+    let made_from_it = "def kept(store: Store) -> int:\n    with store.transaction() as tx:\n        shared holder = Kept(tx=tx)\n        lock holder as held:\n            return len(held.tx.log)\n    return 0\n";
+    assert_eq!(
+        with_store(made_from_it),
+        ["this puts `tx` in a `shared` value, which its `with` lends only for its block @ Kept(tx=tx)"]
+    );
+    // What's read from it can go in.
+    let read = "def kept(store: Store) -> int:\n    shared holder = Kept(tx=Tx(log='none'))\n    with store.transaction() as tx:\n        lock holder as ref held:\n            held.tx = Tx(log=tx.log)\n        shared copy = Kept(tx=Tx(log=tx.log))\n        lock copy as held:\n            return len(held.tx.log)\n    return 0\n";
+    assert_eq!(with_store(read), Vec::<String>::new());
 }
 
 #[test]

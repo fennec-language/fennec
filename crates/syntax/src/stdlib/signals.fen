@@ -3,7 +3,7 @@
 ## from the start, so it can finish what it's doing; a second one ends it at once. One that isn't
 ## given `Signals` ends at the first, as any program does.
 ##
-## Its methods written in Rust are `stopping()`, whether a stop's been asked for, and `wait()`,
+## Its methods are `stopping()`, whether a stop's been asked for, and `wait()`,
 ## which waits until one is; a task parks on it. A test's `Signals` is a fake that stops only when
 ## the test calls `stop()`. Only `main` and tests are given one: it can't be made.
 ##
@@ -15,4 +15,36 @@
 ##     stdout.print(f"stopped after {frames} frames")
 ## ```
 export struct Signals:
+    @handle
     _given: int
+
+    ## Whether the program's been asked to stop.
+    ##
+    ## ```fennec
+    ## assert not signals.stopping()
+    ## signals.stop()
+    ## assert signals.stopping()
+    ## ```
+    @intrinsic
+    def stopping(self) -> bool
+
+    ## Waits until the program's asked to stop: a server's `main` that runs until Ctrl-C calls it
+    ## last. A task waiting in it parks, and it ends at once once a stop was asked for.
+    ##
+    ## ```fennec
+    ## signals.stop()
+    ## signals.wait()
+    ## assert signals.stopping()
+    ## ```
+    @intrinsic
+    def wait(self)
+
+    ## In a test, asks the fake `Signals` to stop, as Ctrl-C would. Only a test's own body can
+    ## call it, on the `Signals` it was given.
+    ##
+    ## ```fennec
+    ## signals.stop()
+    ## assert signals.stopping()
+    ## ```
+    @intrinsic
+    def stop(self)

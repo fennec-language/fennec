@@ -62,6 +62,9 @@ impl Interp {
             (Type::Sized(fennec_check::Num::F32), Value::F32(_)) => {
                 self.tell(out, "f32", vec![value.clone()], Vec::new(), span)
             }
+            (Type::Sized(num), Value::Sized(held, n)) if num == held => {
+                self.serialize_sized(*num, *n, out, span)
+            }
             (Type::Bool, Value::Bool(_)) => self.tell(out, "bool", vec![value.clone()], Vec::new(), span),
             (Type::Str | Type::LiteralStr, Value::Str(_)) => {
                 self.tell(out, "text", vec![value.clone()], Vec::new(), span)
@@ -252,12 +255,14 @@ impl Interp {
             Type::Param(_) => match owner {
                 "int" => Type::Int,
                 "float" => Type::Float,
-                "f32" => Type::Sized(fennec_check::Num::F32),
                 "bool" => Type::Bool,
                 "str" => Type::Str,
                 "bytes" => Type::Bytes,
                 _ if self.program.types.contains_key(owner) => Type::Named(owner.to_owned()),
-                _ => return Ok(None),
+                _ => match fennec_check::Num::named(owner) {
+                    Some(num) => Type::Sized(num),
+                    None => return Ok(None),
+                },
             },
             ty => ty,
         };
@@ -272,7 +277,7 @@ impl Interp {
                 _ => &[],
             };
             let types = self.own_bound(def, name, args)?;
-            return Ok(Some(Target::Def { def, parent: None, receiver: None, types }));
+            return Ok(Some(Target::Def { def, parent: None, receiver: None, types, captured: Vec::new() }));
         }
         Ok(Some(Target::Deserialize(ty)))
     }
@@ -286,6 +291,8 @@ impl Interp {
             Type::Int => self.ask(src, "int", Vec::new(), Vec::new(), span),
             Type::Float => self.ask(src, "float", Vec::new(), Vec::new(), span),
             Type::Sized(fennec_check::Num::F32) => self.ask(src, "f32", Vec::new(), Vec::new(), span),
+            Type::Sized(fennec_check::Num::U64) => self.ask(src, "u64", Vec::new(), Vec::new(), span),
+            Type::Sized(num) => self.sized_from(*num, src, span),
             Type::Bool => self.ask(src, "bool", Vec::new(), Vec::new(), span),
             Type::Str | Type::LiteralStr => self.ask(src, "text", Vec::new(), Vec::new(), span),
             Type::Bytes => self.ask(src, "bytes", Vec::new(), Vec::new(), span),
@@ -311,6 +318,7 @@ impl Interp {
                 Ok(Value::Set(Held::new(found)))
             }
             Type::Dict(key, held) => self.dict_from(key, held, src, span),
+            Type::Tuple(items) if items.len() > 1 => self.tuple_from(ty, items, src, span),
             Type::Union(members) => self.member_from(members, src, span),
             Type::Table(item) => self.table_from(item, src, span),
             Type::Id(item) => self.id_from(item, src, span),
@@ -320,6 +328,28 @@ impl Interp {
                 unsupported(format!("loading a {} through a format's own `Deserializer`", type_name(other)))
             }
         }
+    }
+
+    /// A tuple, as the `deserialize` the checker writes for one reads it: `src.items(name, count)`,
+    /// `name` the tuple's type as written, then each item through `src.item`, an item that's
+    /// always `None` read as an `int?`, then `src.end_items()`.
+    fn tuple_from(&mut self, ty: &Type, items: &[Type], src: &Place, span: Span) -> Run<Value> {
+        let Some(name) = ty.source() else {
+            return unsupported("a tuple whose type can't be written");
+        };
+        let count = Value::Int(i64::try_from(items.len()).unwrap_or(i64::MAX));
+        self.ask(src, "items", vec![Value::Str(Text::from(name)), count], Vec::new(), span)?;
+        let mut values = Vec::with_capacity(items.len());
+        for item in items {
+            if *item == Type::None {
+                self.ask(src, "item", Vec::new(), vec![Type::Optional(Box::new(Type::Int))], span)?;
+                values.push(Value::None);
+            } else {
+                values.push(self.ask(src, "item", Vec::new(), vec![item.clone()], span)?);
+            }
+        }
+        self.ask(src, "end_items", Vec::new(), Vec::new(), span)?;
+        Ok(Value::Tuple(Held::new(values)))
     }
 
     /// A `Table`, as std's `deserialize` for one reads it: slot for slot where the format saves
@@ -422,6 +452,29 @@ impl Interp {
         match self.ask(src, "tag", vec![kind], Vec::new(), span)? {
             Value::Int(tag) => u64::try_from(tag).map_or_else(|_| unsupported("a negative tag"), Ok),
             other => unsupported(format!("a tag that's a {}", other.kind())),
+        }
+    }
+
+    /// A sized integer, as std's `serialize` for one saves it: a u64 as itself, through `u64`, and
+    /// another size as the `int` it widens to.
+    fn serialize_sized(&mut self, num: fennec_check::Num, n: i128, out: &Place, span: Span) -> Run<()> {
+        if num == fennec_check::Num::U64 {
+            return self.tell(out, "u64", vec![Value::Sized(num, n)], Vec::new(), span);
+        }
+        let Ok(n) = i64::try_from(n) else { return unsupported("a sized integer past the largest int") };
+        self.tell(out, "int", vec![Value::Int(n)], Vec::new(), span)
+    }
+
+    /// A sized integer, as std's `deserialize` for one reads it: an `int`, which fails to load
+    /// with `src.here` when it doesn't fit, saying what it was and what the size holds.
+    fn sized_from(&mut self, num: fennec_check::Num, src: &Place, span: Span) -> Run<Value> {
+        let read = match self.ask(src, "int", Vec::new(), Vec::new(), span)? {
+            Value::Int(n) => i128::from(n),
+            other => return unsupported(format!("an `int` that gives a {}", other.kind())),
+        };
+        match sized_fits(num, read) {
+            Ok(value) => Ok(value),
+            Err(message) => self.failed_here(src, message, span),
         }
     }
 
@@ -643,11 +696,11 @@ impl Interp {
         span: Span,
     ) -> Run<Value> {
         let made = self.made_unruled(name, case, given)?;
+        let shown = fennec_syntax::rename::shown_type_name(name).to_owned();
         if let Value::Instance(instance) = &made
-            && let Some(broken) = self.broken_rule(instance)?
+            && let Some(words) = self.broken_rule_words(instance, &shown)?
         {
-            let shown = fennec_syntax::rename::shown_type_name(name);
-            let message = Value::Str(Text::from(format!("{shown}.{broken} breaks its `where` rule")));
+            let message = Value::Str(Text::from(words));
             let error = self.ask(src, "rule", vec![message], Vec::new(), span)?;
             return Err(Flow::Fail(error, span));
         }
@@ -697,6 +750,7 @@ pub(crate) fn holds(member: &Type, value: &Value) -> bool {
         (Type::Int, Value::Int(_))
         | (Type::Float, Value::Float(_))
         | (Type::Sized(fennec_check::Num::F32), Value::F32(_))
+        | (Type::Sized(_), Value::Sized(..))
         | (Type::Bool, Value::Bool(_))
         | (Type::Str | Type::LiteralStr, Value::Str(_))
         | (Type::Bytes, Value::Bytes(_))
@@ -722,4 +776,14 @@ fn id_key(id: crate::value::Id) -> Run<i64> {
         Ok(slot) if slot < 1 << 31 => Ok(slot << 32 | i64::from(id.generation)),
         _ => unsupported("an `Id` whose slot doesn't fit in 31 bits"),
     }
+}
+
+/// The sized integer `read` as a `num`, or what its `from` says when it doesn't fit: `"300
+/// doesn't fit in u8, which holds 0 to 255"`.
+pub(crate) fn sized_fits(num: fennec_check::Num, read: i128) -> Result<Value, String> {
+    let Some((least, most)) = num.range() else { return Ok(Value::Sized(num, read)) };
+    if (least..=most).contains(&read) {
+        return Ok(Value::Sized(num, read));
+    }
+    Err(format!("{read} doesn't fit in {}, which holds {least} to {most}", num.name()))
 }

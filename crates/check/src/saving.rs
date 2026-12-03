@@ -3,7 +3,7 @@
 //! fields can all be saved. It only happens in a program that uses saving, so others check as if
 //! it weren't there. A type that writes either one keeps what it wrote.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::fmt::Write;
 
 use fennec_syntax::{Expr, ExprKind, Field, Item, Module, Pattern, TypeDef};
@@ -14,6 +14,11 @@ use crate::types::Type;
 /// The modules that save through these methods: each one with a function or method that takes a
 /// type to save or load, as `postgres`' `query[Entry]` does (`saving_modules_are_those_taking_a_type`).
 const SAVING_MODULES: [&str; 6] = ["json", "toml", "pack", "sql", "sqlite", "postgres"];
+
+/// The `std.net` functions and methods that take a type to save or load, which turn saving on by
+/// their names, as `std.net` doesn't for a program that only serves text: `response.json[T]()`
+/// reads what an HTTP call gave back as a `T`, and `json_response(value)` writes an answer as JSON.
+const NET_SAVING: [&str; 2] = ["json", "json_response"];
 
 /// The standard library's types that are never saved, though their fields could be: a `Secret`,
 /// whose text mustn't leave the program that way, an `Instant`, which means nothing outside
@@ -62,6 +67,30 @@ const CAPABILITIES: [(&str, &str); 11] = [
     ("Env", "an `Env`"),
     ("Signals", "a `Signals`"),
 ];
+
+/// What to do instead of saving what holds a handle.
+pub(crate) const HANDLE_INSTEAD: &str = "what the runtime keeps open for this run, as a file, a channel's end or a database, means nothing \
+     saved and can't be made from text: save what it's made from, like a path, and open it again";
+
+/// Whether a type holds a handle: what the runtime keeps for this run, as a file's or a channel's,
+/// which std marks `@handle`. Nothing that holds one, in a field or a collection, through a
+/// generic or another type, is saved or loaded, so a handle is never made from text.
+/// A capability holds one too, and is refused in its own words, to pass it down from `main`.
+pub(crate) fn holds_handle(program: &crate::program::Program, name: &str) -> bool {
+    never_saved(name).is_none()
+        && program.type_info(name).is_some_and(|info| {
+            info.def
+                .fields
+                .iter()
+                .chain(info.def.cases.iter().flat_map(|case| &case.fields))
+                .any(Field::is_handle)
+        })
+}
+
+/// How a message names a type that holds a handle.
+pub(crate) fn handle_named(name: &str) -> String {
+    format!("a `{}`, kept open by the runtime for this run", fennec_syntax::without_kits(name))
+}
 
 /// What to do instead of saving a capability.
 const CAPABILITY_INSTEAD: &str =
@@ -116,23 +145,15 @@ pub(crate) fn generate(module: &mut Module) {
             break;
         }
     }
-    let mut unions = Unions::default();
     let mut written = Written::default();
     let mut made = Vec::new();
     let made_for = types.iter().filter(|def| generated.contains(&def.name) || load_only.contains(&def.name));
     for (number, def) in made_for.enumerate() {
         let saves = generated.contains(&def.name);
-        if let Some(items) = pair_for((&mut checker, &mut unions, &mut written), (number, saves), def) {
+        if let Some(items) = pair_for((&mut checker, &mut written), (number, saves), def) {
             made.extend(items);
         }
     }
-    if !unions.text.is_empty()
-        && let Ok(parsed) = fennec_syntax::parse_prelude(&unions.text)
-    {
-        made.extend(parsed.items);
-    }
-    // Every slot is put in at once, since a type's pair names the functions its unions are saved
-    // through, which are written last.
     if written.fill(&mut made).is_some() {
         module.items.extend(made);
     }
@@ -204,9 +225,9 @@ pub(crate) fn uses_saving(module: &Module) -> bool {
     // Read where they are: copying a module of 200,000 lines to walk it cost more than the walk.
     fennec_syntax::read::exprs(module, &mut |expr| {
         named |= match &expr.kind {
-            ExprKind::Name(name) => SAVING_NAMES.contains(&name.as_str()),
-            // `response.json[T]()` reads what an HTTP call gave back as a `T`.
-            ExprKind::Attr { name, .. } => SAVING_NAMES.contains(&name.as_str()) || name == "json",
+            ExprKind::Name(name) | ExprKind::Attr { name, .. } => {
+                SAVING_NAMES.contains(&name.as_str()) || NET_SAVING.contains(&name.as_str())
+            }
             // `net.post(url, json=value)` writes the value as JSON.
             ExprKind::Call { args, .. } => args.iter().any(|arg| arg.name.as_deref() == Some("json")),
             _ => false,
@@ -246,8 +267,24 @@ fn written_by_hand(module: &Module) -> BTreeSet<String> {
     extended.collect()
 }
 
+/// Whether a field is left out of what's saved, and given its default when loaded
+/// ([`Field::is_skipped`]).
 fn skipped(field: &Field) -> bool {
-    field.annotations.iter().any(|annotation| annotation.name == "skip")
+    field.is_skipped()
+}
+
+/// Whether a field is a `_` one.
+fn private(field: &Field) -> bool {
+    field.name.starts_with('_')
+}
+
+/// Whether a type has a `_` field with no default, which a load can't give a value, as code in
+/// another file can't build one.
+pub(crate) fn private_without_default(def: &TypeDef) -> Option<&Field> {
+    def.fields
+        .iter()
+        .chain(def.cases.iter().flat_map(|case| &case.fields))
+        .find(|field| private(field) && field.default.is_none())
 }
 
 /// The name a field is saved under, when `@serialize(name=...)` gave it one.
@@ -260,6 +297,9 @@ fn renamed(field: &Field) -> Option<&str> {
 }
 
 fn all_saved(checker: &mut Checker, def: &TypeDef, generated: &BTreeSet<String>) -> bool {
+    if private_without_default(def).is_some() {
+        return false;
+    }
     let fields = def.fields.iter().map(|field| (None, field));
     let in_cases =
         def.cases.iter().flat_map(|case| case.fields.iter().map(|field| (Some(case.name.as_str()), field)));
@@ -272,6 +312,9 @@ fn all_saved(checker: &mut Checker, def: &TypeDef, generated: &BTreeSet<String>)
 
 /// Whether every field of a type that's saved can be loaded, though not all may be saved.
 fn all_loaded(checker: &mut Checker, def: &TypeDef, loadable: &BTreeSet<String>) -> bool {
+    if private_without_default(def).is_some() {
+        return false;
+    }
     let fields = def.fields.iter().map(|field| (None, field));
     let in_cases =
         def.cases.iter().flat_map(|case| case.fields.iter().map(|field| (Some(case.name.as_str()), field)));
@@ -314,16 +357,18 @@ fn loaded(checker: &Checker, ty: &Type, loadable: &BTreeSet<String>) -> bool {
 /// ask of what it stands for.
 pub(crate) fn saved(checker: &Checker, ty: &Type, generated: &BTreeSet<String>) -> bool {
     match ty {
+        // A sized number saves as itself, an integer loaded back only when it fits.
         Type::Int
         | Type::Float
-        | Type::Sized(crate::types::Num::F32)
+        | Type::Sized(_)
         | Type::Bool
         | Type::Str
         | Type::Bytes
         | Type::Param(_)
         | Type::Id(_) => true,
-        // A union is saved through a type made for it, which a set's items and a dict's keys
-        // can't be changed to and from.
+        // A union in a set's items or a dict's keys isn't saved: they were changed to and from a
+        // type made for the union when a field's union was, which they couldn't be, and they
+        // stay refused until launch's freeze ends (#2326).
         Type::Set(inner) | Type::Table(inner) if holds_union(inner) => false,
         Type::Dict(key, _) if holds_union(key) => false,
         // `null` can't tell `None` from an optional holding `None`.
@@ -470,7 +515,8 @@ impl Written {
 }
 
 /// One field to read: the slot standing for its type, and whether it holds an optional already.
-/// One that holds a union is saved as what `Unions` makes for its type.
+/// One that holds a union is saved as the union is anywhere, tagged with its member, through the
+/// pair `tuple_lowering` writes for the union's type.
 struct Read<'f> {
     field: &'f Field,
     /// The local holding its value.
@@ -479,138 +525,14 @@ struct Read<'f> {
     /// Its type made optional, when it isn't one already.
     or_none: String,
     optional: bool,
-    union: Option<Changed>,
+    /// Whether it's a union, or holds one.
+    union: bool,
 }
 
 impl Read<'_> {
-    /// The field's value as it's saved.
-    fn saved(&self, value: &str) -> String {
-        match &self.union {
-            Some(changed) => format!("saved_union__{}({value})", changed.helper),
-            None => value.to_owned(),
-        }
-    }
-
     /// Reads the field's value.
     fn read(&self) -> String {
-        match &self.union {
-            Some(changed) => {
-                format!("loaded_union__{}(src__.value[{}]()?)", changed.helper, changed.saved_as)
-            }
-            None => format!("src__.value[{}]()?", self.ty),
-        }
-    }
-}
-
-/// A type that holds a union, as it's saved: `saved_as`, the type it's changed to, by the
-/// functions numbered `helper`.
-#[derive(Clone)]
-struct Changed {
-    saved_as: String,
-    helper: usize,
-}
-
-/// What a program's unions are saved through: for each union, a struct holding one, which saves
-/// it tagged with its member, and for each type holding one, functions to change it to and from
-/// the type it's saved as.
-#[derive(Default)]
-struct Unions {
-    text: String,
-    wrappers: BTreeMap<String, usize>,
-    helpers: BTreeMap<String, Changed>,
-}
-
-impl Unions {
-    /// How a value of `ty` is saved, when it holds a union.
-    fn change(&mut self, written: &mut Written, ty: &Type) -> Option<Changed> {
-        if !holds_union(ty) {
-            return None;
-        }
-        let key = ty.to_string();
-        if let Some(changed) = self.helpers.get(&key) {
-            return Some(changed.clone());
-        }
-        let (saved_as, saving, loading) = match ty {
-            Type::Union(members) => {
-                let wrapper = self.wrapper(written, ty, members)?;
-                (wrapper.clone(), format!("return {wrapper}(value=x__)"), "return x__.value".to_owned())
-            }
-            Type::Optional(inner) => {
-                let Changed { saved_as, helper } = self.change(written, inner)?;
-                let saving = format!("y__ = x__ else return None\n    return saved_union__{helper}(y__)");
-                let loading = format!("y__ = x__ else return None\n    return loaded_union__{helper}(y__)");
-                (format!("{saved_as}?"), saving, loading)
-            }
-            Type::List(inner) => {
-                let Changed { saved_as, helper } = self.change(written, inner)?;
-                let each = |way: &str| format!("return [{way}_union__{helper}(item__) for item__ in x__]");
-                (format!("list[{saved_as}]"), each("saved"), each("loaded"))
-            }
-            Type::Dict(key, value) => {
-                let Changed { saved_as, helper } = self.change(written, value)?;
-                let each = |way: &str| {
-                    format!(
-                        "return {{key__: {way}_union__{helper}(value__) for key__, value__ in x__.items()}}"
-                    )
-                };
-                (format!("dict[{}, {saved_as}]", written.ty(key)), each("saved"), each("loaded"))
-            }
-            _ => return None,
-        };
-        let helper = self.helpers.len();
-        let source = written.ty(ty);
-        let _ = writeln!(
-            self.text,
-            "def saved_union__{helper}(x__: {source}) -> {saved_as}:\n    {saving}\n\ndef loaded_union__{helper}(x__: {saved_as}) -> {source}:\n    {loading}\n"
-        );
-        let changed = Changed { saved_as, helper };
-        self.helpers.insert(key, changed.clone());
-        Some(changed)
-    }
-
-    /// The struct a union is saved through: its member, by the member's type's name and where it
-    /// is among the members, in the union's own order, then the member's own value.
-    fn wrapper(&mut self, written: &mut Written, ty: &Type, members: &[Type]) -> Option<String> {
-        let key = ty.to_string();
-        let number = match self.wrappers.get(&key) {
-            Some(&number) => return Some(format!("SavedUnion__{number}")),
-            None => self.wrappers.len(),
-        };
-        self.wrappers.insert(key, number);
-        let name = format!("SavedUnion__{number}");
-        // Each member is saved under its name as the program writes it.
-        let shown: Vec<String> = members
-            .iter()
-            .map(|member| member.source().map(|source| fennec_syntax::rename::shown_key(&source)))
-            .collect::<Option<_>>()?;
-        let listed: Vec<String> = shown.iter().map(|member| written.text(member)).collect();
-        let mut saving = String::new();
-        let mut loading = format!("        at__ = src__.member([{}])?\n", listed.join(", "));
-        for (at, (member, shown)) in members.iter().zip(&shown).enumerate() {
-            let member = written.ty(member);
-            let shown = written.text(shown);
-            // Each test on its own, so each sees every member.
-            let _ = writeln!(
-                saving,
-                "        if self.value is {member}:\n            out__.member({shown}, {at})\n            out__.value(self.value)"
-            );
-            let read = format!(
-                "value__ = src__.value[{member}]()?\n            src__.end_member()?\n            return {name}(value=value__)"
-            );
-            if at + 1 < members.len() {
-                let _ = writeln!(loading, "        if at__ == {at}:\n            {read}");
-            } else {
-                let read = read.replace("\n    ", "\n");
-                let _ = writeln!(loading, "        {read}");
-            }
-        }
-        let _ = writeln!(saving, "        out__.end_member()");
-        let _ = writeln!(
-            self.text,
-            "struct {name}:\n    value: {}\n\nextend {name}:\n    def serialize(self, ref out__: Serializer):\n{saving}\n    def deserialize(ref src__: Deserializer) -> {name} fails ParseError:\n{loading}",
-            written.ty(ty)
-        );
-        Some(name)
+        format!("src__.value[{}]()?", self.ty)
     }
 }
 
@@ -640,7 +562,7 @@ pub(crate) fn tested_by_name(member: &Type) -> bool {
 type Fields<'f> = (Vec<Read<'f>>, Vec<(&'f Field, Option<String>)>);
 
 fn reads<'f>(
-    (checker, unions, written): (&mut Checker, &mut Unions, &mut Written),
+    (checker, written): (&mut Checker, &mut Written),
     owner: &str,
     case: Option<&str>,
     fields: &'f [Field],
@@ -654,7 +576,7 @@ fn reads<'f>(
         } else {
             held.source()?;
             let optional = matches!(held, Type::Optional(_));
-            let union = unions.change(written, &held);
+            let union = holds_union(&held);
             let or_none = written.ty(&Type::or_none(held.clone()));
             let ty = written.ty(&held);
             let local = written.field(&field.name);
@@ -668,7 +590,7 @@ fn reads<'f>(
 /// by `written` once every type's are written.
 /// `saves` says whether the type is saved too, or only loaded, as one holding a `Secret` is.
 fn pair_for(
-    (checker, unions, written): (&mut Checker, &mut Unions, &mut Written),
+    (checker, written): (&mut Checker, &mut Written),
     (number, saves): (usize, bool),
     def: &TypeDef,
 ) -> Option<Vec<Item>> {
@@ -677,9 +599,11 @@ fn pair_for(
     let shown = written.text(name);
     let mut text = String::new();
     let (saving, loading) = if def.cases.is_empty() {
-        let fields = reads((checker, unions, written), name, None, &def.fields)?;
+        let fields = reads((checker, written), name, None, &def.fields)?;
         let list = field_list(written, &def.fields);
-        let _ = writeln!(text, "{} = [{list}]\n", constant(number, None));
+        // Its type is written, since a struct with no fields lists none, and an empty list can't
+        // tell what it holds.
+        let _ = writeln!(text, "{}: list[(str, str)] = [{list}]\n", constant(number, None));
         let saving = save_struct(written, &shown, &fields.0);
         (saving, load_struct((written, &shown), number, &def.fields, &fields))
     } else {
@@ -698,12 +622,12 @@ fn pair_for(
         let mut saving = String::from("        match self:\n");
         let mut loading = format!("        match src__.enum_case({shown}, {})?:\n", constant(number, None));
         for (at, case) in def.cases.iter().enumerate() {
-            let fields = reads((checker, unions, written), name, Some(&case.name), &case.fields)?;
+            let fields = reads((checker, written), name, Some(&case.name), &case.fields)?;
             save_case(written, &mut saving, &shown, (at, &case.name), &fields.0);
             load_case(
                 written,
                 (&mut text, &mut loading),
-                (number, &owner),
+                (number, &owner, &shown),
                 (at, &case.name),
                 (&case.fields, &fields),
             );
@@ -775,7 +699,7 @@ fn save_fields(
     value: impl Fn(&Read<'_>) -> String,
 ) {
     for read in fields {
-        let saved = read.saved(&value(read));
+        let saved = value(read);
         let _ = match renamed(read.field) {
             Some(shown) => writeln!(out, "{indent}out__.renamed({}, {saved})", written.text(shown)),
             None => writeln!(out, "{indent}out__.field({}, {saved})", written.text(&read.field.name)),
@@ -863,7 +787,7 @@ fn load_fields(
                 "{indent}mut {local}: {} = DEFAULT_{local}\n{indent}if seen_{local}: {local} = read_{local}",
                 read.ty
             );
-        } else if read.field.default.is_some() && read.union.is_some() {
+        } else if read.field.default.is_some() && read.union {
             // A default that's one of a union's members is given as the union.
             let _ = writeln!(
                 out,
@@ -894,6 +818,73 @@ fn given(written: &mut Written, all: &[Field]) -> String {
     all.iter().map(|field| format!("{0}={0}", written.field(&field.name))).collect::<Vec<_>>().join(", ")
 }
 
+/// Fails the load at the first field read that breaks its `where` rule, saying which, what was
+/// read and what the rule asks (fennec#2917), as "Unit.health is -1, which breaks its `where`
+/// rule `health >= 0`". `ruled` is the type's name as text and what follows it, as `.Case` for an
+/// enum's case, and each field's value is in the local named by its slot after `prefix`. A field
+/// left out takes its default, which the checker holds to its rule already.
+fn rule_checks(
+    written: &mut Written,
+    out: &mut String,
+    indent: &str,
+    (named, after): &(&str, String),
+    (reads, prefix): (&[Read<'_>], &str),
+) {
+    for read in reads.iter().filter(|read| read.field.rule.is_some()) {
+        let field = read.field;
+        let local = format!("{prefix}{}", read.local);
+        let asks =
+            field.rule.as_ref().and_then(Expr::shown).map(|rule| format!(" `{rule}`")).unwrap_or_default();
+        let message = if shows_its_value(field) {
+            let quote = if is_text(field) { "\"" } else { "" };
+            let before = written.text(&format!("{after}.{} is {quote}", field.name));
+            let tail = written.text(&format!("{quote}, which breaks its `where` rule{asks}"));
+            format!("{named} + {before} + str({local}) + {tail}")
+        } else {
+            let tail = written.text(&format!("{after}.{} breaks its `where` rule{asks}", field.name));
+            format!("{named} + {tail}")
+        };
+        let _ = writeln!(out, "{indent}if not RULE_{local}:\n{indent}    fail src__.rule({message})");
+    }
+}
+
+/// How a field's value is shown when a load finds it breaks its `where` rule: `None` when it
+/// isn't, `Some(true)` for text, in quotes, and `Some(false)` for a number or a bool. The reference
+/// evaluator words its failure the same way.
+#[must_use]
+pub fn rule_value_shown(field: &Field) -> Option<bool> {
+    shows_its_value(field).then(|| is_text(field))
+}
+
+/// Whether a field's value is shown when it breaks its rule: a number, a bool or text, whose
+/// value says what was wrong in a few characters.
+fn shows_its_value(field: &Field) -> bool {
+    let written = field.ty.as_ref().map(|ty| ty.name.as_str());
+    let plain = |name: &str| {
+        Type::plain(name).is_some_and(|ty| {
+            matches!(ty, Type::Int | Type::Float | Type::Bool | Type::Str | Type::LiteralStr | Type::Sized(_))
+        })
+    };
+    match (written, field.ty.as_ref().map(|ty| ty.optional)) {
+        (Some(name), Some(false)) => plain(name) && field.ty.as_ref().is_some_and(|ty| ty.args.is_empty()),
+        (Some(_), _) => false,
+        (None, _) => field.default.as_ref().is_some_and(|default| {
+            matches!(
+                default.kind,
+                ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Bool(_) | ExprKind::Str(_)
+            )
+        }),
+    }
+}
+
+/// Whether a field holds text, whose value is shown in quotes.
+fn is_text(field: &Field) -> bool {
+    match &field.ty {
+        Some(ty) => matches!(ty.name.as_str(), "str" | "LiteralStr"),
+        None => field.default.as_ref().is_some_and(|default| matches!(default.kind, ExprKind::Str(_))),
+    }
+}
+
 /// Gives back the value. One with a `where` rule fails to load when what was read breaks it.
 fn made(written: &mut Written, out: &mut String, indent: &str, make: &str, all: &[Field]) {
     let given = given(written, all);
@@ -912,8 +903,7 @@ fn load_in_order(
     out: &mut String,
     indent: &str,
     (shown, make, case): (&str, &str, bool),
-    all: &[Field],
-    fields: &Fields<'_>,
+    (all, fields, ruled): (&[Field], &Fields<'_>, &(&str, String)),
 ) {
     let (reads, left_out) = fields;
     let _ = writeln!(out, "{indent}if src__.ordered({shown})?:");
@@ -935,6 +925,7 @@ fn load_in_order(
             }
         })
         .collect();
+    rule_checks(written, out, &format!("{indent}    "), ruled, (reads, "in_"));
     if all.iter().all(|field| field.rule.is_none()) {
         let _ = writeln!(out, "{indent}    return {make}({})", given.join(", "));
         return;
@@ -950,9 +941,11 @@ fn load_struct(
     fields: &Fields<'_>,
 ) -> String {
     let mut out = String::new();
-    load_in_order(written, &mut out, "        ", (shown, "Self", false), all, fields);
+    let ruled = (shown, String::new());
+    load_in_order(written, &mut out, "        ", (shown, "Self", false), (all, fields, &ruled));
     let _ = writeln!(out, "        src__.record({shown})?");
     load_fields(written, &mut out, "        ", &constant(number, None), fields);
+    rule_checks(written, &mut out, "        ", &ruled, (&fields.0, ""));
     made(written, &mut out, "        ", "Self", all);
     out
 }
@@ -960,7 +953,7 @@ fn load_struct(
 fn load_case(
     written: &mut Written,
     (text, out): (&mut String, &mut String),
-    (number, owner): (usize, &str),
+    (number, owner, named): (usize, &str, &str),
     (at, case): (usize, &str),
     (all, fields): (&[Field], &Fields<'_>),
 ) {
@@ -973,10 +966,18 @@ fn load_case(
     let list = constant(number, Some(at));
     let _ = writeln!(text, "{list} = [{}]\n", field_list(written, all));
     let case_shown = written.text(case);
-    load_in_order(written, out, indent, (&case_shown, &format!("{owner}.{case}"), true), all, fields);
+    let ruled = (named, format!(".{case}"));
+    load_in_order(
+        written,
+        out,
+        indent,
+        (&case_shown, &format!("{owner}.{case}"), true),
+        (all, fields, &ruled),
+    );
     let _ = writeln!(out, "{indent}src__.record({case_shown})?");
     load_fields(written, out, indent, &list, fields);
     let _ = writeln!(out, "{indent}src__.end_case()?");
+    rule_checks(written, out, indent, &ruled, (&fields.0, ""));
     made(written, out, indent, &format!("{owner}.{case}"), all);
 }
 
@@ -986,6 +987,22 @@ fn fill_in(parsed: &mut Module, written: &Written, def: &TypeDef) {
         def.fields.iter().chain(def.cases.iter().flat_map(|case| &case.fields)).collect();
     fennec_syntax::visit::exprs_mut(parsed, &mut |expr: &mut Expr| {
         let ExprKind::Name(name) = &expr.kind else { return };
+        // A field's rule, read of the local holding what was loaded for it (`rule_checks`).
+        if let Some(local) = name.strip_prefix("RULE_") {
+            let slot = local.strip_prefix("in_").unwrap_or(local);
+            let Some((_, wanted)) = written.fields.iter().find(|(held, _)| held == slot) else { return };
+            let Some(field) = fields.iter().find(|field| field.name == *wanted) else { return };
+            let Some(rule) = &field.rule else { return };
+            let (held, local) = (field.name.clone(), local.to_owned());
+            let mut rule = rule.clone();
+            fennec_syntax::visit::in_expr(&mut rule, &mut |inner: &mut Expr| {
+                if matches!(&inner.kind, ExprKind::Name(name) if *name == held) {
+                    inner.kind = ExprKind::Name(local.clone());
+                }
+            });
+            *expr = rule;
+            return;
+        }
         let Some(slot) = name.strip_prefix("DEFAULT_") else { return };
         let Some((_, wanted)) = written.fields.iter().find(|(held, _)| held == slot) else { return };
         if let Some(default) =
@@ -1003,6 +1020,9 @@ pub(crate) fn loads_only(checker: &mut Checker, name: &str) -> bool {
     let stopped = what_stops_saving(checker, &Type::named(name));
     stopped.is_some_and(|(_, what, _, _)| secret.clone().any(|loaded| loaded == what))
 }
+
+/// What [`what_stops_saving`] says a `_` field with no default is.
+pub(crate) const PRIVATE_WITHOUT_DEFAULT: &str = "private, with no default for a load to give it";
 
 /// The first thing in a value of this type that stops it being saved: where it is, what it is, the
 /// field to `@skip`, and the type to write the methods for.
@@ -1033,7 +1053,15 @@ fn stops_in(
     if open.iter().any(|seen| seen == name) || has_both(checker, name) {
         return None;
     }
+    // Asked of the type itself, as `pack.loads[File]` asks: one that holds a handle is what stops.
+    if holds_handle(&checker.program, name) {
+        return Some((path.to_owned(), handle_named(name), name.to_owned(), name.to_owned()));
+    }
     let def = checker.program.type_info(name)?.def.clone();
+    if let Some(field) = private_without_default(&def) {
+        let place = format!("{path}.{}", field.name);
+        return Some((place, PRIVATE_WITHOUT_DEFAULT.to_owned(), field.name.clone(), name.to_owned()));
+    }
     open.push(name.to_owned());
     let fields = def.fields.iter().map(|field| (None, field));
     let in_cases =
@@ -1064,7 +1092,7 @@ fn field_stops(
     match ty {
         Type::Int
         | Type::Float
-        | Type::Sized(crate::types::Num::F32)
+        | Type::Sized(_)
         | Type::Bool
         | Type::Str
         | Type::Bytes
@@ -1086,6 +1114,9 @@ fn field_stops(
         Type::Union(members) if members.iter().all(tested_by_name) => {
             members.iter().find_map(|member| field_stops(checker, member, place, (field, owner), open))
         }
+        Type::Named(name) | Type::Generic(name, _) if holds_handle(&checker.program, name) => {
+            stop(handle_named(name))
+        }
         Type::Named(_) | Type::Generic(..) if checker.program.is_shared(ty) => stop("`shared`".to_owned()),
         Type::Named(name) | Type::Generic(name, _) if let Some((what, _)) = never_saved(name) => {
             stop(what.to_owned())
@@ -1102,10 +1133,12 @@ mod tests {
     /// Each standard library module with a function or method a program hands a type to save or
     /// load, as `json.loads[Entry]` or a Postgres transaction's `query[Entry]`, is one that turns
     /// saving on, or a program importing only it can't load a plain struct: a Postgres query
-    /// couldn't. `std.net`'s `response.json[T]()` turns it on by its name instead.
+    /// couldn't. `std.net`'s are `NET_SAVING`, which turn it on by their names instead, so each one
+    /// there is listed.
     #[test]
     fn saving_modules_are_those_taking_a_type() {
         let mut taking = std::collections::BTreeSet::new();
+        let mut net = std::collections::BTreeSet::new();
         for (file, source) in fennec_syntax::prelude_files() {
             let module = fennec_syntax::parse_prelude(source).unwrap();
             let mut functions: Vec<&fennec_syntax::FnDef> = Vec::new();
@@ -1124,7 +1157,9 @@ mod tests {
                 })
             };
             for def in functions.into_iter().filter(|def| bounded(def)) {
-                if !(file == "net" && def.name == "json") {
+                if file == "net" {
+                    net.insert(def.name.clone());
+                } else {
                     taking.insert(file);
                 }
             }
@@ -1133,5 +1168,46 @@ mod tests {
         let missing: Vec<&&str> = taking.iter().filter(|file| !saving.contains(**file)).collect();
         assert!(taking.contains("postgres"), "the modules found were {taking:?}");
         assert_eq!(missing, Vec::<&&str>::new(), "these take a type to save or load, so they turn saving on");
+        let listed: std::collections::BTreeSet<String> =
+            super::NET_SAVING.into_iter().map(String::from).collect();
+        assert_eq!(net, listed, "`std.net`'s functions taking a type to save or load are `NET_SAVING`");
+    }
+
+    /// Std's private `int` fields with no default that aren't handles: plain numbers std's own code
+    /// sets, which a value made from text may hold.
+    const PLAIN_PRIVATE_INTS: [&str; 3] = ["_height", "_label", "_width"];
+
+    /// A handle is an `int` the runtime gave, kept in a private field with no default, so every
+    /// such field in std is marked `@handle` or named here as a plain number. A new type holding
+    /// one, as a socket or a timer would, fails this until it's said which it is, so nothing can
+    /// make one from text by loading it.
+    #[test]
+    fn every_private_int_std_keeps_is_a_handle_or_said_to_be_plain() {
+        let mut unsaid = Vec::new();
+        let mut handles = 0;
+        for (file, source) in fennec_syntax::prelude_files() {
+            let module = fennec_syntax::parse_prelude(source).unwrap();
+            for item in &module.items {
+                let (fennec_syntax::Item::Struct(def) | fennec_syntax::Item::Enum(def)) = item else {
+                    continue;
+                };
+                for field in def.fields.iter().chain(def.cases.iter().flat_map(|case| &case.fields)) {
+                    let int = field
+                        .ty
+                        .as_ref()
+                        .is_some_and(|ty| ty.name == "int" && ty.args.is_empty() && !ty.optional);
+                    if !(field.name.starts_with('_') && int && field.default.is_none()) {
+                        continue;
+                    }
+                    if field.is_handle() {
+                        handles += 1;
+                    } else if !PLAIN_PRIVATE_INTS.contains(&field.name.as_str()) {
+                        unsaid.push(format!("{file}: {}.{}", def.name, field.name));
+                    }
+                }
+            }
+        }
+        assert!(handles >= 15, "only {handles} fields are marked `@handle`");
+        assert_eq!(unsaid, Vec::<String>::new(), "mark each `@handle`, or name it in PLAIN_PRIVATE_INTS");
     }
 }

@@ -225,7 +225,17 @@ pub(crate) fn send(request: &Request) -> Result<Answer, Failure> {
         let Some((_, location)) = answer.headers.iter().find(|(name, _)| name == "location") else {
             return Ok(answer);
         };
-        url = redirected(&at, location);
+        let from = std::mem::replace(&mut url, redirected(&at, location));
+        // A request asked over TLS stays over it: a redirect to plain http would send the rest,
+        // a 307's body too, in clear (TLS audit, 2026-11-30). A program that wants that asks the
+        // second address itself.
+        if at.secure && !parse_url(&url)?.secure {
+            return Err(Failure::Tls(format!(
+                "`{}` redirects to `{}`, which isn't https, so it isn't followed",
+                without_password(&from),
+                without_password(&url),
+            )));
+        }
         if !matches!(answer.status, 307 | 308) && method != "HEAD" {
             "GET".clone_into(&mut method);
             body = &[];
@@ -335,7 +345,11 @@ fn once<'h>(
     let mut request = head.into_bytes();
     request.extend_from_slice(body);
     stream.write_all_by(&request, (deadline, timeout), parks)?;
-    read_answer(&mut stream, method, (deadline, timeout), most_body, parks)
+    let answer = read_answer(&mut stream, method, (deadline, timeout), most_body, parks)?;
+    if let Stream::Secure(secured) = &mut stream {
+        secured.say_closing();
+    }
+    Ok(answer)
 }
 
 /// Whether `name` is a header the client writes itself, in any case: `content-length`,
@@ -392,6 +406,10 @@ trait Secure: Read + Write + Send {
     fn wants_write(&self) -> bool {
         false
     }
+
+    /// Tells the server the connection's closing (TLS's `close_notify`), with what room the socket
+    /// has for it now: it's closed anyway, so it never waits.
+    fn say_closing(&mut self) {}
 }
 
 /// Puts TLS over a connection, once something has said it's wanted. A program that makes no
@@ -866,6 +884,29 @@ pub(crate) mod tls {
         fn wants_write(&self) -> bool {
             self.conn.wants_write()
         }
+
+        fn say_closing(&mut self) {
+            // One that blocks is made not to, as it's closed right after.
+            if self.sock.set_nonblocking(true).is_ok() {
+                say_closing(&mut self.conn, &mut self.sock);
+            }
+        }
+    }
+
+    /// Tells the other side of `connection` it's closing (`close_notify`), and sends what that
+    /// leaves to send through `socket`, as far as the socket takes it: a client that reads to the
+    /// end then sees the end as meant, not as cut short. It stops where the socket has no more
+    /// room, or fails.
+    pub(crate) fn say_closing<C>(connection: &mut C, socket: &mut TcpStream)
+    where
+        C: std::ops::DerefMut<Target = rustls::ConnectionCommon<<C as Handshaking>::Data>> + Handshaking,
+    {
+        connection.send_close_notify();
+        while connection.wants_write() {
+            if !matches!(connection.write_tls(socket), Ok(sent) if sent > 0) {
+                return;
+            }
+        }
     }
 
     /// For tests: what connections to a test's own server are made with in place of what the
@@ -976,6 +1017,7 @@ pub(crate) mod tls {
     impl<C: Send> SecureStream for Buffered<C>
     where
         StreamOwned<C, TcpStream>: Read + Write,
+        C: std::ops::DerefMut<Target = rustls::ConnectionCommon<<C as Handshaking>::Data>> + Handshaking,
     {
         fn socket(&self) -> &TcpStream {
             &self.0.get_ref().sock
@@ -983,6 +1025,11 @@ pub(crate) mod tls {
 
         fn holds_unread(&self) -> bool {
             !self.0.buffer().is_empty()
+        }
+
+        fn say_closing(&mut self) {
+            let StreamOwned { conn, sock } = self.0.get_mut();
+            say_closing(conn, sock);
         }
     }
 
@@ -1058,7 +1105,7 @@ pub(crate) mod tls {
             let mut tcp = tcp;
             match waits {
                 Some(waits) => connection = shake_hands_waiting(connection, &mut tcp, timeout, waits)?,
-                None => shake_hands(&mut connection, &mut tcp, timeout)?,
+                None => shake_hands(&mut connection, &mut tcp, (Instant::now() + timeout, timeout))?,
             }
             Ok(Box::new(Buffered(BufReader::new(StreamOwned::new(connection, tcp)))))
         }
@@ -1131,19 +1178,59 @@ pub(crate) mod tls {
         fn wants_write(&self) -> bool {
             self.0.wants_write()
         }
+
+        fn say_closing(&mut self) {
+            self.0.send_close_notify();
+        }
     }
 
-    /// Drives a handshake on a blocking socket, in at most `timeout`, leaving it with no timeouts.
-    fn shake_hands<C>(connection: &mut C, tcp: &mut TcpStream, timeout: Duration) -> Result<(), Failure>
+    /// Drives a handshake on a blocking socket until `deadline`, leaving it with no timeouts.
+    ///
+    /// It goes one read or write at a time, each waiting only for the time left, as
+    /// `shake_hands_waiting` does. rustls's `complete_io` reads until a message is whole, so a
+    /// side that drips its part a byte at a time could hold a handshake as long as it liked, each
+    /// byte starting the socket's wait again (TLS audit, 2026-11-30: `net.get(timeout=3s)` from
+    /// `main` took 32 s).
+    fn shake_hands<C>(
+        connection: &mut C,
+        tcp: &mut TcpStream,
+        (deadline, timeout): (Instant, Duration),
+    ) -> Result<(), Failure>
     where
         C: std::ops::DerefMut<Target = rustls::ConnectionCommon<<C as Handshaking>::Data>> + Handshaking,
     {
-        let deadline = Instant::now() + timeout;
-        while connection.is_handshaking() {
-            let left = deadline.saturating_duration_since(Instant::now()).max(Duration::from_millis(1));
-            tcp.set_read_timeout(Some(left)).map_err(|error| Failure::of(&error, Some(timeout)))?;
-            tcp.set_write_timeout(Some(left)).map_err(|error| Failure::of(&error, Some(timeout)))?;
-            connection.complete_io(tcp).map_err(|error| handshake_failure(&error, timeout))?;
+        // The handshake, and then whatever of it is still to send: the last of it is the server's.
+        while connection.is_handshaking() || connection.wants_write() {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Err(Failure::TimedOut(timeout));
+            }
+            let stepped = if connection.wants_write() {
+                tcp.set_write_timeout(Some(left)).map_err(|error| Failure::of(&error, Some(timeout)))?;
+                connection.write_tls(tcp).map(drop)
+            } else {
+                tcp.set_read_timeout(Some(left)).map_err(|error| Failure::of(&error, Some(timeout)))?;
+                match connection.read_tls(tcp) {
+                    Ok(0) => Err(ErrorKind::UnexpectedEof.into()),
+                    Ok(_) => {
+                        let worked = connection
+                            .process_new_packets()
+                            .map(drop)
+                            .map_err(|error| std::io::Error::new(ErrorKind::InvalidData, error));
+                        if worked.is_err() {
+                            // The alert that says why goes too, if the socket takes it now.
+                            drop(connection.write_tls(tcp));
+                        }
+                        worked
+                    }
+                    Err(error) => Err(error),
+                }
+            };
+            match stepped {
+                Ok(()) => {}
+                Err(error) if error.kind() == ErrorKind::Interrupted => {}
+                Err(error) => return Err(handshake_failure(&error, timeout)),
+            }
         }
         tcp.set_read_timeout(None).map_err(|error| Failure::of(&error, None))?;
         tcp.set_write_timeout(None).map_err(|error| Failure::of(&error, None))?;
@@ -1258,8 +1345,8 @@ pub(crate) mod tls {
         Failure::Tls(words)
     }
 
-    /// What a connection's handshake needs to know of it.
-    trait Handshaking {
+    /// What a connection's handshake, and its close, need to know of it.
+    pub(crate) trait Handshaking {
         type Data;
     }
 
@@ -1286,7 +1373,7 @@ pub(crate) mod tls {
         let mut tcp = tcp;
         match waits {
             Some(waits) => connection = shake_hands_waiting(connection, &mut tcp, timeout, waits)?,
-            None => shake_hands(&mut connection, &mut tcp, timeout)?,
+            None => shake_hands(&mut connection, &mut tcp, (Instant::now() + timeout, timeout))?,
         }
         Ok(Box::new(Buffered(BufReader::new(StreamOwned::new(connection, tcp)))))
     }
@@ -1308,12 +1395,7 @@ pub(crate) mod tls {
             let connection = shake_hands_waiting(connection, &mut tcp, timeout, waits)?;
             return Ok(Box::new(StreamOwned::new(connection, tcp)));
         }
-        let left = deadline.saturating_duration_since(Instant::now());
-        tcp.set_read_timeout(Some(left)).map_err(|error| Failure::of(&error, Some(timeout)))?;
-        tcp.set_write_timeout(Some(left)).map_err(|error| Failure::of(&error, Some(timeout)))?;
-        while connection.is_handshaking() {
-            connection.complete_io(&mut tcp).map_err(|error| handshake_failure(&error, timeout))?;
-        }
+        shake_hands(&mut connection, &mut tcp, (deadline, timeout))?;
         Ok(Box::new(StreamOwned::new(connection, tcp)))
     }
 }

@@ -11,26 +11,55 @@ use crate::types::Type;
 /// can write.
 pub(crate) const ONE_CASE: &str = "except'failure";
 
-/// What a block that drops its failure is told to do.
-fn use_it(name: &str) -> String {
-    format!("use it, as `log.warn(f\"{{{name}}}\")`, or pass it on with `fail {name}`")
-}
-
 impl FnCx<'_> {
+    /// What a block that drops its failure is told to do: show it through the `Stdout` the
+    /// function was given, if it was, or pass it on. A program has a `log` only if it makes one.
+    fn use_it(&self, name: &str) -> String {
+        let printer = ["stdout", "out"].into_iter().find(|printer| {
+            self.lookup(printer).is_some_and(|(ty, _)| self.checker.settled(&ty) == Type::named("Stdout"))
+        });
+        match printer {
+            Some(printer) => {
+                format!("use it, as `{printer}.print(f\"{{{name}}}\")`, or pass it on with `fail {name}`")
+            }
+            None => format!("pass it on with `fail {name}`, or show it with what the function was given"),
+        }
+    }
+
+    /// What `except` follows, of type `ty`: something that can fail, or it's told it has nothing to
+    /// handle, and a call, or it's told where `except` goes.
+    pub(crate) fn what_except_follows(&mut self, ty: &Type, value: &Expr) {
+        if !matches!(self.checker.settled(ty), Type::Result(..) | Type::Unknown) {
+            self.nothing_to_except(ty, value);
+        }
+        self.not_after_a_call(value, ty);
+    }
+
+    /// `except` after what isn't a call, as `total + f() except why:`, which can fail: it goes
+    /// right after the call. What can't fail at all is told that instead, by `nothing_to_except`.
+    pub(crate) fn not_after_a_call(&mut self, value: &Expr, ty: &Type) {
+        if matches!(value.kind, ExprKind::Call { .. } | ExprKind::Else { .. })
+            || !matches!(self.checker.settled(ty), Type::Result(..))
+        {
+            return;
+        }
+        self.error(
+            Diagnostic::new("`except` goes right after the call it handles", value.span)
+                .with_help("give the call a line of its own, as `got = f() except why:`, and use `got` here"),
+        );
+    }
+
     /// Checks `value except ...` for what's only `except`'s, before its block is checked as an
     /// `else` block is.
     pub(crate) fn except_rules(&mut self, value: &Expr, handler: &Expr) {
-        match &value.kind {
-            ExprKind::Call { .. } => {}
-            ExprKind::Else { .. } => self.error(
+        // `except` after what isn't a call is said once its value is known, by `not_after_a_call`:
+        // what can't fail is told only that.
+        if let ExprKind::Else { .. } = &value.kind {
+            self.error(
                 Diagnostic::new("`except` and `else` don't go on one line", value.span).with_help(
                     "handle the failure on a line of its own, as `found = f() except why:`, then the `None`, as `x = found else ...`",
                 ),
-            ),
-            _ => self.error(
-                Diagnostic::new("`except` goes right after the call it handles", value.span)
-                    .with_help("give the call a line of its own, as `got = f() except why:`, and use `got` here"),
-            ),
+            );
         }
         let Some((name, body)) = handler.failure_named() else { return };
         if let Some((subject, arms)) = arms_under(name, body) {
@@ -51,8 +80,27 @@ impl FnCx<'_> {
         }
         if let Some(span) = unused_way_out(body, name, handler.span) {
             let message = format!("`{name}` isn't used on this way out, so it drops the failure");
-            self.error(Diagnostic::new(message, span).with_help(use_it(name)));
+            let help = match self.only_failure(value) {
+                // Leaving without the failure is written by naming it, on the line.
+                Some(error) => format!(
+                    "{}; or, to leave without it, name it on the line: `except {error}(): {}`",
+                    self.use_it(name),
+                    way_out_at(body, span)
+                ),
+                None => self.use_it(name),
+            };
+            self.error(Diagnostic::new(message, span).with_help(help));
         }
+    }
+
+    /// The one error `value` fails with, when it has no cases, so `except E(): ...` handles all of
+    /// it by name.
+    fn only_failure(&mut self, value: &Expr) -> Option<String> {
+        let ty = self.peek_type(value);
+        let Type::Result(_, error) = self.checker.settled(&ty) else { return None };
+        let Type::Named(error) = self.checker.settled(&error) else { return None };
+        let info = self.checker.program.type_info(&error)?;
+        (info.def.cases.is_empty() && !error.contains('.')).then_some(error)
     }
 
     /// The failure `except` handles, when `written` can't fail: there's nothing to handle. Building
@@ -109,7 +157,7 @@ impl FnCx<'_> {
                 Pattern::Wildcard => {
                     if let Some(span) = unused_way_out(&arm.body, name, arm.span) {
                         let message = format!("`case _:` takes every other failure, so it uses `{name}`");
-                        self.error(Diagnostic::new(message, span).with_help(use_it(name)));
+                        self.error(Diagnostic::new(message, span).with_help(self.use_it(name)));
                     }
                 }
                 Pattern::Variant { name: owner, dotted: false, .. } if self.has_cases(owner) => {
@@ -174,6 +222,17 @@ fn alternatives(pattern: &Pattern) -> Vec<&Pattern> {
     match pattern {
         Pattern::Or(each) => each.iter().collect(),
         other => vec![other],
+    }
+}
+
+/// The way out at `span`, as it starts: `return ...`, `break` or `continue`, or `...` for a value
+/// the block ends with.
+fn way_out_at(body: &[Stmt], span: Span) -> &'static str {
+    match body.iter().find(|stmt| stmt.span == span).map(|stmt| &stmt.kind) {
+        Some(StmtKind::Return(_)) => "return ...",
+        Some(StmtKind::Break) => "break",
+        Some(StmtKind::Continue) => "continue",
+        _ => "...",
     }
 }
 

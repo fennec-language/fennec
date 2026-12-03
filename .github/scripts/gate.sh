@@ -66,6 +66,15 @@ export FENNEC_EXPECT_LLVM=1
 # Everything builds in its own process, as a first build and CI do, never through a build daemon
 # kept between commands: what's checked and timed is the build on its own.
 export FENNEC_NO_DAEMON=1
+# As on GitHub's runners, which set `CI` for every step: what reads it does here what it does
+# there. A `fennec run` under `CI` starts no daemon, so #2956's tests started none on Linux, where
+# a daemon was what they waited for, and passed here without it, and main went red.
+export CI=true
+# But with `CI` set, cargo builds without incremental compilation, and the debug runtime a release
+# hello world links came out 64 KB bigger after dead-strip, past `linkage-check`'s budget, measured
+# from builds without it. So the builds stay incremental, as they were, but the runtime's own crate,
+# which `runtime_cargo` builds as `Cargo.toml` says.
+export CARGO_INCREMENTAL=1
 # Every executable a build makes as a new file, a line each, which macOS may hold at its first
 # launch: counted for each step at the end.
 export FENNEC_NEW_EXECUTABLES="$logs/new-executables.txt"
@@ -197,17 +206,25 @@ whole_runtime() {
     crates+=(-p "$(sed -n 's/^name = "\(.*\)"$/\1/p' "$manifest" | sed -n 1p)")
   done
   cargo clean --target-dir "$folder" "${crates[@]}" || return 1
-  cargo build --locked --target-dir "$folder" "$@" || return 1
+  runtime_cargo build --locked --target-dir "$folder" "$@" || return 1
   .github/scripts/whole-archive.sh "$library"
 }
 
+# Cargo without `CI` or `CARGO_INCREMENTAL`, each of which turns incremental compilation on or off
+# for every crate at once, over what `Cargo.toml` says: so the runtime's own crate is built whole,
+# as it says, and every other incrementally, as the rest of the gate builds them. A build only, so
+# nothing that runs reads the `CI` it leaves out.
+runtime_cargo() {
+  env -u CI -u CARGO_INCREMENTAL cargo "$@"
+}
+
 runtime() {
-  cargo build --locked -p fennec -p fennec-runtime || return 1
+  runtime_cargo build --locked -p fennec -p fennec-runtime || return 1
   whole_runtime target/debug/libfennec_runtime.a target -p fennec -p fennec-runtime || return 1
   # Every variant `fennec build` may take, fresh, so none is left over from another commit.
   for features in threads audit threads,audit; do
     dir="target/$(echo "$features" | tr , -)"
-    cargo build --locked -p fennec-runtime --features "$features" --target-dir "$dir" || return 1
+    runtime_cargo build --locked -p fennec-runtime --features "$features" --target-dir "$dir" || return 1
     whole_runtime "$dir/debug/libfennec_runtime.a" "$dir" -p fennec-runtime --features "$features" || return 1
     cp "$dir/debug/libfennec_runtime.a" "target/debug/libfennec_runtime_$(echo "$features" | tr , _).a" || return 1
   done
@@ -308,13 +325,27 @@ examples() {
       fi
     done
   done
-  # The oracle (crates/oracle) runs each example a second way, from its source. One it runs has
-  # to print what the example's `.out` says and end with 0; one it doesn't model, which it says
-  # by ending with 3, is skipped. A difference is named `oracle:<path>`.
+  # The oracle (crates/oracle) runs each example a second way, from its source, as CI does. One it
+  # runs has to print what the example's `.out` says and end with 0. One it gives no answer for,
+  # not modeled or past its budget, has to be listed, with why, in crates/oracle's never.txt,
+  # excluded.txt or gaps.txt, and one listed there that it runs has to come off. One that doesn't
+  # check, or that the oracle stops on, always fails. A difference is named `oracle:<path>`.
   cargo build --locked --quiet -p fennec-oracle || return 1
+  unmodelled=$(sed -n 's/^\([^#][^ |]*\) |.*/examples\/\1/p' \
+    crates/oracle/never.txt crates/oracle/excluded.txt crates/oracle/gaps.txt)
   for program in examples/*.fen; do
     if ! oracle_agrees "$program" "${program%.fen}.out"; then
       echo "oracle:$program" >> "$names"
+      failed=1
+    fi
+  done
+  # The workflows' own checks that read them as text, as CI's workflow lint job runs them: every
+  # pipe with pipefail, and CI passed waiting on every job. #2857 added a pipe with none, and the
+  # gate passed it, as it ran neither.
+  for script in check-pipefail ok-needs; do
+    if ! ".github/scripts/$script.sh" > "$said" 2>&1; then
+      cat "$said"
+      echo "$script" >> "$names"
       failed=1
     fi
   done
@@ -323,12 +354,37 @@ examples() {
 }
 
 # Whether the oracle, run on the program `$1`, agrees with the output `$2` it should print: it
-# prints that and ends with 0, or it doesn't model the program and ends with 3.
+# prints that and ends with 0, or gives no answer for a program `$unmodelled` lists. How the run
+# ended is read from the verdict file, which a program can't write, never from exit code 3, which
+# its `main` may return. No verdict means the oracle never finished.
 oracle_agrees() {
-  local status=0 printed="$logs/oracle.txt"
-  .github/scripts/within.sh 120 ./target/debug/fennec-oracle run "$1" > "$printed" 2> "$logs/oracle-said.txt" \
-    || status=$?
-  [ "$status" -eq 3 ] && return 0
+  local status=0 printed="$logs/oracle.txt" verdict="$logs/oracle-verdict.txt" said
+  /bin/rm -f "$verdict"
+  .github/scripts/within.sh 120 ./target/debug/fennec-oracle run --verdict "$verdict" "$1" \
+    < /dev/null > "$printed" 2> "$logs/oracle-said.txt" || status=$?
+  if [ ! -f "$verdict" ]; then
+    cat "$logs/oracle-said.txt" >&2
+    echo "the oracle never finished $1: it wrote no verdict, and ended with $status" >&2
+    return 1
+  fi
+  said=$(< "$verdict")
+  case "$said" in
+    "the oracle stopped"* | "doesn't check"*)
+      cat "$logs/oracle-said.txt" >&2
+      echo "the oracle on $1: $said" >&2
+      return 1
+      ;;
+  esac
+  if grep -qxF "$1" <<< "$unmodelled"; then
+    [ "$said" != ran ] && return 0
+    echo "the oracle ran $1, which crates/oracle lists as one it doesn't model: take it off the list" >&2
+    return 1
+  fi
+  if [ "$said" != ran ]; then
+    cat "$logs/oracle-said.txt" >&2
+    echo "the oracle gave no answer for $1 ($said): model it, or list it, with why, in crates/oracle/gaps.txt" >&2
+    return 1
+  fi
   if [ "$status" -ne 0 ]; then
     echo "the oracle ran $1 and it ended with $status:" >&2
     cat "$logs/oracle-said.txt" >&2
@@ -400,7 +456,7 @@ quick() {
   # With no git settings but git's own, as CI's runners have: this Mac's git names a new
   # repository's first branch `main`, which hid two tests that needed it, and CI found them.
   local script
-  for script in test-fetch test-open-pr test-landing test-sweep-worktrees test-flakes test-nightly-report test-mutants test-gate-lock; do
+  for script in test-fetch test-open-pr test-landing test-sweep-worktrees test-flakes test-nightly-report test-mutants test-gate-lock test-runtimes-current; do
     if ! GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null ".github/scripts/$script.sh" > "$said" 2>&1; then
       cat "$said"
       echo "$script" >> "$names"
@@ -447,6 +503,18 @@ quick() {
 tests() {
   local said="$logs/tests.txt" status=0
   : > "$said"
+  # What the tests of `fennec` run, built first, and then the runtime libraries they link checked,
+  # right before they run: each whole, and from the same source as the `fennec` just built (see
+  # runtimes-current.sh). A change to the source after `runtime` built them has the tests build the
+  # plain library again in place, which `runtime` never checked: so #2848's gate checked a whole
+  # library, and its LLVM tests then linked one missing 65 `….llvm.<number>` names.
+  if ! { cargo test --locked --no-run -p fennec && .github/scripts/runtimes-current.sh target/debug/fennec; } \
+    >> "$said" 2>&1; then
+    cat "$said"
+    echo "runtimes-current" >> "$names"
+    echo "$every_named" >> "$names"
+    return 1
+  fi
   # A failing test keeps its temporary folder and says where (see `fennec-temp`), for the step's
   # failure to keep with its log.
   FENNEC_KEEP_FAILED=1 cargo test --locked --no-fail-fast -p fennec --test fennec 'llvm::' >> "$said" 2>&1 \

@@ -357,6 +357,9 @@ fn passed_up(passed: &Passed) -> i64 {
 /// never ended (#1832).
 fn replayed(rounds: u64, body: ConnBody, env: i64, call: Option<&crate::replay::Task>) -> i64 {
     let Some(call) = call else { return 0 };
+    // The most rounds the recorded run had running at once: no more start at once here.
+    let most_open =
+        crate::replay::logged_numbers(&call.name(), super::MOST_OPEN).and_then(|most| most.first().copied());
     let in_task = super::super::parallel::here().is_some();
     let given = if in_task && env != 0 {
         let copied = attempt(|state: &mut State| {
@@ -387,7 +390,7 @@ fn replayed(rounds: u64, body: ConnBody, env: i64, call: Option<&crate::replay::
         Some((_, table)) => Arc::clone(table),
         None => threads::lend(),
     };
-    let finished = super::serve_replayed(rounds, pool, Some(&lent), (replayed, call));
+    let finished = super::serve_replayed((rounds, most_open), pool, Some(&lent), (replayed, call));
     if let Some((copy, table)) = given {
         drop(lent);
         let table = Arc::try_unwrap(table).unwrap_or_default();
@@ -482,8 +485,8 @@ pub(in crate::embed) fn served_call(
             .map(|line| trimmed_line_value(line.as_deref())),
         // A served connection's line has its ending taken off already.
         ("_read_head", given) if let Some(limits) = crate::stdlib::net::head::Limits::of(given) => {
-            crate::stdlib::net::head::read_lines(limits, || {
-                let line = on(&conn, |conn| conn.read_line_crlf(timeout, true))?;
+            crate::stdlib::net::head::read_lines(limits, |most| {
+                let line = on(&conn, |conn| conn.read_line_within(timeout, true, most))?;
                 Ok(line.map(|line| String::from_utf8_lossy(&line).into_owned()))
             })
         }
@@ -574,8 +577,8 @@ pub(in crate::embed) fn served_head(
     timeout: Option<Duration>,
 ) -> Option<Result<crate::stdlib::net::head::Head, NetFailure>> {
     let conn = conn_of(handle)?;
-    Some(crate::stdlib::net::head::read_head(limits, || {
-        let line = on(&conn, |conn| conn.read_line_crlf(timeout, true))?;
+    Some(crate::stdlib::net::head::read_head(limits, |most| {
+        let line = on(&conn, |conn| conn.read_line_within(timeout, true, most))?;
         Ok(line.map(|line| String::from_utf8_lossy(&line).into_owned()))
     }))
 }

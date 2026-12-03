@@ -181,9 +181,18 @@ pub struct Field {
 }
 
 impl Field {
-    /// Whether `@skip` leaves the field out when a value is saved.
+    /// Whether the field is left out when a value is saved, and given its default when one is
+    /// loaded: one with `@skip`, and a `_` one, private to its type's file, which what the
+    /// language writes for a type reads and sets no more than code in another file may. Saving
+    /// it would show it, and loading it would let any text set it.
     pub fn is_skipped(&self) -> bool {
-        self.annotations.iter().any(|annotation| annotation.name == "skip")
+        self.name.starts_with('_') || self.annotations.iter().any(|annotation| annotation.name == "skip")
+    }
+
+    /// Whether `@handle` marks the field as holding what the runtime keeps for this run, as a
+    /// file's or a channel's, which nothing saves or loads.
+    pub fn is_handle(&self) -> bool {
+        self.annotations.iter().any(|annotation| annotation.name == "handle")
     }
 
     /// The name `@serialize(name=...)` gives the field when a value is saved, if it has one.
@@ -487,18 +496,36 @@ impl TypeExpr {
     /// `Sender[Order](_channel=c)`: the other way from [`Expr::as_type`], built straight from it,
     /// with every part at `span`. `None` for a type an expression can't spell, like a function
     /// type.
+    #[must_use]
     pub fn as_expr(&self, span: Span) -> Option<Expr> {
+        self.spelled(span, false)
+    }
+
+    /// A type written in code's brackets, as `() -> int` in `list[() -> int]()`, spelled as
+    /// [`TypeExpr::as_expr`] spells one, a function type too: `->[int]`, its return type last,
+    /// which [`Expr::as_type`] reads back.
+    #[must_use]
+    pub fn as_bracketed(&self, span: Span) -> Option<Expr> {
+        self.spelled(span, true)
+    }
+
+    fn spelled(&self, span: Span, functions: bool) -> Option<Expr> {
         let at = |kind: ExprKind| Expr { kind, span };
         if self.optional {
             let inner = TypeExpr { optional: false, ..self.clone() };
-            return Some(at(ExprKind::Try { value: Box::new(inner.as_expr(span)?), context: None }));
+            return Some(at(ExprKind::Try {
+                value: Box::new(inner.spelled(span, functions)?),
+                context: None,
+            }));
         }
-        let all =
-            |items: &[TypeExpr]| items.iter().map(|item| item.as_expr(span)).collect::<Option<Vec<_>>>();
+        let all = |items: &[TypeExpr]| {
+            items.iter().map(|item| item.spelled(span, functions)).collect::<Option<Vec<_>>>()
+        };
         Some(match self.name.as_str() {
-            "->" | "fails" | "shared" | "with" => return None,
+            "shared" | "with" => return None,
+            "->" | "fails" if !functions => return None,
             OPTIONAL => {
-                let inner = self.args.first()?.as_expr(span)?;
+                let inner = self.args.first()?.spelled(span, functions)?;
                 at(ExprKind::Try { value: Box::new(inner), context: None })
             }
             "|" => {
@@ -512,7 +539,11 @@ impl TypeExpr {
             // type, not as the brackets' several.
             "tuple" => {
                 let later = Span { start: span.start + 1, end: span.end };
-                let items = self.args.iter().map(|item| item.as_expr(later)).collect::<Option<Vec<_>>>()?;
+                let items = self
+                    .args
+                    .iter()
+                    .map(|item| item.spelled(later, functions))
+                    .collect::<Option<Vec<_>>>()?;
                 Expr { kind: ExprKind::Tuple(items), span }
             }
             "None" if self.args.is_empty() => at(ExprKind::None),
@@ -767,6 +798,71 @@ pub enum BinOp {
 }
 
 impl Expr {
+    /// The expression as it's written, for a message saying what a `where` rule asks, as
+    /// `port >= 1`. `None` for a form it doesn't write out, which a message leaves unsaid.
+    #[must_use]
+    pub fn shown(&self) -> Option<String> {
+        let operand = |expr: &Expr| -> Option<String> {
+            let text = expr.shown()?;
+            Some(if matches!(expr.kind, ExprKind::Binary { .. } | ExprKind::Cond { .. }) {
+                format!("({text})")
+            } else {
+                text
+            })
+        };
+        Some(match &self.kind {
+            ExprKind::Int(value) => value.to_string(),
+            ExprKind::Float(value) => format!("{value:?}"),
+            ExprKind::Str(text) => format!("{text:?}"),
+            ExprKind::Bool(true) => "True".to_owned(),
+            ExprKind::Bool(false) => "False".to_owned(),
+            ExprKind::None => "None".to_owned(),
+            ExprKind::Name(name) => name.clone(),
+            ExprKind::Variant(name) => format!(".{name}"),
+            ExprKind::List(items) => {
+                format!("[{}]", items.iter().map(Expr::shown).collect::<Option<Vec<_>>>()?.join(", "))
+            }
+            ExprKind::Unary { op, expr } => {
+                let inner = operand(expr)?;
+                match op {
+                    UnaryOp::Neg => format!("-{inner}"),
+                    UnaryOp::Not => format!("not {inner}"),
+                    UnaryOp::BitNot => format!("~{inner}"),
+                }
+            }
+            ExprKind::Binary { op, lhs, rhs } => {
+                // A side binding tighter than the operator, or as tight on the left, reads without
+                // parentheses: `len(name) > 0 and len(name) <= 20`, `a - b - c`.
+                let side = |expr: &Expr, left: bool| match &expr.kind {
+                    ExprKind::Binary { op: inner, .. }
+                        if inner.binding() > op.binding() || (left && inner.binding() == op.binding()) =>
+                    {
+                        expr.shown()
+                    }
+                    _ => operand(expr),
+                };
+                format!("{} {} {}", side(lhs, true)?, op.symbol(), side(rhs, false)?)
+            }
+            ExprKind::Attr { object, name, optional } => {
+                format!("{}{}{name}", operand(object)?, if *optional { "?." } else { "." })
+            }
+            ExprKind::Index { object, index } => format!("{}[{}]", operand(object)?, index.shown()?),
+            ExprKind::Call { callee, args } => {
+                let mut shown = Vec::new();
+                for arg in args {
+                    let value = arg.value.shown()?;
+                    shown.push(match &arg.name {
+                        Some(name) => format!("{name}={value}"),
+                        None if arg.is_mut => format!("ref {value}"),
+                        None => value,
+                    });
+                }
+                format!("{}({})", operand(callee)?, shown.join(", "))
+            }
+            _ => return None,
+        })
+    }
+
     /// Whether this is what `else continue`, `else return`, `else fail` or an `else:` block parse
     /// to: it never gives a value, because it always leaves.
     pub fn leaves(&self) -> bool {
@@ -844,6 +940,32 @@ impl Expr {
 }
 
 impl BinOp {
+    /// How tightly the operator binds, as the parser reads it: `or` loosest, `**` tightest.
+    #[must_use]
+    pub fn binding(self) -> u8 {
+        match self {
+            BinOp::Or => 1,
+            BinOp::And => 2,
+            BinOp::Eq
+            | BinOp::NotEq
+            | BinOp::Lt
+            | BinOp::LtEq
+            | BinOp::Gt
+            | BinOp::GtEq
+            | BinOp::In
+            | BinOp::NotIn
+            | BinOp::Is
+            | BinOp::IsNot => 4,
+            BinOp::BitOr => 5,
+            BinOp::BitXor => 6,
+            BinOp::BitAnd => 7,
+            BinOp::ShiftLeft | BinOp::ShiftRight => 8,
+            BinOp::Add | BinOp::Sub => 9,
+            BinOp::Mul | BinOp::Div | BinOp::FloorDiv | BinOp::Mod => 10,
+            BinOp::Pow => 12,
+        }
+    }
+
     pub fn symbol(self) -> &'static str {
         match self {
             BinOp::Add => "+",
@@ -933,6 +1055,63 @@ mod tests {
             let back = written.as_expr(Span { start: 0, end: 0 }).unwrap().as_type().unwrap();
             assert_eq!(shape(&back), shape(&written), "{text}");
         }
+    }
+
+    /// A type in brackets in code takes `shared`, as one written on a name does: `list[shared Room]()`
+    /// and `channel[shared Room](size=4)` name the type `rooms: list[shared Room]` does (fennec#2887).
+    #[test]
+    fn a_type_in_brackets_takes_shared_as_a_written_one_does() {
+        for text in
+            ["list[shared Room]", "dict[str, shared Room]", "list[shared Room?]", "list[shared list[int]]"]
+        {
+            let module = crate::parse(&format!("def f(x: {text}):\n    pass\n")).unwrap();
+            let Some(Item::Function(def)) = module.items.first() else { panic!("{module:?}") };
+            let on_a_name = def.params.first().and_then(|param| param.ty.as_ref()).map(shape);
+            let in_code = value(&format!("{text}()"));
+            let super::ExprKind::Call { callee, .. } = &in_code.kind else { panic!("{in_code:?}") };
+            assert_eq!(callee.as_type().as_ref().map(shape), on_a_name, "{text}");
+        }
+    }
+
+    /// A `where` rule is written back as it reads, for a failure saying what the rule asks
+    /// (fennec#2917), and a form it doesn't write out gives nothing.
+    #[test]
+    fn a_rule_is_written_back_as_it_reads() {
+        for text in [
+            "port >= 1",
+            "len(name) > 0 and len(name) <= 20",
+            "not (low > high)",
+            "-5 < level",
+            "kind in [.Small, .Large]",
+            "name.startswith(\"a\") or ratio == 0.5",
+        ] {
+            assert_eq!(value(text).shown().as_deref(), Some(text), "{text}");
+        }
+        assert_eq!(value("x if y else z").shown(), None);
+    }
+
+    /// A function type in a constructor's brackets reads as the same type written on a name
+    /// (fennec#2971).
+    #[test]
+    fn a_type_in_brackets_takes_a_function_type_as_a_written_one_does() {
+        for text in [
+            "list[() -> int]",
+            "dict[str, (int, str) -> bool]",
+            "list[(str) -> int fails ParseError]",
+            "list[(list[int]) -> (int) -> str?]",
+            "list[((int, int)) -> int]",
+        ] {
+            let module = crate::parse(&format!("def f(x: {text}):\n    pass\n")).unwrap();
+            let Some(Item::Function(def)) = module.items.first() else { panic!("{module:?}") };
+            let on_a_name = def.params.first().and_then(|param| param.ty.as_ref()).map(shape);
+            let in_code = value(&format!("{text}()"));
+            let super::ExprKind::Call { callee, .. } = &in_code.kind else { panic!("{in_code:?}") };
+            assert_eq!(callee.as_type().as_ref().map(shape), on_a_name, "{text}");
+        }
+        // A tuple in brackets is still a value.
+        let tuple = value("pairs[(1, 2)]");
+        let super::ExprKind::Index { index, .. } = &tuple.kind else { panic!("{tuple:?}") };
+        assert!(matches!(index.kind, super::ExprKind::Tuple(_)), "{index:?}");
     }
 
     /// An optional of an optional is written as two `?`, each after the first an optional of what's

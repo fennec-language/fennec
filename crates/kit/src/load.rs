@@ -142,6 +142,13 @@ pub(crate) fn file(
     overlay: &Overlay,
     keeping: Keeping<'_>,
 ) -> Result<(Program, Option<KeptLoad>), Problems> {
+    // A file of another kind, as in `fennec run notes.txt` meant to hand the kit's `main` the file,
+    // would be read as Fennec and refused for whatever it holds.
+    if path.extension().is_some_and(|ext| !ext.eq_ignore_ascii_case("fen")) {
+        return Err(Problems::unplaced(format!(
+            "error: `{shown_as}` isn't a Fennec file, which ends in `.fen`\n  = help: a command takes a kit's folder or a `.fen` file first, and `fennec run` hands what comes after it to the program: `fennec run . {shown_as}` runs the kit here with `{shown_as}`\n"
+        )));
+    }
     let src = path.parent().map_or_else(|| PathBuf::from("."), Path::to_path_buf);
     let mut loader =
         Loader::new(src, folder_prefix(Path::new(shown_as).parent()), None, overlay, Dependencies::default());
@@ -294,9 +301,10 @@ fn dependency_paths(root: &Path) -> Vec<(String, PathBuf)> {
     }
     let has_some = read_manifest(root, "").is_ok_and(|manifest| !manifest.dependencies.is_empty());
     // Dependencies that can't be found are for loading the kit to report.
+    // Like loading, this fetches nothing: only `fennec fetch` and `fennec update` reach a host.
     let found = fennec_deps::Kits::of_this_machine()
         .filter(|_| has_some)
-        .and_then(|kits| kits.ensure(root).ok())
+        .and_then(|kits| kits.for_loading().ensure(root).ok())
         .unwrap_or_default();
     for kit in found.iter().filter(|kit| kit.pin.is_none()) {
         let src = kit.folder.join("src");
@@ -409,7 +417,8 @@ fn read_manifest(root: &Path, shown_root: &str) -> Result<Manifest, Problems> {
     })
 }
 
-/// Finds the kits a kit depends on, fetching any that `kit.lock` pins and this machine hasn't got.
+/// Finds the kits a kit depends on. One that `kit.lock` pins and this machine hasn't got is an
+/// error naming it, which says to run `fennec fetch`.
 /// A kit that depends on nothing reads nothing more.
 fn dependencies(root: &Path, manifest: &Manifest) -> Result<Dependencies, Problems> {
     if manifest.dependencies.is_empty() {

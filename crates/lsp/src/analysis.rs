@@ -131,7 +131,8 @@ pub(crate) fn edited_bodies(clean: &Clean, program: &Path, overlay: &Overlay) ->
     );
     let written = loaded.module.clone();
     let diagnostics = match fennec_check::check_to_run(&mut loaded.module) {
-        Ok(_) => Vec::new(),
+        // What `fennec check` refuses once the checker passes, as the full check does.
+        Ok(_) => fennec_lint::positional_argument_errors(&loaded.module, &loaded.sources),
         Err(mut diagnostics) => {
             fennec_check::add_rename_fixes(&mut diagnostics, &written, &loaded.sources);
             fennec_check::add_pattern_fixes(&mut diagnostics, &loaded.sources);
@@ -182,7 +183,12 @@ pub(crate) fn analyze(program: &Path, overlay: &Overlay) -> Analysis {
         },
         Ok(loaded) => {
             let (diagnostics, checked) = match fennec_check::check_typed_refusing(&loaded.module) {
-                Ok(checked) => (Vec::new(), Some(checked)),
+                // Once the checker passes, `fennec check` refuses a call whose positional arguments
+                // are easy to get backwards, so the editor does too, with the fix that names them.
+                // What's typed stays, for hover and the rest.
+                Ok(checked) => {
+                    (fennec_lint::positional_argument_errors(&loaded.module, &loaded.sources), Some(checked))
+                }
                 Err(mut diagnostics) => {
                     fennec_check::add_rename_fixes(&mut diagnostics, &loaded.module, &loaded.sources);
                     fennec_check::add_pattern_fixes(&mut diagnostics, &loaded.sources);
@@ -369,7 +375,7 @@ fn message_of(diagnostic: &Diagnostic) -> String {
         message = format!("{message}\nhelp: {help}");
     }
     if let Some(hint) = &diagnostic.hint {
-        message = format!("{message}\nfix: {}", hint.says);
+        message = format!("{message}\nchange: {}", hint.says);
     }
     message
 }

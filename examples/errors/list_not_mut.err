@@ -4,4 +4,4 @@ error: `scores` isn't mut
 3 |     scores.append(4)
   |     ^^^^^^
   |
-  = fix: declare it `mut scores`
+  = change: declare it `mut scores`

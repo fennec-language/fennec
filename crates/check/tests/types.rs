@@ -54,7 +54,7 @@ fn truthiness_hints_say_what_to_write() {
         helps(program),
         [
             "Fennec has no truthiness: write `len(x) > 0`",
-            "Fennec has no truthiness: write `x is None` or `x is not None`",
+            "Fennec has no truthiness: write `maybe is not None`",
             "Fennec has no truthiness: compare explicitly, like `count > 0`",
             "Fennec has no truthiness: compare explicitly, like `len(items) == 0`",
         ]
@@ -243,6 +243,54 @@ fn literals_take_the_size_they_go_into() {
             "1000000000000000000000000000000000000000 is too big for an f32 @ 1e39",
             "`whole` should be an f32, but this is an int @ 1",
             "70000 doesn't fit in u16 @ 70000",
+        ]
+    );
+}
+
+/// Numbers written out and joined by arithmetic take the size they go into, as one alone does:
+/// `16.0 / 9.0` where an `f32` goes is worked out in `f32`, wherever it goes and however deep, on a
+/// type's own operator's right, beside a sized number in `min` and `max` and after `else`, and
+/// each number is checked to fit, beside a sized number too. A sum mixing a float with a whole
+/// number is refused as before, and one with a name in it takes its size from the name.
+#[test]
+fn sums_of_literals_take_the_size_they_go_into() {
+    let program = "
+        def scaled(by: f32) -> f32:
+            return by * (1.0 + 0.5)
+
+        def main(stdout: Stdout):
+            aspect: f32 = 16.0 / 9.0
+            back: f32 = -(1.5 + 2.0) * 2.0
+            mut level: u8 = 200 + 55
+            level -= 2 * 3
+            low: i8 = -(64 // 2) - 1
+            stdout.print(aspect, back, level, low, scaled(2.0 ** 3.0 - 1.0), aspect * (1.0 / 3.0))
+            sized: list[f32] = [16.0 / 9.0, 0.5 - 0.25]
+            stdout.print(sized)
+
+        struct Velocity:
+            x: f32 = 0.0
+
+            def *(self, scale: f32) -> Velocity:
+                return Velocity(x=self.x * scale)
+
+        def beside(stdout: Stdout, speed: f32, found: f32?):
+            fast = Velocity(x=1.5) * (1.0 / 3.0)
+            picked: f32 = found else 16.0 / 9.0
+            stdout.print(fast.x, max(speed, 1.0 / 3.0), min(-(0.5 + 0.25), speed), picked)
+
+        def refused(stdout: Stdout):
+            mixed: f32 = 16.0 / 9
+            huge: f32 = 1e39 * 2.0
+            over: u8 = 256 - 1
+            stdout.print(mixed, huge, over)
+    ";
+    assert_eq!(
+        problems(program),
+        [
+            "can't mix int and float in `/` @ 16.0 / 9",
+            "1000000000000000000000000000000000000000 is too big for an f32 @ 1e39",
+            "256 doesn't fit in u8 @ 256",
         ]
     );
 }
@@ -742,6 +790,74 @@ fn only_text_written_in_the_source_is_a_literal_str() {
     );
 }
 
+/// A `list[LiteralStr]` takes only text written in the source at every store, though reading an
+/// item gives a `str`: an item set or changed with `+=`, `append`, `insert`, `extend`, a `for ref`
+/// over it, a local `ref` into it, and passing it by `ref` where a `list[str]` goes. Text written
+/// in the source goes in each way.
+#[test]
+fn a_literal_str_list_takes_only_literal_text_at_every_store() {
+    let program = |change: &str| {
+        problems(&format!(
+            "def grow(ref items: list[str], text: str):\n    items.append(text)\n\n\
+             def main(stdout: Stdout, args: Args):\n    text = 'run' if len(args) > 0 else 'time'\n    \
+             mut parts: list[LiteralStr] = ['select ', ' from players']\n{change}    stdout.print(parts[0] + text)\n"
+        ))
+    };
+    let literal = "`part` holds a LiteralStr, so it can't be given a str";
+    for (change, refused) in [
+        ("    parts[0] = text\n", "this should be a LiteralStr, but this is a str @ text".to_owned()),
+        ("    parts[0] += text\n", "this should be a LiteralStr, but this is a str @ text".to_owned()),
+        ("    parts.append(text)\n", "`append`'s argument should be a LiteralStr, but this is a str @ text".to_owned()),
+        ("    parts.insert(0, text)\n", "`insert`'s argument should be a LiteralStr, but this is a str @ text".to_owned()),
+        ("    parts.extend([text])\n", "this holds a LiteralStr, not a str @ text".to_owned()),
+        ("    for ref part in parts:\n        part = text\n", format!("{literal} @ part")),
+        ("    ref first = parts[0]\n    first = text\n", "`first` holds a LiteralStr, so it can't be given a str @ first".to_owned()),
+        (
+            "    grow(ref parts, text)\n",
+            "`grow` changes `items`, a list[str], so it could put in what this, a list[LiteralStr], can't hold @ parts".to_owned(),
+        ),
+    ] {
+        assert_eq!(program(change), [refused], "{change}");
+    }
+    let written = "    parts[0] = 'select name'\n    parts[1] += ' where id = 1'\n    parts.append(' limit 1')\n    \
+                   parts.insert(0, '')\n    parts.extend([';'])\n    for ref part in parts:\n        part = 'x'\n    \
+                   ref first = parts[0]\n    first = 'y'\n";
+    assert_eq!(program(written), Vec::<String>::new());
+}
+
+/// A `Template`'s pieces are fixed once it's made: outside the standard library, nothing changes
+/// its fields, by any store, so its text is only what a t-string wrote. A new one is made instead.
+#[test]
+fn a_templates_pieces_are_fixed_when_its_made() {
+    let program = |change: &str| {
+        problems(&format!(
+            "def grow(ref items: list[str], text: str):\n    items.append(text)\n\n\
+             def main(stdout: Stdout, args: Args):\n    text = 'run' if len(args) > 0 else 'time'\n    \
+             mut query: Template[int | str] = t'select name from players where id = {{1}}'\n{change}    stdout.print(len(query.values))\n"
+        ))
+    };
+    let fixed = |field: &str, at: &str| {
+        format!("a `Template`'s pieces are fixed when it's made, so its `{field}` can't change @ {at}")
+    };
+    for (change, at) in [
+        ("    query.strings[0] = 'select 1'\n", "query.strings[0]"),
+        ("    query.strings[0] += text\n", "query.strings[0]"),
+        ("    query.strings.append(text)\n", "query.strings"),
+        ("    query.strings.insert(0, text)\n", "query.strings"),
+        ("    query.strings.extend([text])\n", "query.strings"),
+        ("    for ref piece in query.strings:\n        piece = text\n", "query.strings"),
+        ("    ref first = query.strings[0]\n    first = text\n", "query.strings[0]"),
+        ("    query.strings = ['select 2']\n", "query.strings"),
+    ] {
+        let found = program(change);
+        assert!(found.first().is_some_and(|first| *first == fixed("strings", at)), "{change}: {found:?}");
+    }
+    let found = program("    grow(ref query.strings, text)\n");
+    assert!(found.contains(&fixed("strings", "query.strings")), "{found:?}");
+    assert_eq!(program("    query.values[0] = 2\n"), [fixed("values", "query.values[0]")]);
+    assert_eq!(program("    query = t'select name from players where id = {2}'\n"), Vec::<String>::new());
+}
+
 /// `t"..."` builds a `Template`, its values checked against what the template's `T` is where it
 /// goes, and its text `LiteralStr`s: an f-string is never a `Template`, and one built by hand
 /// can't take text made while running.
@@ -833,6 +949,55 @@ fn every_case_field_is_checked_whether_anything_uses_the_case_or_not() {
             "`Absent` isn't a type @ Absent",
         ]
     );
+}
+
+/// A default that builds its own type, or one whose default builds it back, would need a value
+/// made before each one, without end (fennec#2832). One that gives the field that comes back,
+/// or leaves it optional and `None`, ends.
+#[test]
+fn a_default_that_builds_itself_without_end_is_refused() {
+    let endless =
+        |at: &str| format!("`{at}`'s default builds a value whose defaults build another, without end");
+    let itself = problems(&crate::dedent(
+        "
+        struct Node:
+            value = 0
+            next = Node()
+
+        def main(stdout: Stdout):
+            stdout.print(Node().value)
+        ",
+    ));
+    assert_eq!(itself.len(), 1, "{itself:?}");
+    assert!(itself[0].starts_with(&endless("Node.next")), "{itself:?}");
+    let each_other = problems(&crate::dedent(
+        "
+        struct Ping:
+            pong = Pong()
+
+        struct Pong:
+            ping = Ping()
+
+        def main(stdout: Stdout):
+            stdout.print(1)
+        ",
+    ));
+    assert_eq!(each_other.len(), 2, "{each_other:?}");
+    let ended = problems(&crate::dedent(
+        "
+        struct Node:
+            value = 0
+            next: Node? = None
+
+        struct Pair:
+            first = Node(next=None)
+            second = Node(value=1, next=None)
+
+        def main(stdout: Stdout):
+            stdout.print(Pair().first.value)
+        ",
+    ));
+    assert_eq!(ended, Vec::<String>::new());
 }
 
 #[test]

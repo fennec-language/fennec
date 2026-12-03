@@ -50,20 +50,48 @@ pub fn kit_root(from: &Path) -> Result<Option<PathBuf>, String> {
             return Ok(None);
         }
         if let Some((blocking, why)) = in_the_way {
-            return Err(format!("{shown} isn't taken as the kit, as {why}: {}", fix(&blocking, &why)));
+            return Err(format!(
+                "{shown} isn't taken as the kit, as {why}: {}",
+                fix(&blocking, &why, "the kit")
+            ));
         }
         if let Err(why) = folder_is {
-            return Err(format!("{shown} isn't taken as the kit, as {why}: {}", fix(folder, &why)));
+            return Err(format!(
+                "{shown} isn't taken as the kit, as {why}: {}",
+                fix(folder, &why, "the kit")
+            ));
         }
         if !found.is_file() {
             return Err(format!("{shown} isn't taken as the kit, as it's a link, not a plain file"));
         }
         if let Err(why) = judge(&manifest) {
-            return Err(format!("{shown} isn't taken as the kit, as {why}: {}", fix(&manifest, &why)));
+            return Err(format!(
+                "{shown} isn't taken as the kit, as {why}: {}",
+                fix(&manifest, &why, "the kit")
+            ));
         }
         return Ok(Some(folder.to_path_buf()));
     }
     Ok(None)
+}
+
+/// Whether the program at `path`, which a recording names, may be built and run for its replay, once
+/// links are followed: a kit's folder is trusted, as `fennec run` takes one, and a file and the folder
+/// holding it are. A recording sent as a repro then can't have `fennec replay` build and run a
+/// program another user could have put there. A path that leads nowhere is left to the build, which
+/// says so. A kit's folder alone is judged, not the one above it: a run with no path records `.`,
+/// and a kit in `/tmp` ran, so its replay is taken too.
+///
+/// # Errors
+///
+/// When it isn't trusted, saying why and what fixes it.
+pub fn program_trusted(path: &Path) -> Result<(), String> {
+    let Ok(found) = std::fs::canonicalize(path) else { return Ok(()) };
+    let folder = if found.is_dir() { &found } else { found.parent().unwrap_or(&found) };
+    for each in [folder, found.as_path()] {
+        judge(each).map_err(|why| format!("{why}: {}", fix(each, &why, "the program")))?;
+    }
+    Ok(())
 }
 
 /// Whether a folder or file can be trusted: see the top of this file. Where there are no owners
@@ -124,10 +152,12 @@ fn planted(manifest: &Path, folder: &Path) -> bool {
     }
 }
 
-/// What makes a path trusted, for the reason `judge` gave.
-fn fix(path: &Path, why: &str) -> String {
+/// What makes a path trusted, for the reason `judge` gave, with `what` was refused named for it.
+fn fix(path: &Path, why: &str, what: &str) -> String {
     let shown = path.display();
-    if why.ends_with("anyone") {
+    if why.ends_with("anyone") && shared_by_everyone(path) {
+        format!("it's a folder everyone shares, so move {what} into a folder of your own")
+    } else if why.ends_with("anyone") {
         format!("`chmod o-w {shown}` fixes it")
     } else if why.ends_with("can write to it") {
         format!("`chmod g-w {shown}` fixes it")
@@ -135,6 +165,22 @@ fn fix(path: &Path, why: &str) -> String {
         format!(
             "if it's yours to trust, as a project mounted into a container is, name it in FENNEC_TRUST, as `FENNEC_TRUST={shown}`"
         )
+    }
+}
+
+/// Whether `path` is a folder made for everyone to share, as `/tmp` and `/Users/Shared` are: anyone
+/// may write to it, and only a file's owner may take it out, as its sticky bit says. Taking write
+/// off it would break everyone's use of it.
+fn shared_by_everyone(path: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt as _;
+        std::fs::symlink_metadata(path).is_ok_and(|found| found.is_dir() && found.mode() & 0o1002 == 0o1002)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        false
     }
 }
 
@@ -238,6 +284,47 @@ mod tests {
         std::fs::remove_file(shared.join("kit.toml")).unwrap();
         assert_eq!(kit_root(&inner), Ok(None));
         std::fs::set_permissions(&shared, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    /// A recording's program in a kit's folder is judged as `fennec run` takes the kit, by that
+    /// folder, not the one above: a kit in `/tmp` run with no path records `.`, and before, its
+    /// replay was refused for `/tmp`. A file is judged with its folder. A folder everyone shares, as
+    /// `/tmp` is, says to move what's in it, as taking write off it would break it for everyone; one
+    /// only open to anyone says to take that off.
+    #[test]
+    fn a_replays_kit_is_judged_by_its_own_folder_and_a_shared_folder_says_to_move_it() {
+        let base = fennec_temp::Temp::folder("replay-trust").unwrap();
+        let shared = base.join("shared");
+        std::fs::create_dir_all(shared.join("try")).unwrap();
+        std::fs::write(shared.join("try/kit.toml"), "fennec = \"0.0.1\"\n").unwrap();
+        std::fs::write(shared.join("loose.fen"), "").unwrap();
+        let mode = |path: &std::path::Path, mode| {
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+        };
+        mode(&shared, 0o1777);
+        let shown = std::fs::canonicalize(&shared).unwrap().display().to_string();
+        assert_eq!(super::program_trusted(&shared.join("try")), Ok(()));
+        assert_eq!(
+            super::program_trusted(&shared.join("loose.fen")),
+            Err(format!(
+                "{shown} can be written by anyone: it's a folder everyone shares, so move the program into a folder of your own"
+            ))
+        );
+        std::fs::write(shared.join("kit.toml"), "fennec = \"0.0.1\"\n").unwrap();
+        let refused = kit_root(&shared).unwrap_err();
+        assert!(refused.ends_with("so move the kit into a folder of your own"), "{refused}");
+        std::fs::remove_file(shared.join("kit.toml")).unwrap();
+        mode(&shared, 0o777);
+        assert_eq!(
+            super::program_trusted(&shared.join("loose.fen")),
+            Err(format!("{shown} can be written by anyone: `chmod o-w {shown}` fixes it"))
+        );
+        // A kit's own folder anyone may write to is refused, as `fennec run` refuses it.
+        mode(&shared.join("try"), 0o777);
+        let refused = super::program_trusted(&shared.join("try")).unwrap_err();
+        assert!(refused.contains("try can be written by anyone: `chmod o-w"), "{refused}");
+        mode(&shared.join("try"), 0o755);
+        mode(&shared, 0o755);
     }
 
     /// `FENNEC_TRUST` names folders as `PATH` does, and trusts what's at or below each, not

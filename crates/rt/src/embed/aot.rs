@@ -279,9 +279,12 @@ pub fn test_done(number: i64) {
     drop(world);
     let trace = super::take_trace();
     let line = test_line(number, failure.as_ref().map(|failure| (failure, &trace)), &ran);
+    // What the test printed and wrote comes first, all of it written before the line that ends it,
+    // as what reads the two goes by that line.
+    super::write_kept_output();
+    let _ = super::writer::written(super::writer::Stream::Out);
+    let _ = super::writer::written(super::writer::Stream::Err);
     if real_tests() {
-        // What the test printed comes first.
-        super::write_kept_output();
         let mut said = std::io::stderr();
         let _ = writeln!(said, "{line}").and_then(|()| said.flush());
         return;
@@ -333,8 +336,7 @@ fn execute(entry: extern "C" fn(i64), bytes: &[u8]) -> (Vec<u8>, String) {
     heap::share_abandons();
     LITERALS.set(literals);
     SOURCES.set(Some(sources.clone()));
-    let here = 0_u8;
-    let limit = std::ptr::from_ref(&here).addr().saturating_sub(NATIVE_STACK_BYTES);
+    let limit = super::stack_here().saturating_sub(NATIVE_STACK_BYTES);
     // The runtime has as much again below native code's part: a read into a tree may use most.
     heap::reads_may_reach(limit.saturating_sub(NATIVE_STACK_BYTES / 4 * 3));
     entry(i64::try_from(limit).unwrap_or(0));
@@ -471,12 +473,71 @@ fn report_counts(counts: &heap::Counts, live: usize) {
         0 => said,
         writes => format!("{said} connection_writes {writes}"),
     };
+    // Listeners of channels to `.Every` given out, and let go of when done (#2920).
+    let said = match super::channels::listens() {
+        (0, _) => said,
+        (listened, unlistened) => format!("{said} listened {listened} unlistened {unlistened}"),
+    };
     let said = match heap::strays() {
         0 => said,
         strays => format!("{said} stray_frees {strays}"),
     };
+    // What `shared` values' tables were left holding, said apart from `live`: every test fails on
+    // it all the same, as no program is known to leave any now (#2815, #2816).
+    let said = match left_in_tables() {
+        0 => said,
+        left => format!("{said} left_in_tables {left}"),
+    };
     // The runtime's own blocks, and native code's, which its table doesn't hold.
-    let _ = writeln!(std::io::stderr(), "{said} live {}", live + native_left() + left_on_workers());
+    let live = live + native_left() + left_on_workers();
+    let _ = writeln!(std::io::stderr(), "{said} live {live}");
+}
+
+/// The blocks `shared` values' tables were left holding, unreached, when they went, in a run that
+/// counts or audits. A table goes whole, so without this a block left in one went unseen, however
+/// many there were (#2768). Said as `left_in_tables` on the counts line.
+static LEFT_IN_TABLES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// How many blocks `shared` values' tables were left holding when they went.
+fn left_in_tables() -> usize {
+    LEFT_IN_TABLES.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// The `shared` value at `cell` went, its table holding `left`, blocks nothing in it reached: each
+/// is counted as `left_in_tables`, and under a heap audit said, and the run ends with the audit's exit code.
+pub(super) fn left_in_a_table(cell: u64, left: &[u64]) {
+    if left.is_empty() {
+        return;
+    }
+    LEFT_IN_TABLES.fetch_add(left.len(), std::sync::atomic::Ordering::Relaxed);
+    #[cfg(feature = "audit")]
+    if auditing() {
+        let mut said = format!(
+            "heap audit: the `shared` value at {cell:#x} went with {} blocks in its table that nothing in it held\n",
+            left.len()
+        );
+        for address in left.iter().take(20) {
+            let _ = writeln!(said, "  a block at {address:#x}");
+        }
+        let _ = std::io::stderr().write_all(said.as_bytes());
+        AUDIT_FAILED.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+    #[cfg(not(feature = "audit"))]
+    let _ = cell;
+}
+
+/// Whether this run is under `FENNEC_AUDIT`, read from the environment once: every `shared`
+/// value's free asks, and reading it each time cost a third more instructions to free them.
+#[cfg(feature = "audit")]
+pub(super) fn auditing() -> bool {
+    static AUDITING: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *AUDITING.get_or_init(|| std::env::var_os("FENNEC_AUDIT").is_some())
+}
+
+/// A runtime built without the heap audit audits nothing, whatever `FENNEC_AUDIT` says.
+#[cfg(not(feature = "audit"))]
+pub(super) const fn auditing() -> bool {
+    false
 }
 
 /// The line `report_counts` writes, given how many `parallel` calls native code made and how many
@@ -499,6 +560,9 @@ pub(super) fn counts_line(counts: &heap::Counts, parallel_calls: u64, blocked_wa
 
 /// Ends the program at once with `code`.
 pub(crate) fn stop_now(code: i32) -> ! {
+    // What's queued comes out before the program ends: most stops have said why on standard error
+    // by now, and written what was printed before that (`write_all_output`).
+    super::writer::finish();
     crate::replay::ended();
     end_at_once(code)
 }
@@ -584,6 +648,9 @@ pub fn out_of_memory() -> ! {
             }
         }
         0 => {
+            // What's queued first, then this thread's, which goes out at once without a queue to
+            // grow: nothing here may allocate.
+            super::writer::finish();
             super::write_kept_output_if_free();
             let _ = std::io::stdout().flush();
         }

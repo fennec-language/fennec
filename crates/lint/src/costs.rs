@@ -9,11 +9,17 @@ use fennec_syntax::Diagnostic;
 
 use crate::Lint;
 
+/// A function's name as the program writes it: a copy the compiler makes of one, as for each
+/// type a generic is given, is named with what it's made for in `[]`, empty when it's nothing.
+fn key(name: &str) -> &str {
+    name.split_once('[').map_or(name, |(key, _)| key)
+}
+
 /// How often a finding runs, in words, when that's more than once a call.
 fn how_often(finding: &Finding) -> Option<String> {
     match (finding.loops, &finding.called_from_loop) {
         (0, None) => None,
-        (0, Some(caller)) => Some(format!("this runs each time `{caller}` calls it from a loop")),
+        (0, Some(caller)) => Some(format!("this runs each time `{}` calls it from a loop", key(caller))),
         (1, _) => Some("this runs on every pass of its loop".to_owned()),
         (loops, _) => Some(format!("this runs on every pass of {loops} nested loops")),
     }
@@ -48,7 +54,6 @@ pub(crate) fn copies_each_round(findings: &[Finding]) -> bool {
 }
 
 pub(crate) fn hot(findings: &[Finding], reach: &HotReach) -> Vec<Diagnostic> {
-    let key = |name: &str| name.split_once('[').map_or(name, |(key, _)| key).to_owned();
     let whose = |function: &str, root: &str| {
         if key(function) == root {
             format!("`@hot` `{root}`")
@@ -92,7 +97,7 @@ fn problem(finding: &Finding) -> Option<Diagnostic> {
         Shared::Caller => ("the caller still holds it".to_owned(), None),
     };
     let when = match &finding.called_from_loop {
-        Some(caller) if finding.loops == 0 => format!("each time a loop in `{caller}` gets here"),
+        Some(caller) if finding.loops == 0 => format!("each time a loop in `{}` gets here", key(caller)),
         _ => "each time round the loop".to_owned(),
     };
     let message = format!("`{value}` is copied {when}, since {because}");
@@ -102,4 +107,27 @@ fn problem(finding: &Finding) -> Option<Diagnostic> {
         Some(later) => diagnostic.also_at(later),
         None => diagnostic,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use fennec_ir::{Cost, Finding};
+    use fennec_syntax::Span;
+
+    /// A hint names the function that calls it from a loop as it's written, not as the copy the
+    /// compiler made of it, named with what it was made for.
+    #[test]
+    fn a_hint_names_its_caller_as_written() {
+        let finding = Finding {
+            function: "join[]".to_owned(),
+            span: Span::new(0, 1),
+            cost: Cost::Allocation { what: "this f-string".to_owned() },
+            loops: 0,
+            called_from_loop: Some("plays[]".to_owned()),
+            every_time: false,
+        };
+        let hints = super::of(&[finding]);
+        let said = hints.iter().filter_map(|hint| hint.diagnostic.help.as_deref()).collect::<Vec<_>>();
+        assert_eq!(said, ["this runs each time `plays` calls it from a loop"]);
+    }
 }

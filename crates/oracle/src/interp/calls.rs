@@ -48,6 +48,8 @@ pub(crate) enum Target {
         receiver: Option<Receiver>,
         /// What its type parameters stand for at this call.
         types: Bound,
+        /// The names around a nested function that it reads, as they were where it was written.
+        captured: Vec<(String, Value)>,
     },
     /// `value.serialize(ref out)` of a value whose type has no `def serialize` of its own, which
     /// the oracle models from the type, as `saving.rs` says.
@@ -81,6 +83,14 @@ pub(crate) enum Target {
     },
     /// A value already worked out.
     Given(Value),
+}
+
+impl Target {
+    /// A call of a function the program wrote, with nothing it's called on, nothing its type
+    /// parameters are known to stand for yet, and nothing read from around it.
+    fn plain(def: &'static FnDef) -> Target {
+        Target::Def { def, parent: None, receiver: None, types: Bound::new(), captured: Vec::new() }
+    }
 }
 
 /// The built-in types' names, as `int.parse` names one.
@@ -303,7 +313,7 @@ impl Interp {
     /// A call of a function the program wrote, with what its type parameters stand for here, from
     /// the types where it's written.
     fn bound_target(&self, target: Target, callee: &Expr, args: &[Arg], expr: &Expr) -> Target {
-        let Target::Def { def, parent, receiver, .. } = target else { return target };
+        let Target::Def { def, parent, receiver, captured, .. } = target else { return target };
         let object = match &callee.kind {
             ExprKind::Attr { object, .. } => Some(&**object),
             ExprKind::Index { object: inner, .. } => match &inner.kind {
@@ -329,7 +339,7 @@ impl Interp {
                 }
             }
         }
-        Target::Def { def, parent, receiver, types }
+        Target::Def { def, parent, receiver, types, captured }
     }
 
     /// What `name[...](...)` calls, written with type arguments in brackets: `None` when it's a
@@ -472,7 +482,7 @@ impl Interp {
         }
         let name = &*self.type_named(name);
         if let Some(def) = self.program.function_at(name, span) {
-            return Ok(Target::Def { def, parent: None, receiver: None, types: Bound::new() });
+            return Ok(Target::plain(def));
         }
         if let Some(declared) = self.program.types.get(name) {
             if declared.kind == Kind::Enum || !declared.def.cases.is_empty() {
@@ -529,18 +539,47 @@ impl Interp {
         match value {
             Value::Func(func) => match *func {
                 Func::Named(name) => match self.program.functions.get(name.as_str()) {
-                    Some(def) => Ok(Target::Def { def, parent: None, receiver: None, types: Bound::new() }),
+                    Some(def) => Ok(Target::plain(def)),
                     None => unsupported(format!("calling `{name}`")),
                 },
                 Func::Builtin(name) => Ok(Target::Builtin(name)),
-                Func::Nested { def, frame } => {
-                    Ok(Target::Def { def, parent: Some(frame), receiver: None, types: Bound::new() })
-                }
+                Func::Nested { def, frame, captured } => Ok(Target::Def {
+                    def,
+                    parent: Some(frame),
+                    receiver: None,
+                    types: Bound::new(),
+                    captured: captured.into_inner(),
+                }),
                 Func::Lambda { params, body, captured } => {
                     Ok(Target::Lambda { params, body, captured: captured.into_inner() })
                 }
             },
             other => unsupported(format!("calling a {}", other.kind())),
+        }
+    }
+
+    /// `pack.Unpacker.of(data)`: a function, or a case, of a type named through the module it's
+    /// from, run from its own source, as `Unpacker.of(data)` is when the type is imported by name.
+    /// `None` when `object` isn't such a type.
+    fn module_type_target(&self, object: &'static Expr, name: &str) -> Run<Option<Target>> {
+        let ExprKind::Attr { object: module, name: ty, optional: false } = &object.kind else {
+            return Ok(None);
+        };
+        let ExprKind::Name(module) = &module.kind else { return Ok(None) };
+        if self.is_bound(module) {
+            return Ok(None);
+        }
+        let Some(from) = self.program.imported.get(module, object.span) else { return Ok(None) };
+        let Some(owner) = self.program.from_std.get(&format!("{from}.{ty}")).cloned() else {
+            return Ok(None);
+        };
+        let Some(declared) = self.program.types.get(owner.as_str()) else { return Ok(None) };
+        if declared.def.cases.iter().any(|case| case.name == name) {
+            return Ok(Some(Target::Construct { ty: owner, case: Some(name.to_owned()) }));
+        }
+        match self.program.method(&owner, name) {
+            Some(def) if !def.takes_self() => Ok(Some(Target::plain(def))),
+            _ => unsupported(format!("`{module}.{ty}.{name}`")),
         }
     }
 
@@ -568,9 +607,7 @@ impl Interp {
                     return Ok(Some(Target::Construct { ty: owner.clone(), case: Some(name.to_owned()) }));
                 }
                 return match self.program.method(owner, name) {
-                    Some(def) if !def.takes_self() => {
-                        Ok(Some(Target::Def { def, parent: None, receiver: None, types: Bound::new() }))
-                    }
+                    Some(def) if !def.takes_self() => Ok(Some(Target::plain(def))),
                     _ => unsupported(format!("`{owner}.{name}`")),
                 };
             }
@@ -580,7 +617,7 @@ impl Interp {
             if BUILT_IN_TYPES.contains(&owner.as_str()) {
                 // `u64.parse(text)`, written in Fennec in the core.
                 if let Some(def) = self.program.method(owner, name).filter(|def| !def.takes_self()) {
-                    return Ok(Some(Target::Def { def, parent: None, receiver: None, types: Bound::new() }));
+                    return Ok(Some(Target::plain(def)));
                 }
                 return Ok(Some(Target::Static { ty: owner.clone(), name: name.to_owned() }));
             }
@@ -603,6 +640,9 @@ impl Interp {
                 return unsupported(path);
             }
             return unsupported(format!("`{owner}.{name}`"));
+        }
+        if let Some(target) = self.module_type_target(object, name)? {
+            return Ok(Some(target));
         }
         // `std.collections.Deque()`, through `import std.collections`, which binds `std`.
         if let Some(dotted) = dotted(object)
@@ -662,6 +702,7 @@ impl Interp {
                 parent: None,
                 receiver: Some(receiver),
                 types: Bound::new(),
+                captured: Vec::new(),
             }));
         }
         let buffer = matches!(self.program.type_at(object_span), Some(Type::Buffer(_)));
@@ -685,7 +726,8 @@ impl Interp {
                     _ => return unsupported("`expect` with a reason that isn't written out"),
                 };
                 let shown = self.repr(&error)?;
-                crash(format!("{reason}: {shown}"), expr.span)
+                let said = format!("this was expected to succeed ({reason}), but it failed: {shown}");
+                crash(super::show::noted(said, &error), expr.span)
             }
             Err(other) => Err(other),
         }
@@ -722,8 +764,8 @@ impl Interp {
     /// Calls what `prepare` worked out.
     pub(crate) fn invoke(&mut self, target: Target, given: Vec<ArgVal>, expr: &'static Expr) -> Run<Value> {
         match target {
-            Target::Def { def, parent, receiver, types } => {
-                self.call_def_bound((def, types), parent, receiver, given, expr.span)
+            Target::Def { def, parent, receiver, types, captured } => {
+                self.call_def_captured((def, types, captured), parent, receiver, given, expr.span)
             }
             Target::Deserialize(ty) => {
                 let [ArgVal::Ref(_, src)] = given.as_slice() else {
@@ -813,10 +855,24 @@ impl Interp {
         given: Vec<ArgVal>,
         span: Span,
     ) -> Run<Value> {
+        self.call_def_captured((def, types, Vec::new()), parent, receiver, given, span)
+    }
+
+    /// `call_def_bound`, for a nested function with the names around it that it read where it was
+    /// written, which it holds as they were then.
+    pub(crate) fn call_def_captured(
+        &mut self,
+        (def, types, captured): (&'static FnDef, Bound, Vec<(String, Value)>),
+        parent: Option<u64>,
+        receiver: Option<Receiver>,
+        given: Vec<ArgVal>,
+        span: Span,
+    ) -> Run<Value> {
         if def.body.is_empty() {
             return unsupported(format!("the intrinsic `{}`", def.name));
         }
-        let mut vars = Vec::new();
+        let mut vars: Vec<(String, Binding)> =
+            captured.into_iter().map(|(name, value)| (name, Binding::Value(value))).collect();
         let mut params = def.params.iter().peekable();
         if let Some(param) = params.next_if(|param| param.is_self) {
             let binding = match receiver {
@@ -885,7 +941,7 @@ impl Interp {
         // Letting go of a generator partway, its cleanup failing, stops the program where the
         // function ends, as compiled code's free does, unless it's stopped already.
         if !matches!(ran, Err(Flow::Crash(..) | Flow::Unsupported(_))) {
-            self.came_of_letting_go(came, span)?;
+            self.came_of_letting_go(came)?;
         }
         match ran {
             Ok(()) => Ok(Value::Unit),
@@ -1047,6 +1103,36 @@ impl Interp {
             return crash(format!("this breaks the `where` rule on `{}.{broken}`", instance.ty), span);
         }
         Ok(Value::Instance(Held::new(instance)))
+    }
+
+    /// What a load says of a value read that breaks its type's `where` rule, as the
+    /// `def deserialize` the checker writes says it (fennec#2917): which field, what was read,
+    /// and what the rule asks, as "Unit.health is -1, which breaks its `where` rule `health >= 0`".
+    pub(crate) fn broken_rule_words(
+        &mut self,
+        instance: &crate::value::Instance,
+        named: &str,
+    ) -> Run<Option<String>> {
+        let Some(broken) = self.broken_rule(instance)? else { return Ok(None) };
+        let field = self
+            .program
+            .types
+            .get(instance.ty.as_str())
+            .and_then(|declared| declared.def.fields.iter().find(|field| field.name == broken));
+        let Some(field) = field else { return Ok(Some(format!("{named}.{broken} breaks its `where` rule"))) };
+        let asks = field.rule.as_ref().and_then(Expr::shown).map(|rule| format!(" `{rule}`"));
+        let asks = asks.unwrap_or_default();
+        let value = instance.fields.iter().find(|(name, _)| *name == broken).map(|(_, value)| value.clone());
+        match (fennec_check::rule_value_shown(field), value) {
+            (Some(text), Some(value)) => {
+                let quote = if text { "\"" } else { "" };
+                let shown = self.display(&value)?;
+                Ok(Some(format!(
+                    "{named}.{broken} is {quote}{shown}{quote}, which breaks its `where` rule{asks}"
+                )))
+            }
+            _ => Ok(Some(format!("{named}.{broken} breaks its `where` rule{asks}"))),
+        }
     }
 
     /// The first field whose `where` rule a struct breaks, if any.

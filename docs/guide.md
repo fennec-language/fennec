@@ -1,6 +1,6 @@
 # Building a program in Fennec
 
-A practical guide to writing a real program today, using a small version of Hoard, a source control tool, as the example. Every sample here compiles and passes its tests on main, and a test checks it: the samples that are files of Hoard are put together as the kit, checked and tested. Anything that doesn't compile yet is marked **planned**, with what to write until it lands. `docs/language.md` is the full language on one page.
+A practical guide to writing a real program today, using a small version of Hoard, a source control tool, as the example. Every sample here compiles and passes its tests on main, and a test checks it: the samples that are files of Hoard are put together as the kit, checked and tested. Anything that doesn't compile yet is marked **planned**, with what to write until it lands. `docs/language.md` is the full language on one page. The standard library's types, functions and methods, each with an example, are on [the API pages](https://fennec-lang.dev/std/), written from std's own source.
 
 ## Start a kit
 
@@ -14,12 +14,13 @@ That makes a folder:
 hoard/
   kit.toml
   AGENTS.md
+  .gitignore
   src/
     main.fen
     greeting.fen
 ```
 
-`kit.toml` names the kit and the Fennec it's built with:
+`kit.toml` names the kit, the Fennec it's built with, and the kits it uses. [kit.toml's keys](#kittoml), below, says what each one means:
 
 ```toml
 name = "hoard"
@@ -27,30 +28,71 @@ version = "0.1.0"
 fennec = "0.0.1"
 
 [dependencies]
+# A kit this one uses, from git, pinned to the commit `git ls-remote <its address> HEAD` gives:
+# physics = { git = "https://example.com/physics", commit = "<the commit's whole hash>" }
 ```
 
 - `src/main.fen` holds `main`. Every other file under `src` is a module: `src/store.fen` is `store`, and `src/net/sync.fen` is `net.sync`.
+- `.gitignore` keeps out the program `fennec build` makes, which is named after the kit. A name with `-`, as `fennec new my-game`, makes the folder `my-game` and the kit `my_game`.
+- `src/main.fen` and `src/greeting.fen` are a start to replace. Hoard's own `src/main.fen` comes later in this guide, and nothing in it uses `greeting`, so delete `src/greeting.fen`.
 - A file uses another's names only after importing them: `from store import save`, or `import store` and then `store.save(...)`.
 - Two files of a kit can't define the same top-level name, so a name means one thing everywhere in the kit.
 - Without `export`, a name is private to its kit. Mark what other kits may use: `export def save(...)`.
 
 ### Dependencies
 
-`[dependencies]` names other kits, from git pinned to a commit's whole hash, or from a folder on this machine:
+`[dependencies]` names the kits this one uses, a line each, by the name its code imports. A kit comes from a folder on this machine, or from git, pinned to one commit by its whole hash:
 
 ```toml
 [dependencies]
-physics = { git = "https://git.example.com/studio/physics", commit = "3f9c2a1e7b4d3f9c2a1e7b4d3f9c2a1e7b4d3f9c" }
-postgres = { git = "https://github.com/fennec-language/fennec", commit = "...", folder = "kits/postgres" }
 tools = { path = "../tools" }
+physics = { git = "https://git.example.com/studio/physics", commit = "3f9c2a1e7b4d3f9c2a1e7b4d3f9c2a1e7b4d3f9c" }
+audio = { git = "https://git.example.com/studio/engine", commit = "b5e3d0c47a1f9e2b8c6d4a0f7e3b1c9d5a2f8e60", folder = "kits/audio" }
 ```
 
+`import physics` reaches the kit's `src/lib.fen`, `import physics.shapes` its `src/shapes.fen`, and `from physics import Body` works as it does for a kit's own files. Another kit reaches only what's marked `export`. A kit imports only what its own `kit.toml` names, so a dependency's dependencies stay its own.
+
+#### A kit from a folder
+
+A kit beside yours is named by its folder, from the folder your `kit.toml` is in:
+
+```text
+projects/
+  hoard/
+    kit.toml         tools = { path = "../tools" }
+    src/main.fen     import tools
+  tools/
+    kit.toml
+    src/lib.fen
+```
+
+- **Add its line and import it.** There's nothing to fetch, so it needs no `fennec update` until your code first hands it a capability: then `fennec update --accept`, as for a kit from git.
+- **It isn't pinned,** as it's work in progress: the next run sees a change to it.
+- **It's a kit of its own,** with a `kit.toml` read as yours is, and its own dependencies.
+- **A kit from git can't name a path,** where a path means nothing.
+
+#### A kit from git
+
+1. **Find the commit to pin.** `git ls-remote <its address> HEAD` prints the newest commit's whole hash, and `git ls-remote <its address> v1.0` the commit the tag `v1.0` names now. A tag or a branch can move, so a dependency is pinned to a commit, never to either.
+2. **Add its line under `[dependencies]`,** with that hash as `commit`, and a `folder` when the kit isn't at the top of its repository. A dependency is one line, however long.
+3. **Run `fennec update`.** It fetches the kit and pins it in `kit.lock`.
+4. **Import it,** as `import physics` or `from physics import Body`.
+5. **The first time your code hands it a capability,** the build stops until `fennec update --accept` lists the capability and records it in `kit.lock`, as [What a dependency holds](#what-a-dependency-holds) says.
+
+To move to a newer commit, change `commit` and run `fennec update` again.
+
 - `fennec update` fetches each kit from git that isn't fetched yet and pins it in `kit.lock` by the hash of its files. It says what each moved pin changes, file by file. Nothing else changes `kit.lock`, and a `kit.toml` that names another commit than `kit.lock` pins is an error until you run it.
-- Fetching runs nothing: a kit has no install or build scripts, nothing is checked out, and only `kit.toml` and `src` are taken. A kit whose files come to more than 256 MiB, or with two names that differ only by case, is refused before any of it is read.
+- Fetching runs nothing: a kit has no install or build scripts, nothing is checked out, and only `kit.toml` and `src` are taken. From a host that allows it, as GitHub and GitLab do, nothing else is fetched. A fetch is stopped once it has taken more than 256 MiB, or when nothing has come for a minute, and what it left is taken away by the next. A kit whose files come to more than 256 MiB is refused before any of it is read, and so is one with two names that differ only by case, or with a module named outside ASCII, as Fennec's names are. Any other file under `src`, like data `embed_folder` takes, keeps its name as it is, and a kit whose names this machine wouldn't keep as they are, as a Mac takes two spellings of `été` as one, is refused when it's fetched.
 - Only `fennec update` and `fennec fetch` reach the network. `fennec fetch` gets each kit `kit.lock` pins that this machine hasn't got, as on a fresh clone. Checking, running, testing and the language server fetch nothing, and say to run `fennec fetch` when a kit is missing. `--offline` refuses to fetch at all.
 - A fetched kit is kept in `~/.fennec/kits/`, under the address, commit and folder it was fetched from, so it's found only for a `kit.lock` line naming them. It's checked against its pin each time it's loaded: one whose files changed since, by hand or by a tool, isn't built, and `fennec fetch` gets it again whole.
-- A dependency can't be named `std`, `fennec`, `main`, `lib` or `test`.
-- A kit from a path isn't pinned, since it's work in progress. A kit from git can't name a path.
+
+#### Versions
+
+- **A dependency has no version range.** A kit from git is one commit, and `kit.lock` pins it again by the hash of its files, so every machine builds the same code, and nothing moves until you change `commit` and run `fennec update`.
+- **A `tag`, `branch`, `rev` or `version` on a dependency is refused,** each saying how to find the commit it means: `git ls-remote <its address> v1.0` for a tag or a branch, and `git ls-remote --tags <its address>` for the list. To follow a kit's releases, look up the new tag's commit when you move to it.
+- **A dependency written as a version alone,** as `physics = "1.0"`, asks for it from the Den, the place for Fennec's kits, which isn't built yet.
+- **A kit's own `version` isn't read by anything yet.** It's for the Den.
+- **A program has one kit of each name.** A kit is known by the name the `kit.toml` naming it gives it, and the whole program shares those names. When two kits name `http` from two places, or at two commits, `fennec update` stops and says which kit names each. So two kits that use a third at different commits can't be used together yet. Two that name the same kit from the same place share it.
 
 #### What a dependency holds
 
@@ -72,9 +114,41 @@ holds saves path:../saves Clock Fs
 
 `kit.toml` has no `gets`: what a kit is handed is worked out, and accepted in `kit.lock`.
 
-`import physics` reaches the kit's `src/lib.fen`, and `import physics.shapes` its `src/shapes.fen`, and `from physics import Body` works as it does for a kit's own files. A kit imports only what its own `kit.toml` names, so a dependency's dependencies stay its own.
+Each kit keeps its own names: a program's `Circle` and a dependency's `Circle` are different types, and neither gets in the other's way. A dependency's tests and lints are its own, so `fennec test` and `fennec lint` leave them out, and a change to `kit.lock`, or to a kit from a path, is seen by the next run.
 
-Each kit keeps its own names: a program's `Circle` and a dependency's `Circle` are different types, and neither gets in the other's way. Another kit reaches only what's marked `export`. A dependency's tests and lints are its own, so `fennec test` and `fennec lint` leave them out, and a change to `kit.lock`, or to a kit from a path, is seen by the next run.
+### kit.toml
+
+`kit.toml` is a small part of TOML: keys with values in double quotes, without escapes, `#` comments, and one table, `[dependencies]`. Every error in it points at its line, with a help saying what to write.
+
+Its own three keys come first, before `[dependencies]`, and each is needed:
+
+| Key | What it says |
+|---|---|
+| `name` | The kit's name: lowercase letters, digits and `_`, starting with a letter. `fennec build` names the program after it. A kit that uses this one imports it by the name its own `kit.toml` gives it, not by this one. `fennec new` and `fennec init` don't take `src`, the folder a kit's code is in. |
+| `version` | The kit's own version, as three numbers, like `"0.1.0"`. Nothing reads it yet: it's for the Den. |
+| `fennec` | The version of Fennec the kit is built with, as three numbers. The launcher runs that version, fetching it the first time, and `fennec new` writes the one it is. A Fennec older than it refuses the kit: "this kit needs Fennec 0.4.2, and this is Fennec 0.4.0". `"dev"` is a build of Fennec linked with `fennec toolchain link dev <path>`, for working on Fennec itself. |
+
+Any other key, as `description`, `license` or `authors`, is refused: "kit.toml has no key called `description`".
+
+Each line under `[dependencies]` is `name = { ... }`, on one line however long. The name is the one the code imports: lowercase letters, digits and `_`, starting with a letter, and not `std`, `fennec`, `main`, `lib` or `test`. Inside the braces:
+
+| Key | What it says |
+|---|---|
+| `path` | A kit in a folder on this machine, from the folder this `kit.toml` is in, as `"../tools"`. Not with `git`. |
+| `git` | A kit from git: its repository's address, as `https://...`, `ssh://...` or `git@host:path`. `file://...`, a repository on this machine, is for your own kits: a kit fetched from git can't name one. |
+| `commit` | Needed with `git`: the commit's whole hash, 40 hex digits as `git rev-parse` gives it, or 64 in a repository that uses SHA-256. |
+| `folder` | With `git`, when the kit isn't at the top of its repository: its folder from there, as `"kits/audio"`. |
+
+What's refused, and what it's told:
+
+| Written | Told |
+|---|---|
+| a `tag`, `branch`, `rev` or `version` in a dependency's braces | that a dependency is pinned to a commit, with the `git` command that finds it |
+| a version alone, as `physics = "1.0"` | that it asks for a version from the Den, which isn't built yet |
+| `[dependencies.physics]`, as Cargo writes one | to write it on one line under `[dependencies]` |
+| a dependency's braces over several lines | to write it on one line |
+| `gets = [...]` in a dependency's braces | that the compiler works out what a kit is handed |
+| `name` or `version` below `[dependencies]` | that it goes above, since every line below names a dependency |
 
 ## `main` and capabilities
 
@@ -87,6 +161,17 @@ def main(stdout: Stdout, fs: Fs, args: Args):
 ```
 
 There's no global `print`, and no way to reach the disk or the network without being handed `Fs` or `Net`. The others are `Stderr`, `Stdin`, `Env`, `Clock`, `Entropy`, `Process` and `Signals`. Tests get fakes of each, below.
+
+`stdout.print(...)` can't fail. Standard error is a stream that can be closed under a program, so `stderr.write_line(text)?` can, with an `IoError`. `Args` is what the program was given, without its own name: `len(args)`, `args[0]` and `list(args)` read it. `main` gives back the exit code when it says `-> int`:
+
+```fennec
+def main(stdout: Stdout, stderr: Stderr, args: Args) -> int fails IoError:
+    if len(args) == 0:
+        stderr.write_line("usage: hoard <folder>")?
+        return 2
+    stdout.print(f"saving {args[0]}")
+    return 0
+```
 
 When a function deep in a program starts needing one, write it by its usual name, like `fs`, and run `fennec fix`. It gives that function an `fs: Fs` parameter, passes `fs` at each call, and does the same for each caller, up to the first one that already has an `Fs`, or a test. It changes nothing when a function in the chain is a method or is passed around as a value, and leaves the error for you.
 
@@ -147,6 +232,14 @@ error StoreError:
     Missing(hash: str)
     Unreadable(path: str)
 
+    ## What went wrong, in words for whoever ran Hoard.
+    def message(self) -> str:
+        match self:
+            case .Missing(hash):
+                return f"nothing is saved under {hash}"
+            case .Unreadable(path):
+                return f"can't read {path}"
+
 ## The hash that names `data`: the same bytes always give the same name.
 def name_of(data: bytes) -> str:
     return blake3(data)
@@ -163,15 +256,15 @@ def load(fs: Fs, hash: str) -> bytes fails StoreError:
     path = f".hoard/objects/{hash}"
     there = fs.exists(path) except why:
         fail .Unreadable(path)
-    if not there:
-        fail .Missing(hash)
+    if not there: fail .Missing(hash)
     data = fs.read_bytes(path) except why:
         fail .Unreadable(path)
     return data
 ```
 
 - `error StoreError:` lists the ways it can fail, each with the data a caller needs.
-- `?` passes a failure up to the caller. It's only for failures, and a function using it must say `fails`.
+- `def message(self) -> str` gives a failure its words, for whoever runs the program. Printing a failure, or `{why}` in an f-string, gives them, and so does `why.message()`, and a failure out of `main` leads with them. An error without one prints as it's written, as `StoreError.Missing(hash="ab12")`, which is for you rather than your users. Every error in `std` has words, as `IoError`'s "nothing is at `notes.txt`".
+- `?` passes a failure up to the caller. It's only for failures, and a function using it must say `fails`, but for `main`: a failure out of `main` is printed to stderr and exits with code 1, so its `fails` may be left out, as the server's `main` below does.
 - `fail .Missing(hash)` leaves with a failure of your own.
 - `except why:` handles a failure in a block, and `case` arms right under it handle each case. A `fail` inside it carries the failure it replaces along as a note, which counts as using `why`. There's no `Ok`, `Err` or `Result`: a failure is always handled at the call.
 - `else` is only for a missing value: a default, or leaving with `else return`, `else continue` or `else fail ...`.
@@ -220,7 +313,8 @@ def ignored(fs: Fs) -> list[str] fails IoError:
     mut found = list[str]()
     with fs.open(".hoardignore")? as file:
         for line in file.lines()?:
-            if line != "": found.append(line)
+            if line != "":
+                found.append(line)
     return found
 
 ## How many bytes a file holds, read a chunk at a time.
@@ -241,7 +335,7 @@ def note(fs: Fs, text: str) fails IoError:
 
 - `fs.create` writes into a file of its own beside the path, which takes the path's place only when the block ends, synced to the disk. A block that fails leaves the old file as it was, so there's never half a file.
 - `durable=False` skips waiting for the disk, for a file that doesn't matter if the power goes, and `file.sync()?` puts what's written on the disk at any point.
-- `fs.open` reads with `lines()` or `chunks(size)`, and `read_text()` or `read_bytes()` for what's left. A file opened to read can't be written, and one made to write can't be read.
+- `fs.open` reads with `lines()` or `chunks(size)`, and `read_text()` or `read_bytes()` for what's left. Writing to a file opened to read, or reading one made to write, fails with an `IoError` when the program runs.
 - The `?` on the `with` line covers both opening the file and finishing it at the block's end. There's no `close()`.
 
 ## Shared state with `shared` and `lock`
@@ -264,7 +358,6 @@ def hash_of(index: shared dict[str, Entry], path: str) -> str?:
     lock index as entries:
         found = entries.get(path) else return None
         return found.hash
-    return None
 ```
 
 - `lock x as s:` reads, and `lock x as ref s:` changes. Any way out of the block releases it.
@@ -273,12 +366,27 @@ def hash_of(index: shared dict[str, Entry], path: str) -> str?:
 - Two values locked together go in one `lock`: `lock source, target as ref payer, ref payee:`. A `lock` inside another is a compile error, however many calls down it's taken: take them together in one.
 - There's no global state. A `shared` value is made in a function, usually `main`, as `shared index = dict[str, Entry]()`.
 
+Each value of a dict changes where it is with `for key, ref value in d.items():`, whether the dict is a `ref` of your own or what a `lock` holds:
+
+```fennec
+struct Entry:
+    path: str
+    hash: str
+
+## Forgets the hash of each entry under `folder`, so the next save hashes it again.
+def forget(index: shared dict[str, Entry], folder: str):
+    lock index as ref entries:
+        for path, ref entry in entries.items():
+            if path.startswith(folder):
+                entry.hash = ""
+```
+
 ## `parallel` over data
 
 `parallel(xs)` splits work across cores, with no threads or `async` to manage. This is `src/main.fen`:
 
 ```fennec src/main.fen
-from index import Entry, record
+from index import Entry, hash_of, record
 from store import save
 
 ## Saves every file under `folder` into the store, hashing them in parallel.
@@ -297,6 +405,10 @@ def main(stdout: Stdout, fs: Fs, args: Args):
         stdout.print(f"couldn't read {folder}: {why}")
         return
     stdout.print(f"saved {saved} files")
+    # a second argument names a file to look up
+    if len(args) > 1:
+        hash = hash_of(index, args[1]) else "not saved"
+        stdout.print(f"{args[1]}: {hash}")
 ```
 
 - `[f(x) for x in parallel(xs)]` runs in parallel, and gives its results in input order.
@@ -337,7 +449,50 @@ def main(net: Net, fs: Fs, stdout: Stdout):
         server.serve((request) => respond(fs, request))
 ```
 
-`respond` is a plain function, so its tests call it directly.
+`respond` is a plain function, so its tests call it directly. That's how to test a server: call the function that answers, as this test does, with the requests you want answered.
+
+When the function can fail, the arrow passes the failure on with a `?` of its own, as `server.serve((request) => respond(db, request)?)`. The request it failed on is answered 500, and the server carries on.
+
+A `Request` holds:
+- its `method`, as `"POST"`;
+- its `path`, without the query;
+- its `query`'s parameters, as a `dict[str, str]`;
+- its `headers`, by their names in lower case, as a `dict[str, str]` too;
+- its `body`, as `bytes`.
+
+`request.text()` reads the body as text, and `request.json[T]()` reads it as JSON into a `T`. Both fail with a `ParseError` saying where, which, like `IoError`, needs no import. A `Response` takes `status`, `headers` and `body`:
+
+```fennec
+from std import json
+from std.net import Request, Response
+
+struct NewNote:
+    text: str
+
+struct Note:
+    id: int
+    text: str
+
+## Answers `POST /notes` with the note it makes from the JSON it's sent.
+def add_note(request: Request, next_id: int) -> Response:
+    new = request.json[NewNote]() except why:
+        return Response(status=400, body=f"{why}".encode())
+    note = Note(id=next_id, text=new.text)
+    body = json.dumps(note).encode()
+    return Response(status=201, headers={"content-type": "application/json"}, body=body)
+
+test "a note is made from the JSON it's sent":
+    sent = Request(method="POST", path="/notes", body="{\"text\": \"hi\"}".encode())
+    answer = add_note(sent, next_id=7)
+    assert answer.status == 201 and answer.text() == "{\"id\": 7, \"text\": \"hi\"}"
+    assert add_note(Request(method="POST", path="/notes"), next_id=8).status == 400
+```
+
+- `json.dumps` writes a struct as an object of its fields, in the order they're declared, with a space after each `:` and `,`, as `{"id": 7, "text": "hi"}`. `indent=2` puts each on a line of its own.
+- `json.loads[T](text)` reads text into a `T`, as `request.json[T]()` does. A key `T` has no field for is refused, saying which, and `extra=.Ignore` lets it be.
+- A server's store, such as the notes so far, is a `shared` value made in `main`, which the arrow handed to `serve` passes to the function that answers. That function changes it inside `lock`, as [Shared state](#shared-state-with-shared-and-lock) says.
+
+`net.listen` listens on every IPv4 address the machine has, not only `localhost`, so other machines on your network can reach the server too.
 
 For a protocol of your own, loop over the server's connections:
 
@@ -360,12 +515,46 @@ def main(net: Net, stdout: Stdout):
 
 A crash in one connection's task ends only that task, and the server keeps serving.
 
+When a block fails, the lines after it don't run, and that's also true of a `with launch` block. So a round's cleanup, written after the block, is skipped exactly when a client hangs up mid-write. There's no `finally`. Put the cleanup in a `with` of your own: the lines after `lend` run when the caller's block ends well, and `lend x except:` runs when it fails:
+
+```fennec
+from std.net import Connection, NetError
+
+## A client listed as here while its round runs, and taken off however the round ends.
+def present(here: shared set[str], peer: str) -> with str:
+    lock here as ref peers:
+        peers.add(peer)
+    # the caller's block runs here
+    lend peer except:
+        # the block failed, so the lines below won't run
+        lock here as ref peers:
+            peers.discard(peer)
+    lock here as ref peers:
+        peers.discard(peer)
+
+## Sends back each line a client sends, with how many clients are here.
+def echo(conn: Connection, here: shared set[str]) fails NetError:
+    with present(here, conn.peer) as peer:
+        for line in conn.lines()?:
+            mut count = 0
+            lock here as peers:
+                count = len(peers)
+            conn.write(f"{peer}, one of {count}: {line}\n")?
+
+def main(net: Net, stdout: Stdout):
+    shared here = set[str]()
+    with net.listen(9000)? as server:
+        for conn in parallel(server):
+            echo(conn, here) except why:
+                stdout.print(f"a connection ended early: {why}")
+```
+
 ## A task beside you
 
 `with launch(...)` runs a function beside the block until the block ends, so no task outlives the code that started it. A parameter typed `Inbox[T]` gives the task a channel, and the `as` name is its sending end. The `?` on the line covers the task's own failures and `Crashed`:
 
 ```fennec
-from std.concurrent import Inbox, Crashed, Closed, Timeout
+from std.concurrent import Closed, Crashed, Inbox, Timeout
 
 def total(inbox: Inbox[int], stdout: Stdout):
     stdout.print(sum(number for number in inbox))
@@ -377,7 +566,39 @@ def main(stdout: Stdout) fails Crashed | Closed | Timeout:
     stdout.print("after")
 ```
 
-When the block ends, the task's inbox closes, the task sums what it was sent and prints `10`, and only then does `after` print. Channels are always bounded, so `send` waits when the task falls behind.
+When the block ends, the task's inbox closes, the task sums what it was sent and prints `10`, and only then does `after` print. `stop_after=1s` is how long the block's end waits for the task: past it, every wait the task is in is cut short and the task ends quietly. Without it, the block waits as long as the task runs, so a task that never returns, like a server, holds the block for good. Channels are always bounded, so `send` waits when the task falls behind.
+
+Several tasks go in one `with`, and each takes work from its own inbox. Their answers come back on a channel of your own, made with `channel` from `std.concurrent`:
+
+```fennec
+from std.concurrent import Closed, Crashed, Inbox, Sender, channel
+
+def squares(inbox: Inbox[int], answers: Sender[int]) fails Closed:
+    for number in inbox:
+        answers.send(number * number)?
+
+def main(stdout: Stdout) fails Crashed | Closed:
+    numbers = [1, 2, 3, 4, 5, 6]
+    with channel[int](size=len(numbers)) as answers:
+        with launch((inbox) => squares(inbox, answers.sender())?)? as left, launch(
+            (inbox) => squares(inbox, answers.sender())?,
+        )? as right:
+            for number in numbers:
+                if number % 2 == 0:
+                    left.send(number)?
+                else:
+                    right.send(number)?
+        mut total = 0
+        for _ in numbers:
+            total += answers.receive() else 0
+        stdout.print(total)
+```
+
+- A channel closes when its `with` block ends, and there's no `close()`. A task's inbox closes when its `with launch` block ends, so a `for` over it ends there, and that's how the workers above stop. A task looping over a channel made outside its block would wait for good, so give each task its own inbox, or send it a message that means stop.
+- `receive()` gives the next message, or `None` once the channel is closed and empty, as `job = jobs.receive() else break`. `send_within(message, d)` and `receive_within(d)` give up after `d` with `Timeout`.
+- `answers.sender()` and `answers.inbox()` hand one end of a channel to a task, typed `Sender[T]` and `Inbox[T]`.
+- A task's inbox holds 16 messages unless `inbox_size=` says otherwise, as `launch(..., inbox_size=256)`.
+- The tasks of one `with` end innermost first, and the block's `?` covers each.
 
 ## Hashing
 
@@ -441,11 +662,15 @@ struct Entry:
 
 def record(fs: Fs, entries: list[Entry]) fails SqlError:
     with sqlite.open(fs, ".hoard/index.db")? as db:
-        _ = db.execute(t"create table if not exists entries (path text primary key, hash text not null)")?
+        _ = db.execute(
+            t"create table if not exists entries (path text primary key, hash text not null)",
+        )?
         # kept when the block ends, and none of it if the block fails
         with db.transaction()? as tx:
             for entry in entries:
-                _ = tx.execute(t"insert or replace into entries values ({entry.path}, {entry.hash})")?
+                _ = tx.execute(
+                    t"insert or replace into entries values ({entry.path}, {entry.hash})",
+                )?
 
 def hash_of(fs: Fs, path: str) -> str? fails SqlError:
     mut found = list[Entry]()
@@ -456,12 +681,13 @@ def hash_of(fs: Fs, path: str) -> str? fails SqlError:
 
 - Each `{}` is bound as a parameter, never pasted into the query's text.
 - A column that doesn't fit its field, or a field with no column, fails with `SqlError.Column`, naming it. `query[int]` or `query[str]` reads a single column.
+- `execute` gives how many rows it changed. To learn the id a table gave a new row, ask for it with `returning`: `ids = db.query[int](t"insert into notes (title) values ({title}) returning id")?` gives it as `ids[0]`.
 - The database is in WAL mode, so reads go on while something writes. Tasks in a `parallel` loop can share one: each transaction gets a connection of its own and the database's one writer, and a task waiting for it pauses without holding a thread.
 - In a test, each path is a database of the test's own, fresh for each test, in a temporary folder. It behaves as a file does, so what passes in a test passes for real. `fennec test --real` uses the paths themselves.
 
 ## Tests
 
-A test sits beside the code it tests, and names the capabilities it needs, as `main` does. It gets fakes: an in-memory `Fs`, a fixed `Clock`, captured `Stdout` and a `Net` that works in memory. Each test starts with nothing.
+A test sits beside the code it tests, and names the capabilities it needs, as `main` does. It gets fakes: an in-memory `Fs`, a fixed `Clock`, a `Stdout` and a `Stderr` that keep what's written, for `stdout.captured()` and `stderr.captured()`, and a `Net` that never touches the network and gives only the answers the test sets with `net.script`. Each test starts with nothing. A test can't take `Args` or `Stdin`, so keep `main` thin: it reads its arguments and hands them, as a `list[str]`, to a function the tests call.
 
 ```fennec src/store.fen
 test "what's saved loads back"(fs: Fs):
@@ -492,9 +718,13 @@ test "a hash names its content" for text: str:
 | `fennec test` | Runs the kit's tests, skipping unchanged ones that passed. `--all` runs every one |
 | `fennec build` | Makes a native program. `--release` optimizes the whole program as one, and `-o hoard` names it |
 | `fennec check` | Type-checks without running anything |
-| `fennec lint` | What the checker and the linter find. `--json` for tools |
+| `fennec lint` | What the checker finds, and the linter's rules on top. A kit is done when it passes. `--json` for tools |
 | `fennec fix` | Makes the fixes that can't change what the program does |
 | `fennec fmt` | Formats the kit in the one style |
+
+`fennec lint` has no settings and no off switch. It refuses everything `fennec check` does first. Beyond the checker, it refuses a name of one or two letters, as too short to say what it is. Three kinds are let through: `i`, `j`, `k`, `n`, `x`, `y`, `z`, `w`, `dt`, `dx`, `dy`, `dz`, `vx`, `vy`, `vz`, `id`, `db`, `tx` and `ch`; two-letter words, like `at` and `to`; and a name that's its type's own in lowercase, like `fs: Fs`. Its hints never fail it. They say where code allocates or copies, for when speed matters: lint only counts them in one line, and `fennec lint --hints` shows each. Its last line says how it went.
+
+`fennec fmt` has no settings either. Every body goes on its own lines, `case` arms included. Only a guard clause that fits stays on the `if`'s line, as `if hp <= 0: return`: an `if` with no `else` whose body is one `return`, `fail`, `break` or `continue`. Lines are at most 100 characters, and imports are sorted, `std` first, then other kits, then the kit's own modules.
 
 Builds go through LLVM a function at a time and are cached, so an edit rebuilds only what changed. Where LLVM can't build something yet, `fennec run` and `fennec build` say why.
 

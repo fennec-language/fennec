@@ -165,12 +165,13 @@ fn what_a_change_reaches_outside_isnt_lost() {
     assert_eq!(problems(&format!("{UNIT}def run(ref unit: Unit):\n    unit.health = 1\n")), NONE);
     // A `for mut` writes its item back.
     assert_eq!(after_units("for ref unit in units:\n    unit.health = 1\n"), NONE);
-    // A nested function can read it whenever it's called.
+    // A nested function holds what it reads as it was where it's written, so a change after it
+    // isn't lost but refused: the function would never see it (fennec#2827).
     assert_eq!(
         after_units(
             "mut seen = [1]\ndef show() -> int:\n    return len(seen)\nseen.append(2)\nstdout.print(show())\n"
         ),
-        NONE
+        ["this changes `seen` after `show` is written, and `show` reads it @ seen.append(2)"]
     );
 }
 

@@ -1269,7 +1269,7 @@ impl Emit<'_, '_, '_> {
 
     /// The fields of a plain struct, with where they are and how they're held: not an error's
     /// notes, which `==` and ordering pass over.
-    fn struct_fields(&self, id: u32) -> Result<Vec<(u32, Kind)>, String> {
+    pub(crate) fn struct_fields(&self, id: u32) -> Result<Vec<(u32, Kind)>, String> {
         let layout = self.layout_of(id)?;
         layout
             .fields
@@ -2539,7 +2539,9 @@ impl Emit<'_, '_, '_> {
                 self.release_inline(&held, &at);
             }
             self.store_field(&held, &value, &at, ITEM_ACCESS);
-            if !put_back {
+            // A value made for this, as an optional text made an optional held in place, already
+            // has its owner here: owning it again left it one too many (#2833).
+            if !put_back && !fresh {
                 self.retain_inline(&held, &at);
             }
         }
@@ -2935,7 +2937,8 @@ pub(crate) fn list_item(list: &Kind) -> Result<ListItem, String> {
 
 impl Emit<'_, '_, '_> {
     /// `insert` on a list or a buffer: the runtime opens a zeroed slot at the place, failing
-    /// outside it, and the item goes in it.
+    /// outside it, and the item goes in it. A negative place counts from the end, as the runtime
+    /// counts it: the slot is the place plus the length before it, one less than the list's now.
     pub(crate) fn insert(&mut self, args: &[Operand], call: &str, span: Span) -> Result<(), String> {
         let [Operand::Local(list), at, value] = args else {
             return Err("`insert` with the wrong arguments".to_owned());
@@ -2950,8 +2953,14 @@ impl Emit<'_, '_, '_> {
         self.line(&format!("{grown} = call ptr @{call}(ptr {old}, i64 {place}, i64 {from}, i64 {to})"));
         self.leave_if_failed();
         self.line(&format!("store ptr {grown}, ptr {slot}"));
+        let length = self.list_length(&grown);
+        let (negative, before, from_end, opened_at) = (self.temp(), self.temp(), self.temp(), self.temp());
+        self.line(&format!("{negative} = icmp slt i64 {place}, 0"));
+        self.line(&format!("{before} = sub i64 {length}, 1"));
+        self.line(&format!("{from_end} = add i64 {place}, {before}"));
+        self.line(&format!("{opened_at} = select i1 {negative}, i64 {from_end}, i64 {place}"));
         let memory = held.memory(self.module.layouts);
-        let opened = self.item_address(&grown, &memory, &place);
+        let opened = self.item_address(&grown, &memory, &opened_at);
         self.fill(&held, value, &opened, ITEM_ACCESS)
     }
 

@@ -204,7 +204,7 @@ Neither fix is applied by `fennec fix`, since each changes what the program does
 **A struct works as a dict key with nothing to write.** It hashes all its fields automatically. A struct that defines its own `def ==` can't be a key, and the compile error suggests keying by a field. There's no `def key`. `==` and `!=` call a type's own `def ==` when it has one; today they don't yet, which is a bug.
 *Why:* A hash can't then disagree with `==`, which is the classic bug in hand-written keys. Float fields are fine, because float equality and hashing agree.
 
-**Dicts use a fast keyed hash with a random seed per process,** fixed in tests and replays. A dict whose probes get suspiciously long rehashes itself with SipHash.
+**Dicts use a fast keyed hash with a random seed per process,** fixed in tests and replays. A dict whose probes get suspiciously long rehashes itself with SipHash, whose key is random in every run, a test's and a replay's too: keys chosen to collide under a seed that's known can't be chosen to collide under it as well.
 *Why:* Normal programs get the fast hash. An attacker can't work out colliding keys without the seed, and if collisions turn up anyway, that one dict pays for the stronger hash. Iteration follows insertion order, so the seed can't change what a program does.
 
 **Collections are values.** `b = a` or passing a `list`, `dict`, `set` or `str` gives a value that never changes under you, like every other value. `mut b = a` gives one that can change separately.
@@ -450,12 +450,14 @@ scan(rows, limit=100)
 This replaces `limit: int = 8` as the written form.
 *Why:* Options read at the call, as `parallel(xs, limit=8)` does, and adding one never moves another argument. A default is a value, so no call can change it for the next one, which is Python's shared-mutable-default trap. The literal already states the type, so the signature stays complete, and the declaration reads like the call. Making the repeated type an error keeps one way to write it.
 
-**Some positional arguments are a hard error.** These are bare `True` or `False`, positional arguments to neighboring parameters of the same type, and three or more positional arguments, unless every two neighboring parameters have types that can't hold each other's values, so a swap wouldn't compile: `report(stdout, world, board)` stays as it is. The first argument and `self` are exempt. The fix names them:
+**Some positional arguments are a hard error.** These are bare `True` or `False`, and positional arguments to neighboring parameters of the same type. The first argument and `self` are exempt, and so are parameters named `a`, `b`, `c` and `d`, which say only which comes first, as in `dot(a, b)`. So are neighbors each written as its own parameter's name, as `spawn(count, seed)` for `spawn(count: int, seed: int)`. The fix names them:
 ```fennec
 copy_file(src, overwrite=True)
 move(from_tile=a, to_tile=b)
 ```
 *Why:* A call like `move(a, b, True)` compiles and reads fine when its arguments are swapped. Naming them makes that mistake visible to people and AI, and the first argument is almost always obvious from the function's name. Where no two neighbors could be swapped and still compile, the compiler already catches the mistake, so names would only add length.
+
+Three or more positional arguments are no longer refused for their number alone (2026-11-29, Chris took Fable 5.2's pick in the simplicity pass, #2796). Only a swap that still compiles is what the rule is for, and two neighbors of one type is where one does. Arguments each named as their parameters are allowed (2026-12-01, the first-hour trials and Fable's newcomer build both tripped on `spawn(count, seed)`): their names already say which is which, so a swap would show.
 
 **A function that can fail says so with `fails Name`, and every exit is visible.**
 ```fennec
@@ -817,6 +819,9 @@ There are no moves. A resource that has to live a long time, like a pooled datab
 
 **The value after `with` must be a plain value.** An error from opening it is dealt with first: `with fs.open(path)? as file:`.
 
+**A `with` takes only a source (2026-11-29).** Given anything else, as `with total as ref running: running += 10`, it's a compile error that shows a plain change and `ref running = total`. A source that can fail, `launch(...)` with no `?`, lends through its result. Built.
+*Why:* The form compiled and changed nothing: the name was a copy of the value, so `total` was left as it was, a silent wrong answer, though `language.md` says there's no scoped `with` of a place. Found by Fable 5.2's coherence audit (#2817).
+
 **`with` lends you something for the length of a block, and it can't escape.** What a `with` gives can't be returned, stored outside the block or put in a `shared`. A second name for it inside the block is fine, and a struct holding something borrowed is borrowed too, so wrappers work. Built for sources a program writes.
 *Why:* A file, socket or transaction then closes exactly once, at a line you can see, and nobody can use it after.
 
@@ -919,7 +924,7 @@ There's no per-format override, like a `def json` method on a type; one `def ser
 
 **Unknown keys are an error when loading,** and `extra=.Ignore` skips them: `json.loads[T](text, extra=.Ignore)`. Against mass assignment, load a request body into a type that holds only the fields a caller may set.
 
-**Every field is serialized by default, private `_` fields included.** This replaces the rule that `_name` fields are skipped.
+**Every public field is serialized by default, and private `_` fields are left out.** A `_` field is private to its type's file, so what the language writes to save and load a type passes it over, as code in another file would, and a load gives it its default, as `@skip` does. A type with a `_` field and no default writes its own `deserialize` to be loaded.
 - `@skip` on a field leaves it out, and the field must have a default, so loading still builds a valid value. `@skip` on a field without a default is a compile error.
 - `where` rules run when a value is loaded, as on any write, so a bad save fails with a clear error.
 - `@skip` is for derived data. There's no after-load hook: derived data is built by the type's normal constructor from what was loaded, like `Map.from_data(json.loads[MapData](text))`, or computed when it's asked for.
@@ -1044,7 +1049,7 @@ def weather(net: Net, city: str) -> Weather fails NetError:
 ```
 - `net.post(url, json=value)` sends a value as JSON, and `body=` sends bytes. `headers=`, `params=`, `timeout=` and `most_body=`, the most a response's body can be, 64 MB unless given, work on every call.
 - A `Response` has `status`, `headers` and `body`, plus `text()`, `ok()` for a 2xx status, and `json[T]()`. A 404 is a response, not an error, since what it means is the caller's to say.
-- Redirects are followed, up to 10. TLS checks certificates, and there's no option to stop it: a test uses the fake instead.
+- Redirects are followed, up to 10, but never from https to plain http (TLS audit, 2026-11-30): a program that wants that asks the second address itself. TLS checks certificates, and there's no option to stop it: a test uses the fake instead.
 
 **Every call that waits takes `timeout=`, a `Duration`.** Connecting and HTTP requests stop after 30 seconds unless told otherwise, so nothing hangs forever by accident. Reads on an open connection wait as long as it takes unless given a timeout, since a server waits on idle clients.
 *Why:* Python's `requests` has no default timeout, and hung clients are among the most common bugs it causes.
@@ -1069,6 +1074,7 @@ error NetError:
 
 **A test's `Net` is a fake that never touches the network.** `net.script("GET https://api.example.com/weather", Response(status=200, body=...))` sets what a request answers, and `net.requests()` lists what was sent. `listen` and `connect` work in memory, so a test can run a server and a client against each other. `fennec test --real` uses the real network.
 *Why:* One API on every platform, shaped like the libraries people and AI already know. Blocking calls in `parallel` tasks keep server code as plain as a script, which is what the MMO's server needs.
+Not built yet (2026-11-30): a test's `listen` and `connect` in memory. The fake `Net` runs nothing else while a test waits, so a test can't reach a server it started, and a server is tested by calling the function that answers its requests. It's a new feature, after launch: #2916.
 
 **Environment variables and running other programs are capabilities too, `Env` and `Process`,** handed to `main`. `std.process` goes through `Process`. `Process` is the most powerful capability, since a program it runs can reach files and the network too.
 
@@ -1248,6 +1254,9 @@ The build lanes make this one general piece that undoes the writes in a block. O
 **`server.serve` takes one handler type, `(Request) -> Response fails E`.** A `Router` is served as `server.serve((request) => router.respond(request))`. This replaces `Router | (Request) -> Response`, the union `serve` took. A method given as a value, as `serve(router.respond)`, is for after launch. Chris decided this on 2026-11-28.
 *Why:* One type is one thing to learn and one thing for the checker and the compiler to carry. A union with a function member, passed on through a program's own functions, needed its own rules in both, for a shape a one-line arrow writes as well.
 
+**`std.net` builds a response with `text_response(text, status=200)` and `json_response(value, status=200)`.** Both are plain functions. `text_response` sends `text` as `text/plain; charset=utf-8`, and `json_response` writes `value` as `json.dumps` does, with `content-type: application/json`. They aren't methods called `Response.text` or `Response.json`, which already read a response's body. Chris decided this on 2026-11-29.
+*Why:* A handler's commonest answers each take one line, with the right `content-type`, rather than a `Response` with its headers and an `encode()` written out each time.
+
 **A crash in a server task stays in that task.** A runtime failure in a task of `parallel(server)` ends that task and closes its connection, and the server goes on, as under `std.net`. A crash inside a `ref` lock rolls back that lock's writes first, as under Concurrency.
 *Why:* One bad index in one request shouldn't drop every connection. Tasks don't share state a failure could corrupt, which makes containment unusually safe here.
 
@@ -1400,6 +1409,7 @@ total = sum(row.amount for row in rows)
 - Written right inside `sum`, `min`, `max`, `sorted`, `list`, `set`, `dict`, `any` or `all`, it runs in place, and may read anything, but it can't change the names around it, which is a compile error: use a loop for that. Built. This replaces the rule that such a generator can change the names around it.
 - `yield` is allowed inside `with`. A generator left partway closes what it holds when its owner goes away.
 - A failure comes out when the item that fails is asked for, and acts like a failure from a call: the loop exits, `with` blocks close, and it passes up. A generator that wants to go on past bad items yields errors as values. Getting one that can fail takes `?`, as in `for x in checked()?:`. What it fails with goes with it, so it's looped over in the function that got it, which passes the failure up: a written `Iterator[T]` can't fail, so passing one that can, giving it back, keeping it in a field, or using it inside a nested function is a compile error. Built.
+- A generator that can fail stays in the function that got it. There it can be named, built on by another generator, and looped over, `enumerate` and `zip` in a `for` loop's own included, as `for at, line in enumerate(lines):` with `lines` named. Chris decided this on 2026-11-29, folding the cases into one rule. `docs/generators.md` lists them.
 - Printing one shows `<Iterator[int]>` and doesn't use it.
 
 A stage used once becomes part of what uses it. A stage kept in a name that doesn't change moves to where it's used, leaving behind what it works out when it's made, and a `for` over a stage becomes a plain loop, with a yield function's body copied in. The order things happen in stays the same, so this is purely about speed. Anything that can't fuse, like a stage that's passed around, still works, by asking for each item.
@@ -1519,7 +1529,7 @@ Every tool ships in the `fennec` binary and has no configuration unless a settin
 - `fennec explain`: the long explanation of any error or lint.
 - `fennec search`: finds functions by type, locally and on the Den. `fennec search "Path -> str"` lists every function with that shape.
 - `fennec diff`: a semantic diff. It reports renames with their updated call sites, moved functions, changed bodies and API changes with the version bump they need, instead of lines added and removed. A GitHub Action posts it on every pull request.
-- `fennec replay`: replays a recorded run, as described under Determinism.
+- `fennec replay`: replays a recorded run, as described under Determinism. A recording names the program it runs, so `fennec replay` builds it only from a place `fennec run` would take: a kit's folder trusted as a kit's is, or a program and its folder trusted so, and says first, to a terminal, which program it replays and with what arguments.
 - The language server: inlay hints for inferred types and error sets, hover docs, go to definition, rename, and lint fixes as code actions (including "export this"). It reuses the compiler's queries and cache.
 - Cost hints: the language server shows each line's copies, allocations and reference-count changes inline, the way it shows inferred types.
 - The copies lint, as above.
@@ -1559,7 +1569,7 @@ bench "collide 10k bullets":
 *Why:* Upgrading Fennec should never be a project.
 
 **`fennec fix` applies only fixes that provably can't change what a program does.** Formatting, removing a redundant type, naming arguments, writing in an inferred return type, removing a needless `else` and the like. It never prompts or asks questions, so agents and CI can run it on a whole kit.
-- A fix that would change what a program does or may do, like adding `mut`, `ref`, `?` or an `else` default, is never applied by `fennec fix`. The compiler error shows it as a hint, "fix: declare it `mut people`", and the person or agent makes the edit by hand, so whoever writes it knows what they're changing. The editor may offer it as an explicit one-click action for people. Built: a diagnostic's `fixes` are the edits `fennec fix` makes, and its `hint` is the one it never makes, shown as `= fix: ...`, given in `--json` as `hint` with its edits, and offered by the language server as an action that isn't the preferred one. Adding `mut` is the first: `name = ...` given a new value gets "fix: declare it `mut name`", unless it was read from a place, where `mut` would change a copy and the help says where to write instead.
+- A fix that would change what a program does or may do, like adding `mut`, `ref`, `?` or an `else` default, is never applied by `fennec fix`. The compiler error shows it as a hint, "fix: declare it `mut people`", and the person or agent makes the edit by hand, so whoever writes it knows what they're changing. The editor may offer it as an explicit one-click action for people. Built: a diagnostic's `fixes` are the edits `fennec fix` makes, and its `hint` is the one it never makes, shown as `= change: ...` (it was `= fix:`, which read as what `fennec fix` makes), given in `--json` as `hint` with its edits, and offered by the language server as an action that isn't the preferred one. Adding `mut` is the first: `name = ...` given a new value gets "fix: declare it `mut name`", unless it was read from a place, where `mut` would change a copy and the help says where to write instead.
 - A check that every automatic fix leaves every example's output unchanged keeps the first group honest.
 
 *Why:* An automatic fix that changes meaning can quietly bless a bug: adding `mut` so `pop` compiles, when the real bug was calling `pop`. Interactive prompts break agents.

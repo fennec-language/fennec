@@ -1,0 +1,1949 @@
+//! Lists, arrays and slices: value semantics, appends, comprehensions, sorting and indexing.
+
+use std::process::Command;
+
+use crate::executables::{FENNEC_DEADLINE, Within};
+
+use super::common::{
+    both_built, both_built_unpinned, count, counts_of, folder, printed_and_counts, printed_by,
+    prints_built_checking_proofs_too, prints_in_both_builds, ready, same_as_expected_in_both_builds,
+    same_as_pinned,
+};
+
+/// A slice read by one `split` or `find` is read where it is, as a range of its string, with no
+/// string made for it, when the string is in a block, and sliced natively when it's inline. Each,
+/// and `startswith`, `==` and `!=` on a slice, gives what it gives on the slice made first, for
+/// short and long texts, ASCII, accented and Japanese, and ranges at either end, negative, missing,
+/// reversed and past the end, beside parts that are there and not. In dev and release.
+#[test]
+fn a_slice_read_by_one_call_is_read_where_it_is() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    prints_in_both_builds(
+        "slice_ranges",
+        include_str!("../fixtures/slice_ranges.fen"),
+        include_str!("../fixtures/slice_ranges.out"),
+    )
+}
+
+/// What's read where it lies only when it's used, a slice, an `enumerate` and a dict's walk,
+/// keeps what it reads when that's then copied for the last time or put in a struct: the copy
+/// moved it out and left an empty slot, which the slice, the loop or the walk read later, and the
+/// program stopped reading address 0x10 (#2777). It prints what the reference evaluator prints, in
+/// a dev build, a release one and one checking proofs, with nothing left.
+#[test]
+fn what_s_read_where_it_lies_isn_t_moved_out_before_it_s_read() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let (name, source) = (
+        "moved_before_an_unmade_read",
+        include_str!("../fixtures/changed_after/moved_before_an_unmade_read.fen"),
+    );
+    prints_built_checking_proofs_too(
+        name,
+        source,
+        include_str!("../fixtures/changed_after/moved_before_an_unmade_read.out"),
+    )?;
+    assert!(counts_of(name, source)?.ends_with(" live 0"), "{name}");
+    Ok(())
+}
+
+#[test]
+fn an_index_a_call_changes_is_read_again() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    same_as_pinned(
+        "index_given_mut",
+        r"struct Unit:
+    tags: list[int]
+
+def bump(ref at: int):
+    at += 1
+
+def bump_twice(ref at: int):
+    bump(ref at)
+    bump(ref at)
+
+def main(stdout: Stdout):
+    mut at = 0
+    mut lists = [[1], [2], [3]]
+    lists[at].append(10)
+    bump(ref at)
+    lists[at].append(20)
+    bump_twice(ref at)
+    lists[at - 1].append(30)
+    stdout.print(at, lists)
+
+    mut i = 0
+    mut numbers = [5, 6, 7]
+    numbers[i] = 50
+    bump(ref i)
+    numbers[i] = 60
+    stdout.print(i, numbers, numbers[i])
+
+    mut j = 0
+    mut units = [Unit([1]), Unit([2])]
+    units[j].tags.append(10)
+    bump(ref j)
+    units[j].tags.append(20)
+    stdout.print(j, units[0].tags, units[1].tags)
+
+    mut items = [1, 2, 3, 4]
+    for round in range(3):
+        mut k = round
+        items[k] = items[k] + 10
+        bump(ref k)
+        items[k] = items[k] + 100
+    stdout.print(items)
+
+    mut w = 0
+    while w < len(items):
+        items[w] = 0
+        bump(ref w)
+        if w < len(items):
+            items[w] = 7
+        bump(ref w)
+    stdout.print(items)
+",
+    )
+}
+
+/// A list a counted loop fills once a turn, with room made for every turn and nothing else in
+/// the loop touching it, is filled with no room check. Every way that rule can fail keeps the
+/// check: the list shared or read in the loop, a count starting below 0 or from a variable,
+/// two appends a turn, and a loop inside another that makes the list each time round.
+#[test]
+fn lists_filled_within_their_room_match_what_was_pinned() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    same_as_pinned("filled_within_room", FILLED_WITHIN_ROOM)
+}
+
+const FILLED_WITHIN_ROOM: &str = r#"def main(stdout: Stdout):
+    mut total = 0
+    for round in range(3):
+        numbers = [i * 2 + round for i in range(1000)]
+        names = [f"n{i}" for i in range(50)]
+        total += numbers[999] + len(numbers) + len(names[49])
+    stdout.print(total)
+    zeros = [0 for _ in range(4)]
+    grid = [[r * 10 + c for c in range(3)] for r in range(3)]
+    stdout.print(zeros, grid, [len(row) for row in grid])
+    mut shared = []
+    mut seen = []
+    for i in range(6):
+        shared.append(i)
+        seen = shared
+    stdout.print(shared, seen)
+    below = [i for i in range(-3, 3)]
+    stdout.print(below)
+    start = 2
+    from_variable = [i for i in range(start, 8)]
+    stdout.print(from_variable)
+    mut twice = []
+    for i in range(4):
+        twice.append(i)
+        twice.append(i * 10)
+    stdout.print(twice)
+    mut read = []
+    for i in range(5):
+        read.append(len(read) + i)
+    stdout.print(read)
+"#;
+
+/// Indexing and slicing text that isn't ASCII, in and out of order, from either end, clamped
+/// and empty, as native code finds characters from a block's cursor.
+#[test]
+fn indexing_and_slicing_a_string_that_isnt_ascii_matches_what_was_pinned() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    same_as_expected_in_both_builds(
+        "wide_slices",
+        r#"def main(stdout: Stdout):
+    text = "héllo wörld, ünïcode ✓ and 🦊 fox; then plain ascii after all that"
+    n = len(text)
+    mut parts = []
+    for a in [0, 1, 5, 21, 26, 27, 28, 40, 64, 65, -1, -5, -30, -70, 70]:
+        for b in [0, 2, 6, 22, 27, 28, 29, 45, 64, 65, -1, -3, -40, 100]:
+            parts.append(text[a:b])
+    stdout.print(parts)
+    stdout.print(text[:5], text[60:], text[:], text[-6:], text[:-60], text[3:3], text[27:28])
+    mut walked = []
+    for i in range(n - 2):
+        walked.append(text[i:i + 2] + text[i] + text[-1 - i])
+    stdout.print("|".join(walked))
+    mut jumps = []
+    for i in [3, 50, 7, 60, 0, 61, 28, 27, 26, -1, -64]:
+        jumps.append(text[i])
+    stdout.print(jumps, text[0:40], text[5:n])
+    stdout.print(text[n])
+"#,
+    )
+}
+
+/// A `for` over a slice of a list walks the list's own items between the slice's bounds, with no
+/// list made for it: every pair of bounds from -7 to 7 against a slice walked, from the end, past
+/// either end and an end before the start; what it's of and its bounds worked out once, in order;
+/// a body that changes the list; a field's list, a list of lists, `break`, and the same slice walked
+/// twice. It prints what the reference evaluator prints, with nothing left, and a loop over
+/// `lines[1:]` run 1,000 times makes no list for any of them.
+#[test]
+fn a_for_over_a_slice_walks_the_list_with_no_list_made() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let source = include_str!("../fixtures/for_over_slices.fen");
+    prints_in_both_builds("for_over_slices", source, include_str!("../fixtures/for_over_slices.out"))?;
+    assert!(counts_of("for_over_slices_counts", source)?.ends_with(" live 0"));
+    let counts = counts_of(
+        "for_over_a_slice_allocations",
+        "def main(stdout: Stdout):\n    lines = [\"head\", \"a\", \"b\", \"c\"]\n    mut total = 0\n    for round in range(1000):\n        for line in lines[1:]:\n            total += len(line) + round % 2\n    stdout.print(total)\n",
+    )?;
+    let allocations = counts
+        .split_whitespace()
+        .skip_while(|word| *word != "allocations")
+        .nth(1)
+        .and_then(|count| count.parse::<u64>().ok());
+    assert!(allocations.is_some_and(|count| count < 100), "{counts}");
+    Ok(())
+}
+
+/// A list a loop right after fills is made with room for every turn first: written
+/// `mut xs = list[int]()`, several filled in one loop, and filled past a test, as a walk through
+/// a `Table`'s live slots with some removed, or a comprehension with a filter. A list a loop inside
+/// the loop fills keeps growing as it goes. It prints what the reference evaluator prints, with
+/// nothing left, built either way and built checking proofs, which checks each append a room
+/// check was left out of stays inside the room.
+#[test]
+fn a_list_a_loop_fills_is_made_with_room_for_every_turn() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let source = include_str!("../fixtures/lists_sized_by_their_loop.fen");
+    let wanted = include_str!("../fixtures/lists_sized_by_their_loop.out");
+    prints_in_both_builds("lists_sized_by_their_loop", source, wanted)?;
+    assert!(counts_of("lists_sized_by_their_loop_counts", source)?.ends_with(" live 0"));
+    let dir = folder("lists_sized_by_their_loop_proofs")?;
+    let (program, executable) = (dir.join("sized.fen"), dir.join("sized"));
+    std::fs::write(&program, source)?;
+    let built = crate::executables::fennec_command()
+        .args(["build", "--llvm"])
+        .arg(&program)
+        .arg("-o")
+        .arg(&executable)
+        .env("FENNEC_HOME", &dir)
+        .env("FENNEC_CHECK_PROOFS", "1")
+        .output_before(FENNEC_DEADLINE)?;
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+    let ran = Command::new(&executable).output_within()?;
+    std::fs::remove_dir_all(&dir)?;
+    assert_eq!(String::from_utf8_lossy(&ran.stdout), wanted, "{}", String::from_utf8_lossy(&ran.stderr));
+    Ok(())
+}
+
+/// `u64`s sort as unsigned numbers natively, those past `int`'s top after the rest: by themselves,
+/// in place, by a key, and as a tuple's first item. `f32`s sort as the floats they are, and both
+/// can be what a key gives.
+#[test]
+fn u64s_and_f32s_sort_by_their_values() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let source = r#"def main(stdout: Stdout):
+    top: u64 = 9223372036854775807
+    big = top * 2 + 1
+    half = top + 1
+    xs = [u64(5), big, u64(0), half, u64(7)]
+    stdout.print(sorted(xs))
+    mut ys = xs
+    ys.sort()
+    stdout.print(ys, xs)
+    stdout.print(sorted(xs, key=(x) => x))
+    stdout.print(sorted([(half + 1, "b"), (u64(1), "a"), (big, "c")]))
+    stdout.print(sorted([f32(2.5), f32(-1.0), f32(0.1), f32(3.0)]))
+    named = ["ccc", "a", "bb"]
+    stdout.print(sorted(named, key=(s) => u64(len(s))), sorted(named, key=(s) => f32(len(s))))
+"#;
+    let printed = printed_by("u64_sort", source)?;
+    let (low, top) = ("0, 5, 7, 9223372036854775808, 18446744073709551615", "9223372036854775809");
+    assert_eq!(
+        printed,
+        format!(
+            "[{low}]\n[{low}] [5, 18446744073709551615, 0, 9223372036854775808, 7]\n[{low}]\n\
+             [(1, \"a\"), ({top}, \"b\"), (18446744073709551615, \"c\")]\n[-1.0, 0.1, 2.5, 3.0]\n\
+             [\"a\", \"bb\", \"ccc\"] [\"a\", \"bb\", \"ccc\"]\n"
+        )
+    );
+    Ok(())
+}
+
+/// A list whose items hold no blocks is cleared by its length alone, and filled again from its
+/// room: one shared before it's cleared keeps what it held, one cleared and grown past its old
+/// room, and lists of plain structs, of structs holding a text, and of lists, each cleared and
+/// used again. It prints what the reference evaluator prints, with nothing left.
+#[test]
+fn a_cleared_list_is_empty_and_fills_again() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    prints_in_both_builds("cleared_lists", CLEARED_LISTS, "[] [1, 2, 3] 0\n40 39\n[7]\n1 5\n1 b\n[]\n")?;
+    let counts = counts_of("cleared_lists_counts", CLEARED_LISTS)?;
+    assert!(counts.ends_with(" live 0"), "{counts}");
+    Ok(())
+}
+
+const CLEARED_LISTS: &str = r#"struct Spot:
+    x: int
+    y: float
+
+struct Named:
+    name: str
+    hp: int
+
+def main(stdout: Stdout):
+    mut ints = [1, 2, 3]
+    shared = ints
+    ints.clear()
+    stdout.print(ints, shared, len(ints))
+    for turn in range(40):
+        ints.append(turn)
+    stdout.print(len(ints), ints[39])
+    ints.clear()
+    ints.append(7)
+    stdout.print(ints)
+    mut spots = [Spot(x=1, y=2.0), Spot(x=3, y=4.0)]
+    spots.clear()
+    spots.append(Spot(x=5, y=6.0))
+    stdout.print(len(spots), spots[0].x)
+    mut named = [Named(name="a long name that is held in a block", hp=3)]
+    named.clear()
+    named.append(Named(name="b", hp=4))
+    stdout.print(len(named), named[0].name)
+    mut grid = [[1, 2], [3]]
+    grid.clear()
+    stdout.print(grid)
+    return
+"#;
+
+/// `reverse=` sorts high to low as Python's does, keeping items that tie in the order they were
+/// in: by themselves and by a key, a copy and in place, given as written or known only as it
+/// runs, of a set, a dict's keys and a str's characters, and in place in a struct's field.
+#[test]
+fn sorting_in_reverse_keeps_ties_in_order_as_python_does() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    prints_in_both_builds(
+        "sort_reverse",
+        r#"struct Board:
+    scores: list[int]
+
+def main(stdout: Stdout):
+    scores = [3, 1, 2, 3, 0]
+    stdout.print(sorted(scores, reverse=True), sorted(scores, reverse=False))
+    names = ["bo", "al", "cy", "al"]
+    stdout.print(sorted(names, reverse=True))
+    words = ["aa", "b", "cc", "d", "eee"]
+    stdout.print(sorted(words, key=(word) => len(word), reverse=True))
+    mut kept = words
+    kept.sort(key=(word) => len(word), reverse=True)
+    stdout.print(kept)
+    mut numbers = [2.5, -1.0, 2.5, 9.0]
+    numbers.sort(reverse=True)
+    stdout.print(numbers)
+    for high_first in [True, False]:
+        stdout.print(sorted(words, key=(word) => len(word), reverse=high_first))
+        mut again = [5, 3, 8]
+        again.sort(reverse=high_first)
+        stdout.print(again)
+    stdout.print(sorted({3, 1, 2}, reverse=True), sorted({"b": 1, "a": 2}, reverse=True), sorted("fox", reverse=True))
+    mut board = Board(scores=[1, 3, 2])
+    board.scores.sort(reverse=True)
+    stdout.print(board.scores)
+    stdout.print(sorted(list[int](), reverse=True), sorted([7], reverse=True))
+"#,
+        "[3, 3, 2, 1, 0] [0, 1, 2, 3, 3]\n\
+         [\"cy\", \"bo\", \"al\", \"al\"]\n\
+         [\"eee\", \"aa\", \"cc\", \"b\", \"d\"]\n\
+         [\"eee\", \"aa\", \"cc\", \"b\", \"d\"]\n\
+         [9.0, 2.5, 2.5, -1.0]\n\
+         [\"eee\", \"aa\", \"cc\", \"b\", \"d\"]\n\
+         [8, 5, 3]\n\
+         [\"b\", \"d\", \"aa\", \"cc\", \"eee\"]\n\
+         [3, 5, 8]\n\
+         [3, 2, 1] [\"b\", \"a\"] [\"x\", \"o\", \"f\"]\n\
+         [3, 2, 1]\n\
+         [] [7]\n",
+    )
+}
+
+/// `sorted` of a type with its own `<` sorts by it: stable, so items `<` says are
+/// neither before nor after keep their order, and the standard library's `Uuid` too.
+#[test]
+fn sorting_by_a_types_own_order_matches_what_was_pinned() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    same_as_pinned(
+        "sorting_by_own_order",
+        r#"from std.uuid import Uuid
+
+struct Score:
+    points: int
+    name: str
+
+    def <(self, other: Score) -> bool:
+        return self.points > other.points
+
+def main(stdout: Stdout):
+    scores = [Score(points=3, name="ash"), Score(points=7, name="vex"), Score(points=3, name="kit"), Score(points=9, name="bo")]
+    stdout.print([score.name for score in sorted(scores)])
+    empty: list[Score] = []
+    stdout.print(len(sorted(empty)), [score.name for score in sorted([Score(points=1, name="one")])])
+    later = Uuid.parse("018f2a6e-0000-7000-8000-000000000002") except InvalidValue(): Uuid()
+    first = Uuid.parse("018f2a6e-0000-7000-8000-000000000001") except InvalidValue(): Uuid()
+    stdout.print(sorted([later, first]) == [first, later])
+"#,
+    )
+}
+
+/// Tuples holding a type with its own `<` order item by item through it: `<`, `>`, `<=` and `>=`,
+/// with the type first, in the middle, and beside a text in a block; sorted, as a list of them is
+/// by the merge sort written in Fennec; `min` and `max` of a list of them and of several given,
+/// one tuple inside another; and a `PriorityQueue` with such a type for its priority.
+/// Each checked, and stopped the build: "it uses `<` in a way that isn't lowered yet" (#2922).
+/// It prints what the reference evaluator prints, with nothing left.
+#[test]
+fn tuples_holding_a_types_own_order_are_ordered_by_it() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let (name, source) = ("tuples_by_own_order", TUPLES_BY_OWN_ORDER);
+    let wanted = "True False False True False False False True\nTrue False False\n[\"a\", \"b\", \"c\"] 3\na c 5 1 7\ny x\nold mid new None\n";
+    prints_in_both_builds(name, source, wanted)?;
+    assert!(counts_of(name, source)?.ends_with(" live 0"), "{name}");
+    Ok(())
+}
+
+const TUPLES_BY_OWN_ORDER: &str = r#"from std.collections import PriorityQueue
+
+struct Version:
+    major: int
+    minor: int
+
+    def <(self, other: Version) -> bool:
+        return (self.major, self.minor) < (other.major, other.minor)
+
+def main(stdout: Stdout):
+    old = (Version(major=1, minor=0), 5)
+    new = (Version(major=2, minor=0), 1)
+    same = (Version(major=1, minor=0), 7)
+    stdout.print(old < new, new < old, old > new, old <= same, same <= old, old >= same, old < old, old <= old)
+    named = ("b", Version(major=1, minor=2), "a title long enough to need a block of its own")
+    other = ("b", Version(major=1, minor=2), "a title long enough to need a block of its own, and more")
+    stdout.print(named < other, other < named, named >= other)
+    versions = [(Version(major=3, minor=1), "c"), (Version(major=1, minor=9), "a"), (Version(major=1, minor=9), "b")]
+    stdout.print([name for _, name in sorted(versions)], sorted(versions)[2][0].major)
+    stdout.print(min(versions)[1], max(versions)[1], min(old, new)[1], max(old, new, same)[1], max(same, old)[1])
+    nested = [((Version(major=1, minor=0), 2), "x"), ((Version(major=1, minor=0), 1), "y")]
+    stdout.print(min(nested)[1], max(nested)[1])
+    mut queue = PriorityQueue[str, Version]()
+    queue.push("new", priority=Version(major=2, minor=0))
+    queue.push("old", priority=Version(major=1, minor=0))
+    queue.push("mid", priority=Version(major=1, minor=5))
+    stdout.print(queue.pop(), queue.pop(), queue.pop(), queue.pop())
+"#;
+
+/// Shifts, `~`, sorting a list where it is, a `match` on a bool and `random_choice`.
+#[test]
+fn bits_sorts_and_choices_match_what_was_pinned() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    same_as_pinned(
+        "bits_sorts_and_choices",
+        r#"from std.random import Random
+
+def name(flag: bool) -> str:
+    match flag:
+        case True:
+            return "yes"
+        case False:
+            return "no"
+
+struct Bag:
+    numbers: list[int]
+
+def main(stdout: Stdout):
+    for count in [0, 1, 63]:
+        stdout.print(1 << count, -8 >> count, 255 >> count, ~count)
+    mut items = [3, 1, 2]
+    shared = items
+    items.sort()
+    stdout.print(items, shared)
+    items.sort(key=n => -n)
+    stdout.print(items, shared)
+    mut words = ["pear", "fig", "a word long enough to be held in a block"]
+    words.sort(key=word => len(word))
+    stdout.print(words)
+    words.sort()
+    stdout.print(words)
+    mut bag = Bag(numbers=[2, 1])
+    bag.numbers.sort()
+    stdout.print(bag)
+    stdout.print(name(True), name(False))
+    mut random = Random(7)
+    stdout.print(random.choice([1, 2, 3, 4]), random.choice(["a", "b", "a string long enough to be a block"]), random.choice([1.5, 2.5]))
+    stdout.print(random.choice([(1, "one"), (2, "two")]))
+"#,
+    )
+}
+
+#[test]
+fn lists_keep_value_semantics_as_pinned() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    same_as_pinned(
+        "sharing",
+        r"def changed(items: list[int]) -> list[int]:
+    mut copy = items
+    copy[0] = 99
+    return copy
+
+def grown(ref items: list[int]):
+    items.append(7)
+    items[0] = 5
+
+def same(items: list[int]) -> list[int]:
+    return items
+
+def show(items: list[int], stdout: Stdout):
+    mut at = 0
+    while at < len(items):
+        stdout.print(items[at])
+        at += 1
+
+def main(stdout: Stdout):
+    a = [1, 2, 3]
+    b = changed(a)
+    show(a, stdout)
+    show(b, stdout)
+    mut c = [10, 20]
+    d = c
+    c[1] = 21
+    c.append(30)
+    show(c, stdout)
+    show(d, stdout)
+    mut e = [1]
+    f = e
+    grown(ref e)
+    show(e, stdout)
+    show(f, stdout)
+    mut g = same(c)
+    g[0] = -1
+    show(c, stdout)
+    show(g, stdout)
+    stdout.print(c[-1], c[-3], [i * i for i in range(4)][2])
+    mut h = [1, 2]
+    for _ in range(3):
+        k = h
+        h.append(len(k))
+        stdout.print(len(k), len(h))
+",
+    )
+}
+
+/// Fixed-size arrays: a copy is a copy of every item, changing an item or what it holds changes
+/// only that copy, and items are read and written by position, from the end too. Strings, lists,
+/// structs and optionals as items; an array in a struct, in a list and in an array; one passed by
+/// `ref`, looped over by `ref`, compared, searched and made a list.
+const ARRAYS: &str = r#"struct Named:
+    label = ""
+    tags: array[str, 3] = ["a", "b", "c"]
+    lists: array[list[int], 2] = [[], [1]]
+
+struct Holder:
+    slots: array[dict[str, int], 2] = [{}, {}]
+
+def make(first: str) -> array[str, 3]:
+    return [first, first + "!", first + "?"]
+
+def bump(ref values: array[float, 4]):
+    for ref value in values:
+        value += 0.5
+
+def grow(ref items: list[int]):
+    items.append(9)
+
+def main(stdout: Stdout):
+    mut words = make("hi")
+    copied = words
+    words[0] = "changed"
+    words[-1] = "last"
+    stdout.print(words, copied, words == copied, "hi!" in words, "nope" not in words, len(words))
+    stdout.print(f"{words} and {copied[1]}", str(copied))
+
+    mut floats = array[float, 4]()
+    bump(ref floats)
+    floats[2] = 3.25
+    stdout.print(floats, sum(floats), max(floats), sorted(floats), list(floats) + [1.0])
+
+    mut named = Named(label="x")
+    other = named
+    named.tags[1] += "x"
+    named.lists[0].append(5)
+    grow(ref named.lists[1])
+    stdout.print(named, other)
+
+    mut items = [Named(label="one"), Named(label="two")]
+    more = items
+    items[1].tags[0] = "zero"
+    stdout.print(items[1].tags, more[1].tags)
+
+    mut grid = array[array[int, 3], 2]()
+    mut row = grid[1]
+    row[2] = 7
+    grid[1] = row
+    grid[0][1] = 4
+    stdout.print(grid, [sum(each) for each in grid])
+
+    mut holder = Holder()
+    kept = holder
+    holder.slots[1]["k"] = 3
+    stdout.print(holder.slots, kept.slots)
+
+    mut maybe: array[str?, 3] = [None, "a", None]
+    before = maybe
+    maybe[1] = "there"
+    stdout.print(maybe, before, maybe[0] is None)
+
+    mut texts: array[str, 2] = ["p", "q"]
+    keep = texts
+    for ref text in texts:
+        text += "!"
+    stdout.print(texts, keep)
+"#;
+
+#[test]
+fn arrays_keep_value_semantics_as_pinned() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    same_as_expected_in_both_builds("arrays", ARRAYS)
+}
+
+/// An array too big to keep in place is held as a list, which nothing in the program can tell:
+/// here one of ints, one of strings and one in a struct. One just small enough is in place.
+#[test]
+fn a_big_array_behaves_as_a_small_one() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    same_as_expected_in_both_builds(
+        "big_arrays",
+        "struct Big:
+    values = array[int, 10000]()
+
+def fill(ref values: array[int, 10000]):
+    for index in range(10000):
+        values[index] = index * 3
+
+def main(stdout: Stdout):
+    mut big = array[int, 10000]()
+    fill(ref big)
+    copy = big
+    big[0] = -1
+    big[-1] = 99
+    stdout.print(sum(big), sum(copy), len(big), big[9998], copy[0], big == copy)
+    mut holder = Big()
+    holder.values[5] = 5
+    stdout.print(sum(holder.values), holder.values[5], holder.values[6])
+    names = array[str, 5000]()
+    mut more = names
+    more[4999] = \"end\"
+    stdout.print(names[4999] == \"\", more[-1])
+    mut in_place = array[int, 8192]()
+    in_place[8191] = 1
+    mut other = in_place
+    other[0] = 2
+    stdout.print(sum(in_place), sum(other), in_place == other)
+",
+    )
+}
+
+/// Changing an item in place is only safe once the list is alone: another copy of the list
+/// mustn't see it, however the item's own count reads.
+#[test]
+fn changing_an_item_doesnt_show_through_a_copy() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    same_as_pinned(
+        "items",
+        r"struct Packet:
+    id: int
+    data: list[int]
+
+struct Holder:
+    packets: list[Packet]
+
+def bump(ref holder: Holder, at: int):
+    holder.packets[at].id = holder.packets[at].id + 1
+    holder.packets[at].data[0] = 50
+
+def main(stdout: Stdout):
+    a = Packet(id=1, data=[1, 2])
+    mut one = [a, Packet(id=2, data=[3])]
+    two = one
+    one[0].id = 10
+    stdout.print(one[0].id, two[0].id, a.id)
+    mut holder = Holder(packets=one)
+    keep = holder
+    bump(ref holder, 1)
+    stdout.print(holder.packets[1].id, keep.packets[1].id, one[1].id, two[1].id)
+    stdout.print(holder.packets[1].data[0], keep.packets[1].data[0], two[1].data[0])
+    mut list_only = two
+    shown = list_only[0]
+    list_only[0].id = 77
+    stdout.print(shown.id, list_only[0].id, two[0].id)
+    holder.packets.append(a)
+    holder.packets[2].id = 5
+    stdout.print(len(holder.packets), len(keep.packets), holder.packets[2].id, a.id)
+    mut kept = holder
+    copied = kept
+    kept.packets.append(a)
+    stdout.print(len(kept.packets), len(copied.packets))
+    mut nested = kept
+    other = nested
+    nested.packets[0].data[1] = 123
+    stdout.print(nested.packets[0].data[1], other.packets[0].data[1], kept.packets[0].data[1])
+    mut walked = [1, 2, 3]
+    before = walked
+    for ref item in walked:
+        item = item * 2
+    stdout.print(walked[0], walked[2], before[0], before[2])
+    mut grows = [1, 2]
+    grows_before = grows
+    for item in grows_before:
+        grows[0] = item + 10
+        grows[1] = 40
+    stdout.print(grows[0], grows[1])
+    mut points = [Packet(id=1, data=[1]), Packet(id=2, data=[2])]
+    seen = points
+    for ref point in points:
+        point.id = point.id + 1
+    stdout.print(points[0].id, points[1].id, seen[0].id, seen[1].id)
+",
+    )
+}
+
+/// The same through a copy of something holding the dict or list: a struct's dict field, a dict of
+/// dicts, a list of dicts and a dict of lists. A list's item holding a list is made alone, as a list
+/// item is, before it's taken out; it wasn't, which let go of the other list's.
+#[test]
+fn nested_items_changed_through_a_copy_leave_the_original_be() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let expected = "60 30\n20 50\nUnit(hp=1, tags=[1, 2, 3]) Unit(hp=2, tags=[4, 5]) Unit(hp=3, tags=[6]) Unit(hp=4, tags=[7, 8, 9, 10])\n";
+    for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
+        let (out, err, code) = both_built_unpinned("nested_through_copy", NESTED_THROUGH_COPY, how)?;
+        assert_eq!((out.as_str(), code), (expected, Some(0)), "{how:?}: {err}");
+    }
+    Ok(())
+}
+
+const NESTED_THROUGH_COPY: &str = r#"struct Unit:
+    hp: int
+    tags: list[int]
+
+struct Box:
+    units: dict[str, Unit]
+    n: int
+
+def in_field(given: Box, at: int) -> int:
+    mut b = given
+    b.units["a"].tags.append(at)
+    b.units["a"].hp += 1
+    return len(b.units["a"].tags) + b.units["a"].hp
+
+def in_dicts(given: dict[str, dict[str, Unit]], at: int) -> int:
+    mut dd = given
+    dd["x"]["a"].tags.append(at)
+    return len(dd["x"]["a"].tags)
+
+def in_list_of_dicts(given: list[dict[str, Unit]], at: int) -> int:
+    mut xs = given
+    xs[0]["a"].tags.append(at)
+    return len(xs[0]["a"].tags)
+
+def in_dict_of_lists(given: dict[str, list[Unit]], at: int) -> int:
+    mut d = given
+    d["a"][0].tags.append(at)
+    return len(d["a"][0].tags)
+
+def main(stdout: Stdout):
+    boxed = Box(units={"a": Unit(1, [1, 2, 3])}, n=0)
+    dicts = {"x": {"a": Unit(2, [4, 5])}}
+    lists_of = [{"a": Unit(3, [6])}]
+    of_lists = {"a": [Unit(4, [7, 8, 9, 10])]}
+    stdout.print(sum(in_field(boxed, x) for x in range(10)), sum(in_dicts(dicts, x) for x in range(10)))
+    stdout.print(sum(in_list_of_dicts(lists_of, x) for x in range(10)), sum(in_dict_of_lists(of_lists, x) for x in range(10)))
+    stdout.print(boxed.units["a"], dicts["x"]["a"], lists_of[0]["a"], of_lists["a"][0])
+"#;
+
+/// Closures kept where the runtime reads them, as a list's items and in a generator's block, come
+/// out as pinned: appended, read in a loop and by index, shared by a copy of the list, popped,
+/// replaced, and captured by a generator that calls one. A list of closures and a generator keeping
+/// one once didn't build natively, as the runtime couldn't hold them.
+#[test]
+fn closures_kept_in_lists_and_generators_match_what_was_pinned() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    same_as_expected_in_both_builds(
+        "closures_kept",
+        r#"def add(x: int) -> int:
+    return x + 1
+
+def mul(x: int) -> int:
+    return x * 2
+
+def made(k: int) -> (int) -> int:
+    def plus(x: int) -> int:
+        return x + k
+    return plus
+
+def counted(word: str) -> Iterator[int]:
+    def size(x: int) -> int:
+        return x + len(word)
+    for n in range(3):
+        yield size(n)
+
+def apply_each(change: (int) -> int, limit: int) -> Iterator[int]:
+    for n in range(limit):
+        yield change(n)
+
+def main(stdout: Stdout):
+    mut fs: list[(int) -> int] = []
+    fs.append(add)
+    fs.append(mul)
+    name = "a string long enough to live in a block"
+    def named(x: int) -> int:
+        return x + len(name)
+    fs.append(named)
+    for k in range(3):
+        fs.append(made(k))
+    for f in fs:
+        stdout.print(f(3))
+    stdout.print(fs[2](0), len(fs))
+    copied = fs
+    fs.append(add)
+    stdout.print(len(copied), len(fs))
+    last = fs.pop()
+    if last is not None:
+        stdout.print(last(10))
+    fs[0] = mul
+    stdout.print(fs[0](5), copied[0](5))
+    stdout.print(list(counted("xy")))
+    held = apply_each(named, limit=3)
+    stdout.print("made")
+    stdout.print(list(held))
+"#,
+    )
+}
+
+/// `list`, `sorted`, `set`, `min` and `max` of a type with an `iter` of its own take what it
+/// gives, as a `for` loop does: the program's own type, and the standard library's, which write
+/// themselves with `list(self)`.
+#[test]
+fn what_takes_every_item_takes_a_types_own_iter_as_pinned() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    same_as_pinned(
+        "own_iter_items",
+        r"from std.collections import Deque, SortedSet
+
+struct Countdown:
+    start: int
+
+    def iter(self) -> Iterator[int]:
+        mut at = self.start
+        while at > 0:
+            yield at
+            at -= 1
+
+def main(stdout: Stdout):
+    down = Countdown(start=4)
+    stdout.print(list(down), sorted(down), set(down) == {1, 2, 3, 4}, min(down), max(down))
+    stdout.print(list(Countdown(start=0)), str(Deque.of([1, 2, 3])), str(SortedSet.of([3, 1, 2])))
+",
+    )
+}
+
+/// A loop over a list read out of a variable's field, a field two deep, a list's item or a dict's
+/// value, with the variable given anew in the loop, walks the list it was given to the end. The
+/// list was borrowed from the variable, and the copy the loop walks stood for it without an owner,
+/// so giving the variable anew let go of the list while the loop still read it: a read of freed
+/// memory, which a plain runtime's table hid, and in two of these a segmentation fault (#2763). It
+/// prints what the reference evaluator prints, in a dev build, a release one and one checking
+/// proofs, with nothing left; CI's sanitizer job runs it against the instrumented runtime too.
+#[test]
+fn a_loop_walks_the_list_it_was_given_when_its_variable_is_given_anew() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let (name, source) =
+        ("loop_over_a_place_given_anew", include_str!("../fixtures/loop_over_a_place_given_anew.fen"));
+    prints_built_checking_proofs_too(
+        name,
+        source,
+        include_str!("../fixtures/loop_over_a_place_given_anew.out"),
+    )?;
+    assert!(counts_of(name, source)?.ends_with(" live 0"), "{name}");
+    Ok(())
+}
+
+#[test]
+fn what_a_field_or_an_items_field_holds_changes_without_being_copied() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let counts = counts_of(
+        "field",
+        "struct Counter:\n    counts: dict[int, int]\n\n    def bump(ref self, key: int):\n        self.counts[key] = (self.counts.get(key) else 0) + 1\n\ndef main(stdout: Stdout):\n    mut counter = Counter(counts={})\n    for i in range(1000):\n        counter.bump(i % 64)\n    stdout.print(counter.counts[0])\n",
+    )?;
+    assert!(counts.starts_with("copies 0 "), "{counts}");
+    let counts = counts_of(
+        "items",
+        "struct Var:\n    value: int\n    links: list[int]\n\nstruct Holder:\n    vars: list[Var]\n\n    def add(ref self, value: int):\n        self.vars.append(Var(value=value, links=[]))\n\n    def link(ref self, at: int, other: int):\n        self.vars[at].links.append(other)\n\ndef main(stdout: Stdout):\n    mut holder = Holder(vars=[])\n    for i in range(100):\n        holder.add(i)\n    for i in range(1000):\n        holder.link(i % 100, other=i)\n    stdout.print(len(holder.vars[5].links))\n",
+    )?;
+    assert!(counts.starts_with("copies 0 "), "{counts}");
+    // A method written in Fennec changing a field: `self.inner.add(x)` and std's `extend`.
+    let counts = counts_of(
+        "methods",
+        "struct Inner:\n    items: list[int]\n\n    def add(ref self, item: int):\n        self.items.append(item)\n\nstruct Outer:\n    inner: Inner\n    items: list[int]\n\n    def push(ref self, item: int):\n        self.inner.add(item)\n\n    def grow(ref self, more: list[int]):\n        self.items.extend(more)\n\ndef main(stdout: Stdout):\n    mut outer = Outer(inner=Inner(items=[]), items=[])\n    for i in range(100):\n        outer.push(i)\n    for i in range(100):\n        outer.grow([i])\n    stdout.print(len(outer.inner.items), len(outer.items))\n",
+    )?;
+    assert!(counts.starts_with("copies 0 "), "{counts}");
+    Ok(())
+}
+
+/// A copy that's the last thing done with its source takes the source's owner over, so a
+/// list made by a comprehension and then changed isn't copied. A source read again still
+/// keeps its own value.
+#[test]
+fn the_last_copy_of_a_list_takes_it_over() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let counts = counts_of(
+        "last_copy",
+        "def main(stdout: Stdout):\n    mut marks = [0 for _ in range(1000)]\n    for i in range(1000):\n        marks[i] = i\n    stdout.print(marks[999])\n",
+    )?;
+    assert!(counts.starts_with("copies 0 "), "{counts}");
+    same_as_pinned(
+        "copies_kept",
+        "def main(stdout: Stdout):\n    mut a = [1, 2, 3]\n    mut b = a\n    b[0] = 9\n    stdout.print(a, b)\n    mut c = [0 for _ in range(3)]\n    d = c\n    c[1] = 5\n    stdout.print(c, d)\n    mut keep: list[list[int]] = []\n    for i in range(3):\n        row = [i, i]\n        mut held = row\n        held[0] = 7\n        keep.append(held)\n        keep.append(row)\n    stdout.print(keep)\n",
+    )
+}
+
+/// A list parameter whose length nothing in its function changes has its length read at the
+/// start, and every check against it uses that, so LLVM can check an index that doesn't change in
+/// a loop once: read after a `continue`, stored into through `ref`, counted from the end, and
+/// measured with `len` (`kept_lengths`). Lists given by `ref` and changed in the loop that reads
+/// them, every way a function can change a list's length, keep nothing (`kept_lengths_changed`).
+/// Dev and release, plain and checking proofs, which check each kept length against the list's
+/// own, each prints what the reference evaluator prints.
+#[test]
+fn a_kept_length_is_the_lists_own_however_the_list_is_used() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let programs = [
+        (
+            "kept_lengths",
+            include_str!("../fixtures/kept_lengths.fen"),
+            include_str!("../fixtures/kept_lengths.out"),
+        ),
+        (
+            "kept_lengths_changed",
+            include_str!("../fixtures/kept_lengths_changed.fen"),
+            include_str!("../fixtures/kept_lengths_changed.out"),
+        ),
+    ];
+    for ((name, source, wanted), proofs) in
+        programs.iter().flat_map(|program| [(program, "0"), (program, "1")])
+    {
+        for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
+            let dir = folder(name)?;
+            let (program, executable) = (dir.join(format!("{name}.fen")), dir.join(name));
+            std::fs::write(&program, source)?;
+            let built = crate::executables::fennec_command()
+                .arg("build")
+                .args(how)
+                .arg(&program)
+                .arg("-o")
+                .arg(&executable)
+                .env("FENNEC_HOME", &dir)
+                .env("FENNEC_CHECK_PROOFS", proofs)
+                .output_before(FENNEC_DEADLINE)?;
+            assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+            let ran = Command::new(&executable).output_within()?;
+            std::fs::remove_dir_all(&dir)?;
+            assert_eq!(
+                String::from_utf8_lossy(&ran.stdout),
+                *wanted,
+                "{name} {how:?}, proofs {proofs}: {}",
+                String::from_utf8_lossy(&ran.stderr)
+            );
+        }
+    }
+    Ok(())
+}
+
+/// An index checked once stays inside its list until something shortens or replaces the
+/// list, or writes the index: a pop, a method popping or replacing a field, a new list, and
+/// negative indexes are each checked again, and the last read fails.
+#[test]
+fn an_index_is_checked_again_once_its_list_changes() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let source = r"struct Bag:
+    items: list[int]
+
+    def drop_last(ref self):
+        self.items.pop()
+
+    def swap_in(ref self):
+        self.items = [7]
+
+def main(stdout: Stdout):
+    mut xs = [1, 2, 3]
+    mut at = -1
+    stdout.print(xs[at], xs[at])
+    _ = xs.pop()
+    stdout.print(xs[at])
+    mut bag = Bag(items=[1, 2, 3])
+    at = 2
+    stdout.print(bag.items[at])
+    bag.items[at] = 9
+    bag.swap_in()
+    at = 0
+    stdout.print(bag.items[at])
+    bag.items = [4, 5, 6]
+    at = 2
+    stdout.print(bag.items[at])
+    bag.drop_last()
+    stdout.print(bag.items[at])
+";
+    for (name, how) in [("range", &["--llvm"][..]), ("range_release", &["--llvm", "--release"][..])] {
+        let (ours, wanted) = both_built(name, source, how)?;
+        assert_eq!(ours, wanted);
+    }
+    Ok(())
+}
+
+/// A `list[str]` given by `ref` to a function that only adds to it stays a list when the function
+/// giving it keeps none of its own lists as strings: one made by `split`, one it was given and
+/// hands on, and a field. Each such function counts for what it gives, even with nothing of its
+/// own left kept after the first round (#422).
+#[test]
+fn a_list_given_from_a_function_keeping_none_stays_a_list() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let source = r#"struct Sheet:
+    cells: list[str]
+
+def put(ref out: list[str], piece: str):
+    out.append(piece)
+
+def put_on(ref out: list[str], piece: str):
+    out.append(piece)
+
+def put_in(ref out: list[str], piece: str):
+    out.append(piece)
+
+# Its list is made by `split`, so nothing here is kept as a string.
+def split_and_put(line: str) -> list[str]:
+    mut cells = line.split(",")
+    put(ref cells, "c")
+    return cells
+
+# It only hands on the list it was given.
+def handed_on(ref out: list[str]):
+    put_on(ref out, "c")
+    put_on(ref out, "d")
+
+# It gives a field.
+def put_in_sheet(ref sheet: Sheet):
+    put_in(ref sheet.cells, "c")
+
+def main(stdout: Stdout):
+    stdout.print(split_and_put("a,b"))
+    mut given = ["a", "b"]
+    handed_on(ref given)
+    stdout.print(given)
+    mut sheet = Sheet(cells=["a"])
+    put_in_sheet(ref sheet)
+    stdout.print(sheet.cells)
+"#;
+    for (name, how) in
+        [("pieces_given", &["--llvm"][..]), ("pieces_given_release", &["--llvm", "--release"][..])]
+    {
+        let (ours, wanted) = both_built(name, source, how)?;
+        assert_eq!(ours, wanted);
+    }
+    Ok(())
+}
+
+/// A list of a union's values, whose members are generic or tuples, prints each value as itself,
+/// from a literal or from fields, in `print` and in an f-string.
+#[test]
+fn lists_of_unions_with_generic_members_print_their_values() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    same_as_expected_in_both_builds(
+        "union_lists",
+        r#"struct Box[T]:
+    value: T
+
+def main(stdout: Stdout):
+    words: Box[list[int] | str] = Box(value="kit")
+    lists: Box[list[int] | str] = Box(value=[1, 2])
+    stdout.print([words.value, lists.value])
+    stdout.print(f"{[words.value, lists.value]}")
+    both: list[list[int] | str] = ["a", [3]]
+    stdout.print(both)
+    pairs: list[(int, str) | bool] = [(1, "one"), True]
+    stdout.print(pairs)
+"#,
+    )
+}
+
+/// `list.insert` at the front, the middle and the end, of numbers and of strings, then past the
+/// end, which fails.
+#[test]
+fn a_list_insert_matches_what_was_pinned() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    same_as_pinned(
+        "list_insert",
+        "def main(stdout: Stdout):\n    mut ns = [2, 4]\n    ns.insert(0, 1)\n    ns.insert(2, 3)\n    ns.insert(4, 5)\n    mut words = [\"b\"]\n    words.insert(0, \"a\")\n    words.insert(2, \"c\")\n    stdout.print(ns, words)\n",
+    )?;
+    same_as_pinned(
+        "list_insert_past",
+        "def main(stdout: Stdout):\n    mut ns = [1]\n    ns.insert(3, 2)\n    stdout.print(ns)\n",
+    )
+}
+
+/// `list.insert` and `Buffer.insert` count a negative place from the end, as `[]`, `get`, `pop(at)`
+/// and `swap` do: `-1` goes before the last item. One before the front still fails, saying the
+/// place it was asked for (#2825). The oracle runs it the same, in
+/// `programs.rs`'s `a_negative_insert_counts_from_the_end`.
+#[test]
+fn a_negative_insert_counts_from_the_end() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
+        let (out, err, code) = both_built_unpinned("insert_from_end", INSERT_FROM_END, how)?;
+        assert_eq!(
+            (out.as_str(), code),
+            ("[1, 2, 3, 4, 5] [\"a\", \"b\", \"c\", \"d\"] [6, 7, 8, 9]\n", Some(1)),
+            "{how:?}: {err}"
+        );
+        assert!(err.contains("can't insert at -7 in a list of length 5"), "{how:?}: {err}");
+    }
+    Ok(())
+}
+
+const INSERT_FROM_END: &str = r#"def main(stdout: Stdout):
+    mut ns = [2, 4]
+    ns.insert(-1, 3)
+    ns.insert(-3, 1)
+    ns.insert(len(ns), 5)
+    mut words = ["b", "d"]
+    words.insert(-1, "c")
+    words.insert(-3, "a")
+    mut buffer = Buffer[int](capacity=2)
+    buffer.push(7)
+    buffer.push(9)
+    buffer.insert(-1, 8)
+    buffer.insert(-3, 6)
+    stdout.print(ns, words, buffer)
+    ns.insert(-7, 0)
+    stdout.print(ns)
+"#;
+
+/// `in`, `index` and `remove` on a list of strings find an item by its text, held in its header or
+/// in a block, with nothing made to compare: empty, 8, 23 and 24 bytes, long, and past ASCII.
+#[test]
+fn a_list_of_strings_finds_its_items_by_text_however_held() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    prints_in_both_builds(
+        "string_list_in",
+        include_str!("../fixtures/string_list_in.fen"),
+        "True True 0 False\nTrue True 1 False\nTrue True 2 False\nTrue True 3 False\nTrue True 4 False\n\
+         True True 5 False\nTrue True 6 False\nFalse False False False\n5 False False True\n",
+    )
+}
+
+/// A tuple of plainer items written or kept where one with optional items goes, as
+/// `(1, Parcel(name="x"))` where `(int, Parcel?)` goes: alone, in a list, in a list in a dict's
+/// value, in a list of lists, and a tuple kept in a name first. Each item becomes the optional it
+/// goes to, in both builds, with nothing left held.
+#[test]
+fn a_tuple_widens_to_its_optional_items_wherever_it_goes() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    prints_in_both_builds(
+        "tuples_widened",
+        r#"struct Parcel:
+    name: str
+
+def main(stdout: Stdout):
+    batch: dict[str, list[(int, Parcel?)]] = {"a": [(1, Parcel(name="x")), (2, None)]}
+    pairs: list[(int, Parcel?)] = [(3, Parcel(name="y"))]
+    one: (int, Parcel?) = (4, Parcel(name="z"))
+    nested: list[list[(str, int?)]] = [[("a", 1)], [("b", None)]]
+    numbers: dict[str, list[int?]] = {"n": [1]}
+    kept = (5, Parcel(name="w"))
+    widened: (int, Parcel?) = kept
+    stdout.print(batch, pairs, one)
+    stdout.print(nested, numbers, widened, kept)
+    return
+"#,
+        "{\"a\": [(1, Parcel(name=\"x\")), (2, None)]} [(3, Parcel(name=\"y\"))] (4, Parcel(name=\"z\"))\n\
+         [[(\"a\", 1)], [(\"b\", None)]] {\"n\": [1]} (5, Parcel(name=\"w\")) (5, Parcel(name=\"w\"))\n",
+    )
+}
+
+/// `items()` and `values()` gone through in order, with slots empty, at the start and the end,
+/// and everything an item can be, which the loop walks with no list made.
+const WALKING_A_MAP: &str = r#"from std.collections import Table
+
+struct Unit:
+    name: str
+    tags: list[int]
+
+struct Point:
+    x: int
+    y: float
+
+def total(numbers: Table[int]) -> int:
+    mut sum_of = 0
+    for id, number in numbers.items():
+        sum_of += number + numbers[id]
+    for number in numbers.values():
+        sum_of += number
+    return sum_of
+
+def named(units: Table[Unit]) -> str:
+    mut parts = []
+    for id, unit in units.items():
+        parts.append(f"{unit.name}:{len(unit.tags)}:{units[id].name}")
+    for unit in units.values():
+        parts.append(unit.name)
+    return ",".join(parts)
+
+def main(stdout: Stdout):
+    mut numbers = Table[int]()
+    ids = [numbers.add(n) for n in range(8)]
+    stdout.print(total(numbers))
+    _ = numbers.remove(ids[0])
+    _ = numbers.remove(ids[3])
+    _ = numbers.remove(ids[4])
+    _ = numbers.remove(ids[7])
+    stdout.print(total(numbers), len(numbers))
+    _ = numbers.add(100)
+    stdout.print(total(numbers), len(numbers))
+
+    mut units = Table[Unit]()
+    first = units.add(Unit("first", [1]))
+    _ = units.add(Unit("second is a much longer name than fits", [2, 3]))
+    last = units.add(Unit("é", []))
+    stdout.print(named(units))
+    _ = units.remove(first)
+    _ = units.remove(last)
+    stdout.print(named(units))
+
+    mut points = Table[Point]()
+    gone = points.add(Point(0, 0.5))
+    _ = points.add(Point(1, 1.5))
+    _ = points.add(Point(2, 2.5))
+    _ = points.remove(gone)
+    for id, point in points.items():
+        stdout.print(point.x, point.y, points[id].x)
+
+    mut words = Table[str]()
+    _ = words.add("a")
+    _ = words.add("a word too long to fit in a header")
+    for word in words.values():
+        stdout.print(word)
+
+    # Nothing in it, then nothing left in it.
+    mut empty = Table[int]()
+    for id, number in empty.items():
+        stdout.print(number)
+    only = empty.add(1)
+    _ = empty.remove(only)
+    for number in empty.values():
+        stdout.print(number)
+    stdout.print(total(empty))
+
+    # Inside another, and gone through more than once.
+    held = [1, 2]
+    for round in held:
+        for number in numbers.values():
+            for other in numbers.values():
+                if number == other and round == 2:
+                    stdout.print(number)
+    pairs = numbers.items()
+    for again in range(2):
+        for id, number in pairs:
+            stdout.print(again, number, numbers[id])
+    stdout.print(len(pairs))
+
+    # Changed after it's asked for and before it's gone through, which sees it as it was.
+    mut changing = Table[int]()
+    kept = [changing.add(n) for n in range(3)]
+    before = changing.items()
+    _ = changing.remove(kept[1])
+    for id, number in before:
+        stdout.print(number)
+    # Changed between rounds of an outer loop.
+    for round in range(3):
+        for number in changing.values():
+            stdout.print(round, number)
+        _ = changing.add(round * 100)
+"#;
+
+#[test]
+fn walking_a_map_says_what_a_list_of_its_items_would() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    same_as_pinned("walking_a_map", WALKING_A_MAP)
+}
+
+#[test]
+fn walking_a_map_makes_no_list() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let source = "from std.collections import Table\n\ndef main(stdout: Stdout):\n    mut numbers = Table[int]()\n    for n in range(1000):\n        _ = numbers.add(n)\n    mut found = 0\n    for round in range(100):\n        for id, number in numbers.items():\n            found += number\n        for number in numbers.values():\n            found += number\n    stdout.print(found)\n";
+    let counts = counts_of("walking_no_list", source)?;
+    assert!(count(&counts, "allocations") < Some(40), "{counts}");
+    Ok(())
+}
+
+/// `items += more` and `data += more` grow a list or bytes where they are, as `+=` on text does,
+/// for a local and through a `ref` parameter, and so do `items = items + a + b` and
+/// `data = data + more` written out: counted, not timed. Each copied the whole list or bytes into a
+/// new block every time, so four times the rounds did sixteen times the work. Only one nothing
+/// else holds grows where it is: a copy kept first, or another name for it, keeps what it had, and
+/// a list or bytes added to itself doubles, a list of lists too, its items each held twice.
+#[test]
+fn lists_and_bytes_added_to_grow_where_they_are() -> std::io::Result<()> {
+    const PUT: &str = "def put_items(ref out: list[int], more: list[int]):\n    out += more\n\ndef put_bytes(ref out: bytes, more: bytes):\n    out += more\n\n";
+    if !ready() {
+        return Ok(());
+    }
+    let counted = |rounds: usize| -> std::io::Result<(u64, u64)> {
+        let source = format!(
+            "{PUT}def main(stdout: Stdout):\n    items = [7, 8]\n    data = bytes([1, 2, 3])\n    mut listed: list[int] = []\n    mut written = bytes([])\n    mut by_ref: list[int] = []\n    mut bytes_by_ref = bytes([])\n    mut joined: list[int] = []\n    mut joined_bytes = bytes([])\n    for _ in range({rounds}):\n        listed += items\n        written += data\n        put_items(ref by_ref, items)\n        put_bytes(ref bytes_by_ref, data)\n        joined = joined + items + items\n        joined_bytes = joined_bytes + data\n    stdout.print(len(listed), len(written), len(by_ref), len(bytes_by_ref), len(joined), len(joined_bytes))\n    return\n"
+        );
+        let said = counts_of(&format!("lists_and_bytes_grown_{rounds}"), &source)?;
+        let number = |name: &str| count(&said, name).unwrap_or(u64::MAX);
+        Ok((number("allocations"), number("allocated_bytes")))
+    };
+    let (small, small_bytes) = counted(10_000)?;
+    let (big, big_bytes) = counted(40_000)?;
+    // A handful, whatever the count: each one's few regrowths.
+    assert!(small < 200 && big < 200, "{small} and {big} allocations");
+    // Four times the rounds, at most about four times the bytes, where copying each time made it
+    // sixteen times.
+    assert!(big_bytes < small_bytes * 6, "{small_bytes} bytes, then {big_bytes}");
+    prints_in_both_builds(
+        "lists_and_bytes_grown_kept",
+        &format!(
+            "{PUT}def main(stdout: Stdout):\n    mut items = [1, 2]\n    kept = items\n    items += [3]\n    put_items(ref items, [4])\n    items += items\n    mut data = bytes([1, 2])\n    kept_data = data\n    data += bytes([3])\n    put_bytes(ref data, bytes([4]))\n    data += data\n    mut empty: list[int] = []\n    empty += []\n    held = items\n    items = items + [5] + [6]\n    held_data = data\n    data = data + bytes([5])\n    stdout.print(items, kept, held, data, kept_data, held_data, empty)\n    mut doubled = [1, 2]\n    doubled = doubled + doubled\n    mut doubled_data = bytes([7])\n    doubled_data = doubled_data + doubled_data\n    mut rows = [[1], [2, 3]]\n    rows_before = rows\n    rows = rows + rows\n    rows[0].append(9)\n    mut alone_rows = [[4], [5]]\n    for _ in range(3):\n        alone_rows = alone_rows + alone_rows\n    stdout.print(doubled, doubled_data, rows, rows_before, len(alone_rows), alone_rows[7])\n    return\n"
+        ),
+        "[1, 2, 3, 4, 1, 2, 3, 4, 5, 6] [1, 2] [1, 2, 3, 4, 1, 2, 3, 4] bytes([1, 2, 3, 4, 1, 2, 3, 4, 5]) bytes([1, 2]) bytes([1, 2, 3, 4, 1, 2, 3, 4]) []\n[1, 2, 1, 2] bytes([7, 7]) [[1, 9], [2, 3], [1], [2, 3]] [[1], [2, 3]] 16 [5]\n",
+    )
+}
+
+/// A struct made with a list nothing reads again takes the list's owner over, so the list has
+/// one owner and changing it through the struct copies nothing: a list built just for a struct
+/// used to be copied, with its items, the first time anything changed it. A list that's read
+/// again, made with in a loop, or given to two fields keeps its own owner, so it's copied where
+/// it changes, as a copy has to be.
+#[test]
+fn a_struct_made_with_a_list_built_for_it_takes_it_over() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let dir = folder("made_with_a_list")?;
+    std::fs::write(dir.join("made_with_a_list.fen"), MADE_WITH_A_LIST)?;
+    std::fs::write(dir.join("list_built_for_it.fen"), LIST_BUILT_FOR_IT)?;
+    for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
+        let (printed, counts) = printed_and_counts(&dir, "made_with_a_list", how)?;
+        assert_eq!(printed, MADE_WITH_A_LIST_PRINTS, "{how:?}");
+        assert!(counts.ends_with(" live 0"), "{how:?}: {counts}");
+        let (printed, counts) = printed_and_counts(&dir, "list_built_for_it", how)?;
+        assert_eq!(printed, "95\n", "{how:?}");
+        assert!(counts.starts_with("copies 0 ") && counts.ends_with(" live 0"), "{how:?}: {counts}");
+    }
+    std::fs::remove_dir_all(&dir)?;
+    Ok(())
+}
+
+const MADE_WITH_A_LIST_PRINTS: &str = r"[1, 2, 9] [1, 2, 3]
+[[5, 0], [5, 10, 1], [5, 10, 11, 2]] [5, 10, 11, 12]
+[7, 8] [7] [7]
+[0, 1, 2, 3, 100] [4]
+";
+
+const MADE_WITH_A_LIST: &str = r"struct W:
+    es: list[int]
+    more: list[int]
+
+def build(n: int) -> W:
+    mut made = list[int]()
+    for i in range(n):
+        made.append(i)
+    return W(es=made, more=[n])
+
+def main(stdout: Stdout):
+    mut xs = [1, 2]
+    mut w = W(es=xs, more=[0])
+    xs.append(3)
+    w.es.append(9)
+    stdout.print(w.es, xs)
+    mut kept = list[W]()
+    mut ys = [5]
+    for round in range(3):
+        mut v = W(es=ys, more=[round])
+        v.es.append(round)
+        kept.append(v)
+        ys.append(10 + round)
+    stdout.print([k.es for k in kept], ys)
+    same = [7]
+    mut twice = W(es=same, more=same)
+    twice.es.append(8)
+    stdout.print(twice.es, twice.more, same)
+    mut b = build(4)
+    b.es.append(100)
+    stdout.print(b.es, b.more)
+    return
+";
+
+const LIST_BUILT_FOR_IT: &str = r#"struct E:
+    x: int
+    d: dict[str, int]
+
+struct W:
+    es: list[E]
+
+def bump(ref w: W):
+    for ref e in w.es:
+        e.x += 1
+    return
+
+def main(stdout: Stdout):
+    mut w = W(es=[E(x=i, d={"a": 1}) for i in range(10)])
+    for _ in range(5):
+        bump(ref w)
+    stdout.print(sum(e.x for e in w.es))
+    return
+"#;
+
+/// Slices of tuples, with what they hold kept by both, and `enumerate` of a string.
+#[test]
+fn tuple_slices_and_enumerated_text_match_what_was_pinned() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    same_as_pinned(
+        "tuple_slices",
+        r#"def main(stdout: Stdout):
+    numbers = (1, 2, 3)
+    stdout.print(numbers[1:], numbers[-2:-1], numbers[:2])
+    held = (1, "a string long enough to be held in a block", [1, 2], 2.5)
+    part = held[1:3]
+    stdout.print(part, held)
+    for at, letter in enumerate("héllo"):
+        stdout.print(at, letter)
+    stdout.print(enumerate("ab"))
+"#,
+    )
+}
+
+/// A list taken 8 items a turn into 8 totals, as a fixed-order float sum is, whose reads its
+/// `while at + 8 <= n` guard keeps in range without checks: the same totals, at every length
+/// round a multiple of 8, and a read past the end still stops the program.
+#[test]
+fn a_list_taken_eight_items_a_turn_matches_what_was_pinned() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    same_as_expected_in_both_builds(
+        "eight_a_turn",
+        r"def eights(items: list[float]) -> float:
+    n = len(items)
+    mut a0 = 0.0
+    mut a1 = 0.0
+    mut a2 = 0.0
+    mut a3 = 0.0
+    mut a4 = 0.0
+    mut a5 = 0.0
+    mut a6 = 0.0
+    mut a7 = 0.0
+    mut at = 0
+    while at + 8 <= n:
+        a0 += items[at]
+        a1 += items[at + 1]
+        a2 += items[at + 2]
+        a3 += items[at + 3]
+        a4 += items[at + 4]
+        a5 += items[at + 5]
+        a6 += items[at + 6]
+        a7 += items[at + 7]
+        at += 8
+    while at < n:
+        a0 += items[at]
+        at += 1
+    return ((a0 + a1) + (a2 + a3)) + ((a4 + a5) + (a6 + a7))
+
+def past(items: list[float]) -> float:
+    mut at = 0
+    mut total = 0.0
+    while at + 2 <= len(items):
+        total += items[at] + items[at + 2]
+        at += 2
+    return total
+
+def main(stdout: Stdout):
+    for length in [0, 1, 7, 8, 9, 15, 16, 17, 1000]:
+        xs = [float(i) * 0.1 + 1.0 / float(i + 3) for i in range(length)]
+        stdout.print(length, eights(xs))
+    stdout.print(past([1.0, 2.0, 3.0, 4.0]))
+",
+    )
+}
+
+/// Everything that holds, copies, compares or shows an enum in place, in every case.
+/// Types holding themselves through a list, which live in place: an enum and a struct, on their
+/// own and with others between. Moved, copied, changed, compared and printed.
+const THROUGH_LISTS: &str = r#"enum Json:
+    Null
+    Flag(value: bool)
+    Number(value: int)
+    Text(value: str)
+    Items(values: list[Json])
+    Fields(names: list[str], values: list[Json])
+
+struct Tree:
+    label: str
+    children: list[Tree]
+
+    def add(ref self, label: str):
+        self.children.append(Tree(label, []))
+
+struct Folder:
+    name: str
+    files: list[File]
+
+struct File:
+    name: str
+    inside: Holder
+
+struct Holder:
+    size: int
+    folders: list[Folder]
+
+enum Expr:
+    Number(value: int)
+    Add(parts: list[Expr])
+    Named(name: str, value: Wrapped)
+
+struct Wrapped:
+    parts: list[Expr]
+
+def printed(value: Json) -> str:
+    match value:
+        case .Null:
+            return "null"
+        case .Flag(flag):
+            return "true" if flag else "false"
+        case .Number(number):
+            return str(number)
+        case .Text(text):
+            return f"'{text}'"
+        case .Items(values):
+            return ",".join([printed(item) for item in values])
+        case .Fields(names, values):
+            mut parts = []
+            for at, name in enumerate(names):
+                parts.append(f"{name}={printed(values[at])}")
+            return ";".join(parts)
+
+def document(depth: int) -> Json:
+    if depth == 0:
+        return .Number(7)
+    return .Fields(
+        ["a much longer name than fits in a header", "b"],
+        [Json.Items([document(depth - 1), Json.Null, Json.Flag(True)]), Json.Text("é")],
+    )
+
+def count(tree: Tree) -> int:
+    mut total = 1
+    for child in tree.children:
+        total += count(child)
+    return total
+
+def deep(depth: int) -> Tree:
+    mut tree = Tree("leaf", [])
+    for at in range(depth):
+        tree = Tree("node", [tree])
+    return tree
+
+def depth_of(tree: Tree) -> int:
+    mut held = tree
+    mut seen = 0
+    while len(held.children) > 0:
+        held = held.children[0]
+        seen += 1
+    return seen
+
+def total(expr: Expr) -> int:
+    match expr:
+        case .Number(value):
+            return value
+        case .Add(parts):
+            return sum(total(part) for part in parts)
+        case .Named(name, value):
+            return len(name) + sum(total(part) for part in value.parts)
+
+def changed(value: Json) -> Json:
+    match value:
+        case .Items(values):
+            mut more = values
+            more.append(Json.Null)
+            return .Items(more)
+        case _:
+            return value
+
+def main(stdout: Stdout):
+    made = document(3)
+    stdout.print(printed(made))
+    held = made
+    other = changed(made)
+    stdout.print(printed(held) == printed(made), len(printed(other)))
+    stdout.print(len(printed(changed(.Items([made, made])))))
+    stdout.print(made == held, made == .Null, Json.Number(1) == .Number(1))
+    stdout.print(Json.Text("a") == .Text("a"), Json.Items([Json.Null]) == .Items([Json.Null]))
+
+    mut items = [Json.Null, Json.Text("in a list"), Json.Items([Json.Number(1)])]
+    copied = items
+    items.append(document(1))
+    items[0] = .Text("replaced")
+    last = items.pop() else return
+    stdout.print(len(items), len(copied), printed(items[0]), printed(copied[0]), printed(last))
+    stdout.print(items)
+
+    mut tree = Tree("root", [])
+    tree.add("left")
+    tree.add("right")
+    tree.children[0].add("under")
+    kept = tree
+    tree.children[1].add("more")
+    tree.children[1].children[0].add("deeper")
+    stdout.print(count(tree), count(kept), tree.children[1].children[0].children[0].label)
+    stdout.print(tree == kept, len(kept.children[1].children))
+    stdout.print(depth_of(deep(20000)))
+
+    root = Folder("root", [File("f", Holder(1, [Folder("sub", [File("g", Holder(2, []))])]))])
+    stdout.print(root.files[0].inside.folders[0].files[0].inside.size, root.files[0].name)
+
+    expr = Expr.Add([Expr.Number(1), Expr.Named("two", Wrapped([Expr.Number(2)])), Expr.Add([])])
+    stdout.print(total(expr))
+"#;
+
+#[test]
+fn types_holding_themselves_through_a_list_match_what_was_pinned() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    same_as_pinned("through_lists", THROUGH_LISTS)
+}
+
+/// A recursive enum holding lists of strings and numbers is made and freed by generated code,
+/// which lets go of each list as its block goes: built, read, copied and changed apart from the
+/// tree, and dropped over and over, in a dev build and with `--release`.
+#[test]
+fn native_blocks_hold_lists() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
+        let (out, err, code) = both_built_unpinned("native_lists", WORD_TREES, how)?;
+        assert_eq!((out.as_str(), code), ("14519248 2833\n", Some(0)), "{how:?}: {err}");
+    }
+    Ok(())
+}
+
+const WORD_TREES: &str = r#"enum Doc:
+    Words(names: list[str], counts: list[int])
+    Pair(left: Doc, right: Doc, title: str)
+    Empty
+
+def build(depth: int, tag: int) -> Doc:
+    if depth == 0:
+        if tag % 4 == 0: return .Empty
+        mut names = []
+        mut counts = []
+        for n in range(tag % 5 + 1):
+            names.append(f"word {tag} {n} long enough to sit in a block of its own")
+            counts.append(n * tag)
+        return .Words(names=names, counts=counts)
+    return .Pair(left=build(depth - 1, tag=tag * 2), right=build(depth - 1, tag=tag * 2 + 1), title=f"t{tag}")
+
+def size(doc: Doc) -> int:
+    match doc:
+        case .Words(names, counts):
+            mut more = names
+            more.append("x")
+            return sum(len(name) for name in more) + sum(counts) + len(names)
+        case .Pair(left, right, title):
+            return size(left) + size(right) + len(title)
+        case .Empty:
+            return 1
+
+def main(stdout: Stdout):
+    rounds = 3
+    total = sum(size(build(10, tag=n)) for n in range(rounds))
+    kept = build(3, tag=7)
+    stdout.print(total, size(kept))
+"#;
+
+/// A generic function holding a `Buffer[T]` or an `array[T, N]`, or giving one back, has its copy
+/// made with `T` filled in. It kept `T` in them, so the copy wasn't lowered and the program didn't
+/// build, though `fennec check` passed and the reference evaluator ran it (#1897).
+#[test]
+fn a_generic_holding_a_buffer_or_an_array_builds_natively() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    prints_in_both_builds(
+        "generic_buffers_and_arrays",
+        r#"def first_two[T](items: list[T]) -> array[T, 2]:
+    held: array[T, 2] = [items[0], items[1]]
+    return held
+
+def gathered[T](items: list[T]) -> int:
+    mut held = Buffer[T]()
+    for item in items:
+        held.push(item)
+    return len(held)
+
+def main(stdout: Stdout):
+    pair = first_two([3, 4])
+    stdout.print(pair[0] + pair[1])
+    words = first_two(["first, a text long enough for a block", "second"])
+    stdout.print(words[1], words[0])
+    stdout.print(gathered(["a", "b", "c"]), gathered([1.5]))
+"#,
+        "7\nsecond first, a text long enough for a block\n3 1\n",
+    )
+}
+
+/// `list.pop()` gives `None` once the list is empty, and the item as an optional before then:
+/// for numbers, text and structs, from a name, a field, an item of a list, and an item picked
+/// by a call, which is read once.
+#[test]
+fn popping_an_empty_list_gives_none() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    same_as_pinned(
+        "pop_or_none",
+        r#"struct Unit:
+    name: str
+
+struct Squad:
+    units: list[Unit]
+    rows: list[list[int]]
+
+def picked(at: int) -> int:
+    return at % 2
+
+def drained(ref items: list[str]) -> int:
+    mut count = 0
+    while True:
+        item = items.pop() else break
+        count += len(item)
+    return count
+
+def main(stdout: Stdout):
+    mut numbers = [1, 2]
+    stdout.print(numbers.pop(), numbers.pop(), numbers.pop(), numbers)
+    mut words = ["a long word that isn't held inline", "fox"]
+    stdout.print(drained(ref words), words, words.pop() else "none")
+    mut squad = Squad(units=[Unit(name="ash")], rows=[[1], [2, 3]])
+    first = squad.units.pop()
+    stdout.print(first.name if first is not None else "none", squad.units.pop() is None)
+    stdout.print(squad.rows[1].pop(), squad.rows[picked(1)].pop(), squad.rows[picked(1)].pop())
+    _ = squad.rows[0].pop()
+    _ = squad.rows[0].pop()
+    stdout.print(squad.rows)
+"#,
+    )
+}
+
+/// A list made empty and then filled is not empty bytes: `bytes(...)` of it gives every item,
+/// whichever way it was filled. Each form makes the list with `[]` or `list[int]()` and then
+/// fills it, as a comprehension's lowering does, which once had a list "written once as `[]`"
+/// taken for `bytes([])`, and HMAC keys came out empty.
+#[test]
+fn bytes_of_a_list_filled_after_it_was_made_empty_holds_its_items() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let printed = printed_by(
+        "bytes_filled",
+        r"def filled(ref items: list[int]):
+    items.append(9)
+    items.append(8)
+
+def main(stdout: Stdout):
+    comprehension = bytes([11 for _ in range(3)])
+    mut looped = list[int]()
+    for n in range(4):
+        looped.append(n)
+    mut extended: list[int] = []
+    extended.extend([5, 6])
+    mut by_ref: list[int] = []
+    filled(ref by_ref)
+    mut added: list[int] = []
+    added = added + [7]
+    stdout.print(list(comprehension), list(bytes(looped)), list(bytes(extended)), list(bytes(by_ref)), list(bytes(added)), list(bytes([])))
+",
+    )?;
+    assert_eq!(printed, "[11, 11, 11] [0, 1, 2, 3] [5, 6] [9, 8] [7] []\n");
+    Ok(())
+}
+
+/// Items given where a list of something wider goes, each made to fit.
+#[test]
+fn numbers_and_strings_go_in_lists_of_optionals() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    same_as_pinned(
+        "optional_items",
+        r#"struct Holder:
+    values: list[int?]
+
+def counted(values: list[int?]) -> int:
+    mut found = 0
+    for value in values:
+        if value is not None:
+            found += value
+    return found
+
+def made() -> list[str?]:
+    return ["given back", None]
+
+def main(stdout: Stdout):
+    mut numbers: list[int?] = [1, 2]
+    numbers.append(3)
+    numbers.append(None)
+    numbers.insert(0, 4)
+    numbers[1] = 5
+    stdout.print(numbers, counted(numbers), counted([6, None, 7]), counted([8, 9]))
+    mut gaps: list[int?] = []
+    gaps.append(1)
+    gaps.append(None)
+    gaps.insert(0, 2)
+    gaps[1] = None
+    stdout.print(gaps, counted(gaps))
+    mut words: list[str?] = ["a", "é"]
+    words.append("b")
+    words.insert(1, "a word too long to fit in a header")
+    stdout.print(words, made())
+    mut floats: list[float?] = [1.5]
+    floats.append(2.5)
+    stdout.print(floats)
+    holder = Holder([8, None])
+    stdout.print(holder.values)
+"#,
+    )
+}
+
+/// A value of a union like `int | str`, read from a field or a list's item, prints and formats as
+/// itself, a string member unquoted: by `print`, `str` and an f-string.
+/// Inside a list it's shown quoted, as any string in a list is.
+#[test]
+fn a_unions_value_from_a_field_or_an_item_prints_as_itself() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    same_as_expected_in_both_builds(
+        "union_text",
+        r#"struct Box[T]:
+    value: T
+
+def main(stdout: Stdout):
+    held: int | str = "ash"
+    boxed: Box[int | str] = Box(value="ash")
+    items: list[int | str] = ["ash", 1]
+    stdout.print(held, boxed.value, items[0], items[1], items)
+    stdout.print(f"{boxed.value} {items[0]}", str(items[0]), len(str(boxed.value)))
+    numbers: Box[int | str] = Box(value=3)
+    floats: Box[float | str] = Box(value=1.5)
+    flags: list[bool | str] = [True, "no"]
+    lists: Box[list[int] | str] = Box(value=[1, 2])
+    stdout.print(numbers.value, floats.value, flags[0], flags[1], lists.value, flags)
+    stdout.print(f"{numbers.value}|{floats.value}|{flags[1]}|{lists.value}", str(lists.value))
+"#,
+    )
+}
+
+#[test]
+fn optional_strings_in_lists_match_what_was_pinned() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    same_as_pinned(
+        "optional_strings_in_lists",
+        r#"def first(words: list[str]) -> str?:
+    if len(words) > 0:
+        return words[0]
+    return None
+
+def main(stdout: Stdout):
+    mut found = []
+    found.append(first(["short"]))
+    found.append(first([]))
+    found.append(first(["a string long enough that it has a block of its own"]))
+    stdout.print(found, len(found))
+    for item in found:
+        stdout.print(item else "missing")
+"#,
+    )
+}

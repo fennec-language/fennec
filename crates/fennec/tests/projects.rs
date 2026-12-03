@@ -187,7 +187,8 @@ fn kit_toml_says_what_is_wrong_with_a_dependency() {
     assert_eq!(message("tools = { path = \"../tools\", git = \"x\" }"), "`tools` has both `git` and `path`");
     assert_eq!(message("tools = { place = \"../tools\" }"), "a dependency has no key called `place`");
     assert_eq!(message("fennec = \"0.4.2\""), "the Fennec a kit builds with isn't a dependency");
-    assert_eq!(message("tools = { path = \"../tools\" "), "`tools` should be a table in braces");
+    assert_eq!(message("tools = { path = \"../tools\" "), "`tools`'s braces don't close on its line");
+    assert_eq!(message("tools = 5"), "`tools` should be a table in braces");
     assert_eq!(
         message("lasers = \"1.0.0\""),
         "`lasers` asks for a version from the Den, which isn't built yet"
@@ -196,6 +197,118 @@ fn kit_toml_says_what_is_wrong_with_a_dependency() {
     assert_eq!(
         message("tools = { path = \"../tools\" }\ntools = { path = \"../other\" }"),
         "`tools` is listed twice"
+    );
+}
+
+/// What kit.toml with `tail` after its own keys is told, each message with its help: nothing, if it
+/// reads.
+fn told(tail: &str) -> Vec<(String, String)> {
+    let text = format!("name = \"arena\"\nversion = \"0.1.0\"\nfennec = \"0.0.1\"\n{tail}");
+    let errors = fennec_kit::Manifest::parse(&text).err().unwrap_or_default();
+    errors.into_iter().map(|error| (error.message, error.help.unwrap_or_default())).collect()
+}
+
+/// The one message kit.toml with `tail` after its own keys is told, with its help.
+fn told_once(tail: &str) -> (String, String) {
+    let found = told(tail);
+    assert_eq!(found.len(), 1, "{tail}: {found:?}");
+    found.into_iter().next().unwrap_or_default()
+}
+
+/// A line in the wrong place in kit.toml is told where it goes, not that it asks the Den for a
+/// version: one of kit.toml's own keys below `[dependencies]`, where anything added at the end of
+/// the file lands; a dependency broken over lines, once, with its other lines let be; and a
+/// dependency's key on a line of its own.
+/// A `tag`, `branch`, `rev` or `version`, as Cargo and Go pin one, is told a dependency is pinned
+/// to a commit, and how to find it (#3004).
+#[test]
+fn kit_toml_says_where_a_line_in_the_wrong_place_goes() {
+    let commit = "3f9c2a1e7b4d3f9c2a1e7b4d3f9c2a1e7b4d3f9c";
+    let url = "https://git.example.com/physics";
+    for key in ["name", "version"] {
+        let (message, help) = told_once(&format!("[dependencies]\n{key} = \"0.2.0\"\n"));
+        assert_eq!(
+            message,
+            format!("`{key}` is one of kit.toml's own keys, so it goes above `[dependencies]`")
+        );
+        assert!(help.contains("move this one up"), "{help}");
+    }
+    let broken = [
+        format!("http = {{\n    git = \"{url}\",\n    commit = \"{commit}\"\n}}\n"),
+        format!("http = {{ git = \"{url}\",\n    commit = \"{commit}\" }}\n"),
+        format!("http = {{ git = \"{url}\",\n    commit = \"{commit}\",\n}}\n"),
+    ];
+    for lines in &broken {
+        let (message, help) = told_once(&format!("[dependencies]\n{lines}"));
+        assert_eq!(message, "`http`'s braces don't close on its line", "{lines}");
+        assert!(help.starts_with("a dependency is written on one line, however long"), "{help}");
+    }
+    // The lines after one broken over several are read again once it ends.
+    let after = told(&format!("[dependencies]\n{}lasers = \"1.0.0\"\n", broken[0]));
+    let messages: Vec<&str> = after.iter().map(|(message, _)| message.as_str()).collect();
+    assert_eq!(
+        messages,
+        [
+            "`http`'s braces don't close on its line",
+            "`lasers` asks for a version from the Den, which isn't built yet"
+        ]
+    );
+    assert_eq!(told_once("[package]\n").1, "the only table so far is `[dependencies]`");
+    let (message, help) = told_once(&format!("[dependencies]\ngit = \"{url}\"\n"));
+    assert_eq!(message, "`git` goes inside a dependency's braces, on the dependency's own line");
+    assert!(help.starts_with("a dependency is written on one line"), "{help}");
+    let pinned = |key: &str, given: &str| {
+        told_once(&format!("[dependencies]\nphysics = {{ git = \"{url}\", {key} = \"{given}\" }}\n"))
+    };
+    let (message, help) = pinned("tag", "v1.0");
+    assert_eq!(message, "a dependency is pinned to a commit, not a `tag`, which can move");
+    assert!(help.starts_with(&format!("`git ls-remote {url} v1.0` gives the commit it names now")), "{help}");
+    let (message, help) = pinned("branch", "main");
+    assert_eq!(message, "a dependency is pinned to a commit, not a `branch`, which can move");
+    assert!(help.starts_with(&format!("`git ls-remote {url} main`")), "{help}");
+    let (message, help) = pinned("rev", "3f9c2a1");
+    assert_eq!(message, "a dependency's commit is written `commit`, not `rev`");
+    assert!(help.contains("`git rev-parse 3f9c2a1`"), "{help}");
+    let (message, help) = pinned("version", "1.0.0");
+    assert_eq!(message, "a dependency is pinned to a commit, not a `version`");
+    assert!(help.starts_with(&format!("`git ls-remote --tags {url}` lists the kit's tags")), "{help}");
+}
+
+/// A `[dependencies.http]` table, as Cargo writes one, is told once, saying to write the dependency
+/// on one line under `[dependencies]`, with every line up to the next table let be: Cargo's
+/// `version` and `tag`, an array over lines, and a dependency TOML reads as the table's key (#3004).
+#[test]
+fn kit_toml_tells_a_cargo_table_once() {
+    let commit = "3f9c2a1e7b4d3f9c2a1e7b4d3f9c2a1e7b4d3f9c";
+    let url = "https://git.example.com/physics";
+    let (message, help) =
+        told_once(&format!("[dependencies.http]\ngit = \"{url}\"\ncommit = \"{commit}\"\n"));
+    assert_eq!(message, "kit.toml has no table `[dependencies.http]`");
+    assert!(
+        help.starts_with("a dependency is written on one line under `[dependencies]`: `http = {"),
+        "{help}"
+    );
+    // Whatever Cargo writes in the table is let be: the table's one message says what to do.
+    for lines in [
+        "version = \"1.0\"\n".to_owned(),
+        format!("git = \"{url}\"\ntag = \"v1.0\"\nfeatures = [\n    \"tls\",\n]\n"),
+        format!("git = \"{url}\"\ncommit = \"{commit}\"\n\nlasers = {{ path = \"../lasers\" }}\n"),
+    ] {
+        let (message, _) = told_once(&format!("[dependencies.http]\n{lines}"));
+        assert_eq!(message, "kit.toml has no table `[dependencies.http]`", "{lines}");
+    }
+    // Each table is told once, and a line after `[dependencies]` is read again.
+    let tables = told(
+        "[dependencies.http]\nversion = \"1.0\"\n[dependencies.json]\nversion = \"2.0\"\n[dependencies]\nlasers = \"1.0.0\"\n",
+    );
+    let messages: Vec<&str> = tables.iter().map(|(message, _)| message.as_str()).collect();
+    assert_eq!(
+        messages,
+        [
+            "kit.toml has no table `[dependencies.http]`",
+            "kit.toml has no table `[dependencies.json]`",
+            "`lasers` asks for a version from the Den, which isn't built yet"
+        ]
     );
 }
 

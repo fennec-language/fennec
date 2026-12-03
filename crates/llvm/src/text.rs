@@ -301,8 +301,14 @@ impl Emit<'_, '_, '_> {
                     let name = self.literal(&format!("{shown}("));
                     text = self.joined(&text, &name, false);
                 }
-                // An error's notes aren't shown with its fields.
-                let shown = layout.fields.iter().filter(|field| !fennec_rt::packed::hidden(&field.name));
+                // An error's notes aren't shown with its fields, nor are `_` ones.
+                let shown = layout.fields.iter().filter(|field| {
+                    if tuple {
+                        !fennec_rt::packed::hidden(&field.name)
+                    } else {
+                        fennec_rt::packed::shown(&field.name)
+                    }
+                });
                 for (at, field) in shown.enumerate() {
                     let field_kind = Kind::from_ty(self.module.layouts, field.ty)
                         .ok_or("a field this backend doesn't take yet")?;
@@ -352,28 +358,48 @@ impl Emit<'_, '_, '_> {
         }
     }
 
-    /// A failed comparison in an `assert`, saying what each side was. Nothing made for this is let
-    /// go of, since the program is ending. A value it has no text for leaves the failure to say
-    /// only that it failed.
-    /// Fails an `assert ... fails`, with what really happened as its help.
+    /// Fails an `assert ... fails`, with what really happened as its help. A block made for that
+    /// text is let go of once the runtime has its words: a failed `assert` ends only its task in a
+    /// program that launches others, which go on, and under a lock the block is in the lock's table.
     pub(crate) fn assert_said(&mut self, happened: &Operand, span: Span) -> Result<(), String> {
         let (value, kind) = self.operand(happened)?;
-        let happened =
-            if kind == Kind::Str && self.headers() { self.owned_text_block(&value) } else { value };
+        let made = kind == Kind::Str && self.headers();
+        let happened = if made { self.owned_text_block(&value) } else { value };
         self.declare("declare void @fennec_assert_said(ptr, i64, i64) #1");
         let (from, to) = self.place_in_source(span);
         self.line(&format!("call void @fennec_assert_said(ptr {happened}, i64 {from}, i64 {to})"));
+        if made {
+            self.release_quietly(&happened);
+        }
         self.leave_if_failed();
         Ok(())
     }
 
+    /// A failed comparison in an `assert`, saying what each side was. The texts made for the sides
+    /// are let go of once the runtime has their words: they were kept, as the program was taken
+    /// to be ending, which left two blocks behind for each `assert` that failed in a launched
+    /// task, in a lock's table if it held one (#2867). A side with no text leaves the failure to
+    /// say only that it failed.
     pub(crate) fn assert_sides(&mut self, left: &Operand, right: &Operand, span: Span) -> Result<(), String> {
-        let (Some(left), Some(right)) = (self.side_text(left)?, self.side_text(right)?) else {
+        let (left, right) = (self.side_text(left)?, self.side_text(right)?);
+        let (Some((left_text, _)), Some((right_text, _))) = (&left, &right) else {
+            for (text, made) in left.iter().chain(&right) {
+                if *made {
+                    self.release_quietly(text);
+                }
+            }
             return Ok(());
         };
         self.declare("declare void @fennec_assert_sides(ptr, ptr, i64, i64) #1");
         let (from, to) = self.place_in_source(span);
-        self.line(&format!("call void @fennec_assert_sides(ptr {left}, ptr {right}, i64 {from}, i64 {to})"));
+        self.line(&format!(
+            "call void @fennec_assert_sides(ptr {left_text}, ptr {right_text}, i64 {from}, i64 {to})"
+        ));
+        for (text, made) in left.iter().chain(&right) {
+            if *made {
+                self.release_quietly(text);
+            }
+        }
         self.leave_if_failed();
         Ok(())
     }
@@ -507,16 +533,17 @@ impl Emit<'_, '_, '_> {
         Ok(text)
     }
 
-    /// A new string with a side of a comparison, if it has text.
-    fn side_text(&mut self, side: &Operand) -> Result<Option<String>, String> {
+    /// A string with a side of a comparison, if it has text, and whether it was made for this,
+    /// with an owner to let go of, rather than a literal.
+    fn side_text(&mut self, side: &Operand) -> Result<Option<(String, bool)>, String> {
         if *side == Operand::None {
-            return Ok(Some(self.literal("None")));
+            return Ok(Some((self.literal("None"), false)));
         }
         let (value, kind) = self.operand(side)?;
         if !self.has_shown_text(&kind) {
             return Ok(None);
         }
-        self.shown_text(&value, &kind).map(Some)
+        self.shown_text(&value, &kind).map(|text| Some((text, true)))
     }
 
     fn has_shown_text(&self, kind: &Kind) -> bool {
@@ -638,41 +665,76 @@ impl Emit<'_, '_, '_> {
         text
     }
 
+    /// A new string holding a value with no spec, as `print` writes it.
+    fn plain_piece(&mut self, value: &str, kind: &Kind) -> Result<String, String> {
+        let temp = self.temp();
+        match kind {
+            Kind::Int => {
+                self.declare("declare ptr @fennec_int_text(i64) nounwind");
+                self.line(&format!("{temp} = call ptr @fennec_int_text(i64 {value})"));
+            }
+            Kind::Float => {
+                self.declare("declare ptr @fennec_float_text(double) nounwind");
+                self.line(&format!("{temp} = call ptr @fennec_float_text(double {value})"));
+            }
+            Kind::U64 | Kind::F32 => return Ok(self.sized_text(value, kind)),
+            Kind::Str if self.headers() => return Ok(self.owned_text_block(value)),
+            Kind::Str => {
+                self.retain(value);
+                return Ok(value.to_owned());
+            }
+            Kind::Bool | Kind::Struct(_) | Kind::Enum(_) => return self.plain_text(value, kind),
+            // A union of plain types is its value's text, written as `print` writes it.
+            Kind::Boxed(_) if self.is_union(kind) => return self.plain_text(value, kind),
+            Kind::List(_) | Kind::Boxed(_) | Kind::Bytes | Kind::Dict(..) => {
+                return Ok(self.text_of_block(value));
+            }
+            // A name narrowed to `None` is written so.
+            Kind::Unit => {
+                let none = self.literal("None");
+                self.retain(&none);
+                return Ok(none);
+            }
+            // An optional: `None` written so, and anything else as what it holds is written. Each
+            // checked and stopped the build: "it formats a MaybeText" (#2824).
+            Kind::MaybeText | Kind::Maybe(_) => {
+                let (none, held) = match kind {
+                    Kind::Maybe(held) => {
+                        let none = self.temp();
+                        self.line(&format!("{none} = icmp eq ptr {value}, null"));
+                        (none, (**held).clone())
+                    }
+                    _ => (self.header_is_none(value), Kind::Str),
+                };
+                let slot = self.temp_slot("null");
+                let (missing, holds, joined) =
+                    (self.label("shown_none"), self.label("shown"), self.label("shown_done"));
+                self.line(&format!("br i1 {none}, label %{missing}, label %{holds}"));
+                self.start_block(&missing);
+                let literal = self.literal("None");
+                self.retain(&literal);
+                self.line(&format!("store ptr {literal}, ptr {slot}"));
+                self.line(&format!("br label %{joined}"));
+                self.start_block(&holds);
+                let text = self.plain_piece(value, &held)?;
+                self.line(&format!("store ptr {text}, ptr {slot}"));
+                self.line(&format!("br label %{joined}"));
+                self.start_block(&joined);
+                let shown = self.temp();
+                self.line(&format!("{shown} = load ptr, ptr {slot}"));
+                return Ok(shown);
+            }
+            other => return Err(format!("it formats a {other:?}, which this backend doesn't take yet")),
+        }
+        Ok(temp)
+    }
+
     /// A new string holding a value, by a spec if it has one.
     fn piece(&mut self, value: &Operand, spec: Option<&str>, span: Span) -> Result<String, String> {
         let (value, kind) = self.operand(value)?;
         let temp = self.temp();
         let Some(spec) = spec else {
-            match kind {
-                Kind::Int => {
-                    self.declare("declare ptr @fennec_int_text(i64) nounwind");
-                    self.line(&format!("{temp} = call ptr @fennec_int_text(i64 {value})"));
-                }
-                Kind::Float => {
-                    self.declare("declare ptr @fennec_float_text(double) nounwind");
-                    self.line(&format!("{temp} = call ptr @fennec_float_text(double {value})"));
-                }
-                Kind::U64 | Kind::F32 => return Ok(self.sized_text(&value, &kind)),
-                Kind::Str if self.headers() => return Ok(self.owned_text_block(&value)),
-                Kind::Str => {
-                    self.retain(&value);
-                    return Ok(value);
-                }
-                Kind::Bool | Kind::Struct(_) | Kind::Enum(_) => return self.plain_text(&value, &kind),
-                // A union of plain types is its value's text, written as `print` writes it.
-                Kind::Boxed(_) if self.is_union(&kind) => return self.plain_text(&value, &kind),
-                Kind::List(_) | Kind::Boxed(_) | Kind::Bytes | Kind::Dict(..) => {
-                    return Ok(self.text_of_block(&value));
-                }
-                // A name narrowed to `None` is written so.
-                Kind::Unit => {
-                    let none = self.literal("None");
-                    self.retain(&none);
-                    return Ok(none);
-                }
-                other => return Err(format!("it formats a {other:?}, which this backend doesn't take yet")),
-            }
-            return Ok(temp);
+            return self.plain_piece(&value, &kind);
         };
         let spec = self.literal(spec);
         let (from, to) = self.place_in_source(span);

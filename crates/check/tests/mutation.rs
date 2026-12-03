@@ -129,12 +129,15 @@ fn adding_mut_is_a_fix_to_make_by_hand() {
         helps("def main(stdout: Stdout):\n    a, b = (1, 2)\n    a = 3\n"),
         ["declare it with `mut a = ...` if it needs to change"]
     );
-    assert_eq!(helps("def main(stdout: Stdout):\n    n: int = 1\n    n += 2\n"), ["fix: declare it `mut n`"]);
+    assert_eq!(
+        helps("def main(stdout: Stdout):\n    n: int = 1\n    n += 2\n"),
+        ["change: declare it `mut n`"]
+    );
 }
 
 #[test]
 fn the_fix_for_a_name_depends_on_where_it_came_from() {
-    assert_eq!(helps("def main(stdout: Stdout):\n    x = 1\n    x = 2\n"), ["fix: declare it `mut x`"]);
+    assert_eq!(helps("def main(stdout: Stdout):\n    x = 1\n    x = 2\n"), ["change: declare it `mut x`"]);
     assert_eq!(
         helps("def heal(health: int):\n    health += 1\n"),
         [
@@ -149,6 +152,61 @@ fn the_fix_for_a_name_depends_on_where_it_came_from() {
         helps("def f(items: list[int]):\n    for item in items:\n        item += 1\n"),
         ["loop with `for ref item in ...` to change each item"]
     );
+}
+
+/// A nested `def` holds what it reads from around it as it is where it's written, so a name it
+/// reads can't change after it: a new value, a change through a method, a `for ref` or a `ref`
+/// argument (fennec#2827). One written on each turn of a loop reads what the turn's changes left,
+/// and a change before it, or to a name it doesn't read, is fine.
+#[test]
+fn a_name_a_nested_function_reads_doesnt_change_after_it() {
+    let after = |change: &str| {
+        in_main(&format!(
+            "
+        mut count = 1
+        mut names = [\"ana\"]
+        def get() -> int:
+            return count + len(names)
+        {change}
+        stdout.print(get())
+    "
+        ))
+    };
+    let said = |name: &str, at: &str| {
+        vec![format!("this changes `{name}` after `get` is written, and `get` reads it @ {at}")]
+    };
+    assert_eq!(after("count = 2"), said("count", "count"));
+    assert_eq!(after("count += 1"), said("count", "count"));
+    assert_eq!(after("names.append(\"bo\")"), said("names", "names.append(\"bo\")"));
+    assert_eq!(after("for ref name in names:\n            name += \"!\""), said("names", "names"));
+    assert_eq!(after("if count > 0:\n            names = []"), said("names", "names"));
+    let in_loop = "
+        mut total = 0
+        def double() -> int:
+            return total * 2
+        for turn in range(3):
+            total += turn + 1
+            stdout.print(double())
+    ";
+    assert_eq!(
+        in_main(in_loop),
+        ["this changes `total` after `double` is written, and `double` reads it @ total"]
+    );
+    let fine = "
+        mut total = 0
+        mut other = 0
+        for turn in range(3):
+            total += turn + 1
+            def double() -> int:
+                return total * 2
+            other += double()
+            stdout.print(double())
+        def bump(total: int) -> int:
+            return total + 1
+        total = bump(total)
+        stdout.print(other, total)
+    ";
+    assert_eq!(in_main(fine), Vec::<String>::new());
 }
 
 #[test]
@@ -387,17 +445,6 @@ fn enumerate_with_ref_changes_each_item_where_it_is() {
 }
 
 #[test]
-fn with_names_can_be_mut() {
-    let program = "
-        with [1] as ref items:
-            items.append(2)
-        with [1] as items:
-            items.append(2)
-    ";
-    assert_eq!(in_main(program), ["`items` isn't mut @ items"]);
-}
-
-#[test]
 fn values_and_builtins_do_not_take_mut() {
     let program = "
         mut n = 1
@@ -478,7 +525,7 @@ fn a_plain_name_read_from_a_place_says_where_to_write() {
     ] {
         assert_eq!(help(body), [said], "{body}");
     }
-    assert_eq!(help("plain = Stats()\nplain.mana = 2\n"), ["fix: declare it `mut plain`"]);
+    assert_eq!(help("plain = Stats()\nplain.mana = 2\n"), ["change: declare it `mut plain`"]);
 }
 
 #[test]
@@ -534,6 +581,27 @@ fn a_parallel_loop_can_change_a_shared_value_outside_it() {
                   for ref hp in parallel(hps):\n        lock counter as ref held:\n            held.add(hp)\n            \
                   held.total += hp\n        hp += 1\n    lock counter as seen:\n        stdout.print(seen.total, hps)\n";
     assert_eq!(problems(source), Vec::<String>::new());
+}
+
+/// Inside a `ref` case, what the `match` is over changes only through the case's names, as what
+/// a `for ref` loops over does: the case is put back as its body ends, over a write made another
+/// way, or into a place that's gone (fennec#2828). A case without `ref` may change it.
+#[test]
+fn a_ref_case_s_place_changes_only_through_its_names() {
+    let program = |body: &str| {
+        problems(&format!(
+            "enum Kind:\n    Button(clicks: int)\n    Label(text: str)\n\n\
+             def main(stdout: Stdout):\n    mut kinds: list[Kind] = [.Button(clicks=0)]\n    \
+             match kinds[0]:\n        case .Button(ref clicks):\n            clicks += 1\n{body}        \
+             case .Label(text):\n            kinds[0] = .Label(text=text + \"!\")\n    stdout.print(kinds)\n"
+        ))
+    };
+    let refused =
+        |at: &str| vec![format!("you can't change `kinds` while a `ref` case changes `kinds[0]` @ {at}")];
+    assert_eq!(program("            kinds[0] = .Label(text=\"now\")\n"), refused("kinds[0]"));
+    assert_eq!(program("            kinds.clear()\n"), refused("kinds.clear()"));
+    assert_eq!(program("            kinds = []\n"), refused("kinds"));
+    assert_eq!(program(""), Vec::<String>::new());
 }
 
 /// `case .Button(ref clicks):` names the field itself: the `match` is a statement over a place

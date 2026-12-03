@@ -110,7 +110,8 @@ impl Runtime {
     /// task. `FENNEC_THREADS_RUNTIME=0` asks for the plain one anyway, which runs them in order,
     /// and `=1` for the threads one, which fails if it isn't there. A threads runtime from another
     /// build is refused as a stale plain one is, never passed over for the plain one, which would
-    /// quietly run a server's connections one at a time.
+    /// quietly run a server's connections one at a time. Nor is a missing one, for a program that
+    /// serves: only `=0` has its connections taken one at a time.
     fn for_program(lowered: &fennec_ir::Program, statically: bool) -> Result<Self, String> {
         if !fennec_llvm::uses_parallel(lowered) {
             return Ok(Self::Plain);
@@ -119,15 +120,24 @@ impl Runtime {
         // `parallel` runs in order on the plain runtime, but a launched task can't run there at
         // all, so a program that launches one is refused here rather than failing when it's run.
         let launches = fennec_llvm::uses_launch(lowered);
+        let serves = fennec_llvm::uses_serve(lowered);
         match set("FENNEC_THREADS_RUNTIME") {
             Some(true) => Ok(Self::Threads),
             Some(false) if launches => Err(
                 "`launch` runs its task on the runtime's threads, and FENNEC_THREADS_RUNTIME=0 asks for the runtime without them".to_owned(),
             ),
-            None if launches || runtime_folder(statically)?.join(Self::Threads.library()).is_file() => {
-                runtime_library(Self::Threads, statically)
-                    .map(|_| Self::Threads)
-                    .map_err(|why| if launches { format!("`launch` runs its task on the runtime's threads: {why}") } else { why })
+            None if launches || serves || runtime_folder(statically)?.join(Self::Threads.library()).is_file() => {
+                runtime_library(Self::Threads, statically).map(|_| Self::Threads).map_err(|why| {
+                    if launches {
+                        format!("`launch` runs its task on the runtime's threads: {why}")
+                    } else if serves {
+                        format!(
+                            "a server takes each connection on the runtime's threads: {why}; FENNEC_THREADS_RUNTIME=0 takes them one at a time on the runtime without them"
+                        )
+                    } else {
+                        why
+                    }
+                })
             }
             Some(false) | None => Ok(Self::Plain),
         }
@@ -741,10 +751,14 @@ fn emitted_with(
     let mut routed = reached.clone();
     match fennec_check::route_natively(&mut routed) {
         fennec_check::Routed::Changed => {
-            if let Ok(emitted) = emitted_as_written(&routed, emit, tests, None) {
-                return Ok(emitted);
-            }
-            emitted_as_written(reached, emit, tests, checked)
+            let routed_failed = match emitted_as_written(&routed, emit, tests, None) {
+                Ok(emitted) => return Ok(emitted),
+                Err(why) => why,
+            };
+            // As written, its saving calls aren't routed through std's code, so native code refuses
+            // each one: when that doesn't build either, what the routed program said is what's
+            // true of it, where the other attempt blamed every function that saves (#2824).
+            emitted_as_written(reached, emit, tests, checked).map_err(|_| routed_failed)
         }
         fennec_check::Routed::Unchanged(found) => {
             // Routing's own check of the cut module is exact, so it goes before what the build's
@@ -1456,9 +1470,22 @@ fn linker(objects: &[PathBuf], runtime: &Path, output: &Path, tls: bool) -> Comm
         .args(if tls { TLS_LIBRARIES } else { &[] })
         // `FENNEC_SANITIZE` links in its sanitizer's runtime.
         .args(fennec_llvm::sanitize_flag())
+        .args(sanitizer_link_flags())
         .arg("-o")
         .arg(output);
     command
+}
+
+/// What a link under `AddressSanitizer` adds on Linux. GNU ld keeps every section a `__start_` or
+/// `__stop_` symbol names, and the sanitizer finds the globals it watches through such a section,
+/// so once the runtime library was built with it, every global the library has stayed in every
+/// program, and all they lead to: TLS in a program that makes no requests. With `start-stop-gc` it
+/// keeps only what's used, as it does with no sanitizer, and for each global kept, the sanitizer's
+/// note of it.
+#[cfg(not(windows))]
+fn sanitizer_link_flags() -> &'static [&'static str] {
+    let address = fennec_llvm::sanitize_flag().is_some_and(|flag| flag == "-fsanitize=address");
+    if cfg!(target_os = "linux") && address { &["-Wl,-z,start-stop-gc"] } else { &[] }
 }
 
 /// Whether a build links its program on its own, with musl's C library in it: on Linux, when the

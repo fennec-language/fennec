@@ -1,7 +1,7 @@
 //! A collection can't change while a loop goes over it, in the loop's body or in anything the
 //! body calls.
 
-use crate::{helps, in_main_after, problems};
+use crate::{dedent, helps, in_main_after, problems};
 
 const TEAM: &str = "struct Team:
     names = list[str]()
@@ -75,6 +75,38 @@ fn a_ref_over_items_changes_only_the_values() {
     );
 }
 
+/// A `_` key in `for _, ref value in x.items()` throws the key away, over a dict or a `Table`,
+/// checked as written and as it's written in to run. Before, the loop was written in with `_` as
+/// the key it reads, which stopped with an internal error.
+#[test]
+fn a_ref_over_items_can_throw_its_key_away() {
+    let program = "
+        from std.collections import Table
+
+        struct Unit:
+            health: int
+
+        def main(stdout: Stdout):
+            mut healths = {1: 3, 2: 9}
+            for _, ref health in healths.items():
+                health -= 1
+            mut units = Table[Unit]()
+            _ = units.add(Unit(health=1))
+            for _, ref unit in units.items():
+                unit.health += 1
+            stdout.print(healths, units)
+    ";
+    assert_eq!(problems(program), Vec::<String>::new());
+    let mut module = fennec_syntax::parse(&dedent(program)).unwrap();
+    let to_run: Vec<String> = fennec_check::check_to_run(&mut module)
+        .err()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|problem| problem.message)
+        .collect();
+    assert_eq!(to_run, Vec::<String>::new());
+}
+
 /// A dict's keys and a set's items are what find them, so `for ref` can't change them where they
 /// are: it's refused, saying what to write. Over a list, it changes each item.
 #[test]
@@ -140,6 +172,15 @@ fn a_loop_cant_change_what_it_goes_over() {
         helps(&format!(
             "{TEAM}\ndef main(stdout: Stdout):\n    mut names = [\"ash\"]\n    for name in names:\n        names.append(name)\n"
         )),
+        [
+            "a loop can't change what it walks: loop over a copy, as `for name in list(names):`, or collect the changes and make them after the loop"
+        ]
+    );
+    // A change to an item is one `for ref` makes, so that's the help.
+    assert_eq!(
+        helps(&format!(
+            "{TEAM}\ndef main(stdout: Stdout):\n    mut names = [\"ash\"]\n    for name in names:\n        names[0] = name\n"
+        )),
         ["use `for ref`, or loop over indexes"]
     );
 }
@@ -169,6 +210,27 @@ fn a_local_ref_has_its_place_to_itself_while_its_in_use() {
         changes("for name in names:\n    ref first = names[0]\n    first += name\n"),
         vec!["you can't change `names` while looping over it @ names[0]"]
     );
+}
+
+/// Giving the name a local `ref`'s place is in a new value changes the place as much as emptying
+/// it does: the `ref` would write into the new value, a list, a dict or a struct (fennec#2828).
+/// Once the `ref`'s last use is past, it's fine.
+#[test]
+fn a_local_ref_s_name_isn_t_given_a_new_value_while_its_in_use() {
+    let empty: [&str; 0] = [];
+    assert_eq!(
+        changes("ref first = names[0]\nnames = [\"bo\", \"cy\"]\nfirst += \"!\"\n"),
+        vec!["this changes `names` while `first` is a `ref` to `names[0]` @ names"]
+    );
+    assert_eq!(
+        changes("ref wins = team.wins\nteam = Team()\nwins += 1\n"),
+        vec!["this changes `team` while `wins` is a `ref` to `team.wins` @ team"]
+    );
+    assert_eq!(
+        changes("ref score = scores[\"a\"]\nif score > 0:\n    scores = {\"b\": 2}\nscore += 1\n"),
+        vec!["this changes `scores` while `score` is a `ref` to `scores[...]` @ scores"]
+    );
+    assert_eq!(changes("ref first = names[0]\nfirst += \"!\"\nnames = [\"bo\"]\n"), empty);
 }
 
 #[test]

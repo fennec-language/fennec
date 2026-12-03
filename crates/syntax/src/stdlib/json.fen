@@ -4,6 +4,41 @@ from std.intrinsics import id_key, id_tag, new_tag, stop, text_byte, text_escape
 from std.io import Reader, Writer, read_all
 from std.string import cut_input, quoted_input
 
+## `value` as JSON text: a struct as an object of its fields, a list or a tuple as an array, an
+## optional's `None` as `null`, and `bytes` as base64 text. `indent=2` puts each item on a line of
+## its own, indented by that many spaces, and `names=` says how fields' names are spelled.
+##
+## ```fennec
+## from std import json
+##
+## struct Place:
+##     x: int
+##     y: int
+##
+## assert json.dumps(Place(x=1, y=2)) == "{\"x\": 1, \"y\": 2}"
+## assert json.dumps([1, 2]) == "[1, 2]"
+## ```
+@intrinsic
+export def dumps[T: Serializable](value: T, indent = -1, names: JsonNames? = None) -> str
+
+## The JSON text read as a `T`, which is written in brackets, as `json.loads[Settings](text)`. Text
+## that isn't JSON, or doesn't fit `T`, fails with a `ParseError` saying where. `names=` says how
+## the text spells fields' names, and `extra=JsonExtra.Ignore` passes over a key no field has,
+## which otherwise fails.
+##
+## ```fennec
+## from std import json
+##
+## assert json.loads[list[int]]("[1, 2]")? == [1, 2]
+## assert json.loads[int]("true") fails ParseError()
+## ```
+@intrinsic
+export def loads[T: Deserializable](
+    text: str,
+    names: JsonNames? = None,
+    extra: JsonExtra? = None,
+) -> T fails ParseError
+
 ## How field names are spelled in JSON, set with `names=`. `.SnakeCase` writes them as the
 ## program does. The keys of a dict are written as they are.
 ##
@@ -143,6 +178,10 @@ struct JsonKey:
         self.text = str(value)
         self.fits = True
 
+    def u64(ref self, value: u64):
+        self.text = str(value)
+        self.fits = True
+
     def float(ref self, value: float):
         pass
 
@@ -261,6 +300,10 @@ struct JsonWriter:
         return self._text
 
     def int(ref self, value: int):
+        piece = str(value)
+        self._text += piece
+
+    def u64(ref self, value: u64):
         piece = str(value)
         self._text += piece
 
@@ -662,6 +705,9 @@ struct TableFinder:
     def int(ref self, value: int):
         pass
 
+    def u64(ref self, value: u64):
+        pass
+
     def float(ref self, value: float):
         if self._floats and self._problem == "" and value - value != 0.0:
             here = place_text(self._path)
@@ -833,6 +879,12 @@ struct ReaderRare:
     fields = NO_FIELDS
     ids = NO_IDS
     tags = NO_TAGS
+    ## Where each object an explained read is inside starts, in the text, the innermost last.
+    starts = NO_STARTS
+    ## Where the object read last starts, which a broken `where` rule's failure gives the line of.
+    last_start = 0
+
+NO_STARTS = list[int]()
 
 NO_RARE = ReaderRare()
 
@@ -1053,6 +1105,30 @@ struct JsonReader:
         self._at = at
         value = float(whole) / POWERS[places]
         return -value if negative else value
+
+    ## A `u64`: JSON's whole number, its digits read past the largest `int` too. What isn't plain
+    ## digits is read as an `int`, which says what's wrong with it, and a negative one doesn't fit.
+    def u64(ref self) -> u64 fails ParseError:
+        mut start = self._at
+        mut byte = text_byte(self._source, start)
+        while byte == 32 or byte == 10 or byte == 13 or byte == 9:
+            start += 1
+            byte = text_byte(self._source, start)
+        mut at = start
+        while text_byte(self._source, at) >= 48 and text_byte(self._source, at) <= 57:
+            at += 1
+        after = text_byte(self._source, at)
+        plain = at > start and after != 46 and after != 101 and after != 69
+        if not plain or at - start < 19 or text_byte(self._source, start) == 48:
+            self._at = start
+            n = self.int()?
+            return u64.from(n) except why:
+                if not self._explain: fail no_reason()
+                fail self.here(why.message)
+        self._at = at
+        return u64.parse(text_part(self._source, start, at)) except why:
+            if not self._explain: fail no_reason()
+            fail self.here(why.message)
 
     ## An `f32`: JSON's number, checked as a float's is, then its text read again straight to the
     ## nearest `f32`, so it's rounded once, as `f32.parse` rounds it.
@@ -1355,6 +1431,10 @@ struct JsonReader:
             if at is not None:
                 wanted = name[:at]
             fail self._misfit(wanted)
+        if self._explain:
+            mut rare = self._take()
+            rare.starts.append(self._at)
+            self._rare = rare
         self._at += 1
         self._first = True
         self._depth += 1
@@ -1370,6 +1450,10 @@ struct JsonReader:
 
     ## Leaves the object being read, back to the one it's inside, if any.
     def _left(ref self):
+        if self._explain:
+            mut rare = self._take()
+            rare.last_start = rare.starts.pop() else 0
+            self._rare = rare
         self._depth -= 1
         if self._depth > 0:
             self._seen = self._outer.pop() else 0
@@ -1587,8 +1671,9 @@ struct JsonReader:
         for saved, own in fields:
             if spelled_as(own, self._names) == key:
                 if saved == "":
+                    why = "is private" if own.startswith("_") else "has `@skip`"
                     return ParseError(
-                        message=f"{owner} doesn't save `{own}`, which has `@skip`, but {where} has it",
+                        message=f"{owner} doesn't save `{own}`, which {why}, but {where} has it",
                         line=0,
                         column=0,
                     )
@@ -1701,9 +1786,11 @@ struct JsonReader:
         if not self._explain: return no_reason()
         return ParseError(message=f"`{self._joined()}[{at}]` {message}", line=0, column=0)
 
+    ## A value that breaks its `where` rule, with the line and column of the object it was read
+    ## from (fennec#2917).
     def rule(self, message: str) -> ParseError:
         if not self._explain: return no_reason()
-        return ParseError(message=f"in {self._where()}, {message}", line=0, column=0)
+        return self._bad_at(f"in {self._where()}, {message}", self._seen_rare().last_start)
 
     def enum_case(ref self, name: str, cases: list[(str, bool)]) -> int fails ParseError:
         b = self._space()

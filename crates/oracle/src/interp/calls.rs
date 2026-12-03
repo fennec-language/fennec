@@ -726,7 +726,8 @@ impl Interp {
                     _ => return unsupported("`expect` with a reason that isn't written out"),
                 };
                 let shown = self.repr(&error)?;
-                crash(format!("{reason}: {shown}"), expr.span)
+                let said = format!("this was expected to succeed ({reason}), but it failed: {shown}");
+                crash(super::show::noted(said, &error), expr.span)
             }
             Err(other) => Err(other),
         }
@@ -940,7 +941,7 @@ impl Interp {
         // Letting go of a generator partway, its cleanup failing, stops the program where the
         // function ends, as compiled code's free does, unless it's stopped already.
         if !matches!(ran, Err(Flow::Crash(..) | Flow::Unsupported(_))) {
-            self.came_of_letting_go(came, span)?;
+            self.came_of_letting_go(came)?;
         }
         match ran {
             Ok(()) => Ok(Value::Unit),

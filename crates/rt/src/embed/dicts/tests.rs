@@ -119,6 +119,20 @@ fn points() -> Value {
     ])
 }
 
+/// A fixed seed, as a test or a replay has, fixes only the fast hash's: the strong hash's key is
+/// random in every run. With it fixed too, keys chosen to collide under a seed whoever chose them
+/// knows could be chosen to collide under the strong hash as well.
+#[test]
+fn a_fixed_seed_leaves_the_strong_hash_s_key_random() {
+    use std::hash::Hasher as _;
+    assert_eq!(super::hash_seed(), 0, "a test's seed is fixed");
+    let mut fixed = std::collections::hash_map::DefaultHasher::new();
+    fixed.write_u64(0);
+    fixed.write_u64(1);
+    assert_ne!(super::strong_step(0, 1), fixed.finish(), "the strong hash has a fixed key");
+    assert_eq!(super::strong_step(0, 1), super::strong_step(0, 1), "one key for the whole run");
+}
+
 #[test]
 fn a_dict_of_structs_in_place_reads_back_as_it_was_written() {
     started();

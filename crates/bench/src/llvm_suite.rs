@@ -22,7 +22,7 @@ use std::time::{Duration, Instant};
 use fennec_lsp::Json;
 
 use crate::kernels::Kernel;
-use crate::measure::{Counter, Overflow, Program};
+use crate::measure::{Allocator, Counter, Overflow, Program};
 use crate::other_twins::Language;
 use crate::startup::Startups;
 use fennec_count::Misses;
@@ -628,7 +628,7 @@ pub(crate) fn run(
                 row
             }
             Ok((executable, release_build)) => {
-                let twin = kernel.twin(fennec, &out_dir, Overflow::Checked)?;
+                let twin = kernel.twin(fennec, &out_dir, (Overflow::Checked, Allocator::Mimalloc))?;
                 let llvm = Program { command: executable, args: Vec::new(), stdin: None };
                 let mut row = measured(kernel, &llvm, &twin, counter.as_ref(), runs);
                 row.builds.0 = Some(release_build);

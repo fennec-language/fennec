@@ -4,7 +4,8 @@ error: this might be None
 9 |     stdout.print(events.popleft().name)
   |                  ^^^^^^^^^^^^^^^^^^^^^
   |
-  = help: end the chain with `else` and a default, like `x.name else ""`, or check with `if x is None:` first
+  = help: end it with `else` and a default, as `events.popleft().name else ""`
+  = change: write ` else ""` after it
 
 error: this might be None
   --> examples/errors/deque_maybe_none.fen:10:18
@@ -12,4 +13,5 @@ error: this might be None
 10 |     stdout.print(events.popleft().name)
    |                  ^^^^^^^^^^^^^^^^^^^^^
    |
-   = help: end the chain with `else` and a default, like `x.name else ""`, or check with `if x is None:` first
+   = help: end it with `else` and a default, as `events.popleft().name else ""`
+   = change: write ` else ""` after it

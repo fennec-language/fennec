@@ -4,4 +4,5 @@ error: this might be None
 12 |     stdout.print(player.name)
    |                  ^^^^^^^^^^^
    |
-   = help: end the chain with `else` and a default, like `x.name else ""`, or check with `if x is None:` first
+   = help: end it with `else` and a default, as `player.name else ""`, or check with `if player is None:` first
+   = change: write ` else ""` after it

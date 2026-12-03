@@ -2,23 +2,31 @@
 
 use std::path::Path;
 
-use fennec_deps::valid_name;
-
-/// Creates a kit in a new folder `dir`, named after the folder.
+/// Creates a kit in a new folder `dir`, named after the folder as `fennec init` names one: `my-game`
+/// is the kit `my_game` (#3004). Gives the kit's name.
 pub fn create(dir: &Path) -> Result<String, String> {
-    let name = dir.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
-    if !valid_name(&name) {
+    let folder = dir.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+    let Some(name) = crate::init::kit_name(&folder) else {
         return Err(format!(
-            "`{name}` can't name a kit: use lowercase letters, digits and `_`, starting with a letter"
+            "`{folder}` can't name a kit: use lowercase letters, digits and `_`, starting with a letter"
         ));
-    }
+    };
     if dir.exists() {
         return Err(format!("{} already exists", dir.display()));
     }
     write(dir, &name)?;
-    std::fs::write(dir.join("AGENTS.md"), crate::GUIDANCE)
-        .map_err(|err| format!("couldn't write {}: {err}", dir.join("AGENTS.md").display()))?;
+    for (file, text) in [("AGENTS.md", crate::GUIDANCE.to_owned()), (".gitignore", ignored(&name))] {
+        std::fs::write(dir.join(file), text)
+            .map_err(|err| format!("couldn't write {}: {err}", dir.join(file).display()))?;
+    }
     Ok(name)
+}
+
+/// A new kit's `.gitignore`: the program `fennec build` makes, named after the kit, in the folder
+/// it's run in, so a build's program isn't committed by `git add .`. `fennec init` writes none, as
+/// a folder that's there may have its own.
+fn ignored(name: &str) -> String {
+    format!("# The program `fennec build` makes.\n/{name}\n/{name}.exe\n")
 }
 
 /// Writes a kit called `name` into `dir`, which needn't exist yet.
@@ -56,11 +64,13 @@ fn made_by() -> &'static str {
 
 const MAIN: &str = "from greeting import greet
 
+# main is handed what the program may use: here, standard output.
 def main(stdout: Stdout):
     stdout.print(greet(\"NAME\"))
 ";
 
-const GREETING: &str = "def greet(name: str) -> str:
+const GREETING: &str = "## A greeting for `name`.
+def greet(name: str) -> str:
     return f\"Hello from {name}!\"
 
 test \"greeting names who it greets\":

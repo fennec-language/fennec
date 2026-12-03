@@ -41,6 +41,10 @@ name = "mandel_plain"
 path = "mandel_plain.rs"
 
 [dependencies]
+# mimalloc, the allocator Fennec's programs use, at the runtime's versions, so the two sides
+# differ only in their own code (#2934).
+mimalloc = { version = "=0.1.52", default-features = false }
+libmimalloc-sys = { version = "=0.1.49", default-features = false }
 # The version that runs on rayon-core 1.13, the one Fennec's own pool uses.
 rayon = "=1.11.0"
 

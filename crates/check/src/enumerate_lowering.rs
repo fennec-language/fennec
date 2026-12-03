@@ -165,6 +165,9 @@ fn items_by_place(each: &Stmt, table: bool, cx: &mut Cx<'_>) -> Option<Vec<Stmt>
     }
     cx.made += 1;
     let span = each.span;
+    // The loop reads its key to reach the value, so a key thrown away with `_` is given a name of
+    // its own, which nothing in the body can name.
+    let key = if key == "_" { &format!("key__{}", cx.made) } else { key };
     let method = |name: &str| {
         let attr = Expr {
             kind: ExprKind::Attr { object: held.clone(), name: name.to_owned(), optional: false },

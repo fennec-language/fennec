@@ -6,9 +6,9 @@ use std::process::{Command, Output};
 use crate::executables::{FENNEC_DEADLINE, Running, Within};
 
 use super::common::{
-    apart_from, count, counts_of, fennec, folder, outcome, pinned_outcome, pinned_outcome_of,
-    printed_and_counts, printed_by, prints_built_checking_proofs_too, prints_in_both_builds,
-    prints_with_nothing_left, ready, same_as_expected_in_both_builds, same_as_pinned,
+    apart_from, count, counts_of, fennec, folder, outcome, pinned_outcome_of, printed_and_counts, printed_by,
+    prints_built_checking_proofs_too, prints_in_both_builds, prints_with_nothing_left, ready,
+    same_as_expected_in_both_builds, same_as_pinned,
 };
 
 /// A `shared` value is shown as what it holds, read under its lock: printed, in an f-string, by

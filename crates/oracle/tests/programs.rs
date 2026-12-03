@@ -6834,7 +6834,7 @@ fn a_shared_value_is_never_compared() {
                   def main(stdout: Stdout):\n    shared first = Account(total=1)\n    \
                   shared second = Account(total=1)\n    stdout.print(first == second)\n";
     let outcome = run_source_in(source, "test.fen", Workdir::current());
-    let Ended::Unsupported(why) = &outcome.ended else { panic!("it ran: {:?}", outcome.ended) };
+    let Ended::Invalid(why) = &outcome.ended else { panic!("it ran: {:?}", outcome.ended) };
     assert!(why.contains("`==` can't compare a `shared` value"), "{why}");
 }
 

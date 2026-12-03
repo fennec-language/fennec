@@ -277,13 +277,13 @@ fn a_missing_method_names_what_the_type_has() {
 
 /// A method a type hasn't got, with nothing spelled like it, is told each method the type has,
 /// however many: a `str`'s, and a capability's written in Rust, as `Entropy`'s `seed`, which was
-/// left out. A question, as `isupper`, is never offered what isn't one, as `upper`. And
+/// left out. A question, as `istitle`, is never offered what isn't one, as `title`. And
 /// `json.dumps` after `import std.json` is told to write `std.json.dumps`, not another member
 /// (the first-hour pass, 2026-12-03).
 #[test]
 fn a_missing_method_lists_each_the_type_has() {
     let program =
-        "def main(stdout: Stdout, entropy: Entropy):\n    stdout.print(\"a\".isupper(), entropy.random())\n";
+        "def main(stdout: Stdout, entropy: Entropy):\n    stdout.print(\"a\".istitle(), entropy.random())\n";
     let said = helps(program);
     let [text, random] = said.as_slice() else { panic!("{said:?}") };
     assert!(text.starts_with("`str`'s methods are `capitalize`, `center`, `code`"), "{text}");

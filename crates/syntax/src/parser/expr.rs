@@ -446,6 +446,10 @@ impl Parser {
                 let span = expr.span.to(self.expect_p(Punct::RParen)?);
                 Expr { kind: ExprKind::Call { callee: Box::new(expr), args }, span }
             } else if self.eat_p(Punct::Dot) {
+                // `pair.1`, as some languages read a tuple's item: Fennec reads it with brackets.
+                if let Tok::Int(at) = self.peek().clone() {
+                    return Err(tuple_item_by_dot(&expr, at, self.prev_span().to(self.span())));
+                }
                 let name = self.field_name("a name after `.`")?;
                 let span = expr.span.to(self.prev_span());
                 Expr { kind: ExprKind::Attr { object: Box::new(expr), name, optional: false }, span }
@@ -465,11 +469,11 @@ impl Parser {
     /// with the tuple `(a, b)`, which is also how types with several parts are written, as in
     /// `json.loads[dict[str, int]]`.
     fn index(&mut self, object: Expr) -> Result<Expr, Diagnostic> {
-        let mut start = if self.at_p(Punct::Colon) { None } else { Some(Box::new(self.expr()?)) };
+        let mut start = if self.at_p(Punct::Colon) { None } else { Some(Box::new(self.index_item()?)) };
         if let Some(first) = start.take_if(|_| self.at_p(Punct::Comma)) {
             let mut items = vec![*first];
             while self.eat_p(Punct::Comma) && !self.at_p(Punct::RBracket) {
-                items.push(self.expr()?);
+                items.push(self.index_item()?);
             }
             let span = items.iter().fold(self.prev_span(), |span, item| span.to(item.span));
             start = Some(Box::new(Expr { kind: ExprKind::Tuple(items), span }));
@@ -487,6 +491,66 @@ impl Parser {
             (None, None) => return Err(self.unexpected("an index")),
         };
         Ok(Expr { kind, span })
+    }
+
+    /// What's between an index's brackets, or one of several there. A type's argument may be
+    /// `shared Room`, as in `list[shared Room]()`, as it may where a type is written on a name
+    /// (fennec#2887): it's read as `shared[Room]`, which `Expr::as_type` reads as the shared
+    /// type. A `?` after it makes the shared value optional, as on a name: `shared Room?` is
+    /// `(shared Room)?`. Nothing else can follow the name `shared` there.
+    fn index_item(&mut self) -> Result<Expr, Diagnostic> {
+        // `list[() -> int]()`: a function type, read as one written on a name is, and spelled
+        // back as code (`TypeExpr::as_bracketed`).
+        if self.at_function_type() {
+            let ty = self.type_expr()?;
+            return ty.as_bracketed(ty.span).ok_or_else(|| {
+                Diagnostic::new("this type can't be written in brackets in code", ty.span)
+                    .with_help("give it a name with a type, as `runs: list[() -> int] = []`")
+            });
+        }
+        let shared = matches!(self.peek(), Tok::Name(word) if word == "shared")
+            && matches!(self.peek_at(1), Tok::Name(_) | Tok::P(Punct::LParen));
+        if !shared {
+            return self.expr();
+        }
+        let word = self.advance().span;
+        let held = self.expr()?;
+        let (held, optional) = match held.kind {
+            ExprKind::Try { value, context: None } => (*value, true),
+            kind => (Expr { kind, span: held.span }, false),
+        };
+        let span = word.to(self.prev_span());
+        let name = Box::new(Expr { kind: ExprKind::Name("shared".to_owned()), span: word });
+        let made = Expr { kind: ExprKind::Index { object: name, index: Box::new(held) }, span };
+        Ok(if optional {
+            Expr { kind: ExprKind::Try { value: Box::new(made), context: None }, span }
+        } else {
+            made
+        })
+    }
+
+    /// Whether a `(` here opens a function type's parameters: its `)` is followed by `->`, which
+    /// follows no expression.
+    fn at_function_type(&self) -> bool {
+        if self.peek() != &Tok::P(Punct::LParen) {
+            return false;
+        }
+        let mut depth = 0_usize;
+        let mut at = 0;
+        loop {
+            match self.peek_at(at) {
+                Tok::P(Punct::LParen | Punct::LBracket) => depth += 1,
+                Tok::P(Punct::RParen | Punct::RBracket) => {
+                    depth = depth.saturating_sub(1);
+                    if depth == 0 {
+                        return self.peek_at(at + 1) == &Tok::P(Punct::Arrow);
+                    }
+                }
+                Tok::Newline | Tok::Indent | Tok::Dedent | Tok::Eof => return false,
+                _ => {}
+            }
+            at += 1;
+        }
     }
 
     /// Arguments up to (not including) `)`. A single argument followed by `for` is a generator
@@ -750,4 +814,14 @@ fn python_unpacking(star: &Tok, span: Span) -> Diagnostic {
     Diagnostic::new("Fennec doesn't unpack with `*`", span).with_help(
         "take the parts by place, as `first = items[0]` and `rest = items[1:]`, or pass the list itself",
     )
+}
+
+/// `pair.1`: a tuple's item is read with brackets, so the help and the change say `pair[1]`.
+/// `written` is the `.1`.
+fn tuple_item_by_dot(object: &Expr, at: i64, written: Span) -> Diagnostic {
+    let read = crate::modules::short_text(object)
+        .map_or_else(|| format!("[{at}]"), |object| format!("{object}[{at}]"));
+    Diagnostic::new(format!("a tuple's items are read with brackets, not `.{at}`"), written)
+        .with_help(format!("write `{read}`, or unpack it into a name for each item"))
+        .with_hint(format!("write `[{at}]`"), written, format!("[{at}]"))
 }

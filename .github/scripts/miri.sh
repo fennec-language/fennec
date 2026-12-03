@@ -82,14 +82,20 @@ for target in "${targets[@]}"; do
   # shellcheck disable=SC2086
   miri test --locked -q -p $target --features sanitize --no-run > /dev/null 2>&1 \
     || { echo "::error::$target didn't build for Miri"; miri test --locked -p $target --features sanitize --no-run; exit 1; }
-  # A test marked ignored stays ignored here too.
+  # A test marked ignored stays ignored here too. Each listing under `pipefail`, so one that fails
+  # stops this: through a pipe, a target whose tests couldn't be listed went unchecked, while the
+  # others ran.
+  set -o pipefail
   # shellcheck disable=SC2086
-  miri test --locked -q -p $target --features sanitize -- --list --ignored 2> /dev/null \
-    | sed -n 's/: test$//p' | sort > "$work/ignored"
+  miri test --locked -q -p $target --features sanitize -- --list --ignored 2> "$work/said" \
+    | sed -n 's/: test$//p' | sort > "$work/ignored" \
+    || { echo "::error::$target's ignored tests couldn't be listed under Miri"; cat "$work/said"; exit 1; }
   # shellcheck disable=SC2086
-  miri test --locked -q -p $target --features sanitize -- --list 2> /dev/null \
+  miri test --locked -q -p $target --features sanitize -- --list 2> "$work/said" \
     | sed -n 's/: test$//p' | sort | comm -23 - "$work/ignored" \
-    | sed "s/^/$target|/" >> "$work/all"
+    | sed "s/^/$target|/" >> "$work/all" \
+    || { echo "::error::$target's tests couldn't be listed under Miri"; cat "$work/said"; exit 1; }
+  set +o pipefail
 done
 [ -n "$only" ] && { grep -E -e "$only" "$work/all" > "$work/only"; mv "$work/only" "$work/all"; }
 awk -v first="$first" -v shards="$shards" '(NR - 1) % shards == first - 1' "$work/all" > "$work/mine"

@@ -71,6 +71,13 @@ pub fn hidden(field: &str) -> bool {
     field == LOCK || field == NOTES
 }
 
+/// Whether a struct's or a case's field is shown when the value is printed: not one the layout
+/// keeps for itself, and not a `_` one, private to its type's file, which printing would show to
+/// code anywhere.
+pub fn shown(field: &str) -> bool {
+    !hidden(field) && !field.starts_with('_')
+}
+
 impl Element {
     /// How many words one item takes.
     pub fn words(&self) -> usize {
@@ -123,8 +130,13 @@ pub(crate) struct Packed {
 }
 
 impl Packed {
-    /// A list's items packed, if every one is the kind of item expected.
+    /// A list's items packed, if every one is the kind of item expected. Items of no words, as
+    /// structs with no fields, aren't: packed, they'd be no words, which says nothing of how many
+    /// there are (#2911).
     pub(crate) fn pack(element: &Rc<Element>, items: &[Value]) -> Option<Packed> {
+        if element.words() == 0 {
+            return None;
+        }
         let mut words = Vec::with_capacity(items.len() * element.words());
         for item in items {
             pack_item(element, item, &mut words)?;

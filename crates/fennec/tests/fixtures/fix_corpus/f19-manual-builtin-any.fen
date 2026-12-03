@@ -1,0 +1,10 @@
+def has_negative(numbers: list[int]) -> bool:
+    mut found = False
+    for number in numbers:
+        if number < 0:
+            found = True
+            break
+    return found
+
+def main(stdout: Stdout):
+    stdout.print(has_negative([1, -2, 3]), has_negative([1, 2]))

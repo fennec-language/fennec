@@ -65,10 +65,14 @@ main_ci=0
 "$here/main-ci.sh" "$repository" || main_ci=1
 # The weekly sweep (`sweep-branches.yml`) deletes the branches nothing needs, so past 25 something
 # is keeping them, or it isn't running: a warning, not a failed night.
-branches=$(gh api --paginate "repos/$repository/branches?per_page=100" --jq 'length' 2> /dev/null \
-  | awk '{ total += $1 } END { print total + 0 }')
-if [ "$branches" -gt 25 ]; then
-  echo "warning: $repository has $branches branches, more than 25: https://github.com/$repository/branches"
+# Read by an assignment: through a pipe, a call that failed counted 0, and the warning never came.
+if pages=$(gh api --paginate "repos/$repository/branches?per_page=100" --jq 'length' 2> /dev/null); then
+  branches=$(awk '{ total += $1 } END { print total + 0 }' <<< "$pages")
+  if [ "$branches" -gt 25 ]; then
+    echo "warning: $repository has $branches branches, more than 25: https://github.com/$repository/branches"
+  fi
+else
+  echo "warning: $repository's branches couldn't be counted, so whether it has more than 25 isn't known"
 fi
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -78,7 +82,7 @@ trap 'rm -rf "$work"' EXIT
 how_ended='.[0] // empty | "\(.databaseId) \(if (.conclusion // "") == "" then "running" else .conclusion end) \(.createdAt)"'
 # Each job of a run that didn't succeed, and the step it failed at, a line each, as in
 #
-#   failed: Soak web_backend for an hour, in main :: Run it for an hour, reading what it holds every minute
+#   failed: Soak web_backend for 180 minutes, in main :: Run it, reading what it holds every minute
 #
 # A job that ran out of time or was cancelled can have no step that failed: it's said so.
 failed_steps() {
@@ -258,6 +262,11 @@ fi
 # The big codebase's steps at each size, and how each grew against the program.
 if gh run download "$run" --repo "$repository" --name big-codebase --dir "$work/big" > /dev/null 2>&1; then
   cat "$work/big/big-codebase.md" 2> /dev/null >> "$folder/nightly-proofs-$day.md" || true
+fi
+# The tests' fixtures and programs held to the oracle: how many agreed, and each kind of answer it
+# gave none for, with how many.
+if gh run download "$run" --repo "$repository" --name oracle-programs --dir "$work/oracle" > /dev/null 2>&1; then
+  cat "$work/oracle/oracle-programs.md" 2> /dev/null >> "$folder/nightly-proofs-$day.md" || true
 fi
 # The tests that failed, by name, so a failed night reads in one line, and under it each job and
 # step that failed.

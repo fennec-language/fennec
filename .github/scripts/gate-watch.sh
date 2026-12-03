@@ -43,10 +43,21 @@ state=$(mktemp)
 sampled=$(mktemp)
 trap 'rm -f "$state" "$state.next" "$state.samples" "$state.samples.next" "$sampled"' EXIT
 
+# When it can't see the processes, why, in the log and on the gate's output. What it watches is
+# stopped, since nothing else would stop it at its limits, and this ends with 1, which fails the
+# step. Through a pipe, a `ps` or an `awk` that failed was lost, and nothing was watched at all.
+blind() {
+  echo "gate-watch: $1, so pid $root can't be watched, and is stopped; what it started may still run" >> "$log"
+  echo "gate-watch: $1, so pid $root can't be watched, and is stopped; what it started may still run" >&2
+  kill -9 "$root" 2> /dev/null
+  exit 1
+}
+
 while kill -0 "$root" 2> /dev/null; do
   # A tool is known by its name, `ucomm`, which stays when a process that's exiting has lost its
   # arguments and shows only as `(cargo)`.
-  ps -axo pid=,ppid=,rss=,etime=,time=,ucomm=,command= | awk -v root="$root" -v seconds="$limit_seconds" -v kb="$limit_kb" -v wall="$limit_wall" -v state="$state" -v holds="$holds" -v sampling="$sampling" '
+  table=$(ps -axo pid=,ppid=,rss=,etime=,time=,ucomm=,command=) || blind "ps couldn't list the processes"
+  verdicts=$(awk -v root="$root" -v seconds="$limit_seconds" -v kb="$limit_kb" -v wall="$limit_wall" -v state="$state" -v holds="$holds" -v sampling="$sampling" '
     function age(text, parts, count, days) {
       days = 0
       if (index(text, "-")) { split(text, parts, "-"); days = parts[1]; text = parts[2] }
@@ -147,7 +158,9 @@ while kill -0 "$root" 2> /dev/null; do
       }
       close(next_state)
       if (holds != "/dev/null") close(holds)
-    }' | while read -r what pid why amount text; do
+    }' <<< "$table") || blind "awk couldn't read what ps listed"
+  while read -r -u 3 what pid why amount text; do
+    [ -n "$what" ] || continue
     if [ "$what" = sample ]; then
       # `why` is its name and `amount` how long it had been running. Its first frame, from a
       # second's sampling, says whether it has started.
@@ -182,19 +195,27 @@ while kill -0 "$root" 2> /dev/null; do
         echo "  what it waits on: $(cat "/proc/$pid/wchan" 2> /dev/null), $(cut -d' ' -f3 "/proc/$pid/stat" 2> /dev/null)"
       fi
     } >> "$log" 2>&1
-    # It and everything it started, which would otherwise go on with no one to wait for them.
-    for each in $(ps -axo pid=,ppid= | awk -v top="$pid" '
-      { parent[$1] = $2 }
-      END {
-        for (at in parent) {
-          up = at
-          while (up != top && up in parent && up > 1) up = parent[up]
-          if (up == top) print at
-        }
-      }'); do
+    # It and everything it started, which would otherwise go on with no one to wait for them. It's
+    # stopped even when what it started can't be listed: inside `$( )`, a failure there left even
+    # it running.
+    if children=$(ps -axo pid=,ppid=); then
+      everything=$(awk -v top="$pid" '
+        { parent[$1] = $2 }
+        END {
+          for (at in parent) {
+            up = at
+            while (up != top && up in parent && up > 1) up = parent[up]
+            if (up == top) print at
+          }
+        }' <<< "$children") || everything=''
+    else
+      everything=''
+    fi
+    [ -n "$everything" ] || echo "gate-watch: what pid $pid started couldn't be listed, so only it is stopped" >> "$log"
+    for each in $pid $everything; do
       kill -9 "$each" 2> /dev/null
     done
-  done
+  done 3<<< "$verdicts"
   mv -f "$state.next" "$state" 2> /dev/null
   rm -f "$state.samples"
   [ -f "$state.samples.next" ] && mv -f "$state.samples.next" "$state.samples"
@@ -202,3 +223,5 @@ while kill -0 "$root" 2> /dev/null; do
 done
 # Holds of programs that ended with everything else, since the last look.
 awk -v holds="$holds" '$3 == "held" && $4 >= 2 && !$6 { line = $0; sub(/^([^ ]+ ){8}/, "", line); print $4, line >> holds }' "$state"
+# It watched to the end: 0, since the step fails on anything else.
+exit 0

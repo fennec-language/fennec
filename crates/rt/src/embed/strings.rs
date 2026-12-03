@@ -687,7 +687,7 @@ pub extern "C" fn contains(whole: i64, part: i64) -> i8 {
 
 /// Prints a string as `stdout.print` shows it.
 pub extern "C" fn print(address: i64) {
-    attempt(|state: &mut State| {
+    super::printing(|state: &mut State| {
         let printed = text(state, address).unwrap_or_default();
         super::io::write(state, &printed)
     });
@@ -1844,7 +1844,7 @@ mod split_tests {
             let empty = with(|state| heap::text_address(state, ""));
             assert_eq!(split(slash, empty, 0, 0), 0);
             let (_, failure, _) = finish();
-            assert!(failure.is_some_and(|failure| failure.message.contains("wrong arguments")));
+            assert!(failure.is_some_and(|failure| failure.message == "can't split by an empty string"));
         }
     }
 }

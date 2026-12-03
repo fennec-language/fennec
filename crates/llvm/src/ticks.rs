@@ -404,7 +404,7 @@ def main(net: Net, stdout: Stdout) fails NetError:
     with net.listen(0)? as first:
         first.serve(respond)
     with net.listen(0)? as second:
-        second.serve(router)
+        second.serve((request) => router.respond(request))
 ";
         let texts = texts(source)?;
         let ticks = |name: &str| ticking(&texts, name);

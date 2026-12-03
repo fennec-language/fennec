@@ -151,12 +151,19 @@ pub(crate) fn written(request: &Request) -> String {
     with_params(&request.url, &request.params)
 }
 
-/// Where a redirect goes: a whole URL, a path on this host, or a path from where this one is.
+/// Where a redirect goes: a whole URL, another host on this scheme as `//host/path` says, a path
+/// on this host, or a path from where this one is. Its fragment is the client's alone and isn't
+/// sent, and each byte past 127 is escaped, as a request line has none (HTTP audit, 2026-11-29).
 fn redirected(from: &Url, location: &str) -> String {
-    if location.contains("://") {
-        return location.to_owned();
+    let location = location.split_once('#').map_or(location, |(before, _)| before);
+    let location = escaped_past_ascii(location);
+    if has_scheme(&location) {
+        return location;
     }
     let scheme = if from.secure { "https" } else { "http" };
+    if location.starts_with("//") {
+        return format!("{scheme}:{location}");
+    }
     let host = if from.host.contains(':') { format!("[{}]", from.host) } else { from.host.clone() };
     let base = format!("{scheme}://{host}:{}", from.port);
     if location.starts_with('/') {
@@ -165,6 +172,28 @@ fn redirected(from: &Url, location: &str) -> String {
     let path = from.target.split_once('?').map_or(from.target.as_str(), |(path, _)| path);
     let folder = path.rsplit_once('/').map_or("", |(folder, _)| folder);
     format!("{base}{folder}/{location}")
+}
+
+/// Whether `location` starts with a scheme and `://`: a letter, then letters, digits, `+`, `-` or
+/// `.`. A `://` later on, as in a query's `?next=http://...`, doesn't make a path a whole URL.
+fn has_scheme(location: &str) -> bool {
+    location.split_once("://").is_some_and(|(scheme, _)| {
+        scheme.starts_with(|first: char| first.is_ascii_alphabetic())
+            && scheme.chars().all(|part| part.is_ascii_alphanumeric() || matches!(part, '+' | '-' | '.'))
+    })
+}
+
+/// `text` with each byte past 127 written as `%` and two hexadecimal digits, as a URL has it.
+fn escaped_past_ascii(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for byte in text.bytes() {
+        if byte > 127 {
+            let _ = write!(out, "%{byte:02X}");
+        } else {
+            out.push(char::from(byte));
+        }
+    }
+    out
 }
 
 /// Sends a request, following redirects, giving back the last answer.
@@ -196,7 +225,17 @@ pub(crate) fn send(request: &Request) -> Result<Answer, Failure> {
         let Some((_, location)) = answer.headers.iter().find(|(name, _)| name == "location") else {
             return Ok(answer);
         };
-        url = redirected(&at, location);
+        let from = std::mem::replace(&mut url, redirected(&at, location));
+        // A request asked over TLS stays over it: a redirect to plain http would send the rest,
+        // a 307's body too, in clear (TLS audit, 2026-11-30). A program that wants that asks the
+        // second address itself.
+        if at.secure && !parse_url(&url)?.secure {
+            return Err(Failure::Tls(format!(
+                "`{}` redirects to `{}`, which isn't https, so it isn't followed",
+                without_password(&from),
+                without_password(&url),
+            )));
+        }
         if !matches!(answer.status, 307 | 308) && method != "HEAD" {
             "GET".clone_into(&mut method);
             body = &[];
@@ -270,14 +309,23 @@ fn once<'h>(
         let tcp = connect(url, deadline, timeout)?;
         if url.secure { secured(tcp, &url.host, deadline, timeout, None)? } else { Stream::Plain(tcp) }
     };
-    let host = if matches!((url.secure, url.port), (false, 80) | (true, 443)) {
-        url.host.clone()
-    } else {
-        format!("{}:{}", url.host, url.port)
+    // A caller's `host` stands in for the URL's, as its `user-agent` and `accept` do for the
+    // client's own, so a request has one either way. How the body's framed and whether the
+    // connection stays are the client's alone: a caller's `content-length`, `transfer-encoding` or
+    // `connection` beside its own would have a server read the body, or where the next request
+    // starts, by one and a proxy by the other (HTTP audit, 2026-11-29).
+    let given = headers.iter().find(|(name, _)| name.eq_ignore_ascii_case("host")).map(|(_, value)| *value);
+    let host = match given {
+        Some(host) => host.to_owned(),
+        None if matches!((url.secure, url.port), (false, 80) | (true, 443)) => url.host.clone(),
+        None => format!("{}:{}", url.host, url.port),
     };
     let mut head = format!("{method} {} HTTP/1.1\r\nHost: {host}\r\n", url.target);
     let (mut agent, mut accept) = (false, false);
     for (name, value) in headers {
+        if name.eq_ignore_ascii_case("host") || is_framing(name) {
+            continue;
+        }
         agent |= name.eq_ignore_ascii_case("user-agent");
         accept |= name.eq_ignore_ascii_case("accept");
         let _ = write!(head, "{name}: {value}\r\n");
@@ -297,7 +345,19 @@ fn once<'h>(
     let mut request = head.into_bytes();
     request.extend_from_slice(body);
     stream.write_all_by(&request, (deadline, timeout), parks)?;
-    read_answer(&mut stream, method, (deadline, timeout), most_body, parks)
+    let answer = read_answer(&mut stream, method, (deadline, timeout), most_body, parks)?;
+    if let Stream::Secure(secured) = &mut stream {
+        secured.say_closing();
+    }
+    Ok(answer)
+}
+
+/// Whether `name` is a header the client writes itself, in any case: `content-length`,
+/// `transfer-encoding` or `connection`.
+fn is_framing(name: &str) -> bool {
+    ["content-length", "transfer-encoding", "connection"]
+        .iter()
+        .any(|framing| name.eq_ignore_ascii_case(framing))
 }
 
 /// Whether this is what HTTP calls a token, as a method or a header's name has to be.
@@ -346,6 +406,10 @@ trait Secure: Read + Write + Send {
     fn wants_write(&self) -> bool {
         false
     }
+
+    /// Tells the server the connection's closing (TLS's `close_notify`), with what room the socket
+    /// has for it now: it's closed anyway, so it never waits.
+    fn say_closing(&mut self) {}
 }
 
 /// Puts TLS over a connection, once something has said it's wanted. A program that makes no
@@ -820,6 +884,29 @@ pub(crate) mod tls {
         fn wants_write(&self) -> bool {
             self.conn.wants_write()
         }
+
+        fn say_closing(&mut self) {
+            // One that blocks is made not to, as it's closed right after.
+            if self.sock.set_nonblocking(true).is_ok() {
+                say_closing(&mut self.conn, &mut self.sock);
+            }
+        }
+    }
+
+    /// Tells the other side of `connection` it's closing (`close_notify`), and sends what that
+    /// leaves to send through `socket`, as far as the socket takes it: a client that reads to the
+    /// end then sees the end as meant, not as cut short. It stops where the socket has no more
+    /// room, or fails.
+    pub(crate) fn say_closing<C>(connection: &mut C, socket: &mut TcpStream)
+    where
+        C: std::ops::DerefMut<Target = rustls::ConnectionCommon<<C as Handshaking>::Data>> + Handshaking,
+    {
+        connection.send_close_notify();
+        while connection.wants_write() {
+            if !matches!(connection.write_tls(socket), Ok(sent) if sent > 0) {
+                return;
+            }
+        }
     }
 
     /// For tests: what connections to a test's own server are made with in place of what the
@@ -930,6 +1017,7 @@ pub(crate) mod tls {
     impl<C: Send> SecureStream for Buffered<C>
     where
         StreamOwned<C, TcpStream>: Read + Write,
+        C: std::ops::DerefMut<Target = rustls::ConnectionCommon<<C as Handshaking>::Data>> + Handshaking,
     {
         fn socket(&self) -> &TcpStream {
             &self.0.get_ref().sock
@@ -937,6 +1025,11 @@ pub(crate) mod tls {
 
         fn holds_unread(&self) -> bool {
             !self.0.buffer().is_empty()
+        }
+
+        fn say_closing(&mut self) {
+            let StreamOwned { conn, sock } = self.0.get_mut();
+            say_closing(conn, sock);
         }
     }
 
@@ -1012,7 +1105,7 @@ pub(crate) mod tls {
             let mut tcp = tcp;
             match waits {
                 Some(waits) => connection = shake_hands_waiting(connection, &mut tcp, timeout, waits)?,
-                None => shake_hands(&mut connection, &mut tcp, timeout)?,
+                None => shake_hands(&mut connection, &mut tcp, (Instant::now() + timeout, timeout))?,
             }
             Ok(Box::new(Buffered(BufReader::new(StreamOwned::new(connection, tcp)))))
         }
@@ -1085,19 +1178,59 @@ pub(crate) mod tls {
         fn wants_write(&self) -> bool {
             self.0.wants_write()
         }
+
+        fn say_closing(&mut self) {
+            self.0.send_close_notify();
+        }
     }
 
-    /// Drives a handshake on a blocking socket, in at most `timeout`, leaving it with no timeouts.
-    fn shake_hands<C>(connection: &mut C, tcp: &mut TcpStream, timeout: Duration) -> Result<(), Failure>
+    /// Drives a handshake on a blocking socket until `deadline`, leaving it with no timeouts.
+    ///
+    /// It goes one read or write at a time, each waiting only for the time left, as
+    /// `shake_hands_waiting` does. rustls's `complete_io` reads until a message is whole, so a
+    /// side that drips its part a byte at a time could hold a handshake as long as it liked, each
+    /// byte starting the socket's wait again (TLS audit, 2026-11-30: `net.get(timeout=3s)` from
+    /// `main` took 32 s).
+    fn shake_hands<C>(
+        connection: &mut C,
+        tcp: &mut TcpStream,
+        (deadline, timeout): (Instant, Duration),
+    ) -> Result<(), Failure>
     where
         C: std::ops::DerefMut<Target = rustls::ConnectionCommon<<C as Handshaking>::Data>> + Handshaking,
     {
-        let deadline = Instant::now() + timeout;
-        while connection.is_handshaking() {
-            let left = deadline.saturating_duration_since(Instant::now()).max(Duration::from_millis(1));
-            tcp.set_read_timeout(Some(left)).map_err(|error| Failure::of(&error, Some(timeout)))?;
-            tcp.set_write_timeout(Some(left)).map_err(|error| Failure::of(&error, Some(timeout)))?;
-            connection.complete_io(tcp).map_err(|error| handshake_failure(&error, timeout))?;
+        // The handshake, and then whatever of it is still to send: the last of it is the server's.
+        while connection.is_handshaking() || connection.wants_write() {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Err(Failure::TimedOut(timeout));
+            }
+            let stepped = if connection.wants_write() {
+                tcp.set_write_timeout(Some(left)).map_err(|error| Failure::of(&error, Some(timeout)))?;
+                connection.write_tls(tcp).map(drop)
+            } else {
+                tcp.set_read_timeout(Some(left)).map_err(|error| Failure::of(&error, Some(timeout)))?;
+                match connection.read_tls(tcp) {
+                    Ok(0) => Err(ErrorKind::UnexpectedEof.into()),
+                    Ok(_) => {
+                        let worked = connection
+                            .process_new_packets()
+                            .map(drop)
+                            .map_err(|error| std::io::Error::new(ErrorKind::InvalidData, error));
+                        if worked.is_err() {
+                            // The alert that says why goes too, if the socket takes it now.
+                            drop(connection.write_tls(tcp));
+                        }
+                        worked
+                    }
+                    Err(error) => Err(error),
+                }
+            };
+            match stepped {
+                Ok(()) => {}
+                Err(error) if error.kind() == ErrorKind::Interrupted => {}
+                Err(error) => return Err(handshake_failure(&error, timeout)),
+            }
         }
         tcp.set_read_timeout(None).map_err(|error| Failure::of(&error, None))?;
         tcp.set_write_timeout(None).map_err(|error| Failure::of(&error, None))?;
@@ -1212,8 +1345,8 @@ pub(crate) mod tls {
         Failure::Tls(words)
     }
 
-    /// What a connection's handshake needs to know of it.
-    trait Handshaking {
+    /// What a connection's handshake, and its close, need to know of it.
+    pub(crate) trait Handshaking {
         type Data;
     }
 
@@ -1240,7 +1373,7 @@ pub(crate) mod tls {
         let mut tcp = tcp;
         match waits {
             Some(waits) => connection = shake_hands_waiting(connection, &mut tcp, timeout, waits)?,
-            None => shake_hands(&mut connection, &mut tcp, timeout)?,
+            None => shake_hands(&mut connection, &mut tcp, (Instant::now() + timeout, timeout))?,
         }
         Ok(Box::new(Buffered(BufReader::new(StreamOwned::new(connection, tcp)))))
     }
@@ -1262,12 +1395,7 @@ pub(crate) mod tls {
             let connection = shake_hands_waiting(connection, &mut tcp, timeout, waits)?;
             return Ok(Box::new(StreamOwned::new(connection, tcp)));
         }
-        let left = deadline.saturating_duration_since(Instant::now());
-        tcp.set_read_timeout(Some(left)).map_err(|error| Failure::of(&error, Some(timeout)))?;
-        tcp.set_write_timeout(Some(left)).map_err(|error| Failure::of(&error, Some(timeout)))?;
-        while connection.is_handshaking() {
-            connection.complete_io(&mut tcp).map_err(|error| handshake_failure(&error, timeout))?;
-        }
+        shake_hands(&mut connection, &mut tcp, (deadline, timeout))?;
         Ok(Box::new(StreamOwned::new(connection, tcp)))
     }
 }
@@ -1755,6 +1883,39 @@ mod tests {
         assert!(asked.ends_with("\r\n\r\ndata"), "{asked}");
     }
 
+    /// A caller's `host` stands in for the client's own, and its framing headers are left out, so a
+    /// handler handing a request on with its headers sends one host, one length and one
+    /// `connection` (HTTP audit, 2026-11-29). Before, both went out, with lengths that differed.
+    #[test]
+    fn a_request_sends_one_host_and_its_own_framing() {
+        let (port, done) = serving(vec!["HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n".to_owned()]);
+        let given = [
+            ("host", "public.example"),
+            ("content-length", "2"),
+            ("Transfer-Encoding", "chunked"),
+            ("connection", "keep-alive"),
+            ("x-real", "1"),
+        ];
+        let answer = send(&Request {
+            method: "POST".to_owned(),
+            url: format!("http://127.0.0.1:{port}/"),
+            params: Vec::new(),
+            headers: given.iter().map(|(name, value)| ((*name).to_owned(), (*value).to_owned())).collect(),
+            body: b"hello".to_vec(),
+            timeout: Duration::from_secs(5),
+            most_body: super::MOST_BODY,
+            hosts: None,
+        });
+        assert_eq!(answer.ok().unwrap().status, 200);
+        let asked = done.join().unwrap();
+        let asked = asked.first().unwrap();
+        assert_eq!(
+            asked,
+            "POST / HTTP/1.1\r\nHost: public.example\r\nx-real: 1\r\nUser-Agent: fennec\r\nAccept: */*\r\n\
+             Content-Length: 5\r\nConnection: close\r\n\r\nhello"
+        );
+    }
+
     /// A header whose value would start a line of its own is refused before any connection is
     /// tried: nothing listens on port 1, so a refusal that came only from connecting would say
     /// so instead. A name that isn't one is refused the same way, and so is a control character.
@@ -1810,6 +1971,26 @@ mod tests {
         assert!(asked.get(2).unwrap().starts_with("GET /c "));
         // The same host keeps what says who's asking.
         assert!(asked.get(2).unwrap().contains("Authorization: secret"));
+    }
+
+    /// A redirect's `Location` is read as a URL reference: `//host/path` is another host on the same
+    /// scheme, a `://` in a query doesn't make a path a whole URL, a fragment isn't sent, and a byte
+    /// past 127 is escaped (HTTP audit, 2026-11-29). Before, `//host/path` was asked for as a path
+    /// on this host, and the rest went out as they were.
+    #[test]
+    fn a_redirect_goes_where_its_location_says() {
+        let from = parse_url("http://here:8/a/b?q=1").ok().unwrap();
+        let secure = parse_url("https://here/a").ok().unwrap();
+        for (location, wanted) in [
+            ("//there:9/p?x=1", "http://there:9/p?x=1"),
+            ("/c?next=http://evil/", "http://here:8/c?next=http://evil/"),
+            ("c#part", "http://here:8/a/c"),
+            ("/caf\u{e9}", "http://here:8/caf%C3%A9"),
+            ("https://other/x", "https://other/x"),
+        ] {
+            assert_eq!(redirected(&from, location), wanted, "{location}");
+        }
+        assert_eq!(redirected(&secure, "//there/p"), "https://there/p");
     }
 
     #[test]

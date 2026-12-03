@@ -13,7 +13,7 @@ name: Proofs
 # it too, with each block's owners counted again as it ends (`.github/scripts/audit.sh`), and the
 # fuzzer's random programs and its recorded and replayed tasks are built and run under it. The
 # runtime's tests run under Miri, which stops on undefined behavior in the crates under it
-# (`.github/scripts/miri.sh`). The game server and the web backend each run for an hour under
+# (`.github/scripts/miri.sh`). The game server runs for an hour and the web backend for three under
 # their own load, and what they hold has to level off (`.github/scripts/soak.sh`). A generated
 # program of 20,000, 50,000 and 100,000 lines is checked, built and tested, and each step held to its
 # time and memory, and to growing no faster than the program (`fennec-bench big-codebase`; 200,000
@@ -56,6 +56,7 @@ jobs:
           persist-credentials: false
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Build fennec, its runtime libraries and the fuzzer
+        id: build
         run: |
           cargo build --release --locked -p fennec -p fennec-runtime -p fennec-fuzz -p fennec-oracle
           # With threads, and each way again with the heap audit in it, for the audit's step.
@@ -89,7 +90,9 @@ jobs:
           exit "$status"
       # The builds are held to the oracle only on the random programs it runs, and it refuses the
       # rest without a word: the report says how many of the night's first 200 it ran, and why it
-      # refused the others.
+      # refused the others. A form of program that only refused programs used fails it, as nothing
+      # held what that form's programs print to the oracle: the newest forms are the likeliest to be
+      # both wrong and refused.
       - name: Count the random programs the oracle runs
         id: oracle_share
         if: always()
@@ -239,17 +242,101 @@ jobs:
             found
             tests.txt
           if-no-files-found: ignore
+      # Titled by what failed: a broken proof only when a program said so, and otherwise the
+      # steps that failed, so a night of failed tests doesn't read as a broken proof.
+      - name: File an issue
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STEPS: ${{ toJSON(steps) }}
+        run: |
+          failed=$(jq -r 'to_entries[] | select(.value.outcome == "failure") | .key' <<< "$STEPS")
+          what=()
+          while read -r step; do
+            case "$step" in
+              build) what+=("the build") ;;
+              builds) what+=("the examples, kits and kernels") ;;
+              fuzz) what+=("LLVM fuzzing") ;;
+              programs) what+=("random programs") ;;
+              oracle_share | oracle_examples) what+=("the oracle's count") ;;
+              audited) what+=("random programs under the heap audit") ;;
+              audited_replay) what+=("replayed tasks under the heap audit") ;;
+              determinism) what+=("determinism") ;;
+              audit) what+=("the heap audit") ;;
+              timing) what+=("fmt's timing") ;;
+              tests) what+=("tests") ;;
+              "") ;;
+              *) what+=("$step") ;;
+            esac
+          done <<< "$failed"
+          # The oracle's two counts are one item, said once.
+          steps=$(printf '%s\n' "${what[@]}" | awk '!seen[$0]++' | paste -sd, - | sed 's/,/, /g')
+          if grep -qs "proof broken" fuzz.txt programs.txt audited.txt audited-replay.txt tests.txt report.md; then
+            title="A proof the compiler made broke, in the nightly proofs run: ${steps:-a step} failed"
+          else
+            title="The nightly proofs run failed: ${steps:-a step that gave no outcome}"
+          fi
+          {
+            cat nightly.md
+            echo
+            echo "A program stopping with \"proof broken\" means the compiler left out a check that could fail. One printing otherwise with facts stripped means a fact handed to LLVM is wrong. One printing otherwise with another seed, thread count or load, or when replayed, isn't deterministic. A line of the heap audit's names a block whose count of owners differs from the holders found for it, or that nothing leads to any more. What fuzzing found and the tests' output are in the run's artifact."
+          } > issue.md
+          gh issue create --title "$title" --body-file issue.md --label "bug" --label "priority: now" --repo "$GITHUB_REPOSITORY"
+
+  # The tests' fixtures and the programs written inside the tests, each held to the oracle as CI
+  # holds the examples: see `oracle-programs.sh`. They're otherwise held only to outputs pinned
+  # from the compiled program, so a wrong answer both sides share passes them. A difference no list
+  # explains fails it, as does the oracle stopping, and the number compared is held to a floor. Its
+  # own job, as the proofs job's steps take most of its five hours.
+  oracle-programs:
+    name: The tests' programs against the oracle
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    permissions:
+      contents: read
+      issues: write
+    env:
+      FLOORS_SEEN: ${{ github.workspace }}/floors-seen.txt
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Build fennec, its runtime libraries and the oracle
+        run: |
+          cargo build --release --locked -p fennec -p fennec-runtime -p fennec-oracle
+          cargo build --release --locked -p fennec-runtime --features threads --target-dir target/threads
+          cp target/threads/release/libfennec_runtime.a target/release/libfennec_runtime_threads.a
+      - name: Compare each fixture and each program inside the tests with the oracle
+        env:
+          ORACLE_JOBS: "2"
+        run: .github/scripts/oracle-programs.sh target/release/fennec target/release/fennec-oracle oracle-programs | tee oracle-programs.txt
+      - name: Keep what was compared
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: oracle-programs
+          retention-days: 7
+          path: |
+            oracle-programs/oracle-programs.md
+            oracle-programs/verdicts.txt
+            oracle-programs/said
+          if-no-files-found: ignore
       - name: File an issue
         if: failure()
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           {
-            cat nightly.md
+            echo "A fixture or a program inside the tests, compiled, differs from the oracle, or the oracle stopped on one, in the nightly run."
             echo
-            echo "A program stopping with \"proof broken\" means the compiler left out a check that could fail. One printing otherwise with facts stripped means a fact handed to LLVM is wrong. One printing otherwise with another seed, thread count or load, or when replayed, isn't deterministic. A line of the heap audit's names a block whose count of owners differs from the holders found for it, or that nothing leads to any more. What fuzzing found and the tests' output are in the run's artifact."
+            echo '```'
+            grep "::error::" oracle-programs.txt | head -100 || true
+            echo '```'
+            echo
+            echo "A difference is a bug in the compiler or in the oracle, unless it's the program's point, which \`.github/scripts/oracle-differs.txt\` then says. What compare said for each is in the run's \`oracle-programs\` artifact."
           } > issue.md
-          gh issue create --title "A proof the compiler made broke" --body-file issue.md --label "bug" --label "priority: now" --repo "$GITHUB_REPOSITORY"
+          gh issue create --title "The tests' programs differ from the oracle in the nightly run" --body-file issue.md --label "bug" --label "priority: now" --repo "$GITHUB_REPOSITORY"
 
   # Every program that uses threads, launches tasks, or shares state, and the real programs, under
   # ThreadSanitizer, as CI's job runs them: see `tsan-programs.sh`. A report fails it, and the issue
@@ -303,14 +390,14 @@ jobs:
           } > issue.md
           gh issue create --title "ThreadSanitizer reported in the nightly run" --body-file issue.md --label "bug" --label "priority: now" --repo "$GITHUB_REPOSITORY"
 
-  # The two real programs that serve, each run for an hour under its own scripted load, round after
-  # round in one process, once with every round in one long task and once on its own thread: what
-  # they hold has to level off after a warm-up, and a round has to finish every minute. See
-  # `soak.sh`, whose curve for each, its start, end and slope, goes in the night's report.
+  # The two real programs that serve, each run under its own scripted load, round after round in
+  # one process, once with every round in one long task and once on its own thread: what they hold
+  # has to level off after a warm-up, and a round has to finish every minute. See `soak.sh`, whose
+  # curve for each, its start, end and slope, goes in the night's report.
   soak:
-    name: Soak ${{ matrix.program }} for an hour, in ${{ matrix.in }}
+    name: Soak ${{ matrix.program }} for ${{ matrix.minutes }} minutes, in ${{ matrix.in }}
     runs-on: ubuntu-latest
-    timeout-minutes: 100
+    timeout-minutes: ${{ matrix.timeout }}
     strategy:
       fail-fast: false
       matrix:
@@ -320,13 +407,44 @@ jobs:
         # rise 10% or 8 MB: in a task its resident memory wanders within a band about 9 MB wide, as
         # its workers' allocator heaps fill and give back, and an hour has caught it rising 6 MB
         # (#2158).
+        #
+        # web_backend runs three hours, and its resident memory's slope is fitted only after two:
+        # on its own thread its memory climbs in steps for one to two hours, from 47 to about 56 MB
+        # over three hours in the VM, level from minute 112, with its live blocks level throughout.
+        # Fitted from minute 11 of an hour, that climb failed 1 night in 9 as a rise.
+        #
+        # Every minute of a run, the warm-up too, is held to a ceiling of resident memory, so a long
+        # warm-up can't hide a leak: the highest minute seen in that job over the nights of 11-20
+        # to 11-28, plus 8 MB, rounded up to a whole MB. Those highest minutes were 63.9 MB for
+        # web_backend on its own thread and 55.3 in a task, and 105.1 MB for game_server on its own
+        # thread and 91.0 in a task.
+        # The 8 MB covers what an hour hasn't seen: in the VM, web_backend rose 6 MB more after its
+        # first hour.
         include:
           - program: game_server
             rss_rise: 10
             rss_least: 8192
+            rss_warm: 10
+            minutes: 60
+            timeout: 100
           - program: web_backend
             rss_rise: 5
             rss_least: 4096
+            rss_warm: 120
+            minutes: 180
+            timeout: 220
+          - program: game_server
+            in: main
+            rss_most: 113664
+          - program: game_server
+            in: task
+            rss_most: 99328
+          - program: web_backend
+            in: main
+            rss_most: 72704
+          - program: web_backend
+            in: task
+            rss_most: 63488
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -337,13 +455,16 @@ jobs:
           cargo build --release --locked -p fennec -p fennec-runtime
           cargo build --release --locked -p fennec-runtime --features threads --target-dir target/threads
           cp target/threads/release/libfennec_runtime.a target/release/libfennec_runtime_threads.a
-      - name: Run it for an hour, reading what it holds every minute
+      - name: Run it, reading what it holds every minute
         env:
           PROGRAM: ${{ matrix.program }}
           SOAK_IN: ${{ matrix.in }}
           SOAK_RSS_RISE: ${{ matrix.rss_rise }}
           SOAK_RSS_LEAST: ${{ matrix.rss_least }}
-        run: .github/scripts/soak.sh target/release/fennec "bench/realworld/$PROGRAM.fen" soak.md 60
+          SOAK_RSS_WARM: ${{ matrix.rss_warm }}
+          SOAK_RSS_MOST: ${{ matrix.rss_most }}
+          MINUTES: ${{ matrix.minutes }}
+        run: .github/scripts/soak.sh target/release/fennec "bench/realworld/$PROGRAM.fen" soak.md "$MINUTES"
       - name: Show the curve on the run's summary page
         if: always()
         run: '[ -f soak.md ] && cat soak.md >> "$GITHUB_STEP_SUMMARY" || true'

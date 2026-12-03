@@ -78,10 +78,12 @@ fi
 built hello .github/programs/hello.fen
 built fs .github/programs/reads-a-file.fen
 if [ "$symbols" = yes ]; then
+  # Into a file first: through a pipe, symbols that couldn't be read were lost, and a program with
+  # nothing known for it passed with none read.
   {
-    found hello "$work/hello"
-    found fs "$work/fs"
-  } | sort > "$work/found"
+    found hello "$work/hello" && found fs "$work/fs"
+  } > "$work/found-unsorted" || exit 1
+  sort "$work/found-unsorted" > "$work/found"
 else
   # What a program links can't be told here, so nothing's said about it either way.
   grep -v "^$os size " "$known" | sed -n "s/^$os \([^|]*[^ |]\) *|.*/\1/p" | sort > "$work/found"

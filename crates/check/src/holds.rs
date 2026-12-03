@@ -950,14 +950,11 @@ impl<'c> Walk<'c> {
     /// calling it later can give one; what it's handed is counted where it's made.
     fn put_back(&mut self, ty: &Type, open: &mut Vec<String>) -> Option<(Type, BTreeSet<&'static str>)> {
         let ty = self.checker.settled(ty);
+        // std's `shared` declarations, as `Connection`, hold nothing a caller puts in: one given
+        // back is a capability the kit was handed, counted where it was handed over.
         let reached = match &ty {
             Type::Generic(name, args) if reached_again(name, self.checker.program.type_info(name)) => {
                 args.first().cloned()
-            }
-            Type::Named(name) | Type::Generic(name, _)
-                if self.checker.program.type_info(name).is_some_and(|info| info.def.shared) =>
-            {
-                Some(ty.clone())
             }
             _ => None,
         };
@@ -1134,9 +1131,7 @@ impl<'c> Walk<'c> {
                 }
                 held
             }
-            Type::Iterator(..) => {
-                Held { capabilities: self.everything(), unseen: true, function: true, ..Held::default() }
-            }
+            Type::Iterator(..) => Held { capabilities: self.everything(), unseen: true, ..Held::default() },
             other => self.type_held(other),
         }
     }

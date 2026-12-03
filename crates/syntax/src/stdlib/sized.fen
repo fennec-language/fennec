@@ -5,28 +5,102 @@
 extend i8:
     ## The `int` `x` as an i8, or an `InvalidValue` when it doesn't fit. Convert another size
     ## with `int(x)` first.
+    ##
+    ## ```fennec
+    ## for number in [127, 128]:
+    ##     sized = i8.from(number) except why:
+    ##         stdout.print(why)
+    ##         continue
+    ##     stdout.print(sized)
+    ## ```
+    ## ```output
+    ## 127
+    ## 128 doesn't fit in i8, which holds -128 to 127
+    ## ```
     def from(x: int) -> i8 fails InvalidValue:
         if x < -128 or x > 127:
             fail InvalidValue(message=f"{x} doesn't fit in i8, which holds -128 to 127")
         return i8(x)
 
     ## The i8 `text` writes, or an `InvalidValue` when it isn't a whole number or doesn't fit.
+    ##
+    ## ```fennec
+    ## for text in [" -42 ", "128", "1.5"]:
+    ##     sized = i8.parse(text) except why:
+    ##         stdout.print(why)
+    ##         continue
+    ##     stdout.print(sized)
+    ## ```
+    ## ```output
+    ## -42
+    ## 128 doesn't fit in i8, which holds -128 to 127
+    ## "1.5" isn't an int
+    ## ```
     def parse(text: str) -> i8 fails InvalidValue:
         return i8.from(int(text)?)?
 
+    ## Writes the i8 for `json.dumps`, `pack.dumps` and the rest, which call it: as the number it
+    ## is.
+    ## ```fennec
+    ## from std import json
+    ## assert json.dumps(i8(7)) == "7"
+    ## ```
+    def serialize(self, ref out: Serializer):
+        out.int(int(self))
+
+    ## Reads an i8 for `json.loads`, `pack.loads` and the rest, which call it: a number, which
+    ## fails to load when it doesn't fit, saying what it was and what an i8 holds.
+    ## ```fennec
+    ## from std import json
+    ## assert json.loads[i8]("7")? == i8(7)
+    ## assert json.loads[i8]("300") fails ParseError()
+    ## ```
+    def deserialize(ref src: Deserializer) -> i8 fails ParseError:
+        read = src.int()?
+        return i8.from(read) except why:
+            fail src.here(why.message)
+
     ## `self + other`, wrapping round past either end, as an i8's bits do.
+    ##
+    ## ```fennec
+    ## stdout.print(i8(100).wrapping_add(i8(100)), i8(1).wrapping_add(i8(2)))
+    ## ```
+    ## ```output
+    ## -56 3
+    ## ```
     def wrapping_add(self, other: i8) -> i8:
         return i8((int(self) + int(other) + 128) % 256 - 128)
 
     ## `self - other`, wrapping round past either end, as an i8's bits do.
+    ##
+    ## ```fennec
+    ## stdout.print(i8(-128).wrapping_sub(i8(1)), i8(5).wrapping_sub(i8(3)))
+    ## ```
+    ## ```output
+    ## 127 2
+    ## ```
     def wrapping_sub(self, other: i8) -> i8:
         return i8((int(self) - int(other) + 128) % 256 - 128)
 
     ## `self * other`, wrapping round past either end, as an i8's bits do.
+    ##
+    ## ```fennec
+    ## stdout.print(i8(64).wrapping_mul(i8(3)), i8(6).wrapping_mul(i8(7)))
+    ## ```
+    ## ```output
+    ## -64 42
+    ## ```
     def wrapping_mul(self, other: i8) -> i8:
         return i8((int(self) * int(other) + 128) % 256 - 128)
 
     ## `self + other`, or the nearest end of i8 when it's past one.
+    ##
+    ## ```fennec
+    ## stdout.print(i8(100).saturating_add(i8(100)), i8(1).saturating_add(i8(2)))
+    ## ```
+    ## ```output
+    ## 127 3
+    ## ```
     def saturating_add(self, other: i8) -> i8:
         whole = int(self) + int(other)
         if whole < -128: return i8(-128)
@@ -34,6 +108,13 @@ extend i8:
         return i8(whole)
 
     ## `self - other`, or the nearest end of i8 when it's past one.
+    ##
+    ## ```fennec
+    ## stdout.print(i8(-101).saturating_sub(i8(100)), i8(5).saturating_sub(i8(3)))
+    ## ```
+    ## ```output
+    ## -128 2
+    ## ```
     def saturating_sub(self, other: i8) -> i8:
         whole = int(self) - int(other)
         if whole < -128: return i8(-128)
@@ -41,6 +122,13 @@ extend i8:
         return i8(whole)
 
     ## `self * other`, or the nearest end of i8 when it's past one.
+    ##
+    ## ```fennec
+    ## stdout.print(i8(64).saturating_mul(i8(3)), i8(6).saturating_mul(i8(7)), i8(-64).saturating_mul(i8(3)))
+    ## ```
+    ## ```output
+    ## 127 42 -128
+    ## ```
     def saturating_mul(self, other: i8) -> i8:
         whole = int(self) * int(other)
         if whole < -128: return i8(-128)
@@ -50,28 +138,102 @@ extend i8:
 extend i16:
     ## The `int` `x` as an i16, or an `InvalidValue` when it doesn't fit. Convert another size
     ## with `int(x)` first.
+    ##
+    ## ```fennec
+    ## for number in [32767, 32768]:
+    ##     sized = i16.from(number) except why:
+    ##         stdout.print(why)
+    ##         continue
+    ##     stdout.print(sized)
+    ## ```
+    ## ```output
+    ## 32767
+    ## 32768 doesn't fit in i16, which holds -32768 to 32767
+    ## ```
     def from(x: int) -> i16 fails InvalidValue:
         if x < -32768 or x > 32767:
             fail InvalidValue(message=f"{x} doesn't fit in i16, which holds -32768 to 32767")
         return i16(x)
 
     ## The i16 `text` writes, or an `InvalidValue` when it isn't a whole number or doesn't fit.
+    ##
+    ## ```fennec
+    ## for text in [" -42 ", "32768", "1.5"]:
+    ##     sized = i16.parse(text) except why:
+    ##         stdout.print(why)
+    ##         continue
+    ##     stdout.print(sized)
+    ## ```
+    ## ```output
+    ## -42
+    ## 32768 doesn't fit in i16, which holds -32768 to 32767
+    ## "1.5" isn't an int
+    ## ```
     def parse(text: str) -> i16 fails InvalidValue:
         return i16.from(int(text)?)?
 
+    ## Writes the i16 for `json.dumps`, `pack.dumps` and the rest, which call it: as the number it
+    ## is.
+    ## ```fennec
+    ## from std import json
+    ## assert json.dumps(i16(7)) == "7"
+    ## ```
+    def serialize(self, ref out: Serializer):
+        out.int(int(self))
+
+    ## Reads an i16 for `json.loads`, `pack.loads` and the rest, which call it: a number, which
+    ## fails to load when it doesn't fit, saying what it was and what an i16 holds.
+    ## ```fennec
+    ## from std import json
+    ## assert json.loads[i16]("7")? == i16(7)
+    ## assert json.loads[i16]("40000") fails ParseError()
+    ## ```
+    def deserialize(ref src: Deserializer) -> i16 fails ParseError:
+        read = src.int()?
+        return i16.from(read) except why:
+            fail src.here(why.message)
+
     ## `self + other`, wrapping round past either end, as an i16's bits do.
+    ##
+    ## ```fennec
+    ## stdout.print(i16(32740).wrapping_add(i16(100)), i16(1).wrapping_add(i16(2)))
+    ## ```
+    ## ```output
+    ## -32696 3
+    ## ```
     def wrapping_add(self, other: i16) -> i16:
         return i16((int(self) + int(other) + 32768) % 65536 - 32768)
 
     ## `self - other`, wrapping round past either end, as an i16's bits do.
+    ##
+    ## ```fennec
+    ## stdout.print(i16(-32768).wrapping_sub(i16(1)), i16(5).wrapping_sub(i16(3)))
+    ## ```
+    ## ```output
+    ## 32767 2
+    ## ```
     def wrapping_sub(self, other: i16) -> i16:
         return i16((int(self) - int(other) + 32768) % 65536 - 32768)
 
     ## `self * other`, wrapping round past either end, as an i16's bits do.
+    ##
+    ## ```fennec
+    ## stdout.print(i16(16384).wrapping_mul(i16(3)), i16(6).wrapping_mul(i16(7)))
+    ## ```
+    ## ```output
+    ## -16384 42
+    ## ```
     def wrapping_mul(self, other: i16) -> i16:
         return i16((int(self) * int(other) + 32768) % 65536 - 32768)
 
     ## `self + other`, or the nearest end of i16 when it's past one.
+    ##
+    ## ```fennec
+    ## stdout.print(i16(32740).saturating_add(i16(100)), i16(1).saturating_add(i16(2)))
+    ## ```
+    ## ```output
+    ## 32767 3
+    ## ```
     def saturating_add(self, other: i16) -> i16:
         whole = int(self) + int(other)
         if whole < -32768: return i16(-32768)
@@ -79,6 +241,13 @@ extend i16:
         return i16(whole)
 
     ## `self - other`, or the nearest end of i16 when it's past one.
+    ##
+    ## ```fennec
+    ## stdout.print(i16(-32741).saturating_sub(i16(100)), i16(5).saturating_sub(i16(3)))
+    ## ```
+    ## ```output
+    ## -32768 2
+    ## ```
     def saturating_sub(self, other: i16) -> i16:
         whole = int(self) - int(other)
         if whole < -32768: return i16(-32768)
@@ -86,6 +255,13 @@ extend i16:
         return i16(whole)
 
     ## `self * other`, or the nearest end of i16 when it's past one.
+    ##
+    ## ```fennec
+    ## stdout.print(i16(16384).saturating_mul(i16(3)), i16(6).saturating_mul(i16(7)), i16(-16384).saturating_mul(i16(3)))
+    ## ```
+    ## ```output
+    ## 32767 42 -32768
+    ## ```
     def saturating_mul(self, other: i16) -> i16:
         whole = int(self) * int(other)
         if whole < -32768: return i16(-32768)
@@ -95,6 +271,18 @@ extend i16:
 extend i32:
     ## The `int` `x` as an i32, or an `InvalidValue` when it doesn't fit. Convert another size
     ## with `int(x)` first.
+    ##
+    ## ```fennec
+    ## for number in [2147483647, 2147483648]:
+    ##     sized = i32.from(number) except why:
+    ##         stdout.print(why)
+    ##         continue
+    ##     stdout.print(sized)
+    ## ```
+    ## ```output
+    ## 2147483647
+    ## 2147483648 doesn't fit in i32, which holds -2147483648 to 2147483647
+    ## ```
     def from(x: int) -> i32 fails InvalidValue:
         if x < -2147483648 or x > 2147483647:
             fail InvalidValue(
@@ -103,22 +291,84 @@ extend i32:
         return i32(x)
 
     ## The i32 `text` writes, or an `InvalidValue` when it isn't a whole number or doesn't fit.
+    ##
+    ## ```fennec
+    ## for text in [" -42 ", "2147483648", "1.5"]:
+    ##     sized = i32.parse(text) except why:
+    ##         stdout.print(why)
+    ##         continue
+    ##     stdout.print(sized)
+    ## ```
+    ## ```output
+    ## -42
+    ## 2147483648 doesn't fit in i32, which holds -2147483648 to 2147483647
+    ## "1.5" isn't an int
+    ## ```
     def parse(text: str) -> i32 fails InvalidValue:
         return i32.from(int(text)?)?
 
+    ## Writes the i32 for `json.dumps`, `pack.dumps` and the rest, which call it: as the number it
+    ## is.
+    ## ```fennec
+    ## from std import json
+    ## assert json.dumps(i32(7)) == "7"
+    ## ```
+    def serialize(self, ref out: Serializer):
+        out.int(int(self))
+
+    ## Reads an i32 for `json.loads`, `pack.loads` and the rest, which call it: a number, which
+    ## fails to load when it doesn't fit, saying what it was and what an i32 holds.
+    ## ```fennec
+    ## from std import json
+    ## assert json.loads[i32]("7")? == i32(7)
+    ## assert json.loads[i32]("5000000000") fails ParseError()
+    ## ```
+    def deserialize(ref src: Deserializer) -> i32 fails ParseError:
+        read = src.int()?
+        return i32.from(read) except why:
+            fail src.here(why.message)
+
     ## `self + other`, wrapping round past either end, as an i32's bits do.
+    ##
+    ## ```fennec
+    ## stdout.print(i32(2147483620).wrapping_add(i32(100)), i32(1).wrapping_add(i32(2)))
+    ## ```
+    ## ```output
+    ## -2147483576 3
+    ## ```
     def wrapping_add(self, other: i32) -> i32:
         return i32((int(self) + int(other) + 2147483648) % 4294967296 - 2147483648)
 
     ## `self - other`, wrapping round past either end, as an i32's bits do.
+    ##
+    ## ```fennec
+    ## stdout.print(i32(-2147483648).wrapping_sub(i32(1)), i32(5).wrapping_sub(i32(3)))
+    ## ```
+    ## ```output
+    ## 2147483647 2
+    ## ```
     def wrapping_sub(self, other: i32) -> i32:
         return i32((int(self) - int(other) + 2147483648) % 4294967296 - 2147483648)
 
     ## `self * other`, wrapping round past either end, as an i32's bits do.
+    ##
+    ## ```fennec
+    ## stdout.print(i32(1073741824).wrapping_mul(i32(3)), i32(6).wrapping_mul(i32(7)))
+    ## ```
+    ## ```output
+    ## -1073741824 42
+    ## ```
     def wrapping_mul(self, other: i32) -> i32:
         return i32((int(self) * int(other) + 2147483648) % 4294967296 - 2147483648)
 
     ## `self + other`, or the nearest end of i32 when it's past one.
+    ##
+    ## ```fennec
+    ## stdout.print(i32(2147483620).saturating_add(i32(100)), i32(1).saturating_add(i32(2)))
+    ## ```
+    ## ```output
+    ## 2147483647 3
+    ## ```
     def saturating_add(self, other: i32) -> i32:
         whole = int(self) + int(other)
         if whole < -2147483648: return i32(-2147483648)
@@ -126,6 +376,13 @@ extend i32:
         return i32(whole)
 
     ## `self - other`, or the nearest end of i32 when it's past one.
+    ##
+    ## ```fennec
+    ## stdout.print(i32(-2147483621).saturating_sub(i32(100)), i32(5).saturating_sub(i32(3)))
+    ## ```
+    ## ```output
+    ## -2147483648 2
+    ## ```
     def saturating_sub(self, other: i32) -> i32:
         whole = int(self) - int(other)
         if whole < -2147483648: return i32(-2147483648)
@@ -133,6 +390,13 @@ extend i32:
         return i32(whole)
 
     ## `self * other`, or the nearest end of i32 when it's past one.
+    ##
+    ## ```fennec
+    ## stdout.print(i32(1073741824).saturating_mul(i32(3)), i32(6).saturating_mul(i32(7)), i32(-1073741824).saturating_mul(i32(3)))
+    ## ```
+    ## ```output
+    ## 2147483647 42 -2147483648
+    ## ```
     def saturating_mul(self, other: i32) -> i32:
         whole = int(self) * int(other)
         if whole < -2147483648: return i32(-2147483648)
@@ -142,28 +406,102 @@ extend i32:
 extend u8:
     ## The `int` `x` as a u8, or an `InvalidValue` when it doesn't fit. Convert another size
     ## with `int(x)` first.
+    ##
+    ## ```fennec
+    ## for number in [255, 256]:
+    ##     sized = u8.from(number) except why:
+    ##         stdout.print(why)
+    ##         continue
+    ##     stdout.print(sized)
+    ## ```
+    ## ```output
+    ## 255
+    ## 256 doesn't fit in u8, which holds 0 to 255
+    ## ```
     def from(x: int) -> u8 fails InvalidValue:
         if x < 0 or x > 255:
             fail InvalidValue(message=f"{x} doesn't fit in u8, which holds 0 to 255")
         return u8(x)
 
     ## The u8 `text` writes, or an `InvalidValue` when it isn't a whole number or doesn't fit.
+    ##
+    ## ```fennec
+    ## for text in [" 42 ", "256", "1.5"]:
+    ##     sized = u8.parse(text) except why:
+    ##         stdout.print(why)
+    ##         continue
+    ##     stdout.print(sized)
+    ## ```
+    ## ```output
+    ## 42
+    ## 256 doesn't fit in u8, which holds 0 to 255
+    ## "1.5" isn't an int
+    ## ```
     def parse(text: str) -> u8 fails InvalidValue:
         return u8.from(int(text)?)?
 
+    ## Writes the u8 for `json.dumps`, `pack.dumps` and the rest, which call it: as the number it
+    ## is.
+    ## ```fennec
+    ## from std import json
+    ## assert json.dumps(u8(7)) == "7"
+    ## ```
+    def serialize(self, ref out: Serializer):
+        out.int(int(self))
+
+    ## Reads a u8 for `json.loads`, `pack.loads` and the rest, which call it: a number, which
+    ## fails to load when it doesn't fit, saying what it was and what a u8 holds.
+    ## ```fennec
+    ## from std import json
+    ## assert json.loads[u8]("7")? == u8(7)
+    ## assert json.loads[u8]("300") fails ParseError()
+    ## ```
+    def deserialize(ref src: Deserializer) -> u8 fails ParseError:
+        read = src.int()?
+        return u8.from(read) except why:
+            fail src.here(why.message)
+
     ## `self + other`, wrapping round past either end, as a u8's bits do.
+    ##
+    ## ```fennec
+    ## stdout.print(u8(228).wrapping_add(u8(100)), u8(1).wrapping_add(u8(2)))
+    ## ```
+    ## ```output
+    ## 72 3
+    ## ```
     def wrapping_add(self, other: u8) -> u8:
         return u8((int(self) + int(other)) % 256)
 
     ## `self - other`, wrapping round past either end, as a u8's bits do.
+    ##
+    ## ```fennec
+    ## stdout.print(u8(0).wrapping_sub(u8(1)), u8(5).wrapping_sub(u8(3)))
+    ## ```
+    ## ```output
+    ## 255 2
+    ## ```
     def wrapping_sub(self, other: u8) -> u8:
         return u8((int(self) - int(other)) % 256)
 
     ## `self * other`, wrapping round past either end, as a u8's bits do.
+    ##
+    ## ```fennec
+    ## stdout.print(u8(128).wrapping_mul(u8(3)), u8(6).wrapping_mul(u8(7)))
+    ## ```
+    ## ```output
+    ## 128 42
+    ## ```
     def wrapping_mul(self, other: u8) -> u8:
         return u8((int(self) * int(other)) % 256)
 
     ## `self + other`, or the nearest end of u8 when it's past one.
+    ##
+    ## ```fennec
+    ## stdout.print(u8(228).saturating_add(u8(100)), u8(1).saturating_add(u8(2)))
+    ## ```
+    ## ```output
+    ## 255 3
+    ## ```
     def saturating_add(self, other: u8) -> u8:
         whole = int(self) + int(other)
         if whole < 0: return u8(0)
@@ -171,6 +509,13 @@ extend u8:
         return u8(whole)
 
     ## `self - other`, or the nearest end of u8 when it's past one.
+    ##
+    ## ```fennec
+    ## stdout.print(u8(27).saturating_sub(u8(100)), u8(5).saturating_sub(u8(3)))
+    ## ```
+    ## ```output
+    ## 0 2
+    ## ```
     def saturating_sub(self, other: u8) -> u8:
         whole = int(self) - int(other)
         if whole < 0: return u8(0)
@@ -178,6 +523,13 @@ extend u8:
         return u8(whole)
 
     ## `self * other`, or the nearest end of u8 when it's past one.
+    ##
+    ## ```fennec
+    ## stdout.print(u8(128).saturating_mul(u8(3)), u8(6).saturating_mul(u8(7)))
+    ## ```
+    ## ```output
+    ## 255 42
+    ## ```
     def saturating_mul(self, other: u8) -> u8:
         whole = int(self) * int(other)
         if whole < 0: return u8(0)
@@ -187,28 +539,102 @@ extend u8:
 extend u16:
     ## The `int` `x` as a u16, or an `InvalidValue` when it doesn't fit. Convert another size
     ## with `int(x)` first.
+    ##
+    ## ```fennec
+    ## for number in [65535, 65536]:
+    ##     sized = u16.from(number) except why:
+    ##         stdout.print(why)
+    ##         continue
+    ##     stdout.print(sized)
+    ## ```
+    ## ```output
+    ## 65535
+    ## 65536 doesn't fit in u16, which holds 0 to 65535
+    ## ```
     def from(x: int) -> u16 fails InvalidValue:
         if x < 0 or x > 65535:
             fail InvalidValue(message=f"{x} doesn't fit in u16, which holds 0 to 65535")
         return u16(x)
 
     ## The u16 `text` writes, or an `InvalidValue` when it isn't a whole number or doesn't fit.
+    ##
+    ## ```fennec
+    ## for text in [" 42 ", "65536", "1.5"]:
+    ##     sized = u16.parse(text) except why:
+    ##         stdout.print(why)
+    ##         continue
+    ##     stdout.print(sized)
+    ## ```
+    ## ```output
+    ## 42
+    ## 65536 doesn't fit in u16, which holds 0 to 65535
+    ## "1.5" isn't an int
+    ## ```
     def parse(text: str) -> u16 fails InvalidValue:
         return u16.from(int(text)?)?
 
+    ## Writes the u16 for `json.dumps`, `pack.dumps` and the rest, which call it: as the number it
+    ## is.
+    ## ```fennec
+    ## from std import json
+    ## assert json.dumps(u16(7)) == "7"
+    ## ```
+    def serialize(self, ref out: Serializer):
+        out.int(int(self))
+
+    ## Reads a u16 for `json.loads`, `pack.loads` and the rest, which call it: a number, which
+    ## fails to load when it doesn't fit, saying what it was and what a u16 holds.
+    ## ```fennec
+    ## from std import json
+    ## assert json.loads[u16]("7")? == u16(7)
+    ## assert json.loads[u16]("70000") fails ParseError()
+    ## ```
+    def deserialize(ref src: Deserializer) -> u16 fails ParseError:
+        read = src.int()?
+        return u16.from(read) except why:
+            fail src.here(why.message)
+
     ## `self + other`, wrapping round past either end, as a u16's bits do.
+    ##
+    ## ```fennec
+    ## stdout.print(u16(65508).wrapping_add(u16(100)), u16(1).wrapping_add(u16(2)))
+    ## ```
+    ## ```output
+    ## 72 3
+    ## ```
     def wrapping_add(self, other: u16) -> u16:
         return u16((int(self) + int(other)) % 65536)
 
     ## `self - other`, wrapping round past either end, as a u16's bits do.
+    ##
+    ## ```fennec
+    ## stdout.print(u16(0).wrapping_sub(u16(1)), u16(5).wrapping_sub(u16(3)))
+    ## ```
+    ## ```output
+    ## 65535 2
+    ## ```
     def wrapping_sub(self, other: u16) -> u16:
         return u16((int(self) - int(other)) % 65536)
 
     ## `self * other`, wrapping round past either end, as a u16's bits do.
+    ##
+    ## ```fennec
+    ## stdout.print(u16(32768).wrapping_mul(u16(3)), u16(6).wrapping_mul(u16(7)))
+    ## ```
+    ## ```output
+    ## 32768 42
+    ## ```
     def wrapping_mul(self, other: u16) -> u16:
         return u16((int(self) * int(other)) % 65536)
 
     ## `self + other`, or the nearest end of u16 when it's past one.
+    ##
+    ## ```fennec
+    ## stdout.print(u16(65508).saturating_add(u16(100)), u16(1).saturating_add(u16(2)))
+    ## ```
+    ## ```output
+    ## 65535 3
+    ## ```
     def saturating_add(self, other: u16) -> u16:
         whole = int(self) + int(other)
         if whole < 0: return u16(0)
@@ -216,6 +642,13 @@ extend u16:
         return u16(whole)
 
     ## `self - other`, or the nearest end of u16 when it's past one.
+    ##
+    ## ```fennec
+    ## stdout.print(u16(27).saturating_sub(u16(100)), u16(5).saturating_sub(u16(3)))
+    ## ```
+    ## ```output
+    ## 0 2
+    ## ```
     def saturating_sub(self, other: u16) -> u16:
         whole = int(self) - int(other)
         if whole < 0: return u16(0)
@@ -223,6 +656,13 @@ extend u16:
         return u16(whole)
 
     ## `self * other`, or the nearest end of u16 when it's past one.
+    ##
+    ## ```fennec
+    ## stdout.print(u16(32768).saturating_mul(u16(3)), u16(6).saturating_mul(u16(7)))
+    ## ```
+    ## ```output
+    ## 65535 42
+    ## ```
     def saturating_mul(self, other: u16) -> u16:
         whole = int(self) * int(other)
         if whole < 0: return u16(0)
@@ -232,24 +672,91 @@ extend u16:
 extend u32:
     ## The `int` `x` as a u32, or an `InvalidValue` when it doesn't fit. Convert another size
     ## with `int(x)` first.
+    ##
+    ## ```fennec
+    ## for number in [4294967295, 4294967296]:
+    ##     sized = u32.from(number) except why:
+    ##         stdout.print(why)
+    ##         continue
+    ##     stdout.print(sized)
+    ## ```
+    ## ```output
+    ## 4294967295
+    ## 4294967296 doesn't fit in u32, which holds 0 to 4294967295
+    ## ```
     def from(x: int) -> u32 fails InvalidValue:
         if x < 0 or x > 4294967295:
             fail InvalidValue(message=f"{x} doesn't fit in u32, which holds 0 to 4294967295")
         return u32(x)
 
     ## The u32 `text` writes, or an `InvalidValue` when it isn't a whole number or doesn't fit.
+    ##
+    ## ```fennec
+    ## for text in [" 42 ", "4294967296", "1.5"]:
+    ##     sized = u32.parse(text) except why:
+    ##         stdout.print(why)
+    ##         continue
+    ##     stdout.print(sized)
+    ## ```
+    ## ```output
+    ## 42
+    ## 4294967296 doesn't fit in u32, which holds 0 to 4294967295
+    ## "1.5" isn't an int
+    ## ```
     def parse(text: str) -> u32 fails InvalidValue:
         return u32.from(int(text)?)?
 
+    ## Writes the u32 for `json.dumps`, `pack.dumps` and the rest, which call it: as the number it
+    ## is.
+    ## ```fennec
+    ## from std import json
+    ## assert json.dumps(u32(7)) == "7"
+    ## ```
+    def serialize(self, ref out: Serializer):
+        out.int(int(self))
+
+    ## Reads a u32 for `json.loads`, `pack.loads` and the rest, which call it: a number, which
+    ## fails to load when it doesn't fit, saying what it was and what a u32 holds.
+    ## ```fennec
+    ## from std import json
+    ## assert json.loads[u32]("7")? == u32(7)
+    ## assert json.loads[u32]("5000000000") fails ParseError()
+    ## ```
+    def deserialize(ref src: Deserializer) -> u32 fails ParseError:
+        read = src.int()?
+        return u32.from(read) except why:
+            fail src.here(why.message)
+
     ## `self + other`, wrapping round past either end, as a u32's bits do.
+    ##
+    ## ```fennec
+    ## stdout.print(u32(4294967268).wrapping_add(u32(100)), u32(1).wrapping_add(u32(2)))
+    ## ```
+    ## ```output
+    ## 72 3
+    ## ```
     def wrapping_add(self, other: u32) -> u32:
         return u32((int(self) + int(other)) % 4294967296)
 
     ## `self - other`, wrapping round past either end, as a u32's bits do.
+    ##
+    ## ```fennec
+    ## stdout.print(u32(0).wrapping_sub(u32(1)), u32(5).wrapping_sub(u32(3)))
+    ## ```
+    ## ```output
+    ## 4294967295 2
+    ## ```
     def wrapping_sub(self, other: u32) -> u32:
         return u32((int(self) - int(other)) % 4294967296)
 
     ## `self * other`, wrapping round past the end, as a u32's bits do.
+    ##
+    ## ```fennec
+    ## stdout.print(u32(2147483648).wrapping_mul(u32(3)), u32(6).wrapping_mul(u32(7)))
+    ## ```
+    ## ```output
+    ## 2147483648 42
+    ## ```
     def wrapping_mul(self, other: u32) -> u32:
         # In two halves of `other`, so no product is past what an `int` holds.
         (a, b) = (int(self), int(other))
@@ -257,6 +764,13 @@ extend u32:
         return u32((high * 65536 + a * (b & 65535)) % 4294967296)
 
     ## `self + other`, or the nearest end of u32 when it's past one.
+    ##
+    ## ```fennec
+    ## stdout.print(u32(4294967268).saturating_add(u32(100)), u32(1).saturating_add(u32(2)))
+    ## ```
+    ## ```output
+    ## 4294967295 3
+    ## ```
     def saturating_add(self, other: u32) -> u32:
         whole = int(self) + int(other)
         if whole < 0: return u32(0)
@@ -264,6 +778,13 @@ extend u32:
         return u32(whole)
 
     ## `self - other`, or the nearest end of u32 when it's past one.
+    ##
+    ## ```fennec
+    ## stdout.print(u32(27).saturating_sub(u32(100)), u32(5).saturating_sub(u32(3)))
+    ## ```
+    ## ```output
+    ## 0 2
+    ## ```
     def saturating_sub(self, other: u32) -> u32:
         whole = int(self) - int(other)
         if whole < 0: return u32(0)
@@ -271,6 +792,13 @@ extend u32:
         return u32(whole)
 
     ## `self * other`, or the largest u32 when it's past it.
+    ##
+    ## ```fennec
+    ## stdout.print(u32(2147483648).saturating_mul(u32(3)), u32(6).saturating_mul(u32(7)))
+    ## ```
+    ## ```output
+    ## 4294967295 42
+    ## ```
     def saturating_mul(self, other: u32) -> u32:
         (a, b) = (int(self), int(other))
         # Checked by division first, so no product is past what an `int` holds.
@@ -280,6 +808,18 @@ extend u32:
 extend u64:
     ## The `int` `x` as a u64, or an `InvalidValue` when it's negative. Convert another size
     ## with `int(x)` first.
+    ##
+    ## ```fennec
+    ## for number in [42, -1]:
+    ##     sized = u64.from(number) except why:
+    ##         stdout.print(why)
+    ##         continue
+    ##     stdout.print(sized)
+    ## ```
+    ## ```output
+    ## 42
+    ## -1 doesn't fit in u64, which holds 0 to 18446744073709551615
+    ## ```
     def from(x: int) -> u64 fails InvalidValue:
         if x < 0:
             fail InvalidValue(
@@ -290,6 +830,19 @@ extend u64:
     ## The u64 `text` writes, or an `InvalidValue` when it isn't a whole number or doesn't fit.
     ## What's past the largest `int` is read a digit at a time, from what `int` reads: the digits,
     ## with space around them and a `+` before them.
+    ##
+    ## ```fennec
+    ## for text in ["18446744073709551615", "18446744073709551616", "1.5"]:
+    ##     sized = u64.parse(text) except why:
+    ##         stdout.print(why)
+    ##         continue
+    ##     stdout.print(sized)
+    ## ```
+    ## ```output
+    ## 18446744073709551615
+    ## 18446744073709551616 doesn't fit in u64, which holds 0 to 18446744073709551615
+    ## "1.5" isn't an int
+    ## ```
     def parse(text: str) -> u64 fails InvalidValue:
         n = int(text) except problem:
             return u64._past_int(text, problem)?
@@ -317,19 +870,61 @@ extend u64:
             value = value * 10 + digit
         return value
 
+    ## Writes the u64 for `json.dumps`, `pack.dumps` and the rest, which call it: as the whole
+    ## number it is, past the largest `int` too.
+    ## ```fennec
+    ## from std import json
+    ## assert json.dumps(u64(7)) == "7"
+    ## ```
+    def serialize(self, ref out: Serializer):
+        out.u64(self)
+
+    ## Reads a u64 for `json.loads`, `pack.loads` and the rest, which call it: a whole number,
+    ## which fails to load when it's negative or past the largest u64, saying what it was.
+    ## ```fennec
+    ## from std import json
+    ## assert json.loads[u64]("7")? == u64(7)
+    ## assert json.loads[u64]("-1") fails ParseError()
+    ## ```
+    def deserialize(ref src: Deserializer) -> u64 fails ParseError:
+        return src.u64()?
+
     ## `self + other`, wrapping round past the end, as a u64's bits do.
+    ##
+    ## ```fennec
+    ## top = u64(9223372036854775807) * 2 + 1
+    ## stdout.print(top.wrapping_add(u64(2)), u64(1).wrapping_add(u64(2)))
+    ## ```
+    ## ```output
+    ## 1 3
+    ## ```
     def wrapping_add(self, other: u64) -> u64:
         top = u64(9223372036854775807) * 2 + 1
         if self > top - other: return self - (top - other) - 1
         return self + other
 
     ## `self - other`, wrapping round past 0, as a u64's bits do.
+    ##
+    ## ```fennec
+    ## stdout.print(u64(0).wrapping_sub(u64(1)), u64(5).wrapping_sub(u64(3)))
+    ## ```
+    ## ```output
+    ## 18446744073709551615 2
+    ## ```
     def wrapping_sub(self, other: u64) -> u64:
         top = u64(9223372036854775807) * 2 + 1
         if other > self: return top - (other - self) + 1
         return self - other
 
     ## `self * other`, wrapping round past the end, as a u64's bits do.
+    ##
+    ## ```fennec
+    ## top = u64(9223372036854775807) * 2 + 1
+    ## stdout.print(top.wrapping_mul(u64(2)), u64(6).wrapping_mul(u64(7)))
+    ## ```
+    ## ```output
+    ## 18446744073709551614 42
+    ## ```
     def wrapping_mul(self, other: u64) -> u64:
         # In 32-bit halves, so no product or sum is past what a u64 holds.
         low = u64(4294967295)
@@ -339,17 +934,40 @@ extend u64:
         return (a_low * b_low).wrapping_add((crossed & low) << 32)
 
     ## `self + other`, or the largest u64 when it's past it.
+    ##
+    ## ```fennec
+    ## top = u64(9223372036854775807) * 2 + 1
+    ## stdout.print(top.saturating_add(u64(2)), u64(1).saturating_add(u64(2)))
+    ## ```
+    ## ```output
+    ## 18446744073709551615 3
+    ## ```
     def saturating_add(self, other: u64) -> u64:
         top = u64(9223372036854775807) * 2 + 1
         if self > top - other: return top
         return self + other
 
     ## `self - other`, or 0 when it's below it.
+    ##
+    ## ```fennec
+    ## stdout.print(u64(27).saturating_sub(u64(100)), u64(5).saturating_sub(u64(3)))
+    ## ```
+    ## ```output
+    ## 0 2
+    ## ```
     def saturating_sub(self, other: u64) -> u64:
         if other > self: return u64(0)
         return self - other
 
     ## `self * other`, or the largest u64 when it's past it.
+    ##
+    ## ```fennec
+    ## top = u64(9223372036854775807) * 2 + 1
+    ## stdout.print(top.saturating_mul(u64(2)), u64(6).saturating_mul(u64(7)))
+    ## ```
+    ## ```output
+    ## 18446744073709551615 42
+    ## ```
     def saturating_mul(self, other: u64) -> u64:
         top = u64(9223372036854775807) * 2 + 1
         # Checked by division first, so no product is past the top.

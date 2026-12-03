@@ -198,7 +198,10 @@ impl FnCx<'_> {
         // A function that says `fails E` returns nothing without an arrow, or fails.
         let checked = self.declared.clone().or_else(|| self.fails.as_ref().map(|_| Type::Unit));
         if let (Some(declared), Some(value)) = (checked, value) {
-            self.check_return(&declared, &ty, value.span);
+            match self.returned_failure(value, &ty, &declared) {
+                Some(said) => self.error(said),
+                None => self.check_return(&declared, &ty, value.span),
+            }
         }
         if let (Some(declared), None) = (declared.filter(|ty| *ty != Type::Unit), value) {
             let declared = crate::types::a(&declared);
@@ -212,6 +215,29 @@ impl FnCx<'_> {
         }
         self.returns.push(ty);
         Flow::exit()
+    }
+
+    /// `return int.parse(text)` in a function that says no `fails`: what it gives back fits, and
+    /// its failure has nowhere to go, so the help says both changes, with the call and the failure.
+    fn returned_failure(&mut self, value: &Expr, ty: &Type, declared: &Type) -> Option<Diagnostic> {
+        let Type::Result(held, error) = self.checker.settled(ty) else { return None };
+        if self.fails.is_some() || matches!(declared, Type::Result(..)) || !self.checker.fits(declared, &held)
+        {
+            return None;
+        }
+        let error = match error.as_ref() {
+            Type::Errors(names) => names.join(" | "),
+            other => other.source()?,
+        };
+        let written = fennec_syntax::short_text(value)?;
+        let name = &self.name;
+        Some(
+            Diagnostic::new(format!("this can fail, but `{name}` doesn't say it `fails`"), value.span).with_help(
+                format!(
+                    "`{written}` can fail with `{error}`: write `{written}?` and add `fails {error}` after `{name}`'s return type, or handle it with `except`"
+                ),
+            ),
+        )
     }
 
     /// `yield`, whose items have to fit `-> Iterator[T]`.
@@ -713,7 +739,7 @@ impl FnCx<'_> {
     pub(crate) fn condition(&mut self, cond: &Expr, keyword: &str) {
         let ty = self.expr(cond);
         if !self.checker.fits(&Type::Bool, &ty) {
-            self.error(crate::messages::not_bool(keyword, &ty, cond.span));
+            self.error(crate::messages::not_bool(keyword, &ty, (cond, cond.span)));
         }
     }
 }

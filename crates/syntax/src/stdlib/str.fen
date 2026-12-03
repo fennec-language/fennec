@@ -334,7 +334,8 @@ extend str:
 
     ## The parts of the text between each `separator`, as many as there are separators and one
     ## more: `"a,b".split(",")`. `separator` is given by position, and with none, as `s.split()`,
-    ## it splits on runs of whitespace and drops what's empty, as Python does.
+    ## it splits on runs of whitespace and drops what's empty, as Python does. An empty
+    ## `separator` stops the program, saying it can't split by an empty string.
     @intrinsic
     def split(self, separator: str) -> list[str]
 

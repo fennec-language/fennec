@@ -10,7 +10,7 @@
 //! ones a dict holds is in its shape: the shapes after the string shape, one for each pair.
 //! A set is a dict whose values are nothing.
 
-use std::collections::hash_map::{DefaultHasher, RandomState};
+use std::collections::hash_map::RandomState;
 use std::hash::{BuildHasher as _, Hasher as _};
 use std::sync::OnceLock;
 
@@ -68,19 +68,19 @@ impl Hashing {
 /// What this process hashes keys with.
 struct HashKeys {
     seed: u64,
-    /// The strong hash's key. `None` for a fixed seed, when the strong hash has a fixed key too.
-    strong: Option<RandomState>,
+    /// The strong hash's key, random in every run. A dict hashes its keys with it once they've
+    /// collided under the seed, and that's for keys chosen to collide: so a seed fixed for a test or
+    /// a replay, which whoever chose them may know, never fixes it. Keys go in the order they were
+    /// added whatever their hash, so a replay agrees with its recording all the same.
+    strong: RandomState,
 }
 
 static HASH_KEYS: OnceLock<HashKeys> = OnceLock::new();
 
 fn hash_keys() -> &'static HashKeys {
     HASH_KEYS.get_or_init(|| {
-        if let Some(seed) = fixed_seed() {
-            return HashKeys { seed, strong: None };
-        }
         let strong = RandomState::new();
-        HashKeys { seed: strong.hash_one(0_u64), strong: Some(strong) }
+        HashKeys { seed: fixed_seed().unwrap_or_else(|| strong.hash_one(0_u64)), strong }
     })
 }
 
@@ -102,7 +102,7 @@ pub extern "C" fn hash_seed() -> u64 {
 /// `fennec_dict_strong_step(hash, word)`: one step of the strong hash, `SipHash` under this
 /// process's key. Native code hashes a key for a strong dict by calling this for each word.
 pub extern "C" fn strong_step(hash: u64, word: u64) -> u64 {
-    let mut hasher = hash_keys().strong.as_ref().map_or_else(DefaultHasher::new, RandomState::build_hasher);
+    let mut hasher = hash_keys().strong.build_hasher();
     hasher.write_u64(hash);
     hasher.write_u64(word);
     hasher.finish()

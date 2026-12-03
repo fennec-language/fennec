@@ -1702,7 +1702,7 @@ fn the_references_are_written_and_a_stale_decision_fails() {
 
 /// The tour's samples that don't run yet, each by a line of it and the issue it waits on. Each is
 /// held to failing, so one that starts running is taken off.
-const TOUR_SAMPLES_WAITING: &[(&str, u32)] = &[(r#"scores.get("red").get("vex") else 0"#, 2913)];
+const TOUR_SAMPLES_WAITING: &[(&str, u32)] = &[];
 
 /// The tour says every sample not marked planned compiles, so each one is checked as it's shown,
 /// in the formatter's style. Where LLVM is here each is run too, as a reader would: one with a

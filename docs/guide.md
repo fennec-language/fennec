@@ -196,7 +196,7 @@ def load(fs: Fs, hash: str) -> bytes fails StoreError:
 ```
 
 - `error StoreError:` lists the ways it can fail, each with the data a caller needs.
-- `?` passes a failure up to the caller. It's only for failures, and a function using it must say `fails`.
+- `?` passes a failure up to the caller. It's only for failures, and a function using it must say `fails`, but for `main`: a failure out of `main` is printed to stderr and exits with code 1, so its `fails` may be left out, as the server's `main` below does.
 - `fail .Missing(hash)` leaves with a failure of your own.
 - `except why:` handles a failure in a block, and `case` arms right under it handle each case. A `fail` inside it carries the failure it replaces along as a note, which counts as using `why`. There's no `Ok`, `Err` or `Result`: a failure is always handled at the call.
 - `else` is only for a missing value: a default, or leaving with `else return`, `else continue` or `else fail ...`.
@@ -299,6 +299,21 @@ def hash_of(index: shared dict[str, Entry], path: str) -> str?:
 - Two values locked together go in one `lock`: `lock source, target as ref payer, ref payee:`. A `lock` inside another is a compile error, however many calls down it's taken: take them together in one.
 - There's no global state. A `shared` value is made in a function, usually `main`, as `shared index = dict[str, Entry]()`.
 
+Each value of a dict changes where it is with `for key, ref value in d.items():`, whether the dict is a `ref` of your own or what a `lock` holds:
+
+```fennec
+struct Entry:
+    path: str
+    hash: str
+
+## Forgets the hash of each entry under `folder`, so the next save hashes it again.
+def forget(index: shared dict[str, Entry], folder: str):
+    lock index as ref entries:
+        for path, ref entry in entries.items():
+            if path.startswith(folder):
+                entry.hash = ""
+```
+
 ## `parallel` over data
 
 `parallel(xs)` splits work across cores, with no threads or `async` to manage. This is `src/main.fen`:
@@ -370,6 +385,45 @@ def main(net: Net, fs: Fs, stdout: Stdout):
 `respond` is a plain function, so its tests call it directly. That's how to test a server: call the function that answers, as this test does, with the requests you want answered.
 
 When the function can fail, the arrow passes the failure on with a `?` of its own, as `server.serve((request) => respond(db, request)?)`. The request it failed on is answered 500, and the server carries on.
+
+A `Request` holds:
+- its `method`, as `"POST"`;
+- its `path`, without the query;
+- its `query`'s parameters, as a `dict[str, str]`;
+- its `headers`, by their names in lower case, as a `dict[str, str]` too;
+- its `body`, as `bytes`.
+
+`request.text()` reads the body as text, and `request.json[T]()` reads it as JSON into a `T`. Both fail with a `ParseError` saying where, which, like `IoError`, needs no import. A `Response` takes `status`, `headers` and `body`:
+
+```fennec
+from std import json
+from std.net import Request, Response
+
+struct NewNote:
+    text: str
+
+struct Note:
+    id: int
+    text: str
+
+## Answers `POST /notes` with the note it makes from the JSON it's sent.
+def add_note(request: Request, next_id: int) -> Response:
+    new = request.json[NewNote]() except why:
+        return Response(status=400, body=f"{why}".encode())
+    note = Note(id=next_id, text=new.text)
+    body = json.dumps(note).encode()
+    return Response(status=201, headers={"content-type": "application/json"}, body=body)
+
+test "a note is made from the JSON it's sent":
+    sent = Request(method="POST", path="/notes", body="{\"text\": \"hi\"}".encode())
+    answer = add_note(sent, next_id=7)
+    assert answer.status == 201 and answer.text() == "{\"id\": 7, \"text\": \"hi\"}"
+    assert add_note(Request(method="POST", path="/notes"), next_id=8).status == 400
+```
+
+- `json.dumps` writes a struct as an object of its fields, in the order they're declared, with a space after each `:` and `,`, as `{"id": 7, "text": "hi"}`. `indent=2` puts each on a line of its own.
+- `json.loads[T](text)` reads text into a `T`, as `request.json[T]()` does. A key `T` has no field for is refused, saying which, and `extra=.Ignore` lets it be.
+- A server's store, such as the notes so far, is a `shared` value made in `main`, which the arrow handed to `serve` passes to the function that answers. That function changes it inside `lock`, as [Shared state](#shared-state-with-shared-and-lock) says.
 
 `net.listen` listens on every IPv4 address the machine has, not only `localhost`, so other machines on your network can reach the server too.
 
@@ -534,7 +588,7 @@ def hash_of(fs: Fs, path: str) -> str? fails SqlError:
 
 ## Tests
 
-A test sits beside the code it tests, and names the capabilities it needs, as `main` does. It gets fakes: an in-memory `Fs`, a fixed `Clock`, a `Stdout` and a `Stderr` that keep what's written, for `stdout.captured()`, and a `Net` that never touches the network and gives only the answers the test sets with `net.script`. Each test starts with nothing. A test can't take `Args` or `Stdin`, so keep `main` thin: it reads its arguments and hands them, as a `list[str]`, to a function the tests call.
+A test sits beside the code it tests, and names the capabilities it needs, as `main` does. It gets fakes: an in-memory `Fs`, a fixed `Clock`, a `Stdout` and a `Stderr` that keep what's written, for `stdout.captured()` and `stderr.captured()`, and a `Net` that never touches the network and gives only the answers the test sets with `net.script`. Each test starts with nothing. A test can't take `Args` or `Stdin`, so keep `main` thin: it reads its arguments and hands them, as a `list[str]`, to a function the tests call.
 
 ```fennec src/store.fen
 test "what's saved loads back"(fs: Fs):

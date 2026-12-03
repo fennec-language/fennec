@@ -214,9 +214,13 @@ pub fn package_member(path: &str, module: Option<&str>, span: Span) -> Diagnosti
     }
 }
 
-/// The mistake of writing `json.loads` after `import std.json`, which binds `std`.
-pub fn short_module(name: &str, span: Span) -> Diagnostic {
-    let example = names(name).first().copied().unwrap_or("name");
+/// The mistake of writing `json.loads` after `import std.json`, which binds `std`: said with the
+/// member written, `member`, when the module has it.
+pub fn short_module(name: &str, member: Option<&str>, span: Span) -> Diagnostic {
+    let example = member
+        .filter(|member| exported(name).contains(member))
+        .or_else(|| names(name).first().copied())
+        .unwrap_or("name");
     Diagnostic::new(format!("`{name}` doesn't exist"), span).with_help(format!(
         "`import std.{name}` binds `std`, so write `std.{name}.{example}`, or import it with `from std import {name}`"
     ))

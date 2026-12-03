@@ -238,7 +238,7 @@ fn builtin_values_have_their_methods() {
             "use `stdout.print(...)`",
             "a plain `=` makes a copy already: `kept = value`",
             "use `len(x)`",
-            "",
+            "`list[int]`'s methods are `append`, `clear`, `count`, `discard`, `extend`, `get`, `index`, `insert`, `pop`, `remove`, `remove_where`, `reverse`, `sort` and `swap`",
         ]
     );
 }
@@ -271,6 +271,35 @@ fn a_missing_method_names_what_the_type_has() {
         [
             "`Stderr` writes a line with `write_line`, which can fail: `stderr.write_line(...)?`, from a function that says `fails IoError`",
             "did you mean `upper`?",
+        ]
+    );
+}
+
+/// A method a type hasn't got, with nothing spelled like it, is told each method the type has,
+/// however many: a `str`'s, and a capability's written in Rust, as `Entropy`'s `seed`, which was
+/// left out. A question, as `isupper`, is never offered what isn't one, as `upper`. And
+/// `json.dumps` after `import std.json` is told to write `std.json.dumps`, not another member
+/// (the first-hour pass, 2026-12-03).
+#[test]
+fn a_missing_method_lists_each_the_type_has() {
+    let program =
+        "def main(stdout: Stdout, entropy: Entropy):\n    stdout.print(\"a\".isupper(), entropy.random())\n";
+    let said = helps(program);
+    let [text, random] = said.as_slice() else { panic!("{said:?}") };
+    assert!(text.starts_with("`str`'s methods are `capitalize`, `center`, `code`"), "{text}");
+    for has in ["`isdigit`", "`upper`", "`startswith`", "`zfill`"] {
+        assert!(text.contains(has), "{has} isn't listed: {text}");
+    }
+    for never in ["`*`", "`len`", "`serialize`", "`deserialize`"] {
+        assert!(!text.contains(never), "{never} is listed: {text}");
+    }
+    assert_eq!(random, "`Entropy`'s methods are `bytes` and `seed`");
+    let imported = "import std.json\n\ndef main(stdout: Stdout):\n    stdout.print(json.dumps(1))\n";
+    assert_eq!(problems(imported), ["`json` doesn't exist @ json"]);
+    assert_eq!(
+        helps(imported),
+        [
+            "`import std.json` binds `std`, so write `std.json.dumps`, or import it with `from std import json`"
         ]
     );
 }

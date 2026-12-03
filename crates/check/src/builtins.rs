@@ -388,7 +388,50 @@ pub fn engine_methods(ty: &Type) -> &'static [&'static str] {
         Type::Table(_) => {
             &["add", "remove", "get", "modify", "remove_where", "values", "ids", "items", "clear"]
         }
-        Type::Bytes => &["decode"],
+        Type::Bytes => &["decode", "hex"],
+        Type::Buffer(_) => {
+            &["push", "pop", "extend", "insert", "remove", "reserve", "truncate", "capacity", "is_unique"]
+        }
+        Type::Float => &["is_nan"],
+        Type::Named(owner) => named_engine_methods(owner),
+        _ => &[],
+    }
+}
+
+/// The methods written in Rust of the capabilities and of standard library types, by type: what
+/// `named_method` and each std module's table give, which a test holds this to. Those written in
+/// Fennec come from the standard library's own code.
+fn named_engine_methods(owner: &str) -> &'static [&'static str] {
+    match owner {
+        "Args" => &["len"],
+        "Clock" => &["now", "sleep", "time"],
+        "Connection" => &["draining", "read", "read_line", "start_tls", "write"],
+        "Entropy" => &["bytes", "seed"],
+        "Env" => &["all", "get", "set"],
+        "File" => &["flush", "read", "read_chunk", "read_line", "sync", "write"],
+        "Fs" => &[
+            "exists",
+            "list_dir",
+            "make_dir",
+            "metadata",
+            "only",
+            "read_bytes",
+            "read_only",
+            "read_text",
+            "remove",
+            "walk",
+            "write_bytes",
+            "write_text",
+        ],
+        "Net" => &["client", "get", "hosts", "post", "request", "requests", "script", "server"],
+        "Process" => &["only", "ran", "run", "script"],
+        "Regex" => &["find_all", "fullmatch", "match", "replace", "search", "split"],
+        "Response" => &["text"],
+        "Signals" => &["stop", "stopping", "wait"],
+        "Stderr" => &["captured", "flush", "write", "write_line", "write_text"],
+        "Stdin" => &["lines", "read_chunk", "read_line"],
+        "Stdout" => &["captured", "print", "sorted_lines", "write"],
+        "UdpSocket" => &["receive", "send_to"],
         _ => &[],
     }
 }
@@ -447,9 +490,10 @@ impl FnCx<'_> {
     }
 
     /// What to call instead of a method a built-in type doesn't have: the one of its methods
-    /// spelled most like it, or, for a type with a few, each of them, as `Stderr`'s `write_line`
-    /// for a `print` it hasn't got. Its methods are found among the engines' and every method
-    /// name the standard library writes, asked of the type one by one.
+    /// spelled most like it, or else each of them, as `Stderr`'s `write_line` for a `print` it
+    /// hasn't got. Its methods are found among the engines' and every method name the standard
+    /// library writes, asked of the type one by one. A question, as `isupper`, is offered only a
+    /// question: `upper` does something else.
     fn methods_like(&self, ty: &Type, name: &str) -> Option<String> {
         let program = &self.checker.program;
         let written = program.functions.keys().filter_map(|key| key.rsplit('.').next());
@@ -457,28 +501,39 @@ impl FnCx<'_> {
             .iter()
             .copied()
             .chain(written)
-            .filter(|candidate| !candidate.starts_with('_') && *candidate != name)
+            // An operator's method, as `*`, is written as the operator, and a `_` one is std's own.
+            .filter(|candidate| candidate.starts_with(|letter: char| letter.is_ascii_lowercase()))
+            .filter(|candidate| *candidate != name)
+            // `serialize` is what `json.dumps` and the other formats call, never a program.
+            .filter(|candidate| *candidate != "serialize")
+            // `len(x)` and `abs(x)` are builtins: on a built-in type, `x.len()` and `x.abs()` are
+            // refused.
+            .filter(|candidate| !matches!(*candidate, "len" | "abs") || ty.type_name().is_some())
             .filter(|candidate| test_only(ty, candidate).is_none())
             .filter(|candidate| {
                 method(ty, candidate).is_some()
-                    || ty.method_owner().is_some_and(|owner| program.method(owner, candidate).is_some())
+                    || ty
+                        .method_owner()
+                        .and_then(|owner| program.method(owner, candidate))
+                        .is_some_and(|(_, entry)| entry.def.params.first().is_some_and(|param| param.is_self))
             })
             .collect();
         has.sort_unstable();
         has.dedup();
-        if let Some(similar) = crate::messages::spelled_most_like(name, has.iter().copied()) {
+        let question = |method: &str| method.starts_with("is") || method.starts_with("has");
+        let alike = has.iter().copied().filter(|candidate| question(candidate) == question(name));
+        if let Some(similar) = crate::messages::spelled_most_like(name, alike) {
             return Some(format!("did you mean `{similar}`?"));
         }
         let shown = ty.type_name().map_or_else(|| ty.to_string(), str::to_owned);
         match has.as_slice() {
             [] => None,
             [one] => Some(format!("`{shown}` has `{one}`")),
-            listed if listed.len() <= 6 => {
+            listed => {
                 let (last, rest) = listed.split_last()?;
                 let rest: Vec<String> = rest.iter().map(|method| format!("`{method}`")).collect();
                 Some(format!("`{shown}`'s methods are {} and `{last}`", rest.join(", ")))
             }
-            _ => None,
         }
     }
 
@@ -1243,7 +1298,7 @@ mod declared {
 
     use fennec_syntax::{EngineDeclaration, FnDef, TypeExpr};
 
-    use super::{Method, method, named_arguments};
+    use super::{Method, engine_methods, method, named_arguments};
     use crate::types::Type;
 
     /// Declarations that say what a program can write where the table says more, each with why.
@@ -1451,5 +1506,88 @@ mod declared {
             }
         }
         assert!(wrong.is_empty(), "declarations that aren't what the checker has:\n{}", wrong.join("\n"));
+    }
+
+    /// Each method written in Rust is in `engine_methods`, which says what a type has when a
+    /// method it hasn't got is called, and what completion offers: a capability's, or a std
+    /// type's, as each `("Type", "name")` in the checker's tables gives it, and a built-in type's
+    /// std declares. Each a capability or a std type lists is one the checker has. `Entropy.seed` was left out, so
+    /// `entropy.random()` was told `Entropy` has only `bytes`.
+    #[test]
+    fn each_method_written_in_rust_is_listed() {
+        let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut tables = vec![source.join("builtins.rs")];
+        for entry in std::fs::read_dir(source.join("stdlib")).unwrap() {
+            tables.push(entry.unwrap().path());
+        }
+        let mut found = Vec::new();
+        for table in &tables {
+            let text = std::fs::read_to_string(table).unwrap();
+            for (owner, name) in pairs(&text) {
+                found.push((Type::named(owner), name.to_owned()));
+            }
+        }
+        for declaration in fennec_syntax::engine_declarations().unwrap() {
+            if let Some((owner, generics)) = &declaration.owner {
+                found.push((receiver(owner, generics), declaration.def.name.clone()));
+            }
+        }
+        let mut missing: Vec<String> = found
+            .iter()
+            .filter(|(_, name)| !name.starts_with('_') && !matches!(name.as_str(), "len" | "abs"))
+            .filter(|(ty, name)| method(ty, name).is_some() && !engine_methods(ty).contains(&name.as_str()))
+            .map(|(ty, name)| format!("{ty}.{name}"))
+            .collect();
+        missing.sort();
+        missing.dedup();
+        assert!(missing.is_empty(), "methods written in Rust that aren't listed:\n{}", missing.join("\n"));
+        // A built-in type's list holds those std writes in Fennec too, as a list's `remove`.
+        let mut listed: Vec<Type> =
+            found.into_iter().map(|(ty, _)| ty).filter(|ty| matches!(ty, Type::Named(_))).collect();
+        listed.dedup();
+        let wrong: Vec<String> = listed
+            .iter()
+            .flat_map(|ty| {
+                engine_methods(ty)
+                    .iter()
+                    .filter(|name| method(ty, name).is_none())
+                    .map(move |name| format!("{ty}.{name}"))
+            })
+            .collect();
+        assert!(wrong.is_empty(), "listed methods the checker hasn't got:\n{}", wrong.join("\n"));
+    }
+
+    /// Each `("Type", "name" | "other")` in a table's text: a type, and each method it names.
+    fn pairs(text: &str) -> Vec<(&str, &str)> {
+        let mut found = Vec::new();
+        for (at, _) in text.match_indices("(\"") {
+            let Some((owner, mut rest)) = text.get(at + 2..).and_then(|rest| rest.split_once("\", \""))
+            else {
+                continue;
+            };
+            if !owner.starts_with(char::is_uppercase) || !owner.chars().all(char::is_alphanumeric) {
+                continue;
+            }
+            let mut names = Vec::new();
+            while let Some((name, after)) = rest.split_once('"') {
+                if !name
+                    .chars()
+                    .all(|letter| letter.is_ascii_lowercase() || letter.is_ascii_digit() || letter == '_')
+                {
+                    names.clear();
+                    break;
+                }
+                names.push(name);
+                let Some(next) = after.strip_prefix(" | \"") else {
+                    if !after.starts_with(')') {
+                        names.clear();
+                    }
+                    break;
+                };
+                rest = next;
+            }
+            found.extend(names.into_iter().map(|name| (owner, name)));
+        }
+        found
     }
 }

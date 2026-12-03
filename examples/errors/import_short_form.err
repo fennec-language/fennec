@@ -4,4 +4,4 @@ error: `json` doesn't exist
 4 |     stdout.print(json.dumps([1, 2]))
   |                  ^^^^
   |
-  = help: `import std.json` binds `std`, so write `std.json.loads`, or import it with `from std import json`
+  = help: `import std.json` binds `std`, so write `std.json.dumps`, or import it with `from std import json`

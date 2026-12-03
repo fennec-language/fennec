@@ -391,7 +391,7 @@ impl FnCx<'_> {
         {
             fennec_syntax::module_as_value(path, module, span)
         } else if modules.contains_key(&format!("std.{name}")) {
-            fennec_syntax::short_module(name, span)
+            fennec_syntax::short_module(name, None, span)
         } else if self.checker.program.is_type_name(name) {
             Diagnostic::new(format!("`{name}` is a type, not a value"), span)
                 .with_help(format!("make one with `{name}(...)`"))
@@ -425,6 +425,11 @@ impl FnCx<'_> {
         };
         let modules = self.checker.program.modules_at(span);
         let Some(&module) = modules.get(&alias) else {
+            // `json.dumps` after `import std.json`, which binds `std`: said with `dumps`.
+            if !alias.contains('.') && modules.contains_key(&format!("std.{alias}")) {
+                self.error(fennec_syntax::short_module(&alias, Some(name), object.span));
+                return Some(Member::Missing);
+            }
             // `std.toml` after `import std.json`, which binds `std` but not `std.toml`.
             let path = format!("{alias}.{name}");
             let package = format!("{alias}.");

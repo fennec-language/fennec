@@ -5213,8 +5213,9 @@ pub(crate) fn makes_no_bytes(function: &Function, args: &[Operand]) -> bool {
 }
 
 /// Whether `function` can fail of itself, rather than by what it calls failing, in a program that
-/// uses the runtime's threads when `threads` says so.
-fn fails_itself(function: &Function, known: &Analysis, threads: bool) -> bool {
+/// uses the runtime's threads when `threads` says so. `cells` names the structs laid out as `shared`
+/// values: a program's `shared` types, and std's `HeldListener`.
+fn fails_itself(function: &Function, known: &Analysis, (threads, cells): (bool, &HashSet<&str>)) -> bool {
     // What's worked out for a local of a sized type is checked to fit it.
     let sized =
         |dest: &LocalId| matches!(function.locals.get(dest.0).map(|local| &local.ty), Some(Type::Sized(_)));
@@ -5223,7 +5224,7 @@ fn fails_itself(function: &Function, known: &Analysis, threads: bool) -> bool {
     let shared = |dest: &LocalId| {
         matches!(
             function.locals.get(dest.0).map(|local| &local.ty),
-            Some(Type::Named(name)) if name.starts_with(crate::rollback::LOCKED)
+            Some(Type::Named(name)) if name.starts_with(crate::rollback::LOCKED) || cells.contains(name.as_str())
         )
     };
     let inst_fails = |inst: &InstKind| match inst {
@@ -5666,12 +5667,14 @@ pub(crate) fn whole_keeping<'p>(
         }
         // A generator's functions are called through its block, so all the same way: with the flag.
         let threads = crate::parallel::uses_parallel(program);
+        let cells: HashSet<&str> =
+            program.structs.iter().filter(|def| def.shared).map(|def| def.name.as_str()).collect();
         let mut can_fail: HashSet<&str> = every()
             .filter(|function| {
                 loud.contains(function.name.as_str())
                     || analyses
                         .get(function.name.as_str())
-                        .is_none_or(|known| fails_itself(function, known, threads))
+                        .is_none_or(|known| fails_itself(function, known, (threads, &cells)))
             })
             .map(|function| function.name.as_str())
             .collect();

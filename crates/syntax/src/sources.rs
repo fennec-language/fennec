@@ -384,6 +384,24 @@ impl Trace {
         kept
     }
 
+    /// The first call the failure left that `own` says is the program's, with the chain past it:
+    /// where to show a failure raised in code that isn't the program's, as the standard library's,
+    /// whose own place the program can't see or change. `None` if no call is the program's.
+    #[must_use]
+    pub fn from_first(&self, own: impl Fn(Span) -> bool) -> Option<(Span, Trace)> {
+        if let Some(at) = self.inner.iter().position(|(span, _)| own(*span)) {
+            let rest = Trace {
+                inner: self.inner.get(at + 1..).unwrap_or_default().to_vec(),
+                outer: self.outer.clone(),
+                skipped: self.skipped,
+            };
+            return Some((self.inner.get(at)?.0, rest));
+        }
+        let at = self.outer.iter().position(|(span, _)| own(*span))?;
+        let rest = Trace { inner: self.outer.iter().skip(at + 1).copied().collect(), ..Trace::default() };
+        Some((self.outer.get(at)?.0, rest))
+    }
+
     /// The chain as text with no spaces, for a test program to tell `fennec test`: each end's
     /// entries as `start-end*times`, split by `,`, with how many went between them, all split by
     /// `;`. Nothing for an empty chain.

@@ -83,19 +83,10 @@ impl Within for Command {
 const MAY_LEAVE_BLOCKS: &[&str] = &[];
 
 /// The programs known to leave blocks in a `shared` value's table, each with the most it leaves and
-/// the issue that fixes it, as its name starts: each fails once it leaves more. Every other program
-/// that ends normally has to leave none (#2768).
-const MAY_LEAVE_IN_TABLES: &[(&str, usize, &str)] = &[
-    // Two write locks in a `parallel` range, a value given another's list.
-    ("shared_blocks", SHARED_BLOCKS_LEFT, "#2815"),
-    // Six dict values counted twice by random crashes under a lock.
-    ("lock_undo_by_crash", 6, "#2816"),
-];
-
-/// The most `shared_blocks` leaves in its tables, at any count of threads it's run on: 4,087 on one
-/// thread, every run, and on more from 4,073 to 4,168 as their turns fall, over five runs each on 2
-/// to 16 threads, dev and release, on 2026-11-29.
-const SHARED_BLOCKS_LEFT: usize = 4_200;
+/// the issue that fixes it, as its name starts: each fails once it leaves more. There are none, and
+/// every program that ends normally has to leave none (#2768). A new one isn't added here: it's a
+/// leak to fix.
+const MAY_LEAVE_IN_TABLES: &[(&str, usize, &str)] = &[];
 
 /// Has a built program count what it leaves, as every one a test runs does: its name, and whether
 /// the test asked for the counts itself. `None` for the compiler and for anything that isn't a
@@ -905,8 +896,24 @@ fn failing_examples_fail_the_same_way_as_executables() {
     // For each that built, what was wrong with it, if anything.
     let found = at_once(&paths, |_, path| {
         let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
-        // Most error examples are mistakes the checker catches, which don't build.
-        let Ok(executable) = build(path, &work)? else { return Ok(None) };
+        // Most error examples are mistakes the checker catches, which don't build: their build
+        // fails with the mistake their `.err` starts with (`examples.rs` holds the rest of it).
+        // One that fails for anything else is an example of a run-time failure that no longer
+        // builds, whose `.err` would otherwise go untested (fennec#2939).
+        let executable = match build(path, &work)? {
+            Ok(executable) => executable,
+            Err(built) => {
+                let expected = fs::read_to_string(path.with_extension("err"))?;
+                let mistake = expected.lines().next().unwrap_or_default();
+                let said = String::from_utf8_lossy(&built.stderr);
+                if said.contains(mistake) {
+                    return Ok(None);
+                }
+                return Ok(Some(Some(format!(
+                    "{name} doesn't build, for another reason than its `.err`'s `{mistake}`:\n{said}"
+                ))));
+            }
+        };
         let ran = run(&executable)?;
         // An executable's failure is held to its `.err`, with the path it was built from.
         let theirs = fs::read_to_string(path.with_extension("err"))?

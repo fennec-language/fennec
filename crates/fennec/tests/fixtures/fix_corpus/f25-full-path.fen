@@ -1,0 +1,4 @@
+import std.math
+
+def main(stdout: Stdout):
+    stdout.print(std.math.sqrt(9.0))

@@ -4,4 +4,5 @@ error: can't mix int and float in `+`
 3 |     stdout.print(count + 2.5)
   |                  ^^^^^^^^^^^
   |
-  = help: convert one side with `float(...)` or `int(...)`
+  = help: make the int a float with `float(...)`: `int(...)` on the float would drop what's after its point
+  = change: write `float(...)` around the int

@@ -11,12 +11,13 @@ use fennec_syntax::{
 use crate::Lint;
 use crate::sizes::{blocks, functions};
 
-/// Short names that say enough, by long use.
-const SHORT_ENOUGH: [&str; 12] = ["i", "j", "k", "n", "x", "y", "z", "w", "dt", "id", "db", "tx"];
+/// Short names that say enough, by long use: a change in each coordinate, and a speed along it,
+/// are as well known in game and physics code as `x` is.
+const SHORT_ENOUGH: [&str; 18] =
+    ["i", "j", "k", "n", "x", "y", "z", "w", "dt", "dx", "dy", "dz", "vx", "vy", "vz", "id", "db", "tx"];
 
 /// What `short-name` says of the rule, so a name it refuses says why `x` is fine and `ch` isn't.
-const SHORT_RULE: &str =
-    "a name of one or two letters is for a counter like `i` or a coordinate like `x`, so write a word";
+const SHORT_RULE: &str = "a name of one or two letters is one of `i`, `j`, `k`, `n`, `x`, `y`, `z`, `w`, `dt`, `dx`, `dy`, `dz`, `vx`, `vy`, `vz`, `id`, `db` and `tx`, or a two-letter word like `to`, so write a word";
 
 /// Two-letter names that are words, not abbreviations.
 const WORDS: [&str; 18] = [
@@ -310,4 +311,17 @@ pub(crate) fn of(module: &Module, sources: &Sources) -> Vec<Lint> {
         }
     }
     found
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{SHORT_ENOUGH, SHORT_RULE};
+
+    /// The rule's words name exactly the short names it allows, in order, so the two can't drift.
+    #[test]
+    fn the_short_name_rule_lists_every_name_it_allows() {
+        let listed: Vec<&str> =
+            SHORT_RULE.split('`').skip(1).step_by(2).take_while(|name| *name != "to").collect();
+        assert_eq!(listed, SHORT_ENOUGH);
+    }
 }

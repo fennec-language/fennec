@@ -1228,10 +1228,13 @@ fn a_short_name_refused_says_the_rule() {
         .filter(|lint| lint.rule == "short-name")
         .map(|lint| lint.diagnostic.message.clone())
         .collect();
+    // Each name it allows is listed, so a name like `ch` doesn't look as fine as `x` (first-hour
+    // trial 2, #8).
     assert_eq!(
         said,
-        ["short-name: `ch` is too short to say what it is: a name of one or two letters is for a \
-             counter like `i` or a coordinate like `x`, so write a word"]
+        ["short-name: `ch` is too short to say what it is: a name of one or two letters is one of \
+             `i`, `j`, `k`, `n`, `x`, `y`, `z`, `w`, `dt`, `dx`, `dy`, `dz`, `vx`, `vy`, `vz`, `id`, `db` \
+             and `tx`, or a two-letter word like `to`, so write a word"]
     );
 }
 
@@ -1259,6 +1262,21 @@ fn a_short_name_is_flagged_unless_it_says_enough() {
         NONE,
         "kept apart, see below"
     );
+}
+
+/// A change in each coordinate and a speed along it, `dx` to `vz`, are short enough, as `dt` is:
+/// game and physics code is full of them (Chris, 2026-12-02). Another `d` or `v` name isn't.
+#[test]
+fn a_change_and_a_speed_along_each_coordinate_are_short_enough() {
+    let moving = "struct Body:\n    vx = 0.0\n    vy = 0.0\n    vz = 0.0\n\ndef step(body: Body, dt: float) -> float:\n    dx = body.vx * dt\n    dy = body.vy * dt\n    dz = body.vz * dt\n    return dx + dy + dz\n";
+    assert_eq!(name_rules(moving), NONE, "`vx` to `vz` fields and `dx` to `dz` locals");
+    for other in ["dw", "vw", "du", "vt"] {
+        assert_eq!(
+            name_rules(&format!("def step({other}: float) -> float:\n    return {other}\n")),
+            ["short-name"],
+            "`{other}` still isn't"
+        );
+    }
 }
 
 #[test]
@@ -1346,8 +1364,18 @@ fn std_exceptions() -> Vec<(&'static str, String, &'static str)> {
         }
     }
     // A workaround, not a need: a std module is one file, so a long one can't be split yet (#2241).
-    for file in ["collections.fen", "json.fen", "math.fen", "net.fen", "pack.fen", "postgres.fen", "toml.fen"]
-    {
+    for file in [
+        "collections.fen",
+        "concurrent.fen",
+        "json.fen",
+        "math.fen",
+        "net.fen",
+        "pack.fen",
+        "postgres.fen",
+        "serialize.fen",
+        "sized.fen",
+        "toml.fen",
+    ] {
         exceptions.push((
             file,
             "this file is ".to_owned(),

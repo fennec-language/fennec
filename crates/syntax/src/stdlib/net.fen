@@ -56,7 +56,7 @@ export error NetError:
                 return f"the response's status was {code}"
 
 ## What a server answered. A 404 is an answer like any other, so `ok()` says which it was. Its
-## `text()`, written in Rust, gives the body as text, with anything that isn't text replaced.
+## `text()` gives the body as text, with anything that isn't text replaced.
 export struct Response:
     status: int
     ## By their names in lower case. A header sent twice has its values joined with `, `, as HTTP
@@ -98,7 +98,7 @@ export struct Certificate:
     chain: str
     key: Secret[str]
 
-## One end of a TCP connection. Its methods, written in Rust: `read(n)` gives up to `n` bytes,
+## One end of a TCP connection. Its methods: `read(n)` gives up to `n` bytes,
 ## or empty bytes once the other side is done; `read_line()` gives the next line without its
 ## ending, or `None` at the end; `write(data)` sends `bytes` or a `str`; and `close()`. Reads
 ## wait as long as it takes, unless given `timeout=`.
@@ -185,7 +185,7 @@ export struct Packet:
     data: bytes
     sender: str
 
-## A UDP port. Looping over it gives each packet as it arrives. Its methods, written in Rust:
+## A UDP port. Looping over it gives each packet as it arrives. Its methods:
 ## `receive()` gives the next `Packet`, waiting as long as it takes unless given `timeout=`;
 ## `send_to(data, address)` sends `bytes` or a `str` to an address like `"127.0.0.1:9001"`; and
 ## `close()`.
@@ -208,7 +208,7 @@ export shared UdpSocket:
             if packet is None: return
             yield packet
 
-## The network, given to `main` or a test, as `Fs` is. Its methods written in Rust are `get`,
+## The network, given to `main` or a test, as `Fs` is. Its methods are `get`,
 ## `post` and `request`, and a test's `script` and `requests`. Only `main` and tests are given
 ## one: it can't be made.
 export struct Net:
@@ -231,7 +231,8 @@ export struct Net:
         conn.close()
 
     ## A server listening on `port`, or on a port the system picks for 0, lent for a `with` block
-    ## and closed when it ends. With `tls=`, each connection is TLS, shown by that certificate.
+    ## and closed when it ends. It listens on every IPv4 address the machine has, not only
+    ## `localhost`, so other machines on its network can reach it. With `tls=`, each connection is TLS, shown by that certificate.
     ## Connections wait for the server to take them in a queue as long as the system allows:
     ## 4,096 by default on Linux, where connections past it wait, and may time out, until there's
     ## room, but 128 on macOS, where they're reset. `sudo sysctl kern.ipc.somaxconn=4096` raises
@@ -243,7 +244,8 @@ export struct Net:
         server.close()
 
     ## A UDP socket on `port`, or on a port the system picks for 0, lent for a `with` block and
-    ## closed when it ends.
+    ## closed when it ends. Like `listen`, it takes packets sent to any IPv4 address the machine
+    ## has.
     def udp(self, port = 0) -> with UdpSocket fails NetError:
         socket = self._udp(port=port)?
         lend socket except:
@@ -264,7 +266,8 @@ export shared Server:
         out.write(f"Server(#{self._label})")
 
     ## The next connection, lent for a `with` block and closed when it ends. It waits for one as
-    ## long as it takes, or up to `timeout`.
+    ## long as it takes, or up to `timeout`. On a server with TLS, a client whose handshake fails is
+    ## closed, and it waits on for the next: that failure is the client's, not the server's.
     def accept(self, timeout: Duration? = None) -> with Connection fails NetError:
         conn = accepted(self, timeout=timeout)?
         lend conn except:
@@ -272,7 +275,8 @@ export shared Server:
         conn.close()
 
     ## Each connection as it arrives, until the server is closed or fails. Each is closed when the
-    ## loop goes on to the next.
+    ## loop goes on to the next. On a server with TLS, a client whose handshake fails is closed and
+    ## passed over, as `accept` passes it over, so a stranger can't end the loop.
     def iter(self) -> Iterator[Connection]:
         while True:
             conn = accepted(self, timeout=None) except .NotFound() | .Refused() | .TimedOut(
@@ -336,10 +340,12 @@ def answered[E: Worded](
     return response
 
 ## Says that a request failed, `why`, in one line: to `log` as an error, which writes its control
-## characters as escapes, or with none to standard error as `report` writes it. The line is cut
-## to `MOST_FAILURE_LINE` characters.
+## characters as escapes, or with none to standard error as `report` writes it. The path is in
+## quotes, any `"` of its own written `%22`, so a path can't hold the line's own words, as
+## `/a%20failed:%20nothing` would. The line is cut to `MOST_FAILURE_LINE` characters.
 def tell_failure(log: Log?, request: Request, why: str):
-    whole = f"{request.method} {request.path} failed: {why}"
+    path = request.path.replace("\"", "%22")
+    whole = f"{request.method} \"{path}\" failed: {why}"
     line = whole if len(whole) <= MOST_FAILURE_LINE else whole[0:MOST_FAILURE_LINE] + "…"
     if log is not None:
         log.error(line)

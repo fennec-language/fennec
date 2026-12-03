@@ -1055,6 +1055,56 @@ fn a_program_that_launches_is_refused_without_the_threads_runtime() -> std::io::
     std::fs::remove_dir_all(&dir)
 }
 
+/// A server takes each connection on the runtime's threads. A `fennec` with no threads runtime
+/// beside it refuses a program that serves when it's built, saying how to build that runtime, rather
+/// than quietly taking one connection at a time, which one slow client would hold up over and over.
+/// `FENNEC_THREADS_RUNTIME=0` asks for that, and builds.
+#[test]
+fn a_program_that_serves_is_refused_without_the_threads_runtime() -> std::io::Result<()> {
+    if !ready() || !crate::executables::runtime_beside_fennec() {
+        return Ok(());
+    }
+    let dir = folder("serve-needs-threads")?;
+    // A `fennec`, with the plain runtime beside it and not the one with threads.
+    let base = crate::executables::fennec_command();
+    let original = Path::new(base.get_program());
+    let bin = dir.join("bin");
+    std::fs::create_dir_all(&bin)?;
+    std::fs::copy(original, bin.join("fennec"))?;
+    let runtime = crate::executables::runtime_file();
+    std::fs::copy(original.with_file_name(runtime), bin.join(runtime))?;
+    let program = dir.join("serving.fen");
+    std::fs::write(
+        &program,
+        "def main(net: Net, stdout: Stdout) -> int:\n    with net.listen(0)? as server:\n        for conn in parallel(server):\n            conn.write(\"hi\\n\") except why:\n                stdout.print(why)\n    return 0\n",
+    )?;
+    let build = |threads: Option<&str>| {
+        let mut command = Command::new(bin.join("fennec"));
+        for (name, value) in base.get_envs() {
+            match value {
+                Some(value) => command.env(name, value),
+                None => command.env_remove(name),
+            };
+        }
+        command.env("FENNEC_HOME", &dir).env_remove("FENNEC_THREADS_RUNTIME");
+        if let Some(threads) = threads {
+            command.env("FENNEC_THREADS_RUNTIME", threads);
+        }
+        command
+            .args(["build", &program.to_string_lossy(), "-o", &dir.join("serving").to_string_lossy()])
+            .output_before(FENNEC_DEADLINE)
+    };
+    let refused = build(None)?;
+    let said = String::from_utf8_lossy(&refused.stderr);
+    assert!(!refused.status.success(), "{said}");
+    assert!(said.contains("a server takes each connection on the runtime's threads"), "{said}");
+    assert!(said.contains("FENNEC_THREADS_RUNTIME=0"), "{said}");
+    assert!(!dir.join("serving").exists(), "nothing's built");
+    let one_at_a_time = build(Some("0"))?;
+    assert!(one_at_a_time.status.success(), "{}", String::from_utf8_lossy(&one_at_a_time.stderr));
+    std::fs::remove_dir_all(&dir)
+}
+
 /// A source whose body has an `x else fail` and a `with launch(...)?` fails with its own error,
 /// and a source over it passes that up with `?`: the launch stays one.
 #[test]
@@ -2046,6 +2096,69 @@ def main(stdout: Stdout):
     )?;
     assert_eq!(printed, "3 fox [1, 2]\n");
     Ok(())
+}
+
+/// A pool's wait counts only time a value could come free, however slowly the pool's own tasks
+/// start or hand a value over. A `take(wait=10ms)` just after a value was given back timed out on
+/// a busy Windows runner, in a doc example on main's Windows run (2026-12-02), as the ask went
+/// from the borrower to the dispatcher to the keeper and back. A wait of no time at all makes it
+/// sure: a first take, a take while a pool of four has values free, and a take just after the
+/// value was given back each get one, and only a take with none free times out, counted as 1000. A hundred pools of
+/// one value and of four, on one thread and on four.
+#[test]
+fn a_pools_wait_counts_only_time_a_value_could_come_free() -> std::io::Result<()> {
+    if !ready() || !crate::executables::threads_runtime_built() {
+        return Ok(());
+    }
+    let dir = folder("pool-wait")?;
+    let program = dir.join("pool_wait.fen");
+    std::fs::write(
+        &program,
+        r"from std.concurrent import Crashed, Pool, PoolError, pool
+
+struct Desk:
+    number: int
+
+    def reset(self) -> bool:
+        return True
+
+    def close(self):
+        pass
+
+def number_now(desks: Pool[Desk]) -> int fails PoolError:
+    with desks.take(wait=0ms)? as desk:
+        return desk.number
+    return 0
+
+## 1000 when no desk is free at once, as the pool has one only, and it's held.
+def none_free(desks: Pool[Desk]) -> int:
+    _ = number_now(desks) except why:
+        case .Timeout:
+            return 1000
+        case .Open:
+            return -1
+        case .Closed:
+            return -1
+    return -1
+
+def taken_from(size: int) -> int fails PoolError | Crashed:
+    with pool[Desk, InvalidValue](open=() => Desk(number=size), size=size)? as desks:
+        mut taken = 0
+        with desks.take(wait=0ms)? as held:
+            taken += held.number
+            if size == 1:
+                taken += none_free(desks)
+            else:
+                taken += number_now(desks)?
+        taken += number_now(desks)?
+        return taken
+    return 0
+
+def main(stdout: Stdout) fails PoolError | Crashed:
+    stdout.print(sum(taken_from(1 if turn % 2 == 0 else 4)? for turn in range(100)))
+",
+    )?;
+    prints_with_nothing_left(&dir, &program, "50700\n", &["1", "4"])
 }
 
 /// A channel's messages cross it as the runtime holds them, of each kind: a number, a string long

@@ -1,6 +1,6 @@
 //! OpenSSH's signatures of files, as `ssh-keygen -Y sign` makes them, for Ed25519 keys: a key kept
 //! on paper (`ssh-ed25519`), and one that never leaves a hardware key (`sk-ssh-ed25519`), which
-//! signs only when someone touches it. The format is OpenSSH's `PROTOCOL.sshsig`, and a hardware
+//! signs only when someone touches it and gives its PIN. The format is OpenSSH's `PROTOCOL.sshsig`, and a hardware
 //! key's signature is laid out as its `PROTOCOL.u2f` says.
 //!
 //! Only checking is here. Nothing in Fennec signs, so no private key is ever read or held.
@@ -15,6 +15,10 @@ const PLAIN: &str = "ssh-ed25519";
 const HARDWARE: &str = "sk-ssh-ed25519@openssh.com";
 /// What a hardware key sets in a signature's flags when someone touched it to sign.
 const TOUCHED: u8 = 0x01;
+/// What it sets when they gave its PIN too, which a key made with `-O verify-required` asks for
+/// (`docs/releases.md`). A key made without it, by a slip or on a token that can't ask, signs with a
+/// touch alone, so the PIN is asked for here: what's shipped takes no other signature for good.
+const VERIFIED: u8 = 0x04;
 
 /// An Ed25519 public key, as OpenSSH writes it in its wire format, which is what a signature names
 /// its signer by.
@@ -125,11 +129,11 @@ fn checked(blob: &[u8], namespace: &str, message: &[u8]) -> Option<PublicKey> {
     let over = match parts.application {
         None => signed,
         Some(application) => {
-            // A hardware key signs a hash of what it was made for, whether it was touched, a count
-            // of its signatures, and the hash of what's signed.
+            // A hardware key signs a hash of what it was made for, whether it was touched and its
+            // PIN given, a count of its signatures, and the hash of what's signed.
             let flags = *signature.take(1)?.first()?;
             let counter = signature.take(4)?;
-            if flags & TOUCHED == 0 {
+            if flags & (TOUCHED | VERIFIED) != TOUCHED | VERIFIED {
                 return None;
             }
             let mut over = digest::digest(&digest::SHA256, application).as_ref().to_vec();

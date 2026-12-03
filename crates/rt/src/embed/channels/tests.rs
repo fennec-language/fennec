@@ -591,11 +591,50 @@ fn a_listener_let_go_of_is_forgotten_and_holds_nothing() {
     channel_unlisten(staying);
     assert_eq!(blocks(), before);
     // What `FENNEC_COUNTS` says: every listener given, and only those let go of by unlisten, not the
-    // one its channel's end forgot, nor any let go of twice or never given. Other tests listen at
-    // the same time, but none lets go.
+    // one its channel's end forgot, nor any let go of twice or never given. Other tests listen and
+    // let go at the same time, so the totals are at least these.
     let (given, let_go) = every::listens();
     assert!(given - given_before >= 10_001, "{given} given, from {given_before}");
-    assert_eq!(let_go - let_go_before, 10_000);
+    assert!(let_go - let_go_before >= 10_000, "{let_go} let go of, from {let_go_before}");
+    finish();
+}
+
+/// A million listeners of one long-lived channel, each let go of when done, as a server's
+/// connections are: the channel ends with none, and nothing names one (#2920).
+#[test]
+fn a_million_listeners_let_go_of_leave_their_channel_with_none() {
+    begin();
+    let channel = channel_new_every(4);
+    for _ in 0..1_000_000 {
+        let listener = channel_listen(channel, 1);
+        channel_unlisten(listener);
+    }
+    assert_eq!(every::listeners_of(channel), (0, 0));
+    channel_free(channel);
+    finish();
+}
+
+/// A block an `Inbox` kept its listener with, with plain locks, where a `shared` value is an
+/// ordinary block, lets the listener go when it's freed, and only then: before, the listener
+/// still hears what's sent (#2920).
+#[test]
+fn a_plain_kept_listener_lets_its_listener_go_when_it_is_freed() {
+    begin();
+    let before = blocks();
+    let channel = channel_new_every(4);
+    let listener = channel_listen(channel, 1);
+    let kept = list(&["standing in for an inbox's shared value"]);
+    listener_flag(kept, listener);
+    with(|state| heap::retain(state, u64::try_from(kept).unwrap()));
+    with(|state| heap::release(state, u64::try_from(kept).unwrap()));
+    assert_eq!(every::listeners_of(channel), (1, 1), "one copy is still held");
+    assert_eq!(channel_send(channel, 7, 0, FOREVER), DONE);
+    assert_eq!(receive(listener, MILLISECOND), (DONE, 7));
+    heap::free(kept);
+    assert_eq!(every::listeners_of(channel), (0, 0));
+    assert_eq!(receive(listener, MILLISECOND).0, CLOSED);
+    channel_free(channel);
+    assert_eq!(blocks(), before);
     finish();
 }
 

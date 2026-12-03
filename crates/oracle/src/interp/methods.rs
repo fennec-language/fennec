@@ -6,7 +6,7 @@ use fennec_syntax::{Expr, Span};
 use super::builtins::{invalid, not_a_number};
 use super::calls::{ArgVal, Receiver};
 use super::expr::{dict_insert, set_insert, sized};
-use super::{Interp, MOST_ITEMS, Run, as_int, crash, position, unsupported};
+use super::{Interp, MOST_ITEMS, Run, as_int, crash, past_budget, position, unsupported};
 use crate::value::{Cap, Held, Instance, Text, Value};
 
 impl Interp {
@@ -199,17 +199,15 @@ impl Interp {
                     None => crash("can't pop from an empty Buffer", span),
                 },
                 ("remove", [Value::Int(at)]) => position(*at, items.len(), span).map(|at| items.remove(at)),
-                ("insert", [Value::Int(at), item]) => {
-                    match usize::try_from(*at).ok().filter(|at| *at <= items.len()) {
-                        Some(at) => {
-                            items.insert(at, std::mem::replace(item, Value::Unit));
-                            Ok(Value::Unit)
-                        }
-                        None => {
-                            crash(format!("can't insert at {at} in a Buffer of length {}", items.len()), span)
-                        }
+                ("insert", [Value::Int(at), item]) => match inserting_at(*at, items.len()) {
+                    Some(at) => {
+                        items.insert(at, std::mem::replace(item, Value::Unit));
+                        Ok(Value::Unit)
                     }
-                }
+                    None => {
+                        crash(format!("can't insert at {at} in a Buffer of length {}", items.len()), span)
+                    }
+                },
                 ("extend", [Value::List(more)]) => {
                     items.append(more);
                     Ok(Value::Unit)
@@ -868,9 +866,17 @@ fn changed_in_place(
     }
 }
 
+/// Where `insert` puts an item asked for at `at` in something `len` long, counting from the end when
+/// it's negative, as `position` does: `-1` goes before the last item. `None` before the front or
+/// past the end.
+fn inserting_at(at: i64, len: usize) -> Option<usize> {
+    let place = if at < 0 { as_int(len).checked_add(at)? } else { at };
+    usize::try_from(place).ok().filter(|place| *place <= len)
+}
+
 fn list_change(items: &mut Vec<Value>, name: &str, args: &mut Vec<Value>, span: Span) -> Option<Run<Value>> {
     let grown = |items: &Vec<Value>| -> Run<Value> {
-        if items.len() > MOST_ITEMS { unsupported("ran too long: a list too long") } else { Ok(Value::Unit) }
+        if items.len() > MOST_ITEMS { past_budget("ran too long: a list too long") } else { Ok(Value::Unit) }
     };
     Some(match (name, args.as_mut_slice()) {
         ("append", [item]) => {
@@ -881,8 +887,7 @@ fn list_change(items: &mut Vec<Value>, name: &str, args: &mut Vec<Value>, span: 
         // apart from the list being empty.
         ("pop", []) => Ok(Value::found_or_none(items.pop())),
         ("pop", [Value::Int(at)]) => position(*at, items.len(), span).map(|at| items.remove(at)),
-        ("insert", [Value::Int(at), item]) => match usize::try_from(*at).ok().filter(|at| *at <= items.len())
-        {
+        ("insert", [Value::Int(at), item]) => match inserting_at(*at, items.len()) {
             Some(at) => {
                 items.insert(at, std::mem::replace(item, Value::Unit));
                 grown(items)
@@ -923,7 +928,7 @@ fn dict_change(
     Some(match (name, &mut *args) {
         ("pop", [key]) => match found(pairs, key) {
             Ok(Some(at)) => Ok(pairs.remove(at).1),
-            Ok(None) => crash("the key to pop isn't in the dict", span),
+            Ok(None) => super::show::missing_key(key, span),
             Err(flow) => Err(flow),
         },
         ("remove", [key]) => match found(pairs, key) {

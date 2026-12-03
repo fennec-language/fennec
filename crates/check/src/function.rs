@@ -188,6 +188,8 @@ pub(crate) struct FnCx<'c> {
     /// The fields and method calls in the chain before an `else`, which may be on a value
     /// that might be missing.
     pub(crate) else_chain: std::collections::HashSet<(u32, u32)>,
+    /// The values given to `_`, by span: an `except` block on one needn't give a value.
+    pub(crate) discarded: std::collections::HashSet<(u32, u32)>,
     /// The subjects of the `match`es `except` arms are written in as, by span, so a case they
     /// leave out is said to be the `except`'s.
     pub(crate) except_subjects: std::collections::HashSet<(u32, u32)>,
@@ -254,6 +256,7 @@ impl<'c> FnCx<'c> {
             loops: 0,
             arrows: 0,
             else_chain: std::collections::HashSet::new(),
+            discarded: std::collections::HashSet::new(),
             except_subjects: std::collections::HashSet::new(),
             except_refused: std::collections::HashSet::new(),
             fails: None,
@@ -324,6 +327,15 @@ impl<'c> FnCx<'c> {
     }
 
     /// The type found for the expression written at a span, if it's been checked.
+    /// A function's last line that can fail and that nothing handles, when it gives back nothing.
+    fn unhandled_at_end(&mut self, last: Option<&Stmt>, ty: &Type) {
+        if let (ty @ Type::Result(..), Some(StmtKind::Expr(last))) =
+            (self.checker.settled(ty), last.map(|stmt| &stmt.kind))
+        {
+            self.error(crate::messages::unhandled(last, Some(&ty)));
+        }
+    }
+
     pub(crate) fn recorded(&self, span: Span) -> Option<Type> {
         self.exprs.iter().rev().find(|(at, _)| *at == span).map(|(_, ty)| ty.clone())
     }
@@ -403,9 +415,7 @@ impl<'c> FnCx<'c> {
             cx.passes_up_unmarked(last, &flow.ty);
         }
         if !flow.exits && bare {
-            if let (Type::Result(..), Some(last)) = (cx.checker.settled(&flow.ty), def.body.last()) {
-                cx.error(crate::messages::unhandled(last.span));
-            }
+            cx.unhandled_at_end(def.body.last(), &flow.ty);
             values.push(Type::Unit);
         } else if !flow.exits {
             values.push(flow.ty);

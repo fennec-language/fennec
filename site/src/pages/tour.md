@@ -65,28 +65,38 @@ def main(stdout: Stdout):
 
 Writing `name = "Vex"` next would be a compile error, which tells you to declare it `mut name = "Ash"`.
 
-A name that can't change is set once, by a single expression. When the value depends on a condition, use a conditional expression, or `match` for more than two choices:
+A name that can't change is set once, by a single expression. When the value depends on a condition, use a conditional expression, or `match` for more than two choices. [Enums and match](#enums-and-match) has more on both:
 
+<!-- runs as:
+def main(stdout: Stdout):
+    stdout.print(describe(.Runner, health=900))
+-->
 ```fennec
 enum Kind:
     Runner
     Walker
     Turret
 
-def speed_of(kind: Kind) -> float:
-    match kind:
-        case .Runner: return 8.0
-        case .Walker: return 3.0
-        case .Turret: return 0.0
-
-def label_of(health: int) -> str:
-    return "boss" if health > 500 else "minion"
+def describe(kind: Kind, health: int) -> str:
+    speed = match kind:
+        case .Runner:
+            8.0
+        case .Walker:
+            3.0
+        case .Turret:
+            0.0
+    label = "boss" if health > 500 else "minion"
+    return f"{label} at {speed}"
 ```
 
 Names belong to the block they're made in. A name made inside an `if`, `for` or `with` doesn't exist after it, so nothing leaks into the rest of the function.
 
 A module can hold constants, worked out while compiling. There's no `mut` at the top level, so there's no global state.
 
+<!-- runs as:
+def main(stdout: Stdout):
+    stdout.print(is_keyword("def"), is_keyword("fox"))
+-->
 ```fennec
 KEYWORDS = {"def", "if", "else"}
 
@@ -98,6 +108,10 @@ def is_keyword(word: str) -> bool:
 
 Parameters and return types are written, and everything inside a function is inferred. A function gives its value with `return`.
 
+<!-- runs as:
+def main(stdout: Stdout):
+    stdout.print(area(2.0), factorial(5))
+-->
 ```fennec
 from std.math import PI
 
@@ -112,6 +126,10 @@ def factorial(n: int) -> int:
 - Short functions are passed with an arrow: `enemies.sort(key=enemy => enemy.health)`. An arrow is one expression, and anything longer is a nested `def`.
 - Functions used as values never change anything around them. A nested function that needs to change something takes a `ref` parameter.
 
+<!-- runs as:
+def main(stdout: Stdout):
+    stdout.print(counts(["fox", "den", "fox"]))
+-->
 ```fennec
 def counts(words: list[str]) -> dict[str, int]:
     def count(word: str, ref seen: dict[str, int]):
@@ -123,12 +141,32 @@ def counts(words: list[str]) -> dict[str, int]:
     return seen
 ```
 
+## Capabilities
+
+A function can only touch the outside world through what it's given. Without an `Fs` parameter, it can't read files. Without a `Clock`, it can't read the time.
+
+<!-- runs as:
+def main(fs: Fs, stdout: Stdout) fails IoError:
+    fs.write_text("slot1", "ash 12")?
+    stdout.print(parse_save(load_save(fs, "slot1")?))
+-->
+```fennec
+def load_save(fs: Fs, slot: str) -> str fails IoError:
+    return fs.read_text(slot)?
+
+# pure: no I/O possible
+def parse_save(data: str) -> list[str]:
+    return data.split()
+```
+
+Calling `print`, or using `stdout` in a function that wasn't given it, is an error that says how to pass it in. `Stdout`, `Stderr`, `Stdin`, `Args`, `Env`, `Fs`, `Clock`, `Entropy`, `Process`, `Signals` and `Net` work today: all eleven. `clock.now()` reads a monotonic clock, for measuring, and `clock.time()` reads the wall clock as a `Time` in UTC.
+
 ## Named arguments
 
 A parameter with a default is passed by name only, and a literal default gives it its type. Defaults are plain values worked out at compile time, so Python's shared-mutable-default surprise can't happen.
 
 ```fennec
-def scan(rows: list[int], limit=8) -> list[int]:
+def scan(rows: list[int], limit = 8) -> list[int]:
     return rows[:limit]
 
 def main(stdout: Stdout):
@@ -144,7 +182,7 @@ struct Account:
     total = 0
 
 def transfer(source: Account, destination: Account, amount: int) -> list[Account]:
-    return [copy(source, total=source.total - amount), copy(destination, total=destination.total + amount)]
+    return [Account(total=source.total - amount), Account(total=destination.total + amount)]
 
 def main(stdout: Stdout):
     savings = Account(total=10)
@@ -213,6 +251,10 @@ def main(stdout: Stdout):
 
 Equality, hashing and printing work automatically for any type whose fields support them. There's nothing to derive. `extend` adds methods to one of your kit's types from another file:
 
+<!-- runs as:
+def main(stdout: Stdout):
+    stdout.print(Square(side=2.0).area())
+-->
 ```fennec
 struct Square:
     side: float
@@ -247,7 +289,7 @@ struct Item:
     name: str
 
 struct Mat4:
-    m: array[float, 16]
+    cells: array[float, 16]
 
 struct Bag:
     # every slot starts as None
@@ -256,7 +298,8 @@ struct Bag:
 def main(stdout: Stdout):
     identity: array[float, 4] = [1.0, 0.0, 0.0, 1.0]
     bag = Bag()
-    stdout.print(len(identity), identity[3], bag.slots[0])
+    transform = Mat4(cells=array[float, 16]())
+    stdout.print(len(identity), identity[3], bag.slots[0], transform.cells[15])
 ```
 
 Write one as a list of exactly `N` items, or as `array[T, N]()`, which fills it with the item's zero. It indexes, loops with `for` and `for ref`, and has `len`, `in` and `==`. Its size never changes, and `list(arr)` makes a list from it. A wrong count, and a position known to be outside it, are compile errors.
@@ -284,7 +327,7 @@ def main(stdout: Stdout):
     stdout.print(units.get(ash))
 ```
 
-An `Id` is an index, a generation and a tag for its table, so it finds the right thing or nothing. `units[id]` stops the program on a dead `Id`, and `units.get(id)` gives an optional, for when the item may be gone. `Tree`, in `std.collections`, does the same bookkeeping for parents and children. There are no classes, so this is how graphs and trees are done.
+An `Id` is an index and a tag of its own, so it finds the right thing or nothing. `units[id]` stops the program on a dead `Id`, and `units.get(id)` gives an optional, for when the item may be gone. `Tree`, in `std.collections`, does the same bookkeeping for parents and children. There are no classes, so this is how graphs and trees are done.
 
 Assigning or passing a value never lets anyone change yours. That doesn't mean everything gets copied: the compiler passes values without copying when it's safe, and shares large data until one side changes it. Nested structs are stored inline, so editing one is a single write to memory.
 
@@ -347,7 +390,7 @@ def main(stdout: Stdout):
     stdout.print(player)
 ```
 
-Reading any call, you know whether it can change your data without opening the function. A `ref` needs a `mut` name or another `ref` to start from, and it can't be stored, returned or captured, so there are no lifetimes to write. Two ways to reach the same thing at once, like `f(ref x, ref x)`, are refused. Methods and loops say it the same way:
+Reading any call, you know whether it can change your data without opening the function. A `ref` needs a `mut` name or another `ref` to start from, and it can't be stored, returned or captured, but by a type's `ref` form of `def []`, so there are no lifetimes to write. Two ways to reach the same thing at once, like `f(ref x, ref x)`, are refused. Methods and loops say it the same way:
 
 ```fennec
 struct Enemy:
@@ -367,6 +410,10 @@ def main(stdout: Stdout):
 
 An `enum` is one of several cases, each with its own data. `match` must handle every case, and `case` takes or-patterns and guards, as in Python.
 
+<!-- runs as:
+def main(stdout: Stdout):
+    stdout.print(area(.Rect(width=2.0, height=3.0)), kind(.Circle(radius=12.0)), kind(.Dot))
+-->
 ```fennec
 from std.math import PI
 
@@ -377,15 +424,21 @@ enum Shape:
 
 def area(shape: Shape) -> float:
     match shape:
-        case .Circle(radius): return PI * radius * radius
-        case .Rect(width, height): return width * height
-        case .Dot: return 0.0
+        case .Circle(radius):
+            return PI * radius * radius
+        case .Rect(width, height):
+            return width * height
+        case .Dot:
+            return 0.0
 
 def kind(shape: Shape) -> str:
     match shape:
-        case .Circle(radius) if radius > 10.0: return "a big circle"
-        case .Circle(_) | .Dot: return "round"
-        case .Rect(_, _): return "square-ish"
+        case .Circle(radius) if radius > 10.0:
+            return "a big circle"
+        case .Circle(_) | .Dot:
+            return "round"
+        case .Rect(_, _):
+            return "square-ish"
 ```
 
 The leading dot marks an enum case, and it's required when the type is known. You only write the enum's name if the type isn't known where you write it.
@@ -394,6 +447,11 @@ The leading dot marks an enum case, and it's required when the type is known. Yo
 
 A union mixes types that already exist, where an `enum` defines new cases. Each value is held in place with its member's tag, never boxed.
 
+<!-- runs as:
+def main(stdout: Stdout):
+    shapes: list[Shape] = [Circle(radius=1.0), Square(side=2.0)]
+    report(shapes, stdout)
+-->
 ```fennec
 from std.math import PI
 
@@ -438,8 +496,7 @@ def find_target(enemies: list[Enemy]) -> Enemy?:
 
 def main(stdout: Stdout):
     target = find_target([Enemy()])
-    if target is None:
-        return
+    if target is None: return
     # the compiler knows it's an Enemy here
     stdout.print(target.health)
 ```
@@ -476,8 +533,16 @@ def main(stdout: Stdout):
 
 ## Failures
 
-There are no exceptions. A failure is a value a function returns, and you can't use the result without dealing with it. A function that can fail says so with `fails Name`, where one `error` can list several cases.
+There are no exceptions. A failure is returned, not thrown, and you can't use the result without dealing with it. A function that can fail says so with `fails Name`, where one `error` can list several cases.
 
+<!-- runs as:
+def main(stdout: Stdout):
+    mut shop = Shop()
+    sold = shop.sell(Item(name="apple")) except why:
+        stdout.print(why)
+        return
+    stdout.print(sold)
+-->
 ```fennec
 struct Item:
     name: str
@@ -491,8 +556,7 @@ struct Shop:
 
     def sell(ref self, item: Item) -> Item fails SellError:
         count = self._items.get(item) else fail .NotFound(item)
-        if count == 0:
-            fail .OutOfStock(item)
+        if count == 0: fail .OutOfStock(item)
         self._items[item] = count - 1
         return item
 ```
@@ -504,8 +568,7 @@ error NotFound:
     path: str
 
 def load_score(path: str) -> int fails NotFound:
-    if path == "":
-        fail NotFound(path)
+    if path == "": fail NotFound(path)
     return 10
 
 def doubled(path: str) -> int fails NotFound:
@@ -522,21 +585,21 @@ def main(stdout: Stdout):
         stdout.print(f"no file at {why.path}")
         return
     stdout.print(score)
+    twice = doubled("save") except NotFound(): 0
+    stdout.print(twice)
 ```
 
-A failure is handled at the call. `?` passes it up, and `except` handles it: one case on the line, `except why:` with a block, or `case` arms under `except why:`, with `case _:` for the rest. `why` must be used on every way out, by reading it or by `fail why`. There's no `Ok`, `Err` or `Result` to store and forget, and `else` is only for a missing value.
+A failure is handled at the call. `?` passes it up, and `except` handles it: one case on the line, `except why:` with a block, or `case` arms under `except why:`, with `case _:` for the rest. `why` must be used on every way out, by reading it or by `fail why`. There's no `Ok`, `Err` or `Result` to store and forget: writing one is a compile error that says what to write instead. `else` is only for a missing value.
 
-An `except why:` block after `x =` can also give `x` a value as its last line, rather than leaving. Writing `Ok`, `Err` or `Result` is a compile error that says what to write instead.
+An `except why:` block after `x =` can also give `x` a value as its last line, rather than leaving.
 
 - The value after `except` is only worked out if it's needed. Failing is a plain return, with no stack unwinding.
 - `fails A | B` combines failures from different places, and `?` passes any of them up as it is. A function type can say it too: `(str) -> int fails ParseError | RangeError`.
 - `f().expect("reason")` says a call can't fail here, and crashes with that reason if it does. The reason has to say something. `_ = f()` on a call that can fail is a compile error, so a failure is always handled.
 - A run-time bug is different from a failure. `xs[i]` out of range stops the program with a clear message, because there's nothing sensible to handle.
-
 - Ignoring a returned value is a compile error, and `_ = call()` throws one away on purpose.
 - `xs.get(i)` gives an optional, for an index that might not be there.
 - There's no `exit()`. A failure out of `main` prints to stderr and exits with code 1, and `def main(...) -> int:` exits with the `int` it gives back.
-
 
 ## Collections
 
@@ -622,7 +685,7 @@ def main(stdout: Stdout):
 A t-string, `t"..."`, makes a `Template`, as in Python 3.14. It keeps the text you wrote apart from the values, so a value can never become part of a query, a page or a command:
 
 ```fennec
-type SqlValue = int | str
+from std.sql import SqlValue
 
 def placeholders(query: Template[SqlValue]) -> str:
     mut sent = ""
@@ -661,7 +724,7 @@ def main(stdout: Stdout):
         break
 ```
 
-Using one twice is a compile error, `this generator has already been used`, rather than quietly giving you nothing, which is Python's trap. A second use the compiler can't see, like one in a later round of a loop, stops the program with the same message. A failure comes out when the item that fails is asked for, and acts like a failure from any call.
+Using one twice is a compile error, `this generator has already been used`, rather than quietly giving you nothing, which is Python's trap. A second use the compiler can't see, like one in a later round of a loop, stops the program with the same message. A failure comes out when the item that fails is asked for. A generator that can fail stays in the function that got it, which passes its failure up.
 
 A type is loopable when it has `def iter(self) -> Iterator[T]`, written with `yield`, and `for ref` works on a type with `def len` and the `ref` form of `def []`.
 
@@ -690,7 +753,7 @@ def main(stdout: Stdout):
 - A list comprehension through `parallel` keeps input order. A stream, `(f(x) for x in parallel(xs))`, arrives in input order too, while later items still run.
 - A generator works as a source: it's read in order, and the work on its items runs in parallel.
 
-A server gives each connection its own task the same way. Calls look blocking, and a task that waits frees its core:
+A server gives each connection its own task the same way, in a [`with`](#with-and-lend) block. Calls look blocking, and a task that waits frees its core:
 
 ```fennec
 from std.net import Connection, NetError
@@ -702,8 +765,8 @@ def echo(conn: Connection) fails NetError:
 def main(net: Net, stdout: Stdout):
     with net.listen(9000)? as server:
         for conn in parallel(server):
-            echo(conn) except error:
-                stdout.print(f"{conn.peer} dropped: {error}")
+            echo(conn) except why:
+                stdout.print(f"{conn.peer} dropped: {why}")
                 continue
             stdout.print(f"{conn.peer} left")
 ```
@@ -723,7 +786,7 @@ It answers four questions, each with its own words:
 | When does it go back? | `with` |
 | Who talks to whom? | `launch`, channels |
 
-Every borrow lives in a block you can see, so there are no lifetimes to write. A `shared Name:` declaration, and a `with` on a `shared` value, are refused, and `fennec fix` rewrites what's mechanical of them.
+Every borrow lives in a block you can see, so there are no lifetimes to write.
 
 ### `shared` and `lock`
 
@@ -750,17 +813,21 @@ def main(stdout: Stdout):
     stdout.print(best_of(scores, "Ana"))
 ```
 
-- A `shared` value is made in a function, usually `main`, and passed to whoever needs it, like a capability. There's no top-level shared state, so a function's signature says what shared state it touches.
-- Any way out of a `lock` block releases it. Leaving with `return`, `break` or `continue` keeps the changes made so far. A `fail` or `?` leaving `lock ... as ref` rolls them back, as a crash does, so a write lock either finishes or has no effect.
-- A crash inside `lock x as ref s:` rolls back: every value the block changed is put back before the lock is released, so nobody ever sees a half-change. There's nothing to write, and a lock is never left poisoned.
+- A `shared` value is made in a function, usually `main`, and passed to whoever needs it, like a capability. There's no top-level shared state, so a function's signature says what shared state it touches. A `shared Name:` declaration, and a `with` on a `shared` value, are refused, and `fennec fix` rewrites what's mechanical of them.
+- Any way out of a `lock` block releases it. Leaving with `return`, `break` or `continue` keeps the changes made so far. A `fail`, a `?` or a crash leaving `lock x as ref s:` rolls them back: every value the block changed is put back before the lock is released, so nobody ever sees a half-change and a write lock either finishes or has no effect. There's nothing to write, and a lock is never left poisoned.
 - Two values locked at once go in one statement, `lock source, target as ref payer, ref payee:`, and a `lock` inside another is a compile error, however many calls down it's taken.
 - A `shared` value never holds one of its own type and never forms a cycle, so a tree uses a `Table` and `Id`s. Its memory is freed when the last holder lets go, with no cleanup code.
-- Lock order is checked across the whole program, so a deadlock between locks can't compile. Waiting inside a lock, on a channel, the network or `clock.sleep`, is a compile error, however many calls down the wait is.
+- A deadlock between locks can't compile: no lock is taken inside another, and one `lock` naming several takes them in a fixed order. Waiting inside a lock, on a channel, the network or `clock.sleep`, is a compile error, however many calls down the wait is.
 
 ### `with` and `lend`
 
 `with` lends you something for the length of a block, then takes it back. Files are opened this way:
 
+<!-- runs as:
+def main(fs: Fs, stdout: Stdout) fails IoError:
+    save(fs, "scores.txt", [3, 1, 2])?
+    stdout.print(load(fs, "scores.txt")?)
+-->
 ```fennec
 def save(fs: Fs, path: str, scores: list[int]) fails IoError:
     # the new file takes the path's place only when the block ends, synced to the disk
@@ -807,7 +874,7 @@ Code after `lend` runs when the caller's block succeeds, and if it fails, that's
 
 ### `launch` and channels
 
-`launch` runs a function beside you until its `with` block ends, so no task outlives the code that started it. Built natively.
+`launch` runs a function beside you until its `with` block ends, so no task outlives the code that started it.
 
 ```fennec
 from std.concurrent import Inbox
@@ -841,12 +908,18 @@ Not in the language at all: `del`, destructors, moves, lifetimes, `unsafe` and g
 
 `export` marks what other kits can use, and it goes on top-level types and functions only. Inside a kit, every file sees everything. A big program that wants walls between its parts splits into local kits.
 
+<!-- runs as:
+def main(stdout: Stdout):
+    stdout.print(best([Score(points=3), Score(points=5)]))
+-->
 ```fennec
+## A player's score in one round.
 export struct Score:
     points = 0
     # seen only by code in this file
     _best = 0
 
+## The highest points among the scores.
 export def best(scores: list[Score]) -> int:
     return max(score.points for score in scores)
 ```
@@ -859,6 +932,10 @@ export def best(scores: list[Score]) -> int:
 
 A type fits an interface by having its methods. There's nothing to declare.
 
+<!-- runs as:
+def main(stdout: Stdout):
+    stdout.print(total_area([Circle(radius=1.0)]), describe(Circle(radius=2.0)))
+-->
 ```fennec
 from std.math import PI
 
@@ -916,6 +993,10 @@ def main(stdout: Stdout):
 
 Saving goes through one `serialize` and `deserialize`, with no macros or `derive`. A generic function writes a `T: Serializable` and reads a `T: Deserializable`, and each call's own type is checked against the format where the call is:
 
+<!-- runs as:
+def main(stdout: Stdout):
+    stdout.print(answer(200, [1, 2]))
+-->
 ```fennec
 from std import json
 
@@ -925,6 +1006,14 @@ def answer[T: Serializable](status: int, value: T) -> str:
 
 A generic function can also loop over a type's fields, `for field in fields(T):`, each with its `name` and its value through `get`:
 
+<!-- runs as:
+struct Point:
+    x = 0
+    y = 0
+
+def main(stdout: Stdout):
+    describe(Point(x=1, y=2), stdout)
+-->
 ```fennec
 def describe[T](value: T, stdout: Stdout):
     for field in fields(T):
@@ -955,21 +1044,6 @@ def main(stdout: Stdout):
 
 Every change happens in one visible place, which also makes replays and networking simpler. Functions are still values you can pass and store, as callbacks, dicts of handlers or routes. The whole program is compiled, so every function such a value could hold is known at compile time. There's no code the compiler hasn't seen.
 
-## Capabilities
-
-A function can only touch the outside world through what it's given. Without an `Fs` parameter, it can't read files. Without a `Clock`, it can't read the time.
-
-```fennec
-def load_save(fs: Fs, slot: str) -> str fails IoError:
-    return fs.read_text(slot)?
-
-# pure: no I/O possible
-def parse_save(data: str) -> list[str]:
-    return data.split()
-```
-
-Calling `print`, or using `stdout` in a function that wasn't given it, is an error that says how to pass it in. `Stdout`, `Stderr`, `Stdin`, `Args`, `Env`, `Fs`, `Clock`, `Entropy`, `Process`, `Signals` and `Net` work today: all eleven. `clock.now()` reads a monotonic clock, for measuring, and `clock.time()` reads the wall clock as a `Time` in UTC.
-
 ## Tests
 
 Tests live next to the code they test.
@@ -987,7 +1061,7 @@ test "clamping never goes below zero" for n: int:
 
 The second test is a property test: Fennec makes up inputs and shrinks a failure to the smallest example. `fennec run` runs the tests a change affects before it runs your program, and `fennec test` skips the ones whose code hasn't changed.
 
-A test names the capabilities it needs, like `main`, and gets fakes: an in-memory `Fs`, a fixed `Clock`, captured `Stdout`, and a `Net` whose servers and clients reach each other in memory.
+A test names the capabilities it needs, like `main`, and gets fakes: an in-memory `Fs`, a fixed `Clock`, captured `Stdout`, and a `Net` that never touches the network and gives only the answers the test sets with `net.script`. A server is tested by calling the function that answers its requests.
 
 ```fennec
 def save_score(fs: Fs, stdout: Stdout, score: int) fails IoError:
@@ -1006,6 +1080,12 @@ test "saves the score"(fs: Fs, stdout: Stdout):
 
 `@hot` on a function means prove it or don't compile. Anything that may allocate or copy in a `@hot` function, or in what it calls, is a compile error that says why, and so is any check native code keeps there, like an index it can't place inside its list. An overflow check the compiler can't prove away stays, as the safety net it is everywhere.
 
+<!-- runs as:
+def main(stdout: Stdout):
+    mut particles = [Particle(position=0.0, velocity=2.0)]
+    update(ref particles, dt=0.5)
+    stdout.print(particles)
+-->
 ```fennec
 struct Particle:
     position: float
@@ -1027,12 +1107,3 @@ Floats have one equality, order and hash: NaN equals itself and sorts last, and 
 
 - `fennec run` runs the tests a change affects, then the program, built through LLVM a function at a time and cached. Where LLVM can't build something yet, it says why, and `fennec test` fails the tests that reach it.
 - `fennec build` makes a native program through LLVM, and `fennec build --release` optimizes the whole program as one. On Linux, a release build is one static program that needs nothing from the machine.
-
-## Decided lately
-
-- **Failing out of `main`** prints to stderr and exits with code 1, and `main` can return an exit code.
-- **Floats have one order,** with NaN equal to itself and sorted last.
-- **`x / 0.0` stops the program,** as Python's `ZeroDivisionError` does.
-- **A broken `where` rule** stops the program in code, and fails cleanly when data is loaded.
-- **`?` inside `parallel`** passes a failure up out of the loop, as anywhere else.
-- **There's no scoped `ref`.** A local `ref target = units[target_id]` lasts until its last use, and there's no `with units[target_id] as ref target:`.

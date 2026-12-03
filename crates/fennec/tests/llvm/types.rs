@@ -7,8 +7,8 @@ use crate::executables::Within;
 
 use super::common::{
     SHARED_LEAVES_TREE, both_built, count, counts_of, cpu_with_the_sanitizers_cost, fennec, folder, outcome,
-    printed_by, prints_built_checking_proofs_too, prints_in_both_builds, prints_with_nothing_left_within, ready,
-    same_as_expected_in_both_builds, same_as_pinned,
+    printed_by, prints_built_checking_proofs_too, prints_in_both_builds, prints_with_nothing_left_within,
+    ready, same_as_expected_in_both_builds, same_as_pinned,
 };
 
 /// A struct's field defaulting to an empty list, dict or set reads one made once, so a value

@@ -112,6 +112,10 @@ fn score(units: &[Unit]) -> i64 {
     total
 }
 
+// The allocator Fennec's programs use, so the two sides differ only in their own code (#2934).
+#[global_allocator]
+static ALLOCATOR: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 fn main() {
     let started = std::time::Instant::now();
     let units: Vec<Unit> = (0..std::hint::black_box(300)).map(unit).collect();

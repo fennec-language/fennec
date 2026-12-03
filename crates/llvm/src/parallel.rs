@@ -85,6 +85,18 @@ pub fn uses_launch(program: &Program) -> bool {
     })
 }
 
+/// Whether a program serves, `for conn in parallel(server)`, each connection a task on the
+/// runtime's threads. On the plain runtime it takes one connection at a time, so one slow client
+/// holds up the rest for as long as its `timeout`, again and again.
+pub fn uses_serve(program: &Program) -> bool {
+    program.functions.iter().chain(&program.constants).flat_map(|function| &function.blocks).any(|block| {
+        block
+            .insts
+            .iter()
+            .any(|inst| matches!(&inst.kind, InstKind::Builtin { name, .. } if name == "parallel.serve"))
+    })
+}
+
 /// Whether a builtin runs code on another of the runtime's threads: `parallel`'s, and
 /// `with launch`'s task.
 fn runs_beside(name: &str) -> bool {

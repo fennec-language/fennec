@@ -180,8 +180,13 @@ fn a_lock_takes_only_shared_values_and_names_each_one() {
     );
     assert_eq!(
         problems(&lock("    lock a as ref x:\n        x = b\n")),
-        ["`x` names what this `lock` holds, so it can't name anything else @ x"]
+        ["`x` holds an Account, so it can't be given a shared Account @ x"]
     );
+    assert_eq!(problems(&lock("    lock a as ref x:\n        x = Account(total=2)\n")), Vec::<String>::new());
+    assert_eq!(problems(&lock("    lock a as x:\n        x = Account(total=2)\n")), ["`x` isn't `ref` @ x"]);
+    // A `shared int` changes only as a whole, so it's counted this way.
+    let counted = "def main(stdout: Stdout):\n    shared finished = 0\n    lock finished as ref count:\n        count += 1\n        count = count * 2\n    lock finished as seen:\n        stdout.print(seen)\n";
+    assert_eq!(problems(counted), Vec::<String>::new());
     assert_eq!(problems(&lock("    lock a, b as x:\n")), ["parse: this `lock` holds 2 values but names 1"]);
 }
 

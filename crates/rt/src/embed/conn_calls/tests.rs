@@ -301,8 +301,13 @@ fn clients(address: SocketAddr) -> Vec<Vec<u8>> {
 fn served(with_clients: bool) -> (Vec<Vec<u8>>, Vec<String>) {
     crate::embed::parallel::set_test_worker_setup();
     start(tables(), crate::Inputs::default());
-    let listened =
-        crate::stdlib::net::real_net("_listen", &[Value::Int(0)], None, Span::default()).expect("a server");
+    let listened = crate::stdlib::net::real_net(
+        "_listen",
+        &[Value::Int(0), Value::str("127.0.0.1")],
+        None,
+        Span::default(),
+    )
+    .expect("a server");
     let Value::Ok(server) = listened else { panic!("not listening: {listened:?}") };
     let Value::Instance(server) = server.as_ref() else { panic!("not a server: {server:?}") };
     let (Some(Value::Int(port)), Some(Value::Int(handle))) = (server.field("port"), server.field("_handle"))

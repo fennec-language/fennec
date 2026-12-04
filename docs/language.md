@@ -1380,6 +1380,8 @@ What `stdout.print` prints goes out a line at a time to a terminal. To a pipe or
 
 A program with tasks hands what it prints to a writer, a thread of its own that writes standard output while the program goes on. Standard error has one too, and where the two go to the same place, as a terminal or one file, they share one, so they read there in the order they were said. A reader that's slow, as a busy disk or a stalled log collector is, holds nothing up: the lines wait for it. Once a megabyte is waiting, whatever prints next waits for room, a task parked so its thread goes on with others, and a task that prints nothing never waits on output. Inside a `lock`, a print that finds a megabyte waiting holds its thread, and the lock, until there's room. Nothing printed is dropped: a program that ends, fails, or is asked to stop writes everything waiting before its last line or its error, so one whose output is never read can't end. A program with no tasks writes as it prints, with nothing else to hold up.
 
+A capability isn't a value: it's how a program reaches outside itself. So `==`, `!=` and `in` on one are compile errors, and so are one given where `T: Eq` goes and one as a set item or dict key. Asking whether one that might be None is, `out == None`, is fine, and a struct or tuple holding one compares and keys by what else it holds.
+
 ## A whole program
 
 A chat server: rooms that every connection shares, a database transaction for each message, and an autosave task.

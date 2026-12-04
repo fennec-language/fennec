@@ -638,7 +638,9 @@ impl FnCx<'_> {
         (left, right): (&Type, &Type),
         (span, spans): (Span, (Span, Span)),
     ) -> Type {
-        if self.compares_shared(op, (left, right), spans) {
+        if self.compares_shared(op, (left, right), spans)
+            || self.compares_capability(op, (left, right), spans)
+        {
             return Type::Bool;
         }
         self.equality(left, right, op, (span, spans.1))
@@ -854,6 +856,10 @@ impl FnCx<'_> {
                 return;
             }
         };
+        if crate::shared::is_capability_type(&self.checker.settled(&held).without_none()) {
+            self.error(crate::messages::capability_compared("`in`", span));
+            return;
+        }
         if self.checker.shows_shared(&self.checker.settled(&held), &mut Vec::new()) {
             self.error(crate::messages::shared_compared("`in`", span));
             return;

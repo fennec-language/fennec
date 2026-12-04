@@ -506,6 +506,15 @@ pub(crate) fn shared_compared(what: &str, at: Span) -> Diagnostic {
     .with_help(SHARED_COMPARED_FIX)
 }
 
+/// `==`, `!=` or `in` on a capability, which `what` names.
+pub(crate) fn capability_compared(what: &str, at: Span) -> Diagnostic {
+    Diagnostic::new(
+        format!("{what} can't compare a capability: it's how a program reaches outside itself, not a value"),
+        at,
+    )
+    .with_help("compare what you read or got through it instead")
+}
+
 /// `with value as name:` where `value` isn't a source: it lends nothing for a block, so `name`
 /// would only be a copy, and a change to it, as `with total as ref running: running += 10`,
 /// would change nothing.

@@ -369,7 +369,7 @@ fn a_result_of_every_kind_is_kept_in_place_wherever_it_is_given_back() -> std::i
         return Ok(());
     }
     for boxed in ["0", "1"] {
-        for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
+        for how in [&[][..], &["--release"][..]] {
             let dir = folder("results_in_place")?;
             let (program, executable) = (dir.join("results.fen"), dir.join("results"));
             std::fs::write(&program, RESULTS_IN_PLACE)?;
@@ -1261,7 +1261,7 @@ def main(stdout: Stdout):
     stdout.print(count(s), backwards(s), s[7], s[-2], s[3], s[0])
     return
 "#;
-    for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
+    for how in [&[][..], &["--release"][..]] {
         for proofs in ["0", "1"] {
             let dir = folder("string_cursor")?;
             let (program, executable) = (dir.join("cursor.fen"), dir.join("cursor"));
@@ -1316,13 +1316,11 @@ fn a_place_is_found_again_after_a_call_changes_its_index() -> std::io::Result<()
     )?;
     let executable = dir.join("place");
     let (program, executable_name) = (program.to_string_lossy().into_owned(), executable.to_string_lossy());
-    let built = fennec(&["build", "--llvm", &program, "-o", &executable_name], &dir)?;
+    let built = fennec(&["build", &program, "-o", &executable_name], &dir)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let ran = Command::new(&executable).output_within()?;
-    let stopped = fennec(
-        &["build", "--llvm", &refused.to_string_lossy(), "-o", &dir.join("refused").to_string_lossy()],
-        &dir,
-    )?;
+    let stopped =
+        fennec(&["build", &refused.to_string_lossy(), "-o", &dir.join("refused").to_string_lossy()], &dir)?;
     std::fs::remove_dir_all(&dir)?;
     assert_eq!(String::from_utf8_lossy(&ran.stdout), "2 11 14 3\n");
     assert!(!stopped.status.success());
@@ -1357,14 +1355,11 @@ fn mut_arguments_to_different_fields_both_change_and_overlapping_ones_dont_build
         ),
     )?;
     let executable = dir.join("apart");
-    let built =
-        fennec(&["build", "--llvm", &apart.to_string_lossy(), "-o", &executable.to_string_lossy()], &dir)?;
+    let built = fennec(&["build", &apart.to_string_lossy(), "-o", &executable.to_string_lossy()], &dir)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let ours = outcome(&Command::new(&executable).output_within()?);
-    let refused = fennec(
-        &["build", "--llvm", &together.to_string_lossy(), "-o", &dir.join("together").to_string_lossy()],
-        &dir,
-    )?;
+    let refused =
+        fennec(&["build", &together.to_string_lossy(), "-o", &dir.join("together").to_string_lossy()], &dir)?;
     std::fs::remove_dir_all(&dir)?;
     assert_eq!(ours.0, "1 10\n");
     assert!(!refused.status.success());
@@ -1593,7 +1588,7 @@ fn a_ref_argument_that_holds_less_is_refused_before_the_ir() -> std::io::Result<
          total = numbers[2] + 1\n    stdout.print(numbers, total)\n    return\n",
     )?;
     let built = fennec(
-        &["build", "--llvm", &program.to_string_lossy(), "-o", &dir.join("ref_holds_less").to_string_lossy()],
+        &["build", &program.to_string_lossy(), "-o", &dir.join("ref_holds_less").to_string_lossy()],
         &dir,
     )?;
     std::fs::remove_dir_all(&dir)?;
@@ -2373,7 +2368,7 @@ fn a_borrow_lent_to_a_call_that_changes_where_it_came_from_has_an_owner() -> std
         return Ok(());
     }
     let expected = "8000 [1, 2, 3] [4, 5, 6]\n";
-    for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
+    for how in [&[][..], &["--release"][..]] {
         let (out, err, code) = both_built_unpinned("borrow_lent_to_change", BORROW_LENT_TO_CHANGE, how)?;
         assert_eq!((out.as_str(), code), (expected, Some(0)), "{how:?}: {err}");
         let dir = folder("borrow_lent_to_change_checked")?;
@@ -2434,7 +2429,7 @@ fn a_name_given_its_own_value_keeps_what_it_holds() -> std::io::Result<()> {
         return Ok(());
     }
     let expected = "B(a) Unit(hp=1, tags=[1, 2]) Pack(unit=Unit(hp=2, tags=[3]), names=[\"n\"]) [Unit(hp=3, tags=[4, 5])] Unit(hp=4, tags=[7]) 2 3\n[6]\n";
-    for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
+    for how in [&[][..], &["--release"][..]] {
         let (out, err, code) = both_built_unpinned("own_value", OWN_VALUE, how)?;
         assert_eq!((out.as_str(), code), (expected, Some(0)), "{how:?}: {err}");
     }
@@ -2570,7 +2565,7 @@ fn a_ref_loop_over_items_holding_blocks_copies_nothing() -> std::io::Result<()> 
     }
     let dir = folder("ref_loops_holding_blocks")?;
     std::fs::write(dir.join("ref_loops_holding_blocks.fen"), REF_LOOPS_HOLDING_BLOCKS)?;
-    for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
+    for how in [&[][..], &["--release"][..]] {
         let (printed, counts) = printed_and_counts(&dir, "ref_loops_holding_blocks", how)?;
         assert_eq!(printed, "24110 1000 3225 2000\n", "{how:?}");
         assert!(counts.starts_with("copies 0 ") && counts.ends_with(" live 0"), "{how:?}: {counts}");
@@ -2666,7 +2661,7 @@ fn an_arrays_ref_loop_changes_its_items_in_place() -> std::io::Result<()> {
     }
     let dir = folder("array_ref_loop")?;
     std::fs::write(dir.join("array_ref_loop.fen"), ARRAY_REF_LOOP)?;
-    for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
+    for how in [&[][..], &["--release"][..]] {
         let (printed, counts) = printed_and_counts(&dir, "array_ref_loop", how)?;
         assert_eq!(
             printed,
@@ -2682,7 +2677,7 @@ fn an_arrays_ref_loop_changes_its_items_in_place() -> std::io::Result<()> {
             &format!("    for _ in range({times}):\n        bump(ref cells)\n"),
         );
         std::fs::write(dir.join(format!("{name}.fen")), source)?;
-        let (_, counts) = printed_and_counts(&dir, &name, &["--llvm"])?;
+        let (_, counts) = printed_and_counts(&dir, &name, &[])?;
         Ok(count(&counts, "copies"))
     };
     let (once, often) = (rounds(1)?, rounds(20)?);
@@ -2690,7 +2685,7 @@ fn an_arrays_ref_loop_changes_its_items_in_place() -> std::io::Result<()> {
     // `cells[at].x += 1`, and an item copied out with `mut` and put back, take it out too: eighty
     // of each copy only what the items first shared, and what the copy kept first shares.
     std::fs::write(dir.join("array_item_forms.fen"), ARRAY_ITEM_FORMS)?;
-    for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
+    for how in [&[][..], &["--release"][..]] {
         let (printed, counts) = printed_and_counts(&dir, "array_item_forms", how)?;
         assert_eq!(printed, "8080 86 8\n0 6 4\n", "{how:?}");
         assert!(count(&counts, "copies") < Some(30) && counts.ends_with(" live 0"), "{how:?}: {counts}");
@@ -2961,7 +2956,7 @@ fn a_constant_struct_in_place_keeps_its_blocks_for_the_whole_run() -> std::io::R
     let dir = folder("constant_blocks_kept")?;
     let (program, executable) = (dir.join("kept.fen"), dir.join("kept"));
     std::fs::write(&program, CONSTANT_BLOCKS_KEPT)?;
-    for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
+    for how in [&[][..], &["--release"][..]] {
         let args: Vec<&str> = ["build"]
             .into_iter()
             .chain(how.iter().copied())

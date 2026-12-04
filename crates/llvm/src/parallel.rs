@@ -474,7 +474,7 @@ impl Emit<'_, '_, '_> {
                 self.start_block(&done);
                 Ok(())
             }
-            _ => Err(format!("it calls `{name}` in a way this backend doesn't take yet")),
+            _ => Err(format!("it calls `{name}` in a way the compiler can't build yet")),
         }
     }
 
@@ -799,7 +799,7 @@ impl Emit<'_, '_, '_> {
                 value
             }
             other => {
-                return Err(format!("a task fails with a {other:?}, which this backend doesn't take yet"));
+                return Err(format!("a task fails with a {other}, which the compiler can't build yet"));
             }
         };
         self.declare("declare void @fennec_task_failed(i64) nounwind");
@@ -821,7 +821,7 @@ impl Emit<'_, '_, '_> {
                 Ok(())
             }
             Kind::Boxed(_) => self.assign(dest, block),
-            other => Err(format!("a task fails with a {other:?}, which this backend doesn't take yet")),
+            other => Err(format!("a task fails with a {other}, which the compiler can't build yet")),
         }
     }
 
@@ -918,7 +918,7 @@ impl Emit<'_, '_, '_> {
         let float = match self.kind_of(dest)? {
             Kind::Int => false,
             Kind::Float => true,
-            other => return Err(format!("it sums {other:?}s, which this backend doesn't take yet")),
+            other => return Err(format!("it sums {other}s, which the compiler can't build yet")),
         };
         let (start, _) = self.operand(start)?;
         let call = format!("fennec_parallel_reduce{}", self.waiting(range));

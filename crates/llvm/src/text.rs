@@ -140,7 +140,7 @@ impl Emit<'_, '_, '_> {
         if self.is_optional(kind) {
             let (number, fields) = self.case_of(kind, "Some")?;
             let (_, offset, held) = fields.first().cloned().ok_or("an optional with nothing in it")?;
-            let held = held.ok_or("an optional of something this backend doesn't take yet")?;
+            let held = held.ok_or("an optional of something the compiler can't build yet")?;
             let base = self.fields_at(value, kind);
             let (tag, some) = (self.temp(), self.temp());
             self.line(&format!("{tag} = load i64, ptr {base}"));
@@ -222,7 +222,7 @@ impl Emit<'_, '_, '_> {
             // A name narrowed to `None`, like `x` after `x = None`, holds nothing but prints so.
             Kind::Unit => self.print_text("None"),
             other => {
-                return Err(format!("it prints a {other:?}, which this backend doesn't take yet"));
+                return Err(format!("it prints a {other}, which the compiler can't build yet"));
             }
         }
         Ok(())
@@ -312,7 +312,7 @@ impl Emit<'_, '_, '_> {
                 });
                 for (at, field) in shown.enumerate() {
                     let field_kind = Kind::from_ty(self.module.layouts, field.ty)
-                        .ok_or("a field this backend doesn't take yet")?;
+                        .ok_or("a field the compiler can't build yet")?;
                     let label = match (at, tuple) {
                         (0, true) => String::new(),
                         (_, true) => ", ".to_owned(),
@@ -354,9 +354,7 @@ impl Emit<'_, '_, '_> {
                 Ok(text)
             }
             Kind::Cap => Ok(self.text_of_block(value)),
-            other => {
-                Err(format!("it formats a {other:?} inside a struct, which this backend doesn't take yet"))
-            }
+            other => Err(format!("it formats a {other} inside a struct, which the compiler can't build yet")),
         }
     }
 
@@ -507,7 +505,7 @@ impl Emit<'_, '_, '_> {
         let joined = self.label("error_shown");
         for (number, case) in cases.iter().enumerate() {
             let field = case.fields.first().ok_or("a case of an error holds nothing")?;
-            let held = Kind::from_ty(layouts, field.ty).ok_or("a field this backend doesn't take yet")?;
+            let held = Kind::from_ty(layouts, field.ty).ok_or("a field the compiler can't build yet")?;
             let (same, this, next) = (self.temp(), self.label("error_is"), self.label("error_not"));
             self.line(&format!("{same} = icmp eq i64 {tag}, {number}"));
             self.line(&format!("br i1 {same}, label %{this}, label %{next}"));
@@ -614,7 +612,7 @@ impl Emit<'_, '_, '_> {
         if self.is_optional(kind) {
             let (number, fields) = self.case_of(kind, "Some")?;
             let (_, offset, held) = fields.first().cloned().ok_or("an optional with nothing in it")?;
-            let held = held.ok_or("an optional of something this backend doesn't take yet")?;
+            let held = held.ok_or("an optional of something the compiler can't build yet")?;
             let base = self.fields_at(value, kind);
             let (tag, some, shown) = (self.temp(), self.temp(), self.temp_slot(&none));
             self.line(&format!("{tag} = load i64, ptr {base}"));
@@ -683,7 +681,7 @@ impl Emit<'_, '_, '_> {
         if self.is_optional(kind) {
             let (number, fields) = self.case_of(kind, "Some")?;
             let (_, offset, held) = fields.first().cloned().ok_or("an optional with nothing in it")?;
-            let held = held.ok_or("an optional of something this backend doesn't take yet")?;
+            let held = held.ok_or("an optional of something the compiler can't build yet")?;
             let base = self.fields_at(value, kind);
             let (tag, none) = (self.temp(), self.temp());
             self.line(&format!("{tag} = load i64, ptr {base}"));
@@ -735,7 +733,7 @@ impl Emit<'_, '_, '_> {
                 };
                 return self.piece_or_none(&none, |emit| emit.plain_piece(value, &held));
             }
-            other => return Err(format!("it formats a {other:?}, which this backend doesn't take yet")),
+            other => return Err(format!("it formats a {other}, which the compiler can't build yet")),
         }
         Ok(temp)
     }
@@ -807,7 +805,7 @@ impl Emit<'_, '_, '_> {
                 self.leave_if_failed();
             }
             other => {
-                return Err(format!("it formats a {other:?} by a spec, which this backend doesn't take yet"));
+                return Err(format!("it formats a {other} by a spec, which the compiler can't build yet"));
             }
         }
         self.leave_if_failed();
@@ -1449,7 +1447,9 @@ impl Emit<'_, '_, '_> {
                 self.line(&format!("{flipped} = xor i1 {bit}, true"));
                 Ok(flipped)
             }
-            other => Err(format!("it uses {other:?} on strings, which this backend doesn't take yet")),
+            other => {
+                Err(format!("it uses `{}` on strings, which the compiler can't build yet", other.symbol()))
+            }
         }
     }
 
@@ -1772,7 +1772,7 @@ tagged:
                 self.declare("declare i64 @fennec_unit() nounwind");
                 self.line(&format!("{handle} = call i64 @fennec_unit()"));
             }
-            other => return Err(format!("it matches on a {other:?}, which this backend doesn't take yet")),
+            other => return Err(format!("it matches on a {other}, which the compiler can't build yet")),
         }
         self.declare("declare void @fennec_no_match(i64, i64, i64) #1");
         let (from, to) = self.place_in_source(span);
@@ -2116,7 +2116,7 @@ tagged:
                 self.leave_if_failed();
                 self.assign(dest.ok_or("no result")?, &parts)
             }
-            other => Err(format!("it calls `{other}`, which this backend doesn't take yet")),
+            other => Err(format!("it calls `{other}`, which the compiler can't build yet")),
         }
     }
 }

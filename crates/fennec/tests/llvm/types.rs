@@ -31,7 +31,7 @@ fn a_field_defaulting_to_an_empty_collection_makes_nothing_until_written() -> st
     std::fs::write(&program, include_str!("../fixtures/workers/empty_defaults_shared.fen"))?;
     let (program, executable) = (program.to_string_lossy().into_owned(), dir.join("empty_defaults_shared"));
     let output = executable.to_string_lossy().into_owned();
-    for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
+    for how in [&[][..], &["--release"][..]] {
         let args: Vec<&str> = ["build"]
             .into_iter()
             .chain(how.iter().copied())
@@ -189,10 +189,8 @@ fn a_shared_value_or_a_channels_end_given_a_wider_type_is_refused_before_the_ir(
     for (name, source) in programs {
         let program = dir.join(format!("{name}.fen"));
         std::fs::write(&program, source)?;
-        let built = fennec(
-            &["build", "--llvm", &program.to_string_lossy(), "-o", &dir.join(name).to_string_lossy()],
-            &dir,
-        )?;
+        let built =
+            fennec(&["build", &program.to_string_lossy(), "-o", &dir.join(name).to_string_lossy()], &dir)?;
         let said = String::from_utf8_lossy(&built.stderr).into_owned();
         assert!(!built.status.success(), "{name} built");
         assert!(
@@ -707,8 +705,7 @@ fn a_generic_enum_is_shown_without_its_type_arguments() -> std::io::Result<()> {
     let dir = folder("generic_enum_assert")?;
     let (program, executable) = (dir.join("generic_enum_assert.fen"), dir.join("generic_enum_assert"));
     std::fs::write(&program, GENERIC_ENUM_ASSERT)?;
-    let built =
-        fennec(&["build", "--llvm", &program.to_string_lossy(), "-o", &executable.to_string_lossy()], &dir)?;
+    let built = fennec(&["build", &program.to_string_lossy(), "-o", &executable.to_string_lossy()], &dir)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let (printed, said, code) = outcome(&Command::new(&executable).output_within()?);
     std::fs::remove_dir_all(&dir)?;
@@ -1088,7 +1085,7 @@ fn a_tuple_s_part_changes_in_place_as_a_field_does() -> std::io::Result<()> {
 
 /// A tuple indexed by a value, its items all one type or joining to one: ints, texts with one long
 /// enough to need a block of its own, from each end, and an int beside `None`. It checked and didn't
-/// build: "it indexes a Struct(72), which this backend doesn't take yet" (#2988). It prints what the
+/// build: the compiler couldn't index a tuple by a value (#2988). It prints what the
 /// reference evaluator prints, in a dev build, a release one and one checking proofs, with nothing
 /// left; and one past the end stops the program as a list's does, as the evaluator's does.
 #[test]
@@ -1106,7 +1103,7 @@ fn a_tuple_indexed_by_a_value_gives_the_item_there() -> std::io::Result<()> {
     std::fs::write(&program, format!("{TUPLE_INDEXED_BY_A_VALUE}    stdout.print(words[at + 3])\n"))?;
     let (program, output) = (program.to_string_lossy().into_owned(), dir.join("past"));
     let output = output.to_string_lossy().into_owned();
-    for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
+    for how in [&[][..], &["--release"][..]] {
         let args: Vec<&str> = ["build"]
             .into_iter()
             .chain(how.iter().copied())
@@ -1350,7 +1347,7 @@ def main(stdout: Stdout):
     xs[at].a2[0] = 3
     stdout.print(shared.a2, xs[0].a2, xs[1].a2)
 ";
-    for (name, how) in [("kept", &["--llvm"][..]), ("kept_release", &["--llvm", "--release"][..])] {
+    for (name, how) in [("kept", &[][..]), ("kept_release", &["--release"][..])] {
         let (ours, wanted) = both_built(name, source, how)?;
         assert_eq!(ours, wanted);
         let (ours, wanted) = both_built(&format!("{name}_shifted"), shifted, how)?;
@@ -2061,7 +2058,7 @@ fn a_type_parameter_calls_its_types_function() -> std::io::Result<()> {
     let program = dir.join("made.fen");
     std::fs::write(&program, source)?;
     let (program, executable) = (program.to_string_lossy().into_owned(), dir.join("made"));
-    let built = fennec(&["build", "--llvm", &program, "-o", &executable.to_string_lossy()], &dir)?;
+    let built = fennec(&["build", &program, "-o", &executable.to_string_lossy()], &dir)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let ours = outcome(&Command::new(&executable).output_within()?);
     std::fs::remove_dir_all(&dir)?;

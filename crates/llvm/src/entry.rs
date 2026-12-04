@@ -43,7 +43,8 @@ impl Image {
         let mut registry = Registry::numbered(layouts, used_layouts(layouts, shared));
         if let Some(name) = registry.undescribed() {
             return Err(format!(
-                "a dict holds `{name}` in its entries, which this backend can't describe to the runtime yet"
+                "a dict holds `{name}` in its entries, which the compiler can't describe to the runtime yet\n{}",
+                crate::emit::CANT_BUILD_YET_HELP
             ));
         }
         let mut elements = Vec::with_capacity(shared.elements.len());
@@ -400,7 +401,10 @@ pub fn entry(program: &Program, shared: &Shared, image: &Image, bytes: &[u8]) ->
     let main =
         program.functions.iter().find(|function| function.name == "main").ok_or("there's no `main`")?;
     if main.returns != fennec_check::Type::Unit {
-        return Err("`main` gives back a value, which this backend doesn't take yet".to_owned());
+        return Err(format!(
+            "`main` gives back a value, which the compiler can't build yet\n{}",
+            crate::emit::CANT_BUILD_YET_HELP
+        ));
     }
     let (mut out, count) = start_of(program, shared, image, bytes)?;
     out += "declare i32 @fennec_aot_run(ptr, i64)\n\n";

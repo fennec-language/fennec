@@ -32,6 +32,11 @@ pub struct Session {
     changes: u64,
     /// The last program analyzed, with the change count it saw.
     cached: Option<(PathBuf, u64, Analysis)>,
+    /// The last analysis of a program whose files all parsed, kept while one since doesn't: a
+    /// definition, a hover, references and inlay hints in a file as it was then are answered from
+    /// it, and so is the outline of any of its files (#3002). While a file doesn't parse, as most
+    /// of the time while typing, they answered nothing, in every file of the kit.
+    parsed: Option<(PathBuf, Analysis)>,
     /// The last program with no mistakes, to tell what an edit since can have changed.
     clean: Option<Clean>,
     /// The URIs each program last published diagnostics for, to clear them when they're gone.
@@ -193,7 +198,7 @@ impl Session {
         }
         let quick = self.clean.as_ref().and_then(|clean| edited_bodies(clean, &program, &self.overlay()));
         match quick {
-            Some(analysis) => self.cached = Some((program.clone(), self.changes, analysis)),
+            Some(analysis) => self.cache(program.clone(), analysis),
             None => self.refresh(&program),
         }
         self.publish_checked(uri, &file, program)
@@ -256,8 +261,49 @@ impl Session {
             if let Some(clean) = Clean::of(program, &analysis) {
                 self.clean = Some(clean);
             }
-            self.cached = Some((program.to_path_buf(), self.changes, analysis));
+            self.cache(program.to_path_buf(), analysis);
         }
+    }
+
+    /// Keeps `analysis` as the program's last, and the one before it as the last that parsed,
+    /// when this one doesn't parse and that one did.
+    fn cache(&mut self, program: PathBuf, analysis: Analysis) {
+        if analysis.module.is_some() {
+            self.parsed = None;
+        } else if let Some((before, _, old)) = self.cached.take()
+            && before == program
+            && old.module.is_some()
+        {
+            self.parsed = Some((before, old));
+        }
+        self.cached = Some((program, self.changes, analysis));
+    }
+
+    /// What to answer a request that only reads about `file` from: what `analysis_of` gives, or
+    /// all of the program for one about all of it. While that has no module, since a file doesn't
+    /// parse, it's the last analysis that parsed, when it has `file` as it is now, or for the
+    /// file's outline, at all. A request that changes code, a rename or a fix, never is.
+    fn answering(&mut self, file: &Path, whole: bool, outline: bool) -> Option<&Analysis> {
+        let program = program_of(file);
+        let parses = if whole { self.analysis(&program)? } else { self.analysis_of(file)? }.module.is_some();
+        if !parses && self.parsed_has(file, &program, outline) {
+            return self.parsed.as_ref().map(|(_, analysis)| analysis);
+        }
+        if whole { self.analysis(&program) } else { self.analysis_of(file) }
+    }
+
+    /// Whether the last analysis that parsed is of `program` and has `file`, as it is now unless
+    /// `any_text`.
+    fn parsed_has(&self, file: &Path, program: &Path, any_text: bool) -> bool {
+        let Some((parsed, analysis)) = &self.parsed else { return false };
+        let Some((then, _)) = analysis.sources.by_path(&text::shown(file)) else { return false };
+        parsed == program && (any_text || self.text_now(file).as_deref() == Some(then))
+    }
+
+    /// A file's text now: the open document's, or else what's on disk.
+    fn text_now(&self, file: &Path) -> Option<String> {
+        let uri = self.uri_of(&text::shown(file));
+        self.documents.get(&uri).cloned().or_else(|| std::fs::read_to_string(file).ok())
     }
 
     /// What to answer a request about a place in `file` from: the quick analysis an edit left,
@@ -302,12 +348,19 @@ impl Session {
     }
 
     /// What a request's position refers to, with the analysis of its document's program: all of
-    /// it when the request is about the `whole` program, as finding references is.
-    fn at_position(&mut self, params: &Json, whole: bool) -> Option<(Target, &Analysis)> {
+    /// it when the request is about the `whole` program, as finding references is. A request that
+    /// only `reads` may be answered from the last analysis that parsed (`answering`).
+    fn at_position(&mut self, params: &Json, whole: bool, reads: bool) -> Option<(Target, &Analysis)> {
         let uri = params.at(&["textDocument", "uri"])?.as_str()?;
         let file = canonical(&text::path_of(uri)?);
         let path = text::shown(&file);
-        let analysis = if whole { self.analysis(&program_of(&file))? } else { self.analysis_of(&file)? };
+        let analysis = if reads {
+            self.answering(&file, whole, false)?
+        } else if whole {
+            self.analysis(&program_of(&file))?
+        } else {
+            self.analysis_of(&file)?
+        };
         let (text, _) = analysis.sources.by_path(&path)?;
         let offset = text::offset(text, params.get("position")?)?;
         let at = analysis.span_at(&path, offset)?;
@@ -318,7 +371,7 @@ impl Session {
 
     fn definition(&mut self, params: &Json) -> Json {
         let documents = self.documents.clone();
-        let Some((found, analysis)) = self.at_position(params, false) else { return Json::Null };
+        let Some((found, analysis)) = self.at_position(params, false, true) else { return Json::Null };
         let Some(module) = &analysis.module else { return Json::Null };
         let locations: Vec<(String, Json)> =
             declarations(&found, module, &analysis.sources, analysis.checked.as_ref())
@@ -347,7 +400,7 @@ impl Session {
         let documents = self.documents.clone();
         let with_declaration =
             !matches!(params.at(&["context", "includeDeclaration"]), Some(Json::Bool(false)));
-        let Some((found, analysis)) = self.at_position(params, true) else { return Json::Null };
+        let Some((found, analysis)) = self.at_position(params, true, true) else { return Json::Null };
         let declared: Vec<Span> = match &analysis.module {
             Some(module) => declarations(&found, module, &analysis.sources, analysis.checked.as_ref())
                 .iter()
@@ -374,7 +427,7 @@ impl Session {
         if !valid_name(&new_name) {
             return Err(format!("`{new_name}` can't be a name"));
         }
-        let Some((found, analysis)) = self.at_position(params, true) else {
+        let Some((found, analysis)) = self.at_position(params, true, false) else {
             return Err("there's no name here to rename".to_owned());
         };
         if analysis.checked.is_none() {
@@ -465,7 +518,7 @@ impl Session {
         };
         let file = canonical(&file);
         let path = text::shown(&file);
-        let Some(analysis) = self.analysis_of(&file) else { return Json::Null };
+        let Some(analysis) = self.answering(&file, false, true) else { return Json::Null };
         let Some(module) = &analysis.module else { return Json::Null };
         Json::Array(outline(analysis, module, &path))
     }
@@ -518,7 +571,7 @@ impl Session {
         };
         let file = canonical(&file);
         let path = text::shown(&file);
-        let Some(analysis) = self.analysis_of(&file) else { return Json::Null };
+        let Some(analysis) = self.answering(&file, false, false) else { return Json::Null };
         let Some((text, _)) = analysis.sources.by_path(&path) else { return Json::Null };
         let place = |key: &str| params.at(&["range", key]).and_then(|position| text::offset(text, position));
         let (from, to) = (place("start").unwrap_or(0), place("end").unwrap_or(text.len()));
@@ -526,7 +579,7 @@ impl Session {
     }
 
     fn hover(&mut self, params: &Json) -> Json {
-        let Some((found, analysis)) = self.at_position(params, false) else { return Json::Null };
+        let Some((found, analysis)) = self.at_position(params, false, true) else { return Json::Null };
         let Some(module) = &analysis.module else { return Json::Null };
         let name = found.name().to_owned();
         let shown: Vec<String> = declarations(&found, module, &analysis.sources, analysis.checked.as_ref())
@@ -538,8 +591,9 @@ impl Session {
             })
             .collect();
         let shown = if shown.is_empty() {
-            // A method written in Rust has no declaration: what the checker knows of it.
-            match builtin_signature(&found, analysis.checked.as_ref()) {
+            // A method written in Rust has no declaration: what the checker knows of it. Nor
+            // has a builtin function: the checker's table describes it.
+            match builtin_signature(&found, analysis.checked.as_ref()).or_else(|| builtin_function(&found)) {
                 Some(signature) => vec![signature],
                 None => return Json::Null,
             }
@@ -667,6 +721,15 @@ fn capabilities() -> Json {
         ("version", Json::string(env!("CARGO_PKG_VERSION"))),
     ]);
     Json::object([("capabilities", capabilities), ("serverInfo", info)])
+}
+
+/// A builtin function's hover, as `sorted(items, key=f) -> list[T]` and what it does, from the
+/// checker's table: none is declared in a file.
+fn builtin_function(target: &Target) -> Option<String> {
+    let Target::Global(name) = target else { return None };
+    let builtin = fennec_check::builtin(name).filter(|builtin| builtin.offered)?;
+    let signatures: Vec<String> = builtin.signatures().collect();
+    Some(format!("```fennec\n{}\n```\n\n{}\n\nbuilt in", signatures.join("\n"), builtin.doc))
 }
 
 /// The signature of a method written in Rust, of a built-in type or the standard library's, that

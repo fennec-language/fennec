@@ -1,4 +1,4 @@
-//! `fennec-bench llvm-suite`: every kernel built by `fennec build --llvm --release` beside its
+//! `fennec-bench llvm-suite`: every kernel built by `fennec build --release` beside its
 //! overflow-checked Rust twin, the way the LLVM lane compares them. Each is counted where
 //! instructions can be counted, and timed on whatever machine this runs on: it and its twin run
 //! ten times each, taking turns and swapping which goes first, and each side's best run counts,
@@ -22,7 +22,7 @@ use std::time::{Duration, Instant};
 use fennec_lsp::Json;
 
 use crate::kernels::Kernel;
-use crate::measure::{Counter, Overflow, Program};
+use crate::measure::{Allocator, Counter, Overflow, Program};
 use crate::other_twins::Language;
 use crate::startup::Startups;
 use fennec_count::Misses;
@@ -132,11 +132,7 @@ fn build(
     home: Option<&Path>,
 ) -> Result<f64, String> {
     let mut command = Command::new(fennec);
-    command
-        .args(["build", "--llvm"])
-        .args(release.then_some("--release"))
-        .args([source, "-o"])
-        .arg(executable);
+    command.args(["build"]).args(release.then_some("--release")).args([source, "-o"]).arg(executable);
     if let Some(home) = home {
         command.env("FENNEC_HOME", home);
     }
@@ -438,7 +434,7 @@ fn table(rows: &[Row], counter: Option<&Counter>, startups: &Startups) -> String
          repeatable as its instruction counts. Times are each side's best and median of runs that \
          take turns. Spread is \
          how far a median run is from the best, on the side where it's farther. Dev is the build \
-         `fennec build --llvm` makes without `--release`, cached a function at a time, raced \
+         `fennec build` makes without `--release`, cached a function at a time, raced \
          against the twin the same way. Each build's time is from an empty Fennec home, so no \
          cache helps it.\n\nThe Go and Java \
          columns compare best times the same way. Kernel time is what each program measured \
@@ -628,7 +624,7 @@ pub(crate) fn run(
                 row
             }
             Ok((executable, release_build)) => {
-                let twin = kernel.twin(fennec, &out_dir, Overflow::Checked)?;
+                let twin = kernel.twin(fennec, &out_dir, (Overflow::Checked, Allocator::Mimalloc))?;
                 let llvm = Program { command: executable, args: Vec::new(), stdin: None };
                 let mut row = measured(kernel, &llvm, &twin, counter.as_ref(), runs);
                 row.builds.0 = Some(release_build);

@@ -248,6 +248,46 @@ fn marked(text: &str) -> std::borrow::Cow<'_, str> {
     lines.collect::<Vec<_>>().join("\n").into()
 }
 
+/// Why a test's native build is passed over while coverage is measured, or `None` when it isn't.
+/// Each test that builds natively only where LLVM is here asks this first, through the one check
+/// it shares, `ready` or `can_build`, so `FENNEC_COVERAGE`, which CI's coverage job sets, turns
+/// them all off in one place. Coverage measures the compiler, and the test jobs build each of
+/// these with `FENNEC_EXPECT_LLVM` set, under which this fails the test, so a build under coverage
+/// only took time: the fuzzer's programs, its kept inputs and the tour's samples, built that way,
+/// took its tests from 34 minutes to past its 80. A test that runs a program as its point still
+/// runs it.
+///
+/// `FENNEC_COVERAGE` names a file, and each build passed over is a line of it, the process and
+/// what asked, so the job can say how many it passed over and for which tests.
+#[must_use]
+pub fn coverage_passes_over() -> Option<String> {
+    let asking = std::thread::current().name().filter(|name| *name != "main").map_or_else(
+        || {
+            let mut args = std::env::args_os();
+            let command = args.next().map(PathBuf::from).unwrap_or_default();
+            let name = command.file_name().unwrap_or_default().to_string_lossy().into_owned();
+            let what = args.next().unwrap_or_default();
+            format!("{name} {}", what.to_string_lossy())
+        },
+        str::to_owned,
+    );
+    passed_over(std::env::var_os("FENNEC_COVERAGE"), &asking)
+}
+
+/// [`coverage_passes_over`], with `FENNEC_COVERAGE`'s value and what asked.
+fn passed_over(coverage: Option<std::ffi::OsString>, asking: &str) -> Option<String> {
+    let file = coverage.filter(|file| !file.is_empty())?;
+    let line = format!("{} {asking}\n", std::process::id());
+    // A line that can't be written only leaves the count short: the build is passed over all the
+    // same.
+    let _ = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&file)
+        .and_then(|mut kept| std::io::Write::write_all(&mut kept, line.as_bytes()));
+    Some("coverage is being measured (`FENNEC_COVERAGE`), and the test jobs build this natively".to_owned())
+}
+
 /// LLVM's programs.
 #[derive(Clone, Debug)]
 pub struct Tools {
@@ -355,9 +395,35 @@ fn shipped_tools() -> Option<PathBuf> {
     (folder.join(tool("opt")).is_file() && folder.join(tool("llc")).is_file()).then_some(folder)
 }
 
+/// The toolchain's tools, asked of `rustc`. A `fennec` built by a toolchain rustup named asks for
+/// that toolchain's, so it finds the same tools run from any folder. Asked plainly, `rustc` in a
+/// folder outside the repository is the machine's default toolchain, which may have no
+/// `llvm-tools`. The first run's answer was remembered for every later build, so which tools a
+/// machine used hung on the folder its first build ran in. A `RUSTUP_TOOLCHAIN` set where `fennec`
+/// runs is still followed, and where the toolchain it was built with has gone or has no tools,
+/// `rustc` is asked plainly.
 fn toolchain_tools() -> Result<PathBuf, String> {
+    let built_with =
+        option_env!("RUSTUP_TOOLCHAIN").filter(|_| std::env::var_os("RUSTUP_TOOLCHAIN").is_none());
+    if let Some(toolchain) = built_with
+        && let Ok(folder) = sysroot_tools(Some(toolchain))
+        && folder.join(tool("opt")).is_file()
+        && folder.join(tool("llc")).is_file()
+    {
+        return Ok(folder);
+    }
+    sysroot_tools(None)
+}
+
+/// Where `rustc` keeps LLVM's tools, for `toolchain` or the one rustup picks here. A toolchain
+/// that's gone isn't installed for it: nothing's downloaded.
+fn sysroot_tools(toolchain: Option<&str>) -> Result<PathBuf, String> {
     let rustc = |arg: &str| {
-        Command::new("rustc")
+        let mut command = Command::new("rustc");
+        if let Some(toolchain) = toolchain {
+            command.env("RUSTUP_TOOLCHAIN", toolchain).env("RUSTUP_AUTO_INSTALL", "0");
+        }
+        command
             .args(["--print", arg])
             .output()
             .map_err(|err| format!("couldn't run `rustc` to find LLVM's tools: {err}"))
@@ -892,6 +958,10 @@ mod tests {
     /// Where `FENNEC_EXPECT_LLVM` is set, as CI's test jobs and the gate set it, their missing is
     /// the test's failure, never a pass with nothing built (fennec#2557).
     fn tools_here() -> Result<Option<Tools>, String> {
+        let expected = std::env::var_os("FENNEC_EXPECT_LLVM").is_some_and(|set| !set.is_empty());
+        if let Some(why) = coverage_passes_over() {
+            return if expected { Err(format!("FENNEC_EXPECT_LLVM is set, but {why}")) } else { Ok(None) };
+        }
         match Tools::find() {
             Ok(tools) => Ok(Some(tools)),
             Err(missing) if std::env::var_os("FENNEC_EXPECT_LLVM").is_some_and(|set| !set.is_empty()) => {
@@ -899,6 +969,27 @@ mod tests {
             }
             Err(_) => Ok(None),
         }
+    }
+
+    /// While coverage is measured, each build asked for is passed over and counted, a line each
+    /// in the file `FENNEC_COVERAGE` names, by what asked. Unset or empty, none is.
+    #[test]
+    fn coverage_passes_each_build_over_and_counts_it() {
+        let dir = std::env::temp_dir().join(format!("fennec-coverage-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("passed-over.txt");
+        assert_eq!(passed_over(None, "a test"), None);
+        assert_eq!(passed_over(Some("".into()), "a test"), None);
+        assert!(!file.exists(), "nothing's counted when coverage isn't measured");
+        let why = passed_over(Some(file.clone().into_os_string()), "first::test");
+        assert!(why.is_some_and(|why| why.contains("FENNEC_COVERAGE")));
+        assert!(passed_over(Some(file.clone().into_os_string()), "fennec-fuzz run").is_some());
+        let id = std::process::id();
+        assert_eq!(
+            std::fs::read_to_string(&file).unwrap(),
+            format!("{id} first::test\n{id} fennec-fuzz run\n")
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// A remembered file read while it's written again is the old text or the new, whole.

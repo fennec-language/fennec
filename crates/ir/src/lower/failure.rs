@@ -82,6 +82,11 @@ impl Lowering<'_> {
         if from == Type::None && matches!(to, Type::Optional(_)) {
             return Ok(Operand::None);
         }
+        // An optional a check has shown holds nothing, where only `None` goes, as a generic's
+        // `T` given one: it's the word `None`.
+        if *to == Type::None && matches!(from, Type::Optional(_)) {
+            return Ok(Operand::None);
+        }
         if fits(to, &from) {
             return Ok(value);
         }
@@ -286,13 +291,20 @@ impl Lowering<'_> {
         let Some(read) = read.filter(|read| *read != from) else {
             return Ok(value);
         };
-        match (&from, read) {
-            // A local given a function by name holds it as a closure.
-            (Type::Arrow(..), Type::Function(_)) => Ok(value),
-            (Type::Optional(_), Type::None) => Ok(Operand::None),
+        self.narrowed_as(value, (&from, read), expr.span)
+    }
+
+    /// A value of type `from` read as `read`, the narrower type a check has shown it has.
+    fn narrowed_as(&mut self, value: Operand, (from, read): (&Type, Type), span: Span) -> Lowered<Operand> {
+        match (from, read) {
+            // A local given a function by name holds it as a closure. An optional a check has
+            // shown holds nothing is read as itself, not as the word `None`: given where a `T??`
+            // goes it's the `T?` inside, so its `None` is kept apart from the `T??`'s own
+            // (#2830). Where only `None` goes, `coerce` makes it that.
+            (Type::Arrow(..), Type::Function(_)) | (Type::Optional(_), Type::None) => Ok(value),
             (Type::Optional(inner), read) if **inner == read => {
                 let dest = self.temporary(read);
-                self.emit(InstKind::GetSome { dest, value }, expr.span);
+                self.emit(InstKind::GetSome { dest, value }, span);
                 Ok(Operand::Local(dest))
             }
             // A union the checker narrowed to one member, by `is` or a `match`.
@@ -300,7 +312,7 @@ impl Lowering<'_> {
                 if let Some(member) = members.iter().position(|member| *member == read) =>
             {
                 let dest = self.temporary(read);
-                self.emit(InstKind::GetMember { dest, value, member }, expr.span);
+                self.emit(InstKind::GetMember { dest, value, member }, span);
                 Ok(Operand::Local(dest))
             }
             // A union the checker narrowed to some of its members, as what's left after
@@ -316,19 +328,27 @@ impl Lowering<'_> {
             (Type::Errors(members), Type::Errors(left))
                 if left.iter().all(|member| members.contains(member)) =>
             {
-                Ok(self.errors_narrowed(&value, &left, expr.span))
+                Ok(self.errors_narrowed(&value, &left, span))
             }
             // An error from a set the checker narrowed to one, as a `match` whose earlier cases
             // took the others.
             (Type::Errors(members), Type::Named(read)) if members.contains(&read) => {
                 let dest = self.temporary(Type::Named(read));
-                self.emit(InstKind::AsError { dest, value }, expr.span);
+                self.emit(InstKind::AsError { dest, value }, span);
                 Ok(Operand::Local(dest))
             }
             // A tuple held with optional items the checker knows are there, as a name given
             // `(5, Parcel(...))` and kept where `(int, Parcel?)` goes too: each item read as it is.
             (Type::Tuple(held), Type::Tuple(wanted)) if held.len() == wanted.len() => {
-                self.tuple_narrowed(&value, (held, &wanted), expr.span)
+                self.tuple_narrowed(&value, (held, &wanted), span)
+            }
+            // An optional a check has shown holds something, read as something narrower than what it
+            // holds, as a `(Circle | Square)?` after `is not None` and then `is Square`: read out of the
+            // optional first, then narrowed as what it holds (#2833).
+            (Type::Optional(inner), read) if read != Type::None && **inner != read => {
+                let held = self.temporary((**inner).clone());
+                self.emit(InstKind::GetSome { dest: held, value }, span);
+                self.narrowed_as(Operand::Local(held), (inner, read), span)
             }
             (from, read) => Err(format!("it reads {from} as {read}")),
         }
@@ -718,6 +738,12 @@ impl Lowering<'_> {
             return self.fail(otherwise, span);
         }
         let error = self.expr(raised)?;
+        // A failure held for a `with` source's cleanup, failed again after it, was raised where
+        // it was first failed, or passed up into the block by a `?`: it leaves keeping that
+        // place (#2720).
+        if matches!(&raised.kind, ExprKind::Name(held) if held.starts_with("failed__")) {
+            return self.leave_with_error(error, span);
+        }
         let error = self.with_cause_noted(raised, error, span)?;
         let error = self.traced(error, "error.raised", span)?;
         self.leave_with_error(error, span)
@@ -726,7 +752,7 @@ impl Lowering<'_> {
     /// An error leaving here, by `fail` (`error.raised`) or `?` (`error.passed`), with this place
     /// put in its call chain, which goes under it if it ends the program. Only an error, which
     /// has notes to keep it in, carries one.
-    fn traced(&mut self, error: Operand, how: &str, span: Span) -> Lowered<Operand> {
+    pub(super) fn traced(&mut self, error: Operand, how: &str, span: Span) -> Lowered<Operand> {
         let ty = type_in(&self.locals, &error).ok_or("a value has no type")?;
         if !self.takes_notes(&ty) {
             return Ok(error);

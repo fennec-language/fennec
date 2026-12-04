@@ -21,7 +21,7 @@ use crate::kinds::Kind;
 
 impl Emit<'_, '_, '_> {
     /// `intrinsics.channel_*`: `channel_new`, `channel_send`, `channel_take` (what the IR makes
-    /// of `channel_receive`), `channel_close` and `channel_free`.
+    /// of `channel_receive`), `channel_close`, `channel_free` and `channel_keep_listener`.
     pub(crate) fn channel_builtin(
         &mut self,
         dest: Option<LocalId>,
@@ -57,6 +57,16 @@ impl Emit<'_, '_, '_> {
                     "{listener} = call i64 @fennec_channel_listen(i64 {channel}, i64 {flag})"
                 ));
                 self.assign(dest.ok_or("a listener no one keeps")?, &listener)
+            }
+            // The `shared` value is passed as native code holds it, its block, which the runtime tells
+            // from a handle itself.
+            ("intrinsics.channel_keep_listener", [kept, listener]) => {
+                let ((kept, _), (listener, _)) = (self.operand(kept)?, self.operand(listener)?);
+                let word = self.temp();
+                self.line(&format!("{word} = ptrtoint ptr {kept} to i64"));
+                self.declare("declare void @fennec_listener_flag(i64, i64) nounwind");
+                self.line(&format!("call void @fennec_listener_flag(i64 {word}, i64 {listener})"));
+                Ok(())
             }
             ("intrinsics.channel_close" | "intrinsics.channel_free", [channel]) => {
                 let (channel, _) = self.operand(channel)?;
@@ -135,7 +145,7 @@ impl Emit<'_, '_, '_> {
                 self.start_block(&done);
                 Ok(())
             }
-            _ => Err(format!("it calls `{name}` in a way this backend doesn't take yet")),
+            _ => Err(format!("it calls `{name}` in a way the compiler can't build yet")),
         }
     }
 
@@ -274,9 +284,7 @@ impl Emit<'_, '_, '_> {
                 (word, "1", nothing)
             }
             other => {
-                return Err(format!(
-                    "it sends a {other:?} on a channel, which this backend doesn't take yet"
-                ));
+                return Err(format!("it sends a {other} on a channel, which the compiler can't build yet"));
             }
         })
     }
@@ -315,9 +323,7 @@ impl Emit<'_, '_, '_> {
                 self.line(&format!("{block} = inttoptr i64 {word} to ptr"));
                 self.assign(dest, &block)
             }
-            other => {
-                Err(format!("it receives a {other:?} from a channel, which this backend doesn't take yet"))
-            }
+            other => Err(format!("it receives a {other} from a channel, which the compiler can't build yet")),
         }
     }
 }

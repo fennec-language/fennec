@@ -40,7 +40,7 @@ impl InlinePart {
     }
 }
 
-/// A case's field: its name, where it goes, and how it's held if this backend takes it.
+/// A case's field: its name, where it goes, and how it's held if the compiler builds it.
 type CaseField = (String, u32, Option<Kind>);
 
 /// Where a block's fields start.
@@ -62,12 +62,12 @@ impl Emit<'_, '_, '_> {
 
     pub(crate) fn field(&self, kind: &Kind, name: &str) -> Result<(u32, Kind), String> {
         let (Kind::Struct(id) | Kind::Boxed(id)) = kind else {
-            return Err(format!("it reads a field of a {kind:?}, which this backend doesn't take yet"));
+            return Err(format!("it reads a field of a {kind}, which the compiler can't build yet"));
         };
         let layout = self.layout_of(*id)?;
         let field = layout.fields.iter().find(|field| field.name == name).ok_or("no such field")?;
         let held = Kind::from_ty(self.module.layouts, field.ty)
-            .ok_or_else(|| format!("its `{name}` field is one this backend doesn't take yet"))?;
+            .ok_or_else(|| format!("its `{name}` field is one the compiler can't build yet"))?;
         Ok((field.offset, held))
     }
 
@@ -406,7 +406,7 @@ impl Emit<'_, '_, '_> {
     pub(crate) fn make(&mut self, dest: LocalId, fields: &[Operand]) -> Result<(), String> {
         let kind = self.kind_of(dest)?.clone();
         let (Kind::Struct(id) | Kind::Boxed(id)) = kind else {
-            return Err("it makes something this backend doesn't take yet".to_owned());
+            return Err("it makes something the compiler can't build yet".to_owned());
         };
         let written: Vec<(u32, Option<Kind>)> = self
             .layout_of(id)?
@@ -425,7 +425,7 @@ impl Emit<'_, '_, '_> {
         let access = if block.is_some() { FIELD_ACCESS } else { "" };
         let given = fields.len();
         for ((offset, held), value) in written.iter().cloned().zip(fields) {
-            let held = held.ok_or("a field this backend doesn't take yet")?;
+            let held = held.ok_or("a field the compiler can't build yet")?;
             let at = self.offset(&base, offset);
             self.fill(&held, value, &at, access)?;
         }
@@ -501,7 +501,7 @@ impl Emit<'_, '_, '_> {
         let Kind::List(item) = item_kind else { return Err("an item of something else".to_owned()) };
         let held = self.item_kind(item)?;
         if !matches!(held, Kind::Boxed(_) | Kind::Struct(_)) {
-            return Err(format!("it takes a field of a {held:?} item, which this backend doesn't take yet"));
+            return Err(format!("it takes a field of a {held} item, which the compiler can't build yet"));
         }
         // The item was read at this index just before, so it's inside the list, counting from
         // the end if it's negative.
@@ -907,7 +907,7 @@ impl Emit<'_, '_, '_> {
     /// An enum's case, by name: its number, and its fields with where they go.
     pub(crate) fn case_of(&self, kind: &Kind, name: &str) -> Result<(i64, Vec<CaseField>), String> {
         let (Kind::Enum(id) | Kind::Boxed(id)) = kind else {
-            return Err(format!("it reads a case of a {kind:?}, which this backend doesn't take yet"));
+            return Err(format!("it reads a case of a {kind}, which the compiler can't build yet"));
         };
         let cases = self.layout_of(*id)?.cases.as_ref().ok_or("a case of a struct")?;
         let number = cases.iter().position(|case| case.name == name).ok_or("no such case")?;
@@ -958,7 +958,7 @@ impl Emit<'_, '_, '_> {
         };
         self.line(&format!("store i64 {number}, ptr {base}"));
         for ((_, offset, held), value) in written.into_iter().zip(fields) {
-            let held = held.ok_or("a field this backend doesn't take yet")?;
+            let held = held.ok_or("a field the compiler can't build yet")?;
             let at = self.offset(&base, offset);
             self.fill(&held, value, &at, "")?;
         }
@@ -1140,8 +1140,8 @@ impl Emit<'_, '_, '_> {
             self.line(&format!("store i64 {mine}, ptr {base}"));
             for (field, (_, offset, to)) in case.fields.iter().zip(written) {
                 let from_kind =
-                    Kind::from_ty(layouts, field.ty).ok_or("a field this backend doesn't take yet")?;
-                let to = to.ok_or("a field this backend doesn't take yet")?;
+                    Kind::from_ty(layouts, field.ty).ok_or("a field the compiler can't build yet")?;
+                let to = to.ok_or("a field the compiler can't build yet")?;
                 let place = self.offset(&from, field.offset);
                 let inside = self.field_at(place, &from_kind);
                 let target = self.offset(base, offset);
@@ -1206,7 +1206,7 @@ impl Emit<'_, '_, '_> {
         let (_, written) = self.case_of(&kind, case)?;
         let (_, offset, held) =
             written.into_iter().find(|(name, _, _)| name == field).ok_or("no such field")?;
-        let held = held.ok_or("a field this backend doesn't take yet")?;
+        let held = held.ok_or("a field the compiler can't build yet")?;
         let fields = self.fields_at(&base, &kind);
         let at = self.offset(&fields, offset);
         self.read_into(dest, &held, &at, "")
@@ -1241,7 +1241,7 @@ impl Emit<'_, '_, '_> {
         (a, b): (&str, &str),
     ) -> Result<String, String> {
         if self.layout_of(id)?.cases.is_some() {
-            return Err("it orders an enum, which this backend doesn't take yet".to_owned());
+            return Err("it orders an enum, which the compiler can't build yet".to_owned());
         }
         if matches!(op, BinOp::Eq | BinOp::NotEq) {
             let same = self.same_structs(id, (a, b))?;
@@ -1259,7 +1259,10 @@ impl Emit<'_, '_, '_> {
             BinOp::Gt => "sgt",
             BinOp::GtEq => "sge",
             other => {
-                return Err(format!("it uses {other:?} on a struct, which this backend doesn't take yet"));
+                return Err(format!(
+                    "it uses `{}` on a struct, which the compiler can't build yet",
+                    other.symbol()
+                ));
             }
         };
         let result = self.temp();
@@ -1269,7 +1272,7 @@ impl Emit<'_, '_, '_> {
 
     /// The fields of a plain struct, with where they are and how they're held: not an error's
     /// notes, which `==` and ordering pass over.
-    fn struct_fields(&self, id: u32) -> Result<Vec<(u32, Kind)>, String> {
+    pub(crate) fn struct_fields(&self, id: u32) -> Result<Vec<(u32, Kind)>, String> {
         let layout = self.layout_of(id)?;
         layout
             .fields
@@ -1278,7 +1281,7 @@ impl Emit<'_, '_, '_> {
             .map(|field| {
                 Kind::from_ty(self.module.layouts, field.ty)
                     .map(|kind| (field.offset, kind))
-                    .ok_or_else(|| "a field this backend doesn't take yet".to_owned())
+                    .ok_or_else(|| "a field the compiler can't build yet".to_owned())
             })
             .collect()
     }
@@ -1330,7 +1333,7 @@ impl Emit<'_, '_, '_> {
                         Kind::Maybe(_) => self.same_maybe_blocks(&x, &y),
                         other => {
                             return Err(format!(
-                                "it compares a struct holding a {other:?}, which this backend doesn't take yet"
+                                "it compares a struct holding a {other}, which the compiler can't build yet"
                             ));
                         }
                     }
@@ -1413,7 +1416,7 @@ impl Emit<'_, '_, '_> {
                         }
                         other => {
                             return Err(format!(
-                                "it orders a struct holding a {other:?}, which this backend doesn't take yet"
+                                "it orders a struct holding a {other}, which the compiler can't build yet"
                             ));
                         }
                     }
@@ -1546,7 +1549,7 @@ impl Emit<'_, '_, '_> {
                 .map(|field| {
                     Kind::from_ty(self.module.layouts, field.ty)
                         .map(|kind| (field.offset, kind))
-                        .ok_or_else(|| "a field this backend doesn't take yet".to_owned())
+                        .ok_or_else(|| "a field the compiler can't build yet".to_owned())
                 })
                 .collect::<Result<_, _>>()?;
             let (this, next, here, both) =
@@ -1577,7 +1580,7 @@ impl Emit<'_, '_, '_> {
 
     pub(crate) fn item_kind(&self, item: ListItem) -> Result<Kind, String> {
         Kind::from_ty(self.module.layouts, item.ty())
-            .ok_or_else(|| "a list item this backend doesn't take yet".to_owned())
+            .ok_or_else(|| "a list item the compiler can't build yet".to_owned())
     }
 
     /// A new list of `count` zeroed items.
@@ -2539,7 +2542,9 @@ impl Emit<'_, '_, '_> {
                 self.release_inline(&held, &at);
             }
             self.store_field(&held, &value, &at, ITEM_ACCESS);
-            if !put_back {
+            // A value made for this, as an optional text made an optional held in place, already
+            // has its owner here: owning it again left it one too many (#2833).
+            if !put_back && !fresh {
                 self.retain_inline(&held, &at);
             }
         }
@@ -2595,7 +2600,7 @@ impl Emit<'_, '_, '_> {
                     "{part} = call ptr @fennec_list_slice(ptr {object}, i64 {start}, i64 {end})"
                 ));
             }
-            other => return Err(format!("it slices a {other:?}, which this backend doesn't take yet")),
+            other => return Err(format!("it slices a {other}, which the compiler can't build yet")),
         }
         self.assign(dest, &part)
     }
@@ -2929,7 +2934,7 @@ impl Emit<'_, '_, '_> {
 pub(crate) fn list_item(list: &Kind) -> Result<ListItem, String> {
     match list {
         Kind::List(item) => Ok(*item),
-        other => Err(format!("it indexes a {other:?}, which this backend doesn't take yet")),
+        other => Err(format!("it indexes a {other}, which the compiler can't build yet")),
     }
 }
 
@@ -3046,7 +3051,7 @@ impl Emit<'_, '_, '_> {
             }
             ("Buffer.insert", _) => self.insert(args, "fennec_buffer_insert", span),
             ("Buffer.remove", [_, _]) => self.pop(dest, args, span),
-            _ => Err(format!("it calls `{name}`, which this backend doesn't take yet")),
+            _ => Err(format!("it calls `{name}`, which the compiler can't build yet")),
         }
     }
 }

@@ -1,5 +1,5 @@
 //! `@intrinsic` functions: std's machine operations, written as a signature with no body,
-//! which the engines provide. A program's own code can't write or import one.
+//! which the compiler provides. A program's own code can't write or import one.
 
 use crate::{problems, problems_as_written};
 
@@ -13,6 +13,26 @@ fn only_the_standard_library_has_intrinsics() {
         problems("from std.intrinsics import int_add\n\ndef main(stdout: Stdout):\n    pass\n"),
         ["`std.intrinsics` is for the standard library @ from std.intrinsics import int_add"]
     );
+}
+
+/// A program can't say where a failure was raised: `intrinsics.raised` is only written in by
+/// lowering, for a `fail` in a block held for a `with` source's cleanup (#2720). Imported, it's
+/// refused as every intrinsic is, and it's private to `std.intrinsics` besides. Named in a program,
+/// `intrinsics` is a value that doesn't exist, since only lowering writes a name with a dot in it.
+#[test]
+fn a_program_cant_say_where_a_failure_was_raised() {
+    let imported = "from std.intrinsics import raised\n\nerror Oops:\n    code: int\n\n\
+                    def main(stdout: Stdout) fails Oops:\n    fail raised(Oops(code=1), start=0, end=5)\n";
+    assert_eq!(
+        problems(imported),
+        [
+            "`std.intrinsics` is for the standard library @ from std.intrinsics import raised",
+            "`raised` is private to `std.intrinsics` @ raised"
+        ]
+    );
+    let named = "error Oops:\n    code: int\n\n\
+                 def main(stdout: Stdout) fails Oops:\n    fail intrinsics.raised(Oops(code=1), start=0, end=5)\n";
+    assert_eq!(problems(named), ["`intrinsics` doesn't exist @ intrinsics"]);
 }
 
 /// A method an `extend` adds has its annotations, as a type's own methods do: a program's can be

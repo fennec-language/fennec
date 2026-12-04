@@ -9,6 +9,11 @@ use crate::token::{Kw, Punct, Tok};
 impl Parser {
     /// The body after a `:`: an indented block, or one simple statement on the same line.
     pub(super) fn block(&mut self) -> Result<Vec<Stmt>, Diagnostic> {
+        self.nested(Self::block_here)
+    }
+
+    /// A block, one level deeper than what holds it.
+    fn block_here(&mut self) -> Result<Vec<Stmt>, Diagnostic> {
         if !self.at(&Tok::Newline) {
             return Ok(vec![self.simple_stmt()?]);
         }
@@ -74,6 +79,27 @@ impl Parser {
                 self.shared_declaration()?
             }
             Tok::Kw(Kw::Ref) => self.ref_declaration()?,
+            Tok::Name(word) if word == "try" && self.is_python_only(&word) => {
+                let refused = python_only(&word, None, start);
+                return Err(match self.try_rewritten() {
+                    Some((written, span)) => refused
+                        .with_help(format!("a failure is handled at the call. Here: `{written}`"))
+                        .with_hint(format!("write `{written}`"), start.to(span), written),
+                    None => refused,
+                });
+            }
+            Tok::Name(word) if word == "raise" && self.is_python_only(&word) => {
+                return Err(python_only(&word, self.raised().as_deref(), start));
+            }
+            Tok::Name(word) if word == "del" && self.is_python_only(&word) => {
+                let refused = python_only(&word, None, start);
+                return Err(match self.deleted() {
+                    Some((held, at)) => refused.with_help(format!(
+                        "take an item out of a list with `_ = {held}.pop({at})`, or a key out of a dict with `_ = {held}.remove({at})`"
+                    )),
+                    None => refused,
+                });
+            }
             Tok::Name(word) if self.is_python_only(&word) => {
                 return Err(python_only(&word, self.name_after().as_deref(), start));
             }
@@ -99,6 +125,71 @@ impl Parser {
         }
     }
 
+    /// `try:` holding one assignment, and `except Error:` one to the same name, as Python writes
+    /// `count = int.parse(text)` with a fallback: what Fennec writes, as `count = int.parse(text)
+    /// except InvalidValue(): 0`, and where the two end. `None` for anything else, which is told in
+    /// words. It's read only to say so: the program is refused either way.
+    fn try_rewritten(&mut self) -> Option<(String, Span)> {
+        self.advance();
+        if !self.eat_p(Punct::Colon) {
+            return None;
+        }
+        let tried = self.block().ok()?;
+        if !self.eat(&Tok::Kw(Kw::Except)) {
+            return None;
+        }
+        let Tok::Name(error) = self.peek().clone() else { return None };
+        self.advance();
+        if !self.eat_p(Punct::Colon) {
+            return None;
+        }
+        let handled = self.block().ok()?;
+        let ([tried], [handled]) = (tried.as_slice(), handled.as_slice()) else { return None };
+        let (
+            StmtKind::Assign { target, op: None, value, ty: None, .. },
+            StmtKind::Assign { target: again, op: None, value: instead, ty: None, .. },
+        ) = (&tried.kind, &handled.kind)
+        else {
+            return None;
+        };
+        let name = crate::modules::short_text(target)?;
+        if crate::modules::short_text(again)? != name {
+            return None;
+        }
+        let (value, instead) = (crate::modules::short_text(value)?, crate::modules::short_text(instead)?);
+        Some((format!("{name} = {value} except {error}(): {instead}"), handled.span))
+    }
+
+    /// What `raise` raises, as `ValueError("no")`: its name, and its text when it's given one.
+    fn raised(&self) -> Option<String> {
+        let Tok::Name(name) = self.peek_at(1) else { return None };
+        match (self.peek_at(2), self.peek_at(3), self.peek_at(4)) {
+            (Tok::P(Punct::LParen), Tok::Str(text), Tok::P(Punct::RParen))
+                if !text.contains(['"', '\\', '\n', '{', '}']) =>
+            {
+                Some(format!("{name}(\"{text}\")"))
+            }
+            _ => Some(name.clone()),
+        }
+    }
+
+    /// What `del names[at]` takes out of, and where, as they're written, when it's a name and a
+    /// name, a number or a string with nothing to escape.
+    fn deleted(&self) -> Option<(String, String)> {
+        let (Tok::Name(held), Tok::P(Punct::LBracket), Tok::P(Punct::RBracket)) =
+            (self.peek_at(1), self.peek_at(2), self.peek_at(4))
+        else {
+            return None;
+        };
+        let at = match self.peek_at(3) {
+            Tok::Name(name) => name.clone(),
+            Tok::Int(number) => number.to_string(),
+            Tok::Str(text) if !text.contains(['"', '\\', '\n', '{', '}']) => format!("\"{text}\""),
+            _ => return None,
+        };
+        Some((held.clone(), at))
+    }
+
     /// The name after a Python-only word, as `Point` in `class Point:`.
     fn name_after(&self) -> Option<String> {
         match self.peek_at(1) {
@@ -120,9 +211,18 @@ impl Parser {
         let value = self.expr()?;
         // Python's `assert condition, "message"`.
         if self.at_p(Punct::Comma) {
-            return Err(Diagnostic::new("an `assert` takes no message after a `,`", self.span()).with_help(
+            let comma = self.span();
+            let refused = Diagnostic::new("an `assert` takes no message after a `,`", comma).with_help(
                 "take out the `,` and the message: a failed `assert` shows its line and the values in it, and a `#` comment above it can say why",
-            ));
+            );
+            self.advance();
+            // The change takes out the `,` and the message, when the message reads as one.
+            return Err(match self.expr() {
+                Ok(message) => {
+                    refused.with_hint("take out the `,` and the message", comma.to(message.span), "")
+                }
+                Err(_) => refused,
+            });
         }
         if !self.at_fails() {
             return Ok(StmtKind::Assert(value));
@@ -241,6 +341,13 @@ impl Parser {
             if self.eat_kw(Kw::Elif) {
                 branches.push(self.condition_and_block()?);
             } else if self.eat_kw(Kw::Else) {
+                // Python's `elif`, written as C's `else if`.
+                if self.at(&Tok::Kw(Kw::If)) {
+                    let written = self.prev_span().to(self.span());
+                    return Err(Diagnostic::new("Fennec writes `else if` as `elif`", written)
+                        .with_help("write `elif`, then the condition")
+                        .with_hint("write `elif`", written, "elif"));
+                }
                 self.expect_p(Punct::Colon)?;
                 otherwise = Some(self.block()?);
                 break;
@@ -436,12 +543,29 @@ impl Parser {
     }
 }
 
+/// What `raise` is in Fennec, said with what was raised: an error declared with `error`, which
+/// `fail` returns. `raised` is its name, as `ValueError`, or `ValueError("no")` with its text.
+fn raise_help(raised: Option<&str>) -> String {
+    let Some(raised) = raised else {
+        return "Fennec has no exceptions: declare an error with `error`, and `fail` returns one".to_owned();
+    };
+    match raised.split_once('(') {
+        Some((name, text)) => format!(
+            "Fennec has no exceptions: `fail {name}(why={text}` returns an error, where `{name}` is declared as `error {name}:` with a field `why: str`"
+        ),
+        None => format!(
+            "Fennec has no exceptions: `fail {raised}()` returns an error, where `{raised}` is declared as `error {raised}:`"
+        ),
+    }
+}
+
 fn python_only(word: &str, name: Option<&str>, span: Span) -> Diagnostic {
+    let raised = name;
     let name = name.unwrap_or("Point");
     let help = match word {
-        "raise" => "Fennec has no exceptions: write `fail SomeError(...)`, which returns the error".to_owned(),
+        "raise" => raise_help(raised),
         "try" | "finally" => {
-            "a failure is handled at the call: pass it up with `?`, or put `except` after the call, as `x = f() except why:`".to_owned()
+            "a failure is handled at the call: pass it up with `?`, or put `except` after the call, as `x = f() except why:` with a block that uses `why`".to_owned()
         }
         "global" => format!(
             "a name at the top of a file is a constant: pass what changes in as a `ref` parameter, as `def bump(ref {name}: int)`, called as `bump(ref {name})`"
@@ -449,7 +573,7 @@ fn python_only(word: &str, name: Option<&str>, span: Span) -> Diagnostic {
         "nonlocal" => format!(
             "a function inside another can't change the names around it: give back the new value, and change `{name}` outside it"
         ),
-        "del" => "take an item out of a list with `_ = items.pop(at)`, or a key out of a dict with `_ = table.remove(key)`".to_owned(),
+        "del" => "take an item out of a list with `_ = items.pop(at)`, or a key out of a dict with `_ = scores.remove(key)`".to_owned(),
         "class" => format!(
             "write `struct {name}:`, with its fields under it: it makes its own constructor from them, as `{name}(x=1)`"
         ),

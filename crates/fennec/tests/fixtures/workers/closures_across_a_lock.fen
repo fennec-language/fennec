@@ -1,0 +1,111 @@
+# A closure crossing a `shared` value's lock, into it or out: made under a read lock or a write
+# lock keeping what the value holds or a list of its own, made outside and called under one, given
+# back from a function that made it under one, and kept while the value changes after. Each crosses
+# as any block does, where a closure only a local held had no block for the lock to copy and the
+# program stopped saying the value lost it (#2780).
+struct Room:
+    name: str
+    seen: list[str]
+
+def room() -> Room:
+    return Room(
+        name="first room, long enough to need a block",
+        seen=["one string long enough to need a block", "two"],
+    )
+
+def made_under_a_read_lock(stdout: Stdout):
+    shared first = room()
+    mut count = () => 0
+    lock first as one:
+        held = one.seen
+        count = () => len(held)
+    stdout.print(count())
+
+def made_under_a_write_lock(stdout: Stdout):
+    shared first = room()
+    mut count = () => 0
+    lock first as ref one:
+        held = one.seen
+        count = () => len(held)
+        one.name = "renamed, long enough to need a block"
+    stdout.print(count())
+
+def keeping_its_own_list(stdout: Stdout):
+    shared first = room()
+    own = ["a string of main's own, long enough to need a block"]
+    mut count = () => 0
+    lock first as one:
+        if len(one.seen) > 0:
+            count = () => len(own)
+    stdout.print(count(), own)
+
+def made_outside(stdout: Stdout):
+    shared first = room()
+    own = ["a string of main's own, long enough to need a block"]
+    names = () => own
+    lock first as ref one:
+        one.seen = names()
+        one.seen.append("added inside, long enough to need a block")
+    lock first as one:
+        stdout.print(one.seen, names())
+
+def keeping_a_text(stdout: Stdout):
+    shared first = room()
+    mut said = () => "nothing"
+    lock first as one:
+        name = one.name
+        said = () => name
+    lock first as ref one:
+        one.name = "renamed, long enough to need a block"
+    stdout.print(said())
+
+def counter(room: shared Room) -> () -> int:
+    lock room as current:
+        held = current.seen
+        return () => len(held)
+
+def given_back(stdout: Stdout):
+    shared first = room()
+    count = counter(first)
+    lock first as ref one:
+        one.seen.clear()
+    stdout.print(count())
+
+def keeping_nothing(stdout: Stdout):
+    shared first = room()
+    size: (str) -> int = (name) => len(name)
+    lock first as ref one:
+        one.seen = sorted(one.seen, key=size)
+    lock first as one:
+        stdout.print(one.seen)
+
+def kept_while_it_changes(stdout: Stdout):
+    shared first = room()
+    mut count = () => 0
+    mut names = () => list[str]()
+    lock first as one:
+        held = one.seen
+        count = () => len(held)
+        names = () => held
+    lock first as ref one:
+        one.seen.clear()
+        one.seen.append("three strings long enough to need a block")
+    stdout.print(count(), names())
+    lock first as ref one:
+        kept = one.seen
+        names = () => kept
+        one.seen.append("four strings long enough to need a block")
+    lock first as ref one:
+        one.seen.clear()
+    stdout.print(count(), names())
+
+def main(stdout: Stdout):
+    stdout.print(sum(n for n in parallel([1, 2])))
+    made_under_a_read_lock(stdout)
+    made_under_a_write_lock(stdout)
+    keeping_its_own_list(stdout)
+    made_outside(stdout)
+    keeping_a_text(stdout)
+    given_back(stdout)
+    keeping_nothing(stdout)
+    kept_while_it_changes(stdout)

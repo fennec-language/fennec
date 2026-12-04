@@ -26,7 +26,7 @@ pub enum Type {
     Str,
     /// `LiteralStr`: a `str` written in the source as a literal, or literals joined with `+`,
     /// never one made while the program runs. It goes anywhere a `str` does, but a `str` never
-    /// goes where it's asked for. Only the checker has it: what's given to the engines writes
+    /// goes where it's asked for. Only the checker has it: what's given to lowering writes
     /// it as `str`.
     LiteralStr,
     /// Binary data: a run of bytes, each an int from 0 to 255.
@@ -147,6 +147,20 @@ impl Num {
         Num::ALL.into_iter().find(|num| num.name() == name)
     }
 }
+
+/// Whether a float is finite but rounds to an infinite `f32`, past an `f32`'s largest: one that
+/// doesn't fit. Rounding to the nearest `f32` is silent, so one a little past the largest that
+/// rounds back to it fits, and NaN and infinity convert as themselves.
+#[must_use]
+#[expect(clippy::cast_possible_truncation, reason = "rounding to the nearest f32 is what's asked")]
+pub fn past_f32(x: f64) -> bool {
+    x.is_finite() && (x as f32).is_infinite()
+}
+
+/// What a program says as it stops when `f32(x)` is given a finite float past an `f32`'s largest,
+/// before the float: in the words a sized integer's conversion uses, with the range an `f32`
+/// prints as.
+pub const F32_DOESNT_FIT: &str = "it doesn't fit in f32, which holds -3.4028235e+38 to 3.4028235e+38: ";
 
 impl Type {
     pub(crate) fn list(item: Type) -> Type {
@@ -309,7 +323,7 @@ impl Type {
     }
 
     /// The same type with each `LiteralStr` in it a `str`: what a value is once it's used for
-    /// anything but going where a `LiteralStr` is asked for, and what the engines are given.
+    /// anything but going where a `LiteralStr` is asked for, and what lowering is given.
     #[must_use]
     pub fn without_literal(&self) -> Type {
         self.map(&mut |part| matches!(part, Type::LiteralStr).then_some(Type::Str))
@@ -413,7 +427,7 @@ impl Type {
 
     /// The name of the struct, enum, error or capability this is a value of.
     /// The name a type's methods are kept under: a struct's or enum's own name, or a built-in
-    /// type's, as `float` for the methods the standard library and the engines give it.
+    /// type's, as `float` for the methods the standard library and the runtime give it.
     #[must_use]
     pub fn method_owner(&self) -> Option<&str> {
         match self {

@@ -10,7 +10,7 @@ use crate::expr::Member;
 use crate::function::{FnCx, Origin};
 use crate::generic::Chosen;
 use crate::infer::Hole;
-use crate::messages::{mismatch, no_method, unhandled_result};
+use crate::messages::{mismatch, no_method};
 use crate::program::TypeKind;
 use crate::types::{Type, a};
 
@@ -521,10 +521,7 @@ impl FnCx<'_> {
             if let (None, Some((_, param))) = (&arg.name, found)
                 && param.default.is_some()
             {
-                let message = format!("`{}` has a default, so it's passed by name", param.name);
-                self.error(
-                    Diagnostic::new(message, arg.value.span).with_help(format!("write `{}=...`", param.name)),
-                );
+                self.error(passed_by_name(&param.name, &arg.value));
             }
             // An arrow function passed for a function parameter receives its parameters' types,
             // as it does for a union's one function member.
@@ -898,7 +895,7 @@ impl FnCx<'_> {
                 self.expect_reason(args, span);
                 value.as_ref().clone()
             }
-            Type::Result(..) => self.unusable(unhandled_result(object.span), args),
+            Type::Result(..) => self.unusable(crate::messages::result_used(object, ty), args),
             Type::Named(name) | Type::Generic(name, _) if self.checker.program.type_info(name).is_some() => {
                 self.receive_from_every(object, method, span);
                 match self.checker.program.method(name, method) {
@@ -929,7 +926,7 @@ impl FnCx<'_> {
                 Type::Unknown
             }
             // Methods the standard library writes in Fennec for a built-in type, like
-            // `str.startswith`; the rest are the engines' own.
+            // `str.startswith`; the rest are built in.
             ty if let Some(found) = self.std_method(ty, method) => {
                 self.call_method(call, ty, (&found.0, found.1))
             }
@@ -1054,7 +1051,7 @@ impl FnCx<'_> {
         UnionSource::Refused
     }
 
-    /// Whether a type has a method by this name, its own or one std or the engines give it.
+    /// Whether a type has a method by this name, its own or one std gives it, or a built-in one.
     pub(crate) fn has_method(&self, ty: &Type, method: &str) -> bool {
         let own = ty.type_name().is_some_and(|name| self.checker.program.method(name, method).is_some());
         let errors_own =
@@ -1239,6 +1236,9 @@ impl FnCx<'_> {
             .types
             .values()
             .filter(|info| info.kind == TypeKind::Enum)
+            // Never a std module's own enum, which the program can't name: `fail .Now` in a `main`
+            // was offered `PgMessage.Row`, of `std.postgres`'s inside (fennec#2821).
+            .filter(|info| !(info.prelude && fennec_syntax::std_private_type(&info.def.name)))
             .flat_map(|info| {
                 info.def.cases.iter().map(move |known| format!("{}.{}", info.def.name, known.name))
             })
@@ -2000,4 +2000,14 @@ fn sends(ty: &Type, method: &str) -> bool {
 /// Whether a method is one the language gives every error that doesn't write its own.
 pub(crate) fn is_errors_own(method: &str) -> bool {
     matches!(method, "message" | "notes" | "add_note" | "with_note")
+}
+
+/// An argument given by place for a parameter with a default, which is passed by name: said with
+/// the argument, as `times=3`, with the change that names it.
+fn passed_by_name(name: &str, given: &Expr) -> Diagnostic {
+    let shown = fennec_syntax::short_text(given).unwrap_or_else(|| "...".to_owned());
+    let start = Span { start: given.span.start, end: given.span.start };
+    Diagnostic::new(format!("`{name}` has a default, so it's passed by name"), given.span)
+        .with_help(format!("write `{name}={shown}`"))
+        .with_hint(format!("write `{name}=` before it"), start, format!("{name}="))
 }

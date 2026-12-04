@@ -6,9 +6,9 @@ use std::process::{Command, Output};
 use crate::executables::{FENNEC_DEADLINE, Within};
 
 use super::common::{
-    both, both_built, counts_of, fennec, folder, pinned_outcome, printed_by, prints_in_both_builds,
-    prints_with_nothing_left, read_until_its_last_use, ready, same_as_expected,
-    same_as_expected_in_both_builds, same_as_pinned,
+    both, both_built, counts_of, fennec, folder, pinned_outcome, printed_by,
+    prints_built_checking_proofs_too, prints_in_both_builds, prints_with_nothing_left,
+    read_until_its_last_use, ready, same_as_expected, same_as_expected_in_both_builds, same_as_pinned,
 };
 
 /// Lists and `Table`s a loop changes are made alone once, on the way into the loop, when nothing in
@@ -29,7 +29,7 @@ fn a_value_a_loop_gives_no_owner_is_made_alone_once_on_the_way_in() -> std::io::
     let (program, executable) = (dir.join("alone.fen"), dir.join("alone"));
     std::fs::write(&program, source)?;
     let built = crate::executables::fennec_command()
-        .args(["build", "--llvm"])
+        .args(["build"])
         .arg(&program)
         .arg("-o")
         .arg(&executable)
@@ -142,6 +142,47 @@ def main(stdout: Stdout):
     Ok(())
 }
 
+/// A copy of a generic struct, like `Pair[int]`, has the generic's fields, of the types its
+/// arguments give them. Its copy's name isn't a struct the checker knows, so the loop once found
+/// no fields and printed `[]`.
+#[test]
+fn a_loop_over_a_generic_structs_fields_finds_them() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let printed = printed_by(
+        "fields_of_generic",
+        "struct Pair[T]:
+    left: T
+    right: T
+
+struct Named[T]:
+    name: str
+    held: Pair[T]
+
+def names[T](value: T, ref found: list[str]):
+    for field in fields(T):
+        found.append(field.name)
+        names(field.get(value), ref found)
+
+def say[V](name: str, value: V, stdout: Stdout):
+    stdout.print(name, value)
+
+def describe[T](value: T, stdout: Stdout):
+    for field in fields(T):
+        say(field.name, value=field.get(value), stdout=stdout)
+
+def main(stdout: Stdout):
+    mut found = list[str]()
+    names(Named(name=\"a\", held=Pair(left=1.5, right=2.5)), ref found)
+    stdout.print(found)
+    describe(Pair(left=\"x\", right=\"y\"), stdout)
+",
+    )?;
+    assert_eq!(printed, "[\"name\", \"held\", \"left\", \"right\"]\nleft x\nright y\n");
+    Ok(())
+}
+
 /// A generator that fails: what asks for its next item gets the failure, by whichever error.
 /// What a generator yields is kept across its stops even when nothing else reads it: a name a
 /// generator expression captures, yielded as it is, and a parameter a generator yields. Natively
@@ -171,6 +212,28 @@ def main(stdout: Stdout):
     stdout.print(joined(repeat("kit", times=2)), sum(n for _ in range(4)), list(n for _ in range(2)))
 "#,
     )
+}
+
+/// An optional a check has narrowed, used as what it holds: an optional union narrowed twice, to
+/// holding something and then to one member, and `+=` on an optional, a loop's `ref` item, a local,
+/// one that stays `None`. Each checked and didn't build (#2833). And an optional text set anew as a
+/// list's item, by a `for ref` and by its place, and kept in a generator across a `yield`: each was
+/// owned once too many where it's held, and never let go of. It prints what the reference evaluator
+/// prints, in a dev build, a release one and one checking proofs, with nothing left.
+#[test]
+fn a_narrowed_optional_is_used_as_what_it_holds_and_set_anew_with_one_owner() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let (name, source) =
+        ("narrowed_and_added_to", include_str!("../fixtures/changed_after/narrowed_and_added_to.fen"));
+    prints_built_checking_proofs_too(
+        name,
+        source,
+        include_str!("../fixtures/changed_after/narrowed_and_added_to.out"),
+    )?;
+    assert!(counts_of(name, source)?.ends_with(" live 0"), "{name}");
+    Ok(())
 }
 
 /// A generator copied into the loop over it holds each argument as its parameter's type: a `str`
@@ -456,7 +519,7 @@ fn a_program_asking_for_thousands_of_generic_copies_builds_and_runs() -> std::io
     let (program, executable) = (dir.join("copies.fen"), dir.join("copies"));
     std::fs::write(&program, &source)?;
     let built = crate::executables::fennec_command()
-        .args(["build", "--llvm", "--release"])
+        .args(["build", "--release"])
         .arg(&program)
         .arg("-o")
         .arg(&executable)
@@ -572,8 +635,7 @@ def main(stdout: Stdout):
         kept = (at, word)
         stdout.print(kept)
 "#;
-    for (name, how) in [("enumerates", &["--llvm"][..]), ("enumerates_release", &["--llvm", "--release"][..])]
-    {
+    for (name, how) in [("enumerates", &[][..]), ("enumerates_release", &["--release"][..])] {
         let (ours, wanted) = both_built(name, source, how)?;
         assert_eq!(ours, wanted);
     }
@@ -597,8 +659,7 @@ fn a_pool_smaller_than_asked_for_says_why() -> std::io::Result<()> {
         "def main(stdout: Stdout):\n    squares = [x * x for x in parallel(range(100000))]\n    stdout.print(sum(squares))\n",
     )?;
     let executable = dir.join("squares");
-    let built =
-        fennec(&["build", "--llvm", &program.to_string_lossy(), "-o", &executable.to_string_lossy()], &dir)?;
+    let built = fennec(&["build", &program.to_string_lossy(), "-o", &executable.to_string_lossy()], &dir)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let said = |ran: &Output| {
         (String::from_utf8_lossy(&ran.stdout).into_owned(), String::from_utf8_lossy(&ran.stderr).into_owned())
@@ -716,7 +777,7 @@ fn a_constant_of_any_kind_is_kept_for_the_run_and_never_left_over() -> std::io::
 }
 
 /// Optional strings going into a list, whose items hold an optional as an enum.
-/// A loop sees what its body gave a name, on every engine: the checker used to say what the name
+/// A loop sees what its body gave a name: the checker used to say what the name
 /// held before the loop, and LLVM folded `is None` on that.
 #[test]
 fn a_loop_tests_what_its_body_gave_a_name() -> std::io::Result<()> {

@@ -60,6 +60,7 @@ mod lost;
 mod messages;
 mod moved;
 mod named;
+mod nested_optional;
 mod once;
 mod parallel;
 mod pattern;
@@ -92,7 +93,7 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use fennec_syntax::{Diagnostic, Expr, ExprKind, Item, Module, Span};
 
-pub use builtins::engine_methods;
+pub use builtins::{Builtin, builtin, builtins, engine_methods};
 pub use except_fix::{
     add_reserved_rename_fixes, migration_fixes, reserved_name, std_migration_fixes, syntax_migration_fixes,
 };
@@ -100,6 +101,7 @@ pub use messages::missing_method;
 pub use named::add_pattern_fixes;
 pub use privacy::add_rename_fixes;
 pub use results_fix::result_fixes;
+pub use saving::rule_value_shown;
 pub use tuple_lowering::saving_function;
 
 pub use reach::std_code;
@@ -154,7 +156,7 @@ pub fn compiler_written(span: Span) -> bool {
 pub fn reaches(caller: &str, caller_std: bool, name: &str, std: bool) -> bool {
     reach::Code::of(caller, caller_std).reaches(name, std)
 }
-pub use types::{Num, Type};
+pub use types::{F32_DOESNT_FIT, Num, Type, past_f32};
 
 /// Checks a parsed module. Returns the signature of every function and method, or every
 /// problem found, in source order.
@@ -181,7 +183,8 @@ pub fn check_typed_refusing(module: &Module) -> Result<Checked, Vec<Diagnostic>>
 /// A top-level definition named after a builtin, refused before anything's checked: one like
 /// `interface str` would turn every other message into one about it.
 fn refuse_reserved(module: &Module) -> Result<(), Vec<Diagnostic>> {
-    let refused = except_fix::reserved_definitions(module);
+    let mut refused = except_fix::reserved_definitions(module);
+    refused.extend(nested_optional::refused(module));
     if refused.is_empty() { Ok(()) } else { Err(refused) }
 }
 
@@ -396,15 +399,22 @@ pub fn builtin_function_names() -> impl Iterator<Item = &'static str> {
     builtins::names()
 }
 
-/// Whether the engines provide a function of this name, like `sum` or `math.sqrt`.
+/// Whether a function of this name is built in, like `sum` or `math.sqrt`.
 pub fn is_builtin(name: &str) -> bool {
     builtins::is_builtin(name)
 }
 
-/// Whether a method the engines provide on a type changes its value, like `list.append`.
+/// Whether a built-in method of a type changes its value, like `list.append`.
 /// `None` when the type has no such method.
 pub fn builtin_method_changes(ty: &Type, name: &str) -> Option<bool> {
     builtins::method(ty, name).map(|method| method.changes)
+}
+
+/// What a built-in method of a type gives: `dict.get` on a `dict[str, int]` gives an
+/// `int?`. `None` when the type has no such method.
+#[must_use]
+pub fn builtin_method_returns(ty: &Type, name: &str) -> Option<Type> {
+    builtins::method(ty, name).map(|method| method.returns)
 }
 
 /// The signature of a method written in Rust, of a built-in type or one of the standard
@@ -419,7 +429,7 @@ pub fn builtin_method_shown(ty: &Type, name: &str) -> Option<String> {
     Some(method.shown(name))
 }
 
-/// The types a method the engines provide on a type takes, after the value it's called on:
+/// The types a built-in method of a type takes, after the value it's called on:
 /// `dict.get` on a `dict[int | str, int]` takes an `int | str`. `None` when the type has no
 /// such method.
 pub fn builtin_method_params(ty: &Type, name: &str) -> Option<Vec<Type>> {
@@ -580,6 +590,15 @@ fn calls_sorted(module: &Module) -> bool {
     sorts
 }
 
+/// Whether a type orders by a type's own `<`: it has one, or it's a tuple holding one.
+fn own_ordered(ty: &Type, checked: &Checked) -> bool {
+    match ty {
+        Type::Named(name) => checked.signatures.get(&format!("{name}.<")).is_some(),
+        Type::Tuple(items) => items.iter().any(|item| own_ordered(item, checked)),
+        _ => false,
+    }
+}
+
 /// Makes each `sorted(items)` whose items have their own `<` call a merge sort written in Fennec,
 /// which calls that `<` as any code does, so native code sorts them. `checked` is what checking the
 /// module found. Gives back what checking the changed module found, when anything changed. If the
@@ -591,11 +610,12 @@ fn route_sorts_natively(module: &mut Module, checked: &Checked) -> Option<Checke
         .iter()
         .flat_map(|(_, body)| body.exprs().map(|(span, ty)| ((span.start, span.end), ty.clone())))
         .collect();
-    // The type of the items, when they have their own `<`.
+    // The items, when they order by a type's own `<`: with the name of their type, which is
+    // written in for an empty list, or none for a tuple, whose type comes from the list.
     let own_order = |ty: Option<&Type>| match ty {
-        Some(Type::List(item)) => match item.as_ref() {
-            Type::Named(name) if checked.signatures.get(&format!("{name}.<")).is_some() => Some(name.clone()),
-            _ => None,
+        Some(Type::List(item)) if own_ordered(item, checked) => match item.as_ref() {
+            Type::Named(name) => Some(Some(name.clone())),
+            _ => Some(None),
         },
         _ => None,
     };
@@ -613,8 +633,12 @@ fn route_sorts_natively(module: &mut Module, checked: &Checked) -> Option<Checke
         // The type written in, as `fennec_sorted_in_order[Score](scores)`, for an empty list.
         let span = callee.span;
         let named = |name: String| Box::new(Expr { kind: ExprKind::Name(name), span });
-        callee.kind =
-            ExprKind::Index { object: named("fennec_sorted_in_order".to_owned()), index: named(item) };
+        callee.kind = match item {
+            Some(item) => {
+                ExprKind::Index { object: named("fennec_sorted_in_order".to_owned()), index: named(item) }
+            }
+            None => ExprKind::Name("fennec_sorted_in_order".to_owned()),
+        };
         changed = true;
     });
     if !changed {
@@ -2105,7 +2129,7 @@ impl Signatures {
         &self.crossing
     }
 
-    /// The signatures with each `LiteralStr` written as the `str` it is to the engines: it's a
+    /// The signatures with each `LiteralStr` written as the `str` it is once compiled: it's a
     /// rule about where a value came from, checked already, not a type of its own when it runs.
     fn without_literal(mut self) -> Signatures {
         let plain = |ty: &mut Type| *ty = ty.without_literal();

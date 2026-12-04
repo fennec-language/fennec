@@ -2,7 +2,7 @@
 
 from ast import Arg, BinOp, Case, CompKind, Expr, ExprKind, FStrPart, Field, FnDef, Generic, Import, Interface, Item, MatchArm, Module, Param, Pattern, Stmt, StmtKind, TestDef, TypeDef, TypeExpr, UnaryOp, WithName
 from parser import Parser, is_name
-from parser.expr import leaving_match
+from parser.expr import leaving_match, short_text
 from span import Diagnostic, Span
 from token import Tok, is_reserved
 
@@ -42,7 +42,11 @@ extend Parser:
             case .Keyword(word):
                 self.keyword_stmt(word)?
             case .Name(word):
-                if self.is_python_only(word): fail python_only(word, after=self.name_after(), span=start)
+                if self.is_python_only(word):
+                    if word == "try": fail self.try_refused(start)
+                    if word == "raise": fail python_only(word, after=self.raised(), span=start)
+                    if word == "del": fail self.del_refused(start)
+                    fail python_only(word, after=self.name_after(), span=start)
                 # `shared scores = Scores()`: a plain value made `shared`, written out.
                 if word == "shared" and is_name(self.peek_at(1)) and self.peek_at(2) == .Punct("="):
                     declared = self.shared_declaration()?
@@ -85,11 +89,98 @@ extend Parser:
     def is_python_only(self, word: str) -> bool:
         if word in ["raise", "try", "except", "finally"]:
             return not (self.peek_at(1) in [.Punct("="), .Punct("."), .Punct("("), .Punct("[")])
-        if word in ["global", "nonlocal", "del", "class"]:
-            return is_name(self.peek_at(1))
+        if word in ["global", "nonlocal", "del", "class"]: return is_name(self.peek_at(1))
         if word == "async":
             return self.peek_at(1) in [.Keyword("def"), .Keyword("for"), .Keyword("with")]
         return False
+
+    ## `try:` refused, with what Fennec writes when it holds one assignment and `except Error:` one
+    ## to the same name.
+    def try_refused(ref self, start: Span) -> Diagnostic:
+        refused = python_only("try", after=None, span=start)
+        written = self.try_rewritten() else return refused
+        return Diagnostic(
+            message=refused.message,
+            span=refused.span,
+            help=f"a failure is handled at the call. Here: `{written}`",
+        )
+
+    ## `try:` holding one assignment, and `except Error:` one to the same name, as Python writes
+    ## `count = int.parse(text)` with a fallback: what Fennec writes, as `count = int.parse(text)
+    ## except InvalidValue(): 0`. `None` for anything else, which is told in words. It's read only to
+    ## say so: the program is refused either way.
+    def try_rewritten(ref self) -> str?:
+        _ = self.advance()
+        if not self.eat_punct(":"): return None
+        tried = self.block() except Diagnostic():
+            return None
+        if not self.eat_keyword("except"): return None
+        mut error = ""
+        match self.peek():
+            case .Name(name):
+                error = name
+            case _:
+                return None
+        _ = self.advance()
+        if not self.eat_punct(":"): return None
+        handled = self.block() except Diagnostic():
+            return None
+        if len(tried) != 1 or len(handled) != 1: return None
+        name, value = assigned(tried[0]) else return None
+        again, instead = assigned(handled[0]) else return None
+        if again != name: return None
+        return f"{name} = {value} except {error}(): {instead}"
+
+    ## What `raise` raises, as `ValueError("no")`: its name, and its text when it's given one.
+    def raised(self) -> str?:
+        mut name = ""
+        match self.peek_at(1):
+            case .Name(word):
+                name = word
+            case _:
+                return None
+        if self.peek_at(2) != .Punct("(") or self.peek_at(4) != .Punct(")"): return name
+        match self.peek_at(3):
+            case .Str(text):
+                for mark in ["\"", "\\", "\n", "{", "}"]:
+                    if mark in text: return name
+                return f"{name}(\"{text}\")"
+            case _:
+                return name
+
+    ## `del` refused, with the `pop` and `remove` that take an item out written with what it
+    ## takes out of, and where, when they can be.
+    def del_refused(self, start: Span) -> Diagnostic:
+        refused = python_only("del", after=None, span=start)
+        found = self.deleted() else return refused
+        held, at = found
+        return Diagnostic(
+            message=refused.message,
+            span=start,
+            help=f"take an item out of a list with `_ = {held}.pop({at})`, or a key out of a dict with `_ = {held}.remove({at})`",
+        )
+
+    ## What `del names[at]` takes out of, and where, as they're written, when it's a name and a
+    ## name, a number or a string with nothing to escape.
+    def deleted(self) -> (str, str)?:
+        mut held = ""
+        match self.peek_at(1):
+            case .Name(word):
+                held = word
+            case _:
+                return None
+        if self.peek_at(2) != .Punct("[") or self.peek_at(4) != .Punct("]"): return None
+        match self.peek_at(3):
+            case .Name(name):
+                return (held, name)
+            case .Int(value):
+                return (held, str(value))
+            case .Str(text):
+                for mark in ["\"", "\\", "\n", "{", "}"]:
+                    if mark in text: return None
+                return (held, f"\"{text}\"")
+            case _:
+                return None
 
     ## The name after a Python-only word, as `Point` in `class Point:`.
     def name_after(self) -> str?:
@@ -221,6 +312,13 @@ extend Parser:
             if self.eat_keyword("elif"):
                 branches.append(self.condition_and_block()?)
             elif self.eat_keyword("else"):
+                # Python's `elif`, written as C's `else if`.
+                if self.at_keyword("if"):
+                    fail Diagnostic(
+                        message="Fennec writes `else if` as `elif`",
+                        span=self.prev_span().to(self.span()),
+                        help="write `elif`, then the condition",
+                    )
                 _ = self.expect_punct(":")?
                 otherwise = self.block()?
                 break
@@ -408,19 +506,41 @@ def assignment_op(tok: Tok) -> BinOp?:
 def starts_assignment(tok: Tok) -> bool:
     return tok == .Punct("=") or assignment_op(tok) is not None
 
+## A plain `name = value`, as text: its target and its value. `None` for anything else.
+def assigned(stmt: Stmt) -> (str, str)?:
+    match stmt.kind:
+        case .Assign(target, op, value, _, ty):
+            if op is not None or ty is not None: return None
+            name = short_text(target) else return None
+            given = short_text(value) else return None
+            return (name, given)
+        case _:
+            return None
+
+## What `raise` is in Fennec, said with what was raised: an error declared with `error`, which
+## `fail` returns. `raised` is its name, as `ValueError`, or `ValueError("no")` with its text.
+def raise_help(raised: str?) -> str:
+    written = raised else return "Fennec has no exceptions: declare an error with `error`, and `fail` returns one"
+    at = written.find(
+        "(",
+    ) else return f"Fennec has no exceptions: `fail {written}()` returns an error, where `{written}` is declared as `error {written}:`"
+    name = written[:at]
+    text = written[at + 1:]
+    return f"Fennec has no exceptions: `fail {name}(why={text}` returns an error, where `{name}` is declared as `error {name}:` with a field `why: str`"
+
 def python_only(word: str, after: str?, span: Span) -> Diagnostic:
     name = after else "Point"
     mut help = "Fennec has no exceptions: pass a failure up with `?`, or handle it with `except` after the call"
     if word == "raise":
-        help = "Fennec has no exceptions: write `fail SomeError(...)`, which returns the error"
+        help = raise_help(after)
     elif word == "try" or word == "finally":
-        help = "a failure is handled at the call: pass it up with `?`, or put `except` after the call, as `x = f() except why:`"
+        help = "a failure is handled at the call: pass it up with `?`, or put `except` after the call, as `x = f() except why:` with a block that uses `why`"
     elif word == "global":
         help = f"a name at the top of a file is a constant: pass what changes in as a `ref` parameter, as `def bump(ref {name}: int)`, called as `bump(ref {name})`"
     elif word == "nonlocal":
         help = f"a function inside another can't change the names around it: give back the new value, and change `{name}` outside it"
     elif word == "del":
-        help = "take an item out of a list with `_ = items.pop(at)`, or a key out of a dict with `_ = table.remove(key)`"
+        help = "take an item out of a list with `_ = items.pop(at)`, or a key out of a dict with `_ = scores.remove(key)`"
     elif word == "class":
         help = f"write `struct {name}:`, with its fields under it: it makes its own constructor from them, as `{name}(x=1)`"
     elif word == "async":

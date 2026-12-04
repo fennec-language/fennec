@@ -177,8 +177,7 @@ fn the_readme_sample_runs() {
 }
 
 /// Skirmish, the proof program in `examples/proof`, is the biggest Fennec program there is, so
-/// what breaks it has to fail here: it checks, passes its tests, and prints its `.out` file in
-/// both engines.
+/// what breaks it has to fail here: it checks, passes its tests, and prints its `.out` file.
 #[test]
 fn the_proof_program_checks_passes_its_tests_and_runs() {
     let proof = repo().join("examples/proof");
@@ -424,7 +423,7 @@ fn test_fails_when_a_test_fails() {
 /// and whether the loop was split to an item a range or left whole.
 #[test]
 fn what_tasks_and_parallel_bodies_print_is_captured_by_their_test() {
-    if !crate::executables::threads_runtime_built() {
+    if !crate::llvm::ready_with_threads() {
         return;
     }
     for threads in ["1", "4", "16"] {
@@ -455,7 +454,7 @@ fn what_tasks_and_parallel_bodies_print_is_captured_by_their_test() {
 /// it couldn't find it, and stopped.
 #[test]
 fn a_constant_a_test_s_task_reads_first_is_found_by_the_test() {
-    if !crate::executables::threads_runtime_built() {
+    if !crate::llvm::ready_with_threads() {
         return;
     }
     for threads in ["1", "4", "16"] {
@@ -481,7 +480,7 @@ fn a_constant_a_test_s_task_reads_first_is_found_by_the_test() {
 /// each nearly always catch it.
 #[test]
 fn every_line_a_test_and_its_tasks_print_reaches_it_whole() {
-    if !crate::executables::threads_runtime_built() {
+    if !crate::llvm::ready_with_threads() {
         return;
     }
     for threads in ["1", "4"] {
@@ -509,7 +508,7 @@ fn every_line_a_test_and_its_tasks_print_reaches_it_whole() {
 #[test]
 fn an_assert_that_something_fails_says_what_really_happened() {
     let output = fennec(&["test", "crates/fennec/tests/fixtures/assert_fails.fen"], "").unwrap();
-    assert_eq!(text(&output.stdout), "  ✗ fails some other way\n  ✗ gives a value\n1 passed, 2 failed\n");
+    assert_eq!(text(&output.stdout), "  ✗ fails some other way\n\n  ✗ gives a value\n1 passed, 2 failed\n");
     let stderr = text(&output.stderr);
     assert!(stderr.contains("= help: it failed with Oops(line=4, why=\"worse\")"), "{stderr}");
     assert!(stderr.contains("= help: it gave Config(size=4)"), "{stderr}");
@@ -520,7 +519,10 @@ fn test_shrinks_and_replays_property_failures() {
     let output = fennec(&["test", "crates/fennec/tests/fixtures/failing_properties.fen"], "").unwrap();
     assert_eq!(output.status.code(), Some(1));
     let stdout = text(&output.stdout);
-    assert!(stdout.ends_with("1 passed, 15 failed\n") && !stdout.contains('✓'), "{stdout}");
+    // More than three failed, so their names follow the totals, one a line.
+    let (_, listed) = stdout.split_once("1 passed, 15 failed\n").unwrap_or_default();
+    assert!(listed.lines().filter(|line| line.starts_with("  ✗ ")).count() == 15, "{stdout}");
+    assert!(!stdout.contains('✓'), "{stdout}");
     let stderr = text(&output.stderr);
     let reported: Vec<&str> = stderr
         .lines()
@@ -641,7 +643,7 @@ fn real_tests_run_through_llvm() {
     let path = path.to_str().unwrap();
     let llvm = fennec(&["test", "--real", "--verbose", path], "").unwrap();
     let said = text(&llvm.stderr);
-    assert!(said.contains("note: 3 of 3 tests ran through LLVM"), "{said}");
+    assert!(!said.contains("LLVM can't build"), "{said}");
     assert!(
         text(&llvm.stdout).starts_with("hello from a test\nread it back\nbefore the failure\n"),
         "{}",
@@ -679,6 +681,38 @@ fn a_real_test_that_never_ends_is_stopped_and_the_rest_run() {
     assert!(said.contains("needs `stop_after=`"), "{said}");
     assert!(text(&ran.stdout).contains("still ran\n"), "{}", text(&ran.stdout));
     assert!(started.elapsed() < std::time::Duration::from_secs(50), "it waited for the sleep");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// A real server a test launches gives each client a task, as a program's server does, so a test
+/// can hold two of its clients at once under `fennec test --real`. The tests' executable was built
+/// for the fake network, which takes a server's connections in order, so the server took the
+/// second client only once the first had gone, and the test hung until it was stopped.
+#[test]
+fn a_real_server_in_a_test_takes_a_second_client_while_the_first_is_connected() {
+    use crate::executables::Within as _;
+    if !llvm_ready_for_run() || !crate::executables::threads_runtime_built() {
+        return;
+    }
+    let dir = scratch("real-two-clients").unwrap();
+    let source = "from std.net import NetError, Server\n\n\
+         ## Each line a client sends comes back to it, each client on a task of its own.\n\
+         def echo(server: Server) fails NetError:\n    for conn in parallel(server):\n        \
+         for line in conn.lines()?:\n            conn.write(f\"{line}\\n\")?\n\n\
+         test \"two clients at once\"(net: Net):\n    with net.listen(0)? as server:\n        \
+         with launch(() => echo(server)?, stop_after=1s)? as _:\n            \
+         with net.connect(\"127.0.0.1\", server.port)? as first:\n                \
+         first.write(\"one\\n\")?\n                assert first.read_line()? == \"one\"\n                \
+         with net.connect(\"127.0.0.1\", server.port)? as second:\n                    \
+         second.write(\"two\\n\")?\n                    assert second.read_line()? == \"two\"\n";
+    let path = dir.join("two.fen");
+    std::fs::write(&path, source).unwrap();
+    let ran = crate::executables::fennec_command()
+        .args(["test", "--real", path.to_str().unwrap()])
+        .env("FENNEC_REAL_TEST_LIMIT", "20")
+        .output_within()
+        .unwrap();
+    assert!(ran.status.success(), "{}{}", text(&ran.stdout), text(&ran.stderr));
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -883,6 +917,101 @@ fn help_asked_for_shows_usage_and_succeeds() {
     }
 }
 
+/// `fennec help version` is how `version` is used, as `fennec help test` is how `test` is: it
+/// said "`version` isn't a command: did you mean `version`?" (fennec#2821). `fennec help help` is
+/// the whole usage, and a command there isn't is never offered as its own nearest.
+#[test]
+fn help_for_version_and_for_help_is_their_usage() {
+    let version = fennec(&["help", "version"], "").unwrap();
+    assert!(version.status.success(), "{}", text(&version.stderr));
+    assert_eq!(text(&version.stdout), "usage:\n  fennec --version          show the version\n");
+    let help = fennec(&["help", "help"], "").unwrap();
+    assert!(help.status.success() && text(&help.stdout).starts_with("usage:"), "{}", text(&help.stderr));
+    let said = text(&fennec(&["help", "versions"], "").unwrap().stderr);
+    assert!(said.starts_with("error: `versions` isn't a command: did you mean `version`?"), "{said}");
+}
+
+/// `fennec --help` lists the launcher's commands too, which Fennec as it's installed takes before
+/// any of the toolchain's: it listed none of them (fennec#2821). Both of `--version`'s uses are
+/// side by side, and `fennec update --help` says the launcher's `--latest`.
+#[test]
+fn the_whole_usage_lists_the_launchers_commands() {
+    let said = text(&fennec(&["--help"], "").unwrap().stdout);
+    for command in [
+        "fennec +<version> <command>",
+        "fennec --version <version> <command>",
+        "fennec default [<version>]",
+        "fennec toolchain list",
+        "fennec toolchain install <version>",
+        "fennec toolchain remove <version>",
+        "fennec toolchain link <name> <path>",
+        "fennec self update",
+        "`fennec --version` alone shows the version",
+    ] {
+        assert!(said.contains(command), "{command}: {said}");
+    }
+    let update = text(&fennec(&["update", "--help"], "").unwrap().stdout);
+    assert!(update.contains("fennec update --latest    the launcher's"), "{update}");
+}
+
+/// `build`, `check` and `lint` take their options on either side of the path, as `test` and `fmt`
+/// do: `check hello.fen --json` and `build -o out hello.fen` were refused for their order
+/// (fennec#2821). Two paths are still refused, saying how the command is used.
+#[test]
+fn options_go_on_either_side_of_the_path() {
+    let dir = scratch("either-side").unwrap();
+    std::fs::write(
+        dir.join("hello.fen"),
+        "def main(stdout: Stdout):\n    stdout.print(\"hi\")\n    return\n",
+    )
+    .unwrap();
+    for (before, after) in [
+        (&["check", "--json", "hello.fen"][..], &["check", "hello.fen", "--json"][..]),
+        (&["lint", "--json", "hello.fen"], &["lint", "hello.fen", "--json"]),
+        (&["lint", "--hints", "hello.fen"], &["lint", "hello.fen", "--hints"]),
+    ] {
+        let first = fennec_in(&dir, before, "").unwrap();
+        let second = fennec_in(&dir, after, "").unwrap();
+        assert!(first.status.success(), "{before:?}: {}", text(&first.stderr));
+        assert_eq!(
+            (text(&first.stdout), first.status.code()),
+            (text(&second.stdout), second.status.code()),
+            "{after:?}: {}",
+            text(&second.stderr)
+        );
+    }
+    // Built or not, a missing file is said as one, whichever side `-o` is on.
+    for args in [&["build", "-o", "out", "missing.fen"][..], &["build", "missing.fen", "-o", "out"]] {
+        let said = text(&fennec_in(&dir, args, "").unwrap().stderr);
+        assert!(said.contains("missing.fen") && !said.contains("isn't how"), "{args:?}: {said}");
+    }
+    for args in [&["check", "hello.fen", "other.fen"][..], &["build", "hello.fen", "-o", "a", "-o", "b"]] {
+        let refused = fennec_in(&dir, args, "").unwrap();
+        assert_eq!(refused.status.code(), Some(2), "{args:?}");
+        assert!(text(&refused.stderr).contains("that isn't how"), "{args:?}: {}", text(&refused.stderr));
+    }
+}
+
+/// `fennec update` says a problem the checker found with one `error:`, as `fennec check` does: it
+/// said "error: error: there's no module called `dep`" (fennec#2821).
+#[test]
+fn update_says_a_checker_error_once() {
+    let dir = scratch("update-error-once").unwrap();
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    std::fs::write(dir.join("kit.toml"), "name = \"game\"\nversion = \"0.1.0\"\nfennec = \"0.0.1\"\n")
+        .unwrap();
+    std::fs::write(
+        dir.join("src/main.fen"),
+        "import dep\n\ndef main(stdout: Stdout):\n    stdout.print(dep.one())\n    return\n",
+    )
+    .unwrap();
+    let updated = fennec_in(&dir, &["update"], "").unwrap();
+    let said = text(&updated.stderr);
+    assert!(!updated.status.success(), "{said}");
+    assert!(said.starts_with("error: there's no module called `dep`"), "{said}");
+    assert!(!said.contains("error: error:"), "{said}");
+}
+
 /// A fresh empty folder for one test.
 fn scratch(name: &str) -> std::io::Result<fennec_temp::Temp> {
     let dir =
@@ -983,7 +1112,10 @@ fn fmt_rewrites_a_folder_and_check_lists_what_it_would_change() {
 
     let check = fennec(&["fmt", "--check", folder], "").unwrap();
     assert_eq!(check.status.code(), Some(1));
-    assert!(text(&check.stdout).trim_end().ends_with("main.fen"), "{}", text(&check.stdout));
+    // Each file is listed with its first change, so what's wrong shows without a run that writes.
+    let first_change = "main.fen\n  1 - def main(stdout:Stdout):\n  2 -   stdout.print(1+2)\n  \
+                        1 + def main(stdout: Stdout):\n  2 +     stdout.print(1 + 2)\n";
+    assert!(text(&check.stdout).ends_with(first_change), "{}", text(&check.stdout));
     assert!(text(&check.stderr).contains("1 file isn't formatted"));
 
     let write = fennec(&["fmt", folder], "").unwrap();
@@ -1193,7 +1325,7 @@ fn a_run_whose_program_a_signal_ends_says_so() {
 
 /// `main` may give back an int, which the process exits with: `return 2` exits with 2, and
 /// `return 0` with 0. One that gives back an int or a failure exits with the int, or prints the
-/// failure on standard error and exits with 1. The same on every engine, and built.
+/// failure on standard error and exits with 1. The same through `fennec run` and built.
 #[test]
 fn main_gives_back_its_exit_code_on_every_engine() {
     let dir = scratch("main-exit-codes").unwrap();
@@ -1412,6 +1544,29 @@ fn run_outside_a_kit_says_how_to_start_one() {
     let stderr = text(&output.stderr);
     assert!(stderr.starts_with("error: there's no kit.toml in . or any folder above it"), "{stderr}");
     assert!(stderr.contains("fennec new"), "{stderr}");
+}
+
+/// `fennec run notes.txt`, meant to hand the kit's `main` a file, says a command takes a `.fen`
+/// file or a kit's folder first and how to pass the file on, rather than reading the text as
+/// Fennec and refusing it for a `;`. Every command that takes a file says the same.
+#[test]
+fn a_file_that_isnt_fennec_is_told_how_to_pass_it_to_the_program() {
+    let dir = scratch("not-fennec").unwrap();
+    std::fs::write(dir.join("notes.txt"), "The quick brown fox; the lazy dog.\n").unwrap();
+    let said: Vec<Output> = ["run", "check", "test"]
+        .iter()
+        .map(|command| fennec_in(&dir, &[command, "notes.txt"], "").unwrap())
+        .collect();
+    std::fs::remove_dir_all(&dir).unwrap();
+    for (command, output) in ["run", "check", "test"].iter().zip(&said) {
+        let stderr = text(&output.stderr);
+        assert_eq!(output.status.code(), Some(1), "{command}: {stderr}");
+        assert!(
+            stderr.starts_with("error: `notes.txt` isn't a Fennec file, which ends in `.fen`"),
+            "{command}: {stderr}"
+        );
+        assert!(stderr.contains("`fennec run . notes.txt`"), "{command}: {stderr}");
+    }
 }
 
 /// `fennec bench` on a program, with the cache in `home`, as on a person's machine.
@@ -1699,10 +1854,7 @@ fn the_references_are_written_and_a_stale_decision_fails() {
 
 /// The tour's samples that don't run yet, each by a line of it and the issue it waits on. Each is
 /// held to failing, so one that starts running is taken off.
-const TOUR_SAMPLES_WAITING: &[(&str, u32)] = &[
-    (r#"scores.get("red").get("vex") else 0"#, 2913),
-    ("def count(word: str, ref seen: dict[str, int]):", 2935),
-];
+const TOUR_SAMPLES_WAITING: &[(&str, u32)] = &[];
 
 /// The tour says every sample not marked planned compiles, so each one is checked as it's shown,
 /// in the formatter's style. Where LLVM is here each is run too, as a reader would: one with a
@@ -2116,6 +2268,36 @@ fn the_guides_samples_compile_and_its_kit_passes_its_tests() {
         assert!(text(&tested.stdout).contains("3 passed, 0 failed"), "{}", text(&tested.stdout));
     }
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// Each `kit.toml` the guide shows reads as one, with every dependency it lists taken: a whole
+/// file as it is, and a `[dependencies]` table below a kit's own three keys. A sample a reader
+/// copies that kit.toml refuses, as a short `commit = "..."`, fails here.
+#[test]
+fn the_guides_kit_toml_samples_read() {
+    let guide = std::fs::read_to_string(repo().join("docs/guide.md")).unwrap();
+    let mut lines = guide.lines().enumerate();
+    let mut read = 0;
+    while let Some((at, line)) = lines.next() {
+        if line != "```toml" {
+            continue;
+        }
+        let sample: Vec<&str> =
+            lines.by_ref().map(|(_, line)| line).take_while(|line| !line.starts_with("```")).collect();
+        let sample = sample.join("\n") + "\n";
+        let whole = if sample.starts_with("name = ") {
+            sample.clone()
+        } else {
+            format!("name = \"hoard\"\nversion = \"0.1.0\"\nfennec = \"0.0.1\"\n\n{sample}")
+        };
+        let manifest = fennec_kit::Manifest::parse(&whole);
+        assert!(manifest.is_ok(), "the guide's kit.toml at line {} doesn't read: {manifest:?}", at + 2);
+        let listed = sample.lines().filter(|line| line.contains(" = {") && !line.starts_with('#')).count();
+        let taken = manifest.map(|manifest| manifest.dependencies.len()).unwrap_or_default();
+        assert_eq!(taken, listed, "the guide's kit.toml at line {}", at + 2);
+        read += 1;
+    }
+    assert!(read >= 2, "found only {read} kit.toml samples in the guide");
 }
 
 /// Every Fennec program a script, a workflow or a tool runs is a file of its own, checked here
@@ -3766,6 +3948,91 @@ fn fix_names_an_argument_beside_one_of_its_type() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// An argument written as its parameter's name needn't be named however the name was bound, as
+/// by `with ... as name`, and a swap is still refused. Checking a program to run gives a `with`'s
+/// name one of the compiler's own, and the rule was asked after that, so `act(name, line)` was told
+/// to name `line=`, though `name` was a plain local's.
+#[test]
+fn an_argument_bound_by_a_with_and_named_as_its_parameter_stays_positional() {
+    let dir = scratch("with_named_argument").unwrap();
+    let program = dir.join("greet.fen");
+    let path = program.to_string_lossy().into_owned();
+    let greet = |call: &str| {
+        format!(
+            "def act(name: str, line: str) -> str:\n    return f\"{{name}}: {{line}}\"\n\n\
+             def named(who: str) -> with str:\n    lend who\n\n\
+             def main(stdout: Stdout):\n    with named(\"ann\") as name:\n        \
+             for line in [\"hello\", \"bye\"]:\n            stdout.print({call})\n"
+        )
+    };
+    std::fs::write(&program, greet("act(name, line)")).unwrap();
+    let checked = fennec(&["check", &path], "").unwrap();
+    assert!(checked.status.success(), "{}", text(&checked.stderr));
+    assert_eq!(text(&fennec(&["run", "--no-test", &path], "").unwrap().stdout), "ann: hello\nann: bye\n");
+    std::fs::write(&program, greet("act(line, name)")).unwrap();
+    let swapped = fennec(&["check", &path], "").unwrap();
+    assert_eq!(swapped.status.code(), Some(1));
+    assert!(text(&swapped.stderr).contains("both take `str`, so swapping them would still compile"));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// A source called in a `with` is a call like any other, so two unnamed arguments it takes of
+/// one type are refused there too. Asked of the program after it was lowered, the rule never saw
+/// the source's own call.
+#[test]
+fn a_source_s_own_arguments_are_held_to_the_positional_rule() {
+    let dir = scratch("with_source_positional").unwrap();
+    let program = dir.join("joined.fen");
+    let path = program.to_string_lossy().into_owned();
+    let joined = |call: &str| {
+        format!(
+            "def joined(first: str, second: str) -> with str:\n    lend first + second\n\n\
+             def main(stdout: Stdout):\n    left = \"a\"\n    right = \"b\"\n    \
+             with {call} as both:\n        stdout.print(both)\n"
+        )
+    };
+    std::fs::write(&program, joined("joined(left, right)")).unwrap();
+    let unnamed = fennec(&["check", &path], "").unwrap();
+    assert_eq!(unnamed.status.code(), Some(1));
+    assert!(text(&unnamed.stderr).contains("both take `str`, so swapping them would still compile"));
+    std::fs::write(&program, joined("joined(left, second=right)")).unwrap();
+    let checked = fennec(&["check", &path], "").unwrap();
+    assert!(checked.status.success(), "{}", text(&checked.stderr));
+    assert_eq!(text(&fennec(&["run", "--no-test", &path], "").unwrap().stdout), "ab\n");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// `fennec fix` passes a failure nothing handles up, in one run, all the way to `main`: `?` after
+/// it, and the `fails` its function then needs, three functions deep. `return int.parse(text)`
+/// took two rounds by hand, `?` and then the `fails` a second error asked for, and `fennec fix`
+/// made neither (#3002's newcomer review).
+#[test]
+fn fix_passes_a_failure_up_through_its_callers_in_one_run() {
+    let dir = scratch("fix_passes_up").unwrap();
+    let program = dir.join("config.fen");
+    let path = program.to_string_lossy().into_owned();
+    std::fs::write(
+        &program,
+        "def port(text: str) -> int:\n    return int.parse(text)\n\ndef address(text: str) -> int:\n    \
+         return port(text) + 1\n\ndef config(text: str) -> int:\n    return address(text) * 2\n\n\
+         def main(stdout: Stdout) -> int:\n    stdout.print(config(\"80\"))\n    return 0\n",
+    )
+    .unwrap();
+    assert_eq!(fennec(&["check", &path], "").unwrap().status.code(), Some(1));
+    let fixed = fennec(&["fix", &path], "").unwrap();
+    assert!(fixed.status.success(), "{}", text(&fixed.stderr));
+    assert_eq!(
+        std::fs::read_to_string(&program).unwrap(),
+        "def port(text: str) -> int fails InvalidValue:\n    return int.parse(text)?\n\n\
+         def address(text: str) -> int fails InvalidValue:\n    return port(text)? + 1\n\n\
+         def config(text: str) -> int fails InvalidValue:\n    return address(text)? * 2\n\n\
+         def main(stdout: Stdout) -> int:\n    stdout.print(config(\"80\")?)\n    return 0\n"
+    );
+    assert!(fennec(&["check", &path], "").unwrap().status.success());
+    assert_eq!(text(&fennec(&["run", "--no-test", &path], "").unwrap().stdout), "162\n");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// Every command the guidance tells an agent to run has to exist.
 #[test]
 fn the_guidance_names_only_commands_there_are() {
@@ -3840,13 +4107,25 @@ fn init_in_an_existing_project_only_touches_the_block() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// `fennec new` makes a kit that runs, passes its test, and passes `fennec lint` and
+/// `fennec fmt --check`, as the `AGENTS.md` it writes says a change has to. It says how to test
+/// it, and writes a `.gitignore` for the program a build makes. A name with `-` makes the folder
+/// as given and the kit as `fennec init` names one, saying so (#3004).
 #[test]
 fn new_makes_a_kit_that_runs_and_passes_its_tests() {
     let dir = scratch("new").unwrap();
     let made = fennec_in(&dir, &["new", "star_fox"], "").unwrap();
     assert!(made.status.success(), "{}", text(&made.stderr));
     assert!(text(&made.stdout).contains("star_fox"));
+    assert!(text(&made.stdout).contains("test it with: fennec test"), "{}", text(&made.stdout));
     let kit = dir.join("star_fox");
+    let ignored = std::fs::read_to_string(kit.join(".gitignore")).unwrap();
+    assert!(ignored.lines().any(|line| line == "/star_fox"), "{ignored}");
+    assert!(ignored.lines().any(|line| line == "/star_fox.exe"), "{ignored}");
+    for args in [&["lint", "."][..], &["fmt", "--check", "."]] {
+        let clean = fennec_in(&kit, args, "").unwrap();
+        assert!(clean.status.success(), "{args:?}: {}{}", text(&clean.stdout), text(&clean.stderr));
+    }
     let manifest = std::fs::read_to_string(kit.join("kit.toml")).unwrap();
     assert!(manifest.contains("name = \"star_fox\""), "{manifest}");
     assert!(manifest.contains(&format!("fennec = \"{}\"", env!("CARGO_PKG_VERSION"))), "{manifest}");
@@ -3861,11 +4140,45 @@ fn new_makes_a_kit_that_runs_and_passes_its_tests() {
     let again = fennec_in(&dir, &["new", "star_fox"], "").unwrap();
     assert_eq!(again.status.code(), Some(1));
     assert!(text(&again.stderr).contains("already exists"));
-    for bad_name in ["Star_Fox", "star-fox", "9lives", ""] {
+    let dashed = fennec_in(&dir, &["new", "my-game"], "").unwrap();
+    assert!(dashed.status.success(), "{}", text(&dashed.stderr));
+    let said = text(&dashed.stdout);
+    assert!(said.contains("made the kit `my_game` in my-game"), "{said}");
+    assert!(said.contains("with `_` where the folder's has `-`"), "{said}");
+    let game = dir.join("my-game");
+    let manifest = std::fs::read_to_string(game.join("kit.toml")).unwrap();
+    assert!(manifest.contains("name = \"my_game\""), "{manifest}");
+    let run = fennec_in(&game, &["run"], "").unwrap();
+    assert_eq!(text(&run.stdout), "Hello from my_game!\n", "{}", text(&run.stderr));
+    for bad_name in ["9lives", "", "my game"] {
         let bad = fennec_in(&dir, &["new", bad_name], "").unwrap();
         assert_eq!(bad.status.code(), Some(1), "{bad_name:?}");
         assert!(text(&bad.stderr).contains("can't name a kit"), "{bad_name:?}");
     }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// A kit can't be named `src`: its code is in its folder `src`, where `fennec build` would write
+/// the program named after the kit, and the `.gitignore` `new` writes, naming the program, would
+/// leave the code out of git. `new` and `init` both refuse it, saying why, and write nothing (#3004).
+#[test]
+fn new_and_init_refuse_src_as_a_kits_name() {
+    let dir = scratch("new-src").unwrap();
+    let made = fennec_in(&dir, &["new", "src"], "").unwrap();
+    let said = text(&made.stderr);
+    assert_eq!(made.status.code(), Some(1), "{said}");
+    assert!(said.contains("`src` can't name a kit: a kit's code is in its folder `src`"), "{said}");
+    assert!(!dir.join("src").exists(), "nothing's made");
+    let folder = dir.join("Src");
+    std::fs::create_dir_all(&folder).unwrap();
+    let made = fennec_in(&folder, &["init"], "").unwrap();
+    let said = text(&made.stderr);
+    assert_eq!(made.status.code(), Some(1), "{said}");
+    assert!(
+        said.contains("the folder `Src` can't name a kit: a kit's code is in its folder `src`"),
+        "{said}"
+    );
+    assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 0, "nothing's written");
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -3897,10 +4210,14 @@ fn fmt_with_no_path_formats_the_kit_around_the_current_folder() {
     std::fs::write(dir.join("kit/src/combat/hit.fen"), "def hit( ):\n  pass\n").unwrap();
     std::fs::write(dir.join("outside.fen"), "def outside( ):\n  pass\n").unwrap();
 
+    // The files listed, each on a line of its own, without the first change shown under it.
+    let listed = |output: &Output| -> String {
+        let shown = text(&output.stdout).replace('\\', "/");
+        shown.split_inclusive('\n').filter(|line| !line.starts_with(' ')).collect()
+    };
     let check = fennec_in(&dir.join("kit/src/combat"), &["fmt", "--check"], "").unwrap();
     assert_eq!(check.status.code(), Some(1));
-    let listed = text(&check.stdout).replace('\\', "/");
-    assert_eq!(listed, "../../src/combat/hit.fen\n../../src/main.fen\n");
+    assert_eq!(listed(&check), "../../src/combat/hit.fen\n../../src/main.fen\n");
 
     let write = fennec_in(&dir.join("kit/src/combat"), &["fmt"], "").unwrap();
     assert!(write.status.success());
@@ -3910,7 +4227,7 @@ fn fmt_with_no_path_formats_the_kit_around_the_current_folder() {
     assert_eq!(outside, "def outside( ):\n  pass\n");
 
     let plain = fennec_in(&dir, &["fmt", "--check"], "").unwrap();
-    assert_eq!(text(&plain.stdout).replace('\\', "/"), "outside.fen\n");
+    assert_eq!(listed(&plain), "outside.fen\n");
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -4771,6 +5088,36 @@ fn a_fennec_folder_in_the_temp_folder_starts_no_daemon() {
     assert!(started.status.success(), "{}", text(&started.stderr));
     let status = text(&with_daemon(&kit, &home, DAEMON_IDLE, &["daemon", "status"]).unwrap().stdout);
     assert!(status.starts_with("running:"), "{status}");
+    with_daemon(&kit, &home, DAEMON_IDLE, &["daemon", "stop"]).unwrap();
+    assert!(stops(&kit, &home), "the daemon didn't stop");
+}
+
+/// The build daemon serves every later build, so a program nested a million deep, which ran the
+/// parser out of stack, gets the error and leaves it serving: the next build runs in it.
+#[cfg(unix)]
+#[test]
+fn a_program_nested_too_deep_leaves_the_build_daemon_serving() {
+    let (_folder, kit, home) = small_kit("nested-daemon").unwrap();
+    let _stopped = DaemonsStopped { home: &home };
+    let manifest =
+        format!("name = \"demo\"\nversion = \"0.1.0\"\nfennec = \"{}\"\n", env!("CARGO_PKG_VERSION"));
+    std::fs::write(kit.join("kit.toml"), manifest).unwrap();
+    let main = kit.join("src/main.fen");
+    let deep = format!(
+        "def main(stdout: Stdout):\n    stdout.print({}1{})\n",
+        "(".repeat(1_000_000),
+        ")".repeat(1_000_000)
+    );
+    std::fs::write(&main, deep).unwrap();
+    let refused = with_daemon(&kit, &home, DAEMON_IDLE, &["run"]).unwrap();
+    assert!(refused.status.code().is_some_and(|code| code != 0), "{}", text(&refused.stderr));
+    assert!(text(&refused.stderr).contains("this nests more than 1000 deep"), "{}", text(&refused.stderr));
+    std::fs::write(&main, "def main(stdout: Stdout):\n    stdout.print(1)\n").unwrap();
+    let ran = with_daemon(&kit, &home, DAEMON_IDLE, &["run"]).unwrap();
+    assert!(ran.status.success(), "{}", text(&ran.stderr));
+    assert_eq!(text(&ran.stdout), "1\n");
+    let status = text(&with_daemon(&kit, &home, DAEMON_IDLE, &["daemon", "status"]).unwrap().stdout);
+    assert!(status.contains("2 requests served"), "both builds didn't run in one daemon: {status}");
     with_daemon(&kit, &home, DAEMON_IDLE, &["daemon", "stop"]).unwrap();
     assert!(stops(&kit, &home), "the daemon didn't stop");
 }
@@ -9373,9 +9720,7 @@ fn a_build_refuses_what_a_check_refuses() -> std::io::Result<()> {
     let checked = fennec(&["check", &program], "")?;
     assert!(!checked.status.success());
     assert!(text(&checked.stderr).contains("`xs` is copied here"), "{}", text(&checked.stderr));
-    for build in
-        [vec!["build", &program, "-o", &executable], vec!["build", "--llvm", &program, "-o", &executable]]
-    {
+    for build in [vec!["build", &program, "-o", &executable], vec!["build", &program, "-o", &executable]] {
         let built = fennec(&build, "")?;
         assert!(!built.status.success(), "{build:?}");
         assert!(text(&built.stderr).contains("`xs` is copied here"), "{build:?}: {}", text(&built.stderr));
@@ -9990,9 +10335,13 @@ fn edit_build(dir: &Path, name: &str, cached: bool, boxed: bool) -> std::io::Res
     Ok((output, linked, std::fs::read(dir.join(name))?))
 }
 
-/// How many functions' text a build wrote, of how many, as it says when it used others again.
+/// How many functions' text a build wrote, of how many, as it says when it used others again. One
+/// that wrote none says what it used again in words instead.
 fn written_of(output: &Output) -> Option<(usize, usize)> {
     let said = text(&output.stdout);
+    if said.contains("changed since an earlier build") {
+        return compiled_of(output).map(|(_, total)| (0, total));
+    }
     let (_, rest) = said.split_once("(wrote ")?;
     let (counts, _) = rest.split_once(')')?;
     let (written, total) = counts.split_once(" of ")?;

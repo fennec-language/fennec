@@ -532,7 +532,7 @@ impl FnCx<'_> {
         }
         for ((held, ty), item) in names.iter().zip(types).zip(&items) {
             let origin = if self.checker.program.takes_lock(&ty) { Origin::Locked } else { Origin::Local };
-            self.declare_with_name(held, ty, origin, body);
+            self.declare_with_name((held, item), ty, origin, body);
             self.note_to_every(&held.name, item);
         }
         let flow = self.stmts(body, used);
@@ -544,8 +544,30 @@ impl FnCx<'_> {
 
     /// A `with` block's name for what it opens, of type `ty`. What a source lends is the block's
     /// to use, `ref self` methods included: it only can't leave the block (see `lent.rs`).
-    fn declare_with_name(&mut self, held: &WithName, ty: Type, origin: Origin, body: &[Stmt]) {
+    fn declare_with_name(
+        &mut self,
+        (held, value): (&WithName, &Expr),
+        ty: Type,
+        origin: Origin,
+        body: &[Stmt],
+    ) {
         let lends = crate::lend::lent(&ty).is_some();
+        // A source that can fail, as `launch(...)` with no `?`, lends through its result.
+        let lends_through = match self.checker.settled(&ty) {
+            Type::Result(value, _) => crate::lend::lent(&value).is_some(),
+            _ => false,
+        };
+        // A `shared` value given to a `with` is refused as one already: it's reached with `lock`.
+        let shared = self.checker.program.is_shared(&self.checker.settled(&ty));
+        if !lends
+            && !lends_through
+            && !shared
+            && origin != Origin::Locked
+            && self.checker.settled(&ty).is_known()
+        {
+            let settled = self.checker.settled(&ty);
+            self.error(crate::messages::with_takes_a_source((&held.name, value), &settled));
+        }
         let ty = self.lent_to(ty, body);
         self.declare_as(&held.name, ty.clone(), held.is_mut || lends, origin, held.span);
         if lends {
@@ -644,16 +666,28 @@ impl FnCx<'_> {
         true
     }
 
-    /// `==` on a `shared` value compares what it holds, under its lock, which a lock body can't
-    /// take: said once for the comparison.
-    pub(crate) fn compared_in_lock(&mut self, (left, right): (&Type, &Type), spans: (Span, Span)) {
-        if !self.shown_in_lock(left, "comparing this", spans.0) {
-            let _ = self.shown_in_lock(right, "comparing this", spans.1);
+    /// `==` and `!=` can't compare a value that is or holds a `shared` one: what it holds is
+    /// read under its lock, and the answer is old by the time it's used, where the lock that made
+    /// it true is gone. Said once for the comparison, on the first side holding one; whether it
+    /// was said.
+    pub(crate) fn compares_shared(
+        &mut self,
+        op: fennec_syntax::BinOp,
+        (left, right): (&Type, &Type),
+        spans: (Span, Span),
+    ) -> bool {
+        for (ty, at) in [(left, spans.0), (right, spans.1)] {
+            let ty = self.checker.settled(ty);
+            if self.checker.shows_shared(&ty, &mut Vec::new()) {
+                self.error(crate::messages::shared_compared(&format!("`{}`", op.symbol()), at));
+                return true;
+            }
         }
+        false
     }
 
     /// A failed `assert` that compares shows each side, which inside a lock body can't hold a
-    /// `shared` value. `==` and `!=` are refused there already, as they compare what one holds.
+    /// `shared` value. `==` and `!=` are refused everywhere on one.
     pub(crate) fn assert_shown_in_lock(&mut self, cond: &Expr) {
         if self.lock.is_none() {
             return;

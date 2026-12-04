@@ -180,16 +180,7 @@ impl Interp {
         match self.prepare(expr, callee, args) {
             Ok((target, given)) => {
                 let lent = lent_here(args, &given);
-                let ended = self.invoke_settled(mark, target, given, expr);
-                // What a `ref` lent out of a struct here comes back when the call ends, however it
-                // ends but by a crash, and that struct's `where` rules run on it then: a broken one
-                // stops the program before a failure passes up.
-                if matches!(ended, Ok(_) | Err(Flow::Fail(..))) {
-                    for place in &lent {
-                        self.rules_along(place, expr.span)?;
-                    }
-                }
-                ended
+                self.invoke_settled(mark, (target, given), &lent, expr)
             }
             Err(failed) => self.settled(mark, Err(failed), expr.span),
         }
@@ -198,11 +189,19 @@ impl Interp {
     /// Makes a call worked out since `mark`, and writes back what it changed through a type's
     /// own `def []=`. A call that can't change what it reached writes nothing back, however it
     /// ended.
+    ///
+    /// What a `ref` lent out of a struct, `lent`, comes back when the call ends, however it ends
+    /// but by a crash, and that struct's `where` rules run on it then: a broken one stops the
+    /// program before a failure passes up. They run before a part read through a type's own
+    /// `def []` is written back, since a part lent from, as in `bumped(ref shelf[0].x)`, is held
+    /// in a hidden local only until then, as a part changed by assigning is checked before it's
+    /// written back (#3087). A broken one stops the program at the call, as compiled code says,
+    /// with the part not written back, which nothing after the stop could see.
     pub(crate) fn invoke_settled(
         &mut self,
         mark: usize,
-        target: Target,
-        given: Vec<ArgVal>,
+        (target, given): (Target, Vec<ArgVal>),
+        lent: &[Place],
         expr: &'static Expr,
     ) -> Run<Value> {
         let changes = match self.changes_what_it_reaches(&target, &given, expr.span)? {
@@ -224,6 +223,12 @@ impl Interp {
         if !changes {
             self.settle_write_backs(mark, false, expr.span)?;
         }
+        let called = match called {
+            ended @ (Ok(_) | Err(Flow::Fail(..))) => {
+                lent.iter().try_for_each(|place| self.rules_along(place, expr.span)).and(ended)
+            }
+            other => other,
+        };
         self.settled(mark, called, expr.span)
     }
 
@@ -726,7 +731,8 @@ impl Interp {
                     _ => return unsupported("`expect` with a reason that isn't written out"),
                 };
                 let shown = self.repr(&error)?;
-                crash(format!("{reason}: {shown}"), expr.span)
+                let said = format!("this was expected to succeed ({reason}), but it failed: {shown}");
+                crash(super::show::noted(said, &error), expr.span)
             }
             Err(other) => Err(other),
         }
@@ -940,7 +946,7 @@ impl Interp {
         // Letting go of a generator partway, its cleanup failing, stops the program where the
         // function ends, as compiled code's free does, unless it's stopped already.
         if !matches!(ran, Err(Flow::Crash(..) | Flow::Unsupported(_))) {
-            self.came_of_letting_go(came, span)?;
+            self.came_of_letting_go(came)?;
         }
         match ran {
             Ok(()) => Ok(Value::Unit),
@@ -1023,15 +1029,24 @@ impl Interp {
         given: Vec<ArgVal>,
         span: Span,
     ) -> Run<Value> {
-        let instance = match self.made_unruled(ty, case, given)? {
+        let made_as = self.static_type(span);
+        let instance = match self.made_unruled(ty, case, given, made_as.as_ref())? {
             Value::Instance(instance) => instance.into_inner(),
             other => return Ok(other),
         };
         self.ruled(instance, span)
     }
 
-    /// A value made as [`construct`] makes it, before its `where` rules are looked at.
-    pub(crate) fn made_unruled(&mut self, ty: &str, case: Option<&str>, given: Vec<ArgVal>) -> Run<Value> {
+    /// A value made as [`construct`] makes it, before its `where` rules are looked at. `made_as`
+    /// is the type the checker has for what's made, which says what a generic type's parameters
+    /// stand for.
+    pub(crate) fn made_unruled(
+        &mut self,
+        ty: &str,
+        case: Option<&str>,
+        given: Vec<ArgVal>,
+        made_as: Option<&Type>,
+    ) -> Run<Value> {
         if ty == "IoError" && self.is_std_type(ty) {
             return self.io_case(case, given);
         }
@@ -1044,6 +1059,14 @@ impl Interp {
                 None => return unsupported(format!("the case `{ty}.{case}`")),
             },
             None => &declared.def.fields,
+        };
+        // What each of a generic type's parameters stands for, as `int?` for the `T` of a
+        // `Holder[int?]`.
+        let bound: Vec<(&str, &Type)> = match made_as {
+            Some(Type::Generic(_, args)) => {
+                declared.def.generics.iter().map(|generic| generic.name.as_str()).zip(args).collect()
+            }
+            _ => Vec::new(),
         };
         let positional: Vec<usize> = (0..fields.len())
             .filter(|at| case.is_some() || fields.get(*at).is_some_and(|field| !field.name.starts_with('_')))
@@ -1063,9 +1086,10 @@ impl Interp {
             };
             let wanted = at.and_then(|at| fields.get(at)).and_then(|field| field.ty.as_ref());
             let value = self.arg_as_value(arg)?;
-            // A field written as a `T??` holds a `T?`'s `None` in a `Some`. A type parameter's
-            // levels aren't counted, as what it stands for isn't known here.
-            let value = super::typed::held_in(value, given, wanted.map_or(0, super::typed::levels_spelled));
+            // A field written as a `T?` holds a `None` of what `T` stands for, when that's an
+            // optional, in a `Some`: a `T??` never collapses into a `T?`.
+            let wanted = wanted.map_or(0, |written| super::typed::levels_bound(written, &bound));
+            let value = super::typed::held_in(value, given, wanted);
             match at.and_then(|at| values.get_mut(at)) {
                 Some(slot) => *slot = Some(value),
                 None => return unsupported("a value no field takes"),
@@ -1102,6 +1126,36 @@ impl Interp {
             return crash(format!("this breaks the `where` rule on `{}.{broken}`", instance.ty), span);
         }
         Ok(Value::Instance(Held::new(instance)))
+    }
+
+    /// What a load says of a value read that breaks its type's `where` rule, as the
+    /// `def deserialize` the checker writes says it (fennec#2917): which field, what was read,
+    /// and what the rule asks, as "Unit.health is -1, which breaks its `where` rule `health >= 0`".
+    pub(crate) fn broken_rule_words(
+        &mut self,
+        instance: &crate::value::Instance,
+        named: &str,
+    ) -> Run<Option<String>> {
+        let Some(broken) = self.broken_rule(instance)? else { return Ok(None) };
+        let field = self
+            .program
+            .types
+            .get(instance.ty.as_str())
+            .and_then(|declared| declared.def.fields.iter().find(|field| field.name == broken));
+        let Some(field) = field else { return Ok(Some(format!("{named}.{broken} breaks its `where` rule"))) };
+        let asks = field.rule.as_ref().and_then(Expr::shown).map(|rule| format!(" `{rule}`"));
+        let asks = asks.unwrap_or_default();
+        let value = instance.fields.iter().find(|(name, _)| *name == broken).map(|(_, value)| value.clone());
+        match (fennec_check::rule_value_shown(field), value) {
+            (Some(text), Some(value)) => {
+                let quote = if text { "\"" } else { "" };
+                let shown = self.display(&value)?;
+                Ok(Some(format!(
+                    "{named}.{broken} is {quote}{shown}{quote}, which breaks its `where` rule{asks}"
+                )))
+            }
+            _ => Ok(Some(format!("{named}.{broken} breaks its `where` rule{asks}"))),
+        }
     }
 
     /// The first field whose `where` rule a struct breaks, if any.

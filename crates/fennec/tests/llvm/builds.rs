@@ -51,10 +51,8 @@ fn every_program_builds_natively() -> std::io::Result<()> {
     let dir = folder("every_program")?;
     // What each said: nothing where it's all native code, or why it isn't.
     let said = crate::executables::at_once(&programs, |worker, program| {
-        let said = fennec(
-            &["dev", "fallbacks", "--llvm", &program.to_string_lossy()],
-            &dir.join(format!("home-{worker}")),
-        )?;
+        let said =
+            fennec(&["dev", "fallbacks", &program.to_string_lossy()], &dir.join(format!("home-{worker}")))?;
         let told = String::from_utf8_lossy(&said.stdout);
         if said.status.success() && told.lines().last() == Some("everything compiles to native code") {
             return Ok(None);
@@ -101,7 +99,7 @@ fn a_huge_function_is_compiled_as_written_and_gives_the_same() -> std::io::Resul
     let source = format!(
         "def at_or_zero(items: list[int], at: int) -> int:\n    if len(items) == 0: return 0\n    return items[at % len(items)]\n\ndef long() -> int:\n    mut total = 0\n{body}    return total\n\ndef main(stdout: Stdout):\n    stdout.print(long())\n"
     );
-    for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
+    for how in [&[][..], &["--release"][..]] {
         let dir = folder("huge_function")?;
         let (program, executable) = (dir.join("huge.fen"), dir.join("huge"));
         std::fs::write(&program, &source)?;
@@ -152,7 +150,7 @@ fn a_huge_function_calling_a_generic_links_in_a_release() -> std::io::Result<()>
     let (program, executable) = (dir.join("huge.fen"), dir.join("huge"));
     std::fs::write(&program, &source)?;
     let built = crate::executables::fennec_command()
-        .args(["build", "--llvm", "--release"])
+        .args(["build", "--release"])
         .arg(&program)
         .arg("-o")
         .arg(&executable)
@@ -360,7 +358,7 @@ def main(fs: Fs, stdout: Stdout):
     )?;
     let executable = dir.join("program");
     let path = |file: &Path| file.display().to_string();
-    let built = fennec(&["build", "--llvm", &path(&program), "-o", &path(&executable)], &dir)?;
+    let built = fennec(&["build", &path(&program), "-o", &path(&executable)], &dir)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     for rules in [
         "create:1:io,write:1:nospace,write:2:nospace:1,flush:1:io,sync:1:io,sync:2:io,rename:1:io",
@@ -405,7 +403,7 @@ fn a_build_finds_llvm_s_tools_beside_fennec() -> std::io::Result<()> {
     std::fs::write(&program, "def main(stdout: Stdout):\n    stdout.print(\"built with what ships\")\n")?;
     let build = |home: &str| {
         Command::new(dir.join("fennec"))
-            .args(["build", "--llvm", &program.to_string_lossy(), "-o", &dir.join("hello").to_string_lossy()])
+            .args(["build", &program.to_string_lossy(), "-o", &dir.join("hello").to_string_lossy()])
             .env("PATH", "/usr/bin:/bin")
             .env("FENNEC_HOME", dir.join(home))
             .env_remove("FENNEC_LLVM_BIN")
@@ -422,6 +420,35 @@ fn a_build_finds_llvm_s_tools_beside_fennec() -> std::io::Result<()> {
     assert!(!without.status.success(), "it built with no tools beside it and no toolchain");
     assert!(with.status.success(), "{}", String::from_utf8_lossy(&with.stderr));
     assert_eq!(String::from_utf8_lossy(&ran.stdout), "built with what ships\n");
+    Ok(())
+}
+
+/// A `fennec` built by a toolchain rustup named uses that toolchain's tools, run from any folder.
+/// `rustc` in a folder outside the repository is the machine's default toolchain, which may have
+/// no `llvm-tools`, as CI's and a Mac's `stable` have none. Run from such a folder, with a home
+/// that remembers no tools, `fennec` found none: the nightly runs each of the tests' programs in
+/// an empty folder of its own, and the first two it ran failed so.
+#[test]
+fn a_run_from_any_folder_uses_the_tools_of_the_toolchain_fennec_was_built_with() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let dir = folder("any-folder")?;
+    let elsewhere = dir.join("elsewhere");
+    std::fs::create_dir_all(&elsewhere)?;
+    let program = dir.join("hello.fen");
+    std::fs::write(&program, "def main(stdout: Stdout):\n    stdout.print(\"found them\")\n")?;
+    let ran = Command::new(env!("CARGO_BIN_EXE_fennec"))
+        .args(["run", "--no-test", &program.to_string_lossy()])
+        .current_dir(&elsewhere)
+        .env("FENNEC_HOME", dir.join("home"))
+        .env("FENNEC_NO_DAEMON", "1")
+        .env_remove("RUSTUP_TOOLCHAIN")
+        .env_remove("FENNEC_LLVM_BIN")
+        .output_before(FENNEC_DEADLINE)?;
+    std::fs::remove_dir_all(&dir)?;
+    let said = (String::from_utf8_lossy(&ran.stdout), String::from_utf8_lossy(&ran.stderr));
+    assert_eq!((said.0.as_ref(), said.1.as_ref(), ran.status.code()), ("found them\n", "", Some(0)));
     Ok(())
 }
 
@@ -450,7 +477,6 @@ fn release_bitcode_from_another_build_is_refused_before_the_store() -> std::io::
         Command::new(&fennec_here)
             .args([
                 "build",
-                "--llvm",
                 "--release",
                 &program.to_string_lossy(),
                 "-o",
@@ -575,6 +601,11 @@ fn an_unchanged_build_takes_its_program_from_the_store() -> std::io::Result<()> 
     let (again, same) = build(&["build", "main.fen", "-o", "built"])?;
     assert!(first.contains("compiled 1 of 1"), "{first}");
     assert!(again.contains("compiled 0 of 1") && again.contains("linked in 0 ms"), "{again}");
+    // Said in words, as "compiled 0 of 1" alone reads as if nothing was built.
+    assert!(
+        again.contains("(nothing changed since an earlier build, so its program was used again)"),
+        "{again}"
+    );
     assert_eq!(program, same, "the program from the store is the one built");
     let ran = Command::new(dir.join("built")).output()?;
     assert_eq!(String::from_utf8_lossy(&ran.stdout), "stored\n");
@@ -598,9 +629,71 @@ fn a_release_build_optimized_as_a_whole_matches_what_was_pinned() -> std::io::Re
         return Ok(());
     }
     let source = "struct Point:\n    x: int\n    y: int\n\n    def moved(self, by: int) -> Point:\n        return Point(x=self.x + by, y=self.y - by)\n\ndef count_up(limit: int) -> Iterator[int]:\n    mut at = 0\n    while at < limit:\n        yield at\n        at += 1\n\ndef main(stdout: Stdout):\n    mut points = [Point(x=i, y=i * 2) for i in range(5)]\n    mut seen: dict[str, int] = {}\n    for point in points:\n        moved = point.moved(3)\n        seen[f\"{moved.x}\"] = moved.y\n    stdout.print(len(seen), sum(n for n in count_up(10)), points[4].moved(1).y)\n    stdout.print([1, 2][5])\n";
-    let (ours, wanted) = both_built("release", source, &["--llvm", "--release"])?;
+    let (ours, wanted) = both_built("release", source, &["--release"])?;
     assert_eq!((ours.0, ours.2), (wanted.0, wanted.2));
     assert_eq!(ours.1.lines().next(), wanted.1.lines().next());
+    Ok(())
+}
+
+/// A release program leaves its symbols out, and `--symbols` keeps them, for a profiler or a
+/// debugger to name its functions with. Either way a failure, and the calls it came through, says
+/// the same: each is named from the program's own table of where in its source each call is, not
+/// from a symbol. The two builds are kept apart, and `--symbols` is for a release only.
+#[test]
+fn a_release_leaves_its_symbols_out_and_fails_saying_the_same() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let dir = folder("release_symbols")?;
+    let source = "def pick(items: list[int], at: int) -> int:\n    return items[at]\n\ndef deeper(at: int) -> int:\n    return pick([1, 2, 3], at)\n\ndef main(stdout: Stdout):\n    stdout.print(deeper(1))\n    stdout.print(deeper(7))\n";
+    std::fs::write(dir.join("main.fen"), source)?;
+    let home = dir.join("home");
+    let mut ran = Vec::new();
+    for (how, name) in [(&["--release"][..], "stripped"), (&["--release", "--symbols"][..], "kept")] {
+        let built = crate::executables::fennec_command()
+            .arg("build")
+            .args(how)
+            .args(["main.fen", "-o", name])
+            .current_dir(&dir)
+            .env("FENNEC_HOME", &home)
+            .output_before(FENNEC_DEADLINE)?;
+        assert!(built.status.success(), "{how:?}: {}", String::from_utf8_lossy(&built.stderr));
+        let output = Command::new(dir.join(name)).output_within()?;
+        let said = (String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+        ran.push((output.status.code(), said.0.into_owned(), said.1.into_owned()));
+    }
+    let (stripped, kept) = (&ran[0], &ran[1]);
+    assert_eq!(stripped, kept, "a release says what one with its symbols does");
+    assert_eq!(stripped.1, "2\n");
+    assert!(
+        stripped.2.contains("main.fen:2:12") && stripped.2.contains("called from `main`"),
+        "{}",
+        stripped.2
+    );
+    // Where there's an `nm` to read them, the runtime's symbols are in the one that kept them, and
+    // not in the other. A sanitizer build keeps them both ways, as its runtime reads them.
+    if !cfg!(windows) {
+        let runtime_symbols = |name: &str| -> std::io::Result<Option<usize>> {
+            let Ok(listed) = Command::new("nm").arg(dir.join(name)).output() else { return Ok(None) };
+            Ok(Some(String::from_utf8_lossy(&listed.stdout).matches("fennec_rt").count()))
+        };
+        let sanitized = std::env::var_os("FENNEC_SANITIZE").is_some_and(|sanitizer| !sanitizer.is_empty());
+        if let (Some(stripped), Some(kept)) = (runtime_symbols("stripped")?, runtime_symbols("kept")?) {
+            if sanitized {
+                assert!(stripped > 100, "a sanitizer's release keeps the runtime's symbols: {stripped}");
+            } else {
+                assert_eq!(stripped, 0, "a release leaves the runtime's symbols out");
+            }
+            assert!(kept > 100, "`--symbols` keeps the runtime's symbols: {kept}");
+        }
+    }
+    let dev = fennec(&["build", "--symbols", "main.fen"], &home)?;
+    std::fs::remove_dir_all(&dir)?;
+    assert!(!dev.status.success());
+    assert_eq!(
+        String::from_utf8_lossy(&dev.stderr),
+        "error: `--symbols` keeps a release build's symbols, as `fennec build --release --symbols`: a dev build keeps them already\n"
+    );
     Ok(())
 }
 
@@ -683,14 +776,14 @@ fn an_edit_recompiles_only_the_function_it_touches() -> std::io::Result<()> {
     // why it couldn't read or keep something.
     let build = |text: String| -> std::io::Result<String> {
         std::fs::write(&program, text)?;
-        let built = fennec(&["build", "--llvm", &path, "-o", &out], &dir)?;
+        let built = fennec(&["build", &path, "-o", &out], &dir)?;
         assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
         Ok(format!("{}{}", String::from_utf8_lossy(&built.stdout), String::from_utf8_lossy(&built.stderr)))
     };
     let said = build(source(""))?;
     assert!(said.contains("compiled 3 of 3"), "{said}");
     let said = build(source("## nothing here\n\n"))?;
-    assert!(said.contains("compiled 0 of 3"), "{said}");
+    assert!(said.contains("compiled 0 of 3") && said.contains("changed since an earlier build"), "{said}");
     let said = build(source("").replace("n * 33", "n * 34"))?;
     assert!(said.contains("compiled 1 of 3"), "{said}");
     std::fs::remove_dir_all(&dir)
@@ -715,7 +808,7 @@ fn the_cache_is_used_where_no_file_can_be_made_in_the_temp_folder() -> std::io::
         (program.to_string_lossy().into_owned(), dir.join("no_temp").to_string_lossy().into_owned());
     let build = || -> std::io::Result<String> {
         let built = crate::executables::fennec_command_with_empty_store()
-            .args(["build", "--llvm", &path, "-o", &out])
+            .args(["build", &path, "-o", &out])
             .env("FENNEC_HOME", &dir)
             .env("TMPDIR", dir.join("not-there"))
             .output_before(FENNEC_DEADLINE)?;
@@ -753,7 +846,7 @@ fn a_line_added_above_a_kit_s_files_compiles_nothing_again() -> std::io::Result<
     let build = |main: &str, work: &str| -> std::io::Result<(usize, String)> {
         std::fs::write(dir.join("src/main.fen"), main)?;
         std::fs::write(dir.join("src/work.fen"), work)?;
-        let built = fennec(&["build", "--llvm", &kit, "-o", &out], &dir)?;
+        let built = fennec(&["build", &kit, "-o", &out], &dir)?;
         let said =
             format!("{}{}", String::from_utf8_lossy(&built.stdout), String::from_utf8_lossy(&built.stderr));
         assert!(built.status.success(), "{said}");
@@ -828,7 +921,7 @@ fn a_constant_is_worked_out_once() -> std::io::Result<()> {
     let program = dir.join("once.fen");
     std::fs::write(&program, source)?;
     let (program, executable) = (program.to_string_lossy().into_owned(), dir.join("once"));
-    let built = fennec(&["build", "--llvm", &program, "-o", &executable.to_string_lossy()], &dir)?;
+    let built = fennec(&["build", &program, "-o", &executable.to_string_lossy()], &dir)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let ours = outcome(&Command::new(&executable).output_within()?);
     std::fs::remove_dir_all(&dir)?;
@@ -877,7 +970,7 @@ test \"a failure comes back as its case\"(net: Net):
     let ran = fennec(&["test", "--all", "--verbose", &path], &dir)?;
     let said = String::from_utf8_lossy(&ran.stderr);
     assert!(ran.status.success(), "{said}");
-    assert!(said.contains("4 of 4 tests ran through LLVM"), "{said}");
+    assert!(!said.contains("LLVM can't build"), "{said}");
     std::fs::remove_dir_all(&dir)?;
     Ok(())
 }
@@ -912,7 +1005,7 @@ test \"this one goes too far\" for value: int:
     let ran = fennec(&["test", "--all", "--verbose", &path], &dir)?;
     let (out, said) = (String::from_utf8_lossy(&ran.stdout), String::from_utf8_lossy(&ran.stderr));
     assert!(!ran.status.success(), "{said}");
-    assert!(said.contains("3 of 3 tests ran through LLVM"), "{said}");
+    assert!(!said.contains("LLVM can't build"), "{said}");
     assert!(out.contains("ints stay small (100 inputs)"), "{out}");
     assert!(said.contains("it failed for value = 500"), "{said}");
     assert!(!said.contains("through LLVM and passes"), "{said}");

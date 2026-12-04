@@ -81,26 +81,10 @@ impl FnCx<'_> {
             {
                 self.array_literal(items, &item, size, expr.span)
             }
-            // `[array[int, 3](), [1, 2, 3]]` where a list of arrays goes: each item is written
-            // where an array goes, so a list literal among them is one.
-            ExprKind::List(items)
-                if let Type::List(item) = self.checker.settled(expected).without_none()
-                    && self.checker.settled(&item).without_none().kind() == "array" =>
+            ExprKind::List(_) | ExprKind::Dict(_)
+                if let Some(ty) = self.items_where_they_go(expr, expected) =>
             {
-                for each in items {
-                    self.item_as(each, &item);
-                }
-                Type::List(item)
-            }
-            ExprKind::Dict(pairs)
-                if let Type::Dict(key, value) = self.checker.settled(expected).without_none()
-                    && self.checker.settled(&value).without_none().kind() == "array" =>
-            {
-                for (each_key, each_value) in pairs {
-                    self.item_as(each_key, &key);
-                    self.item_as(each_value, &value);
-                }
-                Type::Dict(key, value)
+                ty
             }
             ExprKind::List(_) => {
                 let ty = self.expr_kind(expr);
@@ -155,7 +139,8 @@ impl FnCx<'_> {
     }
 
     /// A number literal written where a sized number goes takes that size, checked to fit:
-    /// `pixel: u8 = 255`, `speed: f32 = 1.5`. `None` for anything else.
+    /// `pixel: u8 = 255`, `speed: f32 = 1.5`, and so do sums of them (`sized_literal_sum`).
+    /// `None` for anything else.
     fn sized_literal(&mut self, expr: &Expr, expected: &Type) -> Option<Type> {
         let Type::Sized(num) = self.checker.settled(expected).without_none() else { return None };
         let (negated, value) = match &expr.kind {
@@ -173,18 +158,42 @@ impl FnCx<'_> {
                 }
             }
             (ExprKind::Float(written), None) => {
-                if written.is_finite() && written.abs() > f64::from(f32::MAX) {
+                if crate::types::past_f32(*written) {
                     let message = format!("{written} is too big for an f32");
                     let help = "an f32 holds up to about 3.4e38; use `float` for more";
                     self.error(Diagnostic::new(message, expr.span).with_help(help));
                 }
             }
-            _ => return None,
+            _ => return self.sized_literal_sum(expr, expected),
         }
         if negated && let ExprKind::Unary { expr: inner, .. } = &expr.kind {
             self.record(inner.span, &ty);
         }
         Some(ty)
+    }
+
+    /// Numbers written out joined by arithmetic, as `16.0 / 9.0` or `-(2 + 3) * 4`, where a sized
+    /// number goes: each number takes that size, as one written alone does, so it's worked out in
+    /// that size, as `small / 9.0` is. Each has to be one that takes it alone, a float for an `f32`
+    /// and a whole number for the others, so `16.0 / 9` is still a `float`, refused as one.
+    fn sized_literal_sum(&mut self, expr: &Expr, expected: &Type) -> Option<Type> {
+        let sized @ Type::Sized(num) = self.checker.settled(expected).without_none() else { return None };
+        if !literal_sum(expr, num.is_float()) {
+            return None;
+        }
+        match &expr.kind {
+            ExprKind::Binary { op, lhs, rhs } => {
+                let left = self.expr_as(lhs, &sized);
+                let right = self.expr_as(rhs, &sized);
+                Some(self.binary(*op, &left, &right, expr.span, (lhs.span, rhs.span)))
+            }
+            // `-(2 + 3)`: what's negated is checked first, as that size.
+            ExprKind::Unary { op, expr: inner } => {
+                self.expecting = Some(sized);
+                Some(self.unary(*op, inner, expr.span))
+            }
+            _ => None,
+        }
     }
 
     /// The two sides of an operator. A number literal on one side, opposite a sized number,
@@ -427,6 +436,55 @@ impl FnCx<'_> {
     }
 
     /// One item of a literal where `item` is expected, reporting one that doesn't fit.
+    /// A list or dict literal where one of arrays or of functions goes: each item is written where
+    /// its own type goes. So `[array[int, 3](), [1, 2, 3]]` makes the list literal among them an
+    /// array, and in `[doubled, tripled]` functions of one function type join, and an arrow among
+    /// them takes its parameters' types from it. `None` for any other literal, or another type.
+    fn items_where_they_go(&mut self, expr: &Expr, expected: &Type) -> Option<Type> {
+        // Whether items go where a function type goes, or where an array does.
+        let functions = |cx: &mut Self, ty: &Type| match cx.checker.settled(ty) {
+            Type::Arrow(..) => Some(true),
+            ty if ty.without_none().kind() == "array" => Some(false),
+            _ => None,
+        };
+        match (&expr.kind, self.checker.settled(expected).without_none()) {
+            (ExprKind::List(items), Type::List(item)) => {
+                let functions = functions(self, &item)?;
+                for each in items {
+                    self.item_where_it_goes(each, &item, functions);
+                }
+                Some(Type::List(item))
+            }
+            (ExprKind::Dict(pairs), Type::Dict(key, value)) => {
+                let functions = functions(self, &value)?;
+                for (each_key, each_value) in pairs {
+                    self.item_as(each_key, &key);
+                    self.item_where_it_goes(each_value, &value, functions);
+                }
+                Some(Type::Dict(key, value))
+            }
+            _ => None,
+        }
+    }
+
+    fn item_where_it_goes(&mut self, each: &Expr, item: &Type, function: bool) {
+        if function {
+            self.function_item(each, item);
+        } else {
+            self.item_as(each, item);
+        }
+    }
+
+    /// An item where a function type goes, as in a `list[(int) -> int]`: a function that takes or
+    /// gives back something else, or has type parameters or a `ref` parameter, is said not to fit,
+    /// with what it has to take and give back.
+    fn function_item(&mut self, each: &Expr, item: &Type) {
+        let got = self.expr_as(each, item);
+        if !self.checker.fits(item, &got) {
+            self.error(crate::messages::mismatch("an item here", item, &got, each.span));
+        }
+    }
+
     fn item_as(&mut self, each: &Expr, item: &Type) {
         let got = self.expr_as(each, item);
         if !self.checker.fits(item, &got) {
@@ -499,14 +557,42 @@ pub(crate) fn leading_dot(expr: &Expr) -> bool {
     }
 }
 
-/// Whether this is a number written out, or one negated: what takes a size from where it goes.
+/// Whether this is numbers written out, all floats or all whole numbers as `floats` says, joined
+/// by arithmetic and maybe negated, as `16.0 / 9.0`: one sum of them at least, since a number
+/// alone is `number_literal`'s.
+fn literal_sum(expr: &Expr, floats: bool) -> bool {
+    use fennec_syntax::BinOp::{Add, Div, FloorDiv, Mod, Mul, Pow, Sub};
+    let part = |expr: &Expr| {
+        let written = match &expr.kind {
+            ExprKind::Unary { op: fennec_syntax::UnaryOp::Neg, expr: inner } => &inner.kind,
+            kind => kind,
+        };
+        match written {
+            ExprKind::Float(_) => floats,
+            ExprKind::Int(_) => !floats,
+            _ => literal_sum(expr, floats),
+        }
+    };
+    match &expr.kind {
+        ExprKind::Binary { op: Add | Sub | Mul | Div | FloorDiv | Mod | Pow, lhs, rhs } => {
+            part(lhs) && part(rhs)
+        }
+        ExprKind::Unary { op: fennec_syntax::UnaryOp::Neg, expr: inner } => literal_sum(inner, floats),
+        _ => false,
+    }
+}
+
+/// Whether this is a number written out, or one negated, or numbers written out joined by
+/// arithmetic, all floats or all whole numbers: what takes a size from where it goes.
 pub(crate) fn number_literal(expr: &Expr) -> bool {
     match &expr.kind {
         ExprKind::Int(_) | ExprKind::Float(_) => true,
-        ExprKind::Unary { op: fennec_syntax::UnaryOp::Neg, expr: inner } => {
-            matches!(inner.kind, ExprKind::Int(_) | ExprKind::Float(_))
+        ExprKind::Unary { op: fennec_syntax::UnaryOp::Neg, expr: inner }
+            if matches!(inner.kind, ExprKind::Int(_) | ExprKind::Float(_)) =>
+        {
+            true
         }
-        _ => false,
+        _ => literal_sum(expr, true) || literal_sum(expr, false),
     }
 }
 

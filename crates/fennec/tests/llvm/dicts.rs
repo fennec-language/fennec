@@ -340,7 +340,7 @@ fn a_put_after_a_lookup_reuses_it_only_for_the_same_key_and_dict() -> std::io::R
     if !ready() {
         return Ok(());
     }
-    for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
+    for how in [&[][..], &["--release"][..]] {
         let dir = folder("lock_one_lookup")?;
         let (program, executable) = (dir.join("one.fen"), dir.join("one"));
         std::fs::write(&program, include_str!("../fixtures/lock_one_lookup.fen"))?;
@@ -375,7 +375,7 @@ fn a_put_after_the_dict_grew_writes_where_the_dict_is_now() -> std::io::Result<(
     if !ready() {
         return Ok(());
     }
-    for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
+    for how in [&[][..], &["--release"][..]] {
         let dir = folder("lock_put_after_growth")?;
         let (program, executable) = (dir.join("grown.fen"), dir.join("grown"));
         std::fs::write(&program, include_str!("../fixtures/lock_put_after_growth.fen"))?;
@@ -454,7 +454,7 @@ def main(stdout: Stdout):
     stdout.print(given(2, ref outside), outside[0])
     return
 ";
-    for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
+    for how in [&[][..], &["--release"][..]] {
         let dir = folder("dict_alone")?;
         let (program, executable) = (dir.join("alone.fen"), dir.join("alone"));
         std::fs::write(&program, source)?;
@@ -592,6 +592,49 @@ def main(stdout: Stdout):
     )
 }
 
+/// `scores.get(team).get(player) else 0`, the tour's chain: a `dict.get` called on what may be
+/// missing gives an optional of its own, and the chain's `None` and its own are one. It checked,
+/// and stopped the build: "`dict.get` gives a Int" (#2913). Here an int, a text in a block, three
+/// deep, after a field, and in a loop, with what the reference evaluator prints and nothing left.
+#[test]
+fn a_dict_get_at_the_end_of_a_chain_through_something_missing_gives_what_it_holds() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let (name, source) = ("dict_get_chained", DICT_GET_CHAINED);
+    let wanted =
+        "3 0\n0 0\na captain long enough to need a block of its own ?\nnone\n7 -1\nscout -\n-\n415\n";
+    prints_in_both_builds(name, source, wanted)?;
+    assert!(counts_of(name, source)?.ends_with(" live 0"), "{name}");
+    Ok(())
+}
+
+const DICT_GET_CHAINED: &str = r#"struct Unit:
+    name: str
+    tags: dict[str, str]
+
+def score_of(scores: dict[str, dict[str, int]], team: str, player: str) -> int:
+    return scores.get(team).get(player) else 0
+
+def main(stdout: Stdout):
+    scores = {"red": {"ash": 12, "vex": 3}, "blue": {}}
+    stdout.print(score_of(scores, team="red", player="vex"), score_of(scores, team="red", player="kai"))
+    stdout.print(score_of(scores, team="blue", player="vex"), score_of(scores, team="green", player="vex"))
+    titles = {"red": {"ash": "a captain long enough to need a block of its own"}}
+    stdout.print(titles.get("red").get("ash") else "?", titles.get("red").get("vex") else "?")
+    stdout.print(titles.get("gold").get("ash") else "none")
+    deep = {"a": {"b": {"c": 7}}}
+    stdout.print(deep.get("a").get("b").get("c") else -1, deep.get("a").get("x").get("c") else -1)
+    units = {1: Unit(name="ash", tags={"role": "scout"})}
+    stdout.print(units.get(1).tags.get("role") else "-", units.get(1).tags.get("rank") else "-")
+    stdout.print(units.get(2).tags.get("role") else "-")
+    mut total = 0
+    for team in ["red", "blue", "green"]:
+        for player in ["ash", "vex"]:
+            total += scores.get(team).get(player) else 100
+    stdout.print(total)
+"#;
+
 /// Int keys made so a dict's fast hash, under seed 0, puts them all in the first slot: its top bits
 /// differ and the low 22 are zero, undoing the hash's last two steps.
 fn keys_that_all_collide(count: u64) -> String {
@@ -639,6 +682,72 @@ def main(stdout: Stdout, stdin: Stdin):
         .output_given(keys_that_all_collide(300_000).as_bytes(), std::time::Duration::from_secs(50))?;
     assert_eq!(String::from_utf8_lossy(&run.stderr), "");
     assert_eq!(String::from_utf8_lossy(&run.stdout), "300000 44999850000 True False\n");
+    Ok(())
+}
+
+/// Keys holding sets spread over a dict's table, as a set hashes by what it holds. Before, every set
+/// of one length had one hash, in the fast hash and the strong one alike, so 16,000 keys each
+/// holding a set of one int took 47 seconds to add, and this many minutes.
+#[test]
+fn keys_holding_sets_dont_slow_a_dict_down() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let dir = folder("keys_holding_sets")?;
+    let program = dir.join("holding_sets.fen");
+    std::fs::write(
+        &program,
+        r"def main(stdout: Stdout):
+    mut seen: dict[tuple[set[int], int], int] = {}
+    for number in range(60000):
+        seen[({number}, 0)] = number
+    stdout.print(len(seen), seen[({59999}, 0)], ({60000}, 0) in seen)
+",
+    )?;
+    let run = crate::executables::fennec_command()
+        .arg("run")
+        .arg(&program)
+        .output_given(b"", std::time::Duration::from_secs(50))?;
+    assert_eq!(String::from_utf8_lossy(&run.stderr), "");
+    assert_eq!(String::from_utf8_lossy(&run.stdout), "60000 59999 False\n");
+    Ok(())
+}
+
+/// A recorded run hashes with a fixed seed, but its keys made to collide under it go to the strong
+/// hash, whose key is random in the recording and in the replay alike. Keys go in the order they
+/// were added whatever they hash to, so the replay prints what the recording did.
+#[test]
+fn keys_made_to_collide_replay_as_they_ran_with_the_strong_hashs_key_random() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let dir = folder("colliding_replayed")?;
+    let program = dir.join("colliding.fen");
+    std::fs::write(
+        &program,
+        r#"def main(stdout: Stdout, stdin: Stdin):
+    mut seen: dict[int, int] = {}
+    mut order = 0
+    for line in stdin.lines():
+        seen[int.parse(line).expect("a number")] = order
+        order += 1
+    stdout.print(len(seen), sum(seen.values()))
+    stdout.print([key for key in seen][:5])
+    stdout.print([seen[key] for key in seen][-5:])
+"#,
+    )?;
+    let log = dir.join("colliding.log");
+    let recorded = crate::executables::fennec_command()
+        .args(["run", "--no-test", "--record", &log.to_string_lossy()])
+        .arg(&program)
+        .output_given(keys_that_all_collide(20_000).as_bytes(), std::time::Duration::from_secs(50))?;
+    assert!(recorded.status.success(), "{}", String::from_utf8_lossy(&recorded.stderr));
+    let printed = String::from_utf8_lossy(&recorded.stdout).into_owned();
+    assert!(printed.starts_with("20000 199990000\n"), "{printed}");
+    let replayed =
+        crate::executables::fennec_command().args(["replay", &log.to_string_lossy()]).output_within()?;
+    assert!(replayed.status.success(), "{}", String::from_utf8_lossy(&replayed.stderr));
+    assert_eq!(String::from_utf8_lossy(&replayed.stdout), printed);
     Ok(())
 }
 
@@ -726,7 +835,7 @@ def main(stdout: Stdout):
     stdout.print(len(seen), len(kept), len(named), total, seen[first], seen[last], kept.get(last) else -1)
     stdout.print(order[0], order[1], order[4999], named[Cell(x=3 % 71, y=3 // 71)])
 "#;
-    for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
+    for how in [&[][..], &["--release"][..]] {
         let (out, err, code) = both_built_unpinned("struct_keys_native", source, how)?;
         assert_eq!(
             (out.as_str(), code),
@@ -747,7 +856,7 @@ fn a_dict_items_field_changed_through_a_copy_leaves_the_other_dict_be() -> std::
     if !ready() {
         return Ok(());
     }
-    for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
+    for how in [&[][..], &["--release"][..]] {
         let (out, err, code) = both_built_unpinned("dict_item_through_copy", DICT_ITEM_THROUGH_COPY, how)?;
         assert_eq!(
             (out.as_str(), code),
@@ -982,6 +1091,46 @@ fn sets_and_dicts_of_u64s_and_f32s() -> std::io::Result<()> {
         "2 True {9223372036854775813, 1}\ntop {9223372036854775813: \"top\", 1: \"one\"}\n{\"a\": 0.1, \"b\": 0.5} 0.1\n{0.1} True False\n{0.1: 9223372036854775813}\n",
     )
 }
+
+/// Dicts and sets keyed by `bool`, which is a key word of its own, shown `True` and `False`: set,
+/// read, grown, popped, compared, walked, with values of every kind of word, a `Counter` of them,
+/// and a comprehension. Each checked, and stopped the build: "it uses a Dict(Bool, Int)" (#2922).
+/// It prints what the reference evaluator prints, with nothing left.
+#[test]
+fn dicts_and_sets_keyed_by_bools() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let (name, source) = ("bool_keys", BOOL_KEYS);
+    let wanted = "{True: 11, False: 2} 11 2 True 2\n[True, False] [11, 2] [(True, 11), (False, 2)]\nTrue 11\nFalse 2\n11 {False: 2}\n{False: \"no, and long enough to need a block of its own\", True: \"yes\"} True\n{True} False 1\nCounter({True: 2, False: 1}) 2 2\n{True: 4, False: 3}\n";
+    prints_in_both_builds(name, source, wanted)?;
+    assert!(counts_of(name, source)?.ends_with(" live 0"), "{name}");
+    Ok(())
+}
+
+const BOOL_KEYS: &str = r#"from std.collections import Counter
+
+def main(stdout: Stdout):
+    mut seen = {True: 1}
+    seen[False] = 2
+    seen[True] += 10
+    stdout.print(seen, seen[True], seen.get(False) else 0, True in seen, len(seen))
+    stdout.print(seen.keys(), seen.values(), seen.items())
+    for flag, count in seen.items():
+        stdout.print(flag, count)
+    stdout.print(seen.pop(True), seen)
+    mut names: dict[bool, str] = {}
+    names[False] = "no, and long enough to need a block of its own"
+    names[True] = "yes"
+    stdout.print(names, names == {True: "yes", False: "no, and long enough to need a block of its own"})
+    mut flags = {True, False, True}
+    flags.discard(False)
+    stdout.print(flags, False in flags, len(flags))
+    counted = Counter.of([True, False, True])
+    stdout.print(counted, counted[True], len(counted))
+    by_parity = {n % 2 == 0: n for n in range(5)}
+    stdout.print(by_parity)
+"#;
 
 /// Dicts whose values are plain structs and enums, or `Id`s, with what's done to them.
 #[test]
@@ -1250,7 +1399,7 @@ fn float_keys_hash_as_decided() -> std::io::Result<()> {
     let program = dir.join("keys.fen");
     std::fs::write(&program, source)?;
     let (program, executable) = (program.to_string_lossy().into_owned(), dir.join("keys"));
-    let built = fennec(&["build", "--llvm", &program, "-o", &executable.to_string_lossy()], &dir)?;
+    let built = fennec(&["build", &program, "-o", &executable.to_string_lossy()], &dir)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let ran = outcome(&Command::new(&executable).output_within()?);
     std::fs::remove_dir_all(&dir)?;
@@ -1333,7 +1482,7 @@ fn an_item_copied_out_and_put_back_means_a_copy() -> std::io::Result<()> {
     }
     let dir = folder("copied_out_put_back")?;
     std::fs::write(dir.join("copied_out_put_back.fen"), COPIED_OUT_PUT_BACK)?;
-    for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
+    for how in [&[][..], &["--release"][..]] {
         let (printed, counts) = printed_and_counts(&dir, "copied_out_put_back", how)?;
         assert_eq!(
             printed, "(988, 213) 790\n(950, 190) 190\nrefused too much\n(988, 213)\ncrashed\n(988, 213)\n",
@@ -1365,7 +1514,7 @@ fn an_item_put_back_twice_from_one_read_looks_it_up_each_time() -> std::io::Resu
     prints_in_both_builds("put_back_loops", loops, include_str!("../fixtures/put_back_loops.out"))?;
     assert!(counts_of("put_back_loops_counts", loops)?.ends_with(" live 0"));
     let removed = "from std.collections import Id, Table\n\nstruct Unit:\n    health: int\n\ndef twice(ref units: Table[Unit], id: Id[Unit]):\n    mut unit = units[id]\n    unit.health -= 1\n    mut turn = 0\n    while True:\n        units[id] = unit\n        turn += 1\n        if turn == 2:\n            break\n        _ = units.remove(id)\n    return\n\ndef main(stdout: Stdout):\n    mut units = Table[Unit]()\n    id = units.add(Unit(health=5))\n    twice(ref units, id)\n    stdout.print(\"not reached\")\n";
-    for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
+    for how in [&[][..], &["--release"][..]] {
         let dir = folder("put_back_twice_removed")?;
         let (at, executable) = (dir.join("twice.fen"), dir.join("twice"));
         std::fs::write(&at, removed)?;
@@ -1493,7 +1642,7 @@ fn a_dict_value_copied_out_and_put_back_means_a_copy() -> std::io::Result<()> {
     }
     let dir = folder("dict_value_put_back")?;
     std::fs::write(dir.join("dict_value_put_back.fen"), DICT_VALUE_PUT_BACK)?;
-    for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
+    for how in [&[][..], &["--release"][..]] {
         let (printed, counts) = printed_and_counts(&dir, "dict_value_put_back", how)?;
         assert_eq!(printed, "301 3 302 305 301 44851\n1 2 5 1\nrefused no\n1\n", "{how:?}");
         assert!(count(&counts, "copies") < Some(20) && counts.ends_with(" live 0"), "{how:?}: {counts}");
@@ -1681,7 +1830,7 @@ fn a_dicts_views_are_walked_where_they_are() -> std::io::Result<()> {
     let dir = folder("dict_views_walked")?;
     std::fs::write(dir.join("dict_views_walked.fen"), DICT_VIEWS_WALKED)?;
     std::fs::write(dir.join("dict_in_items.fen"), DICT_IN_ITEMS)?;
-    for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
+    for how in [&[][..], &["--release"][..]] {
         let (printed, counts) = printed_and_counts(&dir, "dict_views_walked", how)?;
         assert_eq!(printed, DICT_VIEWS_PRINT, "{how:?}");
         assert!(count(&counts, "allocations") < Some(60) && counts.ends_with(" live 0"), "{how:?}: {counts}");
@@ -1772,7 +1921,7 @@ fn an_item_put_back_by_a_key_that_moved_is_a_copy() -> std::io::Result<()> {
     }
     let dir = folder("put_back_moved_key")?;
     std::fs::write(dir.join("put_back_moved_key.fen"), PUT_BACK_MOVED_KEY)?;
-    for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
+    for how in [&[][..], &["--release"][..]] {
         let (printed, counts) = printed_and_counts(&dir, "put_back_moved_key", how)?;
         assert_eq!(printed, PUT_BACK_MOVED_KEY_PRINT, "{how:?}");
         assert!(counts.ends_with(" live 0"), "{how:?}: {counts}");
@@ -1925,7 +2074,7 @@ fn a_slice_of_a_short_line_as_a_key_makes_no_block_of_its_own() -> std::io::Resu
     }
     let dir = folder("inline_slice_keys")?;
     std::fs::write(dir.join("inline_slice_keys.fen"), INLINE_SLICE_KEYS)?;
-    for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
+    for how in [&[][..], &["--release"][..]] {
         let (printed, counts) = printed_and_counts(&dir, "inline_slice_keys", how)?;
         assert_eq!(printed, "3000 3000 3000 v2999\n", "{how:?}");
         let made = counts.split(' ').skip_while(|word| *word != "allocations").nth(1);
@@ -1986,7 +2135,7 @@ fn a_slice_as_a_key_works_for_every_kind_of_value() -> std::io::Result<()> {
             String::from_utf8_lossy(&run.stderr).into_owned(),
         ))
     };
-    for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
+    for how in [&[][..], &["--release"][..]] {
         let (sliced, counts) = ran("sliced", SLICED_KEYS, how)?;
         let (made, _) = ran("made", MADE_KEYS, how)?;
         assert_eq!(sliced, made, "{how:?}");
@@ -2108,7 +2257,7 @@ fn a_struct_copied_out_of_a_dict_owns_what_it_holds() -> std::io::Result<()> {
     let program = dir.join("struct_values_owned.fen");
     std::fs::write(&program, STRUCT_VALUES_OWNED)?;
     let executable = dir.join("struct_values_owned");
-    for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
+    for how in [&[][..], &["--release"][..]] {
         let mut args = vec!["build"];
         args.extend_from_slice(how);
         let (source, output) =
@@ -2261,7 +2410,7 @@ def main(stdout: Stdout):
     let program = dir.join("keys_holding_strings.fen");
     std::fs::write(&program, source)?;
     let (program, output) = (program.to_string_lossy().into_owned(), dir.join("out"));
-    let built = fennec(&["build", "--llvm", &program, "-o", &output.to_string_lossy()], &dir)?;
+    let built = fennec(&["build", &program, "-o", &output.to_string_lossy()], &dir)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let ran = Command::new(&output).output_within()?;
     assert!(ran.status.success());

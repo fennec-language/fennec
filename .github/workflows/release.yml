@@ -2,7 +2,7 @@ name: Release
 
 # Pushing a tag like v0.1.0 builds `fennec` and the launcher for each platform, attests where each
 # archive came from, and publishes them with checksums as a GitHub release. A pull request that changes
-# what goes in an archive builds them too, and tries each one with no toolchain around, but only
+# how a release is made builds them too, and tries each one with no toolchain around, but only
 # a tag publishes. Each night, and when it's started by hand, it also installs each archive
 # through the launcher and uses it for everything a person would, so a release can't quietly
 # stop working between tags. Started by hand on a tag that's been signed, it puts the launcher up
@@ -10,6 +10,12 @@ name: Release
 on:
   push:
     tags: ["v*"]
+  # Only for a change to how a release is made: this workflow, the scripts and pins it builds with,
+  # the install scripts, what an archive is tried with, and the notices it carries. A change to the
+  # compiler, the runtimes, the launcher or a dependency waits for the night's run on main, and CI's
+  # `static` job builds for release on Linux, musl and all, on each push to main. Every pull request
+  # touching the runtime or `Cargo.lock` used to build here too: 17 jobs each, four of them on
+  # macOS, so on 2026-12-03 main's own CI jobs waited behind them for a runner for over an hour.
   pull_request:
     paths:
       - .github/workflows/release.yml
@@ -29,25 +35,12 @@ on:
       - site/public/install.ps1
       - .github/programs/kits/**
       - .github/programs/told.fen
-      - crates/fennec/src/aot.rs
-      - crates/llvm/src/build.rs
-      # What the archives hold and how they're named: the toolchain Rust's LLVM tools, libLLVM and
-      # notices come from, the version and every dependency, the runtimes built for musl and for
-      # release builds, the launcher and the manifest it reads, and the notices beside them.
       - rust-toolchain.toml
-      - Cargo.toml
-      - Cargo.lock
-      - crates/runtime/**
-      - crates/rt/**
-      - crates/parked/**
-      - crates/launcher/**
       - crates/dist/**
       - licenses/**
-      - README.md
       - LICENSE-MIT
       - LICENSE-APACHE
       - RUNTIME-LIBRARY-EXCEPTION
-      # What the archive is tried with.
       - examples/hello.*
       - examples/parallel_loops.*
   workflow_dispatch:
@@ -57,6 +50,12 @@ on:
 
 permissions:
   contents: read
+
+# A newer push to the same pull request cancels its older run. A tag, a night and a run by hand
+# each get a group of their own, so none of them is ever cancelled or dropped.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   # A night whose commit a release run already passed on, which is most nights main didn't move,
@@ -348,10 +347,11 @@ jobs:
         run: .github/scripts/release-dry-run.sh archive/fennec-v* archive/fennec-launcher-v* ${{ matrix.target }}
 
   # A newcomer's first hour, as the site and the guide tell it: the front page's install box for the
-  # platform, word for word, then `fennec test`, `fmt` and `check` in the kit it made, and the guide's
-  # HTTP server answering a request. On Linux it's a fresh container with only curl added, as a
-  # person's machine has it; on macOS and Windows a runner. Until there are release keys, the
-  # toolchain is installed first by the dry run's installer: see `.github/scripts/first-hour.sh`.
+  # platform that fetches the installer, word for word, then `fennec test`, `fmt` and `check` in the
+  # kit it made, and the guide's HTTP server answering a request. On Linux it's a fresh container
+  # with only curl added, as a person's machine has it; on macOS and Windows a runner. Until there
+  # are release keys, the toolchain is installed first by the dry run's installer: see
+  # `.github/scripts/first-hour.sh`.
   first-hour:
     name: The first hour (${{ matrix.target }})
     if: github.event_name != 'pull_request'
@@ -410,6 +410,31 @@ jobs:
           launcher=(archive/fennec-launcher-v*)
           docker run --rm -v "$PWD:/repo:ro" ubuntu:24.04 bash -c \
             "apt-get update -qq && apt-get install -y -qq curl ca-certificates > /dev/null && /repo/.github/scripts/first-hour.sh /repo/${toolchain[0]} /repo/${launcher[0]} /repo/target/$TARGET/release/examples/dry_run"
+
+  # The same first hour from the box Fennec is installed with until the first release, which clones
+  # this repository and runs `.github/scripts/install.sh`: on a runner, which has the git, Rust and
+  # C compiler that script asks for. Once a release ships and the front page drops that box, this
+  # says there's nothing to follow. It checks no archive, so a release doesn't wait on it.
+  first-hour-from-source:
+    name: The first hour from source (${{ matrix.os }})
+    if: github.event_name != 'pull_request'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the toolchain `rust-toolchain.toml` names
+        run: rustup toolchain install
+      - name: The first hour, from the box that installs from source
+        shell: bash
+        run: .github/scripts/first-hour.sh --from-source
 
   # Each archive built twice is the same bytes, so anyone can build a release from its tag and
   # check it's the one that was signed. Where one isn't, this says which files differ.

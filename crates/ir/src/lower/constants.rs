@@ -1,5 +1,5 @@
 //! Constants. One whose value is a literal is written out where it's read, and any other is
-//! a function of no arguments that an engine runs once.
+//! a function of no arguments that the program runs once.
 
 use std::collections::{HashMap, HashSet};
 
@@ -139,14 +139,14 @@ impl<'a> Lowering<'a> {
     }
 
     /// Reads a name that isn't a local: a constant's value, when that's a literal of the type
-    /// it's read as, or else the constant, or a value the engines provide, like an import of
+    /// it's read as, or else the constant, or a built-in value, like an import of
     /// `PI`.
     pub(super) fn read_constant(&mut self, name: &str, expr: &Expr) -> Lowered<Operand> {
         if let Some(Type::Function(key)) = self.type_at(expr.span) {
             return self.function_value(&key, expr);
         }
-        // A program's constant of the same name as one the engines provide, like `PI`, is its
-        // own: std's code and a dependency's still mean the engines'.
+        // A program's constant of the same name as a built-in one, like `PI`, is its
+        // own: std's code and a dependency's still mean the builtin.
         let Some(written) = self.context.constants.get(name).filter(|written| {
             let compilers = written.prelude || fennec_check::compiler_written(written.value.span);
             fennec_check::reaches(&self.name, self.in_library(), name, compilers)

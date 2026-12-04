@@ -1505,7 +1505,9 @@ mod tests {
         let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let tcp = std::net::TcpStream::connect(listener.local_addr().unwrap()).unwrap();
         let mut stream = super::Stream::Secure(Box::new(Trickle { tcp, left: answer, at: 0 }));
-        let timeout = Duration::from_secs(30);
+        // What's read is counted, not timed, so the deadline is only a guard. Under Miri, which
+        // runs these hundreds of times slower, a head a byte at a time took past 30 s.
+        let timeout = Duration::from_secs(if cfg!(miri) { 3_600 } else { 30 });
         let mut reader = super::Reader {
             stream: &mut stream,
             held: Vec::new(),
@@ -2045,6 +2047,10 @@ mod tests {
     /// `127.0.0.1` within a 1 second timeout. The address that answered is tried first the next
     /// time, so on Windows only the first connection pays `::1`'s short try.
     #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "it checks ten redirects fit in a 1 s timeout, a time Miri, hundreds of times slower, can't keep to"
+    )]
     fn a_chain_of_redirects_to_localhost_keeps_within_a_short_timeout() {
         let again = "HTTP/1.1 302 Found\r\nLocation: /again\r\nContent-Length: 0\r\n\r\n".to_owned();
         let mut answers = vec![again; 10];

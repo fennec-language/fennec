@@ -3,5 +3,6 @@ error: `[1].values[1]` is nan, which JSON can't write: it has no NaN or infinity
    |
 11 |     stdout.print(json.dumps(readings))
    |                  ^^^^^^^^^^^^^^^^^^^^
-  = in `main`
-  = called from the standard library
+   |
+   = in `main`
+   = called from the standard library

@@ -2,11 +2,12 @@ source 32c22c587f3e27a72956242bddd1229537947731237ad4247ef1d2158b4328aa
 code 1
 stdout 2
 1
-stderr 238
+stderr 245
 error: `main` failed: Short(why="the end")
   --> <dir>/undeclared.fen:24:15
    |
 24 |     if n > 3: fail Short(why="the end")
    |               ^^^^^^^^^^^^^^^^^^^^^^^^^
-  = in `check`
-  = called from `main` at <dir>/undeclared.fen:28:5
+   |
+   = in `check`
+   = called from `main` at <dir>/undeclared.fen:28:5

@@ -1411,6 +1411,64 @@ fn a_write_nobody_reads_times_out() {
     drop(client);
 }
 
+/// Answers waiting on clients that don't read hold no more than `MOST_ANSWERS_HELD` together: past
+/// it, the write that's waited longest is ended, as closed, long before its timeout, and the rest
+/// wait on (#2999).
+#[test]
+fn answers_waiting_on_clients_that_dont_read_past_their_room_end_the_longest_waiting() {
+    const ANSWER: usize = 64 << 20;
+    // One more than the room holds.
+    let clients = super::MOST_ANSWERS_HELD / ANSWER + 1;
+    for workers in [1, 2] {
+        let writing = Arc::new(AtomicUsize::new(0));
+        let ended: Arc<std::sync::Mutex<Vec<(usize, String)>>> = Arc::default();
+        let (writing_here, ended_here) = (writing.clone(), ended.clone());
+        let answers: Handler = Arc::new(move |conn: Conn| {
+            let Ok(Some(line)) = conn.read_line(Some(Duration::from_secs(10))) else { return 1 };
+            let client: usize = String::from_utf8_lossy(&line).parse().unwrap_or(usize::MAX);
+            let answer = vec![b'x'; ANSWER];
+            writing_here.fetch_add(1, Ordering::SeqCst);
+            let wrote = conn.write_within(&answer, Some(Duration::from_secs(60)));
+            super::locked(&ended_here).push((client, format!("{wrote:?}")));
+            0
+        });
+        let in_clients = (writing.clone(), ended.clone());
+        run(workers, &answers, move |address| {
+            let (writing, ended) = in_clients;
+            let mut streams = Vec::new();
+            for client in 0..clients {
+                let mut stream = std::net::TcpStream::connect(address).unwrap();
+                stream.write_all(format!("{client}\n").as_bytes()).unwrap();
+                streams.push(stream);
+                // Each starts writing, and waits on its client, before the next asks.
+                let started = std::time::Instant::now();
+                while writing.load(Ordering::SeqCst) <= client {
+                    assert!(started.elapsed() < Duration::from_secs(20), "client {client} wasn't answered");
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                std::thread::sleep(Duration::from_millis(300));
+            }
+            let started = std::time::Instant::now();
+            while super::locked(&ended).is_empty() && started.elapsed() < Duration::from_secs(20) {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            // Nothing else ends while the rest are within the room.
+            std::thread::sleep(Duration::from_millis(500));
+            let ended_then = super::locked(&ended).clone();
+            drop(streams);
+            if workers == 1 {
+                assert_eq!(ended_then, [(0, "Err(Closed)".to_owned())]);
+            } else {
+                // The longest waiting on the last one's worker, which is one of the others.
+                let one_earlier = matches!(ended_then.as_slice(),
+                    [(client, wrote)] if *client + 1 < clients && wrote == "Err(Closed)");
+                assert!(one_earlier, "on {workers} workers: {ended_then:?}");
+            }
+        });
+        assert_eq!(super::ANSWERS_HELD.load(Ordering::SeqCst), 0, "on {workers} workers");
+    }
+}
+
 /// A connection ended to make room when the process ran out of files reads away what its client
 /// sent and it hadn't read yet before it closes, so its client reads the end. Closed with that
 /// unread, it was reset, which throws away anything the client hadn't read yet (#2747).

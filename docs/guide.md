@@ -770,7 +770,9 @@ test "a hash names its content" for text: str:
     assert name_of(text.encode()) == name_of(text.encode())
 ```
 
-`fennec test --real` gives tests the real disk and network instead.
+The fixed `Clock` stands still but for the test's own sleeps, which move it on at once, so a test never waits. The fakes are the test's own. A task or `parallel` range it starts can print, and what it prints is the test's, but it can't use the test's `Fs`, `Clock`, `Net` or any other capability yet: it fails, saying so. Give such a task what it needs over a channel, or test it with `--real`.
+
+`fennec test --real` gives tests the real disk, clock and network instead. What they print goes out as a run's does, and `stdout.captured()` and `stderr.captured()` still hold it, a task's lines among it.
 
 ## Commands
 

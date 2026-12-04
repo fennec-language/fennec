@@ -667,6 +667,23 @@ impl Emit<'_, '_, '_> {
 
     /// A new string holding a value with no spec, as `print` writes it.
     fn plain_piece(&mut self, value: &str, kind: &Kind) -> Result<String, String> {
+        // An optional held as an enum, as a `(Circle | str)?`, is what it holds, written as `print`
+        // writes it, a string with no quotes, or `None`. The runtime's text of its block put a
+        // string in quotes, as inside a list (#2833).
+        if self.is_optional(kind) {
+            let (number, fields) = self.case_of(kind, "Some")?;
+            let (_, offset, held) = fields.first().cloned().ok_or("an optional with nothing in it")?;
+            let held = held.ok_or("an optional of something this backend doesn't take yet")?;
+            let base = self.fields_at(value, kind);
+            let (tag, none) = (self.temp(), self.temp());
+            self.line(&format!("{tag} = load i64, ptr {base}"));
+            self.line(&format!("{none} = icmp ne i64 {tag}, {number}"));
+            return self.piece_or_none(&none, |emit| {
+                let at = emit.offset(&base, offset);
+                let inner = if held.in_memory() { at } else { emit.load_field(&held, &at, "") };
+                emit.plain_piece(&inner, &held)
+            });
+        }
         let temp = self.temp();
         match kind {
             Kind::Int => {
@@ -706,27 +723,37 @@ impl Emit<'_, '_, '_> {
                     }
                     _ => (self.header_is_none(value), Kind::Str),
                 };
-                let slot = self.temp_slot("null");
-                let (missing, holds, joined) =
-                    (self.label("shown_none"), self.label("shown"), self.label("shown_done"));
-                self.line(&format!("br i1 {none}, label %{missing}, label %{holds}"));
-                self.start_block(&missing);
-                let literal = self.literal("None");
-                self.retain(&literal);
-                self.line(&format!("store ptr {literal}, ptr {slot}"));
-                self.line(&format!("br label %{joined}"));
-                self.start_block(&holds);
-                let text = self.plain_piece(value, &held)?;
-                self.line(&format!("store ptr {text}, ptr {slot}"));
-                self.line(&format!("br label %{joined}"));
-                self.start_block(&joined);
-                let shown = self.temp();
-                self.line(&format!("{shown} = load ptr, ptr {slot}"));
-                return Ok(shown);
+                return self.piece_or_none(&none, |emit| emit.plain_piece(value, &held));
             }
             other => return Err(format!("it formats a {other:?}, which this backend doesn't take yet")),
         }
         Ok(temp)
+    }
+
+    /// A new string holding `None` when `none` is true, and otherwise what `held` writes, in the
+    /// block it's written in.
+    fn piece_or_none(
+        &mut self,
+        none: &str,
+        held: impl FnOnce(&mut Self) -> Result<String, String>,
+    ) -> Result<String, String> {
+        let slot = self.temp_slot("null");
+        let (missing, holds, joined) =
+            (self.label("shown_none"), self.label("shown"), self.label("shown_done"));
+        self.line(&format!("br i1 {none}, label %{missing}, label %{holds}"));
+        self.start_block(&missing);
+        let literal = self.literal("None");
+        self.retain(&literal);
+        self.line(&format!("store ptr {literal}, ptr {slot}"));
+        self.line(&format!("br label %{joined}"));
+        self.start_block(&holds);
+        let text = held(self)?;
+        self.line(&format!("store ptr {text}, ptr {slot}"));
+        self.line(&format!("br label %{joined}"));
+        self.start_block(&joined);
+        let shown = self.temp();
+        self.line(&format!("{shown} = load ptr, ptr {slot}"));
+        Ok(shown)
     }
 
     /// A new string holding a value, by a spec if it has one.

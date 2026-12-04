@@ -1715,6 +1715,76 @@ def main(net: Net, stdout: Stdout):
     Ok(())
 }
 
+/// A `parallel` loop whose body has a `?` or a `fail`, and a `parallel` sum whose items can fail,
+/// run their rounds at once, as a comprehension with `?` does. They ran one round at a time, four
+/// 200 ms naps taking 800 ms, with nothing said (first-hour pass 3). A round's failure still
+/// passes up, from the loop and from the sum.
+#[test]
+fn a_parallel_loop_or_sum_that_can_fail_runs_its_rounds_at_once() -> std::io::Result<()> {
+    if !ready() || !crate::executables::threads_runtime_built() {
+        return Ok(());
+    }
+    let dir = folder("parallel-failing")?;
+    let program = dir.join("failing.fen");
+    std::fs::write(
+        &program,
+        "error Tired:
+    worker: int
+
+def nap(worker: int, clock: Clock) -> int fails Tired:
+    clock.sleep(200ms)
+    if worker == 9:
+        fail Tired(worker=worker)
+    return worker
+
+def looped(workers: list[int], clock: Clock) -> int fails Tired:
+    for worker in parallel(workers):
+        _ = nap(worker, clock)?
+    return 1
+
+def failed(workers: list[int], clock: Clock) -> int fails Tired:
+    for worker in parallel(workers):
+        clock.sleep(200ms)
+        if worker == 9:
+            fail Tired(worker=worker)
+    return 2
+
+def summed(workers: list[int], clock: Clock) -> int fails Tired:
+    return sum((nap(worker, clock)? for worker in parallel(workers)), start=100)
+
+def main(clock: Clock, stdout: Stdout):
+    for workers in [[1, 2, 3, 4], [1, 2, 9, 4]]:
+        start = clock.now()
+        loop_said = looped(workers, clock) except Tired(worker=worker): -worker
+        loop_time = clock.now() - start
+        start_two = clock.now()
+        fail_said = failed(workers, clock) except Tired(worker=worker): -worker
+        fail_time = clock.now() - start_two
+        start_three = clock.now()
+        sum_said = summed(workers, clock) except Tired(worker=worker): -worker
+        sum_time = clock.now() - start_three
+        stdout.print(loop_said, fail_said, sum_said, loop_time < 600ms, fail_time < 600ms, sum_time < 600ms)
+",
+    )?;
+    let executable = dir.join("failing");
+    let mut command = crate::executables::fennec_command();
+    command.args(["build", &program.to_string_lossy(), "-o", &executable.to_string_lossy()]);
+    let built = command
+        .env("FENNEC_HOME", &dir)
+        .env_remove("FENNEC_THREADS_RUNTIME")
+        .output_before(FENNEC_DEADLINE)?;
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+    let ran = Command::new(&executable).env("FENNEC_THREADS", "4").output_within()?;
+    assert_eq!(
+        String::from_utf8_lossy(&ran.stdout),
+        "1 2 110 True True True\n-9 -9 -9 True True True\n",
+        "{}",
+        String::from_utf8_lossy(&ran.stderr)
+    );
+    std::fs::remove_dir_all(&dir)?;
+    Ok(())
+}
+
 /// A program's own types named like the library's, `Delivery`, `Duration` and `Match`, go through
 /// a launched task's inbox and a `with` of two channels. Each is checked under a name no source
 /// can write, and the source the checker writes in for a `with launch` and for a channel's type

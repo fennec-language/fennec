@@ -41,7 +41,16 @@ def packets(inbox: Inbox[Packet], stdout: Stdout):
     for got in inbox:
         mut mine = got
         mine.note.body += " (changed by the task)"
-        stdout.print("packet", got.seq, got.at.x, got.at.near, got.note.title, got.note.body, got.note.tag, got.note.raw)
+        stdout.print(
+            "packet",
+            got.seq,
+            got.at.x,
+            got.at.near,
+            got.note.title,
+            got.note.body,
+            got.note.tag,
+            got.note.raw,
+        )
         stdout.print("its copy", mine.note.body)
 
 def bundles(inbox: Inbox[Bundle], stdout: Stdout):

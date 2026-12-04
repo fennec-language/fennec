@@ -668,6 +668,10 @@ impl Lowering<'_> {
         if ty == Type::Str && back.is_none() {
             return self.through_text(names, value, span, body);
         }
+        if let Type::Tuple(items) = &ty {
+            let (list, item) = self.tuple_as_list(names, (value, items), span)?;
+            return self.count_through(names, (list, item), back, span, body);
+        }
         let (held, item, conversion) = match &ty {
             // A loop goes through the list as it was, whatever the body does to the name.
             Type::List(item) | Type::Buffer(item) | Type::Array(item, _) => (ty.clone(), *item.clone(), None),
@@ -676,23 +680,7 @@ impl Lowering<'_> {
             Type::Bytes => (Type::List(Box::new(Type::Int)), Type::Int, Some("list")),
             Type::Named(name) if name == "Args" => (Type::List(Box::new(Type::Str)), Type::Str, Some("list")),
             Type::Named(name) => {
-                let found = self.resolve(&format!("{name}.iter"), &[Some(ty.clone())], None);
-                let Some((function, found)) = found else {
-                    return Err(format!("it has a `for` loop over {name}"));
-                };
-                if let Type::Iterator(item, _) = &found.returns {
-                    let generated = self.temporary(found.returns.clone());
-                    let kind = InstKind::Call { dest: Some(generated), function, args: vec![value] };
-                    self.emit(kind, span);
-                    let source = (Operand::Local(generated), (**item).clone());
-                    return self.through_generator(names, source, (None, None), (span, iter.span), body);
-                }
-                let Type::List(item) = found.returns else {
-                    return Err(format!("it has a `for` loop over {name}"));
-                };
-                let items = self.temporary(Type::List(item.clone()));
-                self.emit(InstKind::Call { dest: Some(items), function, args: vec![value] }, span);
-                return self.count_through(names, (items, *item), back, span, body);
+                return self.through_own_iter(names, (value, name), back, (span, iter.span), body);
             }
             other => return Err(format!("it has a `for` loop over {other}")),
         };
@@ -928,6 +916,73 @@ impl Lowering<'_> {
     fn step(&mut self, count: LocalId, span: Span) {
         let lhs = Operand::Local(count);
         self.emit(InstKind::Binary { dest: count, op: BinOp::Add, lhs, rhs: Operand::Int(1) }, span);
+    }
+
+    /// A loop over a type with an `iter` of its own: through the generator it gives, or the list.
+    fn through_own_iter<F>(
+        &mut self,
+        names: &[String],
+        (value, name): (Operand, &str),
+        back: Option<Back>,
+        (span, at): (Span, Span),
+        body: F,
+    ) -> Lowered<()>
+    where
+        F: FnOnce(&mut Self) -> Lowered<()>,
+    {
+        let found = self.resolve(&format!("{name}.iter"), &[Some(Type::Named(name.to_owned()))], None);
+        let Some((function, found)) = found else {
+            return Err(format!("it has a `for` loop over {name}"));
+        };
+        if let Type::Iterator(item, _) = &found.returns {
+            let generated = self.temporary(found.returns.clone());
+            let kind = InstKind::Call { dest: Some(generated), function, args: vec![value] };
+            self.emit(kind, span);
+            let source = (Operand::Local(generated), (**item).clone());
+            return self.through_generator(names, source, (None, None), (span, at), body);
+        }
+        let Type::List(item) = found.returns else {
+            return Err(format!("it has a `for` loop over {name}"));
+        };
+        let items = self.temporary(Type::List(item.clone()));
+        self.emit(InstKind::Call { dest: Some(items), function, args: vec![value] }, span);
+        self.count_through(names, (items, *item), back, span, body)
+    }
+
+    /// A tuple whose items join, as `(1, 2, 3)` or `(1, None)`, as a list of its items for a loop
+    /// to go through, each as the type the loop's names are declared with, and that type.
+    fn tuple_as_list(
+        &mut self,
+        names: &[String],
+        (value, items): (Operand, &[Type]),
+        span: Span,
+    ) -> Lowered<(LocalId, Type)> {
+        let item = self.tuple_loop_item(names, items, span)?;
+        let mut held = Vec::with_capacity(items.len());
+        for (at, item_ty) in items.iter().enumerate() {
+            let dest = self.temporary(item_ty.clone());
+            self.emit(InstKind::GetTupleItem { dest, value: value.clone(), at }, span);
+            held.push(self.coerce(Operand::Local(dest), &item, span)?);
+        }
+        let list = self.temporary(Type::List(Box::new(item.clone())));
+        self.emit(InstKind::MakeList { dest: list, items: held }, span);
+        Ok((list, item))
+    }
+
+    /// The type a loop over a tuple gives each item: the one its names are declared with at the
+    /// loop, which the checker joined from the tuple's items, as `int?` for `(1, None)`, or a
+    /// tuple of theirs when it unpacks each. Items all of one type are that type.
+    fn tuple_loop_item(&self, names: &[String], items: &[Type], span: Span) -> Lowered<Type> {
+        let declared: Option<Vec<Type>> =
+            names.iter().map(|name| self.body.name(span, name).map(|ty| self.concrete(ty))).collect();
+        match declared {
+            Some(mut one) if one.len() == 1 => Ok(one.remove(0)),
+            Some(several) if several.len() > 1 => Ok(Type::Tuple(several)),
+            _ => match items {
+                [first, rest @ ..] if rest.iter().all(|item| item == first) => Ok(first.clone()),
+                _ => Err(format!("it has a `for` loop over {}", Type::Tuple(items.to_vec()))),
+            },
+        }
     }
 
     /// Goes through a list held in a local of its own.

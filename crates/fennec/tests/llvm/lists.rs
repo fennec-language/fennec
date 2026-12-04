@@ -507,6 +507,34 @@ fn max_and_min_order_bytes_as_less_than_does() -> std::io::Result<()> {
     Ok(())
 }
 
+/// Tuples holding lists order item by item, each list as `<` orders lists: `<`, `>`, `<=` and
+/// `>=`, `max` and `min` of several given and of a list of them, and a tuple inside one. Each
+/// checked, and stopped the build: "it orders a struct holding a List(Int), which the compiler
+/// can't build yet".
+#[test]
+fn tuples_holding_lists_order_by_them() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let (name, source) = (
+        "tuples_holding_lists_ordered",
+        r#"def main(stdout: Stdout):
+    first = ([1, 2], 5)
+    second = ([1, 3], 0)
+    stdout.print(first < second, first > second, first <= first, second >= first)
+    stdout.print(max(first, second), min([first, second]))
+    pairs = [("x", [2.5]), ("x", [1.0, 3.0])]
+    stdout.print(max(pairs), min(pairs))
+    deep = ((1, ["b"]), (1, ["a", "c"]))
+    stdout.print(deep[0] > deep[1])
+"#,
+    );
+    let wanted = "True False True True\n([1, 3], 0) ([1, 2], 5)\n(\"x\", [2.5]) (\"x\", [1.0, 3.0])\nTrue\n";
+    prints_in_both_builds(name, source, wanted)?;
+    assert!(counts_of(name, source)?.ends_with(" live 0"), "{name}");
+    Ok(())
+}
+
 /// Shifts, `~`, sorting a list where it is, a `match` on a bool and `random_choice`.
 #[test]
 fn bits_sorts_and_choices_match_what_was_pinned() -> std::io::Result<()> {

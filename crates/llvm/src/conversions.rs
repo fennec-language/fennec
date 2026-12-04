@@ -987,9 +987,9 @@ impl Emit<'_, '_, '_> {
                     ));
                 }
                 if matches!(kind, Kind::Boxed(_)) {
-                    self.compare_boxed(op, *id, (score, best))
+                    self.compare_boxed(op, *id, (score, best), span)
                 } else {
-                    self.compare_structs(op, *id, (score, best))
+                    self.compare_structs(op, *id, (score, best), span)
                 }
             }
             // Lists order as `<` orders them: by their first items that differ, then their
@@ -1022,11 +1022,20 @@ impl Emit<'_, '_, '_> {
         let layouts = self.module.layouts;
         let Some(layout) = layouts.get(id) else { return false };
         layout.name.starts_with('(')
-            && layout.fields.iter().all(|field| match Kind::from_ty(layouts, field.ty) {
-                Some(Kind::Int | Kind::Float | Kind::Bool | Kind::Str) => true,
-                Some(Kind::Struct(inner) | Kind::Boxed(inner)) => self.orders_by_fields(inner),
-                _ => false,
+            && layout.fields.iter().all(|field| {
+                Kind::from_ty(layouts, field.ty).is_some_and(|kind| self.item_orders_by_fields(&kind))
             })
+    }
+
+    /// Whether a tuple's item orders with no type's own `<` in it: a number, a bool or a text, a
+    /// tuple that does, or a list of any of those, which orders by its items, then its length.
+    fn item_orders_by_fields(&self, kind: &Kind) -> bool {
+        match kind {
+            Kind::Int | Kind::Float | Kind::Bool | Kind::Str => true,
+            Kind::Struct(inner) | Kind::Boxed(inner) => self.orders_by_fields(*inner),
+            Kind::List(item) => self.item_kind(*item).is_ok_and(|held| self.item_orders_by_fields(&held)),
+            _ => false,
+        }
     }
 
     /// Whether a tuple orders item by item with a type's own `<` somewhere in it: each item is a

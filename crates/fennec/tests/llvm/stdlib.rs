@@ -87,7 +87,7 @@ def main(stdout: Stdout, fs: Fs):
     by_label = {holder.label: holder for holder in holders}
     write(holders[1], "through the list")
     write(by_label["a label long enough for a block 2"], "through the dict")
-    stdout.print(size(holders[0]), holders[2] == by_label["a label long enough for a block 2"], len(by_label))
+    stdout.print(size(holders[0]), holders[2].label == by_label["a label long enough for a block 2"].label, len(by_label))
     # In a message, and in a capture.
     with channel[Holder](size=2) as box:
         box.sender().send(holders[0]) except Closed():

@@ -1,4 +1,4 @@
-//! Operators: those the engines provide, and a type's own, which are calls to its methods.
+//! Operators: the built-in ones, and a type's own, which are calls to its methods.
 
 use fennec_check::Type;
 use fennec_syntax::{BinOp, Span, UnaryOp};
@@ -31,11 +31,10 @@ impl Lowering<'_> {
         {
             return self.tuples_ordered(op, (lhs, rhs), items, span);
         }
-        // A `shared` value is compared by what it holds, as a type with its own `==` is by that:
-        // so is anything holding either, part by part.
+        // A type with its own `==` is compared by that: so is anything holding one, part by part.
+        // A `shared` value is never compared: the checker refuses it.
         if matches!(op, BinOp::Eq | BinOp::NotEq)
-            && let Some(left) =
-                left.filter(|left| self.context.signatures.own_equality(left) || self.holds_shared(left))
+            && let Some(left) = left.filter(|left| self.context.signatures.own_equality(left))
         {
             // Both sides as one type first, as a value beside an optional of it is an optional.
             let (lhs, rhs) = self.one_type(lhs, rhs, span)?;
@@ -50,9 +49,8 @@ impl Lowering<'_> {
         Ok(Operand::Local(dest))
     }
 
-    /// `==` or `!=` on values holding a `shared` value or a type with its own `def ==`, compared
-    /// part by part: a `shared` value by what it holds, a struct by its fields, a list by its
-    /// items, an enum by its case and that case's fields, an optional and a tuple by what's in
+    /// `==` or `!=` on values holding a type with its own `def ==`, compared part by part: a struct
+    /// by its fields, a list by its items, an enum by its case and that case's fields, an optional and a tuple by what's in
     /// them. Each part is compared with [`Self::operate`], so a type's own `==` is called where
     /// it has one. A dict or a set holding one isn't lowered yet.
     fn parts_equal(
@@ -64,7 +62,6 @@ impl Lowering<'_> {
     ) -> Lowered<Operand> {
         let (first, second) = (self.in_local(lhs, ty, span), self.in_local(rhs, ty, span));
         let same = match ty {
-            held if self.context.is_handle(held) => self.shared_equal((first, second), held, span)?,
             // A struct or an enum through a function of its own, since a type can hold itself, as
             // a tree holds trees: written out where it's compared, that would never end.
             Type::Named(_) => {
@@ -151,72 +148,6 @@ impl Lowering<'_> {
         Ok(())
     }
 
-    /// Two `shared` values: what they hold, compared with both locks held to read. One compared
-    /// with itself takes its lock once. Two take theirs in the order of their cells' addresses,
-    /// as a `lock` of both does, so `a == b` on one thread and `b == a` on another never wait on
-    /// each other. The checker refuses the comparison inside a `lock` of either, so neither lock
-    /// is this thread's already.
-    fn shared_equal(
-        &mut self,
-        (first, second): (LocalId, LocalId),
-        ty: &Type,
-        span: Span,
-    ) -> Lowered<LocalId> {
-        let Type::Named(cell) = ty else { return Err(OWN_EQUALITY.to_owned()) };
-        let fields = self.struct_fields(cell)?;
-        let held = fields.into_iter().find(|(name, _)| name == "value").map(|(_, held)| held);
-        let held = held.ok_or("a `shared` value with nothing held")?;
-        let handles = (Operand::Local(first), Operand::Local(second));
-        // Which cell each is: the same one, when the two are one `shared` value.
-        let one_cell = self.temporary(Type::Bool);
-        let cells = InstKind::Binary {
-            dest: one_cell,
-            op: BinOp::Eq,
-            lhs: handles.0.clone(),
-            rhs: handles.1.clone(),
-        };
-        self.emit(cells, span);
-        let same = self.temporary(Type::Bool);
-        let (one, two, join) = (self.new_block(), self.new_block(), self.new_block());
-        self.finish(Terminator::Branch { cond: Operand::Local(one_cell), then: one, otherwise: two });
-        self.current = one;
-        self.emit(InstKind::Lock { handle: handles.0.clone(), write: false }, span);
-        self.held_equal(same, &[first], (first, first), &held, span)?;
-        self.emit(InstKind::Unlock { handle: handles.0.clone() }, span);
-        self.finish(Terminator::Jump(join));
-        self.current = two;
-        let both = vec![(handles.0.clone(), false), (handles.1.clone(), false)];
-        self.emit(InstKind::LockAll { handles: both }, span);
-        self.held_equal(same, &[first, second], (first, second), &held, span)?;
-        self.emit(InstKind::UnlockAll { handles: vec![handles.0, handles.1] }, span);
-        self.finish(Terminator::Jump(join));
-        self.current = join;
-        Ok(same)
-    }
-
-    /// Sets `same` to whether what two `shared` values hold is equal, with the locks of `locked`
-    /// held: reading what one holds takes no lock of its own then.
-    fn held_equal(
-        &mut self,
-        same: LocalId,
-        locked: &[LocalId],
-        (first, second): (LocalId, LocalId),
-        held: &Type,
-        span: Span,
-    ) -> Lowered<()> {
-        let before = self.locked.len();
-        self.locked.extend_from_slice(locked);
-        let (mine, theirs) = (self.temporary(held.clone()), self.temporary(held.clone()));
-        let value = || "value".to_owned();
-        self.emit(InstKind::GetField { dest: mine, object: Operand::Local(first), field: value() }, span);
-        self.emit(InstKind::GetField { dest: theirs, object: Operand::Local(second), field: value() }, span);
-        let equal =
-            self.operate(BinOp::Eq, (Operand::Local(mine), Operand::Local(theirs)), &Type::Bool, span);
-        self.locked.truncate(before);
-        self.emit(InstKind::Copy { dest: same, value: equal? }, span);
-        Ok(())
-    }
-
     /// Two structs: each field compared in turn, up to the first that differs.
     fn fields_equal(
         &mut self,
@@ -290,8 +221,8 @@ impl Lowering<'_> {
         Ok(same)
     }
 
-    /// Whether a list holds an item equal to `sought`, compared part by part: for a list of
-    /// `shared` values, or of a type with its own `==`, which `in` asks about. The first item
+    /// Whether a list holds an item equal to `sought`, compared part by part: for a list of a
+    /// type with its own `==`, which `in` asks about. The first item
     /// that's equal ends the search.
     pub(super) fn list_holds(
         &mut self,
@@ -440,7 +371,7 @@ impl Lowering<'_> {
         Ok(same)
     }
 
-    /// `<`, `>`, `<=` or `>=` on two tuples, one of whose items has no order the engines provide,
+    /// `<`, `>`, `<=` or `>=` on two tuples, one of whose items has no built-in order,
     /// as a struct with its own `<`. Each is `<` with its sides swapped or its answer turned
     /// over, as a type's own `>`, `<=` and `>=` are: `a > b` is `b < a`, and `a <= b` is
     /// `not b < a`.
@@ -600,7 +531,7 @@ impl Lowering<'_> {
         Ok(Some(Operand::Local(flipped)))
     }
 
-    /// Whether the engines provide an operator on these values.
+    /// Whether an operator on these values is built in.
     pub(super) fn check_operands(&self, op: BinOp, lhs: &Operand, rhs: &Operand) -> Lowered<()> {
         let (mut left, mut right) = (type_in(&self.locals, lhs), type_in(&self.locals, rhs));
         // A number written out beside a sized one is of its size, as the checker found.

@@ -37,7 +37,7 @@ use crate::{
     Program, Terminator, type_in,
 };
 
-/// How a backend wants a program lowered. The default is what every engine can run.
+/// How a backend wants a program lowered. The default is the plain lowering the analyses read.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Options {
     /// Whether the body of each `parallel` loop, comprehension and sum is lifted into a function
@@ -303,7 +303,7 @@ struct Loop {
     depth: usize,
 }
 
-/// The capabilities, whose methods the engines provide.
+/// The capabilities, whose methods the runtime provides.
 pub(crate) const CAPABILITIES: [&str; 11] =
     ["Stdout", "Fs", "Clock", "Args", "Stdin", "Process", "Entropy", "Net", "Env", "Signals", "Stderr"];
 
@@ -358,7 +358,7 @@ struct Context<'a> {
     /// Why a type can't load a layout its kit's `pack.lock` holds for it.
     layout_problems: std::cell::RefCell<Vec<String>>,
     /// The standard library's `@intrinsic` functions, which have no body: a call to one is an
-    /// [`InstKind::Builtin`] of its key, which each engine provides.
+    /// [`InstKind::Builtin`] of its key, which the backend provides.
     intrinsics: HashSet<String>,
     /// How the backend wants the program lowered.
     options: Options,

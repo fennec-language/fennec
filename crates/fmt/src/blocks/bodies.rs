@@ -29,10 +29,24 @@ pub(super) fn inline_body(toks: &[Tok<'_>], kind: BlockKind) -> Option<usize> {
     if first.text == "test" { colons.last() } else { colons.next() }
 }
 
-fn top_level_colons<'t>(toks: &'t [Tok<'_>]) -> impl DoubleEndedIterator<Item = usize> + 't {
-    let mut depth = 0_usize;
-    let depths: Vec<usize> = toks
+/// Where the `:` is that ends a one-line `except`'s patterns, when a value follows it on the
+/// line, as in `x = f() except .A() | .B(): []`. A line too long breaks there, the value going
+/// under it as a body does: no other break reads well on a line with `except` on it, and both
+/// are one tree.
+pub(super) fn except_value(toks: &[Tok<'_>]) -> Option<usize> {
+    let levels = depths(toks);
+    let except = toks
         .iter()
+        .zip(&levels)
+        .position(|(tok, depth)| *depth == 0 && tok.kind == TokenKind::Keyword && tok.text == "except")?;
+    let colon = top_level_colons(toks).find(|&at| at > except)?;
+    (colon + 1 < toks.len()).then_some(colon)
+}
+
+/// How many brackets are open at each token, its own included.
+fn depths(toks: &[Tok<'_>]) -> Vec<usize> {
+    let mut depth = 0_usize;
+    toks.iter()
         .map(|tok| {
             match tok.text {
                 "(" | "[" | "{" if tok.kind == TokenKind::Punct => depth += 1,
@@ -41,9 +55,12 @@ fn top_level_colons<'t>(toks: &'t [Tok<'_>]) -> impl DoubleEndedIterator<Item = 
             }
             depth
         })
-        .collect();
+        .collect()
+}
+
+fn top_level_colons<'t>(toks: &'t [Tok<'_>]) -> impl DoubleEndedIterator<Item = usize> + 't {
     toks.iter()
-        .zip(depths)
+        .zip(depths(toks))
         .enumerate()
         .filter(|(_, (tok, depth))| *depth == 0 && tok.kind == TokenKind::Punct && tok.text == ":")
         .map(|(at, _)| at)

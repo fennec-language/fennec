@@ -18,10 +18,10 @@ use crate::headers::HEADER;
 use crate::kinds::Kind;
 use crate::lists::FIELDS_OFFSET;
 
-/// What a `with` that takes one `shared` value under two names says, in every engine.
+/// What a `with` that takes one `shared` value under two names says.
 const TAKEN_TWICE: &str = "this `lock` takes the same `shared` value twice";
 
-/// What taking the lock of a `shared` value this thread holds already says, in every engine.
+/// What taking the lock of a `shared` value this thread holds already says.
 const TAKEN_AGAIN: &str = "this takes the lock of a `shared` value that's already held";
 
 /// The word's top bit: a writer holds the lock.

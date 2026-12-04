@@ -1,6 +1,6 @@
-//! How `sum` adds floats when an engine writes a sum out as a loop, over a generator or a range:
+//! How `sum` adds floats when lowering writes a sum out as a loop, over a generator or a range:
 //! in the order `math.fixed_sum` adds a list's, so a sum gives the same bits whatever it's over,
-//! on every engine and platform. Item `at` goes into running total `at % 8`, and the eight are
+//! on every platform and in every build. Item `at` goes into running total `at % 8`, and the eight are
 //! added pairwise at the end, then added to the start. Ints are added one by one, as before, since
 //! their sum is exact.
 //!
@@ -11,7 +11,7 @@
 //! in its place before they're added.
 //!
 //! What's written is names, literals, `+=`, comparisons, sums of ints and, over a list, its items
-//! and length. Each of those has a place of its own, in [`Places`], for an engine to type it by.
+//! and length. Each of those has a place of its own, in [`Places`], for lowering to type it by.
 
 use crate::ast::{BinOp, Expr, ExprKind, Stmt, StmtKind};
 use crate::span::Span;
@@ -25,7 +25,7 @@ const LANES_WRITTEN: i64 = 8;
 /// How the eight totals are added at the end: (0 + 1) + (2 + 3), (4 + 5) + (6 + 7), then the two.
 const PAIRWISE: [(usize, usize); 7] = [(0, 1), (2, 3), (4, 5), (6, 7), (0, 2), (4, 6), (0, 4)];
 
-/// Where what's written is, so an engine can type what it needs to: `at` holds what needs no
+/// Where what's written is, so lowering can type what it needs to: `at` holds what needs no
 /// type, `compared` each comparison, a `bool`, `counted` each sum of ints, and `item` each item
 /// read from a list, as the list's items are typed.
 #[derive(Clone, Copy)]
@@ -59,7 +59,7 @@ impl Writer<'_> {
         Stmt { kind, span: self.places.at }
     }
 
-    /// `target op= value`. A name made here is typed from its value, which an engine finds at the
+    /// `target op= value`. A name made here is typed from its value, which lowering finds at the
     /// value's span.
     fn assign(&self, target: &str, op: Option<BinOp>, value: Expr, declares: bool) -> Stmt {
         let target = Expr { kind: ExprKind::Name(target.to_owned()), span: value.span };
@@ -244,8 +244,8 @@ pub fn unrolled(
     written
 }
 
-/// The same sum, for an engine that adds floats it holds: `start`, then the items in the order
-/// above.
+/// The same sum, for the constant evaluator, which adds floats it holds: `start`, then the items in
+/// the order above.
 pub fn added(start: f64, items: impl IntoIterator<Item = f64>) -> f64 {
     let mut lanes = [0.0; LANES];
     for (at, item) in items.into_iter().enumerate() {

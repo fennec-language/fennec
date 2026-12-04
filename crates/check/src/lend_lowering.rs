@@ -1,5 +1,5 @@
 //! Writes each `with` over a source in as the source's own body, once a program checks, so
-//! every engine runs it with nothing new. `with transaction()? as tx:` and its block become the
+//! the compiler builds it with nothing new. `with transaction()? as tx:` and its block become the
 //! source's statements, its parameters bound to the arguments and its names hidden, with the
 //! `lend` replaced by `tx = ...` and the caller's block:
 //!

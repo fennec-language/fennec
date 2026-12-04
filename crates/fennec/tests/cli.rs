@@ -177,8 +177,7 @@ fn the_readme_sample_runs() {
 }
 
 /// Skirmish, the proof program in `examples/proof`, is the biggest Fennec program there is, so
-/// what breaks it has to fail here: it checks, passes its tests, and prints its `.out` file in
-/// both engines.
+/// what breaks it has to fail here: it checks, passes its tests, and prints its `.out` file.
 #[test]
 fn the_proof_program_checks_passes_its_tests_and_runs() {
     let proof = repo().join("examples/proof");
@@ -1326,7 +1325,7 @@ fn a_run_whose_program_a_signal_ends_says_so() {
 
 /// `main` may give back an int, which the process exits with: `return 2` exits with 2, and
 /// `return 0` with 0. One that gives back an int or a failure exits with the int, or prints the
-/// failure on standard error and exits with 1. The same on every engine, and built.
+/// failure on standard error and exits with 1. The same through `fennec run` and built.
 #[test]
 fn main_gives_back_its_exit_code_on_every_engine() {
     let dir = scratch("main-exit-codes").unwrap();
@@ -3946,6 +3945,60 @@ fn fix_names_an_argument_beside_one_of_its_type() {
     assert!(after.contains("area(3, height=4)"), "{after}");
     assert!(fennec(&["check", &path], "").unwrap().status.success());
     assert_eq!(text(&fennec(&["run", "--no-test", &path], "").unwrap().stdout), "12\n");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// An argument written as its parameter's name needn't be named however the name was bound, as
+/// by `with ... as name`, and a swap is still refused. Checking a program to run gives a `with`'s
+/// name one of the compiler's own, and the rule was asked after that, so `act(name, line)` was told
+/// to name `line=`, though `name` was a plain local's.
+#[test]
+fn an_argument_bound_by_a_with_and_named_as_its_parameter_stays_positional() {
+    let dir = scratch("with_named_argument").unwrap();
+    let program = dir.join("greet.fen");
+    let path = program.to_string_lossy().into_owned();
+    let greet = |call: &str| {
+        format!(
+            "def act(name: str, line: str) -> str:\n    return f\"{{name}}: {{line}}\"\n\n\
+             def named(who: str) -> with str:\n    lend who\n\n\
+             def main(stdout: Stdout):\n    with named(\"ann\") as name:\n        \
+             for line in [\"hello\", \"bye\"]:\n            stdout.print({call})\n"
+        )
+    };
+    std::fs::write(&program, greet("act(name, line)")).unwrap();
+    let checked = fennec(&["check", &path], "").unwrap();
+    assert!(checked.status.success(), "{}", text(&checked.stderr));
+    assert_eq!(text(&fennec(&["run", "--no-test", &path], "").unwrap().stdout), "ann: hello\nann: bye\n");
+    std::fs::write(&program, greet("act(line, name)")).unwrap();
+    let swapped = fennec(&["check", &path], "").unwrap();
+    assert_eq!(swapped.status.code(), Some(1));
+    assert!(text(&swapped.stderr).contains("both take `str`, so swapping them would still compile"));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// A source called in a `with` is a call like any other, so two unnamed arguments it takes of
+/// one type are refused there too. Asked of the program after it was lowered, the rule never saw
+/// the source's own call.
+#[test]
+fn a_source_s_own_arguments_are_held_to_the_positional_rule() {
+    let dir = scratch("with_source_positional").unwrap();
+    let program = dir.join("joined.fen");
+    let path = program.to_string_lossy().into_owned();
+    let joined = |call: &str| {
+        format!(
+            "def joined(first: str, second: str) -> with str:\n    lend first + second\n\n\
+             def main(stdout: Stdout):\n    left = \"a\"\n    right = \"b\"\n    \
+             with {call} as both:\n        stdout.print(both)\n"
+        )
+    };
+    std::fs::write(&program, joined("joined(left, right)")).unwrap();
+    let unnamed = fennec(&["check", &path], "").unwrap();
+    assert_eq!(unnamed.status.code(), Some(1));
+    assert!(text(&unnamed.stderr).contains("both take `str`, so swapping them would still compile"));
+    std::fs::write(&program, joined("joined(left, second=right)")).unwrap();
+    let checked = fennec(&["check", &path], "").unwrap();
+    assert!(checked.status.success(), "{}", text(&checked.stderr));
+    assert_eq!(text(&fennec(&["run", "--no-test", &path], "").unwrap().stdout), "ab\n");
     std::fs::remove_dir_all(&dir).unwrap();
 }
 

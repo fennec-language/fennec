@@ -631,6 +631,19 @@ impl FnCx<'_> {
         Type::Bool
     }
 
+    /// `==` or `!=`, which never compares a `shared` value.
+    fn equal_sides(
+        &mut self,
+        op: BinOp,
+        (left, right): (&Type, &Type),
+        (span, spans): (Span, (Span, Span)),
+    ) -> Type {
+        if self.compares_shared(op, (left, right), spans) {
+            return Type::Bool;
+        }
+        self.equality(left, right, op, (span, spans.1))
+    }
+
     pub(crate) fn binary(
         &mut self,
         op: BinOp,
@@ -646,10 +659,7 @@ impl FnCx<'_> {
         }
         let (left, right) = (left.without_literal(), right.without_literal());
         match op {
-            BinOp::Eq | BinOp::NotEq => {
-                self.compared_in_lock((&left, &right), spans);
-                return self.equality(&left, &right, op, (span, spans.1));
-            }
+            BinOp::Eq | BinOp::NotEq => return self.equal_sides(op, (&left, &right), (span, spans)),
             BinOp::In | BinOp::NotIn => {
                 self.contains(&left, &right, span);
                 return Type::Bool;
@@ -844,6 +854,10 @@ impl FnCx<'_> {
                 return;
             }
         };
+        if self.checker.shows_shared(&self.checker.settled(&held), &mut Vec::new()) {
+            self.error(crate::messages::shared_compared("`in`", span));
+            return;
+        }
         if !self.checker.fits(&held, item) {
             let message = format!("can't look for {} in {}", a(item), a(collection));
             let fix = format!("look for {} instead, converting it first, as `str(x)`", a(&held));

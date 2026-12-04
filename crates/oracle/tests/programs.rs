@@ -3859,6 +3859,112 @@ fn a_types_own_index_reads_writes_back_and_gives_positions() {
     );
 }
 
+/// A field of a part read through a type's plain `def []` and lent by `ref` to a call comes back
+/// at the call's end, is checked against its struct's `where` rule, and is written back through
+/// `def []=`, nested too, in a program with `where` rules anywhere. The oracle used to look for
+/// the part after writing it back, and refused such a program, "a place whose name is gone": the
+/// night of 2026-12-04's random program 155 for seed 47264438176 (#3087). A part kept within its
+/// rule is written back; one that breaks it stops the program at the call. What each prints is
+/// what the compiled program printed.
+#[test]
+fn a_part_lent_through_a_types_own_index_is_checked_and_written_back() {
+    prints(
+        PART_LENT_THROUGH_AN_INDEX,
+        "[Part(name=\"bolt\", x=11), Part(name=\"nut\", x=3)] 1\n\
+         [Gauge(name=\"a\", level=5), Gauge(name=\"b\", level=10)] 2\n\
+         [Gauge(name=\"a\", level=7), Gauge(name=\"b\", level=10)] 3\n",
+    );
+    let (printed, ended) = ran(PART_BROKEN_THROUGH_AN_INDEX);
+    assert_eq!(printed, "[Gauge(name=\"a\", level=15)] 1\n");
+    let broken = "this breaks the `where` rule on `Gauge.level`\n  --> test.fen:23:5\n";
+    assert!(matches!(&ended, Ended::Stopped(said) if said.contains(broken)), "{ended:?}");
+}
+
+const PART_LENT_THROUGH_AN_INDEX: &str = r#"struct Part:
+    name: str
+    x = 0
+
+struct Shelf:
+    parts: list[Part]
+    writes = 0
+
+    def [](self, at: int) -> Part:
+        return self.parts[at]
+
+    def []=(ref self, at: int, part: Part):
+        self.parts[at] = part
+        self.writes += 1
+
+struct Gauge:
+    name: str
+    level = 0 where level <= 20
+
+struct Rack:
+    gauges: list[Gauge]
+    writes = 0
+
+    def [](self, at: int) -> Gauge:
+        return self.gauges[at]
+
+    def []=(ref self, at: int, gauge: Gauge):
+        self.gauges[at] = gauge
+        self.writes += 1
+
+struct Room:
+    rack: Rack
+
+    def [](self, name: str) -> Rack:
+        return self.rack
+
+    def []=(ref self, name: str, rack: Rack):
+        self.rack = rack
+
+def bumped(ref value: int, by: int):
+    value += by
+
+def dipped(ref value: int, by: int):
+    value += by
+    value -= by
+
+def main(stdout: Stdout):
+    mut shelf = Shelf(parts=[Part(name="bolt", x=2), Part(name="nut", x=3)])
+    bumped(ref shelf[0].x, by=9)
+    stdout.print(shelf.parts, shelf.writes)
+    mut rack = Rack(gauges=[Gauge(name="a", level=5), Gauge(name="b")])
+    dipped(ref rack[0].level, by=30)
+    bumped(ref rack[1].level, by=10)
+    stdout.print(rack.gauges, rack.writes)
+    mut room = Room(rack=rack)
+    bumped(ref room["back"][0].level, by=2)
+    stdout.print(room.rack.gauges, room.rack.writes)
+"#;
+
+const PART_BROKEN_THROUGH_AN_INDEX: &str = r#"struct Gauge:
+    name: str
+    level = 0 where level <= 20
+
+struct Rack:
+    gauges: list[Gauge]
+    writes = 0
+
+    def [](self, at: int) -> Gauge:
+        return self.gauges[at]
+
+    def []=(ref self, at: int, gauge: Gauge):
+        self.gauges[at] = gauge
+        self.writes += 1
+
+def bumped(ref value: int, by: int):
+    value += by
+
+def main(stdout: Stdout):
+    mut rack = Rack(gauges=[Gauge(name="a", level=5)])
+    bumped(ref rack[0].level, by=10)
+    stdout.print(rack.gauges, rack.writes)
+    bumped(ref rack[0].level, by=30)
+    stdout.print(rack.gauges, rack.writes)
+"#;
+
 /// Through a type's own `def []`, every built-in method that changes its value is written back
 /// through `def []=`, as compiled code does: a list's `sort`, with a key too, and `remove_where`,
 /// and a table's `add`, `modify` and `remove_where`. One that only reads, a list's `count`,
@@ -6772,29 +6878,6 @@ fn a_collection_of_functions_is_made_with_a_function_type_in_its_brackets() {
     );
 }
 
-/// `==` on two `shared` values compares what they hold, as decided on 2026-11-14, not which cell
-/// they are: two cells holding equal values are equal, a cell is equal to itself and to a copy
-/// of itself, and a change through one cell is seen by the next comparison.
-#[test]
-fn two_shared_values_are_equal_when_they_hold_equal_values() {
-    prints(
-        "
-        struct Account:
-            total = 0
-
-        def main(stdout: Stdout):
-            shared first = Account(total=1)
-            shared second = Account(total=1)
-            copy = first
-            stdout.print(first == second, first == copy, first == first)
-            lock second as ref held:
-                held.total += 1
-            stdout.print(first == second, first != second)
-        ",
-        "True True True\nFalse True\n",
-    );
-}
-
 /// An optional of an optional keeps a `None` inside apart from `None`, nothing found (#2413): a
 /// `None` popped, got or removed from a `list[int?]` or a `SortedMap[int, str?]`, and a generic
 /// `T?` returned that holds an `int?` that's `None`. `else` takes off one level, as
@@ -6949,49 +7032,18 @@ fn a_generic_given_only_none_for_its_type_runs() {
     );
 }
 
-/// An optional `shared` value that's there is equal to the cell it holds and never to one that's
-/// missing, either way round.
+/// `==` on a `shared` value is a compile error since 2026-11-29, so the oracle never compares
+/// one: what it holds would be read under its lock, and the answer would be old by the time it's
+/// used. Until then two were equal when what they held was (2026-11-14), an optional one was never
+/// equal to a missing one, and a type's own `def ==` decided even for a cell with itself (#597).
 #[test]
-fn an_optional_shared_value_is_never_equal_to_a_missing_one() {
-    prints(
-        "
-        struct Account:
-            total = 0
-
-        def picked(account: shared Account, there: bool) -> (shared Account)?:
-            if there:
-                return account
-            return None
-
-        def main(stdout: Stdout):
-            shared account = Account(total=1)
-            held = picked(account, there=True)
-            missing = picked(account, there=False)
-            stdout.print(held == missing, missing == held, held == account, missing == None)
-        ",
-        "False False True True\n",
-    );
-}
-
-/// A type's own `def ==` decides `==` on `shared` values even for a cell compared with itself:
-/// there's no shortcut for one cell, as native code has none (#597).
-#[test]
-fn a_shared_value_is_unequal_to_itself_when_its_def_eq_says_so() {
-    prints(
-        "
-        struct Never:
-            n = 0
-
-            def ==(self, other: Never) -> bool:
-                return False
-
-        def main(stdout: Stdout):
-            shared never = Never(n=1)
-            copy = never
-            stdout.print(never == never, never == copy, never != never)
-        ",
-        "False False True\n",
-    );
+fn a_shared_value_is_never_compared() {
+    let source = "struct Account:\n    total = 0\n\n\
+                  def main(stdout: Stdout):\n    shared first = Account(total=1)\n    \
+                  shared second = Account(total=1)\n    stdout.print(first == second)\n";
+    let outcome = run_source_in(source, "test.fen", Workdir::current());
+    let Ended::Invalid(why) = &outcome.ended else { panic!("it ran: {:?}", outcome.ended) };
+    assert!(why.contains("`==` can't compare a `shared` value"), "{why}");
 }
 
 /// `parallel` gives its results in the list's order, a sum of ints adds up exactly, each `for ref`

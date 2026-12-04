@@ -329,10 +329,10 @@ impl Lowering<'_> {
             ) => owner_name(ty).unwrap_or_default().to_owned(),
             _ => return Err(format!("it uses `{}` on a type of its own", op.symbol())),
         };
-        // A list of `shared` values, or of a type with its own `==`, is asked item by item, each
-        // compared as `==` compares it.
+        // A list of a type with its own `==` is asked item by item, each compared as `==` compares
+        // it.
         if let Some(Type::List(held)) = self.type_at(items.span).and_then(|ty| self.held(&ty))
-            && (self.context.signatures.own_equality(&held) || self.holds_shared(&held))
+            && self.context.signatures.own_equality(&held)
         {
             let sought = self.expr(item)?;
             let sought = self.coerce(sought, &held, item.span)?;

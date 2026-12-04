@@ -232,6 +232,14 @@ error StoreError:
     Missing(hash: str)
     Unreadable(path: str)
 
+    ## What went wrong, in words for whoever ran Hoard.
+    def message(self) -> str:
+        match self:
+            case .Missing(hash):
+                return f"nothing is saved under {hash}"
+            case .Unreadable(path):
+                return f"can't read {path}"
+
 ## The hash that names `data`: the same bytes always give the same name.
 def name_of(data: bytes) -> str:
     return blake3(data)
@@ -255,6 +263,7 @@ def load(fs: Fs, hash: str) -> bytes fails StoreError:
 ```
 
 - `error StoreError:` lists the ways it can fail, each with the data a caller needs.
+- `def message(self) -> str` gives a failure its words, for whoever runs the program. Printing a failure, or `{why}` in an f-string, gives them, and so does `why.message()`, and a failure out of `main` leads with them. An error without one prints as it's written, as `StoreError.Missing(hash="ab12")`, which is for you rather than your users. Every error in `std` has words, as `IoError`'s "nothing is at `notes.txt`".
 - `?` passes a failure up to the caller. It's only for failures, and a function using it must say `fails`, but for `main`: a failure out of `main` is printed to stderr and exits with code 1, so its `fails` may be left out, as the server's `main` below does.
 - `fail .Missing(hash)` leaves with a failure of your own.
 - `except why:` handles a failure in a block, and `case` arms right under it handle each case. A `fail` inside it carries the failure it replaces along as a note, which counts as using `why`. There's no `Ok`, `Err` or `Result`: a failure is always handled at the call.
@@ -329,6 +338,48 @@ def note(fs: Fs, text: str) fails IoError:
 - `fs.open` reads with `lines()` or `chunks(size)`, and `read_text()` or `read_bytes()` for what's left. Writing to a file opened to read, or reading one made to write, fails with an `IoError` when the program runs.
 - The `?` on the `with` line covers both opening the file and finishing it at the block's end. There's no `close()`.
 
+## Counting and grouping
+
+`std.collections`' `Counter` counts how many times each thing turns up, and `most_common` gives the most common first:
+
+```fennec
+from std.collections import Counter
+
+## The `n` words used most in `text`, each with how many times, the most used first.
+def top_words(text: str, n: int) -> list[(str, int)]:
+    return Counter.of(text.lower().split()).most_common(n)
+
+test "the words used most come first":
+    assert top_words("The cat and the hat", n=1) == [("the", 2)]
+```
+
+`words.add(word)` counts one more, and `words[word]` is how many so far, 0 for a word it hasn't seen.
+
+Grouping puts each item under its key, starting the key's list the first time the key turns up:
+
+```fennec
+struct Order:
+    customer: str
+    total: int
+
+## Each customer's orders, under the customer's name.
+def by_customer(orders: list[Order]) -> dict[str, list[Order]]:
+    mut groups = dict[str, list[Order]]()
+    for order in orders:
+        if order.customer not in groups:
+            groups[order.customer] = list[Order]()
+        groups[order.customer].append(order)
+    return groups
+
+test "orders are grouped by customer":
+    ana = Order(customer="ana", total=3)
+    groups = by_customer([ana, Order(customer="ben", total=5), ana])
+    assert len(groups["ana"]) == 2 and len(groups["ben"]) == 1
+```
+
+- A count kept in a plain dict starts each key at 0, since a key it hasn't got is a failure to read: `counts[key] = (counts.get(key) else 0) + 1`.
+- Sorting by count, most first, then by name, sorts pairs with the count made negative: `sorted([(-count, word) for word, count in counts.items()])`.
+
 ## Shared state with `shared` and `lock`
 
 Most code passes plain values around: `=` gives you your own copy, and `ref` lets a function change yours. When many tasks have to reach the same value, make it `shared` in `main`, pass it down, and touch it inside `lock`. This is `src/index.fen`:
@@ -349,7 +400,6 @@ def hash_of(index: shared dict[str, Entry], path: str) -> str?:
     lock index as entries:
         found = entries.get(path) else return None
         return found.hash
-    return None
 ```
 
 - `lock x as s:` reads, and `lock x as ref s:` changes. Any way out of the block releases it.
@@ -436,7 +486,7 @@ test "a saved object is served"(fs: Fs):
 
 def main(net: Net, fs: Fs, stdout: Stdout):
     with net.listen(8080)? as server:
-        stdout.print(f"serving on http://localhost:{server.port}")
+        stdout.print(f"serving on http://{server.host}:{server.port}")
         # each connection gets its own task
         server.serve((request) => respond(fs, request))
 ```
@@ -452,11 +502,10 @@ A `Request` holds:
 - its `headers`, by their names in lower case, as a `dict[str, str]` too;
 - its `body`, as `bytes`.
 
-`request.text()` reads the body as text, and `request.json[T]()` reads it as JSON into a `T`. Both fail with a `ParseError` saying where, which, like `IoError`, needs no import. A `Response` takes `status`, `headers` and `body`:
+`request.text()` reads the body as text, and `request.json[T]()` reads it as JSON into a `T`. Both fail with a `ParseError` saying where, which, like `IoError`, needs no import. A `Response` takes `status`, `headers` and `body`. `json_response(value, status=200)` makes one of a value written as JSON, and `text_response(text, status=200)` one of text, each with its `content-type` set:
 
 ```fennec
-from std import json
-from std.net import Request, Response
+from std.net import Request, Response, json_response, text_response
 
 struct NewNote:
     text: str
@@ -468,10 +517,8 @@ struct Note:
 ## Answers `POST /notes` with the note it makes from the JSON it's sent.
 def add_note(request: Request, next_id: int) -> Response:
     new = request.json[NewNote]() except why:
-        return Response(status=400, body=f"{why}".encode())
-    note = Note(id=next_id, text=new.text)
-    body = json.dumps(note).encode()
-    return Response(status=201, headers={"content-type": "application/json"}, body=body)
+        return text_response(f"{why}", status=400)
+    return json_response(Note(id=next_id, text=new.text), status=201)
 
 test "a note is made from the JSON it's sent":
     sent = Request(method="POST", path="/notes", body="{\"text\": \"hi\"}".encode())
@@ -480,11 +527,11 @@ test "a note is made from the JSON it's sent":
     assert add_note(Request(method="POST", path="/notes"), next_id=8).status == 400
 ```
 
-- `json.dumps` writes a struct as an object of its fields, in the order they're declared, with a space after each `:` and `,`, as `{"id": 7, "text": "hi"}`. `indent=2` puts each on a line of its own.
+- `json_response` writes its value as `json.dumps` does: a struct as an object of its fields, in the order they're declared, with a space after each `:` and `,`, as `{"id": 7, "text": "hi"}`. `json.dumps(value, indent=2)` puts each on a line of its own.
 - `json.loads[T](text)` reads text into a `T`, as `request.json[T]()` does. A key `T` has no field for is refused, saying which, and `extra=.Ignore` lets it be.
 - A server's store, such as the notes so far, is a `shared` value made in `main`, which the arrow handed to `serve` passes to the function that answers. That function changes it inside `lock`, as [Shared state](#shared-state-with-shared-and-lock) says.
 
-`net.listen` listens on every IPv4 address the machine has, not only `localhost`, so other machines on your network can reach the server too.
+A server listens on this machine only, `127.0.0.1`, unless `host=` says otherwise, so only programs on this machine reach it. Deploying, below, says how to open it.
 
 For a protocol of your own, loop over the server's connections:
 
@@ -541,6 +588,28 @@ def main(net: Net, stdout: Stdout):
                 stdout.print(f"a connection ended early: {why}")
 ```
 
+### Deploying
+
+In a container, or behind a load balancer on another machine, listen with `host="0.0.0.0"`. A server listens on `127.0.0.1` unless told otherwise, and nothing from outside this machine reaches that, so a server deployed without it is refused at its first health check.
+
+Read the address from the environment, so the same program runs on a laptop and in a container:
+
+```fennec
+from std.net import Request, Response, text_response
+
+def respond(request: Request) -> Response:
+    return text_response(f"hello from {request.path}")
+
+def main(net: Net, env: Env, stdout: Stdout):
+    # HOST=0.0.0.0 in the container, nothing set on a laptop
+    host = env.get("HOST") else "127.0.0.1"
+    with net.listen(8080, host=host)? as server:
+        stdout.print(f"serving on http://{server.host}:{server.port}")
+        server.serve(respond)
+```
+
+`std` never reads `HOST` itself: where a server listens is written in the program. `host` is an address, never a name, so `HOST=localhost` fails at startup saying what to write instead.
+
 ## A task beside you
 
 `with launch(...)` runs a function beside the block until the block ends, so no task outlives the code that started it. A parameter typed `Inbox[T]` gives the task a channel, and the `as` name is its sending end. The `?` on the line covers the task's own failures and `Crashed`:
@@ -559,6 +628,38 @@ def main(stdout: Stdout) fails Crashed | Closed | Timeout:
 ```
 
 When the block ends, the task's inbox closes, the task sums what it was sent and prints `10`, and only then does `after` print. `stop_after=1s` is how long the block's end waits for the task: past it, every wait the task is in is cut short and the task ends quietly. Without it, the block waits as long as the task runs, so a task that never returns, like a server, holds the block for good. Channels are always bounded, so `send` waits when the task falls behind.
+
+Several tasks go in one `with`, and each takes work from its own inbox. Their answers come back on a channel of your own, made with `channel` from `std.concurrent`:
+
+```fennec
+from std.concurrent import Closed, Crashed, Inbox, Sender, channel
+
+def squares(inbox: Inbox[int], answers: Sender[int]) fails Closed:
+    for number in inbox:
+        answers.send(number * number)?
+
+def main(stdout: Stdout) fails Crashed | Closed:
+    numbers = [1, 2, 3, 4, 5, 6]
+    with channel[int](size=len(numbers)) as answers:
+        with launch((inbox) => squares(inbox, answers.sender())?)? as left, launch(
+            (inbox) => squares(inbox, answers.sender())?,
+        )? as right:
+            for number in numbers:
+                if number % 2 == 0:
+                    left.send(number)?
+                else:
+                    right.send(number)?
+        mut total = 0
+        for _ in numbers:
+            total += answers.receive() else 0
+        stdout.print(total)
+```
+
+- A channel closes when its `with` block ends, and there's no `close()`. A task's inbox closes when its `with launch` block ends, so a `for` over it ends there, and that's how the workers above stop. A task looping over a channel made outside its block would wait for good, so give each task its own inbox, or send it a message that means stop.
+- `receive()` gives the next message, or `None` once the channel is closed and empty, as `job = jobs.receive() else break`. `send_within(message, d)` and `receive_within(d)` give up after `d` with `Timeout`.
+- `answers.sender()` and `answers.inbox()` hand one end of a channel to a task, typed `Sender[T]` and `Inbox[T]`.
+- A task's inbox holds 16 messages unless `inbox_size=` says otherwise, as `launch(..., inbox_size=256)`.
+- The tasks of one `with` end innermost first, and the block's `?` covers each.
 
 ## Hashing
 
@@ -676,7 +777,7 @@ test "a hash names its content" for text: str:
 | `fennec run` | Runs the tests a change affects, then the kit's `main`. Arguments after the path go to `main`: `fennec run . src`. |
 | `fennec run --no-test` | Runs it without the tests first |
 | `fennec test` | Runs the kit's tests, skipping unchanged ones that passed. `--all` runs every one |
-| `fennec build` | Makes a native program. `--release` optimizes the whole program as one, and `-o hoard` names it |
+| `fennec build` | Makes a native program. `--release` optimizes the whole program as one and leaves out its symbols, `--symbols` with it keeps them for a profiler or a debugger, and `-o hoard` names it |
 | `fennec check` | Type-checks without running anything |
 | `fennec lint` | What the checker finds, and the linter's rules on top. A kit is done when it passes. `--json` for tools |
 | `fennec fix` | Makes the fixes that can't change what the program does |
@@ -684,7 +785,7 @@ test "a hash names its content" for text: str:
 
 `fennec lint` has no settings and no off switch. It refuses everything `fennec check` does first. Beyond the checker, it refuses a name of one or two letters, as too short to say what it is. Three kinds are let through: `i`, `j`, `k`, `n`, `x`, `y`, `z`, `w`, `dt`, `dx`, `dy`, `dz`, `vx`, `vy`, `vz`, `id`, `db`, `tx` and `ch`; two-letter words, like `at` and `to`; and a name that's its type's own in lowercase, like `fs: Fs`. Its hints never fail it. They say where code allocates or copies, for when speed matters: lint only counts them in one line, and `fennec lint --hints` shows each. Its last line says how it went.
 
-`fennec fmt` has no settings either. Every body goes on its own lines, `case` arms included. Only a guard clause that fits stays on the `if`'s line, as `if hp <= 0: return`: an `if` with no `else` whose body is one `return`, `fail`, `break` or `continue`. Lines are at most 100 characters, and imports are sorted, `std` first, then other kits, then the kit's own modules.
+`fennec fmt` has no settings either. Every body goes on its own lines, `case` arms included. Only a guard clause that fits stays on the `if`'s line, as `if hp <= 0: return`: an `if` with no `else` whose body is one `return`, `fail`, `break` or `continue`. A bracketed list breaks across lines at 100 characters, while a long string or a long import runs past them. Imports are sorted in two groups, `std` first and then the rest, each alphabetically.
 
 Builds go through LLVM a function at a time and are cached, so an edit rebuilds only what changed. Where LLVM can't build something yet, `fennec run` and `fennec build` say why.
 

@@ -296,7 +296,8 @@ pub struct Conn {
     /// Whether anything's been read since it last wrote: a read before anything has is waiting
     /// for a next message, not partway through one.
     read_since_write: AtomicBool,
-    /// When its current message began to arrive: its first byte since it last wrote. A read parked
+    /// When its current message began to arrive: its first byte since it last wrote, and until
+    /// then, the write, as bytes of it read ahead with the last message came before. A read parked
     /// partway through one says so, so a server out of room can end the one that's been arriving
     /// longest, as it ends one waiting for a next message (#2999).
     began: Mutex<Instant>,
@@ -771,6 +772,11 @@ impl Conn {
         crate::stdlib::net::wrote_to_a_connection();
         let until = Until::after(timeout);
         self.read_since_write.store(false, Ordering::Relaxed);
+        // The next message is counted from here. Bytes of it read ahead with the last one's don't
+        // start it, so a wait for its rest would otherwise be ranked by the last one's count, and
+        // as arriving since the last one began.
+        *locked(&self.began) = Instant::now();
+        self.arrived.store(0, Ordering::Relaxed);
         let mut answer = Answer::of(data.len());
         if locked(&self.tls).is_some() {
             return self.write_securely(data, until, &mut answer);
@@ -1719,7 +1725,7 @@ impl Io {
                     if super::threads::holds_locks() {
                         super::aot::stop_for_failure();
                     }
-                    super::report_failure();
+                    super::report_failure(super::Crashed::Serving);
                 }
             }
         }
@@ -2707,6 +2713,7 @@ pub(crate) fn cut_short() -> bool {
 }
 
 mod launch;
+#[cfg(test)]
 #[cfg(test)]
 pub(in crate::embed) use launch::launch_on;
 pub use launch::{TaskBody, launch, launch_end, task_failed};

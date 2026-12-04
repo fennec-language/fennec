@@ -12,7 +12,7 @@ fn method(type_name: &str, name: &str) -> Option<Method> {
     let fails = |ty: Type| Type::result(ty, Type::named("NetError"));
     Some(match (type_name, name) {
         ("Net", "_connect") => reads(&[Type::Str, Type::Int], fails(Type::named("Connection"))),
-        ("Net", "_listen") => reads(&[Type::Int], fails(Type::named("Server"))),
+        ("Net", "_listen") => reads(&[Type::Int, Type::Str], fails(Type::named("Server"))),
         // A `Net` that only connects out, one that only listens, and one that reaches only the
         // hosts named, connecting out.
         ("Net", "client" | "server") => reads(&[], Type::named("Net")),
@@ -50,7 +50,7 @@ fn method(type_name: &str, name: &str) -> Option<Method> {
         ("Net", "requests") => reads(&[], Type::list(Type::Str)),
         ("Response", "text") => reads(&[], Type::Str),
         // The port is written `port=`, or left out for any free one.
-        ("Net", "_udp") => reads(&[Type::Int], fails(Type::named("UdpSocket"))).optional(1),
+        ("Net", "_udp") => reads(&[Type::Int, Type::Str], fails(Type::named("UdpSocket"))),
         ("UdpSocket", "receive") => reads(&[], fails(Type::named("Packet"))),
         // `bytes` or a `str`, which the call checks, and an address.
         ("UdpSocket", "send_to") => reads(&[Type::Unknown, Type::Str], fails(Type::Unit)),

@@ -848,6 +848,8 @@ impl<'a> Lowering<'a> {
             Type::Tuple(items) => Type::Tuple(each(items)?),
             Type::List(item) => Type::List(Box::new(self.closures_for_functions(item)?)),
             Type::Optional(item) => Type::Optional(Box::new(self.closures_for_functions(item)?)),
+            // A dict's values, as `{"double": doubled}`'s: its keys are never functions.
+            Type::Dict(key, value) => Type::Dict(key.clone(), Box::new(self.closures_for_functions(value)?)),
             other => other.clone(),
         })
     }

@@ -278,20 +278,19 @@ fn builtin_values_have_their_methods() {
 }
 
 /// A call given too many or too few arguments says how many its function takes and how it's
-/// written, at the first argument too many: Python's `strip(".,")` meets a `strip()` that takes
-/// none (the first-hour trial).
+/// written, at the first argument too many: an `upper(".,")` meets an `upper()` that takes none.
 #[test]
 fn a_call_given_the_wrong_number_of_arguments_shows_how_its_written() {
     let program =
-        "def main(stdout: Stdout):\n    stdout.print(\" a.b \".strip(\".,\"), \"a b\".replace(\"a\"))\n";
+        "def main(stdout: Stdout):\n    stdout.print(\" a.b \".upper(\".,\"), \"a b\".replace(\"a\"))\n";
     assert_eq!(
         problems(program),
         [
-            "`strip` takes no arguments, but this gives it 1 @ \".,\"",
+            "`upper` takes no arguments, but this gives it 1 @ \".,\"",
             "`replace` takes 2 arguments, but this gives it 1 @ \"a b\".replace(\"a\")",
         ]
     );
-    assert_eq!(helps(program), ["it's written `str.strip()`", "it's written `str.replace(str, str)`"]);
+    assert_eq!(helps(program), ["it's written `str.upper()`", "it's written `str.replace(str, str)`"]);
 }
 
 /// A method a built-in type doesn't have names the one spelled most like it, or what to write

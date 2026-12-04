@@ -685,6 +685,38 @@ fn a_real_test_that_never_ends_is_stopped_and_the_rest_run() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// A real server a test launches gives each client a task, as a program's server does, so a test
+/// can hold two of its clients at once under `fennec test --real`. The tests' executable was built
+/// for the fake network, which takes a server's connections in order, so the server took the
+/// second client only once the first had gone, and the test hung until it was stopped.
+#[test]
+fn a_real_server_in_a_test_takes_a_second_client_while_the_first_is_connected() {
+    use crate::executables::Within as _;
+    if !llvm_ready_for_run() || !crate::executables::threads_runtime_built() {
+        return;
+    }
+    let dir = scratch("real-two-clients").unwrap();
+    let source = "from std.net import NetError, Server\n\n\
+         ## Each line a client sends comes back to it, each client on a task of its own.\n\
+         def echo(server: Server) fails NetError:\n    for conn in parallel(server):\n        \
+         for line in conn.lines()?:\n            conn.write(f\"{line}\\n\")?\n\n\
+         test \"two clients at once\"(net: Net):\n    with net.listen(0)? as server:\n        \
+         with launch(() => echo(server)?, stop_after=1s)? as _:\n            \
+         with net.connect(\"127.0.0.1\", server.port)? as first:\n                \
+         first.write(\"one\\n\")?\n                assert first.read_line()? == \"one\"\n                \
+         with net.connect(\"127.0.0.1\", server.port)? as second:\n                    \
+         second.write(\"two\\n\")?\n                    assert second.read_line()? == \"two\"\n";
+    let path = dir.join("two.fen");
+    std::fs::write(&path, source).unwrap();
+    let ran = crate::executables::fennec_command()
+        .args(["test", "--real", path.to_str().unwrap()])
+        .env("FENNEC_REAL_TEST_LIMIT", "20")
+        .output_within()
+        .unwrap();
+    assert!(ran.status.success(), "{}{}", text(&ran.stdout), text(&ran.stderr));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// A request to the test's own server, on its fake `Net`, says that server can't answer it and to
 /// call the handler, and the failure is shown in the test's own file, where it came from inside a
 /// `with` block, not past the end of another (fennec#2916).
@@ -3914,6 +3946,91 @@ fn fix_names_an_argument_beside_one_of_its_type() {
     assert!(after.contains("area(3, height=4)"), "{after}");
     assert!(fennec(&["check", &path], "").unwrap().status.success());
     assert_eq!(text(&fennec(&["run", "--no-test", &path], "").unwrap().stdout), "12\n");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// An argument written as its parameter's name needn't be named however the name was bound, as
+/// by `with ... as name`, and a swap is still refused. Checking a program to run gives a `with`'s
+/// name one of the compiler's own, and the rule was asked after that, so `act(name, line)` was told
+/// to name `line=`, though `name` was a plain local's.
+#[test]
+fn an_argument_bound_by_a_with_and_named_as_its_parameter_stays_positional() {
+    let dir = scratch("with_named_argument").unwrap();
+    let program = dir.join("greet.fen");
+    let path = program.to_string_lossy().into_owned();
+    let greet = |call: &str| {
+        format!(
+            "def act(name: str, line: str) -> str:\n    return f\"{{name}}: {{line}}\"\n\n\
+             def named(who: str) -> with str:\n    lend who\n\n\
+             def main(stdout: Stdout):\n    with named(\"ann\") as name:\n        \
+             for line in [\"hello\", \"bye\"]:\n            stdout.print({call})\n"
+        )
+    };
+    std::fs::write(&program, greet("act(name, line)")).unwrap();
+    let checked = fennec(&["check", &path], "").unwrap();
+    assert!(checked.status.success(), "{}", text(&checked.stderr));
+    assert_eq!(text(&fennec(&["run", "--no-test", &path], "").unwrap().stdout), "ann: hello\nann: bye\n");
+    std::fs::write(&program, greet("act(line, name)")).unwrap();
+    let swapped = fennec(&["check", &path], "").unwrap();
+    assert_eq!(swapped.status.code(), Some(1));
+    assert!(text(&swapped.stderr).contains("both take `str`, so swapping them would still compile"));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// A source called in a `with` is a call like any other, so two unnamed arguments it takes of
+/// one type are refused there too. Asked of the program after it was lowered, the rule never saw
+/// the source's own call.
+#[test]
+fn a_source_s_own_arguments_are_held_to_the_positional_rule() {
+    let dir = scratch("with_source_positional").unwrap();
+    let program = dir.join("joined.fen");
+    let path = program.to_string_lossy().into_owned();
+    let joined = |call: &str| {
+        format!(
+            "def joined(first: str, second: str) -> with str:\n    lend first + second\n\n\
+             def main(stdout: Stdout):\n    left = \"a\"\n    right = \"b\"\n    \
+             with {call} as both:\n        stdout.print(both)\n"
+        )
+    };
+    std::fs::write(&program, joined("joined(left, right)")).unwrap();
+    let unnamed = fennec(&["check", &path], "").unwrap();
+    assert_eq!(unnamed.status.code(), Some(1));
+    assert!(text(&unnamed.stderr).contains("both take `str`, so swapping them would still compile"));
+    std::fs::write(&program, joined("joined(left, second=right)")).unwrap();
+    let checked = fennec(&["check", &path], "").unwrap();
+    assert!(checked.status.success(), "{}", text(&checked.stderr));
+    assert_eq!(text(&fennec(&["run", "--no-test", &path], "").unwrap().stdout), "ab\n");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// `fennec fix` passes a failure nothing handles up, in one run, all the way to `main`: `?` after
+/// it, and the `fails` its function then needs, three functions deep. `return int.parse(text)`
+/// took two rounds by hand, `?` and then the `fails` a second error asked for, and `fennec fix`
+/// made neither (#3002's newcomer review).
+#[test]
+fn fix_passes_a_failure_up_through_its_callers_in_one_run() {
+    let dir = scratch("fix_passes_up").unwrap();
+    let program = dir.join("config.fen");
+    let path = program.to_string_lossy().into_owned();
+    std::fs::write(
+        &program,
+        "def port(text: str) -> int:\n    return int.parse(text)\n\ndef address(text: str) -> int:\n    \
+         return port(text) + 1\n\ndef config(text: str) -> int:\n    return address(text) * 2\n\n\
+         def main(stdout: Stdout) -> int:\n    stdout.print(config(\"80\"))\n    return 0\n",
+    )
+    .unwrap();
+    assert_eq!(fennec(&["check", &path], "").unwrap().status.code(), Some(1));
+    let fixed = fennec(&["fix", &path], "").unwrap();
+    assert!(fixed.status.success(), "{}", text(&fixed.stderr));
+    assert_eq!(
+        std::fs::read_to_string(&program).unwrap(),
+        "def port(text: str) -> int fails InvalidValue:\n    return int.parse(text)?\n\n\
+         def address(text: str) -> int fails InvalidValue:\n    return port(text)? + 1\n\n\
+         def config(text: str) -> int fails InvalidValue:\n    return address(text)? * 2\n\n\
+         def main(stdout: Stdout) -> int:\n    stdout.print(config(\"80\")?)\n    return 0\n"
+    );
+    assert!(fennec(&["check", &path], "").unwrap().status.success());
+    assert_eq!(text(&fennec(&["run", "--no-test", &path], "").unwrap().stdout), "162\n");
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -9604,9 +9721,7 @@ fn a_build_refuses_what_a_check_refuses() -> std::io::Result<()> {
     let checked = fennec(&["check", &program], "")?;
     assert!(!checked.status.success());
     assert!(text(&checked.stderr).contains("`xs` is copied here"), "{}", text(&checked.stderr));
-    for build in
-        [vec!["build", &program, "-o", &executable], vec!["build", "--llvm", &program, "-o", &executable]]
-    {
+    for build in [vec!["build", &program, "-o", &executable], vec!["build", &program, "-o", &executable]] {
         let built = fennec(&build, "")?;
         assert!(!built.status.success(), "{build:?}");
         assert!(text(&built.stderr).contains("`xs` is copied here"), "{build:?}: {}", text(&built.stderr));

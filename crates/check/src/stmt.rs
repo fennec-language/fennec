@@ -48,6 +48,11 @@ impl FnCx<'_> {
                 match self.checker.settled(&this.ty) {
                     ty @ Type::Result(..) => {
                         if let StmtKind::Expr(expr) = &stmt.kind {
+                            if let Type::Result(value, _) = &ty
+                                && !matches!(**value, Type::Unit | Type::None)
+                            {
+                                self.checker.unused_failures.insert((expr.span.start, expr.span.end));
+                            }
                             self.error(unhandled(expr, Some(&ty)));
                         }
                     }
@@ -238,7 +243,11 @@ impl FnCx<'_> {
         let written = fennec_syntax::short_text(value)?;
         let name = &self.name;
         Some(
-            Diagnostic::new(format!("this can fail, but `{name}` doesn't say it `fails`"), value.span).with_help(
+            Diagnostic::new(
+                format!("this can fail, but `{name}{}", crate::messages::RETURNED_WITHOUT_FAILS),
+                value.span,
+            )
+            .with_help(
                 format!(
                     "`{written}` can fail with `{error}`: write `{written}?` and add `fails {error}` after `{name}`'s return type, or handle it with `except`"
                 ),

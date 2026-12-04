@@ -28,31 +28,6 @@ use crate::text;
 /// What takes the place of the word being typed, so the program parses.
 const PLACEHOLDER: &str = "completing_here_";
 
-/// The builtins, as the checker's `BUILTINS` lists them, which no file declares. `Ok` and `Err`
-/// are left out: they're there only for what lowering writes.
-const BUILTINS: [&str; 20] = [
-    "all",
-    "any",
-    "bytes",
-    "copy",
-    "enumerate",
-    "float",
-    "int",
-    "list",
-    "max",
-    "min",
-    "parallel",
-    "range",
-    "replace",
-    "reversed",
-    "round",
-    "set",
-    "sorted",
-    "str",
-    "sum",
-    "zip",
-];
-
 /// The words the language keeps, with those that are keywords only where a statement or a
 /// declaration starts.
 const KEYWORDS: [&str; 40] = [
@@ -684,9 +659,12 @@ fn names(offered: &mut Offered, known: &Known<'_>, path: &str, at: u32) {
     builtins_and_keywords(offered);
 }
 
+/// The builtins, each with how it's called and what it does, from the checker's table, which no
+/// file declares; and the keywords.
 fn builtins_and_keywords(offered: &mut Offered) {
-    for name in BUILTINS {
-        offered.add(name, FUNCTION, Some("built-in".to_owned()), None);
+    for builtin in fennec_check::builtins().iter().filter(|builtin| builtin.offered) {
+        let detail = builtin.signatures().next();
+        offered.add(builtin.name, FUNCTION, detail, Some(builtin.doc.to_owned()));
     }
     for word in KEYWORDS {
         offered.add(word, KEYWORD, None, None);

@@ -125,7 +125,7 @@ impl Emit<'_, '_, '_> {
                 return Ok((handle, Some(block)));
             }
             other => {
-                return Err(format!("it writes JSON of a {other:?}, which this backend doesn't take yet"));
+                return Err(format!("it writes JSON of a {other}, which the compiler can't build yet"));
             }
         }
         Ok((handle, None))
@@ -142,7 +142,7 @@ impl Emit<'_, '_, '_> {
         let (number, fields) = self.case_of(kind, case)?;
         self.line(&format!("store i64 {number}, ptr {base}"));
         let Some((_, offset, held)) = fields.first().cloned() else { return Ok(()) };
-        let held = held.ok_or("a result holding something this backend doesn't take yet")?;
+        let held = held.ok_or("a result holding something the compiler can't build yet")?;
         let at = self.offset(base, offset);
         self.native_at(handle, &held, &at, span)
     }
@@ -252,7 +252,7 @@ impl Emit<'_, '_, '_> {
                 return Ok(());
             }
             other => {
-                return Err(format!("it reads JSON into a {other:?}, which this backend doesn't take yet"));
+                return Err(format!("it reads JSON into a {other}, which the compiler can't build yet"));
             }
         }
         self.leave_if_failed();

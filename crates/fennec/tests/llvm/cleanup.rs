@@ -1693,9 +1693,9 @@ def twice(first: Door | Gate, second: Door | Gate) -> with str:
 
 def nested() -> str:
     mut seen = ""
-    with twice(Gate(width=1), Door(name="front")) as got:
+    with twice(Gate(width=1), second=Door(name="front")) as got:
         seen = got
-    with twice(Door(name="back"), Gate(width=2)) as got:
+    with twice(Door(name="back"), second=Gate(width=2)) as got:
         seen = seen + " | " + got
     return seen
 

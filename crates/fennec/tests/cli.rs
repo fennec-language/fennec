@@ -3942,6 +3942,32 @@ fn an_argument_bound_by_a_with_and_named_as_its_parameter_stays_positional() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// A source called in a `with` is a call like any other, so two unnamed arguments it takes of
+/// one type are refused there too. Asked of the program after it was lowered, the rule never saw
+/// the source's own call.
+#[test]
+fn a_source_s_own_arguments_are_held_to_the_positional_rule() {
+    let dir = scratch("with_source_positional").unwrap();
+    let program = dir.join("joined.fen");
+    let path = program.to_string_lossy().into_owned();
+    let joined = |call: &str| {
+        format!(
+            "def joined(first: str, second: str) -> with str:\n    lend first + second\n\n\
+             def main(stdout: Stdout):\n    left = \"a\"\n    right = \"b\"\n    \
+             with {call} as both:\n        stdout.print(both)\n"
+        )
+    };
+    std::fs::write(&program, joined("joined(left, right)")).unwrap();
+    let unnamed = fennec(&["check", &path], "").unwrap();
+    assert_eq!(unnamed.status.code(), Some(1));
+    assert!(text(&unnamed.stderr).contains("both take `str`, so swapping them would still compile"));
+    std::fs::write(&program, joined("joined(left, second=right)")).unwrap();
+    let checked = fennec(&["check", &path], "").unwrap();
+    assert!(checked.status.success(), "{}", text(&checked.stderr));
+    assert_eq!(text(&fennec(&["run", "--no-test", &path], "").unwrap().stdout), "ab\n");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// Every command the guidance tells an agent to run has to exist.
 #[test]
 fn the_guidance_names_only_commands_there_are() {

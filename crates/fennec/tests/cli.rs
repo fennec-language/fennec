@@ -3949,6 +3949,37 @@ fn fix_names_an_argument_beside_one_of_its_type() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// `fennec fix` passes a failure nothing handles up, in one run, all the way to `main`: `?` after
+/// it, and the `fails` its function then needs, three functions deep. `return int.parse(text)`
+/// took two rounds by hand, `?` and then the `fails` a second error asked for, and `fennec fix`
+/// made neither (#3002's newcomer review).
+#[test]
+fn fix_passes_a_failure_up_through_its_callers_in_one_run() {
+    let dir = scratch("fix_passes_up").unwrap();
+    let program = dir.join("config.fen");
+    let path = program.to_string_lossy().into_owned();
+    std::fs::write(
+        &program,
+        "def port(text: str) -> int:\n    return int.parse(text)\n\ndef address(text: str) -> int:\n    \
+         return port(text) + 1\n\ndef config(text: str) -> int:\n    return address(text) * 2\n\n\
+         def main(stdout: Stdout) -> int:\n    stdout.print(config(\"80\"))\n    return 0\n",
+    )
+    .unwrap();
+    assert_eq!(fennec(&["check", &path], "").unwrap().status.code(), Some(1));
+    let fixed = fennec(&["fix", &path], "").unwrap();
+    assert!(fixed.status.success(), "{}", text(&fixed.stderr));
+    assert_eq!(
+        std::fs::read_to_string(&program).unwrap(),
+        "def port(text: str) -> int fails InvalidValue:\n    return int.parse(text)?\n\n\
+         def address(text: str) -> int fails InvalidValue:\n    return port(text)? + 1\n\n\
+         def config(text: str) -> int fails InvalidValue:\n    return address(text)? * 2\n\n\
+         def main(stdout: Stdout) -> int:\n    stdout.print(config(\"80\")?)\n    return 0\n"
+    );
+    assert!(fennec(&["check", &path], "").unwrap().status.success());
+    assert_eq!(text(&fennec(&["run", "--no-test", &path], "").unwrap().stdout), "162\n");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// Every command the guidance tells an agent to run has to exist.
 #[test]
 fn the_guidance_names_only_commands_there_are() {

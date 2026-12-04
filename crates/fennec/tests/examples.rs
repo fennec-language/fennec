@@ -72,7 +72,8 @@ const CHANGES_THAT_DONT_WORK_YET: &[&str] = &[];
 
 /// Every change an error example's errors offer, the `fixes` `fennec fix` makes and the change
 /// to make by hand shown as `= change:` (both are in `--json`), gives a program `fennec check`
-/// passes once each is made (#2938). A change that leads to another error, or to a program that
+/// passes once each is made (#2938), round by round as `fennec fix` makes them: a failure passed
+/// up gives its callers one each, with its own change. A change that leads to another error, or to a program that
 /// checks and does the wrong thing, teaches a newcomer the wrong thing, so a help that offers
 /// code is a change built from the code it's about, which this checks.
 #[test]
@@ -83,33 +84,14 @@ fn every_error_examples_changes_give_a_program_that_checks() {
     for path in programs(&examples_dir().join("errors")).unwrap() {
         let name = path.file_stem().unwrap().to_string_lossy().into_owned();
         let source = fs::read_to_string(&path).unwrap();
-        let diagnostics = match fennec_syntax::parse(&source) {
-            Ok(mut module) => fennec_check::check_and_resolve(&mut module).err().unwrap_or_default(),
-            Err(diagnostic) => vec![diagnostic],
-        };
-        let mut edits: Vec<&fennec_syntax::Edit> = diagnostics
-            .iter()
-            .flat_map(|diagnostic| {
-                let by_hand = diagnostic.hint.iter().flat_map(|hint| &hint.edits);
-                diagnostic.fixes.iter().chain(by_hand)
-            })
-            .filter(|edit| !edit.span.in_prelude())
-            .collect();
-        if edits.is_empty() {
-            continue;
-        }
-        // Made from the last, so each earlier place is where it was; one that overlaps another
-        // is left out, as an editor would refuse it.
-        edits.sort_by_key(|edit| (edit.span.start, edit.span.end));
-        let mut changed = source.clone();
-        let mut before = u32::MAX;
-        for edit in edits.iter().rev() {
-            if edit.span.end > before {
-                continue;
+        let Some(mut changed) = changes_made(&source) else { continue };
+        // A failure passed up leaves each caller with a failure of its own, whose change passes
+        // it up again: made round by round, as `fennec fix` makes them, up to its eight.
+        for _ in 1..8 {
+            match changes_made(&changed) {
+                Some(next) if next != changed => changed = next,
+                _ => break,
             }
-            let (start, end) = (edit.span.start as usize, edit.span.end as usize);
-            changed.replace_range(start..end, &edit.text);
-            before = edit.span.start;
         }
         let changed_path = dir.join(format!("{name}.fen"));
         fs::write(&changed_path, &changed).unwrap();
@@ -134,6 +116,40 @@ fn every_error_examples_changes_give_a_program_that_checks() {
     assert!(working_now.is_empty(), "these work now, so take them off the list: {working_now:?}");
     // A change to how changes are found that found none would pass with nothing tried.
     assert!(tried > 15, "only {tried} error examples offered a change");
+}
+
+/// `source` with every change its errors offer made, the `fixes` and the changes to make by hand,
+/// or `None` when they offer none.
+fn changes_made(source: &str) -> Option<String> {
+    let diagnostics = match fennec_syntax::parse(source) {
+        Ok(mut module) => fennec_check::check_and_resolve(&mut module).err().unwrap_or_default(),
+        Err(diagnostic) => vec![diagnostic],
+    };
+    let mut edits: Vec<&fennec_syntax::Edit> = diagnostics
+        .iter()
+        .flat_map(|diagnostic| {
+            let by_hand = diagnostic.hint.iter().flat_map(|hint| &hint.edits);
+            diagnostic.fixes.iter().chain(by_hand)
+        })
+        .filter(|edit| !edit.span.in_prelude())
+        .collect();
+    if edits.is_empty() {
+        return None;
+    }
+    // Made from the last, so each earlier place is where it was; one that overlaps another
+    // is left out, as an editor would refuse it.
+    edits.sort_by_key(|edit| (edit.span.start, edit.span.end));
+    let mut changed = source.to_owned();
+    let mut before = u32::MAX;
+    for edit in edits.iter().rev() {
+        if edit.span.end > before {
+            continue;
+        }
+        let (start, end) = (edit.span.start as usize, edit.span.end as usize);
+        changed.replace_range(start..end, &edit.text);
+        before = edit.span.start;
+    }
+    Some(changed)
 }
 
 #[test]

@@ -10,9 +10,12 @@ def scan(starts: list[int], order: list[int], shapes: list[Shape], names: dict[i
     for at in range(starts[0], starts[1]):
         value = order[at]
         match shapes[value]:
-            case .Dot: total += 1
-            case .Line(length): total += length
-            case .Box(wide, tall): total += wide * tall
+            case .Dot:
+                total += 1
+            case .Line(length):
+                total += length
+            case .Box(wide, tall):
+                total += wide * tall
         name = names.get(value) else continue
         text += name
     return f"{total} {text}"

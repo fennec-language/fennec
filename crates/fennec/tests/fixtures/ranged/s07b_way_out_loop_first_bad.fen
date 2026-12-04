@@ -1,5 +1,11 @@
 # As s07, the outer bucket list out of range and the inner one in range.
-def find(starts: list[int], order: list[int], other_starts: list[int], other: list[int], wanted: int) -> int:
+def find(
+    starts: list[int],
+    order: list[int],
+    other_starts: list[int],
+    other: list[int],
+    wanted: int,
+) -> int:
     mut total = 0
     for at in range(starts[0], starts[1]):
         total += order[at]

@@ -262,7 +262,7 @@ pub extern "C" fn net_serve(server: i64, body: ConnBody, env: i64) -> i64 {
         // Its task is done with it: it ends gracefully, and dropping it closes it.
         note_served(handle, None);
         if let Some(conn) = CONNS.with_borrow_mut(|conns| conns.remove(&handle)) {
-            conn.linger();
+            conn.round_ended(result);
         }
         if let Some(failure) = failure {
             pass_up(&passing, failure);
@@ -577,8 +577,13 @@ pub(in crate::embed) fn served_head(
     timeout: Option<Duration>,
 ) -> Option<Result<crate::stdlib::net::head::Head, NetFailure>> {
     let conn = conn_of(handle)?;
-    Some(crate::stdlib::net::head::read_head(limits, |most| {
+    let head = crate::stdlib::net::head::read_head(limits, |most| {
         let line = on(&conn, |conn| conn.read_line_within(timeout, true, most))?;
         Ok(line.map(|line| String::from_utf8_lossy(&line).into_owned()))
-    }))
+    });
+    // A request to answer: a round that crashes before it's answered answers it.
+    if let Ok(crate::stdlib::net::head::Head::Lines(lines)) = &head {
+        conn.owes_an_answer(lines.first().is_some_and(|first| first.starts_with("HEAD ")));
+    }
+    Some(head)
 }

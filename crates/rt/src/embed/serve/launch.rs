@@ -60,6 +60,8 @@ struct Launched {
     left_behind: AtomicBool,
     /// Its name in a recording or a replay, which a stuck wait at its block's end is said by there.
     replay: Option<Arc<str>>,
+    /// Where in the source it was launched, which its crash names (#3001).
+    site: Span,
 }
 
 enum End {
@@ -137,18 +139,27 @@ impl Awaited for Launched {
     }
 }
 
-/// `fennec_launch(body, env)`: starts a task running `body` with a copy of `env`, a block or 0, and
-/// gives back the number `fennec_launch_end` takes. Fails only when there's no pool to run it on.
-pub extern "C" fn launch(body: TaskBody, env: i64) -> i64 {
+/// `fennec_launch(body, env, start, end)`: starts a task running `body` with a copy of `env`, a block
+/// or 0, launched at the span from `start` to `end`, and gives back the number `fennec_launch_end`
+/// takes. Fails only when there's no pool to run it on.
+pub extern "C" fn launch(body: TaskBody, env: i64, start: i64, end: i64) -> i64 {
     let Some(pool) = super::super::parallel::for_server() else {
         super::super::fail_with(Diagnostic::new("`launch` has no thread to run a task on", Span::default()));
         return 0;
     };
-    launch_on(pool, body, env)
+    let site = Span { start: u32::try_from(start).unwrap_or(0), end: u32::try_from(end).unwrap_or(0) };
+    launch_at(pool, body, env, site)
 }
 
-/// `launch`, on `pool` unless this is a task on a worker, which launches beside itself.
+/// `launch_at`, for a test, from no place in the source.
+#[cfg(test)]
 pub(in crate::embed) fn launch_on(pool: &'static Pool, body: TaskBody, env: i64) -> i64 {
+    launch_at(pool, body, env, Span::default())
+}
+
+/// `launch`, on `pool` unless this is a task on a worker, which launches beside itself, launched at
+/// `site`.
+fn launch_at(pool: &'static Pool, body: TaskBody, env: i64, site: Span) -> i64 {
     // What this thread printed comes before anything the task prints, as it was printed first.
     super::super::write_kept_output();
     let here = super::super::parallel::here();
@@ -192,6 +203,7 @@ pub(in crate::embed) fn launch_on(pool: &'static Pool, body: TaskBody, env: i64)
         launcher: threads::Launcher::here(),
         left_behind: AtomicBool::new(false),
         replay: accounts.replay_name(),
+        site,
     });
     tasks(|tasks| tasks.insert(number, Arc::clone(&launched)));
     pool.run_on(
@@ -287,7 +299,7 @@ fn crashed(launched: &Launched) -> i64 {
     if threads::holds_locks() {
         super::super::aot::stop_for_failure();
     }
-    super::super::report_failure();
+    super::super::report_failure(super::super::Crashed::Launched(launched.site));
     CRASHED
 }
 

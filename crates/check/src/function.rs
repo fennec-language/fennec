@@ -186,6 +186,9 @@ pub(crate) struct FnCx<'c> {
     pub(crate) value_functions: usize,
     /// How many loops this is inside, which `break` and `continue` need.
     pub(crate) loops: usize,
+    /// The plain `for` loops being checked, innermost last: each one's names, and the `for ref`
+    /// that changes each item where it is, written out, when there's one to show.
+    pub(crate) ref_loops: Vec<(Vec<String>, Option<String>)>,
     /// How many arrow functions the code being checked is inside.
     pub(crate) arrows: usize,
     /// The fields and method calls in the chain before an `else`, which may be on a value
@@ -258,6 +261,7 @@ impl<'c> FnCx<'c> {
             direct_read: None,
             value_functions: 0,
             loops: 0,
+            ref_loops: Vec::new(),
             arrows: 0,
             else_chain: std::collections::HashSet::new(),
             discarded: std::collections::HashSet::new(),
@@ -1124,7 +1128,17 @@ impl<'c> FnCx<'c> {
                 "parameters are read-only: to change it, write `ref {name}` in `{}`'s parameters, and pass it with `ref` at each call",
                 self.name
             ),
-            Origin::Loop => format!("loop with `for ref {name} in ...` to change each item"),
+            Origin::Loop => {
+                // The loop that gave the name, innermost first, as a `for ref` written out.
+                let written =
+                    self.ref_loops.iter().rev().find(|(names, _)| names.iter().any(|given| given == name));
+                match written {
+                    Some((_, Some(written))) => {
+                        format!("loop with `{written}` to change each item where it is")
+                    }
+                    _ => format!("loop with `for ref {name} in ...` to change each item"),
+                }
+            }
             Origin::Locked => format!("it's locked to read: lock it to write with `as ref {name}`"),
             Origin::Local | Origin::Captured => return not_mut(name, span, binding.mut_at),
         };

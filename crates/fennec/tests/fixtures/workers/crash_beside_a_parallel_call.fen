@@ -1,0 +1,28 @@
+# A task working out its parts in a `parallel` call is heard from after another crashed.
+from std.concurrent import Channel, Closed, Crashed, Sender, channel
+
+def crasher():
+    short = [1, 2]
+    _ = short[5]
+
+def computes(size: int) -> int:
+    return sum(k * k % 7 for k in range(size))
+
+# Works out its parts in a `parallel` call, then sends how many.
+def spread(out: Sender[int]) fails Closed:
+    parts = [computes(size) for size in parallel([700_000, 800_000, 900_000, 1_000_000])]
+    out.send(len(parts))?
+
+def gather(results: Channel[int], ref got: int) fails Closed | Crashed:
+    with launch(() => crasher())? as broken, launch(() => spread(results.sender())?)? as spreads:
+        for _ in range(2):
+            heard = results.receive() else break
+            got += heard
+
+def main(stdout: Stdout):
+    mut got = 0
+    with channel[int](size=4) as results:
+        gather(results, ref got) except why:
+            stdout.print(f"{got}, then {why}")
+            return
+    stdout.print(got)

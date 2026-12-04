@@ -1,0 +1,10 @@
+3
+2
+2
+1 ["a string of main's own, long enough to need a block"]
+["a string of main's own, long enough to need a block", "added inside, long enough to need a block"] ["a string of main's own, long enough to need a block"]
+first room, long enough to need a block
+2
+["two", "one string long enough to need a block"]
+2 ["one string long enough to need a block", "two"]
+2 ["three strings long enough to need a block"]

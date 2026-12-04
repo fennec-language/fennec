@@ -1736,8 +1736,8 @@ fn a_stop_reaches_the_pieces_a_task_s_comprehension_waits_for() -> std::io::Resu
     Ok(())
 }
 
-/// A crash of a task cuts short the waits of the code that launched it, so that code reaches its
-/// block's end, which says `Crashed`. When that code is waiting in a comprehension, the waits are
+/// A crash of a task cuts short the waits of the code that launched it, once nothing else under
+/// that code is at work, so that code reaches its block's end, which says `Crashed`. When that code is waiting in a comprehension, the waits are
 /// its pieces', on other threads: they're cut short the same way, from `main` and from a task.
 /// From `main` they never were, and the program hung: the pieces waited for good on a channel while
 /// `main` waited for them.
@@ -1768,8 +1768,8 @@ fn a_crash_of_a_launched_task_cuts_short_the_pieces_its_launcher_waits_for() -> 
     Ok(())
 }
 
-/// A launched task that fails cuts short every wait its block is in, as a crash does: its
-/// launcher, waiting for a reply it will never get though it holds a sender of the replies itself,
+/// A launched task that fails cuts short every wait its block is in, as a crash does, once nothing
+/// else under the block is at work: its launcher, waiting for a reply it will never get though it holds a sender of the replies itself,
 /// takes `None`, and the failure comes out where the block ends. A send waiting for room fails
 /// with `Closed`. `docs/language.md` says so, and the oracle holds the fixture to the same output.
 #[test]
@@ -1793,6 +1793,71 @@ fn a_failure_of_a_launched_task_cuts_short_the_waits_its_launcher_is_in() -> std
             String::from_utf8_lossy(&ran.stderr)
         );
         assert_eq!(String::from_utf8_lossy(&ran.stdout), wanted, "on {threads} threads");
+    }
+    std::fs::remove_dir_all(&dir)?;
+    Ok(())
+}
+
+/// A workers fixture by its name: the name, its source and what it prints.
+macro_rules! workers_fixture {
+    ($name:literal) => {
+        (
+            $name,
+            include_str!(concat!("fixtures/workers/", $name, ".fen")),
+            include_str!(concat!("fixtures/workers/", $name, ".out")),
+        )
+    };
+}
+
+/// The fixtures `a_crash_ends_only_its_own_task_and_its_block_hears_the_rest` runs.
+const CRASH_FIXTURES: [(&str, &str, &str); 15] = [
+    workers_fixture!("crash_loses_nothing_the_others_send"),
+    workers_fixture!("crash_in_a_job_runner"),
+    workers_fixture!("crash_then_requests_and_replies"),
+    workers_fixture!("crash_then_a_pool_take"),
+    workers_fixture!("crash_beside_a_parallel_call"),
+    workers_fixture!("crash_beside_nested_launches"),
+    workers_fixture!("crash_with_a_full_inbox_beside_a_ticker"),
+    workers_fixture!("crash_then_a_timed_receive_beside_a_ticker"),
+    workers_fixture!("crash_with_senders_waiting_for_room"),
+    workers_fixture!("crash_then_a_thousand_pool_borrows"),
+    workers_fixture!("crash_beside_workers_borrowing_from_a_pool"),
+    workers_fixture!("crash_beside_heartbeats"),
+    workers_fixture!("crash_beside_stuck_tasks_under_tasks"),
+    workers_fixture!("crash_beside_a_sleeping_worker"),
+    workers_fixture!("crash_beside_a_socket_read"),
+];
+
+/// A crash ends only its own task: the block that launched it goes on hearing from its other tasks,
+/// and its waits end as a closed channel's do once none of those is still at work, each having
+/// ended, or asleep or waiting on a channel, and so any tasks of their own. `docs/language.md` says
+/// so. Each fixture is the reviewer's case or the first-hour job runner's. Cut short as soon as a
+/// task crashed, `main` found its channel empty while the others were at work, and lost what they
+/// sent: all 60 answers of the seeded rounds at 1 thread; a pool's borrows failed with `Closed`, or
+/// with three workers borrowing, a keeper waited for good; tasks still sending on a channel of one
+/// ended in a deadlock report. A task computing, or reading a socket, is still at work, and keeps
+/// the waits going: a timed receive times out.
+#[test]
+fn a_crash_ends_only_its_own_task_and_its_block_hears_the_rest() -> std::io::Result<()> {
+    if !ready() || !threads_runtime_built() {
+        return Ok(());
+    }
+    let dir = fennec_temp::Temp::at(
+        std::env::temp_dir().join(format!("fennec-parallel-crash-hears-{}", std::process::id())),
+    );
+    std::fs::create_dir_all(&dir)?;
+    for (name, source, wanted) in CRASH_FIXTURES {
+        let built = build_on_threads(&dir, source, name)?;
+        for threads in ["1", "4", "16"] {
+            let ran = Command::new(&built).env("FENNEC_THREADS", threads).output_within()?;
+            assert_eq!(
+                ran.status.code(),
+                Some(0),
+                "{name} on {threads} threads: {}",
+                String::from_utf8_lossy(&ran.stderr)
+            );
+            assert_eq!(String::from_utf8_lossy(&ran.stdout), wanted, "{name} on {threads} threads");
+        }
     }
     std::fs::remove_dir_all(&dir)?;
     Ok(())

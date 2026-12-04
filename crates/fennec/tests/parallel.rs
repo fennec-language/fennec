@@ -633,11 +633,13 @@ fn a_launched_task_nests_100_000_calls_and_one_too_deep_crashes_only_it() -> std
     // Too deep in a task is a failure at the call, not a crash of the process.
     assert_eq!(code, Some(0), "{stderr}");
     assert_eq!(stdout, "the task reached 100000\nthe task crashed\nafter\n");
-    // It says where it happened, as one in a range does (#2045).
+    // It says where it happened, as one in a range does (#2045), that a task crashed, and where
+    // the task was launched (#3001).
     assert_eq!(
         stderr,
-        "error: calls nested too deeply\n --> <dir>/deep.fen:6:16\n  |\n6 |     return 1 + depth(n - 1)\n  \
-         |                ^^^^^^^^^^^^\n  |\n  = help: check for recursion that never stops\n"
+        "error: a task crashed: calls nested too deeply\n --> <dir>/deep.fen:6:16\n  |\n6 |     return 1 + \
+         depth(n - 1)\n  |                ^^^^^^^^^^^^\n  |\n  = help: check for recursion that never stops\n  \
+         = in a task launched at <dir>/deep.fen:12:17\n"
     );
     Ok(())
 }
@@ -2345,7 +2347,11 @@ fn a_native_server_runs_each_connection_as_its_own_task() -> std::io::Result<()>
     drop(server);
     std::fs::remove_dir_all(&dir)?;
     lines.sort_by_key(|line| line.as_ref().is_ok_and(|line| line.contains("nested")));
-    let wanted = ["error: division by zero".to_owned(), "error: calls nested too deeply".to_owned()];
+    // A crash ends only its connection's task, which the first line says (#3001).
+    let wanted = [
+        "error: a task crashed: division by zero".to_owned(),
+        "error: a task crashed: calls nested too deeply".to_owned(),
+    ];
     assert_eq!(lines, wanted.map(Ok), "{lines:?}");
     Ok(())
 }

@@ -1810,7 +1810,7 @@ macro_rules! workers_fixture {
 }
 
 /// The fixtures `a_crash_ends_only_its_own_task_and_its_block_hears_the_rest` runs.
-const CRASH_FIXTURES: [(&str, &str, &str); 15] = [
+const CRASH_FIXTURES: [(&str, &str, &str); 16] = [
     workers_fixture!("crash_loses_nothing_the_others_send"),
     workers_fixture!("crash_in_a_job_runner"),
     workers_fixture!("crash_then_requests_and_replies"),
@@ -1826,6 +1826,7 @@ const CRASH_FIXTURES: [(&str, &str, &str); 15] = [
     workers_fixture!("crash_beside_stuck_tasks_under_tasks"),
     workers_fixture!("crash_beside_a_sleeping_worker"),
     workers_fixture!("crash_beside_a_socket_read"),
+    workers_fixture!("crash_closes_its_inbox_beside_a_working_task"),
 ];
 
 /// A crash ends only its own task: the block that launched it goes on hearing from its other tasks,
@@ -1836,7 +1837,8 @@ const CRASH_FIXTURES: [(&str, &str, &str); 15] = [
 /// sent: all 60 answers of the seeded rounds at 1 thread; a pool's borrows failed with `Closed`, or
 /// with three workers borrowing, a keeper waited for good; tasks still sending on a channel of one
 /// ended in a deadlock report. A task computing, or reading a socket, is still at work, and keeps
-/// the waits going: a timed receive times out.
+/// the waits going: a timed receive times out. The crashed task's inbox closes at its crash, so a
+/// send to it fails with `Closed` at once, where it went on until another working task ended.
 #[test]
 fn a_crash_ends_only_its_own_task_and_its_block_hears_the_rest() -> std::io::Result<()> {
     if !ready() || !threads_runtime_built() {

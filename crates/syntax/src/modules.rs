@@ -38,6 +38,14 @@ pub fn importable_type(name: &str) -> Option<&'static str> {
         .map(|module| module.name)
 }
 
+/// Whether `name` is a type a std module keeps for its own code, like `std.postgres`'s `PgMessage`:
+/// one a program can't import, so it's never offered to a program as what it meant.
+pub fn std_private_type(name: &str) -> bool {
+    !EVERYWHERE.contains(&name)
+        && importable_type(name).is_none()
+        && MODULES.iter().any(|module| module.names.contains(&name))
+}
+
 /// Whether `name` is one of a module's own top-level names, written in Fennec without `export`.
 /// The standard library is one kit, so its other modules may import it, and a program may not.
 fn kept_inside(module: &str, name: &str) -> bool {

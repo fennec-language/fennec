@@ -1218,23 +1218,23 @@ fn each_kind_of_name_is_written_its_own_way() {
     );
 }
 
-/// A short name refused says the rule, so whoever wrote it sees why `x` passes and `ch` doesn't. In
+/// A short name refused says the rule, so whoever wrote it sees why `x` passes and `nm` doesn't. In
 /// the first hour's trial (2026-11-30), two agents met `short-name` with no rule to go by.
 #[test]
 fn a_short_name_refused_says_the_rule() {
-    let lints = found("def area(ch: int) -> int:\n    return ch\n").unwrap();
+    let lints = found("def area(nm: int) -> int:\n    return nm\n").unwrap();
     let said: Vec<_> = lints
         .iter()
         .filter(|lint| lint.rule == "short-name")
         .map(|lint| lint.diagnostic.message.clone())
         .collect();
-    // Each name it allows is listed, so a name like `ch` doesn't look as fine as `x` (first-hour
+    // Each name it allows is listed, so a name like `nm` doesn't look as fine as `x` (first-hour
     // trial 2, #8).
     assert_eq!(
         said,
-        ["short-name: `ch` is too short to say what it is: a name of one or two letters is one of \
-             `i`, `j`, `k`, `n`, `x`, `y`, `z`, `w`, `dt`, `dx`, `dy`, `dz`, `vx`, `vy`, `vz`, `id`, `db` \
-             and `tx`, or a two-letter word like `to`, so write a word"]
+        ["short-name: `nm` is too short to say what it is: a name of one or two letters is one of \
+             `i`, `j`, `k`, `n`, `x`, `y`, `z`, `w`, `dt`, `dx`, `dy`, `dz`, `vx`, `vy`, `vz`, `id`, `db`, \
+             `tx` and `ch`, or a two-letter word like `to`, so write a word"]
     );
 }
 
@@ -1262,6 +1262,15 @@ fn a_short_name_is_flagged_unless_it_says_enough() {
         NONE,
         "kept apart, see below"
     );
+}
+
+/// `ch` for a character, as a loop over text names it, is short enough: newcomers wrote it in their
+/// first hour (the LLVM lane's first-hour pass, 2026-12-03). Another `c` name isn't.
+#[test]
+fn ch_for_a_character_is_short_enough() {
+    let counting = "def letters(text: str) -> int:\n    mut count = 0\n    for ch in text:\n        if ch != \" \":\n            count += 1\n    return count\n";
+    assert_eq!(name_rules(counting), NONE);
+    assert_eq!(name_rules("def first(cr: str) -> str:\n    return cr\n"), ["short-name"], "`cr` still isn't");
 }
 
 /// A change in each coordinate and a speed along it, `dx` to `vz`, are short enough, as `dt` is:

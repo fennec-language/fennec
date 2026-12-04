@@ -3837,14 +3837,14 @@ impl Emit<'_, '_, '_> {
                 self.regex_builtin(dest, name, args, span)
             }
             "json.dumps" | "json.loads" | "toml.dumps" | "toml.loads" => {
-                Err(crate::json::not_saved_natively(name))
+                Err(crate::json::not_saved_natively(name, self.saved_type(name, dest, args).as_ref()))
             }
             named
                 if ["json.dumps.", "json.loads.", "toml.dumps.", "toml.loads."]
                     .iter()
                     .any(|format| named.starts_with(format)) =>
             {
-                Err(crate::json::not_saved_natively(name))
+                Err(crate::json::not_saved_natively(name, self.saved_type(name, dest, args).as_ref()))
             }
             pure if pure.starts_with("crypto.")
                 || pure.starts_with("compress.")

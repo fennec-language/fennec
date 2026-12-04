@@ -142,6 +142,13 @@ pub(crate) fn file(
     overlay: &Overlay,
     keeping: Keeping<'_>,
 ) -> Result<(Program, Option<KeptLoad>), Problems> {
+    // A file of another kind, as in `fennec run notes.txt` meant to hand the kit's `main` the file,
+    // would be read as Fennec and refused for whatever it holds.
+    if path.extension().is_some_and(|ext| !ext.eq_ignore_ascii_case("fen")) {
+        return Err(Problems::unplaced(format!(
+            "error: `{shown_as}` isn't a Fennec file, which ends in `.fen`\n  = help: a command takes a kit's folder or a `.fen` file first, and `fennec run` hands what comes after it to the program: `fennec run . {shown_as}` runs the kit here with `{shown_as}`\n"
+        )));
+    }
     let src = path.parent().map_or_else(|| PathBuf::from("."), Path::to_path_buf);
     let mut loader =
         Loader::new(src, folder_prefix(Path::new(shown_as).parent()), None, overlay, Dependencies::default());

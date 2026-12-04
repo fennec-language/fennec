@@ -819,6 +819,9 @@ There are no moves. A resource that has to live a long time, like a pooled datab
 
 **The value after `with` must be a plain value.** An error from opening it is dealt with first: `with fs.open(path)? as file:`.
 
+**A `with` takes only a source (2026-11-29).** Given anything else, as `with total as ref running: running += 10`, it's a compile error that shows a plain change and `ref running = total`. A source that can fail, `launch(...)` with no `?`, lends through its result. Built.
+*Why:* The form compiled and changed nothing: the name was a copy of the value, so `total` was left as it was, a silent wrong answer, though `language.md` says there's no scoped `with` of a place. Found by Fable 5.2's coherence audit (#2817).
+
 **`with` lends you something for the length of a block, and it can't escape.** What a `with` gives can't be returned, stored outside the block or put in a `shared`. A second name for it inside the block is fine, and a struct holding something borrowed is borrowed too, so wrappers work. Built for sources a program writes.
 *Why:* A file, socket or transaction then closes exactly once, at a line you can see, and nobody can use it after.
 
@@ -1526,7 +1529,7 @@ Every tool ships in the `fennec` binary and has no configuration unless a settin
 - `fennec explain`: the long explanation of any error or lint.
 - `fennec search`: finds functions by type, locally and on the Den. `fennec search "Path -> str"` lists every function with that shape.
 - `fennec diff`: a semantic diff. It reports renames with their updated call sites, moved functions, changed bodies and API changes with the version bump they need, instead of lines added and removed. A GitHub Action posts it on every pull request.
-- `fennec replay`: replays a recorded run, as described under Determinism. A recording names the program it runs, so `fennec replay` builds it only when the program and its folder are trusted as a kit's are, and says first, to a terminal, which program it replays and with what arguments.
+- `fennec replay`: replays a recorded run, as described under Determinism. A recording names the program it runs, so `fennec replay` builds it only from a place `fennec run` would take: a kit's folder trusted as a kit's is, or a program and its folder trusted so, and says first, to a terminal, which program it replays and with what arguments.
 - The language server: inlay hints for inferred types and error sets, hover docs, go to definition, rename, and lint fixes as code actions (including "export this"). It reuses the compiler's queries and cache.
 - Cost hints: the language server shows each line's copies, allocations and reference-count changes inline, the way it shows inferred types.
 - The copies lint, as above.

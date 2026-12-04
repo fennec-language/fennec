@@ -194,6 +194,7 @@ export enum Behind:
 ## wash dry
 ## ```
 export struct Channel[T]:
+    @handle
     _channel: int
     ## Whether it's to `.Every` listener: its messages are listened to, never taken one at a time.
     _every = False
@@ -380,6 +381,7 @@ export struct Channel[T]:
 ## 10
 ## ```
 export struct Inbox[T]:
+    @handle
     _channel: int
     ## What stops its listener listening, of a channel to `.Every`, once the last copy of the
     ## inbox goes, in whatever task. None for a task's own inbox, of a channel no one else
@@ -466,6 +468,7 @@ export struct Inbox[T]:
 ## 1 2 3
 ## ```
 export struct Sender[T]:
+    @handle
     _channel: int
 
     ## Sends `message`, waiting as long as the channel is full.
@@ -893,6 +896,7 @@ export struct Borrowed[T]:
     value: T
     _back: Sender[Given[T]]
     _notes: Sender[PoolNote[T]]
+    @handle
     _keeper: int
 
     ## Hands the value back to its keeper, saying whether the block that had it succeeded: one

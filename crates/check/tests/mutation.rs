@@ -445,17 +445,6 @@ fn enumerate_with_ref_changes_each_item_where_it_is() {
 }
 
 #[test]
-fn with_names_can_be_mut() {
-    let program = "
-        with [1] as ref items:
-            items.append(2)
-        with [1] as items:
-            items.append(2)
-    ";
-    assert_eq!(in_main(program), ["`items` isn't mut @ items"]);
-}
-
-#[test]
 fn values_and_builtins_do_not_take_mut() {
     let program = "
         mut n = 1

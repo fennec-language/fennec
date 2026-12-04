@@ -170,7 +170,7 @@ fn names_belong_to_the_block_they_are_made_in() {
             seen = n
         while False:
             looped = 1
-        with 1 as held:
+        with channel[int](size=1) as held:
             pass
         stdout.print(n, seen, looped, held)
     ";
@@ -178,7 +178,7 @@ fn names_belong_to_the_block_they_are_made_in() {
         .iter()
         .map(|name| format!("`{name}` doesn't exist @ {name}"))
         .collect();
-    assert_eq!(in_main(program), missing);
+    assert_eq!(crate::in_main_after("from std.concurrent import channel\n", program), missing);
 }
 
 #[test]

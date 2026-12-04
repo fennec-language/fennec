@@ -201,6 +201,16 @@ fn a_recording_without_the_tests_first_replays_as_it_ran() -> std::io::Result<()
             .output_within()?,
     );
     assert_eq!((recorded.0.as_str(), recorded.2), ("ran\n", Some(0)), "{}", recorded.1);
+    // `--no-test` after the recording's file is the same: it was read as the program's path
+    // (fennec#2821).
+    let other_log = dir.join("untested-other-order.log");
+    let other_order = outcome(
+        &fennec_command()
+            .args(["run", "--record", &other_log.to_string_lossy(), "--no-test"])
+            .arg(&program)
+            .output_within()?,
+    );
+    assert_eq!((other_order.0.as_str(), other_order.2), ("ran\n", Some(0)), "{}", other_order.1);
     let replayed = outcome(&fennec_command().args(["replay", &log.to_string_lossy()]).output_within()?);
     assert_eq!(without_build_hints(replayed), without_build_hints(recorded));
     std::fs::remove_dir_all(&dir)?;
@@ -816,6 +826,17 @@ fn a_recorded_server_replays_its_rounds_with_no_network() -> std::io::Result<()>
     assert!(status.success(), "the recorded server failed");
     let recorded = format!("{port}\n{rest}");
     assert_eq!(rest.trim(), (0..20).map(|n| 6 + n).sum::<usize>().to_string());
+    // The recording notes the most rounds it had running at once, as many as its replay starts at
+    // once: one client after another, so a few at most of its 21, noted as the fewest it notes.
+    let held = std::fs::read(&log)?;
+    let at = held
+        .windows(9)
+        .position(|part| part == b"most open")
+        .ok_or_else(|| std::io::Error::other("the recording doesn't note the most rounds it had running"))?;
+    let noted = held.get(at + 9..at + 21).ok_or_else(|| std::io::Error::other("cut short"))?;
+    assert_eq!(noted.get(..4), Some(&8_u32.to_le_bytes()[..]), "{noted:?}");
+    let most = u64::from_le_bytes(noted.get(4..).and_then(|word| word.try_into().ok()).unwrap_or_default());
+    assert_eq!(most, 1024, "the most rounds running at once");
     for threads in ["4", "1"] {
         let replayed = fennec_command()
             .env("FENNEC_THREADS", threads)

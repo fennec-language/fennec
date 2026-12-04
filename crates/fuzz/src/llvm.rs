@@ -565,7 +565,7 @@ def main(fs: Fs, args: Args, stdout: Stdout) fails IoError:
 
 /// The programs the targets that read an input natively run it through, each reading the file
 /// it's given. A program here may fail, but never crash or get stuck.
-const READERS: [(&str, &str); 14] = [
+const READERS: [(&str, &str); 15] = [
     ("postgres", crate::postgres_rules::READER),
     ("http-client", crate::http_rules::CLIENT),
     ("http-client-scripts", crate::http_client_scripts::SCRIPTED_CLIENT),
@@ -580,6 +580,7 @@ const READERS: [(&str, &str); 14] = [
     ("numbers", crate::numbers_rules::READER),
     ("time", crate::time_rules::READER),
     ("base64", crate::base64_rules::READER),
+    ("replay-reader", crate::replay_reader::RECORDED),
 ];
 
 /// The Fennec program the target `name` reads its inputs through, if it has one.

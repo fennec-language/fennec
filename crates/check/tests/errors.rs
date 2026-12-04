@@ -140,6 +140,27 @@ fn except_handles_a_failure_in_three_forms() {
     );
 }
 
+/// Leaving an `except why:` block without using `why`, on a call that fails with one error with no
+/// cases, is shown the form that leaves without it: the error named on the line, which checks.
+/// Before, the help said only to use it, and a newcomer put a parse error in a 404's body.
+#[test]
+fn leaving_without_the_failure_names_it_on_the_line() {
+    let declared = "error NotFound:\n    why: str\n\n\
+        def find(n: int) -> int fails NotFound:\n    if n == 1: fail NotFound(why=\"one\")\n    return n\n\n";
+    let program =
+        |handled: &str| format!("{declared}def f(n: int) -> str:\n    {handled}\n    return f\"{{x}}\"\n");
+    assert_eq!(
+        helps(&program("x = find(n) except why:\n        return \"not found\"")),
+        [
+            "pass it on with `fail why`, or show it with what the function was given; or, to leave without it, name it on the line: `except NotFound(): return ...`"
+        ]
+    );
+    assert_eq!(
+        problems(&program("x = find(n) except NotFound(): return \"not found\"")),
+        Vec::<String>::new()
+    );
+}
+
 /// What `except` names goes somewhere on every way out: read into an argument, an f-string, a
 /// field read or `fail why`. Looking at it with `match` or `is`, or throwing it away with `_ =`,
 /// drops it. A `case _:` under it uses it too, and nothing else may drop every failure.
@@ -426,6 +447,9 @@ fn a_function_passes_a_failure_up_only_with_a_question_mark() {
     assert_eq!(fixed.matches("risky(n)?").count(), 3, "{fixed}");
 }
 
+/// What can fail, given where a plain value goes, is said with where it goes. An `except` on the
+/// call it's given to handles only that call's own failure, which the help says: before, the
+/// headline said only "this is the result of something that can fail".
 #[test]
 fn passing_a_result_where_a_value_is_wanted_is_a_mistake() {
     let program = "
@@ -435,10 +459,23 @@ fn passing_a_result_where_a_value_is_wanted_is_a_mistake() {
         def main(stdout: Stdout):
             _ = double(risky(1))
             stdout.print(risky(1))
+            total = risky(double(risky(2))) except why:
+                stdout.print(f\"{why}\")
+                0
+            stdout.print(total)
     ";
+    let program = format!("{RISKY}\n{}", crate::dedent(program));
     assert_eq!(
-        problems(&format!("{RISKY}\n{}", crate::dedent(program))),
-        ["this is the result of something that can fail @ risky(1)"]
+        problems(&program),
+        [
+            "`n` should be an int, but this can fail, and nothing handles that here @ risky(1)",
+            "`n` should be an int, but this can fail, and nothing handles that here @ risky(2)",
+        ]
+    );
+    assert_eq!(
+        helps(&program),
+        ["write `?` after it to pass the failure up, from a function that says `fails`, or give it a line of its own with `except`: an `except` after the call it's given to handles only that call's own failure";
+            2]
     );
 }
 

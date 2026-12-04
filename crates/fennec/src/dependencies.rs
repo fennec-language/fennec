@@ -46,13 +46,13 @@ pub(crate) fn update(path: &str, accept: bool) -> ExitCode {
                     ExitCode::SUCCESS
                 }
                 Err(message) => {
-                    eprintln!("error: {message}");
+                    say_failure(&message);
                     ExitCode::FAILURE
                 }
             }
         }
         Err(message) => {
-            eprintln!("error: {message}");
+            say_failure(&message);
             ExitCode::FAILURE
         }
     }
@@ -193,7 +193,7 @@ pub(crate) fn holds_up_to_date(path: &str) -> ExitCode {
             ExitCode::FAILURE
         }
         Err(message) => {
-            eprint!("{message}");
+            say_failure(&message);
             ExitCode::FAILURE
         }
     }
@@ -252,9 +252,22 @@ pub(crate) fn fetch(path: &str) -> ExitCode {
             ExitCode::SUCCESS
         }
         Err(message) => {
-            eprintln!("error: {message}");
+            say_failure(&message);
             ExitCode::FAILURE
         }
+    }
+}
+
+/// Says what stopped a command, with `error:` once: what the checker found is rendered with its own
+/// `error:` and where it is, so it's said as it is, and anything else, like a fetch that failed,
+/// gets `error:` put before it. `fennec update` said "error: error: there's no module called `dep`"
+/// (fennec#2821), and `fennec update --check` said a fetch's failure with no `error:` at all.
+fn say_failure(message: &str) {
+    let message = message.trim_end();
+    if message.starts_with("error:") {
+        eprintln!("{message}");
+    } else {
+        eprintln!("error: {message}");
     }
 }
 

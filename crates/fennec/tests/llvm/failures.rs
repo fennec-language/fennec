@@ -969,7 +969,7 @@ fn an_else_default_takes_the_size_of_a_name_known_to_be_none() -> std::io::Resul
 
 /// What doesn't fit a size stops the program, saying which size and what it holds: arithmetic
 /// past either end, a negation, the one division that grows, and a conversion that doesn't fit,
-/// a `u64` too big for an `int` among them.
+/// a `u64` too big for an `int` and a float past an `f32`'s largest among them.
 #[test]
 fn what_overflows_a_size_stops_the_program() -> std::io::Result<()> {
     if !ready() {
@@ -977,6 +977,8 @@ fn what_overflows_a_size_stops_the_program() -> std::io::Result<()> {
     }
     let overflow =
         |size: &str, range: &str| format!("error: this calculation overflows {size}, which holds {range}");
+    let past_f32 =
+        |x: &str| format!("error: it doesn't fit in f32, which holds -3.4028235e+38 to 3.4028235e+38: {x}");
     for (at, (body, said)) in [
         ("x: i8 = -128\n    stdout.print(-x)", overflow("an i8", "-128 to 127")),
         ("big: i32 = 2147483647\n    stdout.print(big + 1)", overflow("an i32", "-2147483648 to 2147483647")),
@@ -1021,6 +1023,8 @@ fn what_overflows_a_size_stops_the_program() -> std::io::Result<()> {
             "h: u64 = 9223372036854775807\n    stdout.print(i8(h))",
             "error: it doesn't fit in i8, which holds -128 to 127: 9223372036854775807".to_owned(),
         ),
+        ("x = 1e300\n    stdout.print(f32(x))", past_f32("1e+300")),
+        ("x = -3.5e38\n    stdout.print(f32(x))", past_f32("-3.5e+38")),
         (
             "h: u64 = 9223372036854775807\n    stdout.print(int(h + 1))",
             "error: it doesn't fit in int, which holds -9223372036854775808 to 9223372036854775807: \

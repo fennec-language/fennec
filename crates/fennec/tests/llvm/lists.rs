@@ -232,7 +232,7 @@ fn a_list_a_loop_fills_is_made_with_room_for_every_turn() -> std::io::Result<()>
     let (program, executable) = (dir.join("sized.fen"), dir.join("sized"));
     std::fs::write(&program, source)?;
     let built = crate::executables::fennec_command()
-        .args(["build", "--llvm"])
+        .args(["build"])
         .arg(&program)
         .arg("-o")
         .arg(&executable)
@@ -752,7 +752,7 @@ fn nested_items_changed_through_a_copy_leave_the_original_be() -> std::io::Resul
         return Ok(());
     }
     let expected = "60 30\n20 50\nUnit(hp=1, tags=[1, 2, 3]) Unit(hp=2, tags=[4, 5]) Unit(hp=3, tags=[6]) Unit(hp=4, tags=[7, 8, 9, 10])\n";
-    for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
+    for how in [&[][..], &["--release"][..]] {
         let (out, err, code) = both_built_unpinned("nested_through_copy", NESTED_THROUGH_COPY, how)?;
         assert_eq!((out.as_str(), code), (expected, Some(0)), "{how:?}: {err}");
     }
@@ -1010,7 +1010,7 @@ fn a_kept_length_is_the_lists_own_however_the_list_is_used() -> std::io::Result<
     for ((name, source, wanted), proofs) in
         programs.iter().flat_map(|program| [(program, "0"), (program, "1")])
     {
-        for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
+        for how in [&[][..], &["--release"][..]] {
             let dir = folder(name)?;
             let (program, executable) = (dir.join(format!("{name}.fen")), dir.join(name));
             std::fs::write(&program, source)?;
@@ -1073,7 +1073,7 @@ def main(stdout: Stdout):
     bag.drop_last()
     stdout.print(bag.items[at])
 ";
-    for (name, how) in [("range", &["--llvm"][..]), ("range_release", &["--llvm", "--release"][..])] {
+    for (name, how) in [("range", &[][..]), ("range_release", &["--release"][..])] {
         let (ours, wanted) = both_built(name, source, how)?;
         assert_eq!(ours, wanted);
     }
@@ -1125,9 +1125,7 @@ def main(stdout: Stdout):
     put_in_sheet(ref sheet)
     stdout.print(sheet.cells)
 "#;
-    for (name, how) in
-        [("pieces_given", &["--llvm"][..]), ("pieces_given_release", &["--llvm", "--release"][..])]
-    {
+    for (name, how) in [("pieces_given", &[][..]), ("pieces_given_release", &["--release"][..])] {
         let (ours, wanted) = both_built(name, source, how)?;
         assert_eq!(ours, wanted);
     }
@@ -1185,7 +1183,7 @@ fn a_negative_insert_counts_from_the_end() -> std::io::Result<()> {
     if !ready() {
         return Ok(());
     }
-    for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
+    for how in [&[][..], &["--release"][..]] {
         let (out, err, code) = both_built_unpinned("insert_from_end", INSERT_FROM_END, how)?;
         assert_eq!(
             (out.as_str(), code),
@@ -1429,7 +1427,7 @@ fn a_struct_made_with_a_list_built_for_it_takes_it_over() -> std::io::Result<()>
     let dir = folder("made_with_a_list")?;
     std::fs::write(dir.join("made_with_a_list.fen"), MADE_WITH_A_LIST)?;
     std::fs::write(dir.join("list_built_for_it.fen"), LIST_BUILT_FOR_IT)?;
-    for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
+    for how in [&[][..], &["--release"][..]] {
         let (printed, counts) = printed_and_counts(&dir, "made_with_a_list", how)?;
         assert_eq!(printed, MADE_WITH_A_LIST_PRINTS, "{how:?}");
         assert!(counts.ends_with(" live 0"), "{how:?}: {counts}");
@@ -1729,7 +1727,7 @@ fn native_blocks_hold_lists() -> std::io::Result<()> {
     if !ready() {
         return Ok(());
     }
-    for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
+    for how in [&[][..], &["--release"][..]] {
         let (out, err, code) = both_built_unpinned("native_lists", WORD_TREES, how)?;
         assert_eq!((out.as_str(), code), ("14519248 2833\n", Some(0)), "{how:?}: {err}");
     }

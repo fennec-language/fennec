@@ -81,26 +81,10 @@ impl FnCx<'_> {
             {
                 self.array_literal(items, &item, size, expr.span)
             }
-            // `[array[int, 3](), [1, 2, 3]]` where a list of arrays goes: each item is written
-            // where an array goes, so a list literal among them is one.
-            ExprKind::List(items)
-                if let Type::List(item) = self.checker.settled(expected).without_none()
-                    && self.checker.settled(&item).without_none().kind() == "array" =>
+            ExprKind::List(_) | ExprKind::Dict(_)
+                if let Some(ty) = self.items_where_they_go(expr, expected) =>
             {
-                for each in items {
-                    self.item_as(each, &item);
-                }
-                Type::List(item)
-            }
-            ExprKind::Dict(pairs)
-                if let Type::Dict(key, value) = self.checker.settled(expected).without_none()
-                    && self.checker.settled(&value).without_none().kind() == "array" =>
-            {
-                for (each_key, each_value) in pairs {
-                    self.item_as(each_key, &key);
-                    self.item_as(each_value, &value);
-                }
-                Type::Dict(key, value)
+                ty
             }
             ExprKind::List(_) => {
                 let ty = self.expr_kind(expr);
@@ -452,6 +436,55 @@ impl FnCx<'_> {
     }
 
     /// One item of a literal where `item` is expected, reporting one that doesn't fit.
+    /// A list or dict literal where one of arrays or of functions goes: each item is written where
+    /// its own type goes. So `[array[int, 3](), [1, 2, 3]]` makes the list literal among them an
+    /// array, and in `[doubled, tripled]` functions of one function type join, and an arrow among
+    /// them takes its parameters' types from it. `None` for any other literal, or another type.
+    fn items_where_they_go(&mut self, expr: &Expr, expected: &Type) -> Option<Type> {
+        // Whether items go where a function type goes, or where an array does.
+        let functions = |cx: &mut Self, ty: &Type| match cx.checker.settled(ty) {
+            Type::Arrow(..) => Some(true),
+            ty if ty.without_none().kind() == "array" => Some(false),
+            _ => None,
+        };
+        match (&expr.kind, self.checker.settled(expected).without_none()) {
+            (ExprKind::List(items), Type::List(item)) => {
+                let functions = functions(self, &item)?;
+                for each in items {
+                    self.item_where_it_goes(each, &item, functions);
+                }
+                Some(Type::List(item))
+            }
+            (ExprKind::Dict(pairs), Type::Dict(key, value)) => {
+                let functions = functions(self, &value)?;
+                for (each_key, each_value) in pairs {
+                    self.item_as(each_key, &key);
+                    self.item_where_it_goes(each_value, &value, functions);
+                }
+                Some(Type::Dict(key, value))
+            }
+            _ => None,
+        }
+    }
+
+    fn item_where_it_goes(&mut self, each: &Expr, item: &Type, function: bool) {
+        if function {
+            self.function_item(each, item);
+        } else {
+            self.item_as(each, item);
+        }
+    }
+
+    /// An item where a function type goes, as in a `list[(int) -> int]`: a function that takes or
+    /// gives back something else, or has type parameters or a `ref` parameter, is said not to fit,
+    /// with what it has to take and give back.
+    fn function_item(&mut self, each: &Expr, item: &Type) {
+        let got = self.expr_as(each, item);
+        if !self.checker.fits(item, &got) {
+            self.error(crate::messages::mismatch("an item here", item, &got, each.span));
+        }
+    }
+
     fn item_as(&mut self, each: &Expr, item: &Type) {
         let got = self.expr_as(each, item);
         if !self.checker.fits(item, &got) {

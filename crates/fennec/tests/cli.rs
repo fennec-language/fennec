@@ -177,8 +177,7 @@ fn the_readme_sample_runs() {
 }
 
 /// Skirmish, the proof program in `examples/proof`, is the biggest Fennec program there is, so
-/// what breaks it has to fail here: it checks, passes its tests, and prints its `.out` file in
-/// both engines.
+/// what breaks it has to fail here: it checks, passes its tests, and prints its `.out` file.
 #[test]
 fn the_proof_program_checks_passes_its_tests_and_runs() {
     let proof = repo().join("examples/proof");
@@ -1326,7 +1325,7 @@ fn a_run_whose_program_a_signal_ends_says_so() {
 
 /// `main` may give back an int, which the process exits with: `return 2` exits with 2, and
 /// `return 0` with 0. One that gives back an int or a failure exits with the int, or prints the
-/// failure on standard error and exits with 1. The same on every engine, and built.
+/// failure on standard error and exits with 1. The same through `fennec run` and built.
 #[test]
 fn main_gives_back_its_exit_code_on_every_engine() {
     let dir = scratch("main-exit-codes").unwrap();

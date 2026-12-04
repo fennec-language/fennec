@@ -64,6 +64,9 @@ struct Launched {
     replay: Option<Arc<str>>,
     /// Where in the source it was launched, which its crash names (#3001).
     site: Span,
+    /// Its inbox's channel, or 0: nothing reads it once the task has crashed or failed, so it's
+    /// closed then, and a send to it fails with `Closed` at once rather than waiting for room.
+    inbox: i64,
 }
 
 enum End {
@@ -141,27 +144,27 @@ impl Awaited for Launched {
     }
 }
 
-/// `fennec_launch(body, env, start, end)`: starts a task running `body` with a copy of `env`, a block
-/// or 0, launched at the span from `start` to `end`, and gives back the number `fennec_launch_end`
-/// takes. Fails only when there's no pool to run it on.
-pub extern "C" fn launch(body: TaskBody, env: i64, start: i64, end: i64) -> i64 {
+/// `fennec_launch(body, env, start, end, inbox)`: starts a task running `body` with a copy of `env`, a
+/// block or 0, launched at the span from `start` to `end`, with `inbox` its inbox's channel or 0, and
+/// gives back the number `fennec_launch_end` takes. Fails only when there's no pool to run it on.
+pub extern "C" fn launch(body: TaskBody, env: i64, start: i64, end: i64, inbox: i64) -> i64 {
     let Some(pool) = super::super::parallel::for_server() else {
         super::super::fail_with(Diagnostic::new("`launch` has no thread to run a task on", Span::default()));
         return 0;
     };
     let site = Span { start: u32::try_from(start).unwrap_or(0), end: u32::try_from(end).unwrap_or(0) };
-    launch_at(pool, body, env, site)
+    launch_at(pool, body, env, (site, inbox))
 }
 
 /// `launch_at`, for a test, from no place in the source.
 #[cfg(test)]
 pub(in crate::embed) fn launch_on(pool: &'static Pool, body: TaskBody, env: i64) -> i64 {
-    launch_at(pool, body, env, Span::default())
+    launch_at(pool, body, env, (Span::default(), 0))
 }
 
 /// `launch`, on `pool` unless this is a task on a worker, which launches beside itself, launched at
-/// `site`.
-fn launch_at(pool: &'static Pool, body: TaskBody, env: i64, site: Span) -> i64 {
+/// `site`, with `inbox` its inbox's channel or 0.
+fn launch_at(pool: &'static Pool, body: TaskBody, env: i64, (site, inbox): (Span, i64)) -> i64 {
     // What this thread printed comes before anything the task prints, as it was printed first.
     super::super::write_kept_output();
     let here = super::super::parallel::here();
@@ -209,6 +212,7 @@ fn launch_at(pool: &'static Pool, body: TaskBody, env: i64, site: Span) -> i64 {
         left_behind: AtomicBool::new(false),
         replay: accounts.replay_name(),
         site,
+        inbox,
     });
     tasks(|tasks| tasks.insert(number, Arc::clone(&launched)));
     pool.run_on(
@@ -254,6 +258,11 @@ fn run(launched: &Launched, body: TaskBody, copy: Option<(u64, Box<crate::embed:
         _ => CRASHED,
     };
     let how = if how == CRASHED { crashed(launched) } else { how };
+    // Nothing reads its inbox now: the tasks it launched ended before it. A send to it fails with
+    // `Closed` from here, before its launcher hears of the end below, rather than wait for room.
+    if (how == CRASHED || how == FAILED) && launched.inbox != 0 {
+        super::super::channels::channel_close(launched.inbox);
+    }
     // Its launcher may be waiting on it, in a channel, inside the block that launched it. Once one
     // of its tasks has crashed or failed, and nothing else under it can change what it waits on,
     // that wait ends, rather than for good, and the block's end says how each did. Until then it

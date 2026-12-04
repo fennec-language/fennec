@@ -3949,6 +3949,60 @@ fn fix_names_an_argument_beside_one_of_its_type() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// An argument written as its parameter's name needn't be named however the name was bound, as
+/// by `with ... as name`, and a swap is still refused. Checking a program to run gives a `with`'s
+/// name one of the compiler's own, and the rule was asked after that, so `act(name, line)` was told
+/// to name `line=`, though `name` was a plain local's.
+#[test]
+fn an_argument_bound_by_a_with_and_named_as_its_parameter_stays_positional() {
+    let dir = scratch("with_named_argument").unwrap();
+    let program = dir.join("greet.fen");
+    let path = program.to_string_lossy().into_owned();
+    let greet = |call: &str| {
+        format!(
+            "def act(name: str, line: str) -> str:\n    return f\"{{name}}: {{line}}\"\n\n\
+             def named(who: str) -> with str:\n    lend who\n\n\
+             def main(stdout: Stdout):\n    with named(\"ann\") as name:\n        \
+             for line in [\"hello\", \"bye\"]:\n            stdout.print({call})\n"
+        )
+    };
+    std::fs::write(&program, greet("act(name, line)")).unwrap();
+    let checked = fennec(&["check", &path], "").unwrap();
+    assert!(checked.status.success(), "{}", text(&checked.stderr));
+    assert_eq!(text(&fennec(&["run", "--no-test", &path], "").unwrap().stdout), "ann: hello\nann: bye\n");
+    std::fs::write(&program, greet("act(line, name)")).unwrap();
+    let swapped = fennec(&["check", &path], "").unwrap();
+    assert_eq!(swapped.status.code(), Some(1));
+    assert!(text(&swapped.stderr).contains("both take `str`, so swapping them would still compile"));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// A source called in a `with` is a call like any other, so two unnamed arguments it takes of
+/// one type are refused there too. Asked of the program after it was lowered, the rule never saw
+/// the source's own call.
+#[test]
+fn a_source_s_own_arguments_are_held_to_the_positional_rule() {
+    let dir = scratch("with_source_positional").unwrap();
+    let program = dir.join("joined.fen");
+    let path = program.to_string_lossy().into_owned();
+    let joined = |call: &str| {
+        format!(
+            "def joined(first: str, second: str) -> with str:\n    lend first + second\n\n\
+             def main(stdout: Stdout):\n    left = \"a\"\n    right = \"b\"\n    \
+             with {call} as both:\n        stdout.print(both)\n"
+        )
+    };
+    std::fs::write(&program, joined("joined(left, right)")).unwrap();
+    let unnamed = fennec(&["check", &path], "").unwrap();
+    assert_eq!(unnamed.status.code(), Some(1));
+    assert!(text(&unnamed.stderr).contains("both take `str`, so swapping them would still compile"));
+    std::fs::write(&program, joined("joined(left, second=right)")).unwrap();
+    let checked = fennec(&["check", &path], "").unwrap();
+    assert!(checked.status.success(), "{}", text(&checked.stderr));
+    assert_eq!(text(&fennec(&["run", "--no-test", &path], "").unwrap().stdout), "ab\n");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// `fennec fix` passes a failure nothing handles up, in one run, all the way to `main`: `?` after
 /// it, and the `fails` its function then needs, three functions deep. `return int.parse(text)`
 /// took two rounds by hand, `?` and then the `fails` a second error asked for, and `fennec fix`
@@ -9667,9 +9721,7 @@ fn a_build_refuses_what_a_check_refuses() -> std::io::Result<()> {
     let checked = fennec(&["check", &program], "")?;
     assert!(!checked.status.success());
     assert!(text(&checked.stderr).contains("`xs` is copied here"), "{}", text(&checked.stderr));
-    for build in
-        [vec!["build", &program, "-o", &executable], vec!["build", "--llvm", &program, "-o", &executable]]
-    {
+    for build in [vec!["build", &program, "-o", &executable], vec!["build", &program, "-o", &executable]] {
         let built = fennec(&build, "")?;
         assert!(!built.status.success(), "{build:?}");
         assert!(text(&built.stderr).contains("`xs` is copied here"), "{build:?}: {}", text(&built.stderr));

@@ -76,7 +76,7 @@ fn a_value_out_of_its_list_or_dict_goes_back_when_a_task_crashes() -> std::io::R
     let (program, executable) =
         (program.to_string_lossy().into_owned(), dir.join("taken_out_when_a_task_crashes"));
     let output = executable.to_string_lossy().into_owned();
-    for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
+    for how in [&[][..], &["--release"][..]] {
         let args: Vec<&str> = ["build"]
             .into_iter()
             .chain(how.iter().copied())
@@ -372,7 +372,7 @@ fn deadlock_fixture_runs_with(
     )?;
     let executable = dir.join(name);
     let (source, built_as) = (program.to_string_lossy(), executable.to_string_lossy());
-    let built = fennec(&["build", "--llvm", &source, "-o", &built_as], &dir)?;
+    let built = fennec(&["build", &source, "-o", &built_as], &dir)?;
     assert!(built.status.success(), "{name}: {}", String::from_utf8_lossy(&built.stderr));
     for threads in ["1", "4", "8", "16"] {
         for _ in 0..runs {
@@ -708,7 +708,7 @@ fn a_crashing_task_s_cleanup_ends_where_it_fails_and_says_so() -> std::io::Resul
     std::fs::write(&program, include_str!("../fixtures/crash_cleanup_in_a_task.fen"))?;
     let (program, output) = (program.to_string_lossy().into_owned(), dir.join("task"));
     let output = output.to_string_lossy().into_owned();
-    for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
+    for how in [&[][..], &["--release"][..]] {
         let args: Vec<&str> = ["build"]
             .into_iter()
             .chain(how.iter().copied())
@@ -1064,7 +1064,7 @@ def main(stdout: Stdout) fails Closed | Crashed:
     let wanted = "receive: crashed\nsend: crashed\nin a task: receive: crashed\n";
     let (program, output) = (program.to_string_lossy().into_owned(), dir.join("crash_ends_wait"));
     let output = output.to_string_lossy().into_owned();
-    for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
+    for how in [&[][..], &["--release"][..]] {
         let args: Vec<&str> = ["build"]
             .into_iter()
             .chain(how.iter().copied())
@@ -1216,8 +1216,7 @@ fn a_task_whose_free_closes_a_generator_that_fails_stops_there() -> std::io::Res
     let program = dir.join("task.fen");
     std::fs::write(&program, TASK_GENERATOR_FAILING)?;
     let executable = dir.join("task");
-    let built =
-        fennec(&["build", "--llvm", &program.to_string_lossy(), "-o", &executable.to_string_lossy()], &dir)?;
+    let built = fennec(&["build", &program.to_string_lossy(), "-o", &executable.to_string_lossy()], &dir)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let (out, err, code) = outcome(&Command::new(&executable).output_within()?);
     std::fs::remove_dir_all(&dir)?;
@@ -1433,7 +1432,7 @@ fn a_task_writing_a_file_lets_the_others_answer() -> std::io::Result<()> {
     std::fs::write(&program, WRITE_WHILE_ANSWERING)?;
     let executable = dir.join("writes");
     let mut command = crate::executables::fennec_command();
-    command.args(["build", "--llvm", &program.to_string_lossy(), "-o", &executable.to_string_lossy()]);
+    command.args(["build", &program.to_string_lossy(), "-o", &executable.to_string_lossy()]);
     let built = command
         .env("FENNEC_HOME", &dir)
         .env_remove("FENNEC_THREADS_RUNTIME")
@@ -1491,7 +1490,7 @@ fn a_parallel_comprehension_whose_items_fail_passes_up_the_first() -> std::io::R
     std::fs::write(&program, FAILING_ITEMS)?;
     let executable = dir.join("failing");
     let mut command = crate::executables::fennec_command();
-    command.args(["build", "--llvm", &program.to_string_lossy(), "-o", &executable.to_string_lossy()]);
+    command.args(["build", &program.to_string_lossy(), "-o", &executable.to_string_lossy()]);
     let built = command
         .env("FENNEC_HOME", &dir)
         .env_remove("FENNEC_THREADS_RUNTIME")
@@ -1538,14 +1537,7 @@ fn what_parallel_bodies_print_comes_out_whole_and_before_what_follows() -> std::
     std::fs::write(&program, PRINTING_BODIES)?;
     let executable = dir.join("printing");
     let mut command = crate::executables::fennec_command();
-    command.args([
-        "build",
-        "--llvm",
-        "--release",
-        &program.to_string_lossy(),
-        "-o",
-        &executable.to_string_lossy(),
-    ]);
+    command.args(["build", "--release", &program.to_string_lossy(), "-o", &executable.to_string_lossy()]);
     let built = command
         .env("FENNEC_HOME", &dir)
         .env_remove("FENNEC_THREADS_RUNTIME")
@@ -1604,7 +1596,7 @@ fn hashing_a_password_in_a_task_parks_it() -> std::io::Result<()> {
     std::fs::copy(fixtures.join(format!("{shape}.fen")), &program)?;
     let executable = dir.join(shape);
     let built = crate::executables::fennec_command()
-        .args(["build", "--llvm"])
+        .args(["build"])
         .arg(&program)
         .arg("-o")
         .arg(&executable)
@@ -1704,7 +1696,7 @@ def main(net: Net, stdout: Stdout):
     )?;
     let executable = dir.join("fetches");
     let mut command = crate::executables::fennec_command();
-    command.args(["build", "--llvm", &program.to_string_lossy(), "-o", &executable.to_string_lossy()]);
+    command.args(["build", &program.to_string_lossy(), "-o", &executable.to_string_lossy()]);
     let built = command
         .env("FENNEC_HOME", &dir)
         .env_remove("FENNEC_THREADS_RUNTIME")
@@ -1877,7 +1869,7 @@ fn launched_tasks_run_beside_their_block_natively() -> std::io::Result<()> {
     std::fs::write(&program, LAUNCHED)?;
     let executable = dir.join("launched");
     let mut command = crate::executables::fennec_command();
-    command.args(["build", "--llvm", &program.to_string_lossy(), "-o", &executable.to_string_lossy()]);
+    command.args(["build", &program.to_string_lossy(), "-o", &executable.to_string_lossy()]);
     let built = command
         .env("FENNEC_HOME", &dir)
         .env_remove("FENNEC_THREADS_RUNTIME")
@@ -1948,7 +1940,7 @@ fn a_launch_carries_any_type_the_checker_holds_through_unchanged() -> std::io::R
     std::fs::write(&program, LAUNCHED_ANY_TYPE)?;
     let executable = dir.join("shadow");
     let mut command = crate::executables::fennec_command();
-    command.args(["build", "--llvm", &program.to_string_lossy(), "-o", &executable.to_string_lossy()]);
+    command.args(["build", &program.to_string_lossy(), "-o", &executable.to_string_lossy()]);
     let built = command
         .env("FENNEC_HOME", &dir)
         .env_remove("FENNEC_THREADS_RUNTIME")
@@ -1975,8 +1967,7 @@ fn a_channel_of_no_size_fails_where_its_made() -> std::io::Result<()> {
         "from std.concurrent import channel\n\ndef main(stdout: Stdout):\n    with channel[int](size=0) as ch:\n        stdout.print(\"made\")\n",
     )?;
     let executable = dir.join("none");
-    let built =
-        fennec(&["build", "--llvm", &program.to_string_lossy(), "-o", &executable.to_string_lossy()], &dir)?;
+    let built = fennec(&["build", &program.to_string_lossy(), "-o", &executable.to_string_lossy()], &dir)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let ran = Command::new(&executable).output_within()?;
     std::fs::remove_dir_all(&dir)?;
@@ -2003,7 +1994,7 @@ fn the_second_launch_in_a_function_keeps_its_stop_after() -> std::io::Result<()>
     )?;
     let executable = dir.join("stops");
     let mut command = crate::executables::fennec_command();
-    command.args(["build", "--llvm", &program.to_string_lossy(), "-o", &executable.to_string_lossy()]);
+    command.args(["build", &program.to_string_lossy(), "-o", &executable.to_string_lossy()]);
     let built = command
         .env("FENNEC_HOME", &dir)
         .env_remove("FENNEC_THREADS_RUNTIME")
@@ -2031,7 +2022,7 @@ fn a_launched_task_reads_its_caller_s_names() -> std::io::Result<()> {
     )?;
     let executable = dir.join("names");
     let mut command = crate::executables::fennec_command();
-    command.args(["build", "--llvm", &program.to_string_lossy(), "-o", &executable.to_string_lossy()]);
+    command.args(["build", &program.to_string_lossy(), "-o", &executable.to_string_lossy()]);
     let built = command
         .env("FENNEC_HOME", &dir)
         .env_remove("FENNEC_THREADS_RUNTIME")
@@ -2063,7 +2054,7 @@ fn what_main_printed_comes_out_before_a_block_end_waits_for_its_task() -> std::i
     std::fs::write(&program, include_str!("../fixtures/printed_before_a_block_end_waits.fen"))?;
     let executable = dir.join("printed");
     let built = crate::executables::fennec_command()
-        .args(["build", "--llvm"])
+        .args(["build"])
         .arg(&program)
         .arg("-o")
         .arg(&executable)
@@ -2120,7 +2111,7 @@ fn a_channel_to_every_listener() -> std::io::Result<()> {
     std::fs::write(&program, include_str!("../fixtures/channel_every.fen"))?;
     let executable = dir.join("every");
     let mut command = crate::executables::fennec_command();
-    command.args(["build", "--llvm", &program.to_string_lossy(), "-o", &executable.to_string_lossy()]);
+    command.args(["build", &program.to_string_lossy(), "-o", &executable.to_string_lossy()]);
     let built = command
         .env("FENNEC_HOME", &dir)
         .env_remove("FENNEC_THREADS_RUNTIME")
@@ -2154,7 +2145,7 @@ fn listeners_of_a_long_lived_channel_stop_listening_however_their_loops_end() ->
     std::fs::write(&program, include_str!("../fixtures/workers/listeners_let_go.fen"))?;
     let executable = dir.join("lets");
     let mut command = crate::executables::fennec_command();
-    command.args(["build", "--llvm", &program.to_string_lossy(), "-o", &executable.to_string_lossy()]);
+    command.args(["build", &program.to_string_lossy(), "-o", &executable.to_string_lossy()]);
     let built = command
         .env("FENNEC_HOME", &dir)
         .env_remove("FENNEC_THREADS_RUNTIME")
@@ -2385,7 +2376,7 @@ fn a_build_runs_parallel_on_every_core_unless_asked_not_to() -> std::io::Result<
     let built = |threads: Option<&str>, name: &str| -> std::io::Result<PathBuf> {
         let executable = dir.join(name);
         let mut command = crate::executables::fennec_command();
-        command.args(["build", "--llvm", &program.to_string_lossy(), "-o", &executable.to_string_lossy()]);
+        command.args(["build", &program.to_string_lossy(), "-o", &executable.to_string_lossy()]);
         command.env("FENNEC_HOME", &dir).env_remove("FENNEC_THREADS_RUNTIME");
         if let Some(threads) = threads {
             command.env("FENNEC_THREADS_RUNTIME", threads);
@@ -2438,7 +2429,7 @@ fn a_stale_threads_runtime_fails_the_build_rather_than_running_on_one_thread() -
         "def main(stdout: Stdout):\n    squares = [x * x for x in parallel([1, 2, 3])]\n    stdout.print(sum(squares))\n",
     )?;
     let built = Command::new(&fennec_here)
-        .args(["build", "--llvm", &program.to_string_lossy(), "-o", &dir.join("squares").to_string_lossy()])
+        .args(["build", &program.to_string_lossy(), "-o", &dir.join("squares").to_string_lossy()])
         .env("FENNEC_HOME", &dir)
         .env_remove("FENNEC_THREADS_RUNTIME")
         .output_before(FENNEC_DEADLINE)?;
@@ -2598,10 +2589,8 @@ fn a_constant_of_empty_bytes_is_kept_with_threads() -> std::io::Result<()> {
         let program = dir.join(format!("{name}.fen"));
         std::fs::write(&program, source)?;
         let executable = dir.join(&name);
-        let built = fennec(
-            &["build", "--llvm", &program.to_string_lossy(), "-o", &executable.to_string_lossy()],
-            &dir,
-        )?;
+        let built =
+            fennec(&["build", &program.to_string_lossy(), "-o", &executable.to_string_lossy()], &dir)?;
         assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
         let ran = Command::new(&executable).env("FENNEC_COUNTS", "1").output_within()?;
         let said = String::from_utf8_lossy(&ran.stderr).into_owned();
@@ -2659,8 +2648,7 @@ fn an_embedded_file_is_made_once_whichever_thread_reaches_it_first() -> std::io:
     let program = dir.join("raced.fen");
     std::fs::write(&program, source)?;
     let executable = dir.join("raced");
-    let built =
-        fennec(&["build", "--llvm", &program.to_string_lossy(), "-o", &executable.to_string_lossy()], &dir)?;
+    let built = fennec(&["build", &program.to_string_lossy(), "-o", &executable.to_string_lossy()], &dir)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let byte = |at: usize| data.get(at).copied().map_or(0, u64::from);
     let whole: u64 = data.iter().copied().map(u64::from).sum();
@@ -2726,7 +2714,7 @@ fn an_error_kept_under_a_lock_keeps_its_notes_in_a_task_on_any_number_of_threads
     let wanted = include_str!("../fixtures/workers/notes_kept_under_a_lock.out");
     let (program, output) = (program.to_string_lossy().into_owned(), dir.join("notes"));
     let output = output.to_string_lossy().into_owned();
-    for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
+    for how in [&[][..], &["--release"][..]] {
         let args: Vec<&str> = ["build"]
             .into_iter()
             .chain(how.iter().copied())

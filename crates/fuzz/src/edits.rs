@@ -634,7 +634,7 @@ fn built(
     way: Way,
 ) -> Result<bool, String> {
     let mut command = Command::new(fennec);
-    command.args(["build", "--llvm"]).arg(program).arg("-o").arg(executable).env("FENNEC_NO_DAEMON", "1");
+    command.args(["build"]).arg(program).arg("-o").arg(executable).env("FENNEC_NO_DAEMON", "1");
     for (name, value) in envs {
         command.env(name, value);
     }

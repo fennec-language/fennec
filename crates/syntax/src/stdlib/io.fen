@@ -37,6 +37,7 @@ from std.intrinsics import bytes_builder, bytes_push_bytes, bytes_push_text
 ## no new line
 ## ```
 export struct Stdout:
+    @handle
     _given: int
 
     ## Writes each value it's given as `str()` would, with a space between them, then a new
@@ -106,6 +107,7 @@ export struct Stdout:
 ##         stdout.print(line.upper())
 ## ```
 export struct Stdin:
+    @handle
     _given: int
 
     ## The next line, without its ending, or `None` at the end of the input.
@@ -209,6 +211,7 @@ export struct StdinReader:
 ## stderr.write_line("disk almost full")?
 ## ```
 export struct Stderr:
+    @handle
     _given: int
 
     ## Writes `data` as it is.

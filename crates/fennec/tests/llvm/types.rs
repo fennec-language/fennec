@@ -6,9 +6,9 @@ use std::process::Command;
 use crate::executables::Within;
 
 use super::common::{
-    SHARED_LEAVES_TREE, both_built, count, counts_of, fennec, folder, outcome, printed_by,
-    prints_built_checking_proofs_too, prints_in_both_builds, prints_with_nothing_left, ready,
-    same_as_expected_in_both_builds, same_as_pinned,
+    SHARED_LEAVES_TREE, both_built, count, counts_of, cpu_with_the_sanitizers_cost, fennec, folder, outcome,
+    printed_by, prints_built_checking_proofs_too, prints_in_both_builds, prints_with_nothing_left_within,
+    ready, same_as_expected_in_both_builds, same_as_pinned,
 };
 
 /// A struct's field defaulting to an empty list, dict or set reads one made once, so a value
@@ -256,8 +256,8 @@ def main(stdout: Stdout) fails Closed | Crashed:
 const NESTED_OPTIONALS_PRINTS: &str =
     "None 7 99\nFalse True\nTrue\ngot 12 False\ngot None True\ngot 3 False\n";
 
-/// A local written as an optional of an optional keeps both levels when it's given an optional
-/// (#2465): `outer: int?? = inner`, with `inner` a `None` the checker can't see, holds a `None`
+/// A local holding an optional of an optional, a generic's `T?` of an `int?`, keeps both levels
+/// (#2465): `outer = kept(inner)`, with `inner` a `None` the checker can't see, holds a `None`
 /// inside, not `None` itself, and so does one given it again, as a parameter or field already did.
 #[test]
 fn a_local_optional_of_an_optional_keeps_a_none_it_was_given_inside() -> std::io::Result<()> {
@@ -267,13 +267,19 @@ fn a_local_optional_of_an_optional_keeps_a_none_it_was_given_inside() -> std::io
     prints_in_both_builds("nested_optional_locals", NESTED_OPTIONAL_LOCALS, NESTED_OPTIONAL_LOCALS_PRINTS)
 }
 
-const NESTED_OPTIONAL_LOCALS: &str = r#"def shown(stdout: Stdout, inner: int?, text: str?):
-    outer: int?? = inner
+const NESTED_OPTIONAL_LOCALS: &str = r#"def kept[T](value: T) -> T?:
+    return value
+
+def four() -> int?:
+    return 4
+
+def shown(stdout: Stdout, inner: int?, text: str?):
+    outer = kept(inner)
     stdout.print(outer is None, (outer else 5) is None)
-    mut again: int?? = 4
-    again = inner
+    mut again = kept(four())
+    again = kept(inner)
     stdout.print(again is None, (again else 5) is None)
-    words: str?? = text
+    words = kept(text)
     stdout.print(words is None, (words else "none") is None)
 
 def main(stdout: Stdout):
@@ -1322,7 +1328,9 @@ fn a_value_millions_deep_is_compared_written_and_sent() -> std::io::Result<()> {
                   in a task: True False 20888916 True True\n\
                   3000000 True False 64888916 True True 3000000\n\
                   in a task: True False 64888916 True True\n";
-    prints_with_nothing_left(&dir, &program, wanted, &["4"])
+    // On CI's runner, under the sanitizer, this program took 74 seconds of CPU time by itself,
+    // and past 120 among the other tests.
+    prints_with_nothing_left_within(&dir, &program, wanted, &["4"], cpu_with_the_sanitizers_cost())
 }
 
 /// A program holding enums with strings and lists in every way: each case's blocks are owned by

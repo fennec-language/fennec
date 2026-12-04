@@ -1396,6 +1396,33 @@ fn a_message_counts_its_bytes_from_its_first_and_a_write_starts_the_count_again(
     assert_eq!(conn.arrived.load(Ordering::Relaxed), 6);
 }
 
+/// A write starts the count again when bytes of the next message came with the last one's and
+/// are read ahead too: a wait for the rest of it is ranked by what's come since, from the write,
+/// not by the last message's count and as arriving since the last one began. It used to keep both
+/// until the next read.
+#[test]
+fn a_write_starts_the_count_again_with_the_next_message_read_ahead() {
+    let (listener, address) = listener();
+    let mut client = std::net::TcpStream::connect(address).unwrap();
+    let conn = Conn::new(accepted(&listener));
+    let wait = Some(Duration::from_secs(10));
+    client.write_all(b"a longer first line\r\nne").unwrap();
+    // All of it has come, so the read of the first line reads the next one's start too.
+    let started = std::time::Instant::now();
+    let mut came = [0_u8; 32];
+    while !matches!(super::locked(&conn.stream).peek(&mut came), Ok(read) if read == 23) {
+        assert!(started.elapsed() < Duration::from_secs(60), "what the client sent never came");
+        std::thread::yield_now();
+    }
+    assert_eq!(conn.read_line_crlf(wait, true), Ok(Some(b"a longer first line".to_vec())));
+    assert_eq!(*super::locked(&conn.ahead), b"ne");
+    assert_eq!(conn.arrived.load(Ordering::Relaxed), 23);
+    let wrote = std::time::Instant::now();
+    conn.write(b"ok\r\n").unwrap();
+    assert_eq!(conn.arrived.load(Ordering::Relaxed), 0);
+    assert!(*super::locked(&conn.began) >= wrote, "the next message counts as begun before the write");
+}
+
 /// A write to a client that never reads gives up once its `timeout=` passes, rather than hold its
 /// round forever.
 #[test]

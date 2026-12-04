@@ -249,7 +249,6 @@ fn run_plan(
     plan: Plan,
 ) -> ExitCode {
     let Plan { program, rows, wanted, unchanged, facts } = plan;
-    let render = |diagnostic: &fennec_syntax::Diagnostic| program.sources.render(diagnostic);
     let graph = TestGraph::of(&program.module, env!("FENNEC_BUILD"));
     if let Some(why) = crate::aot::not_ready() {
         eprintln!("error: {why}");
@@ -288,7 +287,7 @@ fn run_plan(
         return ExitCode::SUCCESS;
     }
     let modules = Modules::of(files.unwrap_or_default());
-    let mut failed = 0;
+    let mut failed_names: Vec<&str> = Vec::new();
     let mut passing: Vec<TestRecord> = unchanged.clone();
     let mut unchanged_left = listed_unchanged(options, &unchanged, &place).into_iter().peekable();
     for outcome in &outcomes {
@@ -303,21 +302,13 @@ fn run_plan(
                 passing.extend(record_of((&graph, &program, &modules), &outcome.name, ran));
             }
             Some(diagnostic) => {
-                failed += 1;
-                if options.before_a_run {
-                    eprintln!("  ✗ {}", outcome.name);
-                } else {
-                    println!("  ✗ {}", outcome.name);
-                }
-                eprint!("{}", render(diagnostic));
-                // Past a call outside the program's own files, the chain is what runs the test, a
-                // property test's shrinking say, which says nothing of the test's own failure.
-                let own = outcome.trace.until(|span| program.sources.locate(span).is_none());
-                eprint!("{}", program.sources.render_trace(diagnostic.span, &own));
+                say_failure(options, &program.sources, outcome, diagnostic, !failed_names.is_empty());
+                failed_names.push(outcome.name.as_str());
             }
         }
     }
     list_unchanged_before(&mut unchanged_left, None);
+    let failed = failed_names.len();
     // A run with real capabilities says nothing about the next one, so none of it is kept.
     if options.run != Run::Real {
         results.store(&passing);
@@ -331,6 +322,7 @@ fn run_plan(
     }
     let passed = outcomes.len() + unchanged.len() - failed;
     say_totals(options, (passed, failed), (outcomes.len(), unchanged.len()));
+    say_failed(options, &failed_names);
     if failed == 0 { ExitCode::SUCCESS } else { ExitCode::FAILURE }
 }
 
@@ -387,6 +379,45 @@ fn say_totals(options: Options, (passed, failed): (usize, usize), (ran, unchange
     } else if failed > 0 {
         eprintln!("{totals}");
         eprintln!("the program didn't run; `fennec run --no-test` runs it anyway");
+    }
+}
+
+/// A test that failed: its name, after a blank line when another failed before it, so one test's
+/// report ends before the next test's name, then its report.
+fn say_failure(
+    options: Options,
+    sources: &fennec_syntax::Sources,
+    outcome: &fennec_rt::TestOutcome,
+    diagnostic: &fennec_syntax::Diagnostic,
+    after_another: bool,
+) {
+    let gap = if after_another { "\n" } else { "" };
+    if options.before_a_run {
+        eprintln!("{gap}  ✗ {}", outcome.name);
+    } else {
+        println!("{gap}  ✗ {}", outcome.name);
+    }
+    eprint!("{}", sources.render(diagnostic));
+    // Past a call outside the program's own files, the chain is what runs the test, a property
+    // test's shrinking say, which says nothing of the test's own failure. The report ends naming
+    // the test, so it says which on standard error alone.
+    let own = outcome.trace.until(|span| sources.locate(span).is_none());
+    eprint!("{}", sources.render_test_trace(diagnostic, &own, &outcome.name));
+}
+
+/// The tests that failed, one a line, after the totals, when more than three did: their reports
+/// can run to hundreds of lines, with each name somewhere among them (fennec#3001). On the stream
+/// the totals went to.
+fn say_failed(options: Options, failed: &[&str]) {
+    if failed.len() <= 3 {
+        return;
+    }
+    for name in failed {
+        if options.before_a_run {
+            eprintln!("  ✗ {name}");
+        } else {
+            println!("  ✗ {name}");
+        }
     }
 }
 

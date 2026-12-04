@@ -88,6 +88,26 @@ fn looped_over(iter: &Expr) -> Vec<(Place, &Expr)> {
     }
 }
 
+/// `for key, ref value in d.items():` for a loop over `held`, a dict or a `Table`, that changes
+/// one of its values, with the loop's own names where they say which is which: one over its keys,
+/// or `held` itself, names the key; one over its values names the value.
+fn keyed_loop(names: &[String], iter: &Expr, held: &Expr) -> String {
+    let called = match &iter.kind {
+        ExprKind::Call { callee, .. } => match &callee.kind {
+            ExprKind::Attr { name, .. } => Some(name.as_str()),
+            _ => None,
+        },
+        _ => None,
+    };
+    let (key, value) = match (called, names) {
+        (Some("items"), [key, value]) => (Some(key.as_str()), Some(value.as_str())),
+        (Some("values"), [value]) => (None, Some(value.as_str())),
+        (Some("keys") | None, [key]) => (Some(key.as_str()), None),
+        _ => (None, None),
+    };
+    crate::stmt::items_loop(key, value, held)
+}
+
 /// The help for a loop that changes what it walks, its size or its keys: loop over a copy, with
 /// the change that makes one, `list(...)` around what's looped over.
 fn loop_over_a_copy(found: Diagnostic, names: &[String], iter: &Expr) -> Diagnostic {
@@ -175,10 +195,18 @@ impl Loops<'_, '_> {
                         // or a dict's new key, `for ref` can't make: a copy is looped over instead.
                         // A `for mut` over a copy would write to the copy.
                         let to_an_item = changed.steps.len() > looped.steps.len();
+                        // A dict's values, or a `Table`'s, have no indexes: `.items()` changes each.
+                        let by_key = body
+                            .and_then(|body| body.expr(written.span))
+                            .is_some_and(|ty| matches!(ty, Type::Dict(..) | Type::Table(_)));
                         self.problems.push(match (*is_mut, to_an_item) {
                             (true, _) => found.with_help(
                                 "loop over indexes, or collect the changes and make them after the loop",
                             ),
+                            (false, true) if by_key => found.with_help(format!(
+                                "change each value where it is with `{}`",
+                                keyed_loop(names, iter, written)
+                            )),
                             (false, true) => found.with_help("use `for ref`, or loop over indexes"),
                             (false, false) => loop_over_a_copy(found, names, iter),
                         });

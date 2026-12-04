@@ -563,7 +563,7 @@ impl Emit<'_, '_, '_> {
             Kind::Struct(id) => {
                 for field in &layouts.get(*id).ok_or("no such layout")?.fields {
                     let held =
-                        Kind::from_ty(layouts, field.ty).ok_or("a field this backend doesn't take yet")?;
+                        Kind::from_ty(layouts, field.ty).ok_or("a field the compiler can't build yet")?;
                     self.cross_field((value, at), field.offset, &held, way)?;
                 }
             }
@@ -581,8 +581,8 @@ impl Emit<'_, '_, '_> {
                     self.line(&format!("br i1 {same}, label %{this}, label %{next}"));
                     self.start_block(&this);
                     for field in &case.fields {
-                        let held = Kind::from_ty(layouts, field.ty)
-                            .ok_or("a field this backend doesn't take yet")?;
+                        let held =
+                            Kind::from_ty(layouts, field.ty).ok_or("a field the compiler can't build yet")?;
                         self.cross_field((value, at), field.offset, &held, way)?;
                     }
                     self.line(&format!("br label %{done}"));

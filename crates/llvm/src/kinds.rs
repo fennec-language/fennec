@@ -135,7 +135,7 @@ pub(crate) fn define_named(ty: &Type, layouts: Option<&Layouts>, out: &mut BTree
     }
 }
 
-/// What this backend can hold so far.
+/// How native code holds a value, for each sort of value the compiler builds so far.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Kind {
     Int,
@@ -178,6 +178,33 @@ pub(crate) enum Kind {
     Maybe(Box<Kind>),
 }
 
+/// What a message names a kind as: the sort of Fennec value it holds, as a program would say it,
+/// not how native code holds it.
+impl std::fmt::Display for Kind {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Kind::Int => f.write_str("int"),
+            Kind::Float => f.write_str("float"),
+            Kind::U64 => f.write_str("u64"),
+            Kind::F32 => f.write_str("f32"),
+            Kind::Bool => f.write_str("bool"),
+            Kind::Unit => f.write_str("nothing"),
+            Kind::Cap => f.write_str("capability"),
+            Kind::Struct(_) => f.write_str("struct"),
+            Kind::Enum(_) => f.write_str("enum"),
+            Kind::Boxed(_) => f.write_str("struct or enum"),
+            Kind::List(_) => f.write_str("list"),
+            Kind::Str | Kind::TextBlock => f.write_str("str"),
+            Kind::Bytes => f.write_str("bytes"),
+            Kind::MaybeText => f.write_str("str?"),
+            Kind::Dict(..) => f.write_str("dict or set"),
+            Kind::Closure(..) => f.write_str("function"),
+            Kind::Gen => f.write_str("generator"),
+            Kind::Maybe(held) => write!(f, "{held}?"),
+        }
+    }
+}
+
 impl Kind {
     pub(crate) fn of(layouts: &Layouts, ty: &Type) -> Result<Kind, String> {
         if let Type::Arrow(params, returns) = ty {
@@ -190,7 +217,7 @@ impl Kind {
         }
         let held = layouts.ty(&canon_in(Some(layouts), ty));
         Kind::from_ty(layouts, held)
-            .ok_or_else(|| format!("it uses a {ty:?}, which this backend doesn't take yet"))
+            .ok_or_else(|| format!("it uses a `{ty}`, which the compiler can't build yet"))
     }
 
     pub(crate) fn from_ty(layouts: &Layouts, ty: Ty) -> Option<Kind> {

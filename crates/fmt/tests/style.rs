@@ -385,3 +385,18 @@ fn lists_of_plain_literals_with_a_comment_of_their_own_go_one_a_line() {
         "def f():\n    return [  # numbers\n        1,\n        2,\n    ]\n",
     );
 }
+
+/// Only a declaration with a body gets a blank line each side at the top level. A typed constant
+/// has a `:` too, and was set apart from the constants around it, so a group of them couldn't be
+/// kept together (#3003).
+#[test]
+fn typed_constants_stay_with_the_constants_around_them() {
+    check(
+        "READY = True\nNAME = \"fennec\"\nTYPED: float = 1.5\nWORDS = [\"a\", \"b\"]\n\ndef main(stdout: Stdout):\n    stdout.print(NAME)\n",
+        "READY = True\nNAME = \"fennec\"\nTYPED: float = 1.5\nWORDS = [\"a\", \"b\"]\n\ndef main(stdout: Stdout):\n    stdout.print(NAME)\n",
+    );
+    check(
+        "LIMIT: int = 3\nexport struct Point:\n    x = 0\nSCALE: float = 2.0\n",
+        "LIMIT: int = 3\n\nexport struct Point:\n    x = 0\n\nSCALE: float = 2.0\n",
+    );
+}

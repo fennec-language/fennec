@@ -508,7 +508,7 @@ fn every_line_a_test_and_its_tasks_print_reaches_it_whole() {
 #[test]
 fn an_assert_that_something_fails_says_what_really_happened() {
     let output = fennec(&["test", "crates/fennec/tests/fixtures/assert_fails.fen"], "").unwrap();
-    assert_eq!(text(&output.stdout), "  ✗ fails some other way\n  ✗ gives a value\n1 passed, 2 failed\n");
+    assert_eq!(text(&output.stdout), "  ✗ fails some other way\n\n  ✗ gives a value\n1 passed, 2 failed\n");
     let stderr = text(&output.stderr);
     assert!(stderr.contains("= help: it failed with Oops(line=4, why=\"worse\")"), "{stderr}");
     assert!(stderr.contains("= help: it gave Config(size=4)"), "{stderr}");
@@ -519,7 +519,10 @@ fn test_shrinks_and_replays_property_failures() {
     let output = fennec(&["test", "crates/fennec/tests/fixtures/failing_properties.fen"], "").unwrap();
     assert_eq!(output.status.code(), Some(1));
     let stdout = text(&output.stdout);
-    assert!(stdout.ends_with("1 passed, 15 failed\n") && !stdout.contains('✓'), "{stdout}");
+    // More than three failed, so their names follow the totals, one a line.
+    let (_, listed) = stdout.split_once("1 passed, 15 failed\n").unwrap_or_default();
+    assert!(listed.lines().filter(|line| line.starts_with("  ✗ ")).count() == 15, "{stdout}");
+    assert!(!stdout.contains('✓'), "{stdout}");
     let stderr = text(&output.stderr);
     let reported: Vec<&str> = stderr
         .lines()
@@ -678,6 +681,38 @@ fn a_real_test_that_never_ends_is_stopped_and_the_rest_run() {
     assert!(said.contains("needs `stop_after=`"), "{said}");
     assert!(text(&ran.stdout).contains("still ran\n"), "{}", text(&ran.stdout));
     assert!(started.elapsed() < std::time::Duration::from_secs(50), "it waited for the sleep");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// A real server a test launches gives each client a task, as a program's server does, so a test
+/// can hold two of its clients at once under `fennec test --real`. The tests' executable was built
+/// for the fake network, which takes a server's connections in order, so the server took the
+/// second client only once the first had gone, and the test hung until it was stopped.
+#[test]
+fn a_real_server_in_a_test_takes_a_second_client_while_the_first_is_connected() {
+    use crate::executables::Within as _;
+    if !llvm_ready_for_run() || !crate::executables::threads_runtime_built() {
+        return;
+    }
+    let dir = scratch("real-two-clients").unwrap();
+    let source = "from std.net import NetError, Server\n\n\
+         ## Each line a client sends comes back to it, each client on a task of its own.\n\
+         def echo(server: Server) fails NetError:\n    for conn in parallel(server):\n        \
+         for line in conn.lines()?:\n            conn.write(f\"{line}\\n\")?\n\n\
+         test \"two clients at once\"(net: Net):\n    with net.listen(0)? as server:\n        \
+         with launch(() => echo(server)?, stop_after=1s)? as _:\n            \
+         with net.connect(\"127.0.0.1\", server.port)? as first:\n                \
+         first.write(\"one\\n\")?\n                assert first.read_line()? == \"one\"\n                \
+         with net.connect(\"127.0.0.1\", server.port)? as second:\n                    \
+         second.write(\"two\\n\")?\n                    assert second.read_line()? == \"two\"\n";
+    let path = dir.join("two.fen");
+    std::fs::write(&path, source).unwrap();
+    let ran = crate::executables::fennec_command()
+        .args(["test", "--real", path.to_str().unwrap()])
+        .env("FENNEC_REAL_TEST_LIMIT", "20")
+        .output_within()
+        .unwrap();
+    assert!(ran.status.success(), "{}{}", text(&ran.stdout), text(&ran.stderr));
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -3910,6 +3945,37 @@ fn fix_names_an_argument_beside_one_of_its_type() {
     assert!(after.contains("area(3, height=4)"), "{after}");
     assert!(fennec(&["check", &path], "").unwrap().status.success());
     assert_eq!(text(&fennec(&["run", "--no-test", &path], "").unwrap().stdout), "12\n");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// `fennec fix` passes a failure nothing handles up, in one run, all the way to `main`: `?` after
+/// it, and the `fails` its function then needs, three functions deep. `return int.parse(text)`
+/// took two rounds by hand, `?` and then the `fails` a second error asked for, and `fennec fix`
+/// made neither (#3002's newcomer review).
+#[test]
+fn fix_passes_a_failure_up_through_its_callers_in_one_run() {
+    let dir = scratch("fix_passes_up").unwrap();
+    let program = dir.join("config.fen");
+    let path = program.to_string_lossy().into_owned();
+    std::fs::write(
+        &program,
+        "def port(text: str) -> int:\n    return int.parse(text)\n\ndef address(text: str) -> int:\n    \
+         return port(text) + 1\n\ndef config(text: str) -> int:\n    return address(text) * 2\n\n\
+         def main(stdout: Stdout) -> int:\n    stdout.print(config(\"80\"))\n    return 0\n",
+    )
+    .unwrap();
+    assert_eq!(fennec(&["check", &path], "").unwrap().status.code(), Some(1));
+    let fixed = fennec(&["fix", &path], "").unwrap();
+    assert!(fixed.status.success(), "{}", text(&fixed.stderr));
+    assert_eq!(
+        std::fs::read_to_string(&program).unwrap(),
+        "def port(text: str) -> int fails InvalidValue:\n    return int.parse(text)?\n\n\
+         def address(text: str) -> int fails InvalidValue:\n    return port(text)? + 1\n\n\
+         def config(text: str) -> int fails InvalidValue:\n    return address(text)? * 2\n\n\
+         def main(stdout: Stdout) -> int:\n    stdout.print(config(\"80\")?)\n    return 0\n"
+    );
+    assert!(fennec(&["check", &path], "").unwrap().status.success());
+    assert_eq!(text(&fennec(&["run", "--no-test", &path], "").unwrap().stdout), "162\n");
     std::fs::remove_dir_all(&dir).unwrap();
 }
 

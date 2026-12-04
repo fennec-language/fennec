@@ -1,0 +1,25 @@
+# A timed receive after a crash ends with `None` while a ticker waits on a time limit.
+from std.concurrent import Channel, Closed, Crashed, Inbox, Timeout, channel
+from std.time import Duration
+
+def crasher():
+    short = [1, 2]
+    _ = short[5]
+
+# Ticks until its inbox closes, as the block ends: it never ends or waits for good before then.
+def ticker(inbox: Inbox[int]):
+    while True:
+        heard = inbox.receive_within(Duration(nanos=2_000_000)) except Timeout(): 0
+        if heard is None: return
+
+def waited(results: Channel[int], stdout: Stdout) fails Closed | Crashed:
+    with launch(() => crasher())? as broken, launch((inbox) => ticker(inbox))? as ticks:
+        heard = results.receive_within(Duration(nanos=200_000_000)) except Timeout():
+            stdout.print("timed out")
+            return
+        stdout.print("heard", heard is not None)
+
+def main(stdout: Stdout):
+    with channel[int](size=1) as results:
+        waited(results, stdout) except why:
+            stdout.print(f"then {why}")

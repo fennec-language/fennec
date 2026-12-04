@@ -1171,3 +1171,46 @@ fn what_can_fail_is_never_a_plain_value() {
     assert!(fixed.contains("    return str(half(n)?)\n"), "{fixed}");
     assert_eq!(crate::problems_as_written(&fixed), Vec::<String>::new());
 }
+
+/// A failure nothing handles has the fix that passes it up: `?` after it, and the `fails` its
+/// function then needs, in the one change, so making it gives a function that checks. `main`
+/// needs no `fails`. One whose `fails` names another error keeps it as written: widening it, or
+/// failing with its own error, is the writer's.
+#[test]
+fn a_failure_nothing_handles_is_given_the_fix_that_passes_it_up() {
+    let fixed = |source: &str| {
+        let module = fennec_syntax::parse(source).unwrap();
+        let diagnostics = fennec_check::check(&module).err().unwrap_or_default();
+        fennec_syntax::apply_fixes(source, 0, &diagnostics).unwrap_or_default()
+    };
+    assert_eq!(
+        fixed("def port(text: str) -> int:\n    return int.parse(text)\n"),
+        "def port(text: str) -> int fails InvalidValue:\n    return int.parse(text)?\n"
+    );
+    let closed = "error Closed:\n    why: str\n\ndef port(text: str) -> int fails Closed:\n    return int.parse(text)\n";
+    assert!(fixed(closed).contains("def port(text: str) -> int fails Closed:\n"), "{}", fixed(closed));
+    assert_eq!(
+        fixed("def main(stdout: Stdout):\n    stdout.print(int.parse(\"1\"))\n"),
+        "def main(stdout: Stdout):\n    stdout.print(int.parse(\"1\")?)\n"
+    );
+    // Not inside an arrow function: a `?` there makes the arrow one that fails, which what it's
+    // given to doesn't take.
+    let arrow = "def each_twice(names: list[str], count: (str) -> int) -> int:\n    return sum([count(name) * 2 for name in names])\n\ndef total(names: list[str]) -> int:\n    return each_twice(names, name => int.parse(name) + 1)\n";
+    let module = fennec_syntax::parse(arrow).unwrap();
+    let diagnostics = fennec_check::check(&module).err().unwrap_or_default();
+    assert!(diagnostics.iter().all(|diagnostic| diagnostic.fixes.is_empty()), "{diagnostics:?}");
+    // Not where another change meets it, the round it's made: `fennec fix` makes
+    // `return Err(...)` into `fail ...` and `-> Result[int, Bad]` into `-> int fails Bad`, and a
+    // `fails Bad` written here too came out twice.
+    let gone = "error Bad:\n    why: str\n\ndef lower(n: int) -> Result[int, Bad]:\n    if n < 1:\n        return Err(Bad(\"small\"))\n    return n - 1\n";
+    let module = fennec_syntax::parse(gone).unwrap();
+    let diagnostics = fennec_check::check(&module).err().unwrap_or_default();
+    let returned =
+        diagnostics.iter().find(|diagnostic| diagnostic.message.ends_with("doesn't say it `fails`"));
+    assert!(returned.is_some_and(|diagnostic| diagnostic.fixes.is_empty()), "{diagnostics:?}");
+    // A call whose value nothing uses keeps it unused.
+    assert_eq!(
+        fixed("def main(stdout: Stdout):\n    int.parse(\"1\")\n    stdout.print(1)\n"),
+        "def main(stdout: Stdout):\n    _ = int.parse(\"1\")?\n    stdout.print(1)\n"
+    );
+}

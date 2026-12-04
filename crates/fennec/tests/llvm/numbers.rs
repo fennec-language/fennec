@@ -213,6 +213,31 @@ def main(stdout: Stdout):
     Ok(())
 }
 
+/// `f32(x)` of a float rounds it to the nearest `f32` without a word, even one past the largest
+/// that rounds back to it. NaN and infinity convert as themselves, and arithmetic on `f32`s that
+/// goes past the largest gives infinity, as a float's does: only a finite float that rounds to
+/// infinity stops (`what_overflows_a_size_stops_the_program`). What it prints is what the reference
+/// evaluator prints.
+#[test]
+fn f32_of_a_float_rounds_without_a_word_and_takes_nan_and_infinity_as_they_are() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let printed = printed_by(
+        "f32_of_floats",
+        "from std.math import INFINITY, NAN
+
+def main(stdout: Stdout):
+    just_past = 3.4028235e38
+    big = f32(3.0e38)
+    stdout.print(f32(just_past), f32(-just_past), f32(NAN), f32(INFINITY), f32(-INFINITY))
+    stdout.print(big * big, -big * big, f32(1e-50), f32(0.1))
+",
+    )?;
+    assert_eq!(printed, "3.4028235e+38 -3.4028235e+38 nan inf -inf\ninf -inf 0.0 0.1\n");
+    Ok(())
+}
+
 /// `std.math`'s `sqrt`, `sin`, `cos` and `acos` of an `f32` give an `f32`, worked out in `f32`, and
 /// `abs` of one is one. `f32.parse` reads text straight to the nearest `f32`, rounded once, where
 /// reading a `float` first rounds twice, and text that isn't a number fails as `float`'s does.

@@ -218,7 +218,7 @@ impl Lowering<'_> {
         Ok(read)
     }
 
-    /// An item of a value of type `ty`: by what the engines provide, or the type's own `[]`.
+    /// An item of a value of type `ty`: built in, or the type's own `[]`.
     pub(super) fn read_item(
         &mut self,
         ty: &Type,

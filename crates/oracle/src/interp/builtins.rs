@@ -528,8 +528,8 @@ impl Interp {
     }
 
     /// `sum`: ints added one at a time and checked, sized numbers in their size, and floats into
-    /// eight running totals, item `at` into total `at % 8`, added pairwise at the end, as every
-    /// engine adds them.
+    /// eight running totals, item `at` into total `at % 8`, added pairwise at the end, as native
+    /// code adds them.
     fn sum(&mut self, mut given: Given, expr: &'static Expr) -> Run<Value> {
         let over = Self::first(&mut given, "sum")?;
         let start = match given.positional.pop() {

@@ -408,8 +408,9 @@ fn launch_shim() -> String {
 }
 
 impl Emit<'_, '_, '_> {
-    /// `intrinsics.launch(task)`: starts the task, a closure the IR made that gives back how it
-    /// ended, on the runtime's threads, which copy it for the task. `intrinsics.launch_take`, what
+    /// `intrinsics.launch(task, inbox)`: starts the task, a closure the IR made that gives back how
+    /// it ended, on the runtime's threads, which copy it for the task, and close `inbox`, its
+    /// inbox's channel or 0, if it crashes or fails. `intrinsics.launch_take`, what
     /// the IR makes of `launch_end`: waits for it, sets `why` to how it ended, and takes its
     /// failure into `dest` when that's 2, leaving it empty otherwise for the IR to make `None`.
     pub(crate) fn launch_builtin(
@@ -420,17 +421,18 @@ impl Emit<'_, '_, '_> {
         span: Span,
     ) -> Result<(), String> {
         match (name, args) {
-            ("intrinsics.launch", [task]) => {
+            ("intrinsics.launch", [task, inbox]) => {
                 let (closure, _) = self.operand(task)?;
+                let (inbox, _) = self.operand(inbox)?;
                 let env = self.temp();
                 self.line(&format!("{env} = ptrtoint ptr {closure} to i64"));
                 let shim = self.shim(Shape::Launch);
                 // Where it was launched, which its crash names (#3001).
                 let (from, to) = self.place_in_source(span);
-                self.declare("declare i64 @fennec_launch(ptr, i64, i64, i64) nounwind");
+                self.declare("declare i64 @fennec_launch(ptr, i64, i64, i64, i64) nounwind");
                 let started = self.temp();
                 self.line(&format!(
-                    "{started} = call i64 @fennec_launch(ptr {shim}, i64 {env}, i64 {from}, i64 {to})"
+                    "{started} = call i64 @fennec_launch(ptr {shim}, i64 {env}, i64 {from}, i64 {to}, i64 {inbox})"
                 ));
                 // With no thread to run it on, it fails.
                 self.leave_if_failed();

@@ -539,11 +539,6 @@ impl Emit<'_, '_, '_> {
                 let Kind::Closure(_, returns) = closure_kind else {
                     return Err("a change that isn't a closure".to_owned());
                 };
-                if held == Kind::Bool {
-                    return Err(
-                        "it changes a bool in a `Table`, which this backend doesn't take yet".to_owned()
-                    );
-                }
                 let place = self.slot(*map);
                 let block = self.table_to_change(&place);
                 let found = self.finds(&block, &parts, &id);
@@ -552,7 +547,21 @@ impl Emit<'_, '_, '_> {
                 self.start_block(&yes);
                 let items = self.list_for_item(&block, parts.items, &id.0);
                 let at = self.item_address(&items, &memory, &id.0);
-                let given = self.call_closure_with(&closure, &returns, &[format!("ptr {at}")], span);
+                // A bool is a word in the `Table` but a flag where a closure's parameter is, so the
+                // closure gets a flag of its own, put back as the word once it's done.
+                let flag = (held == Kind::Bool).then(|| {
+                    let flag = self.place_for(&Kind::Bool);
+                    let bit = self.load_field(&held, &at, ITEM_ACCESS);
+                    self.line(&format!("store i1 {bit}, ptr {flag}"));
+                    flag
+                });
+                let given_at = flag.as_deref().unwrap_or(&at).to_owned();
+                let given = self.call_closure_with(&closure, &returns, &[format!("ptr {given_at}")], span);
+                if let Some(flag) = &flag {
+                    let bit = self.temp();
+                    self.line(&format!("{bit} = load i1, ptr {flag}"));
+                    self.store_field(&held, &bit, &at, ITEM_ACCESS);
+                }
                 if returns.in_memory() {
                     self.release_inline(&returns, &given);
                 } else if returns.counted() {

@@ -671,7 +671,7 @@ fn record(log: &str, rest: &[&str], engine: run::Engine) -> ExitCode {
         }
         [] => (".".to_owned(), Vec::new()),
     };
-    // The first part names what ran it, which is always native code now.
+    // The first part names what ran it: native code, which `replay` checks for.
     let header =
         ["native".to_owned(), path.clone()].into_iter().chain(arguments.iter().cloned()).collect::<Vec<_>>();
     let log = std::path::PathBuf::from(log);
@@ -698,8 +698,11 @@ fn replay(log: &str) -> ExitCode {
         }
     };
     let mut parts = header.split('\0').map(str::to_owned);
-    if parts.next().as_deref() == Some("interp") {
-        eprintln!("error: {} was recorded with the interpreter, which Fennec no longer has", log.display());
+    if parts.next().as_deref() != Some("native") {
+        eprintln!(
+            "error: {} wasn't recorded by this version of Fennec, so it can't be replayed",
+            log.display()
+        );
         return ExitCode::FAILURE;
     }
     let path = parts.next().unwrap_or_else(|| ".".to_owned());

@@ -541,7 +541,7 @@ impl Emit<'_, '_, '_> {
                 };
                 if held == Kind::Bool {
                     return Err(
-                        "it changes a bool in a `Table`, which this backend doesn't take yet".to_owned()
+                        "it changes a bool in a `Table`, which the compiler can't build yet".to_owned()
                     );
                 }
                 let place = self.slot(*map);
@@ -580,7 +580,7 @@ impl Emit<'_, '_, '_> {
             }
             other => {
                 let _ = span;
-                Err(format!("it calls `{other}`, which this backend doesn't take yet"))
+                Err(format!("it calls `{other}`, which the compiler can't build yet"))
             }
         }
     }
@@ -636,7 +636,7 @@ impl Emit<'_, '_, '_> {
                 self.assign(dest, &tags)
             }
             "intrinsics.table_of_slots" => self.table_of_slots(dest, args),
-            other => Err(format!("it calls `{other}`, which this backend doesn't take yet")),
+            other => Err(format!("it calls `{other}`, which the compiler can't build yet")),
         }
     }
 
@@ -978,7 +978,7 @@ impl Emit<'_, '_, '_> {
                     // A pair of an `Id` and the item, a block of its own when it holds a block.
                     let Kind::Boxed(pair) = out_held else {
                         return Err(format!(
-                            "`Table.items` gives {out_held:?}, which this backend doesn't take yet"
+                            "`Table.items` gives {out_held}, which the compiler can't build yet"
                         ));
                     };
                     let made = self.new_block(pair)?;
@@ -1077,7 +1077,7 @@ impl Emit<'_, '_, '_> {
         let parts = self.parts(&kind)?;
         let held = parts.held.clone();
         if !matches!(held, Kind::Boxed(_) | Kind::Struct(_)) {
-            return Err(format!("it takes a field of a {held:?} item, which this backend doesn't take yet"));
+            return Err(format!("it takes a field of a {held} item, which the compiler can't build yet"));
         }
         let block = self.table_to_change(&place);
         let id = self.id_parts(id)?;

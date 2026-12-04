@@ -178,7 +178,7 @@ impl BufRead for StdinLines {
         if self.read >= self.line.len() {
             self.line.clear();
             self.read = 0;
-            std::io::stdin().lock().read_until(b'\n', &mut self.line)?;
+            crate::inputs::line_waiting_here(&mut self.line)?;
         }
         Ok(self.line.get(self.read..).unwrap_or_default())
     }

@@ -2891,8 +2891,18 @@ fn off_thread_on<R: Send + 'static>(
         if let Some(done) = result.lock().unwrap_or_else(PoisonError::into_inner).take() {
             break done;
         }
-        // Cancelled before it finished: the work runs to its end, and this waits for it.
-        let _ = yield_task_always();
+        // Woken before the work's done, by a stop: the work runs to its end, and this waits for its
+        // wake, parked again on the same token. It looped through yields before, a stopped task
+        // spending its worker's time for as long as the work took (reviewer round 3, 2026-12-04).
+        // A round cancelled can't park again, so it yields until the work's done.
+        if fennec_parked::is_cancelled() {
+            let _ = yield_task_always();
+            continue;
+        }
+        parking(Interest::READABLE, None, None);
+        if fennec_parked::park(u64::try_from(token.0).unwrap_or(0)).is_none() {
+            let _ = yield_task_always();
+        }
     };
     back_from_blocking(failing);
     done

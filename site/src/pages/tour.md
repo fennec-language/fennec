@@ -607,7 +607,7 @@ def main(stdout: Stdout):
 
 A failure is handled at the call. `?` passes it up, and `except` handles it: one case on the line, `except why:` with a block, or `case` arms under `except why:`, with `case _:` for the rest. `why` must be used on every way out, by reading it or by `fail why`. There's no `Ok`, `Err` or `Result` to store and forget: writing one is a compile error that says what to write instead. `else` is only for a missing value.
 
-An `except why:` block after `x =` can also give `x` a value as its last line, rather than leaving.
+An `except why:` block after `x =` can also give `x` a value as its last line, rather than leaving. After a call that gives nothing back, as `save(fs, path) except why:`, there's no value to stand in for, so the block may just end, and what follows it runs.
 
 - The value after `except` is only worked out if it's needed. Failing is a plain return, with no stack unwinding.
 - `fails A | B` combines failures from different places, and `?` passes any of them up as it is. A function type can say it too: `(str) -> int fails ParseError | RangeError`.
@@ -849,7 +849,6 @@ def best_of(scores: shared Scores, name: str) -> int:
     # many tasks can read it at once
     lock scores as current:
         return current.best.get(name) else 0
-    return 0
 
 def main(stdout: Stdout):
     shared scores = Scores()
@@ -944,6 +943,7 @@ def main(stdout: Stdout):
 - A parameter typed `Inbox[T]` makes `launch` create the channel: the task gets the receiving end and you get the sending end. The enum is the protocol, so you can only send real cases and the task must handle each one.
 - The `?` on the `with launch` line covers the task: its own failures, and `Crashed` if it crashes, come out where the block ends. A crash ends only its own task.
 - Channels are always bounded, and `send` waits when one is full. `send_within(message, d)` and `receive_within(d)` wait at most `d`, then fail with `Timeout`. A channel of your own is `with channel[Job](size=64) as jobs:`, from `std.concurrent`, a plain function as Python's `open()` is. `to=.Every` gives every listener every message.
+- `receive()` gives the next message, or `None` once the channel is closed and empty, and a `for` over a channel ends there. A channel closes when its `with` block ends, and a task's inbox when its `with launch` block does: there's no `close()`. Several tasks go in one `with`, as `with launch(...)? as left, launch(...)? as right:`, each with its own inbox.
 - A pool, like a database's connections, has each connection lent to one block at a time by its keeper task, so nothing can leak or be used twice. `postgres.connect` lends one, and `std.concurrent` has `pool[T]` for your own.
 
 Not in the language at all: `del`, destructors, moves, lifetimes, `unsafe` and global state.

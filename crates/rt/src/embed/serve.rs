@@ -1719,7 +1719,7 @@ impl Io {
                     if super::threads::holds_locks() {
                         super::aot::stop_for_failure();
                     }
-                    super::report_failure();
+                    super::report_failure(super::Crashed::Serving);
                 }
             }
         }
@@ -2707,6 +2707,7 @@ pub(crate) fn cut_short() -> bool {
 }
 
 mod launch;
+#[cfg(test)]
 #[cfg(test)]
 pub(in crate::embed) use launch::launch_on;
 pub use launch::{TaskBody, launch, launch_end, task_failed};

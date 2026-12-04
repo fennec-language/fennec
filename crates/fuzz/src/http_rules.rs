@@ -281,24 +281,11 @@ fn request(input: &[u8], at: &mut usize) -> Result<(Wanted, bool), Stop> {
     }
     let header =
         |wanted: &str| headers.iter().find(|(name, _)| name == wanted).map(|(_, value)| value.as_str());
-    // Both, or a coding that isn't plainly `chunked`, never; `chunked` alone, not yet.
-    if let Some(coding) = header("transfer-encoding") {
-        let plain = coding.to_lowercase() == "chunked" && header("content-length").is_none();
-        return refused(if plain { 501 } else { 400 });
-    }
-    let mut body = Vec::new();
-    if let Some(written) = header("content-length") {
-        if written.is_empty() || !written.bytes().all(|byte| byte.is_ascii_digit()) {
-            return refused(400);
-        }
-        let Ok(length) = written.parse::<usize>() else { return refused(400) };
-        if length > MOST_BODY {
-            return refused(413);
-        }
-        let Some(taken) = input.get(*at..*at + length) else { return cut_body() };
-        body = taken.to_vec();
-        *at += length;
-    }
+    let body = match framed_body(input, at, version, header("transfer-encoding"), header("content-length")) {
+        Ok(body) => body,
+        Err(Early::Refused(status)) => return refused(status),
+        Err(Early::Stop(stop)) => return Err(stop),
+    };
     let asked = header("connection").unwrap_or_default().to_lowercase();
     let keep = if *version == "HTTP/1.1" { asked != "close" } else { asked == "keep-alive" };
     if *method == "HEAD" {
@@ -313,6 +300,139 @@ fn request(input: &[u8], at: &mut usize) -> Result<(Wanted, bool), Stop> {
     }
     let answer = Wanted::Echoed { method: (*method).to_owned(), path, query, headers, body };
     Ok((answer, keep))
+}
+
+/// A request's body from `at`, framed by its `transfer-encoding`, `coding`, or its
+/// `content-length`, `written`, as a request of HTTP `version` may frame it. Both framings, a
+/// `transfer-encoding` on HTTP/1.0, or one that doesn't end in `chunked`, is a 400, a coding before
+/// `chunked` the server doesn't undo a 501, and `chunked` alone is read.
+fn framed_body(
+    input: &[u8],
+    at: &mut usize,
+    version: &str,
+    coding: Option<&str>,
+    written: Option<&str>,
+) -> Result<Vec<u8>, Early> {
+    let refused = |status| Err(Early::Refused(status));
+    if let Some(coding) = coding {
+        if written.is_some() || version != "HTTP/1.1" {
+            return refused(400);
+        }
+        // `strip` takes off any whitespace, and only spaces and tabs are certain here.
+        if coding.split(',').any(|part| part.trim() != part.trim_matches([' ', '\t'])) {
+            return Err(Early::Stop(Stop::Unpromised));
+        }
+        let codings: Vec<String> = coding.split(',').map(|part| part.trim().to_lowercase()).collect();
+        if let Some((last, before)) = codings.split_last()
+            && codings.len() > 1
+        {
+            let undone = last == "chunked" && !before.iter().any(|part| part == "chunked");
+            return refused(if undone { 501 } else { 400 });
+        }
+        if codings != ["chunked"] {
+            return refused(400);
+        }
+        return chunked_body(input, at);
+    }
+    let Some(written) = written else { return Ok(Vec::new()) };
+    if written.is_empty() || !written.bytes().all(|byte| byte.is_ascii_digit()) {
+        return refused(400);
+    }
+    let Ok(length) = written.parse::<usize>() else { return refused(400) };
+    if length > MOST_BODY {
+        return refused(413);
+    }
+    let Some(taken) = input.get(*at..*at + length) else { return Err(cut_body()) };
+    *at += length;
+    Ok(taken.to_vec())
+}
+
+/// The most bytes a chunk's size line may be, and the most its size lines and trailers may be in all,
+/// as `std.net` reads a chunked body: `MOST_CHUNK_LINE` and `MOST_CHUNK_FRAMING`.
+const MOST_CHUNK_LINE: usize = 1024;
+const MOST_CHUNK_FRAMING: usize = 1 << 20;
+
+/// A body cut short by the input: a 400, and before the end, the server waiting for more.
+fn cut_body() -> Early {
+    if waits() { Early::Stop(Stop::End) } else { Early::Refused(400) }
+}
+
+/// A line of a chunked body from `at`, as the server reads one: a 400 for one ended by a bare `\n`,
+/// a body cut short at the end, and nothing promised for text that isn't UTF-8 or a line near or
+/// past the most the runtime reads into one.
+fn chunk_line<'a>(input: &'a [u8], at: &mut usize) -> Result<&'a [u8], Early> {
+    match request_line(input, *at) {
+        None => Err(cut_body()),
+        Some(Err(())) => Err(Early::Refused(400)),
+        Some(Ok((line, next))) => {
+            if line.len() + 2 >= MOST_LINE_BYTES || std::str::from_utf8(line).is_err() {
+                return Err(Early::Stop(Stop::Unpromised));
+            }
+            *at = next;
+            Ok(line)
+        }
+    }
+}
+
+/// The size a chunk's line says, as `std.net`'s `chunk_size` reads it: hexadecimal digits before
+/// any `;`, with only spaces or tabs between them and it, a size past `MOST_BODY` given as one past.
+fn chunk_size(line: &[u8]) -> Option<usize> {
+    let (mut size, mut digits) = (0, 0);
+    for (place, byte) in line.iter().enumerate() {
+        if matches!(byte, b';' | b' ' | b'\t') {
+            let rest = line.get(place..).unwrap_or_default();
+            let extended = rest.iter().find(|byte| !matches!(byte, b' ' | b'\t')) == Some(&b';');
+            return (digits > 0 && extended).then_some(size);
+        }
+        let digit = usize::try_from(char::from(*byte).to_digit(16)?).ok()?;
+        digits += 1;
+        size = (size * 16 + digit).min(MOST_BODY + 1);
+    }
+    (digits > 0).then_some(size)
+}
+
+/// A chunked body from `at`, past its trailers, as `std.net`'s `read_chunked` reads it, or what the
+/// request gets when it's refused or cut short.
+fn chunked_body(input: &[u8], at: &mut usize) -> Result<Vec<u8>, Early> {
+    let refused = |status| Err(Early::Refused(status));
+    let mut body = Vec::new();
+    let mut framing = 0;
+    loop {
+        let line = chunk_line(input, at)?;
+        framing += line.len() + 2;
+        if line.len() > MOST_CHUNK_LINE || framing > MOST_CHUNK_FRAMING || has_control(line, true) {
+            return refused(400);
+        }
+        let Some(size) = chunk_size(line) else { return refused(400) };
+        if size == 0 {
+            break;
+        }
+        if body.len() + size > MOST_BODY {
+            return refused(413);
+        }
+        let Some(data) = input.get(*at..*at + size) else { return Err(cut_body()) };
+        body.extend_from_slice(data);
+        *at += size;
+        if !chunk_line(input, at)?.is_empty() {
+            return refused(400);
+        }
+    }
+    loop {
+        let line = chunk_line(input, at)?;
+        if line.is_empty() {
+            return Ok(body);
+        }
+        framing += line.len() + 2;
+        if framing > MOST_CHUNK_FRAMING {
+            return refused(431);
+        }
+        // A trailer is taken apart as a header is, and passed over.
+        let text = std::str::from_utf8(line).unwrap_or_default();
+        let Some((name, value)) = text.split_once(':') else { return refused(400) };
+        if !is_token(name.as_bytes()) || has_control(value.as_bytes(), true) {
+            return refused(400);
+        }
+    }
 }
 
 /// The host of a whole `http` or `https` URL, in any case, and the rest from the `/` or `?` after
@@ -354,12 +474,6 @@ fn head_refusal(input: &[u8], at: usize, first: &[u8]) -> Option<Result<(Wanted,
         Err(Early::Refused(status)) => Some(Ok((Wanted::Refused(status), false))),
         Err(Early::Stop(stop)) => Some(Err(stop)),
     }
-}
-
-/// What a request whose body the input cuts short gets: a 400, and before the end, the server
-/// waiting for the rest of it.
-fn cut_body() -> Result<(Wanted, bool), Stop> {
-    if waits() { Err(Stop::End) } else { Ok((Wanted::Refused(400), false)) }
 }
 
 /// What a head with no line from `at` gets: a 400 for one ended by a bare `\n`, or cut short by the
@@ -717,7 +831,14 @@ mod tests {
         let long_line = format!("{}\n", "G".repeat(MOST_LINE_BYTES + 3));
         for (asked, status) in [
             (&b"GET / HTTP/1.1\r\nContent-Length: 1\r\nContent-Length: 1\r\n\r\nx"[..], 400),
-            (b"GET / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n", 501),
+            (b"GET / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n", 400),
+            (b"GET / HTTP/1.1\r\nTransfer-Encoding: gzip, chunked\r\n\r\n0\r\n\r\n", 501),
+            (b"GET / HTTP/1.1\r\nTransfer-Encoding: chunked, gzip\r\n\r\n0\r\n\r\n", 400),
+            (b"GET / HTTP/1.0\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n", 400),
+            (b"GET / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\nffffffffffffffffff\r\nab", 413),
+            (b"GET / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabcd\r\n0\r\n\r\n", 400),
+            (b"GET / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n3 x\r\nabc\r\n0\r\n\r\n", 400),
+            (b"GET / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n0\r\nno colon\r\n\r\n", 400),
             (b"GET / HTTP/1.1\r\n folded\r\n\r\n", 400),
             (b"GET  / HTTP/1.1\r\n\r\n", 400),
             (b"GET / HTTP/1.1\r\nHost : h\r\n\r\n", 400),

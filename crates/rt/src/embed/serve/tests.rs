@@ -1453,6 +1453,7 @@ fn a_write_nobody_reads_times_out() {
 #[test]
 fn answers_waiting_on_clients_that_dont_read_past_their_room_end_the_longest_waiting() {
     const ANSWER: usize = 64 << 20;
+    let _one_at_a_time = super::locked(&ANSWERS_ROOM);
     // One more than the room holds.
     let clients = super::MOST_ANSWERS_HELD / ANSWER + 1;
     for workers in [1, 2] {
@@ -1500,6 +1501,74 @@ fn answers_waiting_on_clients_that_dont_read_past_their_room_end_the_longest_wai
                     [(client, wrote)] if *client + 1 < clients && wrote == "Err(Closed)");
                 assert!(one_earlier, "on {workers} workers: {ended_then:?}");
             }
+        });
+        assert_eq!(super::ANSWERS_HELD.load(Ordering::SeqCst), 0, "on {workers} workers");
+    }
+}
+
+/// The tests of answers held past their room count every server's answers (`ANSWERS_HELD`), so
+/// they take turns.
+static ANSWERS_ROOM: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Answers of mixed sizes waiting on clients that don't read are held to `MOST_ANSWERS_HELD`
+/// together. A write that parks past it ends the writes that have waited longest until what they
+/// held covers what's over, here or on another worker, not one write for each that went over.
+/// Small answers fill the room exactly, then two big ones park: each ends as many small ones as
+/// its own size, four, and once all have parked the answers held are within the room. Before, each
+/// big one ended one small one, and the answers held passed the room by three small ones for each
+/// (reviewer round 3, 2026-12-04).
+#[test]
+fn answers_of_mixed_sizes_past_their_room_end_writes_until_they_cover_it() {
+    const SMALL: usize = 16 << 20;
+    const BIG: usize = 64 << 20;
+    let _one_at_a_time = super::locked(&ANSWERS_ROOM);
+    let smalls = super::MOST_ANSWERS_HELD / SMALL;
+    let clients = smalls + 2;
+    for workers in [1, 2] {
+        let writing = Arc::new(AtomicUsize::new(0));
+        let ended: Arc<std::sync::Mutex<Vec<(usize, String)>>> = Arc::default();
+        let (writing_here, ended_here) = (writing.clone(), ended.clone());
+        let answers: Handler = Arc::new(move |conn: Conn| {
+            let Ok(Some(line)) = conn.read_line(Some(Duration::from_secs(10))) else { return 1 };
+            let client: usize = String::from_utf8_lossy(&line).parse().unwrap_or(usize::MAX);
+            let answer = vec![b'x'; if client < smalls { SMALL } else { BIG }];
+            writing_here.fetch_add(1, Ordering::SeqCst);
+            let wrote = conn.write_within(&answer, Some(Duration::from_secs(60)));
+            super::locked(&ended_here).push((client, format!("{wrote:?}")));
+            0
+        });
+        let in_clients = (writing.clone(), ended.clone());
+        run(workers, &answers, move |address| {
+            let (writing, ended) = in_clients;
+            let mut streams = Vec::new();
+            for client in 0..clients {
+                let mut stream = std::net::TcpStream::connect(address).unwrap();
+                stream.write_all(format!("{client}\n").as_bytes()).unwrap();
+                streams.push(stream);
+                // Each starts writing, and waits on its client, before the next asks.
+                let started = std::time::Instant::now();
+                while writing.load(Ordering::SeqCst) <= client {
+                    assert!(started.elapsed() < Duration::from_secs(20), "client {client} wasn't answered");
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                std::thread::sleep(Duration::from_millis(300));
+            }
+            // The writes ended have let go of their answers.
+            std::thread::sleep(Duration::from_millis(500));
+            let held = super::ANSWERS_HELD.load(Ordering::SeqCst);
+            let ended_then = super::locked(&ended).clone();
+            drop(streams);
+            assert!(
+                held <= super::MOST_ANSWERS_HELD,
+                "on {workers} workers, {held} bytes of answers held, past {}, with these ended: {ended_then:?}",
+                super::MOST_ANSWERS_HELD
+            );
+            // Four small ones for each big one, the ones that waited longest: small ones.
+            assert_eq!(ended_then.len(), 8, "on {workers} workers: {ended_then:?}");
+            assert!(
+                ended_then.iter().all(|(client, wrote)| *client < smalls && wrote == "Err(Closed)"),
+                "on {workers} workers: {ended_then:?}"
+            );
         });
         assert_eq!(super::ANSWERS_HELD.load(Ordering::SeqCst), 0, "on {workers} workers");
     }
@@ -1900,7 +1969,7 @@ fn a_server_out_of_room_ends_the_longest_idle_then_the_message_sending_least_cro
     let waits = [
         (1, 1, Idle::Arriving(slower, 10), Some(other)),
         (2, 7, Idle::Reading, Some(other)),
-        (3, 4, Idle::Writing, Some(other)),
+        (3, 4, Idle::Writing(1), Some(other)),
     ];
     assert_eq!(to_end(waits.into_iter(), nobody_crowds, now), Some(3));
     // With none idle, the message that's sent least, not the one that's been arriving longest: an
@@ -1921,7 +1990,7 @@ fn a_server_out_of_room_ends_the_longest_idle_then_the_message_sending_least_cro
     // but never its message arriving before another's idle wait (N3).
     let idle_first = [(1, 1, Idle::Reading, Some(other)), (2, 9, Idle::Arriving(slow, 1), Some(crowd))];
     assert_eq!(to_end(idle_first.into_iter(), crowd_is_over, now), Some(1));
-    let crowd_idle = [(1, 1, Idle::Reading, Some(other)), (2, 9, Idle::Writing, Some(crowd))];
+    let crowd_idle = [(1, 1, Idle::Reading, Some(other)), (2, 9, Idle::Writing(1), Some(crowd))];
     assert_eq!(to_end(crowd_idle.into_iter(), crowd_is_over, now), Some(2));
     let crowd_arriving =
         [(1, 1, Idle::Arriving(slower, 5), Some(other)), (2, 9, Idle::Arriving(slow, 10 << 20), Some(crowd))];

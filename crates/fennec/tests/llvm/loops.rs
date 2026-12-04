@@ -738,7 +738,7 @@ fn a_constant_of_any_kind_is_kept_for_the_run_and_never_left_over() -> std::io::
 }
 
 /// Optional strings going into a list, whose items hold an optional as an enum.
-/// A loop sees what its body gave a name, on every engine: the checker used to say what the name
+/// A loop sees what its body gave a name: the checker used to say what the name
 /// held before the loop, and LLVM folded `is None` on that.
 #[test]
 fn a_loop_tests_what_its_body_gave_a_name() -> std::io::Result<()> {

@@ -518,8 +518,8 @@ fn hovers_show_signatures_docs_and_what_names_hold() {
 }
 
 /// A method of std's written in Rust that std doesn't declare yet, as `Process`'s `run`, shows the
-/// signature the checker knows, with what can fail said as a signature says it. One the engines
-/// give a built-in type shows its declaration in std, and a `Table`'s is its own, not every type's
+/// signature the checker knows, with what can fail said as a signature says it. A built-in
+/// type's own method shows its declaration in std, and a `Table`'s is its own, not every type's
 /// of the same name. One std declares for a capability, as `Stdout`'s `print`, shows it too.
 #[test]
 fn hovers_on_methods_written_in_rust_show_their_signatures() {
@@ -755,7 +755,7 @@ fn the_standard_librarys_declarations_are_found_in_a_copy_of_its_files() {
     assert_eq!(editor.request("textDocument/rename", params), Json::string("no result"));
 }
 
-/// A method the engines provide is declared in std's files too, for its signature and its doc, so a
+/// A built-in method is declared in std's files too, for its signature and its doc, so a
 /// hover shows them and going to it goes to its declaration, as for a method written in Fennec.
 #[test]
 fn an_engine_methods_declaration_is_shown_and_found() {

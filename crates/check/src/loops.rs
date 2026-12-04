@@ -7,7 +7,7 @@
 //! A `ref` argument has its place to itself the same way: nothing else in the call can reach it,
 //! not even another item of the same collection, as `f(ref xs[0], ref xs[2])` would.
 //! Nor can an argument change what its call changes, like `self.items.append(self.grow())` where
-//! `grow` appends to `self.items`: the engines would disagree on which change wins.
+//! `grow` appends to `self.items`: which change wins would be hidden in evaluation order.
 
 use std::collections::HashMap;
 

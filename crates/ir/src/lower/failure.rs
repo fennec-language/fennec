@@ -82,6 +82,11 @@ impl Lowering<'_> {
         if from == Type::None && matches!(to, Type::Optional(_)) {
             return Ok(Operand::None);
         }
+        // An optional a check has shown holds nothing, where only `None` goes, as a generic's
+        // `T` given one: it's the word `None`.
+        if *to == Type::None && matches!(from, Type::Optional(_)) {
+            return Ok(Operand::None);
+        }
         if fits(to, &from) {
             return Ok(value);
         }
@@ -294,7 +299,10 @@ impl Lowering<'_> {
         match (from, read) {
             // A local given a function by name holds it as a closure.
             (Type::Arrow(..), Type::Function(_)) => Ok(value),
-            (Type::Optional(_), Type::None) => Ok(Operand::None),
+            // An optional a check has shown holds nothing is read as itself, not as the word
+            // `None`: given where a `T??` goes it's the `T?` inside, so its `None` is kept apart
+            // from the `T??`'s own (#2830). Where only `None` goes, `coerce` makes it that.
+            (Type::Optional(_), Type::None) => Ok(value),
             (Type::Optional(inner), read) if **inner == read => {
                 let dest = self.temporary(read);
                 self.emit(InstKind::GetSome { dest, value }, span);

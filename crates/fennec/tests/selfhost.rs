@@ -411,8 +411,8 @@ fn corpus(work: &Path) -> io::Result<Vec<PathBuf>> {
     Ok(paths)
 }
 
-/// The self-hosted front end built through LLVM, once a run, as one executable. `fennec build
-/// --llvm` fails on a function LLVM doesn't take, so this keeps selfhost native. `None` where
+/// The self-hosted front end built through LLVM, once a run, as one executable. `fennec build`
+/// fails on a function LLVM doesn't take, so this keeps selfhost native. `None` where
 /// LLVM's tools or the runtime library aren't here, as under coverage.
 fn built() -> Result<Option<PathBuf>, String> {
     static BUILT: OnceLock<Result<Option<PathBuf>, String>> = OnceLock::new();
@@ -429,7 +429,7 @@ fn built() -> Result<Option<PathBuf>, String> {
             fs::create_dir_all(&folder).map_err(|err| err.to_string())?;
             let program = folder.join(format!("selfhost{}", std::env::consts::EXE_SUFFIX));
             let output = crate::executables::fennec_command()
-                .args(["build", "--llvm", "--release"])
+                .args(["build", "--release"])
                 .arg(repo().join("selfhost"))
                 .arg("-o")
                 .arg(&program)

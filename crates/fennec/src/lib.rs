@@ -318,11 +318,6 @@ fn arguments() -> Option<Vec<String>> {
         args.remove(at);
         aot::SYMBOLS.store(true, std::sync::atomic::Ordering::Relaxed);
     }
-    // `build --llvm` is what asked for LLVM before every build went through it. It's still taken,
-    // as the benchmarks build the commit before this one with the same command.
-    if args.first().is_some_and(|arg| arg == "build") && args.get(1).is_some_and(|arg| arg == "--llvm") {
-        args.remove(1);
-    }
     Some(args)
 }
 
@@ -400,10 +395,8 @@ fn command() -> ExitCode {
         ["dev", "checks", path] => on_big_stack(fallbacks::checks, path),
         ["dev", "waits"] => on_big_stack(fallbacks::waits, "."),
         ["dev", "waits", path] => on_big_stack(fallbacks::waits, path),
-        ["dev", "fallbacks"] | ["dev", "fallbacks", "--llvm"] => on_big_stack(fallbacks::not_lowered, "."),
-        ["dev", "fallbacks", "--llvm", path] | ["dev", "fallbacks", path] => {
-            on_big_stack(fallbacks::not_lowered, path)
-        }
+        ["dev", "fallbacks"] => on_big_stack(fallbacks::not_lowered, "."),
+        ["dev", "fallbacks", path] => on_big_stack(fallbacks::not_lowered, path),
         ["dev", "copies"] => on_big_stack(copies::copies, "."),
         ["dev", "copies", "--run"] => on_big_stack(copies::copies_in_a_run, "."),
         ["dev", "copies", "--run", path] => on_big_stack(copies::copies_in_a_run, path),

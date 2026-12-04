@@ -25,6 +25,12 @@ impl Lowering<'_> {
             return Ok(value);
         }
         let left = type_in(&self.locals, &lhs);
+        // Tuples holding a type with its own `<` are ordered item by item through it.
+        if let (BinOp::Lt | BinOp::Gt | BinOp::LtEq | BinOp::GtEq, Some(Type::Tuple(items))) = (op, &left)
+            && !items.iter().all(plainly_ordered)
+        {
+            return self.tuples_ordered(op, (lhs, rhs), items, span);
+        }
         // A type with its own `==` is compared by that: so is anything holding one, part by part.
         // A `shared` value is never compared: the checker refuses it.
         if matches!(op, BinOp::Eq | BinOp::NotEq)
@@ -363,6 +369,66 @@ impl Lowering<'_> {
         self.finish(Terminator::Jump(done));
         self.current = done;
         Ok(same)
+    }
+
+    /// `<`, `>`, `<=` or `>=` on two tuples, one of whose items has no order the engines provide,
+    /// as a struct with its own `<`. Each is `<` with its sides swapped or its answer turned
+    /// over, as a type's own `>`, `<=` and `>=` are: `a > b` is `b < a`, and `a <= b` is
+    /// `not b < a`.
+    fn tuples_ordered(
+        &mut self,
+        op: BinOp,
+        (lhs, rhs): (Operand, Operand),
+        items: &[Type],
+        span: Span,
+    ) -> Lowered<Operand> {
+        let ty = Type::Tuple(items.to_vec());
+        let (first, second) = (self.in_local(lhs, &ty, span), self.in_local(rhs, &ty, span));
+        let (swap, flip) = match op {
+            BinOp::Gt => (true, false),
+            BinOp::LtEq => (true, true),
+            BinOp::GtEq => (false, true),
+            _ => (false, false),
+        };
+        let pair = if swap { (second, first) } else { (first, second) };
+        let less = self.tuple_less(pair, items, span)?;
+        if !flip {
+            return Ok(Operand::Local(less));
+        }
+        let flipped = self.temporary(Type::Bool);
+        self.emit(InstKind::Unary { dest: flipped, op: UnaryOp::Not, value: Operand::Local(less) }, span);
+        Ok(Operand::Local(flipped))
+    }
+
+    /// Whether the first tuple comes before the second: the first item where one is less than
+    /// the other settles it, through each item's `<`, and tuples with no such item are in order.
+    fn tuple_less(
+        &mut self,
+        (first, second): (LocalId, LocalId),
+        items: &[Type],
+        span: Span,
+    ) -> Lowered<LocalId> {
+        let less = self.temporary(Type::Bool);
+        let done = self.new_block();
+        for (at, item) in items.iter().enumerate() {
+            let (mine, theirs) = (self.temporary(item.clone()), self.temporary(item.clone()));
+            self.emit(InstKind::GetTupleItem { dest: mine, value: Operand::Local(first), at }, span);
+            self.emit(InstKind::GetTupleItem { dest: theirs, value: Operand::Local(second), at }, span);
+            let (mine, theirs) = (Operand::Local(mine), Operand::Local(theirs));
+            for (pair, answer) in [((mine.clone(), theirs.clone()), true), ((theirs, mine), false)] {
+                let settled = self.operate(BinOp::Lt, pair, &Type::Bool, span)?;
+                let (settles, next) = (self.new_block(), self.new_block());
+                self.finish(Terminator::Branch { cond: settled, then: settles, otherwise: next });
+                self.current = settles;
+                self.emit(InstKind::Copy { dest: less, value: Operand::Bool(answer) }, span);
+                self.finish(Terminator::Jump(done));
+                self.current = next;
+            }
+        }
+        self.emit(InstKind::Copy { dest: less, value: Operand::Bool(false) }, span);
+        self.finish(Terminator::Jump(done));
+        self.current = done;
+        Ok(less)
     }
 
     /// Makes both sides of `==` one type: a value and an optional compare as optionals.

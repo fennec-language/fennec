@@ -1401,7 +1401,7 @@ Holder(order=Order.Move(steps=2), orders=[Order.Wait, Order.Move(steps=5)])
         ),
         (
             SAVED_RULE_THROUGH_PACK,
-            r"refused Gauge.level breaks its `where` rule, at byte 25
+            r"refused Gauge.level is -4, which breaks its `where` rule `level >= 0`, at byte 25
 ",
         ),
     ] {
@@ -4320,6 +4320,35 @@ fn an_f32_is_rounded_after_each_step_and_prints_shortest() {
     );
 }
 
+/// Numbers written out and joined by arithmetic, where an `f32` goes, are worked out in `f32`, as
+/// compiled code works them out (`llvm::sums_of_literals_are_worked_out_in_the_size_they_go_into`).
+#[test]
+fn sums_of_literals_are_worked_out_in_the_size_they_go_into() {
+    prints(
+        "
+        struct Velocity:
+            x: f32 = 0.0
+
+            def *(self, scale: f32) -> Velocity:
+                return Velocity(x=self.x * scale)
+
+        def picked(found: f32?) -> f32:
+            return found else 16.0 / 9.0
+
+        def main(stdout: Stdout):
+            aspect: f32 = 16.0 / 9.0
+            mut level: u8 = 200 + 55
+            level -= 2 * 3
+            sized: list[f32] = [16.0 / 9.0, 0.5 - 0.25]
+            speed: f32 = 0.1
+            fast = Velocity(x=1.5) * (1.0 / 3.0)
+            stdout.print(aspect, level, sized, 16.0 / 9.0, aspect * (1.0 / 3.0))
+            stdout.print(fast.x, max(speed, 1.0 / 3.0), min(-(0.5 + 0.25), speed), picked(None))
+        ",
+        "1.7777778 249 [1.7777778, 0.25] 1.7777777777777777 0.5925926\n0.5 0.33333334 -0.75 1.7777778\n",
+    );
+}
+
 /// An `f32`'s `//`, `%` and `**` are worked as a float's, on the floats the `f32`s are, and
 /// rounded to an `f32`, as `docs/language.md` says of every operation; and a format spec gives
 /// the float's digits with places and the `f32`'s shortest text without. Before, each ended the
@@ -6715,7 +6744,7 @@ fn a_collection_of_functions_is_made_with_a_function_type_in_its_brackets() {
 
 /// An optional of an optional keeps a `None` inside apart from `None`, nothing found (#2413): a
 /// `None` popped, got or removed from a `list[int?]` or a `SortedMap[int, str?]`, and a generic
-/// `T?` or an `int??` returned that holds an `int?` that's `None`. `else` takes off one level, as
+/// `T?` returned that holds an `int?` that's `None`. `else` takes off one level, as
 /// narrowing with `is not None` does, and it prints as what it holds. Held to native code, debug
 /// and release.
 #[test]
@@ -6729,10 +6758,13 @@ fn an_optional_of_an_optional_keeps_a_none_inside_apart() {
                 return None
             return items[0]
 
-        def held_as_found(given: int?) -> int??:
+        def held_as_found[T](given: T) -> T?:
             return given
 
-        def described(found: int??) -> str:
+        def blank() -> int?:
+            return None
+
+        def described[T](found: T?) -> str:
             match found:
                 case None:
                     return "nothing"
@@ -6740,7 +6772,7 @@ fn an_optional_of_an_optional_keeps_a_none_inside_apart() {
                     return f"found {inner}"
 
         def main(stdout: Stdout):
-            none_int: int? = None
+            none_int = blank()
             mut numbers: list[int?] = [none_int, 5]
             stdout.print(numbers.get(0) is None, numbers.get(9) is None, numbers.get(0) else 8, numbers.get(9) else 8)
             stdout.print(numbers.remove(none_int) is None, numbers.remove(none_int) is None, len(numbers))
@@ -6762,29 +6794,27 @@ fn an_optional_of_an_optional_keeps_a_none_inside_apart() {
     );
 }
 
-/// A `T?` that's `None`, passed to a `T??` parameter or put in a `T??` field, is held there
-/// apart from nothing, as native code holds it and as a `return` does: a `T??` never collapses
-/// into a `T?` (#2465). A `None` written out is nothing at every level, and a `T??` given to a
-/// `T??` is kept as it is. A `T??` local the checker narrows to the `T?` it was given is read as
-/// that `T?`, natively too, until the checker keeps its levels.
+/// A `T?` that's `None`, put in a generic's `T?` field with `T` an optional, is held there apart
+/// from nothing, as native code holds it and as a `return` does: an optional of an optional never
+/// collapses into a `T?` (#2465). A `None` written out is nothing at every level.
 #[test]
 fn a_none_put_in_an_optional_of_an_optional_is_held_apart() {
     prints(
         r"
-        struct Holder:
-            value: int??
+        struct Holder[T]:
+            value: T?
 
-        def shown(value: int??) -> bool:
-            return value is None
+        def shown(held: Holder[int?]) -> bool:
+            return held.value is None
 
-        def given_back(inner: int?) -> int??:
-            return inner
+        def given_back(inner: int?) -> Holder[int?]:
+            return Holder[int?](value=inner)
 
         def probe(inner: int?, stdout: Stdout):
-            stdout.print(shown(inner), shown(None), shown(given_back(inner)))
-            held = Holder(value=inner)
+            stdout.print(shown(Holder[int?](value=inner)), shown(Holder[int?](value=None)), shown(given_back(inner)))
+            held = Holder[int?](value=inner)
             stdout.print(held.value is None, (held.value else 1) is None)
-            mut box = Holder(value=None)
+            mut box = Holder[int?](value=None)
             stdout.print(box.value is None)
             box.value = inner
             stdout.print(box.value is None)

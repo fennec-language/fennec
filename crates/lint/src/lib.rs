@@ -16,7 +16,6 @@ mod items;
 mod lookups;
 mod loops;
 mod names;
-mod optionals;
 mod parallel;
 mod params;
 mod paths;
@@ -64,11 +63,33 @@ impl Lint {
 }
 
 /// Each call whose positional arguments are easy to get backwards, which is a compile error
-/// rather than a lint: a bare `True` or `False`, neighbors of one type, or three or more that
-/// could swap unnoticed. Each says which names to write, and its fix writes them.
+/// rather than a lint: a bare `True` or `False`, or neighbors of one type. Each says which names
+/// to write, and its fix writes them.
 #[must_use]
 pub fn positional_arguments(module: &Module, sources: &Sources) -> Vec<Lint> {
     calls::of(module, sources)
+}
+
+/// `positional_arguments` as the errors they are: what `fennec check`, a build and the language
+/// server refuse a program for, the program's own calls only, each message without the rule's
+/// name. A call in a copy the compiler wrote in is said where its text is, once, and with no fix:
+/// a fix is worked out from the text at the copy's own spans, which have none.
+#[must_use]
+pub fn positional_argument_errors(module: &Module, sources: &Sources) -> Vec<Diagnostic> {
+    let found: Vec<Diagnostic> = positional_arguments(module, sources)
+        .into_iter()
+        .filter(|lint| !lint.diagnostic.span.in_prelude())
+        .map(|lint| Diagnostic { message: lint.message().to_owned(), ..lint.diagnostic })
+        .collect();
+    let (copied, mut kept): (Vec<Diagnostic>, Vec<Diagnostic>) =
+        found.into_iter().partition(|problem| problem.span.copied_from(&module.copied) != problem.span);
+    for problem in copied {
+        let problem = Diagnostic { fixes: Vec::new(), hint: None, ..problem }.copied_from(&module.copied);
+        if !kept.iter().any(|known| known.span == problem.span && known.message == problem.message) {
+            kept.push(problem);
+        }
+    }
+    kept
 }
 
 /// Everything the lints find in a loaded program, in the order it's written.
@@ -117,15 +138,13 @@ pub fn across_files(module: &Module, sources: &Sources) -> Vec<Lint> {
 }
 
 /// What the lints of one file at a time take from all of a program: which files extend a type,
-/// whose imports are used for that, whether it declares an `expect` of its own, which
-/// `expect-in-kit` then leaves alone, and which of its type aliases stand for an optional, which
-/// `optional-of-optional` reads. A nested function can be named `expect`, so an edit to a body can
-/// change these, and then every file's lints have to be found again.
+/// whose imports are used for that, and whether it declares an `expect` of its own, which
+/// `expect-in-kit` then leaves alone. A nested function can be named `expect`, so an edit to a body
+/// can change these, and then every file's lints have to be found again.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Facts {
     pub extending: Vec<String>,
     pub declares_expect: bool,
-    pub optional_aliases: Vec<String>,
 }
 
 impl Facts {
@@ -135,11 +154,7 @@ impl Facts {
             dead::extending(module, sources).into_iter().map(str::to_owned).collect();
         extending.sort();
         extending.dedup();
-        Facts {
-            extending,
-            declares_expect: asserts::declares_expect(module),
-            optional_aliases: optionals::aliases(&module.items),
-        }
+        Facts { extending, declares_expect: asserts::declares_expect(module) }
     }
 }
 
@@ -156,7 +171,6 @@ fn in_each_file(module: &Module, sources: &Sources, facts: &Facts) -> Vec<Lint> 
     found.extend(paths::of(sources));
     found.extend(asserts::of(module));
     found.extend(docs::of(module, sources));
-    found.extend(optionals::of(module, sources, &facts.optional_aliases));
     found
 }
 

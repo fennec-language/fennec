@@ -450,12 +450,14 @@ scan(rows, limit=100)
 This replaces `limit: int = 8` as the written form.
 *Why:* Options read at the call, as `parallel(xs, limit=8)` does, and adding one never moves another argument. A default is a value, so no call can change it for the next one, which is Python's shared-mutable-default trap. The literal already states the type, so the signature stays complete, and the declaration reads like the call. Making the repeated type an error keeps one way to write it.
 
-**Some positional arguments are a hard error.** These are bare `True` or `False`, positional arguments to neighboring parameters of the same type, and three or more positional arguments, unless every two neighboring parameters have types that can't hold each other's values, so a swap wouldn't compile: `report(stdout, world, board)` stays as it is. The first argument and `self` are exempt. The fix names them:
+**Some positional arguments are a hard error.** These are bare `True` or `False`, and positional arguments to neighboring parameters of the same type. The first argument and `self` are exempt, and so are parameters named `a`, `b`, `c` and `d`, which say only which comes first, as in `dot(a, b)`. So are neighbors each written as its own parameter's name, as `spawn(count, seed)` for `spawn(count: int, seed: int)`. The fix names them:
 ```fennec
 copy_file(src, overwrite=True)
 move(from_tile=a, to_tile=b)
 ```
 *Why:* A call like `move(a, b, True)` compiles and reads fine when its arguments are swapped. Naming them makes that mistake visible to people and AI, and the first argument is almost always obvious from the function's name. Where no two neighbors could be swapped and still compile, the compiler already catches the mistake, so names would only add length.
+
+Three or more positional arguments are no longer refused for their number alone (2026-11-29, Chris took Fable 5.2's pick in the simplicity pass, #2796). Only a swap that still compiles is what the rule is for, and two neighbors of one type is where one does. Arguments each named as their parameters are allowed (2026-12-01, the first-hour trials and Fable's newcomer build both tripped on `spawn(count, seed)`): their names already say which is which, so a swap would show.
 
 **A function that can fail says so with `fails Name`, and every exit is visible.**
 ```fennec
@@ -740,6 +742,8 @@ def report(shapes: list[Shape], stdout: Stdout):
 - When every member has a method, the union has it too, and the union fits any interface all its members fit. Calls go through a jump table.
 - Order and nesting don't matter: `A | B` is `B | A`, and a union inside a union flattens. A duplicate member, like `int | int`, is an error. Two union values are equal when they hold the same member with equal values, and they hash the same way.
 - `None` is never a member. `str | None` is an error whose fix writes `str?`, and an optional union is `(A | B)?`, so an optional of an optional, `T??`, never collapses into `T?`.
+- A `T??` written by hand is a compile error that shows an enum naming each kind of nothing (2026-11-29). It's written anywhere a type goes, a local's annotation included, and an alias of an optional written with a `?` after it counts. One that forms through generics stays, as `pop()`, `get` and `remove` on a list or map of optionals, a channel's `receive()` of an optional message, and any generic's `T?` of an optional `T`. Collapsing it into `T?` would merge "missing" with "present and `None`", so over an `Inbox[int?]` a loop would end at the first `None` sent. The `optional-of-optional` lint became this refusal. Chris took Fable 5.2's pick in the simplicity pass. Measured first, with a probe over every `.fen` file in the repository and the test suites' programs: no `.fen` file writes one or forms one, and the tests' programs form 31, all through generics or written by hand in tests of `T??` itself. Built.
+  *Why:* What confuses a reader is a `T??` written by hand, whose meaning hangs on how many `?` there are. Code that only reads one, as `next = todo.pop() else break`, reads right without anyone counting.
 - Failures stay separate: a function that can fail returns `-> T fails E`, never `-> T | E`.
 - Members are concrete types, not type parameters; generic code uses an enum, like `enum Either[L, R]`. A union refers to itself only through a collection, as in `type Json = str | int | float | bool | list[Json] | dict[str, Json]`, and direct recursion is an error.
 - A union mixes types that already exist, and an enum defines new cases. A union may have an enum type as a member.
@@ -816,6 +820,9 @@ There are no moves. A resource that has to live a long time, like a pooled datab
 **`with` runs cleanup on every way out of its block:** the end, `return`, `break` and `?`. There's no unwinding.
 
 **The value after `with` must be a plain value.** An error from opening it is dealt with first: `with fs.open(path)? as file:`.
+
+**A `with` takes only a source (2026-11-29).** Given anything else, as `with total as ref running: running += 10`, it's a compile error that shows a plain change and `ref running = total`. A source that can fail, `launch(...)` with no `?`, lends through its result. Built.
+*Why:* The form compiled and changed nothing: the name was a copy of the value, so `total` was left as it was, a silent wrong answer, though `language.md` says there's no scoped `with` of a place. Found by Fable 5.2's coherence audit (#2817).
 
 **`with` lends you something for the length of a block, and it can't escape.** What a `with` gives can't be returned, stored outside the block or put in a `shared`. A second name for it inside the block is fine, and a struct holding something borrowed is borrowed too, so wrappers work. Built for sources a program writes.
 *Why:* A file, socket or transaction then closes exactly once, at a line you can see, and nobody can use it after.
@@ -919,7 +926,7 @@ There's no per-format override, like a `def json` method on a type; one `def ser
 
 **Unknown keys are an error when loading,** and `extra=.Ignore` skips them: `json.loads[T](text, extra=.Ignore)`. Against mass assignment, load a request body into a type that holds only the fields a caller may set.
 
-**Every field is serialized by default, private `_` fields included.** This replaces the rule that `_name` fields are skipped.
+**Every public field is serialized by default, and private `_` fields are left out.** A `_` field is private to its type's file, so what the language writes to save and load a type passes it over, as code in another file would, and a load gives it its default, as `@skip` does. A type with a `_` field and no default writes its own `deserialize` to be loaded.
 - `@skip` on a field leaves it out, and the field must have a default, so loading still builds a valid value. `@skip` on a field without a default is a compile error.
 - `where` rules run when a value is loaded, as on any write, so a bad save fails with a clear error.
 - `@skip` is for derived data. There's no after-load hook: derived data is built by the type's normal constructor from what was loaded, like `Map.from_data(json.loads[MapData](text))`, or computed when it's asked for.
@@ -1527,7 +1534,7 @@ Every tool ships in the `fennec` binary and has no configuration unless a settin
 - `fennec explain`: the long explanation of any error or lint.
 - `fennec search`: finds functions by type, locally and on the Den. `fennec search "Path -> str"` lists every function with that shape.
 - `fennec diff`: a semantic diff. It reports renames with their updated call sites, moved functions, changed bodies and API changes with the version bump they need, instead of lines added and removed. A GitHub Action posts it on every pull request.
-- `fennec replay`: replays a recorded run, as described under Determinism.
+- `fennec replay`: replays a recorded run, as described under Determinism. A recording names the program it runs, so `fennec replay` builds it only from a place `fennec run` would take: a kit's folder trusted as a kit's is, or a program and its folder trusted so, and says first, to a terminal, which program it replays and with what arguments.
 - The language server: inlay hints for inferred types and error sets, hover docs, go to definition, rename, and lint fixes as code actions (including "export this"). It reuses the compiler's queries and cache.
 - Cost hints: the language server shows each line's copies, allocations and reference-count changes inline, the way it shows inferred types.
 - The copies lint, as above.

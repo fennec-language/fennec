@@ -154,6 +154,17 @@ pub(crate) fn unhandled_result(span: Span) -> Diagnostic {
     )
 }
 
+/// What can fail given where a plain value goes, as an argument: said with where it goes, and
+/// that an `except` on the call it's given to handles only that call's own failure, as
+/// `json.loads[Item](body.decode()) except why:` doesn't handle `decode`'s.
+fn unhandled_given(what: &str, expected: &Type, span: Span) -> Diagnostic {
+    let message =
+        format!("{what} should be {}, but this can fail, and nothing handles that here", a(expected));
+    Diagnostic::new(message, span).with_help(
+        "write `?` after it to pass the failure up, from a function that says `fails`, or give it a line of its own with `except`: an `except` after the call it's given to handles only that call's own failure",
+    )
+}
+
 /// A method called on what can fail, as `parse("12").upper()`: said with the call and what it
 /// fails with.
 pub(crate) fn result_used(called: &fennec_syntax::Expr, ty: &Type) -> Diagnostic {
@@ -366,7 +377,7 @@ pub(crate) fn mismatch(what: &str, expected: &Type, actual: &Type, span: Span) -
         return might_be_none(span);
     }
     if matches!(actual, Type::Result(..)) && !matches!(expected, Type::Result(..)) {
-        return unhandled_result(span);
+        return unhandled_given(what, expected, span);
     }
     let diagnostic =
         Diagnostic::new(format!("{what} should be {}, but this is {}", a(expected), a(actual)), span);
@@ -493,4 +504,23 @@ pub(crate) fn shared_compared(what: &str, at: Span) -> Diagnostic {
         at,
     )
     .with_help(SHARED_COMPARED_FIX)
+}
+
+/// `with value as name:` where `value` isn't a source: it lends nothing for a block, so `name`
+/// would only be a copy, and a change to it, as `with total as ref running: running += 10`,
+/// would change nothing.
+pub(crate) fn with_takes_a_source((name, value): (&str, &fennec_syntax::Expr), ty: &Type) -> Diagnostic {
+    let help = match &value.kind {
+        fennec_syntax::ExprKind::Name(given) => format!(
+            "to change `{given}`, change it where it is, as `{given} += 1`, or give it another name for several changes with `ref {name} = {given}`"
+        ),
+        _ => format!(
+            "to change it, change it where it is, or give it another name for several changes with `ref {name} = ...`"
+        ),
+    };
+    Diagnostic::new(
+        format!("a `with` takes a source, which lends something for a block, but this is {}", a(ty)),
+        value.span,
+    )
+    .with_help(help)
 }

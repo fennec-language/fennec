@@ -48,6 +48,7 @@ A switch is for something permanent: an option a user or CI sets, or the way `fe
 - `FENNEC_FUZZ_CANARY`: for the weekly canaries (`canaries.yml`): `fennec-fuzz` targets, comma-separated, whose run has to find a failure. A named target's input 1 fails, and so does any input `fennec-fuzz one` runs, so cutting the failure down keeps one. It shows a run that finds something goes red and keeps what it found.
 - `FENNEC_FAULTS_KILL_RULE`, `FENNEC_FAULTS_KILL_IN` and `FENNEC_FAULTS_KILL_WHOLE`: set by `fennec-rt`'s test of a run killed partway through a write for the copy of itself it starts: the rule that kills it, the folder it writes in, and whether it writes the file whole.
 - `FENNEC_EXPECT_LLVM`: LLVM's tests fail rather than skip themselves when its tools are missing.
+- `FENNEC_COVERAGE`: names a file. Set, as CI's coverage job sets it, a test passes over each native build it makes only where LLVM is here, and adds a line to the file, its process and the test or command that asked, so the job can say how many it passed over. With `FENNEC_EXPECT_LLVM` set too, the test fails instead. A test that runs a program as its point still builds it.
 - `FENNEC_EXPECT_STATIC`: the static-link test fails rather than skips when musl is missing.
 - `FENNEC_PARALLEL_STRESS`: every parallel loop runs on the pool, split one item a range.
 - `FENNEC_STREAM_RUN_AHEAD`: set, a parallel stream's reader waits for the workers to run every chunk in its window before it takes one, so chunks always run ahead of it, as a test of what runs past a `break` needs. Off on a worker and in a replay.
@@ -86,7 +87,7 @@ A switch is for something permanent: an option a user or CI sets, or the way `fe
 ## Between `fennec` and the programs it builds
 
 - `FENNEC_COUNTS`: the program says, as it ends, what it allocated, copied and wrote, and what it still held: `live` blocks, and `left_in_tables`, blocks a `shared` value's table held that nothing in it reached when it went. `fennec dev copies` sets it.
-- `FENNEC_RECORD`: the program records its inputs to this file, for `fennec run --record`. On Unix `fennec` makes the file for its owner alone to read and write, since it holds what the run read, secrets and the environment included, in the clear. The program records only into a file `fennec run --record` started, never through a link, and on Unix only into one that is its user's own and that no one else may read or change.
+- `FENNEC_RECORD`: the program records its inputs to this file, for `fennec run --record`. On Unix `fennec` makes the file for its owner alone to read and write, since it holds what the run read, secrets and the environment included, in the clear. The program records only into a file `fennec run --record` started, never through a link, and on Unix only into one that is its user's own, under no other name, and that no one else may read or change.
 - `FENNEC_REPLAY`: the program replays the inputs recorded in this file, for `fennec replay`. It must be a regular file of at most 4 GiB, whose header (the program's path and arguments) is at most 4 MiB.
 - `FENNEC_RUN_AS`: the name `fennec run` gives the program it runs.
 - `FENNEC_TESTS_REAL`: a test binary uses real capabilities, for `fennec test --real`.

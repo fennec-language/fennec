@@ -1089,9 +1089,15 @@ fn player_of(log: &[u8]) -> Option<Player> {
             let entry = String::from_utf8_lossy(&payload).into_owned();
             let (lines, said) =
                 entry.split_once("\n\n").map_or((entry.as_str(), None), |(lines, said)| (lines, Some(said)));
-            player.deadlock = Some(lines.lines().map(str::to_owned).collect());
-            player.deadlock_said = said.map(str::to_owned);
+            player.deadlock = Some(lines.lines().map(|line| escaped(line, false)).collect());
+            player.deadlock_said = said.map(|said| escaped(said, true));
             continue;
+        }
+        // What's written to standard output or error is held by the task that wrote it until its
+        // burst's turn: a burst that names no task's write, or no length, would hold every task's
+        // output to the end, unwritten.
+        if (task == OUTPUT || task == ERRORS) && (!call.ends_with(" write") || payload.len() != 8) {
+            return None;
         }
         // The recorder writes the count it was held to, so one outside it is damaged. Taken as it
         // is, a replay would start that many workers, and a count in the billions stops it.
@@ -1109,6 +1115,21 @@ fn player_of(log: &[u8]) -> Option<Player> {
     Some(player)
 }
 
+/// Text from a recording as a replay may say it: each control character escaped, an escape as
+/// `\u{1b}` and a line break as `\n` unless `lines` keeps them. A recording can then neither move,
+/// clear or color the terminal, nor start a line of its own in a name that reads as Fennec's.
+fn escaped(text: &str, lines: bool) -> String {
+    let mut shown = String::with_capacity(text.len());
+    for character in text.chars() {
+        if character.is_control() && !(lines && character == '\n') {
+            shown.extend(character.escape_default());
+        } else {
+            shown.push(character);
+        }
+    }
+    shown
+}
+
 /// Reads a log's entries in turn.
 struct Entries<'l> {
     log: &'l [u8],
@@ -1122,10 +1143,11 @@ impl Entries<'_> {
         Some(got)
     }
 
-    /// A task's or a call's name, after its length as two bytes.
+    /// A task's or a call's name, after its length as two bytes. A replay says names, so any
+    /// control character in one is escaped, as a real name has none.
     fn name(&mut self) -> Option<String> {
         let length = usize::from(u16::from_le_bytes(self.bytes(2)?.try_into().ok()?));
-        Some(String::from_utf8_lossy(self.bytes(length)?).into_owned())
+        Some(escaped(&String::from_utf8_lossy(self.bytes(length)?), false))
     }
 
     /// What a call gave, after its length as four bytes.
@@ -1140,8 +1162,16 @@ impl Entries<'_> {
 /// A log holds everything the run read, its secrets and its whole environment included, in the
 /// clear, so on Unix only its owner may read or change it, whatever the umask says. A file that was
 /// there already is made so too, before anything is written into it.
-/// A link at `path` is refused, not followed, so the file a run writes into is the one named.
+/// A link at `path` is refused, not followed, so the file a run writes into is the one named, and so
+/// is anything but a regular file of the caller's own: root may write into anyone's file, and making
+/// it private would leave it its owner's, with the run's path and arguments in it. One refused is
+/// left as it was.
 pub fn start_log(path: &Path, header: &[u8]) -> std::io::Result<()> {
+    log_started(path, header, caller())
+}
+
+/// `start_log`, for the user `me`.
+fn log_started(path: &Path, header: &[u8], me: u32) -> std::io::Result<()> {
     if header.len() > MOST_HEADER {
         return Err(std::io::Error::other(format!(
             "the program's path and arguments are more than the {} MiB a recording holds",
@@ -1152,16 +1182,16 @@ pub fn start_log(path: &Path, header: &[u8]) -> std::io::Result<()> {
     log.extend(u32::try_from(header.len()).unwrap_or(u32::MAX).to_le_bytes());
     log.extend(header);
     let mut options = std::fs::OpenOptions::new();
-    options.write(true).create(true).truncate(true);
+    // Emptied only once it's known to be the caller's own.
+    options.write(true).create(true).truncate(false);
     not_through_a_link(&mut options);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
     let mut file = options.open(path).map_err(said_of_a_link)?;
-    if file.metadata()?.file_type().is_symlink() {
-        return Err(link_refused());
-    }
+    its_owners_file(&file.metadata()?, me)?;
     #[cfg(unix)]
     file.set_permissions(std::os::unix::fs::PermissionsExt::from_mode(0o600))?;
+    file.set_len(0)?;
     file.write_all(&log)
 }
 
@@ -1238,11 +1268,9 @@ fn link_refused() -> std::io::Error {
     std::io::Error::other("it's a link, and a recording isn't written through one")
 }
 
-/// Whether `file`, opened for `FENNEC_RECORD`, is a log to record into: a regular file, not a link,
-/// that starts as `start_log` starts one, and on Unix this user's own, which no one else may read
-/// or change.
-fn held_to_a_log(file: &mut std::fs::File) -> std::io::Result<()> {
-    let metadata = file.metadata()?;
+/// Whether `metadata` is of a regular file, not a link, and on Unix one the user `me` owns, under
+/// this name alone: the only file a run records into.
+fn its_owners_file(metadata: &std::fs::Metadata, me: u32) -> std::io::Result<()> {
     if metadata.file_type().is_symlink() {
         return Err(link_refused());
     }
@@ -1252,14 +1280,43 @@ fn held_to_a_log(file: &mut std::fs::File) -> std::io::Result<()> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt as _;
-        if metadata.uid() != rustix::process::geteuid().as_raw() {
+        if metadata.uid() != me {
             return Err(std::io::Error::other("it isn't yours, and a recording is its owner's alone"));
         }
-        if metadata.mode() & 0o077 != 0 {
-            return Err(std::io::Error::other(
-                "others may read it or change it, and a recording is its owner's alone",
-            ));
+        // A second name for one of the caller's files, made at the log's path in a folder others
+        // can write to, would have a run empty that file and record into it.
+        if metadata.nlink() > 1 {
+            return Err(std::io::Error::other("it has another name, and a recording is a file of its own"));
         }
+    }
+    #[cfg(not(unix))]
+    let _ = me;
+    Ok(())
+}
+
+/// The user this process runs as, by the id files are owned by.
+#[cfg(unix)]
+fn caller() -> u32 {
+    rustix::process::geteuid().as_raw()
+}
+
+/// On Windows a file's owner isn't checked, so anyone stands for the caller.
+#[cfg(not(unix))]
+const fn caller() -> u32 {
+    0
+}
+
+/// Whether `file`, opened for `FENNEC_RECORD`, is a log to record into: a regular file, not a link,
+/// that starts as `start_log` starts one, and on Unix this user's own, which no one else may read
+/// or change.
+fn held_to_a_log(file: &mut std::fs::File) -> std::io::Result<()> {
+    let metadata = file.metadata()?;
+    its_owners_file(&metadata, caller())?;
+    #[cfg(unix)]
+    if std::os::unix::fs::MetadataExt::mode(&metadata) & 0o077 != 0 {
+        return Err(std::io::Error::other(
+            "others may read it or change it, and a recording is its owner's alone",
+        ));
     }
     let mut front = [0; MAGIC.len()];
     if file.read_exact(&mut front).is_err() || &front != MAGIC {
@@ -1870,10 +1927,20 @@ struct Reader<'log> {
     /// How deep in values inside values it's reading: a log is read back with a limit, so one
     /// made to nest without end can't take `fennec replay` down.
     depth: usize,
+    /// How many items it's read so far, in all of the value's lists, tuples, sets, dicts and
+    /// instances, however they nest.
+    items: usize,
 }
 
 /// How deep a recorded value may nest: far past anything a capability gives back.
 const DEEPEST: usize = 256;
+
+/// The most items a recorded value may have in all: its lists', tuples', sets' and dicts' items and
+/// its instances' fields, however they nest, as `std.pack` reads at most 16,000,000. An item takes a
+/// byte in the log and a `Value` in memory, many times that, so a value with no limit could have a
+/// replay hold many times its recording's size. Counted for each collection alone, 250 lists of 16
+/// million inside one were under 4 GiB and 4 billion values.
+const MOST_ITEMS: usize = 16 << 20;
 
 impl Reader<'_> {
     fn byte(&mut self) -> Option<u8> {
@@ -1883,7 +1950,7 @@ impl Reader<'_> {
     }
 
     fn take(&mut self, length: usize) -> Option<&[u8]> {
-        let taken = self.bytes.get(self.at..self.at + length)?;
+        let taken = self.bytes.get(self.at..self.at.checked_add(length)?)?;
         self.at += length;
         Some(taken)
     }
@@ -1896,13 +1963,20 @@ impl Reader<'_> {
         usize::try_from(u32::from_le_bytes(self.take(4)?.try_into().ok()?)).ok()
     }
 
+    /// How many items a value has, with every item read before them, at most `MOST_ITEMS`.
+    fn items(&mut self) -> Option<usize> {
+        let count = self.count()?;
+        self.items = self.items.checked_add(count).filter(|items| *items <= MOST_ITEMS)?;
+        Some(count)
+    }
+
     fn text(&mut self) -> Option<Rc<str>> {
         let length = self.count()?;
         Some(Rc::from(std::str::from_utf8(self.take(length)?).ok()?))
     }
 
     fn values(&mut self) -> Option<Vec<Value>> {
-        let length = self.count()?;
+        let length = self.items()?;
         (0..length).map(|_| self.value()).collect()
     }
 
@@ -1930,19 +2004,23 @@ impl Reader<'_> {
             }
             tag::LIST => Value::List(Rc::new(self.values()?)),
             tag::TUPLE => Value::Tuple(Rc::new(self.values()?)),
-            tag::SET => Value::Set(Rc::new(self.values()?)),
+            tag::SET => {
+                let items = self.values()?;
+                distinct(items.iter().map(|item| (item.clone(), Value::Unit)))?;
+                Value::Set(Rc::new(items))
+            }
             tag::DICT => {
-                let length = self.count()?;
+                let length = self.items()?;
                 let pairs: Option<Vec<(Value, Value)>> =
                     (0..length).map(|_| Some((self.value()?, self.value()?))).collect();
-                Value::Dict(Rc::new(crate::pairs::Pairs::from(pairs?)))
+                Value::Dict(Rc::new(distinct(pairs?)?))
             }
             tag::INSTANCE => {
                 let type_name = self.text()?;
                 let case = if self.byte()? == 1 { Some(self.text()?) } else { None };
                 let is_error = self.byte()? != 0;
                 let raised_from = if self.byte()? == 1 { Some(self.value()?) } else { None };
-                let length = self.count()?;
+                let length = self.items()?;
                 let fields: Option<Vec<(Rc<str>, Value)>> =
                     (0..length).map(|_| Some((self.text()?, self.value()?))).collect();
                 Value::Instance(Rc::new(Instance {
@@ -1962,8 +2040,31 @@ impl Reader<'_> {
     }
 }
 
+/// How many places, for each key on average, telling a recorded dict's or set's keys apart may
+/// look at. Keys that spread take a few each. Keys made to hash alike sit in one run of the table,
+/// and each lookup walks all of it: a million of them took a replay hours to tell apart.
+const MOST_WALKED: usize = 32;
+
+/// A dict's or a set's pairs, as a dict holds them: `None` if a key is repeated, or its keys hash so
+/// alike that telling them apart walks more than `MOST_WALKED` places for each. No run records a
+/// repeated key, and the native dict it'd be written to would hold the key twice, its length, its
+/// loop and its lookups disagreeing with each other.
+fn distinct(pairs: impl IntoIterator<Item = (Value, Value)>) -> Option<crate::pairs::Pairs> {
+    let mut distinct = crate::pairs::Pairs::default();
+    let mut walked = 0;
+    for (key, value) in pairs {
+        if distinct.find_walking(&key, &mut walked).is_some()
+            || walked > MOST_WALKED.saturating_mul(distinct.len() + 1)
+        {
+            return None;
+        }
+        distinct.set(key, value);
+    }
+    Some(distinct)
+}
+
 fn decode_result(payload: &[u8], span: Span) -> Option<Result<Value, Diagnostic>> {
-    let mut reader = Reader { bytes: payload, at: 0, depth: 0 };
+    let mut reader = Reader { bytes: payload, at: 0, depth: 0, items: 0 };
     if payload.first() == Some(&tag::FAILED) {
         reader.byte()?;
         let message = reader.text()?;

@@ -21,9 +21,13 @@ def spread(jobs: Channel[int]):
 
 def waited(stdout: Stdout) fails Closed | Crashed:
     with channel[int](size=1) as answer, channel[int](size=4) as jobs:
-        with launch(() => answers(answer.sender())?)? as broken, launch(
+        with launch(
+            () => answers(answer.sender())?,
+        )? as broken, launch(
             () => ends_later(jobs)?,
-        )? as nested, launch(() => spread(jobs))? as ranges:
+        )? as nested, launch(
+            () => spread(jobs),
+        )? as ranges:
             heard = answer.receive()
             stdout.print("heard", heard is not None)
             for n in range(3):

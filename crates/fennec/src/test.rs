@@ -1,6 +1,6 @@
 //! `fennec test`: checks a program, then runs its `test` blocks and the examples in its `##`
 //! doc comments. For a kit, that's the tests in every file under `src`. It prints each failure and a line of totals, and lists the tests
-//! that pass only for `--verbose`, so that passing tests cost an agent nothing to read.
+//! that pass, unchanged ones too, only for `--verbose`, so that passing tests cost an agent nothing to read.
 //!
 //! A test that passed is run again only when something it depends on changed: the test
 //! itself, the functions it ran and what those rely on (see `fennec_build::TestGraph`). What
@@ -15,6 +15,7 @@
 //! test LLVM can't take yet fails, saying why.
 
 use std::collections::HashMap;
+use std::iter::Peekable;
 use std::process::ExitCode;
 
 use fennec_build::{Cache, TestGraph, TestRecord};
@@ -255,9 +256,6 @@ fn run_plan(
     }
     let real = options.run == Run::Real;
     let through_llvm = crate::llvm_tests::run(&program.module, &wanted, &|name| graph.defines(name), real);
-    if options.verbose {
-        say_how_llvm_went(&through_llvm, wanted.len());
-    }
     let mut outcomes = through_llvm.outcomes;
     let mut ran_through_llvm = through_llvm.ran;
     // A test LLVM can't build yet fails, saying why, as `fennec build` would.
@@ -291,7 +289,9 @@ fn run_plan(
     let modules = Modules::of(files.unwrap_or_default());
     let mut failed_names: Vec<&str> = Vec::new();
     let mut passing: Vec<TestRecord> = unchanged.clone();
+    let mut unchanged_left = listed_unchanged(options, &unchanged, &place).into_iter().peekable();
     for outcome in &outcomes {
+        list_unchanged_before(&mut unchanged_left, place(&outcome.name));
         let cases = if outcome.cases > 1 { format!(" ({} inputs)", outcome.cases) } else { String::new() };
         match &outcome.failure {
             None => {
@@ -307,6 +307,7 @@ fn run_plan(
             }
         }
     }
+    list_unchanged_before(&mut unchanged_left, None);
     let failed = failed_names.len();
     // A run with real capabilities says nothing about the next one, so none of it is kept.
     if options.run != Run::Real {
@@ -323,6 +324,33 @@ fn run_plan(
     say_totals(options, (passed, failed), (outcomes.len(), unchanged.len()));
     say_failed(options, &failed_names);
     if failed == 0 { ExitCode::SUCCESS } else { ExitCode::FAILURE }
+}
+
+/// The tests that passed before and haven't changed, as `--verbose` lists them, with where each
+/// is written: they pass too, so they're listed among the ones that ran. A test of a module this
+/// run didn't load has no place, and goes after them all, by its module and name.
+fn listed_unchanged<'r>(
+    options: Options,
+    unchanged: &'r [TestRecord],
+    place: &impl Fn(&str) -> Option<usize>,
+) -> Vec<(usize, &'r str)> {
+    if !options.verbose {
+        return Vec::new();
+    }
+    let mut listed: Vec<(usize, &TestRecord)> =
+        unchanged.iter().map(|record| (place(&record.test).unwrap_or(usize::MAX), record)).collect();
+    listed.sort_by(|(at, record), (other_at, other)| {
+        (at, &record.module, &record.test).cmp(&(other_at, &other.module, &other.test))
+    });
+    listed.into_iter().map(|(at, record)| (at, record.test.as_str())).collect()
+}
+
+/// Lists the unchanged tests `listed_unchanged` gave that are written before `at`, or all that are
+/// left for `None`.
+fn list_unchanged_before<'t>(left: &mut Peekable<impl Iterator<Item = (usize, &'t str)>>, at: Option<usize>) {
+    while let Some((_, test)) = left.next_if(|(written, _)| at.is_none_or(|at| *written < at)) {
+        println!("  ✓ {test} (unchanged)");
+    }
 }
 
 /// Remembers that all of a kit's tests passed, with what they depend on, if it's a kit and there's
@@ -391,15 +419,6 @@ fn say_failed(options: Options, failed: &[&str]) {
             println!("  ✗ {name}");
         }
     }
-}
-
-/// What LLVM took. Most of a program's tests still reach something it doesn't, and every run saying
-/// so would cost whoever reads it for nothing they can act on, so only `--verbose` says.
-fn say_how_llvm_went(through_llvm: &crate::llvm_tests::LlvmTests, wanted: usize) {
-    if let Some(why) = through_llvm.refused.as_deref().and_then(|why| why.lines().next()) {
-        eprintln!("note: some tests fail, since LLVM can't build what they reach yet: {why}");
-    }
-    eprintln!("note: {} of {wanted} tests ran through LLVM", through_llvm.outcomes.len());
 }
 
 /// Forgets which of the tests of the program at `path`, absolute, passed, and that all of them did,

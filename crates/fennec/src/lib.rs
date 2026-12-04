@@ -122,8 +122,9 @@ const COMMANDS: &[Command] = &[
     },
     Command {
         name: "build",
-        lines: "  fennec build [--release] [--cpu baseline] [path] [-o out]  compile it to a native program through LLVM;
-                                     --release optimizes the whole program as one;
+        lines: "  fennec build [--release [--symbols]] [--cpu baseline] [path] [-o out]  compile it to a native program through LLVM;
+                                     --release optimizes the whole program as one, and leaves out its symbols;
+                                     --symbols keeps them, for a profiler or a debugger to name its functions;
                                      --cpu baseline builds for x86-64 machines older than AVX2",
         options: &["--release", "-o"],
         valued: &["-o"],
@@ -134,7 +135,7 @@ const COMMANDS: &[Command] = &[
         lines: "  fennec test [path]        run a kit's tests, or a single file's, skipping unchanged ones that passed
   fennec test --all [path]  run every test
   fennec test --real [path]  run every test with real capabilities rather than fakes
-  fennec test --verbose [path]  list the tests that pass too, not only failures and the summary",
+  fennec test --verbose [path]  list the tests that pass too, unchanged ones included",
         options: &["--all", "--real", "--verbose", "-v"],
         valued: &[],
         needs: None,
@@ -183,7 +184,7 @@ const COMMANDS: &[Command] = &[
     Command {
         name: "fmt",
         lines: "  fennec fmt [path...]      format files in place: a kit, a folder or a .fen file
-  fennec fmt --check        list the files that aren't formatted, and fail if any aren't",
+  fennec fmt --check        show the first change in each file that isn't formatted, and fail if any isn't",
         options: &["--check"],
         valued: &[],
         needs: None,
@@ -295,7 +296,8 @@ fn command_usage(command: &Command) -> String {
 pub(crate) const STACK_BYTES: usize = 512 * 1024 * 1024;
 
 /// The command's arguments, with `--cpu baseline` taken out wherever it's put: it builds for the
-/// first processors of the architecture. Nothing when `--cpu` is given something else.
+/// first processors of the architecture. And `--symbols`, which keeps a release build's symbols.
+/// Nothing when `--cpu` is given something else, or `--symbols` isn't for a release build.
 fn arguments() -> Option<Vec<String>> {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     if let Some(at) = args.iter().position(|arg| arg == "--cpu") {
@@ -305,6 +307,16 @@ fn arguments() -> Option<Vec<String>> {
         }
         args.drain(at..at + 2);
         aot::BASELINE.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+    if let Some(at) = args.iter().position(|arg| arg == "--symbols") {
+        if args.first().map(String::as_str) != Some("build") || !args.iter().any(|arg| arg == "--release") {
+            eprintln!(
+                "error: `--symbols` keeps a release build's symbols, as `fennec build --release --symbols`: a dev build keeps them already"
+            );
+            return None;
+        }
+        args.remove(at);
+        aot::SYMBOLS.store(true, std::sync::atomic::Ordering::Relaxed);
     }
     // `build --llvm` is what asked for LLVM before every build went through it. It's still taken,
     // as the benchmarks build the commit before this one with the same command.

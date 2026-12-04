@@ -1070,6 +1070,48 @@ fn signature_help_shows_what_a_call_takes_and_marks_the_argument() {
     assert_eq!(editor.at("textDocument/signatureHelp", "src/main.fen", &typing, "damage =", 0), Json::Null);
 }
 
+/// A builtin function, which no file declares, is described from the checker's table (#3002):
+/// its hover is each way it's called and what it does, signature help shows those ways and marks
+/// the one that takes as many arguments as are written, and completion offers each, `len` among
+/// them, but never one only lowering writes. They had none of it, and `len` was never offered.
+#[test]
+fn builtin_functions_have_hover_signature_help_and_completion() {
+    let mut editor = Editor::new("builtins").unwrap();
+    let text = MAIN.replace("damage, SIZE)", "sorted([damage, SIZE]), len(\"ab\"))");
+    editor.open("src/main.fen", &text);
+    let mut shown = |needle: &str| {
+        let hover = editor.at("textDocument/hover", "src/main.fen", &text, needle, 1);
+        hover.at(&["contents", "value"]).and_then(Json::as_str).unwrap_or("nothing").to_owned()
+    };
+    let sorted = shown("sorted(");
+    assert!(
+        sorted.starts_with("```fennec\nsorted(items, key=f) -> list[T]\n```\n\nThe items in a new list"),
+        "{sorted}"
+    );
+    let len = shown("len(");
+    assert!(len.starts_with("```fennec\nlen(items) -> int\n```\n\nHow many items"), "{len}");
+    let typing = MAIN.replace("hit(fighter, 3)", "range(1, ");
+    editor.change("src/main.fen", &typing);
+    let help = editor.at("textDocument/signatureHelp", "src/main.fen", &typing, "range(1, ", 9);
+    assert_eq!(
+        signatures(&help),
+        (
+            vec![
+                "range(stop: int) -> list[int]".to_owned(),
+                "range(start: int, stop: int) -> list[int]".to_owned(),
+                "range(start: int, stop: int, step: int) -> list[int]".to_owned(),
+            ],
+            Some(1.0)
+        )
+    );
+    assert_eq!(help.get("activeSignature"), Some(&Json::number(1)), "the way that takes two: {help:?}");
+    let typing = MAIN.replace("    damage = hit", "    le\n    damage = hit");
+    editor.change("src/main.fen", &typing);
+    let offered = labels(&editor.at("textDocument/completion", "src/main.fen", &typing, "le\n", 2));
+    assert!(offered.iter().any(|label| label == "len"), "{offered:?}");
+    assert!(!offered.iter().any(|label| label == "Ok" || label == "replace"), "{offered:?}");
+}
+
 #[test]
 fn signature_help_for_a_method_comes_from_the_objects_type() {
     let mut editor = Editor::new("signature-methods").unwrap();

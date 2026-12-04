@@ -1,0 +1,31 @@
+# A send to a crashed task's full inbox fails with `Closed` while a ticker beside it waits on a
+# time limit.
+from std.concurrent import Closed, Crashed, Inbox, Timeout
+from std.time import Duration
+
+# Crashes at its first message.
+def reader(inbox: Inbox[int]):
+    for n in inbox:
+        short = [1, 2]
+        _ = short[n + 5]
+
+def ticker(inbox: Inbox[int]):
+    while True:
+        heard = inbox.receive_within(Duration(nanos=2_000_000)) except Timeout(): 0
+        if heard is None: return
+
+def sent(stdout: Stdout) fails Crashed:
+    mut sent = 0
+    with launch((inbox) => reader(inbox), inbox_size=1)? as to_reader, launch(
+        (inbox) => ticker(inbox),
+    )? as ticks:
+        for n in range(1000):
+            to_reader.send(n) except Closed():
+                stdout.print("closed after", sent > 0 and sent < 5)
+                return
+            sent += 1
+    stdout.print("never closed")
+
+def main(stdout: Stdout):
+    sent(stdout) except why:
+        stdout.print(f"then {why}")

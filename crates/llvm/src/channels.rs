@@ -145,7 +145,7 @@ impl Emit<'_, '_, '_> {
                 self.start_block(&done);
                 Ok(())
             }
-            _ => Err(format!("it calls `{name}` in a way this backend doesn't take yet")),
+            _ => Err(format!("it calls `{name}` in a way the compiler can't build yet")),
         }
     }
 
@@ -284,9 +284,7 @@ impl Emit<'_, '_, '_> {
                 (word, "1", nothing)
             }
             other => {
-                return Err(format!(
-                    "it sends a {other:?} on a channel, which this backend doesn't take yet"
-                ));
+                return Err(format!("it sends a {other} on a channel, which the compiler can't build yet"));
             }
         })
     }
@@ -325,9 +323,7 @@ impl Emit<'_, '_, '_> {
                 self.line(&format!("{block} = inttoptr i64 {word} to ptr"));
                 self.assign(dest, &block)
             }
-            other => {
-                Err(format!("it receives a {other:?} from a channel, which this backend doesn't take yet"))
-            }
+            other => Err(format!("it receives a {other} from a channel, which the compiler can't build yet")),
         }
     }
 }

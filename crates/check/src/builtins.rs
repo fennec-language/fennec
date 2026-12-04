@@ -11,56 +11,260 @@ use crate::stdlib;
 use crate::types::{Type, a, article};
 use crate::{ParamType, Signature};
 
-/// Each builtin, and how many plain arguments it takes (at least, at most). Standard library
+/// A function the language provides everywhere, called bare, as `len` and `round` are: how the
+/// checker counts what it's given, and how an editor shows it in hover, signature help and
+/// completion. None is declared in a file, so this is where each is described. Standard library
 /// functions, like `json.loads`, are in `stdlib`, and exist only once imported.
-const BUILTINS: [(&str, usize, usize); 33] = [
-    ("Err", 1, 1),
-    ("Ok", 0, 1),
-    ("all", 1, 1),
-    ("any", 1, 1),
-    ("bytes", 0, 1),
-    ("enumerate", 1, 1),
-    ("float", 1, 1),
-    ("i8", 1, 1),
-    ("i16", 1, 1),
-    ("i32", 1, 1),
-    ("u8", 1, 1),
-    ("u16", 1, 1),
-    ("u32", 1, 1),
-    ("u64", 1, 1),
-    ("f32", 1, 1),
-    // `int` and `float` by the names of their sizes, as `i64(small)` widens.
-    ("i64", 1, 1),
-    ("f64", 1, 1),
-    ("copy", 1, 1),
-    ("int", 1, 1),
-    ("list", 1, 1),
-    ("max", 1, usize::MAX),
-    ("min", 1, usize::MAX),
-    ("parallel", 1, 1),
-    ("range", 1, 3),
-    ("replace", 1, usize::MAX),
-    ("repr", 1, 1),
-    ("reversed", 1, 1),
-    ("round", 1, 2),
-    ("set", 0, 1),
-    ("sorted", 1, 1),
-    ("str", 1, 1),
-    ("sum", 1, 2),
-    ("zip", 2, 2),
+pub struct Builtin {
+    pub name: &'static str,
+    /// Each way it's called: its parameters as written, then what it gives back.
+    pub forms: &'static [(&'static [&'static str], &'static str)],
+    /// What it does, for a reader.
+    pub doc: &'static str,
+    /// How many plain arguments it takes, at least and at most. `None` for `len` and `abs`, which
+    /// are typed apart, through a type's own `def len` and `def abs`.
+    arity: Option<(usize, usize)>,
+    /// Whether an editor offers it as a name to write. `Ok` and `Err` are there only for what
+    /// lowering writes, and `replace` only for the error that renames it to `copy`.
+    pub offered: bool,
+}
+
+impl Builtin {
+    /// Each way it's called, as `sorted(items, key=f) -> list[T]`.
+    pub fn signatures(&self) -> impl Iterator<Item = String> + '_ {
+        self.forms.iter().map(|(params, gives)| format!("{}({}) -> {gives}", self.name, params.join(", ")))
+    }
+}
+
+/// A builtin the editor shows, with each way it's called and what it does.
+const fn shown(
+    name: &'static str,
+    forms: &'static [(&'static [&'static str], &'static str)],
+    arity: Option<(usize, usize)>,
+    doc: &'static str,
+) -> Builtin {
+    Builtin { name, forms, doc, arity, offered: true }
+}
+
+/// A builtin no program writes, which an editor doesn't offer.
+const fn hidden(name: &'static str, arity: (usize, usize)) -> Builtin {
+    Builtin { name, forms: &[], doc: "", arity: Some(arity), offered: false }
+}
+
+/// A sized integer: `i8(x)` and the like.
+const fn sized(
+    name: &'static str,
+    gives: &'static [(&'static [&'static str], &'static str)],
+    doc: &'static str,
+) -> Builtin {
+    shown(name, gives, Some((1, 1)), doc)
+}
+
+/// Every builtin.
+const BUILTINS: [Builtin; 35] = [
+    shown(
+        "len",
+        &[(&["items"], "int")],
+        None,
+        "How many items a list, dict, set or bytes holds, or how many characters a string has: `len(\"café\")` is 4. A type with `def len(self) -> int` is counted by it.",
+    ),
+    shown(
+        "abs",
+        &[(&["x: int"], "int"), (&["x: float"], "float")],
+        None,
+        "A number without its sign. A type with `def abs(self) -> Self` gives its own.",
+    ),
+    hidden("Err", (1, 1)),
+    hidden("Ok", (0, 1)),
+    shown(
+        "all",
+        &[(&["items"], "bool")],
+        Some((1, 1)),
+        "Whether every item is `True`, and `True` when there are none. The items are bools: Fennec has no truthiness, so compare, as `all(x > 0 for x in xs)`.",
+    ),
+    shown(
+        "any",
+        &[(&["items"], "bool")],
+        Some((1, 1)),
+        "Whether any item is `True`, and `False` when there are none. The items are bools: Fennec has no truthiness, so compare, as `any(x > 0 for x in xs)`.",
+    ),
+    shown(
+        "bytes",
+        &[(&[], "bytes"), (&["items: list[int]"], "bytes")],
+        Some((0, 1)),
+        "Bytes: none, or one for each int in a list.",
+    ),
+    shown(
+        "enumerate",
+        &[(&["items"], "list[(int, T)]")],
+        Some((1, 1)),
+        "Each item with its place, from 0: `for at, name in enumerate(names):`.",
+    ),
+    shown(
+        "float",
+        &[(&["x"], "float")],
+        Some((1, 1)),
+        "A number as a float. It never fails: text is read with `float.parse(text)`, which can.",
+    ),
+    sized(
+        "i8",
+        &[(&["x: int"], "i8")],
+        "An int as an `i8`, -128 to 127, which stops the program if it doesn't fit. `i8.from(x)?` fails instead, and `i8.parse(text)?` reads text.",
+    ),
+    sized(
+        "i16",
+        &[(&["x: int"], "i16")],
+        "An int as an `i16`, -32,768 to 32,767, which stops the program if it doesn't fit. `i16.from(x)?` fails instead, and `i16.parse(text)?` reads text.",
+    ),
+    sized(
+        "i32",
+        &[(&["x: int"], "i32")],
+        "An int as an `i32`, about minus to plus 2.1 billion, which stops the program if it doesn't fit. `i32.from(x)?` fails instead, and `i32.parse(text)?` reads text.",
+    ),
+    sized(
+        "u8",
+        &[(&["x: int"], "u8")],
+        "An int as a `u8`, 0 to 255, which stops the program if it doesn't fit. `u8.from(x)?` fails instead, and `u8.parse(text)?` reads text.",
+    ),
+    sized(
+        "u16",
+        &[(&["x: int"], "u16")],
+        "An int as a `u16`, 0 to 65,535, which stops the program if it doesn't fit. `u16.from(x)?` fails instead, and `u16.parse(text)?` reads text.",
+    ),
+    sized(
+        "u32",
+        &[(&["x: int"], "u32")],
+        "An int as a `u32`, 0 to about 4.3 billion, which stops the program if it doesn't fit. `u32.from(x)?` fails instead, and `u32.parse(text)?` reads text.",
+    ),
+    sized(
+        "u64",
+        &[(&["x: int"], "u64")],
+        "An int as a `u64`, 0 and up, which stops the program if it's below 0. `u64.from(x)?` fails instead, and `u64.parse(text)?` reads text.",
+    ),
+    sized("f32", &[(&["x"], "f32")], "The `f32` nearest a number. Text is read with `f32.parse(text)?`."),
+    sized("i64", &[(&["x"], "int")], "`int` by the name of its size: `i64(small)` widens a smaller int."),
+    sized("f64", &[(&["x"], "float")], "`float` by the name of its size."),
+    shown(
+        "copy",
+        &[(&["value", "field=new", "..."], "Self")],
+        Some((1, 1)),
+        "A copy of a value with the fields named changed: `copy(player, level=3)`. The value itself stays as it was.",
+    ),
+    shown(
+        "int",
+        &[(&["x"], "int")],
+        Some((1, 1)),
+        "A number as an int, dropping what's after a float's point, and stopping the program on a float too big for an int. It never fails: text is read with `int.parse(text)`, which can.",
+    ),
+    shown(
+        "list",
+        &[(&["items"], "list[T]")],
+        Some((1, 1)),
+        "The items of anything you can loop over, in a new list.",
+    ),
+    shown(
+        "max",
+        &[(&["items", "key=f"], "T"), (&["a", "b", "..."], "T")],
+        Some((1, usize::MAX)),
+        "The largest of the items, or of the values given, compared with `<`, or by what `key` gives for each.",
+    ),
+    shown(
+        "min",
+        &[(&["items", "key=f"], "T"), (&["a", "b", "..."], "T")],
+        Some((1, usize::MAX)),
+        "The smallest of the items, or of the values given, compared with `<`, or by what `key` gives for each.",
+    ),
+    shown(
+        "parallel",
+        &[(&["items"], "list[T]")],
+        Some((1, 1)),
+        "In a `for` loop, runs the loop's body for its items on the runtime's threads: `for x in parallel(items):`. Over a server, `for conn in parallel(server):` takes each connection as a task of its own.",
+    ),
+    shown(
+        "range",
+        &[
+            (&["stop: int"], "list[int]"),
+            (&["start: int", "stop: int"], "list[int]"),
+            (&["start: int", "stop: int", "step: int"], "list[int]"),
+        ],
+        Some((1, 3)),
+        "The ints from `start`, or 0, up to but not including `stop`, `step` apart.",
+    ),
+    hidden("replace", (1, usize::MAX)),
+    shown(
+        "repr",
+        &[(&["value"], "str")],
+        Some((1, 1)),
+        "The value as it's written in code: text in quotes, and a failure as it is, rather than its words.",
+    ),
+    shown(
+        "reversed",
+        &[(&["items"], "list[T]"), (&["text: str"], "str")],
+        Some((1, 1)),
+        "The items in the opposite order, in a new list, or a string's characters reversed.",
+    ),
+    shown(
+        "round",
+        &[(&["x: float"], "int"), (&["x: float", "places: int"], "float")],
+        Some((1, 2)),
+        "The nearest int, a half going to the even one (`round(2.5)` is 2), or the float nearest to `places` digits after the point.",
+    ),
+    shown(
+        "set",
+        &[(&[], "set[T]"), (&["items"], "set[T]")],
+        Some((0, 1)),
+        "An empty set, or the items of anything you can loop over, each once.",
+    ),
+    shown(
+        "sorted",
+        &[(&["items", "key=f"], "list[T]")],
+        Some((1, 1)),
+        "The items in a new list, smallest first, compared with `<`, or by what `key` gives for each.",
+    ),
+    shown(
+        "str",
+        &[(&["value"], "str")],
+        Some((1, 1)),
+        "The value as text, as `print` shows it: a failure as its words.",
+    ),
+    shown(
+        "sum",
+        &[(&["items", "start=0"], "T")],
+        Some((1, 2)),
+        "The items added up, from `start`: 0, or 0.0 for floats.",
+    ),
+    shown(
+        "zip",
+        &[(&["a", "b"], "list[(A, B)]")],
+        Some((2, 2)),
+        "Each item of `a` with the item of `b` at the same place: `for name, score in zip(names, scores):`.",
+    ),
 ];
+
+/// Every builtin, as an editor shows them.
+pub fn builtins() -> &'static [Builtin] {
+    &BUILTINS
+}
+
+/// The builtin called `name`, if there is one.
+pub fn builtin(name: &str) -> Option<&'static Builtin> {
+    BUILTINS.iter().find(|builtin| builtin.name == name)
+}
 
 /// The names of the functions the language provides everywhere, called bare, as `round` and `len`.
 pub(crate) fn names() -> impl Iterator<Item = &'static str> {
-    ["len", "abs"].into_iter().chain(BUILTINS.iter().map(|(name, ..)| *name))
+    BUILTINS.iter().map(|builtin| builtin.name)
 }
 
 /// Builtins whose arguments have to be plain values, not results or optionals.
 const NEEDS_VALUES: [&str; 14] =
     ["float", "int", "range", "round", "i8", "i16", "i32", "u8", "u16", "u32", "u64", "f32", "i64", "f64"];
 
+/// Whether a call of `name` is checked as a builtin's or a std function's: `len` and `abs` are
+/// typed apart, through a type's own method.
 pub(crate) fn is_builtin(name: &str) -> bool {
-    BUILTINS.iter().any(|(builtin, ..)| *builtin == name) || stdlib::function(name).is_some()
+    BUILTINS.iter().any(|builtin| builtin.name == name && builtin.arity.is_some())
+        || stdlib::function(name).is_some()
 }
 
 /// The modules with a function of this name, like `json` and `toml` for `loads`.
@@ -297,13 +501,12 @@ fn bytes_method(name: &str) -> Option<Method> {
 /// The named arguments a method written in Rust takes, past its plain ones, like `sort`'s `key`.
 pub(crate) fn named_arguments(ty: &Type, name: &str) -> &'static [&'static str] {
     match ty.type_name() {
-        _ if name == "sort" => &["key"],
+        _ if name == "sort" => &["key", "reverse"],
         Some("Net") if name == "_connect" => &["timeout", "tls"],
         Some("Net") if name == "_listen" => &["tls"],
         // `crlf=True` takes a line as ending only at `\r\n`, as HTTP and SMTP do.
         Some("Connection") if name == "read_line" => &["crlf", "timeout"],
         Some(owner) if waits_on_network(owner, name) => &["timeout"],
-        Some("Net") if name == "_udp" => &["port"],
         // `durable=False` puts a whole file in its path's place without waiting for the disk.
         Some("Fs") if matches!(name, "write_text" | "write_bytes") => &["durable"],
         Some("Process") if name == "run" => &["cwd", "env", "input", "most_output", "timeout"],
@@ -655,7 +858,7 @@ impl FnCx<'_> {
                     }
                 }
                 Some("tls") if named.contains(&"tls") => self.tls_option(name, &ty, arg.value.span),
-                Some(option @ ("crlf" | "durable")) if named.contains(&option) => {
+                Some(option @ ("crlf" | "durable" | "reverse")) if named.contains(&option) => {
                     if !self.checker.fits(&Type::Bool, &ty) {
                         self.error(mismatch(&format!("`{option}`"), &Type::Bool, &ty, arg.value.span));
                     }
@@ -743,7 +946,8 @@ impl FnCx<'_> {
             .map_or(Type::Unknown, |arg| self.peek_type(&arg.value));
         let item = peek_item(&first);
         let named: &[&str] = match (name, stdlib::function(name)) {
-            ("min" | "max" | "sorted", _) => &["key"],
+            ("min" | "max", _) => &["key"],
+            ("sorted", _) => &["key", "reverse"],
             ("sum", _) => &["start"],
             (_, Some((_, function))) => function.named,
             _ => &[],
@@ -754,8 +958,9 @@ impl FnCx<'_> {
             Some((_, function)) => function.arity,
             None => BUILTINS
                 .iter()
-                .find(|(builtin, ..)| *builtin == name)
-                .map_or((0, 0), |(_, low, high)| (*low, *high)),
+                .find(|builtin| builtin.name == name)
+                .and_then(|builtin| builtin.arity)
+                .unwrap_or((0, 0)),
         };
         if plain.len() < low || plain.len() > high {
             self.error(wrong_count(name, &signature_of(name, &[], (low, high)), (low, high), &plain, span));
@@ -804,9 +1009,25 @@ impl FnCx<'_> {
         sized.map_or_else(Vec::new, |ty| vec![ty; plain.len()])
     }
 
-    /// A number written out, or one negated, given to `u8(...)` and the like, which has to fit.
+    /// A number written out, or one negated, given to `u8(...)`, `f32(...)` and the like, which has
+    /// to fit.
     fn literal_fits(&mut self, num: crate::types::Num, value: &Expr) {
         use fennec_syntax::{ExprKind, UnaryOp};
+        // `f32(1e39)`: a float written out past an `f32`'s largest, which would stop the program.
+        let float = match &value.kind {
+            ExprKind::Float(x) => Some(*x),
+            ExprKind::Unary { op: UnaryOp::Neg, expr } if let ExprKind::Float(x) = expr.kind => Some(-x),
+            _ => None,
+        };
+        if num.is_float() {
+            if let Some(written) = float.filter(|x| crate::types::past_f32(*x)) {
+                let message = format!("{written:e} doesn't fit in f32");
+                let help =
+                    "an f32 holds -3.4028235e+38 to 3.4028235e+38: write one in that range, or use `float`";
+                self.error(Diagnostic::new(message, value.span).with_help(help));
+            }
+            return;
+        }
         let written = match &value.kind {
             ExprKind::Int(n) => i128::from(*n),
             ExprKind::Unary { op: UnaryOp::Neg, expr } if let ExprKind::Int(n) = expr.kind => -i128::from(n),

@@ -559,7 +559,7 @@ impl Emit<'_, '_, '_> {
                     .map(|field| (field.offset, Kind::from_ty(self.module.layouts, field.ty)))
                     .collect();
                 for (field_offset, field) in fields {
-                    let field = field.ok_or("a field this backend doesn't take yet")?;
+                    let field = field.ok_or("a field the compiler can't build yet")?;
                     self.undo_in_cell(cell, offset + field_offset, &field)?;
                 }
                 Ok(())
@@ -610,7 +610,7 @@ impl Emit<'_, '_, '_> {
             self.start_block(label);
             let mut taken = Vec::new();
             for (field_offset, field) in fields {
-                let field = field.clone().ok_or("a field this backend doesn't take yet")?;
+                let field = field.clone().ok_or("a field the compiler can't build yet")?;
                 self.undo_in_cell(cell, offset + field_offset, &field)?;
                 taken.push((*field_offset, *field_offset + field.size(self.module.layouts)));
             }
@@ -1048,7 +1048,7 @@ impl Emit<'_, '_, '_> {
                     .map(|field| (field.offset, Kind::from_ty(self.module.layouts, field.ty)))
                     .collect();
                 for (offset, field) in fields {
-                    let field = field.ok_or("a field this backend doesn't take yet")?;
+                    let field = field.ok_or("a field the compiler can't build yet")?;
                     let at = self.offset(place, offset);
                     self.save_words(block, &at, &field)?;
                 }
@@ -1099,7 +1099,7 @@ impl Emit<'_, '_, '_> {
             // The words this case's fields take, each saved as its field is held.
             let mut taken = Vec::new();
             for (offset, field) in fields {
-                let field = field.clone().ok_or("a field this backend doesn't take yet")?;
+                let field = field.clone().ok_or("a field the compiler can't build yet")?;
                 let at = self.offset(place, *offset);
                 self.save_words(block, &at, &field)?;
                 taken.push((*offset, *offset + field.size(self.module.layouts)));

@@ -1,4 +1,4 @@
-//! Targets built natively. The `llvm` target: a generated program built by `fennec build --llvm`
+//! Targets built natively. The `llvm` target: a generated program built by `fennec build`
 //! must print the same and fail the same way built as a dev build and with `--release`, which
 //! optimizes the whole program as one, and must print what's pinned for its input, where there's an
 //! output pinned. Structs and enums are printed through what they give, and a program the backend
@@ -150,7 +150,7 @@ pub(crate) fn ready() -> Result<(), String> {
         .clone()
 }
 
-/// What `fennec build --llvm` says when building went wrong, rather than the backend saying what
+/// What `fennec build` says when building went wrong, rather than the backend saying what
 /// it doesn't take yet. A runtime library that's missing, or from another build than the `fennec`
 /// building, is one, as a `fennec-std-tests` left from an earlier build finds it.
 pub(crate) const BROKEN: [&str; 6] =
@@ -189,7 +189,7 @@ pub(crate) fn build_with(
     std::fs::write(&program, source).map_err(|err| format!("{}: {err}", program.display()))?;
     let mut command = Command::new(fennec);
     command
-        .args(["build", "--llvm"])
+        .args(["build"])
         .args(release.then_some("--release"))
         .arg(&program)
         .arg("-o")
@@ -210,7 +210,7 @@ pub(crate) fn build_with(
     Err(format!("it didn't build with LLVM ({}):\n{said}", built.status))
 }
 
-/// A program built with `fennec build --llvm`, and `--release` when asked, then run: what it
+/// A program built with `fennec build`, and `--release` when asked, then run: what it
 /// printed, the line it said on standard error that says why it stopped, and whether it
 /// succeeded. A build that fails gives what `fennec` said, whatever the reason, for programs that
 /// should always build.
@@ -237,7 +237,7 @@ pub(crate) fn built_and_run_laid_out(
     std::fs::write(&program, source).map_err(|err| format!("{}: {err}", program.display()))?;
     let mut command = Command::new(fennec());
     command
-        .args(["build", "--llvm"])
+        .args(["build"])
         .args(release.then_some("--release"))
         .arg(&program)
         .arg("-o")

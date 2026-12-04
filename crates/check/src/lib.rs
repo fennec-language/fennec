@@ -60,6 +60,7 @@ mod lost;
 mod messages;
 mod moved;
 mod named;
+mod nested_optional;
 mod once;
 mod parallel;
 mod pattern;
@@ -92,7 +93,7 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use fennec_syntax::{Diagnostic, Expr, ExprKind, Item, Module, Span};
 
-pub use builtins::engine_methods;
+pub use builtins::{Builtin, builtin, builtins, engine_methods};
 pub use except_fix::{
     add_reserved_rename_fixes, migration_fixes, reserved_name, std_migration_fixes, syntax_migration_fixes,
 };
@@ -155,7 +156,7 @@ pub fn compiler_written(span: Span) -> bool {
 pub fn reaches(caller: &str, caller_std: bool, name: &str, std: bool) -> bool {
     reach::Code::of(caller, caller_std).reaches(name, std)
 }
-pub use types::{Num, Type};
+pub use types::{F32_DOESNT_FIT, Num, Type, past_f32};
 
 /// Checks a parsed module. Returns the signature of every function and method, or every
 /// problem found, in source order.
@@ -182,7 +183,8 @@ pub fn check_typed_refusing(module: &Module) -> Result<Checked, Vec<Diagnostic>>
 /// A top-level definition named after a builtin, refused before anything's checked: one like
 /// `interface str` would turn every other message into one about it.
 fn refuse_reserved(module: &Module) -> Result<(), Vec<Diagnostic>> {
-    let refused = except_fix::reserved_definitions(module);
+    let mut refused = except_fix::reserved_definitions(module);
+    refused.extend(nested_optional::refused(module));
     if refused.is_empty() { Ok(()) } else { Err(refused) }
 }
 

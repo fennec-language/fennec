@@ -316,6 +316,29 @@ mod deps {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// `git ls-remote` prints an annotated tag's own hash, which reaches the commit too. It's
+    /// refused, naming the commit to write, since a tag can be deleted or made again.
+    #[test]
+    fn an_annotated_tags_hash_is_refused_naming_its_commit() {
+        let dir = folder("tag-hash");
+        let (repository, commit) = physics(&dir);
+        git(&repository, &["tag", "--annotate", "--message", "the first", "v1.0"]);
+        let tag = git(&repository, &["rev-parse", "v1.0"]);
+        assert_ne!(tag, commit, "an annotated tag is an object of its own");
+        let root = game(&dir, &from_git("physics", &repository, &tag));
+        let kits = Kits::new(&dir.join("home"), false);
+
+        let said = kits.update(&root).unwrap_err();
+        assert!(said.contains(&format!("{tag} in file://")), "{said}");
+        assert!(said.contains("is a tag's own hash, not its commit's"), "{said}");
+        assert!(said.contains(&format!("write the commit it names, `commit = \"{commit}\"`")), "{said}");
+        assert!(!root.join("kit.lock").exists(), "nothing is pinned: {said}");
+
+        write(&root.join("kit.toml"), &kit_toml("game", &from_git("physics", &repository, &commit)));
+        assert!(kits.update(&root).is_ok());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     #[cfg(unix)]
     #[test]
     fn a_link_among_a_kits_files_is_refused() {

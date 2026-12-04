@@ -363,6 +363,15 @@ impl FnCx<'_> {
             if maybe && self.came_from_around(name) {
                 self.no_failing_generator_here(name, &ty, span, false);
             }
+            // A name declared optional that a check has shown holds nothing is still the optional:
+            // given where a `T??` goes, or to a type parameter worked out from it, it's the `T?` it
+            // was declared, with the `None` inside, not the word `None` (#2830).
+            if settled == Type::None
+                && let Some(declared) = self.declared_type(name)
+                && matches!(self.checker.settled(&declared), Type::Optional(_))
+            {
+                return declared;
+            }
             return ty;
         }
         if self.names_function(name) {
@@ -896,7 +905,7 @@ impl FnCx<'_> {
         false
     }
 
-    fn unary(&mut self, op: UnaryOp, inner: &Expr, span: Span) -> Type {
+    pub(crate) fn unary(&mut self, op: UnaryOp, inner: &Expr, span: Span) -> Type {
         let ty = self.expr(inner);
         match (op, &ty) {
             (_, Type::Unknown)

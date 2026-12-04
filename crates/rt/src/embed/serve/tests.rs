@@ -670,7 +670,9 @@ fn native_code_serves_a_server_the_runtime_opened() {
     start(Tables::default(), crate::Inputs::default());
     let span = fennec_syntax::Span::default();
     let (server, port) = (|| {
-        let listened = crate::stdlib::net::real_net("_listen", &[Value::Int(0)], None, span).ok()?;
+        let listened =
+            crate::stdlib::net::real_net("_listen", &[Value::Int(0), Value::str("127.0.0.1")], None, span)
+                .ok()?;
         let Value::Ok(server) = listened else { return None };
         let Value::Instance(instance) = server.as_ref() else { return None };
         let (Some(Value::Int(port)), Some(Value::Int(handle))) =
@@ -739,7 +741,9 @@ fn closed_at(gap: super::Gap) {
     super::super::parallel::set_test_worker_setup();
     start(Tables::default(), crate::Inputs::default());
     let span = fennec_syntax::Span::default();
-    let listened = crate::stdlib::net::real_net("_listen", &[Value::Int(0)], None, span).unwrap();
+    let listened =
+        crate::stdlib::net::real_net("_listen", &[Value::Int(0), Value::str("127.0.0.1")], None, span)
+            .unwrap();
     let Value::Ok(server) = listened else { panic!("not listening: {listened:?}") };
     let Value::Instance(instance) = server.as_ref() else { panic!("no server") };
     let Some(Value::Int(server)) = instance.field("_handle") else { panic!("no handle") };
@@ -782,7 +786,9 @@ fn a_served_connection_reads_each_head_in_one_call_and_leaves_what_follows() {
     super::super::parallel::set_test_worker_setup();
     start(Tables::default(), crate::Inputs::default());
     let span = fennec_syntax::Span::default();
-    let listened = crate::stdlib::net::real_net("_listen", &[Value::Int(0)], None, span).unwrap();
+    let listened =
+        crate::stdlib::net::real_net("_listen", &[Value::Int(0), Value::str("127.0.0.1")], None, span)
+            .unwrap();
     let Value::Ok(server) = listened else { panic!("not listening: {listened:?}") };
     let Value::Instance(instance) = server.as_ref() else { panic!("no server") };
     let (Some(Value::Int(port)), Some(Value::Int(server))) =
@@ -1390,6 +1396,33 @@ fn a_message_counts_its_bytes_from_its_first_and_a_write_starts_the_count_again(
     assert_eq!(conn.arrived.load(Ordering::Relaxed), 6);
 }
 
+/// A write starts the count again when bytes of the next message came with the last one's and
+/// are read ahead too: a wait for the rest of it is ranked by what's come since, from the write,
+/// not by the last message's count and as arriving since the last one began. It used to keep both
+/// until the next read.
+#[test]
+fn a_write_starts_the_count_again_with_the_next_message_read_ahead() {
+    let (listener, address) = listener();
+    let mut client = std::net::TcpStream::connect(address).unwrap();
+    let conn = Conn::new(accepted(&listener));
+    let wait = Some(Duration::from_secs(10));
+    client.write_all(b"a longer first line\r\nne").unwrap();
+    // All of it has come, so the read of the first line reads the next one's start too.
+    let started = std::time::Instant::now();
+    let mut came = [0_u8; 32];
+    while !matches!(super::locked(&conn.stream).peek(&mut came), Ok(read) if read == 23) {
+        assert!(started.elapsed() < Duration::from_secs(60), "what the client sent never came");
+        std::thread::yield_now();
+    }
+    assert_eq!(conn.read_line_crlf(wait, true), Ok(Some(b"a longer first line".to_vec())));
+    assert_eq!(*super::locked(&conn.ahead), b"ne");
+    assert_eq!(conn.arrived.load(Ordering::Relaxed), 23);
+    let wrote = std::time::Instant::now();
+    conn.write(b"ok\r\n").unwrap();
+    assert_eq!(conn.arrived.load(Ordering::Relaxed), 0);
+    assert!(*super::locked(&conn.began) >= wrote, "the next message counts as begun before the write");
+}
+
 /// A write to a client that never reads gives up once its `timeout=` passes, rather than hold its
 /// round forever.
 #[test]
@@ -1403,6 +1436,64 @@ fn a_write_nobody_reads_times_out() {
     assert!(matches!(wrote, Err(Failure::TimedOut(_))), "{wrote:?}");
     assert!(started.elapsed() < Duration::from_secs(20));
     drop(client);
+}
+
+/// Answers waiting on clients that don't read hold no more than `MOST_ANSWERS_HELD` together: past
+/// it, the write that's waited longest is ended, as closed, long before its timeout, and the rest
+/// wait on (#2999).
+#[test]
+fn answers_waiting_on_clients_that_dont_read_past_their_room_end_the_longest_waiting() {
+    const ANSWER: usize = 64 << 20;
+    // One more than the room holds.
+    let clients = super::MOST_ANSWERS_HELD / ANSWER + 1;
+    for workers in [1, 2] {
+        let writing = Arc::new(AtomicUsize::new(0));
+        let ended: Arc<std::sync::Mutex<Vec<(usize, String)>>> = Arc::default();
+        let (writing_here, ended_here) = (writing.clone(), ended.clone());
+        let answers: Handler = Arc::new(move |conn: Conn| {
+            let Ok(Some(line)) = conn.read_line(Some(Duration::from_secs(10))) else { return 1 };
+            let client: usize = String::from_utf8_lossy(&line).parse().unwrap_or(usize::MAX);
+            let answer = vec![b'x'; ANSWER];
+            writing_here.fetch_add(1, Ordering::SeqCst);
+            let wrote = conn.write_within(&answer, Some(Duration::from_secs(60)));
+            super::locked(&ended_here).push((client, format!("{wrote:?}")));
+            0
+        });
+        let in_clients = (writing.clone(), ended.clone());
+        run(workers, &answers, move |address| {
+            let (writing, ended) = in_clients;
+            let mut streams = Vec::new();
+            for client in 0..clients {
+                let mut stream = std::net::TcpStream::connect(address).unwrap();
+                stream.write_all(format!("{client}\n").as_bytes()).unwrap();
+                streams.push(stream);
+                // Each starts writing, and waits on its client, before the next asks.
+                let started = std::time::Instant::now();
+                while writing.load(Ordering::SeqCst) <= client {
+                    assert!(started.elapsed() < Duration::from_secs(20), "client {client} wasn't answered");
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                std::thread::sleep(Duration::from_millis(300));
+            }
+            let started = std::time::Instant::now();
+            while super::locked(&ended).is_empty() && started.elapsed() < Duration::from_secs(20) {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            // Nothing else ends while the rest are within the room.
+            std::thread::sleep(Duration::from_millis(500));
+            let ended_then = super::locked(&ended).clone();
+            drop(streams);
+            if workers == 1 {
+                assert_eq!(ended_then, [(0, "Err(Closed)".to_owned())]);
+            } else {
+                // The longest waiting on the last one's worker, which is one of the others.
+                let one_earlier = matches!(ended_then.as_slice(),
+                    [(client, wrote)] if *client + 1 < clients && wrote == "Err(Closed)");
+                assert!(one_earlier, "on {workers} workers: {ended_then:?}");
+            }
+        });
+        assert_eq!(super::ANSWERS_HELD.load(Ordering::SeqCst), 0, "on {workers} workers");
+    }
 }
 
 /// A connection ended to make room when the process ran out of files reads away what its client
@@ -1569,6 +1660,53 @@ fn two_threads_writing_short_lines_to_one_connection_keep_each_whole() {
         .filter(|line| line.len() != 59 || line.iter().any(|byte| Some(byte) != line.first()))
         .count();
     assert_eq!((wrote, lines.len(), cut), (vec![20_000, 20_000], 40_000, 0));
+}
+
+/// A replayed server's rounds start no more at once than its recording had running, and the next
+/// as one ends: before, every recorded round became a task at once, a million of them for a
+/// recording of a busy day's server (Fable 5.2's replay audit, R3). A recording from before the
+/// most was noted still starts them all at once.
+#[test]
+fn a_replayed_servers_rounds_start_no_more_at_once_than_its_recording_had_running() {
+    static RUNNING: AtomicUsize = AtomicUsize::new(0);
+    static MOST: AtomicUsize = AtomicUsize::new(0);
+    static RAN: AtomicUsize = AtomicUsize::new(0);
+    let round: super::Replayed = Arc::new(|_: i64| {
+        let now = RUNNING.fetch_add(1, Ordering::SeqCst) + 1;
+        MOST.fetch_max(now, Ordering::SeqCst);
+        // Making way for the others, as a round waiting on its connection does.
+        for _ in 0..20 {
+            super::yield_now();
+        }
+        RUNNING.fetch_sub(1, Ordering::SeqCst);
+        RAN.fetch_add(1, Ordering::SeqCst);
+        0
+    });
+    let pool = crate::embed::parallel::with_setup(2, &(Arc::new(|| {}) as Arc<dyn Fn() + Send + Sync>));
+    for (most_open, at_most) in [(Some(3), 3), (None, 300)] {
+        MOST.store(0, Ordering::SeqCst);
+        RAN.store(0, Ordering::SeqCst);
+        let call = crate::replay::task_named("0.7");
+        let served = super::serve_replayed((300, most_open), pool, None, (Arc::clone(&round), &call));
+        assert_eq!((served.connections, RAN.load(Ordering::SeqCst)), (300, 300), "{most_open:?}");
+        let most = MOST.load(Ordering::SeqCst);
+        assert!(most <= at_most, "{most} rounds ran at once, noted {most_open:?}");
+        if most_open.is_none() {
+            assert!(most > 3, "an older recording's rounds didn't all start at once: {most}");
+        }
+    }
+}
+
+/// The most rounds a recording notes it had running at once is rounded up to a power of two, at
+/// least 1024, so two runs serving the same clients note the same.
+#[test]
+fn the_most_rounds_running_at_once_is_noted_rounded_up() {
+    assert_eq!(super::noted_most_open(0), 1024);
+    assert_eq!(super::noted_most_open(3), 1024);
+    assert_eq!(super::noted_most_open(1024), 1024);
+    assert_eq!(super::noted_most_open(1025), 2048);
+    assert_eq!(super::noted_most_open(1 << 62), 1 << 62);
+    assert_eq!(super::noted_most_open(u64::MAX), u64::MAX);
 }
 
 /// However many files the process may open, its servers hold no more than `MOST_CONNECTIONS` at

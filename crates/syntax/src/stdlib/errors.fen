@@ -13,24 +13,26 @@ export error IoError:
     PermissionDenied(path: str, reason: str)
     ## Something is at the path already.
     AlreadyExists(path: str)
-    ## Any other failure, said in words.
+    ## Any other failure, said in words. A call on a path starts them with the path in quotes, as
+    ## `"notes": the disk is full`, so every failure of one names its path.
     Other(reason: str)
 
-    ## What went wrong, in words, with the path it was at.
+    ## What went wrong, in words, with the path it was at in quotes, as plain text for whoever
+    ## reads it: `nothing is at "nowhere.txt"`.
     ##
     ## ```fennec
     ## said = fs.read_text("nowhere.txt") except why:
     ##     why.message()
-    ## assert said == "nothing is at `nowhere.txt`"
+    ## assert said == "nothing is at \"nowhere.txt\""
     ## ```
     def message(self) -> str:
         return match self:
             case .NotFound(path):
-                f"nothing is at `{path}`" if path != "" else "nothing is there"
+                f"nothing is at \"{path}\"" if path != "" else "nothing is there"
             case .PermissionDenied(path, reason):
-                f"`{path}`: {reason}" if path != "" else reason
+                f"\"{path}\": {reason}" if path != "" else reason
             case .AlreadyExists(path):
-                f"something is at `{path}` already" if path != "" else "something is there already"
+                f"something is at \"{path}\" already" if path != "" else "something is there already"
             case .Other(reason):
                 reason
 

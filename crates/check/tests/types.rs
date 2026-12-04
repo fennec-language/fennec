@@ -149,6 +149,24 @@ fn sized_integers_convert_when_written_out() {
     );
 }
 
+/// `f32(x)` of a float written out past an `f32`'s largest is an error, as `u8(300)` is, where one
+/// a little past the largest that rounds back to it isn't, written in the call or for an `f32`.
+#[test]
+fn an_f32_of_a_float_written_out_too_big_is_an_error() {
+    let program = "
+        def sizes(stdout: Stdout, wide: float):
+            edge: f32 = 3.4028235e38
+            stdout.print(f32(wide), f32(3.4028235e38), f32(-3.4028235e38), edge)
+            stdout.print(f32(1e39), f32(-3.5e38))
+    ";
+    assert_eq!(problems(program), ["1e39 doesn't fit in f32 @ 1e39", "-3.5e38 doesn't fit in f32 @ -3.5e38"]);
+    let helps = helps("def f(stdout: Stdout):\n    stdout.print(f32(1e39))\n");
+    assert_eq!(
+        helps,
+        ["an f32 holds -3.4028235e+38 to 3.4028235e+38: write one in that range, or use `float`"]
+    );
+}
+
 /// `i64(x)` and `f64(x)` are `int(x)` and `float(x)`, by the names of their sizes, as language.md
 /// writes widening (#2307): the same conversions, and the same mistakes.
 #[test]
@@ -243,6 +261,54 @@ fn literals_take_the_size_they_go_into() {
             "1000000000000000000000000000000000000000 is too big for an f32 @ 1e39",
             "`whole` should be an f32, but this is an int @ 1",
             "70000 doesn't fit in u16 @ 70000",
+        ]
+    );
+}
+
+/// Numbers written out and joined by arithmetic take the size they go into, as one alone does:
+/// `16.0 / 9.0` where an `f32` goes is worked out in `f32`, wherever it goes and however deep, on a
+/// type's own operator's right, beside a sized number in `min` and `max` and after `else`, and
+/// each number is checked to fit, beside a sized number too. A sum mixing a float with a whole
+/// number is refused as before, and one with a name in it takes its size from the name.
+#[test]
+fn sums_of_literals_take_the_size_they_go_into() {
+    let program = "
+        def scaled(by: f32) -> f32:
+            return by * (1.0 + 0.5)
+
+        def main(stdout: Stdout):
+            aspect: f32 = 16.0 / 9.0
+            back: f32 = -(1.5 + 2.0) * 2.0
+            mut level: u8 = 200 + 55
+            level -= 2 * 3
+            low: i8 = -(64 // 2) - 1
+            stdout.print(aspect, back, level, low, scaled(2.0 ** 3.0 - 1.0), aspect * (1.0 / 3.0))
+            sized: list[f32] = [16.0 / 9.0, 0.5 - 0.25]
+            stdout.print(sized)
+
+        struct Velocity:
+            x: f32 = 0.0
+
+            def *(self, scale: f32) -> Velocity:
+                return Velocity(x=self.x * scale)
+
+        def beside(stdout: Stdout, speed: f32, found: f32?):
+            fast = Velocity(x=1.5) * (1.0 / 3.0)
+            picked: f32 = found else 16.0 / 9.0
+            stdout.print(fast.x, max(speed, 1.0 / 3.0), min(-(0.5 + 0.25), speed), picked)
+
+        def refused(stdout: Stdout):
+            mixed: f32 = 16.0 / 9
+            huge: f32 = 1e39 * 2.0
+            over: u8 = 256 - 1
+            stdout.print(mixed, huge, over)
+    ";
+    assert_eq!(
+        problems(program),
+        [
+            "can't mix int and float in `/` @ 16.0 / 9",
+            "1000000000000000000000000000000000000000 is too big for an f32 @ 1e39",
+            "256 doesn't fit in u8 @ 256",
         ]
     );
 }

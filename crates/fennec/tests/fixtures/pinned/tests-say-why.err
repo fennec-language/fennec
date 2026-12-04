@@ -5,16 +5,20 @@ error: this assertion failed
    |            ^^^^^^^^^^^^^^
    |
    = help: the left side is 6 and the right side is 4
+   = in `test "a comparison"`
 error: this assertion failed
   --> <dir>/game.fen:17:12
    |
 17 |     assert ready
    |            ^^^^^
+   |
+   = in `test "a plain condition"`
 error: the test failed with Broke(why="empty")
  --> <dir>/game.fen:9:9
   |
 9 |         fail Broke(why="empty")
   |         ^^^^^^^^^^^^^^^^^^^^^^^
+  |
   = in `parse`
   = called from `test "a failure passed up"` at <dir>/game.fen:20:12
 error: index 3 is out of range for length 2
@@ -22,6 +26,8 @@ error: index 3 is out of range for length 2
    |
 24 |     assert items[double(1)] == 1
    |            ^^^^^^^^^^^^^^^^
+   |
+   = in `test "out of range"`
 error: this assertion failed
   --> <dir>/game.fen:28:12
    |
@@ -29,3 +35,4 @@ error: this assertion failed
    |            ^^^^^^^^^^^^^^^^^
    |
    = help: the left side is None and the right side is None
+   = in `test "is none"`

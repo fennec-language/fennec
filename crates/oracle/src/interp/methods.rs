@@ -199,17 +199,15 @@ impl Interp {
                     None => crash("can't pop from an empty Buffer", span),
                 },
                 ("remove", [Value::Int(at)]) => position(*at, items.len(), span).map(|at| items.remove(at)),
-                ("insert", [Value::Int(at), item]) => {
-                    match usize::try_from(*at).ok().filter(|at| *at <= items.len()) {
-                        Some(at) => {
-                            items.insert(at, std::mem::replace(item, Value::Unit));
-                            Ok(Value::Unit)
-                        }
-                        None => {
-                            crash(format!("can't insert at {at} in a Buffer of length {}", items.len()), span)
-                        }
+                ("insert", [Value::Int(at), item]) => match inserting_at(*at, items.len()) {
+                    Some(at) => {
+                        items.insert(at, std::mem::replace(item, Value::Unit));
+                        Ok(Value::Unit)
                     }
-                }
+                    None => {
+                        crash(format!("can't insert at {at} in a Buffer of length {}", items.len()), span)
+                    }
+                },
                 ("extend", [Value::List(more)]) => {
                     items.append(more);
                     Ok(Value::Unit)
@@ -552,6 +550,33 @@ fn titled(text: &str) -> String {
     out
 }
 
+/// `isalpha` or `isalnum`: whether `text` is one or more characters in Unicode's letter
+/// categories, or its letter and number categories. Here there are no category tables, only
+/// Rust's wider properties: Unicode's `Alphabetic` holds for every letter and for some characters
+/// that aren't, as a vowel sign, and `Numeric` the same for numbers. So a character outside ASCII
+/// those don't hold for makes the answer no, and one they hold for can't be judged here.
+fn every_in_category(
+    text: &str,
+    name: &str,
+    ascii: fn(&char) -> bool,
+    wider: fn(char) -> bool,
+) -> Run<Value> {
+    let mut unsure = false;
+    for c in text.chars() {
+        let held = if c.is_ascii() { ascii(&c) } else { wider(c) };
+        if !held {
+            return Ok(Value::Bool(false));
+        }
+        unsure |= !c.is_ascii();
+    }
+    if unsure {
+        return unsupported(format!(
+            "`{name}` of a character outside ASCII, which takes Unicode's categories"
+        ));
+    }
+    Ok(Value::Bool(!text.is_empty()))
+}
+
 #[expect(clippy::too_many_lines, reason = "one arm for each of str's methods")]
 fn str_method(text: &str, name: &str, args: &[Value], named: &[(String, Value)], span: Span) -> Run<Value> {
     let fill = match named {
@@ -639,6 +664,16 @@ fn str_method(text: &str, name: &str, args: &[Value], named: &[(String, Value)],
         ("startswith", 1) => Value::Bool(text.starts_with(string(args.first())?.as_str())),
         ("endswith", 1) => Value::Bool(text.ends_with(string(args.first())?.as_str())),
         ("isdigit", 0) => Value::Bool(!text.is_empty() && text.chars().all(|c| c.is_ascii_digit())),
+        ("isalpha", 0) => every_in_category(text, "isalpha", char::is_ascii_alphabetic, char::is_alphabetic)?,
+        ("isalnum", 0) => {
+            every_in_category(text, "isalnum", char::is_ascii_alphanumeric, char::is_alphanumeric)?
+        }
+        // Python's white space is Unicode's, and the control characters 28 to 31 besides.
+        ("isspace", 0) => Value::Bool(
+            !text.is_empty() && text.chars().all(|c| c.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&c)),
+        ),
+        ("isupper", 0) => Value::Bool(text == text.to_uppercase() && text != text.to_lowercase()),
+        ("islower", 0) => Value::Bool(text == text.to_lowercase() && text != text.to_uppercase()),
         ("lines", 0) => {
             let parts: Vec<&str> = text.split('\n').collect();
             let last = parts.len().saturating_sub(1);
@@ -868,6 +903,14 @@ fn changed_in_place(
     }
 }
 
+/// Where `insert` puts an item asked for at `at` in something `len` long, counting from the end when
+/// it's negative, as `position` does: `-1` goes before the last item. `None` before the front or
+/// past the end.
+fn inserting_at(at: i64, len: usize) -> Option<usize> {
+    let place = if at < 0 { as_int(len).checked_add(at)? } else { at };
+    usize::try_from(place).ok().filter(|place| *place <= len)
+}
+
 fn list_change(items: &mut Vec<Value>, name: &str, args: &mut Vec<Value>, span: Span) -> Option<Run<Value>> {
     let grown = |items: &Vec<Value>| -> Run<Value> {
         if items.len() > MOST_ITEMS { past_budget("ran too long: a list too long") } else { Ok(Value::Unit) }
@@ -881,8 +924,7 @@ fn list_change(items: &mut Vec<Value>, name: &str, args: &mut Vec<Value>, span: 
         // apart from the list being empty.
         ("pop", []) => Ok(Value::found_or_none(items.pop())),
         ("pop", [Value::Int(at)]) => position(*at, items.len(), span).map(|at| items.remove(at)),
-        ("insert", [Value::Int(at), item]) => match usize::try_from(*at).ok().filter(|at| *at <= items.len())
-        {
+        ("insert", [Value::Int(at), item]) => match inserting_at(*at, items.len()) {
             Some(at) => {
                 items.insert(at, std::mem::replace(item, Value::Unit));
                 grown(items)

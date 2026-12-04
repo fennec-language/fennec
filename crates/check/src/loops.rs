@@ -88,6 +88,26 @@ fn looped_over(iter: &Expr) -> Vec<(Place, &Expr)> {
     }
 }
 
+/// `for key, ref value in d.items():` for a loop over `held`, a dict or a `Table`, that changes
+/// one of its values, with the loop's own names where they say which is which: one over its keys,
+/// or `held` itself, names the key; one over its values names the value.
+fn keyed_loop(names: &[String], iter: &Expr, held: &Expr) -> String {
+    let called = match &iter.kind {
+        ExprKind::Call { callee, .. } => match &callee.kind {
+            ExprKind::Attr { name, .. } => Some(name.as_str()),
+            _ => None,
+        },
+        _ => None,
+    };
+    let (key, value) = match (called, names) {
+        (Some("items"), [key, value]) => (Some(key.as_str()), Some(value.as_str())),
+        (Some("values"), [value]) => (None, Some(value.as_str())),
+        (Some("keys") | None, [key]) => (Some(key.as_str()), None),
+        _ => (None, None),
+    };
+    crate::stmt::items_loop(key, value, held)
+}
+
 /// The help for a loop that changes what it walks, its size or its keys: loop over a copy, with
 /// the change that makes one, `list(...)` around what's looped over.
 fn loop_over_a_copy(found: Diagnostic, names: &[String], iter: &Expr) -> Diagnostic {
@@ -152,6 +172,7 @@ pub(crate) fn check_function(
     loops.loops_in(&def.body, checker.typed.get(key));
     loops.local_refs_in(&def.body, checker.typed.get(key));
     loops.nested_reads_in(&def.body, checker.typed.get(key));
+    loops.ref_cases_in(&def.body, checker.typed.get(key));
     loops.arguments_changing_their_call(&def.body, checker.typed.get(key));
     loops.generators_in(&def.body, checker.typed.get(key));
     loops.problems
@@ -174,10 +195,18 @@ impl Loops<'_, '_> {
                         // or a dict's new key, `for ref` can't make: a copy is looped over instead.
                         // A `for mut` over a copy would write to the copy.
                         let to_an_item = changed.steps.len() > looped.steps.len();
+                        // A dict's values, or a `Table`'s, have no indexes: `.items()` changes each.
+                        let by_key = body
+                            .and_then(|body| body.expr(written.span))
+                            .is_some_and(|ty| matches!(ty, Type::Dict(..) | Type::Table(_)));
                         self.problems.push(match (*is_mut, to_an_item) {
                             (true, _) => found.with_help(
                                 "loop over indexes, or collect the changes and make them after the loop",
                             ),
+                            (false, true) if by_key => found.with_help(format!(
+                                "change each value where it is with `{}`",
+                                keyed_loop(names, iter, written)
+                            )),
                             (false, true) => found.with_help("use `for ref`, or loop over indexes"),
                             (false, false) => loop_over_a_copy(found, names, iter),
                         });
@@ -205,7 +234,11 @@ impl Loops<'_, '_> {
                 let shown = place_text(held);
                 let mut refs = Vec::new();
                 refs_in(alive, &mut refs);
-                for (changed, span) in self.changes_in(alive, body) {
+                // Giving the name it's in a new value changes the place too: the `ref` would
+                // write into the new value (fennec#2828).
+                let mut changes = self.changes_in(alive, body);
+                given_new_values(alive, &mut changes);
+                for (changed, span) in changes {
                     if !changed.overlaps(&named) {
                         continue;
                     }
@@ -257,6 +290,37 @@ impl Loops<'_, '_> {
             let inner = blocks(stmt).into_iter().chain(exprs(stmt).into_iter().flat_map(arm_bodies));
             for block in inner.collect::<Vec<_>>() {
                 self.nested_reads_in(block, body);
+            }
+        }
+    }
+
+    /// Reports each change, inside a `ref` case, to what its `match` is over, made another way
+    /// than through the case's names, as a `for ref` body's is (fennec#2828). The case is put
+    /// back where it matched as its body ends, so the change would be lost, or the place gone.
+    fn ref_cases_in(&mut self, stmts: &[Stmt], body: Option<&Body>) {
+        for stmt in stmts {
+            if let StmtKind::Expr(Expr { kind: ExprKind::Match { subject, arms }, .. }) = &stmt.kind
+                && let Some(matched) = place(subject)
+            {
+                for arm in arms.iter().filter(|arm| arm.pattern.holds_ref()) {
+                    let mut changes = self.changes_in(&arm.body, body);
+                    given_new_values(&arm.body, &mut changes);
+                    let shown = place_text(subject);
+                    for (_, span) in changes.iter().filter(|(changed, _)| changed.overlaps(&matched)) {
+                        let message = format!(
+                            "you can't change `{}` while a `ref` case changes `{shown}`",
+                            matched.root
+                        );
+                        self.problems.push(
+                            Diagnostic::new(message, *span)
+                                .with_help("change it through the case's names, or after the `match`"),
+                        );
+                    }
+                }
+            }
+            let inner = blocks(stmt).into_iter().chain(exprs(stmt).into_iter().flat_map(arm_bodies));
+            for block in inner.collect::<Vec<_>>() {
+                self.ref_cases_in(block, body);
             }
         }
     }

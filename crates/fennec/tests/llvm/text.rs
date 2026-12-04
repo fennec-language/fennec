@@ -7,9 +7,9 @@ use crate::executables::{FENNEC_DEADLINE, Within};
 
 use super::common::{
     apart_from, both_built, both_built_unpinned, count, counts_of, fennec, fennec_literal, folder,
-    not_native_yet, outcome, pinned_outcome_of, printed_and_counts, printed_by, prints_in_both_builds,
-    prints_with_nothing_left, ready, same_as_expected_in_both_builds, same_as_pinned,
-    same_in_place_and_boxed,
+    not_native_yet, outcome, pinned_outcome_of, printed_and_counts, printed_by,
+    prints_built_checking_proofs_too, prints_in_both_builds, prints_with_nothing_left, ready,
+    same_as_expected_in_both_builds, same_as_pinned, same_in_place_and_boxed,
 };
 
 /// `stdout.write` shows what `print` shows, with no newline, in compiled code.
@@ -125,8 +125,7 @@ def main(stdout: Stdout):
 }
 
 /// `str` of what's text already. The linter takes these out of the examples, since they change
-/// nothing, so it's here they're run. This backend doesn't take `int`, or `float` of a float,
-/// yet, so `cli.rs` runs those on the other engines.
+/// nothing, so it's here they're run.
 #[test]
 fn str_of_text_matches_what_was_pinned() -> std::io::Result<()> {
     if !ready() {
@@ -137,6 +136,70 @@ fn str_of_text_matches_what_was_pinned() -> std::io::Result<()> {
         "def main(stdout: Stdout):\n    name = \"fox\"\n    stdout.print(str(name), str(\"\"))\n",
     )
 }
+
+/// An optional text and an optional list written in an f-string and by `str()`, each holding
+/// something and each `None`, and `min` and `max` of `u64`s past the largest int, two, three and a
+/// list given. Each checked and stopped the build: "it formats a `MaybeText`", "it calls `max` on a
+/// `U64`" (#2824). It prints what the reference evaluator prints, in a dev build, a release one and
+/// one checking proofs, with nothing left.
+#[test]
+fn an_optional_is_written_as_none_or_what_it_holds_and_u64s_order_unsigned() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let (name, source) = (
+        "optionals_shown_and_u64s_ordered",
+        include_str!("../fixtures/optionals_shown_and_u64s_ordered.fen"),
+    );
+    prints_built_checking_proofs_too(
+        name,
+        source,
+        include_str!("../fixtures/optionals_shown_and_u64s_ordered.out"),
+    )?;
+    assert!(counts_of(name, source)?.ends_with(" live 0"), "{name}");
+    Ok(())
+}
+
+/// An optional union, as a `(Circle | str)?`, is written in an f-string and by `str()` as `print`
+/// writes it: what it holds, a string with no quotes, or `None`. It was written with its string in
+/// quotes, `"text"`, as inside a list, where `print` and the reference evaluator gave `text`
+/// (#2833). An optional enum and an optional struct are written the same, held or not. It prints
+/// what the reference evaluator prints, in a dev build, a release one and one checking proofs, with
+/// nothing left.
+#[test]
+fn an_optional_union_is_written_as_what_it_holds_with_its_string_in_no_quotes() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let (name, source) = ("optional_union_shown", OPTIONAL_UNION_SHOWN);
+    prints_built_checking_proofs_too(name, source, OPTIONAL_UNION_SHOWN_PRINTS)?;
+    assert!(counts_of(name, source)?.ends_with(" live 0"), "{name}");
+    Ok(())
+}
+
+const OPTIONAL_UNION_SHOWN: &str = r#"struct Circle:
+    radius: float
+
+enum Light:
+    Red
+    Green
+
+def picked(names: list[Circle | str], at: int) -> (Circle | str)?:
+    return names.get(at)
+
+def main(stdout: Stdout):
+    names: list[Circle | str] = [Circle(radius=1.0), "text"]
+    for at in [1, 0, 5]:
+        found = picked(names, at)
+        stdout.print(found, f"{found}", str(found))
+    lights = [Light.Green]
+    circles = [Circle(radius=3.0)]
+    stdout.print(f"{lights.get(0)} {lights.get(3)} {circles.get(0)} {circles.get(2)}")
+"#;
+
+const OPTIONAL_UNION_SHOWN_PRINTS: &str = "text text text\nCircle(radius=1.0) Circle(radius=1.0) \
+                                            Circle(radius=1.0)\nNone None None\nLight.Green None \
+                                            Circle(radius=3.0) None\n";
 
 /// A text growing in a field: short then long, from each kind of text, and with a copy held
 /// elsewhere that has to keep what it had.

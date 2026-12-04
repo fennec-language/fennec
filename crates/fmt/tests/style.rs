@@ -403,3 +403,18 @@ fn a_long_except_moves_its_value_under_it_and_an_empty_bracket_never_breaks() {
     let fits = "def read(fs: Fs) -> str:\n    return fs.read_text(\"notes.txt\") except .NotFound(): \"\"\n";
     check(fits, fits);
 }
+
+/// Only a declaration with a body gets a blank line each side at the top level. A typed constant
+/// has a `:` too, and was set apart from the constants around it, so a group of them couldn't be
+/// kept together (#3003).
+#[test]
+fn typed_constants_stay_with_the_constants_around_them() {
+    check(
+        "READY = True\nNAME = \"fennec\"\nTYPED: float = 1.5\nWORDS = [\"a\", \"b\"]\n\ndef main(stdout: Stdout):\n    stdout.print(NAME)\n",
+        "READY = True\nNAME = \"fennec\"\nTYPED: float = 1.5\nWORDS = [\"a\", \"b\"]\n\ndef main(stdout: Stdout):\n    stdout.print(NAME)\n",
+    );
+    check(
+        "LIMIT: int = 3\nexport struct Point:\n    x = 0\nSCALE: float = 2.0\n",
+        "LIMIT: int = 3\n\nexport struct Point:\n    x = 0\n\nSCALE: float = 2.0\n",
+    );
+}

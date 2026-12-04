@@ -34,6 +34,10 @@ export def loads[T: Deserializable](text: str) -> T fails ParseError
 ## How deeply arrays and inline tables may nest, so bad input can't overflow the stack.
 TOML_MOST_DEEP = 500
 
+## The least float that rounds to an infinite `f32`, 2**128 - 2**103: halfway between an `f32`'s
+## largest and 2**128. `f32(x)` of a finite float this big or bigger stops the program.
+PAST_F32 = 3.4028235677973366e38
+
 ## A value of a TOML document.
 enum TomlValue:
     Text(text: str)
@@ -920,16 +924,15 @@ struct TomlReader:
         # own shortest text, as TOML writes it, reads back as the same `f32`.
         match self._here:
             case .Float(x):
-                narrow = f32(x)
-                # A number too big for an f32 would come out as infinity, which isn't what it said.
-                # TOML's own `inf` and `nan` are what they say.
-                if narrow - narrow != 0.0 and x - x == 0.0:
+                # A finite number too big for an f32 isn't one, and would stop the program. TOML's
+                # own `inf` and `nan` are what they say.
+                if x - x == 0.0 and (x >= PAST_F32 or x <= -PAST_F32):
                     fail ParseError(
                         message=f"{self._where()} is too big for an f32",
                         line=0,
                         column=0,
                     )
-                return narrow
+                return f32(x)
             case .Int(n):
                 return f32(n)
             case _:
@@ -1227,6 +1230,11 @@ struct TomlWriter:
     _optional = False
     ## The items of each tuple being written, innermost last.
     _tuples = list[list[TomlValue]]()
+    ## Whether what's being written is a field's whole value, which may be `None`: its key is then
+    ## left out, as `toml.loads` reads a missing key as `None`.
+    _field_value = False
+    ## Whether the field just written was `None`, so its key is left out.
+    _left_out = False
 
     def int(ref self, value: int):
         self._done = .Int(n=value)
@@ -1259,13 +1267,20 @@ struct TomlWriter:
         self._done = .Text(text=base64.encode(value))
 
     def none(ref self):
-        assert False
+        # The checker lets a `None` through only as a field's value, so this is a field's.
+        if not self._field_value:
+            stop(
+                "TOML has no None, so it can write one only as a field's value, by leaving its key out",
+            )
+        self._field_value = False
+        self._left_out = True
 
     def value[T: Serializable](ref self, x: T):
         x.serialize(ref self)
 
     def sequence[T: Serializable](ref self, items: list[T]):
         self._optional = False
+        self._field_value = False
         mut built = list[TomlValue]()
         for item in items:
             item.serialize(ref self)
@@ -1273,6 +1288,7 @@ struct TomlWriter:
         self._done = .List(items=built)
 
     def map[K: Serializable, V: Serializable](ref self, pairs: list[(K, V)]):
+        self._field_value = False
         mut table = TomlTable()
         for key, value in pairs:
             key.serialize(ref self)
@@ -1283,11 +1299,17 @@ struct TomlWriter:
 
     def record(ref self, name: str, count: int):
         self._optional = False
+        self._field_value = False
         self._tables.append(TomlTable())
         self._wraps.append("")
 
     def field[T: Serializable](ref self, name: str, x: T):
+        self._field_value = True
         x.serialize(ref self)
+        self._field_value = False
+        if self._left_out:
+            self._left_out = False
+            return
         self._tables[len(self._tables) - 1].add(name, self._done)
 
     def renamed[T: Serializable](ref self, name: str, x: T):
@@ -1295,6 +1317,7 @@ struct TomlWriter:
 
     def items(ref self, name: str, count: int):
         self._optional = False
+        self._field_value = False
         self._tuples.append(list[TomlValue]())
 
     def item[T: Serializable](ref self, x: T):
@@ -1324,11 +1347,13 @@ struct TomlWriter:
         self._done = .Text(text=case_name)
 
     def case_record(ref self, name: str, case_name: str, at: int, count: int):
+        self._field_value = False
         self._tables.append(TomlTable())
         self._wraps.append(case_name)
 
     def member(ref self, name: str, at: int):
         self._optional = False
+        self._field_value = False
         self._members.append(name)
 
     def end_member(ref self):
@@ -1369,6 +1394,7 @@ struct TomlWriter:
 
     def some[T: Serializable](ref self, x: T):
         self._optional = True
+        self._field_value = False
         x.serialize(ref self)
         self._optional = False
 

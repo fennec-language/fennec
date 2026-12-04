@@ -1,0 +1,31 @@
+# An optional text and an optional list written in an f-string and by `str()`, each holding
+# something and each `None`; and `min` and `max` of `u64`s past the largest int, two given, three
+# given and a list. Each checked and stopped the build: "it formats a MaybeText", and "it calls `max`
+# on a U64" (#2824).
+def looked(names: dict[str, str], key: str) -> str?:
+    return names.get(key)
+
+def listed(rows: dict[str, list[int]], key: str) -> list[int]?:
+    return rows.get(key)
+
+def shown(stdout: Stdout):
+    names = {"home": "a home long enough to need a block of its own", "short": "hi"}
+    rows = {"some": [1, 2, 3]}
+    home = looked(names, key="home")
+    short = looked(names, key="short")
+    missing = looked(names, key="nowhere")
+    stdout.print(f"home is {home}, short is {short}, missing is {missing}")
+    stdout.print(str(home), str(missing), str(short))
+    got = listed(rows, key="some")
+    none = listed(rows, key="none")
+    stdout.print(f"rows {got} and {none}", str(got), str(none))
+
+def ordered(stdout: Stdout, args: Args):
+    big = u64(9_000_000_000_000_000_000) * u64(2) + u64(len(args))
+    small = u64(3)
+    stdout.print(min(big, small), max(big, small), min(small, big), max(small, big))
+    stdout.print(min(big, small, u64(7)), max([small, big, u64(9)]), min([big, small]))
+
+def main(stdout: Stdout, args: Args):
+    shown(stdout)
+    ordered(stdout, args=args)

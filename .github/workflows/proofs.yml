@@ -90,7 +90,9 @@ jobs:
           exit "$status"
       # The builds are held to the oracle only on the random programs it runs, and it refuses the
       # rest without a word: the report says how many of the night's first 200 it ran, and why it
-      # refused the others.
+      # refused the others. A form of program that only refused programs used fails it, as nothing
+      # held what that form's programs print to the oracle: the newest forms are the likeliest to be
+      # both wrong and refused.
       - name: Count the random programs the oracle runs
         id: oracle_share
         if: always()
@@ -152,9 +154,9 @@ jobs:
         id: timing
         if: always()
         # An exact filter that a rename leaves matching nothing runs no test and passes, so it's
-        # held to the one test it names.
+        # held to the two tests it names: a big program of short lines, and one very long line.
         run: |
-          cargo test --release --locked -p fennec-fmt --test fmt -- --ignored --exact examples::formats_a_big_program_in_time_in_proportion | tee timing.txt
+          cargo test --release --locked -p fennec-fmt --test fmt -- --ignored --exact examples::formats_a_big_program_in_time_in_proportion examples::formats_a_long_list_in_time_in_proportion | tee timing.txt
           .github/scripts/floor.sh --tests proofs/timing timing.txt
       - name: Run every test
         id: tests
@@ -280,6 +282,61 @@ jobs:
             echo "A program stopping with \"proof broken\" means the compiler left out a check that could fail. One printing otherwise with facts stripped means a fact handed to LLVM is wrong. One printing otherwise with another seed, thread count or load, or when replayed, isn't deterministic. A line of the heap audit's names a block whose count of owners differs from the holders found for it, or that nothing leads to any more. What fuzzing found and the tests' output are in the run's artifact."
           } > issue.md
           gh issue create --title "$title" --body-file issue.md --label "bug" --label "priority: now" --repo "$GITHUB_REPOSITORY"
+
+  # The tests' fixtures and the programs written inside the tests, each held to the oracle as CI
+  # holds the examples: see `oracle-programs.sh`. They're otherwise held only to outputs pinned
+  # from the compiled program, so a wrong answer both sides share passes them. A difference no list
+  # explains fails it, as does the oracle stopping, and the number compared is held to a floor. Its
+  # own job, as the proofs job's steps take most of its five hours.
+  oracle-programs:
+    name: The tests' programs against the oracle
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    permissions:
+      contents: read
+      issues: write
+    env:
+      FLOORS_SEEN: ${{ github.workspace }}/floors-seen.txt
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Build fennec, its runtime libraries and the oracle
+        run: |
+          cargo build --release --locked -p fennec -p fennec-runtime -p fennec-oracle
+          cargo build --release --locked -p fennec-runtime --features threads --target-dir target/threads
+          cp target/threads/release/libfennec_runtime.a target/release/libfennec_runtime_threads.a
+      - name: Compare each fixture and each program inside the tests with the oracle
+        env:
+          ORACLE_JOBS: "2"
+        run: .github/scripts/oracle-programs.sh target/release/fennec target/release/fennec-oracle oracle-programs | tee oracle-programs.txt
+      - name: Keep what was compared
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: oracle-programs
+          retention-days: 7
+          path: |
+            oracle-programs/oracle-programs.md
+            oracle-programs/verdicts.txt
+            oracle-programs/said
+          if-no-files-found: ignore
+      - name: File an issue
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          {
+            echo "A fixture or a program inside the tests, compiled, differs from the oracle, or the oracle stopped on one, in the nightly run."
+            echo
+            echo '```'
+            grep "::error::" oracle-programs.txt | head -100 || true
+            echo '```'
+            echo
+            echo "A difference is a bug in the compiler or in the oracle, unless it's the program's point, which \`.github/scripts/oracle-differs.txt\` then says. What compare said for each is in the run's \`oracle-programs\` artifact."
+          } > issue.md
+          gh issue create --title "The tests' programs differ from the oracle in the nightly run" --body-file issue.md --label "bug" --label "priority: now" --repo "$GITHUB_REPOSITORY"
 
   # Every program that uses threads, launches tasks, or shares state, and the real programs, under
   # ThreadSanitizer, as CI's job runs them: see `tsan-programs.sh`. A report fails it, and the issue

@@ -377,7 +377,9 @@ fn the_last_copy_of_a_kept_listener_lets_it_go_on_whatever_thread() {
     for other in others {
         other.join().unwrap();
     }
-    assert!(!is_handle(address));
+    // The listener closed to it is what says the last copy let it go. Whether `address` is a
+    // handle can't: its block is freed with its slot, and a test running beside this one may make
+    // a new `shared` value there.
     assert_eq!(receive(listener).0, 1, "let go of, so closed to it");
     channel_free(channel);
     finish();

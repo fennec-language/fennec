@@ -8,7 +8,7 @@ enum Tile:
 ## How many steps it takes to reach each cell from `start`, going round walls. Cells it
 ## can't reach are -1.
 def distances(map: Grid[Tile], start: (int, int)) -> Grid[int]:
-    mut steps = Grid.filled(width=map.width, height=map.height, value=-1)
+    mut steps = Grid.filled(width=map.width(), height=map.height(), value=-1)
     steps[start] = 0
     mut waiting = Deque.of([start])
     while len(waiting) > 0:
@@ -25,7 +25,7 @@ def drawn(rows: list[str]) -> Grid[Tile]:
 
 test "cells are reached by column and row":
     mut grid = Grid.filled(width=3, height=2, value=0)
-    assert grid.width == 3 and grid.height == 2 and len(grid) == 6
+    assert grid.width() == 3 and grid.height() == 2 and len(grid) == 6
     grid[(2, 1)] = 5
     grid[(0, 0)] += 1
     assert grid[(2, 1)] == 5 and grid[(0, 0)] == 1
@@ -69,8 +69,8 @@ test "finding the way round walls":
 def main(stdout: Stdout):
     map = drawn(["....#...", ".##.#.#.", ".#....#.", "...##..."])
     steps = distances(map, (0, 0))
-    for y in range(map.height):
+    for y in range(map.height()):
         mut line = ""
-        for x in range(map.width):
+        for x in range(map.width()):
             line += "#" if map[(x, y)] == .Wall else f"{steps[(x, y)] % 10}"
         stdout.print(line)

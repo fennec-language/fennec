@@ -1,0 +1,74 @@
+# An optional union a check has narrowed twice, to holding something and then to one member, read
+# as that member; and `+=` on an optional a check has shown holds something, a loop's `ref` item, a
+# local and one that stays `None`. Each checked and didn't build: "it reads (Circle | Square)? as
+# Square", and "it uses `+` in a way that isn't lowered yet" (#2833). And an optional text set anew
+# as a list's item, by a loop's `ref`, and kept in a generator across a `yield`: each was owned
+# once too many when put back where it's held, and was never let go of.
+struct Circle:
+    radius: float
+
+struct Square:
+    side: float
+
+def first_of[T](items: list[T]) -> T?:
+    return items.get(0)
+
+def bump(ref count: int):
+    count += 1
+
+def twice(stdout: Stdout):
+    shapes: list[Circle | Square] = [Square(side=2.0), Circle(radius=1.0)]
+    first = first_of(shapes)
+    if first is not None:
+        if first is Square:
+            stdout.print(first.side)
+        else:
+            stdout.print(first.radius)
+    circles: list[Circle | Square] = [Circle(radius=5.0)]
+    other = first_of(circles)
+    if other is not None:
+        if other is Circle:
+            stdout.print(other.radius)
+    none = first_of(list[Circle | Square]())
+    stdout.print(none is None)
+
+def added_to(stdout: Stdout):
+    mut found: int? = 5
+    if found is not None:
+        bump(ref found)
+    mut names: list[str?] = ["a", None, "c, a text long enough for a block of its own"]
+    for ref name in names:
+        if name is not None:
+            name += "!"
+    mut count: int? = 3
+    if count is not None:
+        count += 4
+    mut total: int? = None
+    if total is not None:
+        total += 1
+    mut text: str? = "joined"
+    if text is not None:
+        text += f", and more than enough to need a block of its own {len(names)}"
+    stdout.print(found, names, count, total, text)
+
+def set_anew(stdout: Stdout):
+    mut names: list[str?] = ["a", None, "c, a text long enough for a block of its own"]
+    for ref name in names:
+        if name is not None:
+            name = name + "?"
+    names[0] = f"set by its place, a text long enough for a block of its own {len(names)}"
+    stdout.print(names)
+
+def walked(names: list[str?]) -> Iterator[str]:
+    for name in names:
+        mut kept: str? = name
+        if kept is not None:
+            kept = kept + ", walked through, long enough for a block of its own"
+            yield kept
+
+def main(stdout: Stdout):
+    twice(stdout)
+    added_to(stdout)
+    set_anew(stdout)
+    for walked_name in walked(["first", None, "third"]):
+        stdout.print(walked_name)

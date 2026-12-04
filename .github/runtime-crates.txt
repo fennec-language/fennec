@@ -16,6 +16,7 @@ libm | float functions with the same bits on every system
 mimalloc | the allocator
 mio | waiting on sockets, for parked tasks and servers
 nix | waking a parked `process.run` when its program ends, through kqueue's process events on macOS (#1837)
+psm | the stack pointer, which every limit on how deep calls go is worked out from: a local's address isn't it under AddressSanitizer
 rusqlite | `std.sqlite`
 rustix | system calls on Unix
 rustls | TLS

@@ -418,7 +418,8 @@ fn built() -> Result<Option<PathBuf>, String> {
     static BUILT: OnceLock<Result<Option<PathBuf>, String>> = OnceLock::new();
     BUILT
         .get_or_init(|| {
-            let ready = fennec_llvm::Tools::find().is_ok()
+            let ready = crate::llvm::coverage_lets_build()
+                && fennec_llvm::Tools::find().is_ok()
                 && crate::executables::runtime_built()
                 && crate::executables::runtime_beside_fennec();
             if !ready {

@@ -159,6 +159,10 @@ pub(crate) fn main_reaches(module: &fennec_syntax::Module) -> fennec_syntax::Mod
 /// Whether `--cpu baseline` asked for code any machine of its architecture runs.
 pub(crate) static BASELINE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// Whether `--symbols` asked a release build to keep its symbols, for a profiler or a debugger to
+/// name its functions with.
+pub(crate) static SYMBOLS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// What the daemon's last build loaded, for its next build to use again: each file's parse, and
 /// its rewriting of names across files (`fennec_kit::load_keeping`). Only the daemon keeps one,
 /// from when it starts: a command building in its own process loads once.
@@ -483,18 +487,20 @@ fn fennec_owns(path: &Path) -> bool {
 
 /// What a dev build depends on besides the program: which runtime it links, as far as anything
 /// outside the program chooses that, and what each runtime library holds, by the hash of its bytes
-/// (#2593); whether it's linked on its own, what `--cpu` asked for, and every output switch.
+/// (#2593); whether it's linked on its own, what `--cpu` asked for, whether `--symbols` asked to
+/// keep a release's symbols, and every output switch.
 pub(crate) fn dev_build_settings() -> String {
     let threads = std::env::var_os("FENNEC_THREADS_RUNTIME").map(|on| on.to_string_lossy().into_owned());
     let found = runtime_folder(false).is_ok_and(|folder| folder.join(Runtime::Threads.library()).is_file());
     let baseline = BASELINE.load(std::sync::atomic::Ordering::Relaxed);
+    let symbols = SYMBOLS.load(std::sync::atomic::Ordering::Relaxed);
     let statically = links_statically();
     let holding = |runtime: Runtime| {
         let path = runtime_folder(statically).ok()?.join(runtime.library());
         identity_of(&path).map(|identity| identity.contents)
     };
     format!(
-        "threads={threads:?} found={found} baseline={baseline} static={statically} {} plain={:?} threaded={:?}",
+        "threads={threads:?} found={found} baseline={baseline} symbols={symbols} static={statically} {} plain={:?} threaded={:?}",
         fennec_llvm::output_switches(),
         holding(Runtime::Plain),
         holding(Runtime::Threads)
@@ -663,10 +669,11 @@ fn root_hash(
     let functions: Vec<String> = units.iter().map(|unit| unit.hash.to_hex()).collect();
     let mut hasher = fennec_blake3::Hasher::new_derive_key("fennec build root 2026-11-07");
     let baseline = BASELINE.load(std::sync::atomic::Ordering::Relaxed);
+    let symbols = SYMBOLS.load(std::sync::atomic::Ordering::Relaxed);
     // Every switch that changes what's built, so a program built one way is never handed back for
     // another: the sanitizer, checked proofs and stripped facts.
     let target = format!(
-        "{}\n{}\n{}\n{}\n{release}\n{statically}\n{baseline}\n{}\n{llvm}\n",
+        "{}\n{}\n{}\n{}\n{release}\n{statically}\n{baseline}\nsymbols={symbols}\n{}\n{llvm}\n",
         env!("FENNEC_BUILD"),
         env!("CARGO_PKG_VERSION"),
         std::env::consts::ARCH,
@@ -751,10 +758,14 @@ fn emitted_with(
     let mut routed = reached.clone();
     match fennec_check::route_natively(&mut routed) {
         fennec_check::Routed::Changed => {
-            if let Ok(emitted) = emitted_as_written(&routed, emit, tests, None) {
-                return Ok(emitted);
-            }
-            emitted_as_written(reached, emit, tests, checked)
+            let routed_failed = match emitted_as_written(&routed, emit, tests, None) {
+                Ok(emitted) => return Ok(emitted),
+                Err(why) => why,
+            };
+            // As written, its saving calls aren't routed through std's code, so native code refuses
+            // each one: when that doesn't build either, what the routed program said is what's
+            // true of it, where the other attempt blamed every function that saves (#2824).
+            emitted_as_written(reached, emit, tests, checked).map_err(|_| routed_failed)
         }
         fennec_check::Routed::Unchanged(found) => {
             // Routing's own check of the cut module is exact, so it goes before what the build's
@@ -1335,7 +1346,7 @@ fn link_objects(
     } else {
         let mut command = linker(&paths, &runtime, &linked_at, tls);
         if release {
-            command.arg(NO_DEBUG_INFO);
+            command.args(release_stripping());
         }
         command
     };
@@ -1437,11 +1448,40 @@ fn keep_objects(paths: &[PathBuf], folder: &Path) -> Result<(), String> {
 /// table of where in its source each call is. A dev build keeps it, for a debugger. On a Mac the
 /// linker leaves DWARF in the object files anyway; this leaves out the table that points to them.
 #[cfg(target_os = "macos")]
-const NO_DEBUG_INFO: &str = "-Wl,-S";
+const NO_DEBUG_INFO: &[&str] = &["-Wl,-S"];
 #[cfg(all(not(target_os = "macos"), not(windows)))]
-const NO_DEBUG_INFO: &str = "-Wl,--strip-debug";
+const NO_DEBUG_INFO: &[&str] = &["-Wl,--strip-debug"];
 #[cfg(windows)]
-const NO_DEBUG_INFO: &str = "--strip-debug";
+const NO_DEBUG_INFO: &[&str] = &["--strip-debug"];
+
+/// What has the linker leave out a release program's symbols too, but those it needs to run: each
+/// of the runtime's Rust functions has one, under a long name, and they were 420 KB of the 1,337 a
+/// hello world held on a Mac. A failure is named from the program's own table of where in its
+/// source each call is, as `NO_DEBUG_INFO` says, so what a program says is the same. Only a panic
+/// in the runtime's own Rust, which is a bug in Fennec, loses its functions' names in a backtrace.
+/// On a Mac, `-x` leaves out every symbol that isn't global, and nothing's global once nothing's
+/// exported: a program is entered at its start, not by a name, and hands the system each function
+/// it calls back as an address. Elsewhere the symbol table goes whole, as the dynamic linker reads
+/// its own.
+#[cfg(target_os = "macos")]
+const NO_SYMBOLS: &[&str] = &["-Wl,-S", "-Wl,-x", "-Wl,-unexported_symbol,*"];
+#[cfg(all(not(target_os = "macos"), not(windows)))]
+const NO_SYMBOLS: &[&str] = &["-Wl,--strip-all"];
+#[cfg(windows)]
+const NO_SYMBOLS: &[&str] = &["--strip-all"];
+
+/// What a release program is linked with to leave out what it doesn't need to run: its debug
+/// information, and its symbols unless it keeps them (`keeps_symbols`). A dev build keeps both.
+fn release_stripping() -> &'static [&'static str] {
+    if keeps_symbols() { NO_DEBUG_INFO } else { NO_SYMBOLS }
+}
+
+/// Whether a release program keeps its symbols: when `--symbols` asked, for a profiler or a
+/// debugger to name its functions with, and under a sanitizer, whose runtime finds the program's
+/// own settings for it by name, as `__asan_default_options`, and names each function in a report.
+fn keeps_symbols() -> bool {
+    SYMBOLS.load(std::sync::atomic::Ordering::Relaxed) || fennec_llvm::sanitize_flag().is_some()
+}
 
 /// What a Mac's `cc` is told to link for: the architecture this `fennec` builds programs for. On
 /// its own, `cc` links for the one it runs as, and since macOS 27.2.1, whose Xcode has `clang`
@@ -1466,9 +1506,22 @@ fn linker(objects: &[PathBuf], runtime: &Path, output: &Path, tls: bool) -> Comm
         .args(if tls { TLS_LIBRARIES } else { &[] })
         // `FENNEC_SANITIZE` links in its sanitizer's runtime.
         .args(fennec_llvm::sanitize_flag())
+        .args(sanitizer_link_flags())
         .arg("-o")
         .arg(output);
     command
+}
+
+/// What a link under `AddressSanitizer` adds on Linux. GNU ld keeps every section a `__start_` or
+/// `__stop_` symbol names, and the sanitizer finds the globals it watches through such a section,
+/// so once the runtime library was built with it, every global the library has stayed in every
+/// program, and all they lead to: TLS in a program that makes no requests. With `start-stop-gc` it
+/// keeps only what's used, as it does with no sanitizer, and for each global kept, the sanitizer's
+/// note of it.
+#[cfg(not(windows))]
+fn sanitizer_link_flags() -> &'static [&'static str] {
+    let address = fennec_llvm::sanitize_flag().is_some_and(|flag| flag == "-fsanitize=address");
+    if cfg!(target_os = "linux") && address { &["-Wl,-z,start-stop-gc"] } else { &[] }
 }
 
 /// Whether a build links its program on its own, with musl's C library in it: on Linux, when the
@@ -1533,9 +1586,10 @@ fn static_linker(objects: &[PathBuf], runtime: &Path, output: &Path, release: bo
         .arg(format!("{pass}--undefined={}", crate::notices::SYMBOL))
         .arg("-o")
         .arg(output);
-    // As `NO_DEBUG_INFO` says.
+    // As `release_stripping` says.
     if release {
-        command.arg(format!("{pass}--strip-debug"));
+        let what = if keeps_symbols() { "debug" } else { "all" };
+        command.arg(format!("{pass}--strip-{what}"));
     }
     command
 }

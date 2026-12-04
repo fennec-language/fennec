@@ -1,0 +1,5 @@
+# Connects over TLS, for `linkage-check.sh` to see a program that does use TLS link it, and the
+# cryptography it's built on: it's built, never run.
+def main(net: Net, stdout: Stdout):
+    with net.connect("example.com", 443, tls=True)? as _:
+        stdout.print("connected")

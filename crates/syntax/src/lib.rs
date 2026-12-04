@@ -31,9 +31,9 @@ pub use doc_examples::doc_examples;
 pub use modules::{
     Imported, dotted, exported as std_exports, importable_type, let_programs_import_std_private_names,
     member as std_member, module_as_value, package_member, python_module, shared_declaration, short_module,
-    short_text, std_import, std_module, written_type,
+    short_text, std_import, std_module, std_private_type, written_type,
 };
-pub use parser::{parse, parse_at, parse_prelude, parse_written};
+pub use parser::{NESTING_LIMIT, parse, parse_at, parse_prelude, parse_written};
 pub use sources::{Sources, Trace};
 pub use span::{Copied, Span};
 pub use stdlib::{

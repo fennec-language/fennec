@@ -276,6 +276,52 @@ fn all_seen(hovers: bool) -> std::io::Result<Vec<(PathBuf, Seen)>> {
     results.into_iter().map(|(path, found)| found.map(|found| (path, found))).collect()
 }
 
+/// Whether `fennec check` refuses a lone file, as it does: the checker, then the calls whose
+/// positional arguments are easy to get backwards. One that only fails when it runs passes.
+fn check_refuses(text: &str) -> bool {
+    let Ok(mut module) = fennec_syntax::parse(text) else { return true };
+    if fennec_check::check_to_run(&mut module).is_err() {
+        return true;
+    }
+    let mut sources = fennec_syntax::Sources::new();
+    sources.add("checked.fen", text);
+    !fennec_lint::positional_argument_errors(&module, &sources).is_empty()
+}
+
+/// The editor says what `fennec check` says (#3002): each error example `fennec check` refuses
+/// publishes its `.err`'s first line as its first error, and each that only fails when it runs
+/// publishes none. Positional arguments easy to get backwards were refused by `fennec check` and
+/// never marked in the editor.
+#[test]
+fn each_error_example_publishes_what_fennec_check_says() {
+    let folder = repo().unwrap().join("examples/errors");
+    let mut paths: Vec<PathBuf> = std::fs::read_dir(&folder)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.extension().is_some_and(|extension| extension == "fen"))
+        .collect();
+    paths.sort();
+    let (mut refused, mut differ) = (0, Vec::new());
+    for path in &paths {
+        let text = std::fs::read_to_string(path).unwrap();
+        let expected = std::fs::read_to_string(path.with_extension("err")).unwrap();
+        let wanted = expected.lines().next().unwrap_or("").strip_prefix("error: ").unwrap_or("").to_owned();
+        let (_, errors) = Editor::open(path, &text);
+        let first = errors.first().and_then(|error| error.lines().next()).map(str::to_owned);
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        if check_refuses(&text) {
+            refused += 1;
+            if first.as_deref() != Some(wanted.as_str()) {
+                differ.push(format!("{name}: published {first:?}, and `fennec check` says {wanted:?}"));
+            }
+        } else if let Some(first) = first {
+            differ.push(format!("{name}: published {first:?}, and `fennec check` passes it"));
+        }
+    }
+    assert!(refused > 100, "only {refused} of {} error examples are refused", paths.len());
+    assert!(differ.is_empty(), "what the editor says isn't what `fennec check` says:\n{differ:#?}");
+}
+
 #[test]
 fn every_file_opens_clean_and_each_definition_names_what_was_asked() {
     let results = all_seen(false).unwrap();

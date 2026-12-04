@@ -30,6 +30,6 @@ mod types;
 #[cfg(not(windows))]
 pub(crate) use common::serving;
 pub(crate) use common::{
-    HUB_WRITES_TO_EVERY_MEMBER, Outcome, apart_from, every_member_hears_every_line, llvm_expected, outcome,
-    pinned_outcome_of, ready,
+    HUB_WRITES_TO_EVERY_MEMBER, Outcome, apart_from, coverage_lets_build, every_member_hears_every_line,
+    llvm_expected, outcome, pinned_outcome_of, ready, ready_with_threads,
 };

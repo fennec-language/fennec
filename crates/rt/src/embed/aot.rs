@@ -336,8 +336,7 @@ fn execute(entry: extern "C" fn(i64), bytes: &[u8]) -> (Vec<u8>, String) {
     heap::share_abandons();
     LITERALS.set(literals);
     SOURCES.set(Some(sources.clone()));
-    let here = 0_u8;
-    let limit = std::ptr::from_ref(&here).addr().saturating_sub(NATIVE_STACK_BYTES);
+    let limit = super::stack_here().saturating_sub(NATIVE_STACK_BYTES);
     // The runtime has as much again below native code's part: a read into a tree may use most.
     heap::reads_may_reach(limit.saturating_sub(NATIVE_STACK_BYTES / 4 * 3));
     entry(i64::try_from(limit).unwrap_or(0));
@@ -395,6 +394,31 @@ pub(crate) fn rendered_here(failure: &fennec_syntax::Diagnostic) -> Option<Strin
 fn rendered(sources: &Sources, failure: &fennec_syntax::Diagnostic) -> String {
     let trace = super::take_trace();
     sources.render(failure) + &sources.render_trace(failure.span, &trace)
+}
+
+/// The line under a crashed task's report that says which task it was: where `launch` started
+/// it, or that a server started it for a connection.
+pub(in crate::embed) fn crashed_in(crashed: super::Crashed) -> String {
+    match crashed {
+        super::Crashed::Serving => "  = in a task serving a connection\n".to_owned(),
+        #[cfg(any(test, feature = "threads"))]
+        super::Crashed::Launched(site) => launched_at(site),
+    }
+}
+
+/// `crashed_in` for a task `launch` started at `site`.
+#[cfg(any(test, feature = "threads"))]
+fn launched_at(site: fennec_syntax::Span) -> String {
+    let place = SOURCES.with_borrow(|sources| {
+        let sources = sources.as_ref()?;
+        Some(sources.locate(site).map(|(path, line, column, _)| format!("at {path}:{line}:{column}")))
+    });
+    match place {
+        Some(Some(place)) => format!("  = in a task launched {place}\n"),
+        Some(None) => "  = in a task launched in the standard library\n".to_owned(),
+        // A thread without the program's source, as in a test.
+        None => "  = in a launched task\n".to_owned(),
+    }
 }
 
 /// Native code built to trace what it costs is about to do what's at this place in the source.

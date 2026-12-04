@@ -72,6 +72,7 @@ pub(crate) const MODULE: Module = Module {
         "channel_receive",
         "channel_close",
         "channel_free",
+        "channel_keep_listener",
         "launch",
         "launch_end",
         "crash_cleanup",

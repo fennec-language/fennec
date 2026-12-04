@@ -80,8 +80,27 @@ impl FnCx<'_> {
         }
         if let Some(span) = unused_way_out(body, name, handler.span) {
             let message = format!("`{name}` isn't used on this way out, so it drops the failure");
-            self.error(Diagnostic::new(message, span).with_help(self.use_it(name)));
+            let help = match self.only_failure(value) {
+                // Leaving without the failure is written by naming it, on the line.
+                Some(error) => format!(
+                    "{}; or, to leave without it, name it on the line: `except {error}(): {}`",
+                    self.use_it(name),
+                    way_out_at(body, span)
+                ),
+                None => self.use_it(name),
+            };
+            self.error(Diagnostic::new(message, span).with_help(help));
         }
+    }
+
+    /// The one error `value` fails with, when it has no cases, so `except E(): ...` handles all of
+    /// it by name.
+    fn only_failure(&mut self, value: &Expr) -> Option<String> {
+        let ty = self.peek_type(value);
+        let Type::Result(_, error) = self.checker.settled(&ty) else { return None };
+        let Type::Named(error) = self.checker.settled(&error) else { return None };
+        let info = self.checker.program.type_info(&error)?;
+        (info.def.cases.is_empty() && !error.contains('.')).then_some(error)
     }
 
     /// The failure `except` handles, when `written` can't fail: there's nothing to handle. Building
@@ -203,6 +222,17 @@ fn alternatives(pattern: &Pattern) -> Vec<&Pattern> {
     match pattern {
         Pattern::Or(each) => each.iter().collect(),
         other => vec![other],
+    }
+}
+
+/// The way out at `span`, as it starts: `return ...`, `break` or `continue`, or `...` for a value
+/// the block ends with.
+fn way_out_at(body: &[Stmt], span: Span) -> &'static str {
+    match body.iter().find(|stmt| stmt.span == span).map(|stmt| &stmt.kind) {
+        Some(StmtKind::Return(_)) => "return ...",
+        Some(StmtKind::Break) => "break",
+        Some(StmtKind::Continue) => "continue",
+        _ => "...",
     }
 }
 

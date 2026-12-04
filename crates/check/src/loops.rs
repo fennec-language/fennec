@@ -152,6 +152,7 @@ pub(crate) fn check_function(
     loops.loops_in(&def.body, checker.typed.get(key));
     loops.local_refs_in(&def.body, checker.typed.get(key));
     loops.nested_reads_in(&def.body, checker.typed.get(key));
+    loops.ref_cases_in(&def.body, checker.typed.get(key));
     loops.arguments_changing_their_call(&def.body, checker.typed.get(key));
     loops.generators_in(&def.body, checker.typed.get(key));
     loops.problems
@@ -205,7 +206,11 @@ impl Loops<'_, '_> {
                 let shown = place_text(held);
                 let mut refs = Vec::new();
                 refs_in(alive, &mut refs);
-                for (changed, span) in self.changes_in(alive, body) {
+                // Giving the name it's in a new value changes the place too: the `ref` would
+                // write into the new value (fennec#2828).
+                let mut changes = self.changes_in(alive, body);
+                given_new_values(alive, &mut changes);
+                for (changed, span) in changes {
                     if !changed.overlaps(&named) {
                         continue;
                     }
@@ -257,6 +262,37 @@ impl Loops<'_, '_> {
             let inner = blocks(stmt).into_iter().chain(exprs(stmt).into_iter().flat_map(arm_bodies));
             for block in inner.collect::<Vec<_>>() {
                 self.nested_reads_in(block, body);
+            }
+        }
+    }
+
+    /// Reports each change, inside a `ref` case, to what its `match` is over, made another way
+    /// than through the case's names, as a `for ref` body's is (fennec#2828). The case is put
+    /// back where it matched as its body ends, so the change would be lost, or the place gone.
+    fn ref_cases_in(&mut self, stmts: &[Stmt], body: Option<&Body>) {
+        for stmt in stmts {
+            if let StmtKind::Expr(Expr { kind: ExprKind::Match { subject, arms }, .. }) = &stmt.kind
+                && let Some(matched) = place(subject)
+            {
+                for arm in arms.iter().filter(|arm| arm.pattern.holds_ref()) {
+                    let mut changes = self.changes_in(&arm.body, body);
+                    given_new_values(&arm.body, &mut changes);
+                    let shown = place_text(subject);
+                    for (_, span) in changes.iter().filter(|(changed, _)| changed.overlaps(&matched)) {
+                        let message = format!(
+                            "you can't change `{}` while a `ref` case changes `{shown}`",
+                            matched.root
+                        );
+                        self.problems.push(
+                            Diagnostic::new(message, *span)
+                                .with_help("change it through the case's names, or after the `match`"),
+                        );
+                    }
+                }
+            }
+            let inner = blocks(stmt).into_iter().chain(exprs(stmt).into_iter().flat_map(arm_bodies));
+            for block in inner.collect::<Vec<_>>() {
+                self.ref_cases_in(block, body);
             }
         }
     }

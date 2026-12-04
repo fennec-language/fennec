@@ -148,6 +148,18 @@ fn enum_cases_are_built_by_name() {
     );
 }
 
+/// A case written with no enum is never offered as a case of a std module's own enum, which the
+/// program can't name: `fail .Now` in a `main` was offered `.Row`, as `PgMessage.Row`, of
+/// `std.postgres`'s inside (fennec#2821). An enum of the program's own still is.
+#[test]
+fn a_case_no_enum_has_is_never_offered_one_of_std_s_own() {
+    let help = helps("def main() -> int:\n    x = .Now\n    return 0\n");
+    assert!(help.iter().all(|said| !said.contains("PgMessage")), "{help:?}");
+    let help =
+        helps("enum Weather:\n    Snow\n    Rain\n\ndef main() -> int:\n    x = .Rian\n    return 0\n");
+    assert_eq!(help, ["did you mean `.Rain`, as `Weather.Rain`?"]);
+}
+
 #[test]
 fn named_constructors_and_methods_exist() {
     let program = "
@@ -303,7 +315,7 @@ fn builtin_methods_take_the_right_arguments() {
 fn builtins_take_the_right_arguments() {
     let program = "
         _ = [1].len(2)
-        _ = sorted([1], key=n => n, reverse=True)
+        _ = sorted([1], key=n => n, reverse=1)
         _ = sum([1], key=n => n)
         _ = range(1, 2, 3, 4)
         _ = range('a')
@@ -317,7 +329,7 @@ fn builtins_take_the_right_arguments() {
         in_main(program),
         [
             "`len` takes no arguments, but this gives it 1 @ 2",
-            "`sorted` has no parameter called `reverse` @ True",
+            "`reverse` should be a bool, but this is an int @ 1",
             "`sum` doesn't take `key` @ sum([1], key=n => n)",
             "`range` takes 1 to 3 arguments, but this gives it 4 @ 4",
             "`range` takes one to three ints @ range('a')".replace('\'', "\"").as_str(),

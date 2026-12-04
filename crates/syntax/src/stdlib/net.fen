@@ -108,6 +108,7 @@ export struct Certificate:
 ## cut into each other. To send many tasks' messages down one connection, as a chat hub fans out
 ## to its members, give the connection one writer task and have the others send it what to write.
 export shared Connection:
+    @handle
     _handle: int
     ## Which of the program's connections it is, counted from 1 as they're made: what it prints as.
     _label: int
@@ -190,6 +191,7 @@ export struct Packet:
 ## `send_to(data, address)` sends `bytes` or a `str` to an address like `"127.0.0.1:9001"`; and
 ## `close()`.
 export shared UdpSocket:
+    @handle
     _handle: int
     ## Which of the program's UDP sockets it is, counted from 1: what it prints as.
     _label: int
@@ -212,6 +214,7 @@ export shared UdpSocket:
 ## `post` and `request`, and a test's `script` and `requests`. Only `main` and tests are given
 ## one: it can't be made.
 export struct Net:
+    @handle
     _given: int
 
     ## A connection to `host` on `port`, lent for a `with` block and closed when it ends:
@@ -255,6 +258,7 @@ export struct Net:
 ## A TCP port being listened on. Looping over it gives each connection as it arrives, and
 ## `accept()` waits for the next one.
 export shared Server:
+    @handle
     _handle: int
     ## Which of the program's servers it is, counted from 1: what it prints as.
     _label: int
@@ -643,15 +647,11 @@ def answer_all[E: Worded](
     while True:
         match next_request(connection, timeout)?:
             case .Got(request, keep):
-                # A server draining answers this request, then closes.
+                answer = answered(respond, request, log)
+                # A server draining answers this request, then closes. It's asked once the handler
+                # is done, so the answer in flight when the drain starts says it closes.
                 still = keep and not connection.draining()
-                write_response(
-                    connection,
-                    answered(respond, request, log),
-                    still,
-                    request.method == "HEAD",
-                    timeout,
-                )?
+                write_response(connection, answer, still, request.method == "HEAD", timeout)?
                 if not still:
                     connection.close()
                     return
@@ -740,8 +740,10 @@ LONG_REQUEST_LINE = "the request line is too long"
 ## would read where a request ends differently. A request line longer than a whole head gets
 ## a 414, and a head too big in all a 431, before either is taken apart.
 def next_request(connection: Connection, timeout: Duration) -> RequestRead fails NetError:
-    # The whole request, its head and body, has to come within `timeout`, not each read of it, so
-    # a client sending a byte at a time can't hold the connection for longer than that.
+    # The whole request, its head and body, has to come within `timeout` of its first byte, not
+    # each read of it, so a client sending a byte at a time can't hold the connection for longer
+    # than that. The wait for it is a read of its own, so a client that keeps a connection open
+    # between requests doesn't have that taken from its next one.
     connection._reads_within(timeout)
     head = read_head(
         connection,

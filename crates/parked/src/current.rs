@@ -157,13 +157,11 @@ pub(crate) fn suspend(request: Request) -> Option<Wake> {
     Some(wake)
 }
 
-/// The address of a byte on the stack this runs on. Under the address sanitizer with
-/// `detect_stack_use_after_return`, a local can live on a fake stack on the heap instead, which
-/// fails the stack check, so the sanitizer runs turn that off.
-#[inline(never)]
+/// Where on the stack this runs: the real stack pointer, as the runtime's depth limits read it. Not
+/// a local's address: under the address sanitizer's `detect_stack_use_after_return`, a local whose
+/// address is taken lives on a stack the sanitizer keeps elsewhere, which failed the stack check.
 fn here() -> usize {
-    let marker = 0_u8;
-    std::hint::black_box(&raw const marker).addr()
+    psm::stack_pointer().addr()
 }
 
 /// Stops the process unless `current`'s task is the one last resumed on this thread, and this

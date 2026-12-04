@@ -871,6 +871,12 @@ impl Emit<'_, '_, '_> {
                 self.line(&format!("{compared} = icmp {cc} i64 {score}, {best}"));
                 Ok(compared)
             }
+            // A `u64` is held as its 64 bits, so it orders unsigned; it stopped the build (#2824).
+            Kind::U64 => {
+                let cc = if is_max { "ugt" } else { "ult" };
+                self.line(&format!("{compared} = icmp {cc} i64 {score}, {best}"));
+                Ok(compared)
+            }
             Kind::Bool => {
                 let cc = if is_max { "ugt" } else { "ult" };
                 self.line(&format!("{compared} = icmp {cc} i1 {score}, {best}"));
@@ -901,6 +907,20 @@ impl Emit<'_, '_, '_> {
                     return Ok(both);
                 }
                 if !self.orders_by_fields(*id) {
+                    // A tuple holding a type with its own `<` orders by it, item by item (#2922).
+                    if self.orders_by_own(*id) {
+                        let fields = |emit: &mut Self, at: &str| match kind {
+                            Kind::Boxed(_) => emit.offset(at, crate::lists::FIELDS_OFFSET),
+                            _ => at.to_owned(),
+                        };
+                        let (score, best) = (fields(self, score), fields(self, best));
+                        let pair = if is_max {
+                            (best.as_str(), score.as_str())
+                        } else {
+                            (score.as_str(), best.as_str())
+                        };
+                        return self.tuple_before(*id, pair, span);
+                    }
                     return Err(format!(
                         "it calls `{name}` on `{}` values, which this backend doesn't take yet",
                         self.layout_of(*id)?.name
@@ -942,6 +962,57 @@ impl Emit<'_, '_, '_> {
                 Some(Kind::Struct(inner) | Kind::Boxed(inner)) => self.orders_by_fields(inner),
                 _ => false,
             })
+    }
+
+    /// Whether a tuple orders item by item with a type's own `<` somewhere in it: each item is a
+    /// number, a bool or a text, a type with its own `<`, or a tuple that orders either way.
+    fn orders_by_own(&self, id: u32) -> bool {
+        let layouts = self.module.layouts;
+        let Some(layout) = layouts.get(id) else { return false };
+        layout.name.starts_with('(')
+            && layout.fields.iter().all(|field| match Kind::from_ty(layouts, field.ty) {
+                Some(Kind::Int | Kind::U64 | Kind::Float | Kind::F32 | Kind::Bool | Kind::Str) => true,
+                Some(Kind::Struct(inner) | Kind::Boxed(inner)) => {
+                    layouts.get(inner).is_some_and(|inner_layout| {
+                        self.module.reads.function(format!("{}.<", inner_layout.name).as_str()).is_some()
+                    }) || self.orders_by_fields(inner)
+                        || self.orders_by_own(inner)
+                }
+                _ => false,
+            })
+    }
+
+    /// Whether the tuple whose fields are at `a` comes before the one at `b`: the first item where
+    /// one is less than the other settles it, by that item's order, and no item after it is
+    /// compared, so a type's own `<` runs only as far as it has to.
+    fn tuple_before(&mut self, id: u32, (a, b): (&str, &str), span: Span) -> Result<String, String> {
+        let done = self.label("tuple_ordered");
+        let mut settled = Vec::new();
+        for (offset, kind) in self.struct_fields(id)? {
+            let (x_at, y_at) = (self.offset(a, offset), self.offset(b, offset));
+            for ((first, second), answer) in [((&x_at, &y_at), "true"), ((&y_at, &x_at), "false")] {
+                // A struct in place goes by its address, and anything else by its value.
+                let (x, y) = match kind {
+                    Kind::Struct(_) => (first.clone(), second.clone()),
+                    _ => (self.load_field(&kind, first, ""), self.load_field(&kind, second, "")),
+                };
+                let less = self.better("min", &kind, (&x, &y), span)?;
+                let (settles, next) = (self.label("tuple_settled"), self.label("tuple_next"));
+                self.line(&format!("br i1 {less}, label %{settles}, label %{next}"));
+                self.start_block(&settles);
+                settled.push((answer, self.current.clone()));
+                self.line(&format!("br label %{done}"));
+                self.start_block(&next);
+            }
+        }
+        settled.push(("false", self.current.clone()));
+        self.line(&format!("br label %{done}"));
+        self.start_block(&done);
+        let arms: Vec<String> =
+            settled.iter().map(|(answer, block)| format!("[ {answer}, %{block} ]")).collect();
+        let before = self.temp();
+        self.line(&format!("{before} = phi i1 {}", arms.join(", ")));
+        Ok(before)
     }
 
     /// A call to a type's own `<`, whose values come as addresses, either way they're held.

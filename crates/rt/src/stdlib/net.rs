@@ -4591,13 +4591,20 @@ pub(crate) mod tests {
             server
         }
 
-        /// What `accept` does with a connection it took for a server with TLS: the server's half of
-        /// the handshake, and the connection's handle.
+        /// What `accept` and a connection's first read or write do with a connection a server took
+        /// with TLS: the server's half of the handshake, and the connection's handle. A connection
+        /// whose handshake failed is closed, and that's the failure.
         pub(crate) fn taken_by(
             tls: &Arc<dyn super::super::TlsServer>,
             stream: TcpStream,
         ) -> Result<i64, Failure> {
-            super::super::kept_after_accept(Some(tls), stream, "client".to_owned()).map(|(handle, _)| handle)
+            let (handle, _) = super::super::kept_after_accept(Some(tls), stream, "client".to_owned())?;
+            let kept = super::super::stream(handle)?;
+            if super::super::shaken(&kept) {
+                return Ok(handle);
+            }
+            close(handle);
+            Err(Failure::Closed)
         }
 
         /// Reads a line from a connection a server took, answers `pong`, and closes it: whether a

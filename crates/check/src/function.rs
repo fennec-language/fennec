@@ -117,6 +117,9 @@ pub(crate) struct FnCx<'c> {
     pub(crate) lend_in_loop: Option<Span>,
     /// The spans of the values `with` blocks are taking now, where a source may be called.
     pub(crate) with_values: Vec<(u32, u32)>,
+    /// The name a plain `=` is giving a value now, and the value's span: a source called there is
+    /// shown going in a `with` under that name.
+    pub(crate) naming: Option<(String, (u32, u32))>,
     /// The `match`es written as statements of their own, which may change what they're over
     /// through a `ref` case.
     pub(crate) statement_matches: Vec<(u32, u32)>,
@@ -229,6 +232,7 @@ impl<'c> FnCx<'c> {
             lent_here: Lending::NotYet,
             lend_in_loop: None,
             with_values: Vec::new(),
+            naming: None,
             statement_matches: Vec::new(),
             routes_here: Vec::new(),
             fallible: false,

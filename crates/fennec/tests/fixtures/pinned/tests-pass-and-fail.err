@@ -5,3 +5,4 @@ error: this assertion failed
    |            ^^^^^^^^^^^^^^
    |
    = help: the left side is 4 and the right side is 5
+   = in `test "may fail"`

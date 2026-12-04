@@ -1079,8 +1079,9 @@ fn said_within(
 /// room counts what clients have sent, 64 KiB at a time, not what their heads say is coming (HTTP
 /// audit, 2026-11-29). Twenty-six clients each send only a head, 25 naming the biggest body there may be and one
 /// 6 MiB, 256 MiB in all, and a request with a body is still answered: before, those heads had
-/// every body answered 503. Then thirty clients each send all but the last byte of a body that big:
-/// some are answered 503, and the rest wait, so the room still holds now that it counts bytes sent.
+/// every body answered 503. Then thirty clients each send all but the last byte of a body that big,
+/// half by its length and half as one chunk that big: some are answered 503, and the rest wait, so
+/// the room still holds now that it counts bytes sent, however the body's framed.
 /// Once they've closed, the room's all back, and a request is answered.
 #[test]
 fn heads_naming_big_bodies_take_no_room_and_bodies_sent_do() -> std::io::Result<()> {
@@ -1099,13 +1100,18 @@ fn heads_naming_big_bodies_take_no_room_and_bodies_sent_do() -> std::io::Result<
     std::thread::sleep(std::time::Duration::from_millis(300));
     let beside_heads = small_body(port)?;
     drop(heads);
-    // Each sends all of the biggest body there may be but its last byte, one after another.
+    // Each sends all of the biggest body there may be but its last byte, one after another: by its
+    // length, or as one chunk that big.
     let rest = vec![b'x'; MOST_BODY - 1];
     let mut started = Vec::new();
-    for _ in 0..30 {
+    for client in 0..30 {
         let mut stream = body_client(port)?;
         stream.set_write_timeout(Some(std::time::Duration::from_secs(10)))?;
-        let head = format!("POST /up HTTP/1.1\r\nContent-Length: {MOST_BODY}\r\n\r\n");
+        let head = if client % 2 == 0 {
+            format!("POST /up HTTP/1.1\r\nContent-Length: {MOST_BODY}\r\n\r\n")
+        } else {
+            format!("POST /up HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n{MOST_BODY:x}\r\n")
+        };
         // One that's refused may be closed before it's sent it all.
         let _ = stream.write_all(head.as_bytes()).and_then(|()| stream.write_all(&rest));
         started.push(stream);
@@ -1819,7 +1825,8 @@ fn seen_ended(waiting: &mut Vec<std::net::TcpStream>, within: std::time::Duratio
 }
 
 /// A native server gives a whole request, its head and body, one `timeout`, so a client sending a
-/// body a byte at a time is cut off once it passes rather than held for as long as it keeps sending.
+/// body a byte at a time is cut off once it passes rather than held for as long as it keeps sending:
+/// by its length, or in chunks of a byte each.
 #[test]
 fn a_native_server_cuts_off_a_request_sent_a_byte_at_a_time() -> std::io::Result<()> {
     use std::io::{ErrorKind, Read, Write};
@@ -1844,37 +1851,47 @@ def main(net: Net, stdout: Stdout):
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let mut server = Running(Command::new(&executable).stdout(std::process::Stdio::piped()).spawn()?);
     let port: u16 = server.first_line()?.trim().parse().map_err(|_| ErrorKind::InvalidData)?;
-    let mut trickle = std::net::TcpStream::connect(("127.0.0.1", port))?;
-    trickle.set_read_timeout(Some(std::time::Duration::from_millis(100)))?;
-    trickle.write_all(b"POST /slow HTTP/1.1\r\nContent-Length: 1000\r\n\r\n")?;
-    // A byte of the body each tenth of a second, each well within the timeout, for up to 20
-    // seconds: with only each read timed, each read gets its byte and this never ends.
-    let started = std::time::Instant::now();
-    let mut heard = Vec::new();
-    let mut closed = false;
-    while started.elapsed() < std::time::Duration::from_secs(20) {
-        if trickle.write_all(b"x").is_err() {
-            closed = true;
-            break;
-        }
-        let mut buffer = [0; 512];
-        match trickle.read(&mut buffer) {
-            Ok(0) => {
+    let framings: [(&[u8], &[u8]); 2] = [
+        (b"POST /slow HTTP/1.1\r\nContent-Length: 1000\r\n\r\n", b"x"),
+        (b"POST /slow HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n", b"1\r\nx\r\n"),
+    ];
+    for (head, piece) in framings {
+        let mut trickle = std::net::TcpStream::connect(("127.0.0.1", port))?;
+        trickle.set_read_timeout(Some(std::time::Duration::from_millis(100)))?;
+        trickle.write_all(head)?;
+        // A byte of the body each tenth of a second, each well within the timeout, for up to 20
+        // seconds: with only each read timed, each read gets its byte and this never ends.
+        let started = std::time::Instant::now();
+        let mut heard = Vec::new();
+        let mut closed = false;
+        while started.elapsed() < std::time::Duration::from_secs(20) {
+            if trickle.write_all(piece).is_err() {
                 closed = true;
                 break;
             }
-            Ok(read) => heard.extend_from_slice(&buffer[..read]),
-            Err(error) if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {}
-            Err(_) => {
-                closed = true;
-                break;
+            let mut buffer = [0; 512];
+            match trickle.read(&mut buffer) {
+                Ok(0) => {
+                    closed = true;
+                    break;
+                }
+                Ok(read) => heard.extend_from_slice(&buffer[..read]),
+                Err(error) if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {}
+                Err(_) => {
+                    closed = true;
+                    break;
+                }
             }
         }
+        let framed = String::from_utf8_lossy(head);
+        assert!(closed, "the server still held a request sent a byte at a time after 20 seconds: {framed}");
+        // Cut off at its timeout, with nothing said, rather than refused at once.
+        let said = String::from_utf8_lossy(&heard);
+        assert!(heard.is_empty(), "{framed}: {said}");
+        assert!(started.elapsed() >= std::time::Duration::from_millis(900), "{framed}: cut off at once");
     }
     drop(server);
     std::fs::remove_dir_all(&dir)?;
-    assert!(closed, "the server still held a request sent a byte at a time after 20 seconds");
-    assert!(!String::from_utf8_lossy(&heard).contains("200 OK"), "{}", String::from_utf8_lossy(&heard));
     Ok(())
 }
 
@@ -2212,7 +2229,9 @@ def main(net: Net, stdout: Stdout):
           POST /echo HTTP/1.1\r\nContent-Length: 3\r\n\r\nden\
           GET /missing HTTP/1.1\r\nConnection: close\r\n\r\n",
     );
-    let chunked = exchange(b"POST /echo HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nden\r\n0\r\n\r\n");
+    let chunked = exchange(
+        b"POST /echo HTTP/1.1\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n3\r\nden\r\n0\r\n\r\n",
+    );
     let not_http = exchange(b"HELLO THERE\r\n\r\n");
     let too_big = exchange(b"POST /echo HTTP/1.1\r\nContent-Length: 99999999\r\n\r\n");
     let many = format!("GET / HTTP/1.1\r\n{}\r\n", "X-A: b\r\n".repeat(101));
@@ -2225,7 +2244,10 @@ def main(net: Net, stdout: Stdout):
          HTTP/1.1 201 Created\r\nx-method: POST\r\ncontent-length: 3\r\n\r\nden\
          HTTP/1.1 404 Not Found\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
     );
-    assert!(chunked?.starts_with("HTTP/1.1 501 Not Implemented\r\n"));
+    assert_eq!(
+        chunked?,
+        "HTTP/1.1 201 Created\r\nx-method: POST\r\ncontent-length: 3\r\nconnection: close\r\n\r\nden"
+    );
     assert!(not_http?.starts_with("HTTP/1.1 400 Bad Request\r\n"));
     assert!(too_big?.starts_with("HTTP/1.1 413 Content Too Large\r\n"));
     assert!(many_headers?.starts_with("HTTP/1.1 431 Request Header Fields Too Large\r\n"));
@@ -2875,32 +2897,36 @@ fn a_client_that_isnt_http_is_refused_and_the_next_is_served() -> std::io::Resul
     hostile_cases("hostile_not_http", &cases)
 }
 
-/// A body framed any way but one plain `content-length` is refused, and the server reads nothing
-/// after the head, so a request hidden in the body is never answered: a chunked body is a 501, its
-/// chunks well made or not, `chunked` in any case; another coding, both framings, either header
-/// twice, or a length that isn't plain digits that fit is a 400. The server serves the next client
-/// after each.
+/// A body is read by one plain `content-length` or by `chunked` alone, in any case, and a request
+/// hidden in its chunks is never answered. A chunk size that isn't hexadecimal, both framings,
+/// either header twice, or a length that isn't plain digits that fit is a 400, and a coding before
+/// `chunked` the server doesn't undo is a 501; the server reads nothing after the head of any of
+/// those. The server serves the next client after each.
 #[test]
 fn a_body_framed_any_other_way_is_refused_and_the_next_is_served() -> std::io::Result<()> {
     if !ready() {
         return Ok(());
     }
-    let chunked = hostile_refusal("501 Not Implemented", "chunked bodies aren't taken yet");
+    let framed = hostile_answer("/framed");
     let not_a_number = hostile_refusal("400 Bad Request", "the content length isn't a number");
     let post = |head: &str, body: &str| format!("POST /framed HTTP/1.1\r\n{head}\r\n{body}").into_bytes();
     let cases = [
-        ("chunked", post("transfer-encoding: chunked\r\n", "3\r\nden\r\n0\r\n\r\n"), chunked.clone()),
-        ("bad-chunk-size", post("transfer-encoding: chunked\r\n", "zz\r\nden\r\n0\r\n\r\n"), chunked.clone()),
+        ("chunked", post("transfer-encoding: chunked\r\n", "3\r\nden\r\n0\r\n\r\n"), framed.clone()),
+        (
+            "bad-chunk-size",
+            post("transfer-encoding: chunked\r\n", "zz\r\nden\r\n0\r\n\r\n"),
+            hostile_refusal("400 Bad Request", "a chunk's size isn't hexadecimal"),
+        ),
         (
             "request-in-chunks",
-            post("transfer-encoding: chunked\r\n", "0\r\n\r\nGET /smuggled HTTP/1.1\r\n\r\n"),
-            chunked.clone(),
+            post("transfer-encoding: chunked\r\n", "1a\r\nGET /smuggled HTTP/1.1\r\n\r\n\r\n0\r\n\r\n"),
+            framed.clone(),
         ),
-        ("capital-chunked", post("transfer-encoding: Chunked\r\n", "0\r\n\r\n"), chunked),
+        ("capital-chunked", post("transfer-encoding: Chunked\r\n", "0\r\n\r\n"), framed),
         (
             "another-coding",
             post("transfer-encoding: gzip, chunked\r\n", "0\r\n\r\n"),
-            hostile_refusal("400 Bad Request", "the only transfer-encoding taken is `chunked`"),
+            hostile_refusal("501 Not Implemented", "the only transfer-encoding taken is `chunked`"),
         ),
         (
             "both-framings",

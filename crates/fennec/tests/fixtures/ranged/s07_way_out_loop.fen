@@ -1,5 +1,11 @@
 # A way out of the loop written twice that holds another loop, with a check of its own.
-def find(starts: list[int], order: list[int], other_starts: list[int], other: list[int], wanted: int) -> int:
+def find(
+    starts: list[int],
+    order: list[int],
+    other_starts: list[int],
+    other: list[int],
+    wanted: int,
+) -> int:
     mut total = 0
     for at in range(starts[0], starts[1]):
         total += order[at]

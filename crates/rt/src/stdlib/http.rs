@@ -1470,14 +1470,17 @@ mod tests {
         tcp: std::net::TcpStream,
         left: Vec<u8>,
         at: usize,
+        /// How many bytes a read gives at most: 1 for a head a byte at a time.
+        step: usize,
     }
 
     impl Read for Trickle {
         fn read(&mut self, into: &mut [u8]) -> std::io::Result<usize> {
-            let (Some(byte), Some(first)) = (self.left.get(self.at), into.first_mut()) else { return Ok(0) };
-            *first = *byte;
-            self.at += 1;
-            Ok(1)
+            let left = self.left.get(self.at..).unwrap_or_default();
+            let count = self.step.min(left.len()).min(into.len());
+            into.get_mut(..count).unwrap_or_default().copy_from_slice(left.get(..count).unwrap_or_default());
+            self.at += count;
+            Ok(count)
         }
     }
 
@@ -1500,11 +1503,12 @@ mod tests {
     /// A response's status and headers, or why they couldn't be read.
     type Head = Result<(i64, Vec<(String, String)>), Failure>;
 
-    /// The head of `answer`, read a byte at a time, and how many bytes finding its lines looked at.
-    fn head_read_slowly(answer: Vec<u8>) -> (Head, usize) {
+    /// The head of `answer`, read `step` bytes at a time, and how many bytes finding its lines
+    /// looked at.
+    fn head_read_slowly(answer: Vec<u8>, step: usize) -> (Head, usize) {
         let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let tcp = std::net::TcpStream::connect(listener.local_addr().unwrap()).unwrap();
-        let mut stream = super::Stream::Secure(Box::new(Trickle { tcp, left: answer, at: 0 }));
+        let mut stream = super::Stream::Secure(Box::new(Trickle { tcp, left: answer, at: 0, step }));
         // What's read is counted, not timed, so the deadline is only a guard. Under Miri, which
         // runs these hundreds of times slower, a head a byte at a time took past 30 s.
         let timeout = Duration::from_secs(if cfg!(miri) { 3_600 } else { 30 });
@@ -1526,33 +1530,40 @@ mod tests {
     }
 
     /// A head that comes a byte at a time is looked through once, not once for each byte that
-    /// came: the work is counted, so a slow machine can't make this pass or fail.
+    /// came: the work is counted, so a slow machine can't make this pass or fail. Under Miri, 20
+    /// headers: each read clears a 16 KB chunk to read into, so 999 headers a byte at a time were
+    /// a billion writes, past what Miri runs in its time.
     #[test]
     fn a_head_sent_a_byte_at_a_time_is_looked_at_once() {
+        let count = if cfg!(miri) { 20 } else { 999 };
         let mut answer = b"HTTP/1.1 200 OK\r\n".to_vec();
-        for n in 0..999 {
+        for n in 0..count {
             answer.extend_from_slice(format!("x-header-{n}: {}\r\n", "v".repeat(40)).as_bytes());
         }
         answer.extend_from_slice(b"\r\n");
         let size = answer.len();
-        let (head, looked_at) = head_read_slowly(answer);
+        let (head, looked_at) = head_read_slowly(answer, 1);
         let (status, headers) = head.ok().unwrap();
-        assert_eq!((status, headers.len()), (200, 999));
+        assert_eq!((status, headers.len()), (200, count));
         // Each byte once. Looking from the start of the line on each byte, as before, looked at
         // about 30 times as many.
         assert_eq!(looked_at, size);
     }
 
-    /// A head with more headers, or a longer line, than any real server sends is refused.
+    /// A head with more headers, or a longer line, than any real server sends is refused. It comes
+    /// a byte at a time, but in 4 KB pieces under Miri: the limits are what's checked, and a
+    /// 100 KB line a byte at a time, clearing a 16 KB chunk to read each into, is past what Miri
+    /// runs in its time.
     #[test]
     fn a_head_past_its_limits_is_refused() {
+        let step = if cfg!(miri) { 4 * 1024 } else { 1 };
         let head_of = |count: usize, line: usize| {
             let mut answer = b"HTTP/1.1 200 OK\r\n".to_vec();
             for n in 0..count {
                 answer.extend_from_slice(format!("x-{n}: v\r\n").as_bytes());
             }
             answer.extend_from_slice(format!("x-long: {}\r\n\r\n", "v".repeat(line)).as_bytes());
-            head_read_slowly(answer).0
+            head_read_slowly(answer, step).0
         };
         assert_eq!(head_of(999, 10).ok().map(|(_, headers)| headers.len()), Some(1000));
         let Err(Failure::Other(many)) = head_of(1000, 10) else {

@@ -6,8 +6,7 @@ error Refused:
 # Doubles each number it's sent back, and fails on the one it refuses.
 def answering(inbox: Inbox[int], back: Sender[int], refused: int) fails Closed | Refused:
     for number in inbox:
-        if number == refused:
-            fail Refused(code=number)
+        if number == refused: fail Refused(code=number)
         back.send(number * 2)?
 
 # Sends 0, 1 and 2 in turn and waits for each answer. A task that fails cuts that wait short, as a

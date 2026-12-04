@@ -106,7 +106,7 @@ impl FnCx<'_> {
                 Flow::unit()
             }
             StmtKind::Assign { target, op, value, declare_mut, ty } => {
-                self.assign_noting_arrows(target, *op, value, *declare_mut, ty.as_ref());
+                self.assign_naming(target, *op, value, *declare_mut, ty.as_ref());
                 Flow::unit()
             }
             StmtKind::If { branches, otherwise } => {
@@ -701,6 +701,25 @@ impl FnCx<'_> {
             )),
         }
         vec![Type::Unknown; count]
+    }
+
+    /// An assignment, with the name a plain `name = value` gives noted while its value is
+    /// checked, for what's said about the value, as a source called outside a `with`.
+    fn assign_naming(
+        &mut self,
+        target: &Expr,
+        op: Option<BinOp>,
+        value: &Expr,
+        declare_mut: bool,
+        ty: Option<&TypeExpr>,
+    ) {
+        let naming = match (&target.kind, op) {
+            (ExprKind::Name(name), None) => Some((name.clone(), (value.span.start, value.span.end))),
+            _ => None,
+        };
+        let before = std::mem::replace(&mut self.naming, naming);
+        self.assign_noting_arrows(target, op, value, declare_mut, ty);
+        self.naming = before;
     }
 
     /// An assignment, with the arrow function it gives a name noted: what it may capture, and, for

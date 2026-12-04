@@ -160,6 +160,28 @@ fn a_case_no_enum_has_is_never_offered_one_of_std_s_own() {
     assert_eq!(help, ["did you mean `.Rain`, as `Weather.Rain`?"]);
 }
 
+/// A case written with no enum is only ever one of the enums the program can name: `.Failed`
+/// where an `int` goes was said to be `Outcome.Failed` or `PgMessage.Failed`, of `std.postgres`'s
+/// inside, which left what was wrong unsaid.
+#[test]
+fn a_case_written_with_no_enum_is_never_one_of_std_s_own() {
+    let program = "enum Outcome:\n    Failed(reason: str)\n    Done\n\ndef main(stdout: Stdout):\n    \
+                   n = int.parse('x') except InvalidValue(): .Failed(reason='bad')\n    stdout.print(n)\n";
+    assert_eq!(
+        problems(program),
+        [
+            "the call and this `except` give an int and an Outcome @ int.parse(\"x\") except InvalidValue(): .Failed(reason=\"bad\")\n"
+        ]
+    );
+}
+
+/// Python's `splitlines` is spelled too far from `lines` to be offered as one like it, so it's
+/// pointed at it by name.
+#[test]
+fn python_s_splitlines_is_pointed_at_lines() {
+    assert_eq!(helps("def main(stdout: Stdout):\n    stdout.print('a b'.splitlines())\n"), ["use `lines()`"]);
+}
+
 #[test]
 fn named_constructors_and_methods_exist() {
     let program = "
@@ -256,20 +278,19 @@ fn builtin_values_have_their_methods() {
 }
 
 /// A call given too many or too few arguments says how many its function takes and how it's
-/// written, at the first argument too many: Python's `strip(".,")` meets a `strip()` that takes
-/// none (the first-hour trial).
+/// written, at the first argument too many: an `upper(".,")` meets an `upper()` that takes none.
 #[test]
 fn a_call_given_the_wrong_number_of_arguments_shows_how_its_written() {
     let program =
-        "def main(stdout: Stdout):\n    stdout.print(\" a.b \".strip(\".,\"), \"a b\".replace(\"a\"))\n";
+        "def main(stdout: Stdout):\n    stdout.print(\" a.b \".upper(\".,\"), \"a b\".replace(\"a\"))\n";
     assert_eq!(
         problems(program),
         [
-            "`strip` takes no arguments, but this gives it 1 @ \".,\"",
+            "`upper` takes no arguments, but this gives it 1 @ \".,\"",
             "`replace` takes 2 arguments, but this gives it 1 @ \"a b\".replace(\"a\")",
         ]
     );
-    assert_eq!(helps(program), ["it's written `str.strip()`", "it's written `str.replace(str, str)`"]);
+    assert_eq!(helps(program), ["it's written `str.upper()`", "it's written `str.replace(str, str)`"]);
 }
 
 /// A method a built-in type doesn't have names the one spelled most like it, or what to write

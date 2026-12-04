@@ -409,17 +409,18 @@ impl Lowering<'_> {
         self.pass_up_round_failure(ended, span)
     }
 
-    /// `intrinsics.launch(task, inbox)`, the task a closure taking nothing: started as a closure
-    /// that calls it and gives back how it ended, as the runtime reads it, `0` normally, or `2` when
-    /// it failed, its failure handed over first. `inbox` is its inbox's channel, or 0, which the
-    /// runtime closes when it crashes or fails. `site` is where it's launched, the task's own arrow.
+    /// `intrinsics.launch(task, inbox, stop_after)`, the task a closure taking nothing: started as a
+    /// closure that calls it and gives back how it ended, as the runtime reads it, `0` normally, or
+    /// `2` when it failed, its failure handed over first. `inbox` is its inbox's channel, or 0, which
+    /// the runtime closes when it crashes or fails, and `stop_after` its bound in nanos, or -1.
+    /// `site` is where it's launched, the task's own arrow.
     pub(super) fn launch_task(
         &mut self,
         dest: Option<LocalId>,
         values: &[Operand],
         (span, site): (Span, Span),
     ) -> Lowered<LocalId> {
-        let [Operand::Local(closure), inbox] = values else {
+        let [Operand::Local(closure), inbox, stop_after] = values else {
             return Err("`launch` given something other than a task".to_owned());
         };
         let arrow = self.local_type(*closure);
@@ -448,7 +449,7 @@ impl Lowering<'_> {
         let captures = vec![("\0launch.task".to_owned(), *closure)];
         let started = self.make_closure(key, &captures, Type::Arrow(Vec::new(), Box::new(Type::Int)), span);
         let dest = dest.unwrap_or_else(|| self.temporary(Type::Int));
-        let args = vec![Operand::Local(started), inbox.clone()];
+        let args = vec![Operand::Local(started), inbox.clone(), stop_after.clone()];
         self.emit(
             InstKind::Builtin {
                 dest: Some(dest),

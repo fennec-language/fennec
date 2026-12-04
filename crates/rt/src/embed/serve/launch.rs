@@ -144,27 +144,40 @@ impl Awaited for Launched {
     }
 }
 
-/// `fennec_launch(body, env, start, end, inbox)`: starts a task running `body` with a copy of `env`, a
-/// block or 0, launched at the span from `start` to `end`, with `inbox` its inbox's channel or 0, and
-/// gives back the number `fennec_launch_end` takes. Fails only when there's no pool to run it on.
-pub extern "C" fn launch(body: TaskBody, env: i64, start: i64, end: i64, inbox: i64) -> i64 {
+/// `fennec_launch(body, env, start, end, inbox, stop_after)`: starts a task running `body` with a
+/// copy of `env`, a block or 0, launched at the span from `start` to `end`, with `inbox` its inbox's
+/// channel or 0, and `stop_after` its bound in nanos or -1 (see `threads::Launcher`), and gives back
+/// the number `fennec_launch_end` takes. Fails only when there's no pool to run it on.
+pub extern "C" fn launch(body: TaskBody, env: i64, start: i64, end: i64, inbox: i64, stop_after: i64) -> i64 {
     let Some(pool) = super::super::parallel::for_server() else {
         super::super::fail_with(Diagnostic::new("`launch` has no thread to run a task on", Span::default()));
         return 0;
     };
     let site = Span { start: u32::try_from(start).unwrap_or(0), end: u32::try_from(end).unwrap_or(0) };
-    launch_at(pool, body, env, (site, inbox))
+    let stop_after = u64::try_from(stop_after).ok().map(Duration::from_nanos);
+    launch_at(pool, body, env, Started { site, inbox, stop_after })
 }
 
 /// `launch_at`, for a test, from no place in the source.
 #[cfg(test)]
 pub(in crate::embed) fn launch_on(pool: &'static Pool, body: TaskBody, env: i64) -> i64 {
-    launch_at(pool, body, env, (Span::default(), 0))
+    launch_at(pool, body, env, Started { site: Span::default(), inbox: 0, stop_after: None })
 }
 
-/// `launch`, on `pool` unless this is a task on a worker, which launches beside itself, launched at
-/// `site`, with `inbox` its inbox's channel or 0.
-fn launch_at(pool: &'static Pool, body: TaskBody, env: i64, (site, inbox): (Span, i64)) -> i64 {
+/// Where a task was launched, its inbox's channel or 0, and its `stop_after`, if it has one.
+struct Started {
+    site: Span,
+    inbox: i64,
+    stop_after: Option<Duration>,
+}
+
+/// `launch`, on `pool` unless this is a task on a worker, which launches beside itself.
+fn launch_at(
+    pool: &'static Pool,
+    body: TaskBody,
+    env: i64,
+    Started { site, inbox, stop_after }: Started,
+) -> i64 {
     // What this thread printed comes before anything the task prints, as it was printed first.
     super::super::write_kept_output();
     let here = super::super::parallel::here();
@@ -197,7 +210,7 @@ fn launch_at(pool: &'static Pool, body: TaskBody, env: i64, (site, inbox): (Span
     let number = NEXT_TASK.fetch_add(1, Ordering::Relaxed);
     let stop = Arc::new(AtomicU8::new(0));
     let by = threads::Launcher::here();
-    let under = threads::Launcher::under(&by, false);
+    let under = threads::Launcher::under(&by, false, stop_after);
     let accounts = threads::Accounts::for_task(lent, Arc::clone(&stop), Arc::clone(&under));
     let launched = Arc::new(Launched {
         number,
@@ -395,7 +408,7 @@ pub extern "C" fn launch_end(task: i64, stop_after_ns: i64, failed: i64, failure
     });
     *failure = i64::try_from(outcome.failure).unwrap_or(0);
     if outcome.how == CRASHED || outcome.how == FAILED {
-        launched.launcher.crash_said();
+        launched.launcher.crash_said(&launched.under);
     }
     outcome.how
 }

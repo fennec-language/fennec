@@ -22,7 +22,14 @@ def hashed(tally: shared Tally, entropy: Entropy):
         for turn in range(8):
             held.seen += len(hash_password(Secret.of(f"password {turn}"), entropy))
 
-def answered(request: Request, tally: shared Tally, net: Net, entropy: Entropy, clock: Clock, stdout: Stdout) -> Response:
+def answered(
+    request: Request,
+    tally: shared Tally,
+    net: Net,
+    entropy: Entropy,
+    clock: Clock,
+    stdout: Stdout,
+) -> Response:
     if request.path == "/slow":
         stdout.print("the slow one began")
         clock.sleep(100ms)
@@ -32,8 +39,24 @@ def answered(request: Request, tally: shared Tally, net: Net, entropy: Entropy, 
         stdout.print("the slow one never said")
     return Response(status=200, body=f"hello {request.path}".encode())
 
-def serving(server: Server, tally: shared Tally, net: Net, entropy: Entropy, clock: Clock, stdout: Stdout):
-    server.serve((request) => answered(request, tally=tally, net=net, entropy=entropy, clock=clock, stdout=stdout))
+def serving(
+    server: Server,
+    tally: shared Tally,
+    net: Net,
+    entropy: Entropy,
+    clock: Clock,
+    stdout: Stdout,
+):
+    server.serve(
+        (request) => answered(
+            request,
+            tally=tally,
+            net=net,
+            entropy=entropy,
+            clock=clock,
+            stdout=stdout,
+        ),
+    )
     stdout.print("the server never said")
 
 def main(net: Net, entropy: Entropy, clock: Clock, stdout: Stdout) fails NetError | Crashed:
@@ -45,7 +68,17 @@ def main(net: Net, entropy: Entropy, clock: Clock, stdout: Stdout) fails NetErro
         with net.connect("127.0.0.1", port)? as quick, net.connect("127.0.0.1", port)? as slow:
             quick.write("GET /quick HTTP/1.1\r\nhost: here\r\n\r\n")?
             slow.write("GET /slow HTTP/1.1\r\nhost: here\r\n\r\n")?
-            with launch(() => serving(server, tally=tally, net=net, entropy=entropy, clock=clock, stdout=stdout), stop_after=200ms)?:
+            with launch(
+                () => serving(
+                    server,
+                    tally=tally,
+                    net=net,
+                    entropy=entropy,
+                    clock=clock,
+                    stdout=stdout,
+                ),
+                stop_after=200ms,
+            )?:
                 got = net.get(f"http://127.0.0.1:{port}/one")?
                 stdout.print(got.text())
     stdout.print("the server is over")

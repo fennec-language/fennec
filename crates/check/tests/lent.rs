@@ -101,6 +101,30 @@ fn a_with_takes_only_a_source() {
     assert_eq!(problems(&helper(" fails Crashed", "launch(() => work())?")), Vec::<String>::new());
 }
 
+/// What's said names a type with the article it's said with: `Unit` starts with "you", so it's
+/// "a Unit", where its first letter alone gave "an Unit".
+#[test]
+fn a_type_is_named_with_the_article_it_is_said_with() {
+    let program = "
+        struct Unit:
+            health = 10
+
+        struct Owl:
+            age = 1
+
+        def main(stdout: Stdout):
+            mut units = [Unit()]
+            with units[0] as ref target:
+                target.health -= 1
+            with Owl() as owl:
+                stdout.print(owl.age)
+    ";
+    let refused = |what: &str, at: &str| {
+        format!("a `with` takes a source, which lends something for a block, but this is {what} @ {at}")
+    };
+    assert_eq!(problems(program), [refused("a Unit", "units[0]"), refused("an Owl", "Owl()")]);
+}
+
 #[test]
 fn what_a_with_lends_cant_be_given_back_or_yielded() {
     let gives = "this gives back `tx`, which its `with` lends only for its block";

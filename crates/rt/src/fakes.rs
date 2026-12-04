@@ -32,44 +32,61 @@ pub(crate) enum TestCapabilities {
 /// What a test printed and wrote to standard error, shared with every task and `parallel` range it
 /// starts, so what they print is the test's too, whatever thread runs them. It closes when the
 /// test ends: a task still writing then has outlived its test, and what it writes goes to standard
-/// error with a warning, never into another test's.
-pub(crate) struct Capture(Mutex<Captured>);
+/// error with a warning, never into another test's. In `fennec test --real`, what's kept goes out
+/// too, as a run's output does.
+pub(crate) struct Capture {
+    kept: Mutex<Captured>,
+    real: bool,
+}
 
 #[derive(Default)]
 struct Captured {
     printed: String,
     errors: String,
+    /// Why the first task of the test that crashed did, for the test's failure to say.
+    crashed: Option<String>,
     closed: bool,
 }
 
 impl Capture {
     pub(crate) fn new() -> Arc<Capture> {
-        Arc::new(Capture(Mutex::new(Captured::default())))
+        Arc::new(Capture { kept: Mutex::new(Captured::default()), real: false })
+    }
+
+    /// The capture of a test run with `fennec test --real`, whose output also goes out.
+    pub(crate) fn for_real() -> Arc<Capture> {
+        Arc::new(Capture { kept: Mutex::new(Captured::default()), real: true })
+    }
+
+    /// Whether it's a `fennec test --real` test's: what's kept in it goes out too.
+    pub(crate) fn is_real(&self) -> bool {
+        self.real
     }
 
     fn captured(&self) -> std::sync::MutexGuard<'_, Captured> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        self.kept.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Keeps what a task of the test printed.
+    /// Keeps what a task of the test printed. Once the test's over, a real test's goes out as it
+    /// is, and a fake one's with a warning.
     pub(crate) fn print(&self, text: &str) {
         let mut captured = self.captured();
-        if captured.closed {
+        if !captured.closed {
+            captured.printed.push_str(text);
+        } else if !self.real {
             drop(captured);
             late("printed", text);
-        } else {
-            captured.printed.push_str(text);
         }
     }
 
-    /// Keeps what a task of the test wrote to standard error.
+    /// Keeps what a task of the test wrote to standard error, as `print` keeps what it printed.
     pub(crate) fn error(&self, text: &str) {
         let mut captured = self.captured();
-        if captured.closed {
+        if !captured.closed {
+            captured.errors.push_str(text);
+        } else if !self.real {
             drop(captured);
             late("wrote to standard error", text);
-        } else {
-            captured.errors.push_str(text);
         }
     }
 
@@ -79,6 +96,20 @@ impl Capture {
 
     fn errors(&self) -> String {
         self.captured().errors.clone()
+    }
+
+    /// Notes why a task of the test crashed, the first that did: a test's standard error goes
+    /// nowhere a person reads, so the test's failure says it.
+    pub(crate) fn crashed(&self, why: &str) {
+        let mut captured = self.captured();
+        if !captured.closed && captured.crashed.is_none() {
+            captured.crashed = Some(why.to_owned());
+        }
+    }
+
+    /// Why the first task of the test that crashed did, if one has.
+    pub(crate) fn crash(&self) -> Option<String> {
+        self.captured().crashed.clone()
     }
 
     /// The test has ended: anything written from now on is a task's that outlived it.
@@ -131,7 +162,11 @@ impl TestWorld {
             capabilities,
             nodes: BTreeMap::new(),
             nanos: 0,
-            capture: Capture::new(),
+            capture: if capabilities == TestCapabilities::Real {
+                Capture::for_real()
+            } else {
+                Capture::new()
+            },
             scripts: BTreeMap::new(),
             ran: Vec::new(),
             entropy_drawn: 0,

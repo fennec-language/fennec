@@ -2366,6 +2366,47 @@ def main(stdout: Stdout):
     stdout.print(log.lines)
 "#;
 
+/// Several values in one `with` that names none, as `with launch(a)?, launch(b)?:`, open in order
+/// and finish innermost first, natively, as when each is named. Before, they were taken as one
+/// tuple, which checked but didn't build: "isn't lowered yet: it uses a value of type with ...".
+#[test]
+fn several_values_in_one_with_naming_none_build_natively() -> std::io::Result<()> {
+    if !ready() || !crate::executables::threads_runtime_built() {
+        return Ok(());
+    }
+    prints_in_both_builds(
+        "with_naming_none",
+        WITH_NAMING_NONE,
+        "[\"open a\", \"open b\", \"use\", \"close b\", \"close a\"]\n3\n",
+    )
+}
+
+const WITH_NAMING_NONE: &str = r#"from std.concurrent import Channel, Closed, Crashed, channel
+
+struct Log:
+    lines = list[str]()
+
+def opened(name: str, ref log: Log) -> with str:
+    log.lines.append(f"open {name}")
+    lend name
+    log.lines.append(f"close {name}")
+
+def produce(out: Channel[int], value: int) fails Closed:
+    out.send(value)?
+
+def main(stdout: Stdout) fails Closed | Crashed:
+    mut log = Log()
+    with opened("a", ref log), opened("b", ref log):
+        log.lines.append("use")
+    stdout.print(log.lines)
+    with channel[int](size=4) as numbers:
+        with launch(() => produce(numbers, 1)?)?, launch(() => produce(numbers, 2)?)?:
+            pass
+        first = numbers.receive() else 0
+        second = numbers.receive() else 0
+        stdout.print(first + second)
+"#;
+
 /// A generator's failure passes up however the generator was reached: from a name, and from inside
 /// `with` blocks, where the loop is over a name too, as well as from the loop that calls it.
 #[test]

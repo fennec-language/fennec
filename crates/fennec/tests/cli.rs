@@ -2438,28 +2438,7 @@ fn claims_on_the_page(page: &str) -> Result<Vec<(String, usize, String)>, String
         if trimmed.starts_with('#') {
             continue;
         }
-        let said = trimmed.strip_prefix("- ").unwrap_or(trimmed);
-        let Some((sentence, id)) =
-            said.strip_suffix(" -->").and_then(|rest| rest.rsplit_once(" <!-- claim: "))
-        else {
-            return Err(format!(
-                "line {shown} of the language page has no claim id: end it with ` <!-- claim: {} -->`, \
-                 and give docs/claims.txt a row for it, saying what shows it",
-                an_id_for(said)
-            ));
-        };
-        if id.is_empty() || !id.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-') {
-            return Err(format!(
-                "the claim id `{id}` at line {shown} of the language page isn't lowercase words and hyphens"
-            ));
-        }
-        let parts = sentences(sentence);
-        if parts.len() != 1 {
-            return Err(format!(
-                "line {shown} of the language page holds {} sentences: give each a line and an id of its own",
-                parts.len()
-            ));
-        }
+        let (id, sentence) = claim_on_line(trimmed, shown)?;
         claims.push((id.to_owned(), shown, sentence.to_owned()));
     }
     if let Some((id, at)) = table_claim {
@@ -2468,6 +2447,32 @@ fn claims_on_the_page(page: &str) -> Result<Vec<(String, usize, String)>, String
         ));
     }
     Ok(claims)
+}
+
+/// A line of prose's claim id and its sentence, the line being one sentence ending with its id.
+fn claim_on_line(line: &str, shown: usize) -> Result<(&str, &str), String> {
+    let said = line.strip_prefix("- ").unwrap_or(line);
+    let Some((sentence, id)) = said.strip_suffix(" -->").and_then(|rest| rest.rsplit_once(" <!-- claim: "))
+    else {
+        return Err(format!(
+            "line {shown} of the language page has no claim id: end it with ` <!-- claim: {} -->`, \
+             and give docs/claims.txt a row for it, saying what shows it",
+            an_id_for(said)
+        ));
+    };
+    if id.is_empty() || !id.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-') {
+        return Err(format!(
+            "the claim id `{id}` at line {shown} of the language page isn't lowercase words and hyphens"
+        ));
+    }
+    let parts = sentences(sentence);
+    if parts.len() != 1 {
+        return Err(format!(
+            "line {shown} of the language page holds {} sentences: give each a line and an id of its own",
+            parts.len()
+        ));
+    }
+    Ok((id, sentence))
 }
 
 /// The sentences in a line of prose. One ends at a `.`, `!` or `?` outside backticks, with any

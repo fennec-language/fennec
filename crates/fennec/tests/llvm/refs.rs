@@ -323,7 +323,9 @@ def main(stdout: Stdout):
     copied = holder
     lock copied.audit as ref lines:
         lines.append("written through a copy")
-    same = holder == copied
+    # A struct holding a `shared` value isn't compared whole: what it holds there is read under
+    # its lock. Its own fields are.
+    same = holder.label == copied.label
     lock holder.audit as lines:
         stdout.print(len(lines), lines[0], same)
     talker = Talker(out=stdout, word="a word long enough for a block of its own", tags={})

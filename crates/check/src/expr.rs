@@ -217,13 +217,27 @@ impl FnCx<'_> {
         }
         let mut kinds: Vec<String> = Vec::new();
         for ty in types {
-            let kind = a(&self.checker.settled(ty));
+            // A function is said as its type, `(int) -> int`, so two that don't mix read apart.
+            let ty = match self.checker.settled(ty) {
+                Type::Function(key) => {
+                    self.checker.signature(&key).map_or(Type::Function(key), |signature| {
+                        let params = signature.params.iter().map(|param| param.ty.clone()).collect();
+                        Type::Arrow(params, Box::new(signature.returns))
+                    })
+                }
+                other => other,
+            };
+            let kind = a(&ty);
             if !kinds.contains(&kind) {
                 kinds.push(kind);
             }
         }
+        let functions =
+            types.iter().all(|ty| matches!(self.checker.settled(ty), Type::Function(_) | Type::Arrow(..)));
         let help = if kinds.iter().all(|kind| kind == "an int" || kind == "a float") {
             "ints and floats don't mix: write whole floats with a decimal point, like `10.0`, or convert with float(...)"
+        } else if functions {
+            "functions held together take and give back the same, with no type parameters or `ref` parameter: wrap one that doesn't in an arrow that does, and calls it"
         } else {
             "a value has one type: convert one side, as `str(count)` or `int.parse(text)?`, or make an enum with a case for each"
         };
@@ -638,6 +652,19 @@ impl FnCx<'_> {
         Type::Bool
     }
 
+    /// `==` or `!=`, which never compares a `shared` value.
+    fn equal_sides(
+        &mut self,
+        op: BinOp,
+        (left, right): (&Type, &Type),
+        (span, spans): (Span, (Span, Span)),
+    ) -> Type {
+        if self.compares_shared(op, (left, right), spans) {
+            return Type::Bool;
+        }
+        self.equality(left, right, op, (span, spans.1))
+    }
+
     pub(crate) fn binary(
         &mut self,
         op: BinOp,
@@ -653,10 +680,7 @@ impl FnCx<'_> {
         }
         let (left, right) = (left.without_literal(), right.without_literal());
         match op {
-            BinOp::Eq | BinOp::NotEq => {
-                self.compared_in_lock((&left, &right), spans);
-                return self.equality(&left, &right, op, (span, spans.1));
-            }
+            BinOp::Eq | BinOp::NotEq => return self.equal_sides(op, (&left, &right), (span, spans)),
             BinOp::In | BinOp::NotIn => {
                 self.contains(&left, &right, span);
                 return Type::Bool;
@@ -851,6 +875,10 @@ impl FnCx<'_> {
                 return;
             }
         };
+        if self.checker.shows_shared(&self.checker.settled(&held), &mut Vec::new()) {
+            self.error(crate::messages::shared_compared("`in`", span));
+            return;
+        }
         if !self.checker.fits(&held, item) {
             let message = format!("can't look for {} in {}", a(item), a(collection));
             let fix = format!("look for {} instead, converting it first, as `str(x)`", a(&held));

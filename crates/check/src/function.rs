@@ -448,7 +448,7 @@ impl<'c> FnCx<'c> {
         BodyType { value, error }
     }
 
-    /// A `def` with no body: an intrinsic, which the engines provide, gives back what its
+    /// A `def` with no body: an intrinsic, which the compiler provides, gives back what its
     /// signature says. Only the standard library's `@intrinsic` functions have no body.
     fn bodiless(mut self, def: &FnDef) -> BodyType {
         if !def.annotations.iter().any(|annotation| annotation.name == "intrinsic") {

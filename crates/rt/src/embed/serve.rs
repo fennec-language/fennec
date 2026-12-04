@@ -860,6 +860,13 @@ impl Conn {
         if until.deadline.is_some_and(|deadline| deadline <= Instant::now()) {
             return Err(Failure::TimedOut(until.timeout.unwrap_or_default()));
         }
+        // A task told to stop before it came here is cut short here, as at every other park: the
+        // stop's wake has come and gone, so parked, it waited for its client, and its block with
+        // it, for as long as the client stayed silent (reviewer round 3, 2026-12-04). A round is
+        // never stopped this way, and a cleanup in its grace isn't either.
+        if cut_short() {
+            return Err(Failure::Cancelled);
+        }
         // What a task has printed comes out before it waits, however long that is.
         super::write_kept_output();
         ENDED_ON_A_COPY.set(false);

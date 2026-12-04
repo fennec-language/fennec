@@ -2827,7 +2827,7 @@ fn a_unions_method_runs_on_a_union_read_from_a_list_or_a_call() -> std::io::Resu
     }
     prints_in_both_builds(
         "union_method_read_once",
-        r#"struct Circle:
+        r"struct Circle:
     radius: float
 
     def area(self) -> float:
@@ -2853,7 +2853,7 @@ def main(stdout: Stdout):
     for at in range(2):
         total += shapes[at].area()
     stdout.print(total)
-"#,
+",
         "4.0 3.0 3.0 4.0\n7.0\n",
     )
 }

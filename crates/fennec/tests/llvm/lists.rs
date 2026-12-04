@@ -459,6 +459,32 @@ def main(stdout: Stdout):
     stdout.print(queue.pop(), queue.pop(), queue.pop(), queue.pop())
 "#;
 
+/// `max` and `min` of lists, several given and a list of them, order them as `<` does: by their
+/// first items that differ, then their lengths, and a list of lists the same way. Each checked,
+/// and stopped the build: "it calls `max` on a List(Int), which the compiler can't build yet".
+#[test]
+fn max_and_min_order_lists_as_less_than_does() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let (name, source) = (
+        "max_min_of_lists",
+        r#"def main(stdout: Stdout):
+    stdout.print(max([1, 2], [1, 3]), min([1, 2], [1, 2, 0]))
+    rows = [[3, 1], [3], [2, 9, 9], [3, 1, 0]]
+    stdout.print(max(rows), min(rows))
+    nested = [[[1], [2]], [[1], [1, 5]]]
+    stdout.print(max(nested), min(nested))
+    words = [["b"], ["a", "a title long enough to need a block of its own"]]
+    stdout.print(max(words), min(words)[0])
+"#,
+    );
+    let wanted = "[1, 3] [1, 2]\n[3, 1, 0] [2, 9, 9]\n[[1], [2]] [[1], [1, 5]]\n[\"b\"] a\n";
+    prints_in_both_builds(name, source, wanted)?;
+    assert!(counts_of(name, source)?.ends_with(" live 0"), "{name}");
+    Ok(())
+}
+
 /// Shifts, `~`, sorting a list where it is, a `match` on a bool and `random_choice`.
 #[test]
 fn bits_sorts_and_choices_match_what_was_pinned() -> std::io::Result<()> {

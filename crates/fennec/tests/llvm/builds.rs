@@ -423,6 +423,35 @@ fn a_build_finds_llvm_s_tools_beside_fennec() -> std::io::Result<()> {
     Ok(())
 }
 
+/// A `fennec` built by a toolchain rustup named uses that toolchain's tools, run from any folder.
+/// `rustc` in a folder outside the repository is the machine's default toolchain, which may have
+/// no `llvm-tools`, as CI's and a Mac's `stable` have none. Run from such a folder, with a home
+/// that remembers no tools, `fennec` found none: the nightly runs each of the tests' programs in
+/// an empty folder of its own, and the first two it ran failed so.
+#[test]
+fn a_run_from_any_folder_uses_the_tools_of_the_toolchain_fennec_was_built_with() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let dir = folder("any-folder")?;
+    let elsewhere = dir.join("elsewhere");
+    std::fs::create_dir_all(&elsewhere)?;
+    let program = dir.join("hello.fen");
+    std::fs::write(&program, "def main(stdout: Stdout):\n    stdout.print(\"found them\")\n")?;
+    let ran = Command::new(env!("CARGO_BIN_EXE_fennec"))
+        .args(["run", "--no-test", &program.to_string_lossy()])
+        .current_dir(&elsewhere)
+        .env("FENNEC_HOME", dir.join("home"))
+        .env("FENNEC_NO_DAEMON", "1")
+        .env_remove("RUSTUP_TOOLCHAIN")
+        .env_remove("FENNEC_LLVM_BIN")
+        .output_before(FENNEC_DEADLINE)?;
+    std::fs::remove_dir_all(&dir)?;
+    let said = (String::from_utf8_lossy(&ran.stdout), String::from_utf8_lossy(&ran.stderr));
+    assert_eq!((said.0.as_ref(), said.1.as_ref(), ran.status.code()), ("found them\n", "", Some(0)));
+    Ok(())
+}
+
 /// A release build by a `fennec` whose runtime bitcode is from another build, or stamped with no
 /// build, fails saying so, before the store is looked in: such bitcode once linked without a word
 /// and gave wrong answers, or a program built with other bitcode was handed back from the store.

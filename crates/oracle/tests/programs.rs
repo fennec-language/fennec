@@ -3859,6 +3859,112 @@ fn a_types_own_index_reads_writes_back_and_gives_positions() {
     );
 }
 
+/// A field of a part read through a type's plain `def []` and lent by `ref` to a call comes back
+/// at the call's end, is checked against its struct's `where` rule, and is written back through
+/// `def []=`, nested too, in a program with `where` rules anywhere. The oracle used to look for
+/// the part after writing it back, and refused such a program, "a place whose name is gone": the
+/// night of 2026-12-04's random program 155 for seed 47264438176 (#3087). A part kept within its
+/// rule is written back; one that breaks it stops the program at the call. What each prints is
+/// what the compiled program printed.
+#[test]
+fn a_part_lent_through_a_types_own_index_is_checked_and_written_back() {
+    prints(
+        PART_LENT_THROUGH_AN_INDEX,
+        "[Part(name=\"bolt\", x=11), Part(name=\"nut\", x=3)] 1\n\
+         [Gauge(name=\"a\", level=5), Gauge(name=\"b\", level=10)] 2\n\
+         [Gauge(name=\"a\", level=7), Gauge(name=\"b\", level=10)] 3\n",
+    );
+    let (printed, ended) = ran(PART_BROKEN_THROUGH_AN_INDEX);
+    assert_eq!(printed, "[Gauge(name=\"a\", level=15)] 1\n");
+    let broken = "this breaks the `where` rule on `Gauge.level`\n  --> test.fen:23:5\n";
+    assert!(matches!(&ended, Ended::Stopped(said) if said.contains(broken)), "{ended:?}");
+}
+
+const PART_LENT_THROUGH_AN_INDEX: &str = r#"struct Part:
+    name: str
+    x = 0
+
+struct Shelf:
+    parts: list[Part]
+    writes = 0
+
+    def [](self, at: int) -> Part:
+        return self.parts[at]
+
+    def []=(ref self, at: int, part: Part):
+        self.parts[at] = part
+        self.writes += 1
+
+struct Gauge:
+    name: str
+    level = 0 where level <= 20
+
+struct Rack:
+    gauges: list[Gauge]
+    writes = 0
+
+    def [](self, at: int) -> Gauge:
+        return self.gauges[at]
+
+    def []=(ref self, at: int, gauge: Gauge):
+        self.gauges[at] = gauge
+        self.writes += 1
+
+struct Room:
+    rack: Rack
+
+    def [](self, name: str) -> Rack:
+        return self.rack
+
+    def []=(ref self, name: str, rack: Rack):
+        self.rack = rack
+
+def bumped(ref value: int, by: int):
+    value += by
+
+def dipped(ref value: int, by: int):
+    value += by
+    value -= by
+
+def main(stdout: Stdout):
+    mut shelf = Shelf(parts=[Part(name="bolt", x=2), Part(name="nut", x=3)])
+    bumped(ref shelf[0].x, by=9)
+    stdout.print(shelf.parts, shelf.writes)
+    mut rack = Rack(gauges=[Gauge(name="a", level=5), Gauge(name="b")])
+    dipped(ref rack[0].level, by=30)
+    bumped(ref rack[1].level, by=10)
+    stdout.print(rack.gauges, rack.writes)
+    mut room = Room(rack=rack)
+    bumped(ref room["back"][0].level, by=2)
+    stdout.print(room.rack.gauges, room.rack.writes)
+"#;
+
+const PART_BROKEN_THROUGH_AN_INDEX: &str = r#"struct Gauge:
+    name: str
+    level = 0 where level <= 20
+
+struct Rack:
+    gauges: list[Gauge]
+    writes = 0
+
+    def [](self, at: int) -> Gauge:
+        return self.gauges[at]
+
+    def []=(ref self, at: int, gauge: Gauge):
+        self.gauges[at] = gauge
+        self.writes += 1
+
+def bumped(ref value: int, by: int):
+    value += by
+
+def main(stdout: Stdout):
+    mut rack = Rack(gauges=[Gauge(name="a", level=5)])
+    bumped(ref rack[0].level, by=10)
+    stdout.print(rack.gauges, rack.writes)
+    bumped(ref rack[0].level, by=30)
+    stdout.print(rack.gauges, rack.writes)
+"#;
+
 /// Through a type's own `def []`, every built-in method that changes its value is written back
 /// through `def []=`, as compiled code does: a list's `sort`, with a key too, and `remove_where`,
 /// and a table's `add`, `modify` and `remove_where`. One that only reads, a list's `count`,

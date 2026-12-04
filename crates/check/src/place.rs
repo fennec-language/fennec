@@ -410,9 +410,9 @@ impl FnCx<'_> {
         }
     }
 
-    /// A `str`, `bytes` and a tuple are values whose items can't be changed in place, as
-    /// `text[0] = "x"`: what's said shows the new value to give the name instead. What an item
-    /// holds can change, as a field of a tuple's struct, `pair[0].x = 5`.
+    /// A `str` and `bytes` are values whose items can't be changed in place, as `text[0] = "x"`:
+    /// what's said shows the new value to give the name instead. A tuple's item changes at a
+    /// position written as a number, and what an item holds can change, as `pair[0].x = 5`.
     fn items_held_fixed(&mut self, place: &Expr) {
         let ExprKind::Index { object, index } = &place.kind else { return };
         let ty = self.peek_type(object);
@@ -428,28 +428,15 @@ impl FnCx<'_> {
                     "change a list of its numbers, `numbers = list({holder})`, and make `bytes(numbers)` of it"
                 ),
             ),
-            Type::Tuple(items) => {
-                // With the place written as a number, the new tuple keeps each other item.
-                let changed = match index.kind {
-                    ExprKind::Int(at) => usize::try_from(at).ok().filter(|at| *at < items.len()),
-                    _ => None,
-                };
-                let help = match changed {
-                    Some(changed) => {
-                        let parts: Vec<String> = (0..items.len())
-                            .map(
-                                |at| if at == changed { "...".to_owned() } else { format!("{holder}[{at}]") },
-                            )
-                            .collect();
-                        format!(
-                            "make a new tuple and give it to `{holder}`, as `{holder} = ({})`",
-                            parts.join(", ")
-                        )
-                    }
-                    None => format!("make a new tuple and give it to `{holder}`"),
-                };
-                ("a tuple's items can't be changed in place".to_owned(), help)
-            }
+            // A tuple's item changes in place at a position written as a number, as `pair[1] = 5`,
+            // where its type is known: only one worked out as the program runs is refused.
+            Type::Tuple(_) if matches!(index.kind, ExprKind::Int(_)) => return,
+            Type::Tuple(_) => (
+                "a tuple's item is changed only at a position written as a number".to_owned(),
+                format!(
+                    "write the position out, as `{holder}[1] = ...`, or make a new tuple and give it to `{holder}`"
+                ),
+            ),
             _ => return,
         };
         self.error(Diagnostic::new(message, place.span).with_help(help));

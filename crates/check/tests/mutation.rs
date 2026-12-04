@@ -66,9 +66,10 @@ struct Slots:
     );
 }
 
-/// A `str`, `bytes` and a tuple are values whose items can't be changed in place, `+=` included,
-/// so each is refused, with the new value to give the name. What the helps write builds, and what
-/// a tuple's item holds can change, as its struct's field.
+/// A `str` and `bytes` are values whose items can't be changed in place, `+=` included, so each
+/// is refused, with the new value to give the name, and what the helps write builds. A tuple's
+/// item changes at a position written as a number, as `pair[0] = 5`, natively too, but not at one
+/// worked out as the program runs. What a tuple's item holds can change, as its struct's field.
 #[test]
 fn a_str_bytes_or_tuple_item_isnt_changed_in_place() {
     let changed = "
@@ -93,19 +94,18 @@ fn a_str_bytes_or_tuple_item_isnt_changed_in_place() {
         [
             "a `str` can't be changed in place @ text[0]",
             "`bytes` can't be changed in place @ data[1]",
-            "a tuple's items can't be changed in place @ pair[0]",
-            "a tuple's items can't be changed in place @ pair[at]",
+            "a tuple's item is changed only at a position written as a number @ pair[at]",
         ]
     );
     let helps = helps(
         "def main(stdout: Stdout):\n    mut text = 'ab'\n    text[0] = 'x'\n    mut pair = (10, 20, 30)\n    \
-         pair[1] = 5\n    stdout.print(text, pair)\n",
+         for at in range(3):\n        pair[at] = 5\n    stdout.print(text, pair)\n",
     );
     assert_eq!(
         helps,
         [
             "make a new one and give it to `text`, as `text = \"x\" + text[1:]`",
-            "make a new tuple and give it to `pair`, as `pair = (pair[0], ..., pair[2])`",
+            "write the position out, as `pair[1] = ...`, or make a new tuple and give it to `pair`",
         ]
     );
 }

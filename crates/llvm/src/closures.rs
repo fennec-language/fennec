@@ -26,9 +26,9 @@ const LET_GO: u32 = 24;
 const CAPTURES: u32 = 32;
 
 /// Whether a program keeps a closure anywhere the runtime reads: inside a collection, an
-/// optional, a tuple or another value, in a field, in a generator's block, or as a launched task,
-/// which the runtime copies. A closure only ever
-/// held by a local, given as an argument or returned stays with generated code.
+/// optional, a tuple or another value, in a field, in a generator's block, as a launched task, or
+/// crossing a `shared` value's lock, which the runtime copies. A closure only ever held by a
+/// local, given as an argument or returned stays with generated code.
 ///
 /// A field counts only in a type the program holds a value of ([`held_types`]). Every type of the
 /// standard library is in every program, and one that nothing holds keeps no closure anywhere.
@@ -48,14 +48,19 @@ pub(crate) fn runtime_holds_closures(program: &Program) -> bool {
     if fields.into_iter().any(|(_, ty)| has_one(ty)) {
         return true;
     }
-    // A launched task's closure is copied for it by the runtime, by its block's shape.
-    let launches = program.functions.iter().flat_map(|function| &function.blocks).any(|block| {
-        block
-            .insts
-            .iter()
-            .any(|inst| matches!(&inst.kind, InstKind::Builtin { name, .. } if name == "intrinsics.launch"))
+    // A launched task's closure is copied for it by the runtime, by its block's shape, and so is
+    // one that crosses a lock's edge, into it or out: a closure made in generated code had no
+    // block there to copy, and the program stopped saying the `shared` value lost it (#2780).
+    let copied = program.functions.iter().any(|function| {
+        function.blocks.iter().flat_map(|block| &block.insts).any(|inst| match &inst.kind {
+            InstKind::Builtin { name, .. } if name == "intrinsics.launch" => true,
+            InstKind::Builtin { name, args, .. } if name == "shared.in" || name == "shared.out" => {
+                args.first().and_then(|value| function.type_of(value)).is_some_and(|ty| has_one(&ty))
+            }
+            _ => false,
+        })
     });
-    launches || program.generators.iter().any(|def| has_one(&def.item) || def.slots.iter().any(has_one))
+    copied || program.generators.iter().any(|def| has_one(&def.item) || def.slots.iter().any(has_one))
 }
 
 /// The names of the structs, enums and errors a program holds a value of: those its functions'

@@ -125,8 +125,7 @@ def main(stdout: Stdout):
 }
 
 /// `str` of what's text already. The linter takes these out of the examples, since they change
-/// nothing, so it's here they're run. This backend doesn't take `int`, or `float` of a float,
-/// yet, so `cli.rs` runs those on the other engines.
+/// nothing, so it's here they're run.
 #[test]
 fn str_of_text_matches_what_was_pinned() -> std::io::Result<()> {
     if !ready() {
@@ -160,6 +159,47 @@ fn an_optional_is_written_as_none_or_what_it_holds_and_u64s_order_unsigned() -> 
     assert!(counts_of(name, source)?.ends_with(" live 0"), "{name}");
     Ok(())
 }
+
+/// An optional union, as a `(Circle | str)?`, is written in an f-string and by `str()` as `print`
+/// writes it: what it holds, a string with no quotes, or `None`. It was written with its string in
+/// quotes, `"text"`, as inside a list, where `print` and the reference evaluator gave `text`
+/// (#2833). An optional enum and an optional struct are written the same, held or not. It prints
+/// what the reference evaluator prints, in a dev build, a release one and one checking proofs, with
+/// nothing left.
+#[test]
+fn an_optional_union_is_written_as_what_it_holds_with_its_string_in_no_quotes() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let (name, source) = ("optional_union_shown", OPTIONAL_UNION_SHOWN);
+    prints_built_checking_proofs_too(name, source, OPTIONAL_UNION_SHOWN_PRINTS)?;
+    assert!(counts_of(name, source)?.ends_with(" live 0"), "{name}");
+    Ok(())
+}
+
+const OPTIONAL_UNION_SHOWN: &str = r#"struct Circle:
+    radius: float
+
+enum Light:
+    Red
+    Green
+
+def picked(names: list[Circle | str], at: int) -> (Circle | str)?:
+    return names.get(at)
+
+def main(stdout: Stdout):
+    names: list[Circle | str] = [Circle(radius=1.0), "text"]
+    for at in [1, 0, 5]:
+        found = picked(names, at)
+        stdout.print(found, f"{found}", str(found))
+    lights = [Light.Green]
+    circles = [Circle(radius=3.0)]
+    stdout.print(f"{lights.get(0)} {lights.get(3)} {circles.get(0)} {circles.get(2)}")
+"#;
+
+const OPTIONAL_UNION_SHOWN_PRINTS: &str = "text text text\nCircle(radius=1.0) Circle(radius=1.0) \
+                                            Circle(radius=1.0)\nNone None None\nLight.Green None \
+                                            Circle(radius=3.0) None\n";
 
 /// A text growing in a field: short then long, from each kind of text, and with a copy held
 /// elsewhere that has to keep what it had.
@@ -412,10 +452,9 @@ def main(stdout: Stdout):
         stdout.print(reader.read(), reader.at, reader.seen)
 "#;
     // Whether a read moves past a write is the optimizer's choice, so with it, too.
-    for (name, how) in [
-        ("lengths_beside_fields", &["--llvm"][..]),
-        ("lengths_beside_fields_release", &["--llvm", "--release"][..]),
-    ] {
+    for (name, how) in
+        [("lengths_beside_fields", &[][..]), ("lengths_beside_fields_release", &["--release"][..])]
+    {
         let (ours, wanted) = both_built(name, source, how)?;
         assert_eq!(ours, wanted);
     }
@@ -891,7 +930,7 @@ fn own_text_inside_other_values_is_written_by_native_code() -> std::io::Result<(
     std::fs::write(&program, OWN_TEXT_INSIDE)?;
     let executable = dir.join("program");
     let path = |file: &Path| file.display().to_string();
-    let built = fennec(&["build", "--llvm", &path(&program), "-o", &path(&executable)], &dir)?;
+    let built = fennec(&["build", &path(&program), "-o", &path(&executable)], &dir)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let ran = Command::new(&executable).output_within()?;
     let pinned_outcome = pinned_outcome_of(&program, "own_text_inside")?;
@@ -939,7 +978,7 @@ def main(stdout: Stdout):
     std::fs::write(&program, source)?;
     let executable = dir.join("program");
     let path = |file: &Path| file.display().to_string();
-    for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
+    for how in [&[][..], &["--release"][..]] {
         let args: Vec<&str> = ["build"].into_iter().chain(how.iter().copied()).collect();
         let built = fennec(&[&args[..], &[&path(&program), "-o", &path(&executable)]].concat(), &dir)?;
         assert!(built.status.success(), "{how:?}: {}", String::from_utf8_lossy(&built.stderr));
@@ -1028,7 +1067,7 @@ fn values_read_from_their_blocks_show_as_pinned() -> std::io::Result<()> {
     std::fs::write(&program, SHOWN_VALUES)?;
     let executable = dir.join("program");
     let path = |file: &Path| file.display().to_string();
-    let built = fennec(&["build", "--llvm", &path(&program), "-o", &path(&executable)], &dir)?;
+    let built = fennec(&["build", &path(&program), "-o", &path(&executable)], &dir)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let ran = Command::new(&executable).output_within()?;
     let pinned_outcome = pinned_outcome_of(&program, "shown_values")?;
@@ -1152,7 +1191,7 @@ fn a_built_program_prints_what_it_should() -> std::io::Result<()> {
     let path = |file: &Path| file.display().to_string();
     let compile = |source: &Path, output: &Path| {
         crate::executables::fennec_command()
-            .args(["build", "--llvm", &path(source), "-o", &path(output)])
+            .args(["build", &path(source), "-o", &path(output)])
             .env("FENNEC_HOME", &dir)
             .output_before(FENNEC_DEADLINE)
     };
@@ -1232,7 +1271,7 @@ fn text_added_to_itself_grows_where_it_is() -> std::io::Result<()> {
     let dir = folder("text_grown")?;
     std::fs::write(dir.join("text_grown.fen"), TEXT_GROWN)?;
     std::fs::write(dir.join("text_chained.fen"), TEXT_CHAINED)?;
-    for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
+    for how in [&[][..], &["--release"][..]] {
         let (printed, counts) = printed_and_counts(&dir, "text_grown", how)?;
         assert_eq!(printed, TEXT_GROWN_PRINTS, "{how:?}");
         assert!(
@@ -1262,7 +1301,7 @@ fn a_field_grown_by_a_calls_text_grows_where_it_is() -> std::io::Result<()> {
     }
     let dir = folder("field_grown_by_call")?;
     std::fs::write(dir.join("field_grown_by_call.fen"), FIELD_GROWN_BY_CALL)?;
-    for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
+    for how in [&[][..], &["--release"][..]] {
         let (printed, counts) = printed_and_counts(&dir, "field_grown_by_call", how)?;
         assert_eq!(printed, "7000\na? <5:1><6:2>\n", "{how:?}");
         assert!(
@@ -1435,7 +1474,7 @@ fn text_grown_past_its_room_takes_no_box() -> std::io::Result<()> {
     }
     let dir = folder("text_grown_past_room")?;
     std::fs::write(dir.join("text_grown_past_room.fen"), TEXT_GROWN_PAST_ROOM)?;
-    for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
+    for how in [&[][..], &["--release"][..]] {
         let (printed, counts) = printed_and_counts(&dir, "text_grown_past_room", how)?;
         assert_eq!(printed, TEXT_GROWN_PAST_ROOM_PRINT, "{how:?}");
         assert!(count(&counts, "allocations") < Some(30) && counts.ends_with(" live 0"), "{how:?}: {counts}");
@@ -1545,7 +1584,7 @@ fn native_blocks_hold_strings() -> std::io::Result<()> {
     if !ready() {
         return Ok(());
     }
-    for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
+    for how in [&[][..], &["--release"][..]] {
         let (out, err, code) = both_built_unpinned("native_strings", NAMED_TREES, how)?;
         assert_eq!((out.as_str(), code), ("118916 273\n", Some(0)), "{how:?}: {err}");
     }

@@ -278,7 +278,9 @@ tables, SQLite's random and time functions, and a database through a narrowed `F
   and once for a call that takes it as `ref`, even one that changes it twice. A key that isn't an
   int goes to the plain form, so a type can have both, as `Grid` does. A failure partway through
   such a change writes the part back too, with what changed before it, since only
-  `lock ... as ref` rolls back. A `with` source given a `ref` through `[]=` is refused.
+  `lock ... as ref` rolls back. The `where` rules on a part, changed or lent by `ref` to a call,
+  are checked before it's written back, while it's still held. A broken one stops the program
+  with the part not written back. A `with` source given a `ref` through `[]=` is refused.
 - `value? from Context(...)` passes a failure up as the context, made only then. Native code
   keeps what caused it with it, but nothing reads that yet.
 - An `array[T, N]` is held as the list it prints as, and `array[T, N]()` is `N` of `T`'s zero, as

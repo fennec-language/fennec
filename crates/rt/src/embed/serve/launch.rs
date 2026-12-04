@@ -53,6 +53,8 @@ struct Launched {
     ended: Condvar,
     /// The code that launched it, whose waits its crash cuts short.
     launcher: Arc<threads::Launcher>,
+    /// What it is under that code, which it ends as it ends.
+    under: Arc<threads::Launcher>,
     /// In a replay, whether its recording says its launcher was a server's round cancelled at its
     /// block's end, which left it behind. What it did past then never reached the recording, so
     /// asking for more than was recorded ends it as quietly as the run's end, not as a crash. Read
@@ -62,6 +64,9 @@ struct Launched {
     replay: Option<Arc<str>>,
     /// Where in the source it was launched, which its crash names (#3001).
     site: Span,
+    /// Its inbox's channel, or 0: nothing reads it once the task has crashed or failed, so it's
+    /// closed then, and a send to it fails with `Closed` at once rather than waiting for room.
+    inbox: i64,
 }
 
 enum End {
@@ -139,27 +144,27 @@ impl Awaited for Launched {
     }
 }
 
-/// `fennec_launch(body, env, start, end)`: starts a task running `body` with a copy of `env`, a block
-/// or 0, launched at the span from `start` to `end`, and gives back the number `fennec_launch_end`
-/// takes. Fails only when there's no pool to run it on.
-pub extern "C" fn launch(body: TaskBody, env: i64, start: i64, end: i64) -> i64 {
+/// `fennec_launch(body, env, start, end, inbox)`: starts a task running `body` with a copy of `env`, a
+/// block or 0, launched at the span from `start` to `end`, with `inbox` its inbox's channel or 0, and
+/// gives back the number `fennec_launch_end` takes. Fails only when there's no pool to run it on.
+pub extern "C" fn launch(body: TaskBody, env: i64, start: i64, end: i64, inbox: i64) -> i64 {
     let Some(pool) = super::super::parallel::for_server() else {
         super::super::fail_with(Diagnostic::new("`launch` has no thread to run a task on", Span::default()));
         return 0;
     };
     let site = Span { start: u32::try_from(start).unwrap_or(0), end: u32::try_from(end).unwrap_or(0) };
-    launch_at(pool, body, env, site)
+    launch_at(pool, body, env, (site, inbox))
 }
 
 /// `launch_at`, for a test, from no place in the source.
 #[cfg(test)]
 pub(in crate::embed) fn launch_on(pool: &'static Pool, body: TaskBody, env: i64) -> i64 {
-    launch_at(pool, body, env, Span::default())
+    launch_at(pool, body, env, (Span::default(), 0))
 }
 
 /// `launch`, on `pool` unless this is a task on a worker, which launches beside itself, launched at
-/// `site`.
-fn launch_at(pool: &'static Pool, body: TaskBody, env: i64, site: Span) -> i64 {
+/// `site`, with `inbox` its inbox's channel or 0.
+fn launch_at(pool: &'static Pool, body: TaskBody, env: i64, (site, inbox): (Span, i64)) -> i64 {
     // What this thread printed comes before anything the task prints, as it was printed first.
     super::super::write_kept_output();
     let here = super::super::parallel::here();
@@ -191,7 +196,9 @@ fn launch_at(pool: &'static Pool, body: TaskBody, env: i64, site: Span) -> i64 {
     let Some((copy, lent)) = given else { return 0 };
     let number = NEXT_TASK.fetch_add(1, Ordering::Relaxed);
     let stop = Arc::new(AtomicU8::new(0));
-    let accounts = threads::Accounts::for_task(lent, Arc::clone(&stop));
+    let by = threads::Launcher::here();
+    let under = threads::Launcher::under(&by, false);
+    let accounts = threads::Accounts::for_task(lent, Arc::clone(&stop), Arc::clone(&under));
     let launched = Arc::new(Launched {
         number,
         stop,
@@ -200,10 +207,12 @@ fn launch_at(pool: &'static Pool, body: TaskBody, env: i64, site: Span) -> i64 {
         task: Mutex::new(None),
         end: Mutex::new(End::Running(None)),
         ended: Condvar::new(),
-        launcher: threads::Launcher::here(),
+        launcher: by,
+        under,
         left_behind: AtomicBool::new(false),
         replay: accounts.replay_name(),
         site,
+        inbox,
     });
     tasks(|tasks| tasks.insert(number, Arc::clone(&launched)));
     pool.run_on(
@@ -249,11 +258,16 @@ fn run(launched: &Launched, body: TaskBody, copy: Option<(u64, Box<crate::embed:
         _ => CRASHED,
     };
     let how = if how == CRASHED { crashed(launched) } else { how };
-    // Its launcher may be waiting on it, in a channel, inside the block that launched it: that wait
-    // ends now, rather than for good, and the block's end says how this one did.
-    if how == CRASHED || how == FAILED {
-        launched.launcher.task_crashed();
+    // Nothing reads its inbox now: the tasks it launched ended before it. A send to it fails with
+    // `Closed` from here, before its launcher hears of the end below, rather than wait for room.
+    if (how == CRASHED || how == FAILED) && launched.inbox != 0 {
+        super::super::channels::channel_close(launched.inbox);
     }
+    // Its launcher may be waiting on it, in a channel, inside the block that launched it. Once one
+    // of its tasks has crashed or failed, and nothing else under it can change what it waits on,
+    // that wait ends, rather than for good, and the block's end says how each did. Until then it
+    // goes on, for what the others send.
+    launched.under.ended(how == CRASHED || how == FAILED);
     if env != 0 {
         attempt(|state: &mut State| {
             // What it was given was made on the thread that launched it.
@@ -413,6 +427,8 @@ const CLEANUP_GRACE: Duration = Duration::from_secs(1);
 /// Waits for the task to end, stopping it at `deadline`, and hard once its grace is up: parked, in a
 /// task that can, and otherwise blocking. A launcher that's stopped itself stops its task at once.
 fn wait_for(launched: &Arc<Launched>, mut deadline: Option<Instant>) -> Outcome {
+    // Waiting here, a task counts as waiting for the code above it once its own tasks do.
+    let _resting = threads::Launcher::rests_here(Some(&launched.under));
     // A replay stops nothing by the clock: a task its recording stopped hard stops itself there.
     if launched.stop.load(Ordering::Acquire) > 0 && !crate::replay::replaying() {
         deadline = Some(Instant::now() + CLEANUP_GRACE);

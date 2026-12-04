@@ -148,8 +148,27 @@ pub(crate) fn else_through_failure(call: Span) -> Diagnostic {
 /// What to do with a failure nothing handles, in the forms of 2026-11-11.
 const HANDLE_IT: &str = "pass the failure up with `?` from a function that says `fails`, or handle it with `except why:` and a block that uses `why`";
 
+/// What a failure nothing handles is told as, here and where it's given the fix that passes it
+/// up (`Checker::pass_failures_up`).
+pub(crate) const UNHANDLED_RESULT: &str = "this is the result of something that can fail";
+pub(crate) const UNHANDLED: &str = "this can fail, but nothing handles it";
+/// How a failure nothing handles, given where a plain value goes, ends its message, after what
+/// it's given as (`unhandled_given`).
+pub(crate) const UNHANDLED_GIVEN: &str = ", but this can fail, and nothing handles that here";
+/// How a failure returned from a function that says no `fails` ends its message, after the
+/// function's name (`FnCx::returned_failure`).
+pub(crate) const RETURNED_WITHOUT_FAILS: &str = "` doesn't say it `fails`";
+
+/// Whether `message` tells of a failure nothing handles, in any of the forms above.
+pub(crate) fn unhandled_failure(message: &str) -> bool {
+    message == UNHANDLED_RESULT
+        || message == UNHANDLED
+        || message.ends_with(UNHANDLED_GIVEN)
+        || message.ends_with(RETURNED_WITHOUT_FAILS)
+}
+
 pub(crate) fn unhandled_result(span: Span) -> Diagnostic {
-    Diagnostic::new("this is the result of something that can fail", span).with_help(
+    Diagnostic::new(UNHANDLED_RESULT, span).with_help(
         "handle the failure where it's made, on a line of its own: pass it up with `?`, or handle it with `except why:` and a block that uses `why`",
     )
 }
@@ -158,8 +177,7 @@ pub(crate) fn unhandled_result(span: Span) -> Diagnostic {
 /// that an `except` on the call it's given to handles only that call's own failure, as
 /// `json.loads[Item](body.decode()) except why:` doesn't handle `decode`'s.
 fn unhandled_given(what: &str, expected: &Type, span: Span) -> Diagnostic {
-    let message =
-        format!("{what} should be {}, but this can fail, and nothing handles that here", a(expected));
+    let message = format!("{what} should be {}{UNHANDLED_GIVEN}", a(expected));
     Diagnostic::new(message, span).with_help(
         "write `?` after it to pass the failure up, from a function that says `fails`, or give it a line of its own with `except`: an `except` after the call it's given to handles only that call's own failure",
     )
@@ -168,7 +186,7 @@ fn unhandled_given(what: &str, expected: &Type, span: Span) -> Diagnostic {
 /// A method called on what can fail, as `parse("12").upper()`: said with the call and what it
 /// fails with.
 pub(crate) fn result_used(called: &fennec_syntax::Expr, ty: &Type) -> Diagnostic {
-    let found = Diagnostic::new("this is the result of something that can fail", called.span);
+    let found = Diagnostic::new(UNHANDLED_RESULT, called.span);
     let (Some(written), Type::Result(_, error)) = (fennec_syntax::short_text(called), ty) else {
         return found.with_help("handle the failure where it's made, on a line of its own: pass it up with `?`, or handle it with `except`");
     };
@@ -188,8 +206,7 @@ pub(crate) fn dropped_failure(span: Span) -> Diagnostic {
 
 /// What can fail, of type `ty`, that nothing handles, with the help said from the call.
 pub(crate) fn unhandled(expr: &fennec_syntax::Expr, ty: Option<&Type>) -> Diagnostic {
-    Diagnostic::new("this can fail, but nothing handles it", expr.span)
-        .with_help(crate::plain::handle_it(expr, ty))
+    Diagnostic::new(UNHANDLED, expr.span).with_help(crate::plain::handle_it(expr, ty))
 }
 
 /// A condition that isn't a bool: Fennec has no truthiness. A bool from something that can fail,
@@ -492,6 +509,18 @@ pub(crate) fn shared_case(owners: &[String], case: &str, span: Span) -> Diagnost
     let message = format!("`.{case}` is a case of {named}, so say which");
     let help = format!("write which: {}", written.join(" or "));
     Diagnostic::new(message, span).with_help(help)
+}
+
+/// How to compare what `shared` values hold, said where one is compared outside its lock.
+pub(crate) const SHARED_COMPARED_FIX: &str = "compare where it's true, inside the lock: `lock ana, ben as left, right:` then `left == right`; to ask whether two are the same one, compare the keys or `Id`s they were found by";
+
+/// `==`, `!=` or `in` on a value holding a `shared` one, which `what` names.
+pub(crate) fn shared_compared(what: &str, at: Span) -> Diagnostic {
+    Diagnostic::new(
+        format!("{what} can't compare a `shared` value: what it holds is read under its lock, and the answer would be old by the time it's used"),
+        at,
+    )
+    .with_help(SHARED_COMPARED_FIX)
 }
 
 /// `with value as name:` where `value` isn't a source: it lends nothing for a block, so `name`

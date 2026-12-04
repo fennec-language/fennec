@@ -96,7 +96,7 @@ impl Emit<'_, '_, '_> {
                 self.line(&format!("{after} = select i1 {last}, i64 {drawn}, i64 {stepped}"));
                 self.pair_into(dest, &fraction, &after)
             }
-            _ => Err(format!("it calls `{name}`, which this backend doesn't take yet")),
+            _ => Err(format!("it calls `{name}`, which the compiler can't build yet")),
         }
     }
 

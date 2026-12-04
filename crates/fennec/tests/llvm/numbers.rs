@@ -31,6 +31,24 @@ fn isdigit_matches_what_was_pinned() -> std::io::Result<()> {
     )
 }
 
+/// `isalpha`, `isalnum`, `isspace`, `isupper` and `islower` say what Python says: empty text,
+/// letters of other languages, numbers that aren't 0 to 9, white space past ASCII, a title case
+/// letter, and a mark or a symbol, which none of them take.
+#[test]
+fn letter_checks_match_what_was_pinned() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    same_as_pinned(
+        "letter_checks",
+        r#"def main(stdout: Stdout):
+    texts = ["", "a", "Z", "Zoë", "é", "ß", "漢字", "R2D2", "R2-D2", "7", "٣", "½", "Ⅻ", " ", " \t\n\r\u000b\u000c", "\u001c\u001f", "\u0085", "\u00a0", "\u3000", "\u2028", "\u200b", "x y", "HP 100", "Hp", "100", "level 3", "Level", "ÉCOLE", "école", "ǅ", "ΣΑΣ", "ς", "🦊", "a\u0301", "नमस्ते"]
+    for at, text in enumerate(texts):
+        stdout.print(at, text.isalpha(), text.isalnum(), text.isspace(), text.isupper(), text.islower())
+"#,
+    )
+}
+
 /// A remainder by a positive number is known to be from 0 up to it, which lets LLVM drop the work
 /// for a sign it can't have: the remainders of either sign, by any positive or negative number,
 /// still match, and so do ones fed back in, compared or cut again.
@@ -195,6 +213,31 @@ def main(stdout: Stdout):
     Ok(())
 }
 
+/// `f32(x)` of a float rounds it to the nearest `f32` without a word, even one past the largest
+/// that rounds back to it. NaN and infinity convert as themselves, and arithmetic on `f32`s that
+/// goes past the largest gives infinity, as a float's does: only a finite float that rounds to
+/// infinity stops (`what_overflows_a_size_stops_the_program`). What it prints is what the reference
+/// evaluator prints.
+#[test]
+fn f32_of_a_float_rounds_without_a_word_and_takes_nan_and_infinity_as_they_are() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let printed = printed_by(
+        "f32_of_floats",
+        "from std.math import INFINITY, NAN
+
+def main(stdout: Stdout):
+    just_past = 3.4028235e38
+    big = f32(3.0e38)
+    stdout.print(f32(just_past), f32(-just_past), f32(NAN), f32(INFINITY), f32(-INFINITY))
+    stdout.print(big * big, -big * big, f32(1e-50), f32(0.1))
+",
+    )?;
+    assert_eq!(printed, "3.4028235e+38 -3.4028235e+38 nan inf -inf\ninf -inf 0.0 0.1\n");
+    Ok(())
+}
+
 /// `std.math`'s `sqrt`, `sin`, `cos` and `acos` of an `f32` give an `f32`, worked out in `f32`, and
 /// `abs` of one is one. `f32.parse` reads text straight to the nearest `f32`, rounded once, where
 /// reading a `float` first rounds twice, and text that isn't a number fails as `float`'s does.
@@ -338,7 +381,7 @@ fn a_u64_to_a_power() -> std::io::Result<()> {
     std::fs::write(&program, source)?;
     let (program, output) = (program.to_string_lossy().into_owned(), dir.join("u64_power"));
     let output = output.to_string_lossy().into_owned();
-    for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
+    for how in [&[][..], &["--release"][..]] {
         let args: Vec<&str> = ["build"]
             .into_iter()
             .chain(how.iter().copied())
@@ -363,7 +406,7 @@ fn a_divisor_written_again_is_still_checked() -> std::io::Result<()> {
         return Ok(());
     }
     let source = "def n() -> int:\n    return 7\n\ndef main(stdout: Stdout):\n    v = (n() % 5) + 1\n    mut d = float(v)\n    d = 0.0\n    stdout.print(1.0 / d)\n";
-    for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
+    for how in [&[][..], &["--release"][..]] {
         let dir = folder("divisor_written_again")?;
         let program = dir.join("divides.fen");
         std::fs::write(&program, source)?;
@@ -656,7 +699,7 @@ def main(stdout: Stdout):
     let program = dir.join("floats.fen");
     std::fs::write(&program, source)?;
     let (program, executable) = (program.to_string_lossy().into_owned(), dir.join("floats"));
-    let built = fennec(&["build", "--llvm", &program, "-o", &executable.to_string_lossy()], &dir)?;
+    let built = fennec(&["build", &program, "-o", &executable.to_string_lossy()], &dir)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let ours = apart_from(&dir, outcome(&Command::new(&executable).output()?));
     let pinned_outcome = pinned_outcome("floats_ordered_as_decided", source)?;
@@ -744,7 +787,7 @@ def main(stdout: Stdout):
     let program = dir.join("floats.fen");
     std::fs::write(&program, source)?;
     let (program, executable) = (program.to_string_lossy().into_owned(), dir.join("floats"));
-    let built = fennec(&["build", "--llvm", &program, "-o", &executable.to_string_lossy()], &dir)?;
+    let built = fennec(&["build", &program, "-o", &executable.to_string_lossy()], &dir)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let ours = apart_from(&dir, outcome(&Command::new(&executable).output_within()?));
     let pinned_outcome = pinned_outcome("floats_as_decided", source)?;

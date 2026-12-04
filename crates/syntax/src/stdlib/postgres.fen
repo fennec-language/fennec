@@ -820,9 +820,8 @@ def signed_in(
     password: Secret[str]?,
     weak: bool,
 ) -> PgDatabase fails SqlError:
-    conn = net._connect(found.host, found.port, tls=False, timeout=30s) except .NotFound(
-    ) | .Refused() | .TimedOut() | .Closed | .Denied() | .Tls() | .Status() | .Other(
-    ): fail .Failed(reason=f"couldn't connect to {found.host}:{found.port}")
+    conn = net._connect(found.host, found.port, tls=False, timeout=30s) except .NotFound() | .Refused() | .TimedOut() | .Closed | .Denied() | .Tls() | .Status() | .Other():
+        fail .Failed(reason=f"couldn't connect to {found.host}:{found.port}")
     db = PgDatabase(_conn=conn)
     db._opened(entropy, found, password, weak) except failure:
         conn.close()
@@ -974,8 +973,8 @@ export struct PgDatabase:
         _ = self._run(t"begin")?
         tx = PgTransaction(_db=self)
         lend tx except:
-            _ = self._run(t"rollback") except .Constraint() | .Busy() | .Column() | .Failed(
-            ): PgResult()
+            _ = self._run(t"rollback") except .Constraint() | .Busy() | .Column() | .Failed():
+                PgResult()
         kept = self._run(t"commit")?
         # A transaction that had a failure in it is rolled back by the commit, with no error.
         if kept.tag != "COMMIT":
@@ -1098,8 +1097,8 @@ export struct PgDatabase:
     ## Tells the server this is the end.
     def _goodbye(self):
         # Closing goes ahead whether or not the server hears it.
-        self._conn.write(terminate()) except .NotFound() | .Refused() | .TimedOut(
-        ) | .Closed | .Denied() | .Tls() | .Status() | .Other(): return
+        self._conn.write(terminate()) except .NotFound() | .Refused() | .TimedOut() | .Closed | .Denied() | .Tls() | .Status() | .Other():
+            return
 
     ## Starts TLS when the settings ask for it, and signs in.
     def _opened(

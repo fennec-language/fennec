@@ -106,6 +106,9 @@ impl Writer {
                     let follow = follows.get(at).copied().unwrap_or(0);
                     match group.flat {
                         Some(width) if self.column + width + follow <= WIDTH => self.flat_group(group),
+                        // An empty bracket has nothing to put on a line of its own: broken, it
+                        // saves two columns and costs the line its shape, as `.Other(\n)`.
+                        Some(_) if empty(group) => self.flat_group(group),
                         _ => self.break_group(group, indent),
                     }
                 }
@@ -229,6 +232,11 @@ pub(crate) fn spaced(comment: &str) -> String {
         return comment.to_owned();
     }
     format!("{} {text}", "#".repeat(hashes))
+}
+
+/// Whether a group holds nothing, not even a comment.
+fn empty(group: &Group<'_>) -> bool {
+    group.items.is_empty() && group.dangling.is_empty() && group.open_comment.is_none()
 }
 
 /// The list inside a group that holds just that list, with no comments or trailing comma.

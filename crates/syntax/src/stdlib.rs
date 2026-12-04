@@ -167,7 +167,7 @@ pub fn prelude_modules() -> Result<&'static [crate::Module], crate::Diagnostic> 
     }
 }
 
-/// The standard library as the engines run it: like [`prelude_modules`], with what the checker
+/// The standard library as it's compiled: like [`prelude_modules`], with what the checker
 /// rewrites in a program's own code rewritten here too. `list[T]()`, `dict[K, V]()` and
 /// `set[T]()` say what an empty collection holds, for the checker; to run, each is just an empty
 /// one. Only the standard library is here, so `list`, `dict` and `set` are always the built-in
@@ -192,7 +192,7 @@ pub fn prelude_to_run() -> Result<&'static [crate::Module], crate::Diagnostic> {
     }
 }
 
-/// The standard library's core as the engines run it: what's there without an import, the
+/// The standard library's core as the reference evaluator runs it: what's there without an import, the
 /// errors and the built-in types' methods. Parsed once for the whole process.
 pub fn core_to_run() -> Result<&'static [crate::Module], crate::Diagnostic> {
     static CORE_RUN: std::sync::OnceLock<Result<Vec<crate::Module>, crate::Diagnostic>> =
@@ -217,7 +217,7 @@ pub fn core_to_run() -> Result<&'static [crate::Module], crate::Diagnostic> {
     }
 }
 
-/// One module of the standard library as the engines run it, like [`prelude_to_run`]'s, parsed
+/// One module of the standard library as the reference evaluator runs it, like [`prelude_to_run`]'s, parsed
 /// the first time it's asked for, so a program pays only for the modules it uses. `None` for a
 /// module with no code written in Fennec, or no module of that name.
 pub fn module_to_run(name: &str) -> Result<Option<&'static crate::Module>, crate::Diagnostic> {
@@ -273,7 +273,7 @@ fn imported_modules(module: &crate::Module) -> Vec<&'static str> {
         .collect()
 }
 
-/// A parsed module of the standard library as the engines run it: its typed empty collections
+/// A parsed module of the standard library as the reference evaluator runs it: its typed empty collections
 /// made plain ones.
 fn to_run(mut module: crate::Module) -> crate::Module {
     crate::visit::exprs_mut(&mut module, &mut |expr| {
@@ -285,7 +285,7 @@ fn to_run(mut module: crate::Module) -> crate::Module {
 }
 
 /// The std module that provides a type, constant or function by its name, like `time` for
-/// `Duration`: for engines that load modules as they're used.
+/// `Duration`: for a tool that loads modules as they're used.
 pub fn module_providing(name: &str) -> Option<&'static str> {
     MODULES.iter().find(|module| module.names.contains(&name)).map(|module| module.name)
 }
@@ -343,11 +343,11 @@ fn declared_intrinsic(def: &crate::FnDef) -> bool {
     def.annotations.iter().any(|annotation| annotation.name == "intrinsic")
 }
 
-/// Takes out what a file other than `std.intrinsics` declares `@intrinsic`: a method or function
-/// the engines provide, which the checker knows from its own table. Its declaration is there for
+/// Takes out what a file other than `std.intrinsics` declares `@intrinsic`: a built-in method or function,
+/// which the checker knows from its own table. Its declaration is there for
 /// its signature and its doc, which tools read from the file (`engine_declarations`), and is held
 /// to the checker's table by a test. An `extend` left with no methods goes too, since it may be of
-/// a type only the engines have, like `Clock`. `std.intrinsics`' own functions stay: they're the
+/// a type only the runtime has, like `Clock`. `std.intrinsics`' own functions stay: they're the
 /// machine operations std's code calls.
 fn without_engine_declarations(module: &mut crate::Module) {
     module.items.retain_mut(|item| match item {
@@ -364,7 +364,7 @@ fn without_engine_declarations(module: &mut crate::Module) {
     });
 }
 
-/// A method or function the engines provide, as std declares it with `@intrinsic` outside
+/// A built-in method or function, as std declares it with `@intrinsic` outside
 /// `std.intrinsics`.
 #[derive(Clone, Debug)]
 pub struct EngineDeclaration {
@@ -376,7 +376,7 @@ pub struct EngineDeclaration {
     pub def: crate::FnDef,
 }
 
-/// Every method and function the engines provide that std declares, read from its files, since
+/// Every built-in method and function std declares, read from its files, since
 /// the library the compiler loads leaves them out.
 pub fn engine_declarations() -> Result<Vec<EngineDeclaration>, crate::Diagnostic> {
     let mut declared = Vec::new();
@@ -597,7 +597,7 @@ mod tests {
     }
 
     /// A core file's import from a module, as `from std.intrinsics import stop`, is named as that
-    /// module's function is everywhere else, `intrinsics.stop`, so the engines find it. A local
+    /// module's function is everywhere else, `intrinsics.stop`, so the compiler finds it. A local
     /// of the same name still shadows it, and the core file's own functions keep their names.
     #[test]
     fn a_core_files_import_names_the_modules_function() {

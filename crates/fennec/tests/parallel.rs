@@ -84,7 +84,7 @@ fn a_for_mut_over_parallel_and_its_kin_run_as_parallel_calls_natively() -> std::
     let program = dir.join("ticks.fen");
     std::fs::write(&program, PROGRAM)?;
     let (source, executable) = (program.to_string_lossy().into_owned(), dir.join("ticks"));
-    let built = fennec(&["build", "--llvm", &source, "-o", &executable.to_string_lossy()], &dir)?;
+    let built = fennec(&["build", &source, "-o", &executable.to_string_lossy()], &dir)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let ran = Command::new(&executable).env("FENNEC_COUNTS", "1").output_within()?;
     let pinned_outcome = pinned_outcome(&dir, "ticks")?;
@@ -380,7 +380,7 @@ fn changed_apart(name: &str, source: &str, wanted: &str) -> std::io::Result<()> 
         let out = executable.to_string_lossy().into_owned();
         let release = if how == "release" { vec!["--release"] } else { Vec::new() };
         let args: Vec<&str> =
-            ["build", "--llvm"].into_iter().chain(release).chain([source.as_str(), "-o", &out]).collect();
+            ["build"].into_iter().chain(release).chain([source.as_str(), "-o", &out]).collect();
         let built = fennec(&args, &dir)?;
         assert!(built.status.success(), "{name} {how}: {}", String::from_utf8_lossy(&built.stderr));
         for (threads, stress) in [("1", false), ("4", false), ("4", true)] {
@@ -420,7 +420,7 @@ fn a_range_that_fails_stops_the_program_natively_as_pinned() -> std::io::Result<
     let program = dir.join("fails.fen");
     std::fs::write(&program, FAILING)?;
     let (source, executable) = (program.to_string_lossy().into_owned(), dir.join("fails"));
-    let built = fennec(&["build", "--llvm", &source, "-o", &executable.to_string_lossy()], &dir)?;
+    let built = fennec(&["build", &source, "-o", &executable.to_string_lossy()], &dir)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let ran = Command::new(&executable).output_within()?;
     let pinned_outcome = pinned_outcome(&dir, "fails")?;
@@ -451,7 +451,7 @@ fn items_put_back_unchanged_stay_whole() -> std::io::Result<()> {
     let pinned_outcome = pinned_outcome(&dir, "words")?;
     let executable = dir.join("words");
     let built = crate::executables::fennec_command()
-        .args(["build", "--llvm", &source, "-o"])
+        .args(["build", &source, "-o"])
         .arg(&executable)
         .env("FENNEC_HOME", &dir)
         .output_before(FENNEC_DEADLINE)?;
@@ -488,7 +488,7 @@ fn build_on_threads(dir: &Path, source: &str, name: &str) -> std::io::Result<std
     std::fs::write(&program, source)?;
     let executable = dir.join(name);
     let built = crate::executables::fennec_command()
-        .args(["build", "--llvm"])
+        .args(["build"])
         .arg(&program)
         .arg("-o")
         .arg(&executable)
@@ -925,6 +925,26 @@ fn workers_take_turns_at_shared_values_holding_blocks() -> std::io::Result<()> {
     matches_what_was_pinned_on_workers(&dir, "shared_blocks", source)?;
     std::fs::remove_dir_all(&dir)?;
     Ok(())
+}
+
+/// A closure crosses a `shared` value's lock as any block does: made under a read lock or a write
+/// lock, keeping what the value holds, a list or a text of its own or nothing, made outside and
+/// called under one, given back from a function that made it under one, and kept while the value
+/// changes. A closure only a local held stayed with generated code, which gave the lock no block
+/// to copy: the program stopped saying the `shared` value lost it, and one read freed memory on
+/// the way out (#2780). It prints what the reference evaluator prints, in dev and release, at 1
+/// and 4 threads and stressed. It's a workers fixture, so CI's jobs also run it on real threads,
+/// under the address sanitizer and under the thread sanitizer.
+#[test]
+fn a_closure_crosses_a_lock_as_any_block_does() -> std::io::Result<()> {
+    if !ready() || !threads_runtime_built() {
+        return Ok(());
+    }
+    changed_apart(
+        "closures_across_a_lock",
+        include_str!("fixtures/workers/closures_across_a_lock.fen"),
+        include_str!("fixtures/workers/closures_across_a_lock.out"),
+    )
 }
 
 /// A `shared` value written while another is read, under one lock, given a list the other holds
@@ -1716,8 +1736,8 @@ fn a_stop_reaches_the_pieces_a_task_s_comprehension_waits_for() -> std::io::Resu
     Ok(())
 }
 
-/// A crash of a task cuts short the waits of the code that launched it, so that code reaches its
-/// block's end, which says `Crashed`. When that code is waiting in a comprehension, the waits are
+/// A crash of a task cuts short the waits of the code that launched it, once nothing else under
+/// that code is at work, so that code reaches its block's end, which says `Crashed`. When that code is waiting in a comprehension, the waits are
 /// its pieces', on other threads: they're cut short the same way, from `main` and from a task.
 /// From `main` they never were, and the program hung: the pieces waited for good on a channel while
 /// `main` waited for them.
@@ -1748,8 +1768,8 @@ fn a_crash_of_a_launched_task_cuts_short_the_pieces_its_launcher_waits_for() -> 
     Ok(())
 }
 
-/// A launched task that fails cuts short every wait its block is in, as a crash does: its
-/// launcher, waiting for a reply it will never get though it holds a sender of the replies itself,
+/// A launched task that fails cuts short every wait its block is in, as a crash does, once nothing
+/// else under the block is at work: its launcher, waiting for a reply it will never get though it holds a sender of the replies itself,
 /// takes `None`, and the failure comes out where the block ends. A send waiting for room fails
 /// with `Closed`. `docs/language.md` says so, and the oracle holds the fixture to the same output.
 #[test]
@@ -1773,6 +1793,73 @@ fn a_failure_of_a_launched_task_cuts_short_the_waits_its_launcher_is_in() -> std
             String::from_utf8_lossy(&ran.stderr)
         );
         assert_eq!(String::from_utf8_lossy(&ran.stdout), wanted, "on {threads} threads");
+    }
+    std::fs::remove_dir_all(&dir)?;
+    Ok(())
+}
+
+/// A workers fixture by its name: the name, its source and what it prints.
+macro_rules! workers_fixture {
+    ($name:literal) => {
+        (
+            $name,
+            include_str!(concat!("fixtures/workers/", $name, ".fen")),
+            include_str!(concat!("fixtures/workers/", $name, ".out")),
+        )
+    };
+}
+
+/// The fixtures `a_crash_ends_only_its_own_task_and_its_block_hears_the_rest` runs.
+const CRASH_FIXTURES: [(&str, &str, &str); 16] = [
+    workers_fixture!("crash_loses_nothing_the_others_send"),
+    workers_fixture!("crash_in_a_job_runner"),
+    workers_fixture!("crash_then_requests_and_replies"),
+    workers_fixture!("crash_then_a_pool_take"),
+    workers_fixture!("crash_beside_a_parallel_call"),
+    workers_fixture!("crash_beside_nested_launches"),
+    workers_fixture!("crash_with_a_full_inbox_beside_a_ticker"),
+    workers_fixture!("crash_then_a_timed_receive_beside_a_ticker"),
+    workers_fixture!("crash_with_senders_waiting_for_room"),
+    workers_fixture!("crash_then_a_thousand_pool_borrows"),
+    workers_fixture!("crash_beside_workers_borrowing_from_a_pool"),
+    workers_fixture!("crash_beside_heartbeats"),
+    workers_fixture!("crash_beside_stuck_tasks_under_tasks"),
+    workers_fixture!("crash_beside_a_sleeping_worker"),
+    workers_fixture!("crash_beside_a_socket_read"),
+    workers_fixture!("crash_closes_its_inbox_beside_a_working_task"),
+];
+
+/// A crash ends only its own task: the block that launched it goes on hearing from its other tasks,
+/// and its waits end as a closed channel's do once none of those is still at work, each having
+/// ended, or asleep or waiting on a channel, and so any tasks of their own. `docs/language.md` says
+/// so. Each fixture is the reviewer's case or the first-hour job runner's. Cut short as soon as a
+/// task crashed, `main` found its channel empty while the others were at work, and lost what they
+/// sent: all 60 answers of the seeded rounds at 1 thread; a pool's borrows failed with `Closed`, or
+/// with three workers borrowing, a keeper waited for good; tasks still sending on a channel of one
+/// ended in a deadlock report. A task computing, or reading a socket, is still at work, and keeps
+/// the waits going: a timed receive times out. The crashed task's inbox closes at its crash, so a
+/// send to it fails with `Closed` at once, where it went on until another working task ended.
+#[test]
+fn a_crash_ends_only_its_own_task_and_its_block_hears_the_rest() -> std::io::Result<()> {
+    if !ready() || !threads_runtime_built() {
+        return Ok(());
+    }
+    let dir = fennec_temp::Temp::at(
+        std::env::temp_dir().join(format!("fennec-parallel-crash-hears-{}", std::process::id())),
+    );
+    std::fs::create_dir_all(&dir)?;
+    for (name, source, wanted) in CRASH_FIXTURES {
+        let built = build_on_threads(&dir, source, name)?;
+        for threads in ["1", "4", "16"] {
+            let ran = Command::new(&built).env("FENNEC_THREADS", threads).output_within()?;
+            assert_eq!(
+                ran.status.code(),
+                Some(0),
+                "{name} on {threads} threads: {}",
+                String::from_utf8_lossy(&ran.stderr)
+            );
+            assert_eq!(String::from_utf8_lossy(&ran.stdout), wanted, "{name} on {threads} threads");
+        }
     }
     std::fs::remove_dir_all(&dir)?;
     Ok(())

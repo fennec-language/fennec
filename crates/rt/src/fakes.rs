@@ -14,6 +14,9 @@ use fennec_syntax::{Diagnostic, Span};
 use crate::stdlib::fs::Fail;
 use crate::value::{Capability, Value};
 
+/// What reading or writing a folder as a file fails with, in the real file system's words.
+const FOLDER: &str = "it's a folder, not a file";
+
 enum Node {
     File(Vec<u8>),
     Folder,
@@ -171,8 +174,8 @@ impl TestWorld {
     fn read(&self, path: &str) -> Result<&[u8], Fail> {
         match self.nodes.get(&key(path)) {
             Some(Node::File(data)) => Ok(data),
-            Some(Node::Folder) => Err(format!("{path} is a folder").into()),
-            None if key(path).is_empty() => Err(format!("{path} is a folder").into()),
+            Some(Node::Folder) => Err(FOLDER.to_owned().into()),
+            None if key(path).is_empty() => Err(FOLDER.to_owned().into()),
             None => Err(Fail::not_found(path)),
         }
     }
@@ -195,7 +198,7 @@ impl TestWorld {
     fn write(&mut self, path: &str, data: &[u8]) -> Result<(), Fail> {
         let key = key(path);
         if self.is_folder(&key) {
-            return Err(format!("{path} is a folder").into());
+            return Err(FOLDER.to_owned().into());
         }
         if !self.is_folder(parent(&key)) {
             return Err(Fail::not_found(path));
@@ -211,7 +214,10 @@ impl TestWorld {
         for end in ends {
             let folder = key.get(..end).unwrap_or_default();
             if matches!(self.nodes.get(folder), Some(Node::File(_))) {
-                return Err(format!("{folder} is a file").into());
+                if end == key.len() {
+                    return Err(Fail::already_exists(path));
+                }
+                return Err("part of the path is a file, not a folder".to_owned().into());
             }
             if !folder.is_empty() {
                 self.nodes.insert(folder.to_owned(), Node::Folder);
@@ -223,10 +229,10 @@ impl TestWorld {
     fn remove(&mut self, path: &str) -> Result<(), Fail> {
         let key = key(path);
         if key.is_empty() {
-            return Err(format!("{path} can't be removed").into());
+            return Err("it can't be removed".to_owned().into());
         }
         if self.children(&key).next().is_some() {
-            return Err(format!("{path} isn't empty").into());
+            return Err("the folder isn't empty".to_owned().into());
         }
         match self.nodes.remove(&key) {
             Some(_) => Ok(()),
@@ -319,7 +325,9 @@ impl TestWorld {
                 if let Some(refused) = crate::stdlib::fs::holding_nul(&paths) {
                     return Some(Ok(refused));
                 }
-                crate::stdlib::fs::fake_method(self, method, &paths, span)
+                // Its failures name the path as the real file system's do.
+                let done = crate::stdlib::fs::fake_method(self, method, &paths, span);
+                done.map(|done| done.map(|done| crate::stdlib::fs::at_path(done, &paths)))
             }
             Capability::Clock => Some(self.clock(method, args, span)),
             Capability::Entropy => Some(self.entropy(method, args, span)),
@@ -348,7 +356,7 @@ impl TestWorld {
                 Ok(Value::Bool(key.is_empty() || world.nodes.contains_key(&key)))
             }
             ("read_text", [Value::Str(path)]) => world.read(path).and_then(|data| {
-                let text = std::str::from_utf8(data).map_err(|err| format!("{path} isn't text: {err}"))?;
+                let text = std::str::from_utf8(data).map_err(|_| "the file isn't UTF-8 text".to_owned())?;
                 Ok(Value::str(text))
             }),
             ("read_bytes", [Value::Str(path)]) => {

@@ -93,7 +93,7 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use fennec_syntax::{Diagnostic, Expr, ExprKind, Item, Module, Span};
 
-pub use builtins::engine_methods;
+pub use builtins::{Builtin, builtin, builtins, engine_methods};
 pub use except_fix::{
     add_reserved_rename_fixes, migration_fixes, reserved_name, std_migration_fixes, syntax_migration_fixes,
 };
@@ -156,7 +156,7 @@ pub fn compiler_written(span: Span) -> bool {
 pub fn reaches(caller: &str, caller_std: bool, name: &str, std: bool) -> bool {
     reach::Code::of(caller, caller_std).reaches(name, std)
 }
-pub use types::{Num, Type};
+pub use types::{F32_DOESNT_FIT, Num, Type, past_f32};
 
 /// Checks a parsed module. Returns the signature of every function and method, or every
 /// problem found, in source order.
@@ -399,18 +399,18 @@ pub fn builtin_function_names() -> impl Iterator<Item = &'static str> {
     builtins::names()
 }
 
-/// Whether the engines provide a function of this name, like `sum` or `math.sqrt`.
+/// Whether a function of this name is built in, like `sum` or `math.sqrt`.
 pub fn is_builtin(name: &str) -> bool {
     builtins::is_builtin(name)
 }
 
-/// Whether a method the engines provide on a type changes its value, like `list.append`.
+/// Whether a built-in method of a type changes its value, like `list.append`.
 /// `None` when the type has no such method.
 pub fn builtin_method_changes(ty: &Type, name: &str) -> Option<bool> {
     builtins::method(ty, name).map(|method| method.changes)
 }
 
-/// What a method the engines provide on a type gives: `dict.get` on a `dict[str, int]` gives an
+/// What a built-in method of a type gives: `dict.get` on a `dict[str, int]` gives an
 /// `int?`. `None` when the type has no such method.
 #[must_use]
 pub fn builtin_method_returns(ty: &Type, name: &str) -> Option<Type> {
@@ -429,7 +429,7 @@ pub fn builtin_method_shown(ty: &Type, name: &str) -> Option<String> {
     Some(method.shown(name))
 }
 
-/// The types a method the engines provide on a type takes, after the value it's called on:
+/// The types a built-in method of a type takes, after the value it's called on:
 /// `dict.get` on a `dict[int | str, int]` takes an `int | str`. `None` when the type has no
 /// such method.
 pub fn builtin_method_params(ty: &Type, name: &str) -> Option<Vec<Type>> {
@@ -2129,7 +2129,7 @@ impl Signatures {
         &self.crossing
     }
 
-    /// The signatures with each `LiteralStr` written as the `str` it is to the engines: it's a
+    /// The signatures with each `LiteralStr` written as the `str` it is once compiled: it's a
     /// rule about where a value came from, checked already, not a type of its own when it runs.
     fn without_literal(mut self) -> Signatures {
         let plain = |ty: &mut Type| *ty = ty.without_literal();

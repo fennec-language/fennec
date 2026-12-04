@@ -178,7 +178,8 @@ struct Actor {
     /// Which one launched it, for a task.
     launcher: Option<usize>,
     /// The tasks it launched that failed or crashed while it's still in their blocks, which cuts
-    /// short every wait it's in there, as `docs/language.md` says, until their blocks end.
+    /// short every wait it's in there once nothing else under them can go on, as
+    /// `docs/language.md` says, until their blocks end.
     cut_short: Vec<usize>,
     /// For a thread running a `parallel` call's rounds handed on to it, the one that handed them
     /// on: they're in every block it's in.
@@ -513,6 +514,13 @@ impl State {
 
     /// Whether the one numbered `actor` can go on.
     fn can_go(&self, actor: usize) -> bool {
+        self.can_go_within(actor, 0)
+    }
+
+    /// `can_go`, `depth` steps into whether what's under a block can go on, which asks it of each
+    /// one under it, and of the threads beside them: past as many steps as there are threads, a
+    /// wait is cut short no deeper.
+    fn can_go_within(&self, actor: usize, depth: usize) -> bool {
         let Some(found) = self.actors.get(actor) else { return false };
         match found.state {
             Doing::Ready => true,
@@ -523,13 +531,52 @@ impl State {
             Doing::Waiting(Wait::Settled(task), _) => {
                 self.actors.get(task).is_none_or(|task| !matches!(task.state, Doing::Ready))
             }
-            // A wait in the block of a task that failed or crashed is cut short.
-            Doing::Waiting(Wait::Room(_) | Wait::Message(_), _) if !found.cut_short.is_empty() => true,
+            // A wait in the block of a task that failed or crashed is cut short, once nothing else
+            // under that block can go on.
+            Doing::Waiting(Wait::Room(_) | Wait::Message(_), _)
+                if !found.cut_short.is_empty() && self.quiet_under(actor, depth) =>
+            {
+                true
+            }
             Doing::Waiting(Wait::Room(number), _) => {
                 self.channels.get(&number).is_none_or(|chan| chan.closed || chan.queue.len() < chan.size)
             }
             Doing::Waiting(Wait::Message(number), _) => self.has_message(number),
         }
+    }
+
+    /// Whether nothing under the block `actor` is in can go on: no task launched from it, nor from
+    /// those, nor a thread running rounds handed on from it, as `docs/language.md` says a crash
+    /// waits for. A wait with a timeout that hasn't come is waiting, as is a task in a block's end
+    /// whose task is.
+    fn quiet_under(&self, actor: usize, depth: usize) -> bool {
+        if depth > self.actors.len() {
+            return false;
+        }
+        let mut top = actor;
+        while let Some(beside) = self.actors.get(top).and_then(|found| found.beside) {
+            top = beside;
+        }
+        (0..self.actors.len()).filter(|&other| other != actor && other != top).all(|other| {
+            let under = self.is_under(other, top);
+            !under
+                || matches!(self.actors.get(other).map(|found| &found.state), Some(Doing::Ended))
+                || !self.can_go_within(other, depth + 1)
+        })
+    }
+
+    /// Whether `actor` runs under `top`: launched from it, or beside it, or from or beside one that is.
+    fn is_under(&self, actor: usize, top: usize) -> bool {
+        let mut at = actor;
+        for _ in 0..self.actors.len() {
+            let Some(found) = self.actors.get(at) else { return false };
+            let Some(above) = found.launcher.or(found.beside) else { return false };
+            if above == top {
+                return true;
+            }
+            at = above;
+        }
+        false
     }
 
     /// Whether a receive from `number`, a channel or a listener, would find a message, or the
@@ -1245,12 +1292,6 @@ impl Interp {
                     }
                     None => return unsupported("a task was lost"),
                 };
-                if cut_short(&mut state, me, sender) {
-                    if let Some(chan) = state.channels.get_mut(&number) {
-                        chan.waiting_sends.retain(|sent| sent.sender != sender);
-                    }
-                    return Ok(Value::Int(1));
-                }
                 let Some(chan) = state.channels.get_mut(&number) else { return Ok(Value::Int(1)) };
                 chan.waiting_sends.retain(|sent| sent.sender != sender);
                 // The task ended before this send: on a run trying that way, the send fails, as a
@@ -1284,6 +1325,12 @@ impl Interp {
                 if timeout == 0 {
                     return Ok(Value::Int(2));
                 }
+                // With no room, a send in the block of a task that failed or crashed fails as a
+                // closed channel's does, once nothing else under the block can go on.
+                if cut_short(&mut state, me, sender) {
+                    return Ok(Value::Int(1));
+                }
+                let Some(chan) = state.channels.get_mut(&number) else { return Ok(Value::Int(1)) };
                 chan.waiting_sends.push(sent);
                 sender
             };
@@ -1308,9 +1355,6 @@ impl Interp {
         let receiver = who(&mut self.rounds_as, me, &mut state)?;
         let mut orders =
             self.shared.sched.orders.lock().map_or_else(|_| unsupported("the tasks were lost"), Ok)?;
-        if cut_short(&mut state, me, receiver) {
-            return Ok((Value::None, 1));
-        }
         let now = state.actors.get(receiver).map(|actor| actor.clock.clone()).unwrap_or_default();
         // Another `parallel` round runs beside it, which could send first or not.
         let channel = state.listeners.get(&number).map_or(number, |listener| listener.channel);
@@ -1361,11 +1405,12 @@ impl Interp {
                     .orders
                     .lock()
                     .map_or_else(|_| unsupported("the tasks were lost"), Ok)?;
-                if cut_short(&mut state, me, receiver) {
-                    return Ok((Value::None, 1));
-                }
+                // What's there is taken first: a cut wait ends only with nothing left to take.
                 if let Some(taken) = take_message(&mut state, receiver, number, &mut orders)? {
                     return Ok(taken);
+                }
+                if cut_short(&mut state, me, receiver) {
+                    return Ok((Value::None, 1));
                 }
                 if timeout == 0 {
                     return Ok((Value::None, 2));
@@ -1379,11 +1424,12 @@ impl Interp {
 }
 
 /// Whether `me`'s waits are cut short, by a task it launched failing or crashing while it's in
-/// that task's block, as `docs/language.md` says: a cut wait ends as a closed channel's does, after
-/// the task's end, so `who`, `me` or the round it runs, takes in what the task had done.
+/// that task's block, once nothing else under the block can go on, as `docs/language.md` says: a
+/// cut wait ends as a closed channel's does, after the task's end, so `who`, `me` or the round it
+/// runs, takes in what the task had done.
 fn cut_short(state: &mut State, me: usize, who: usize) -> bool {
     let stopped: Vec<usize> = state.actors.get(me).map(|actor| actor.cut_short.clone()).unwrap_or_default();
-    if stopped.is_empty() {
+    if stopped.is_empty() || !state.quiet_under(me, 0) {
         return false;
     }
     let clocks: Vec<Clock> =
@@ -1709,8 +1755,9 @@ fn task_thread(
         actor.ended = Some(ended);
         launcher = actor.launcher;
     }
-    // A task that fails or crashes cuts short every wait its block is in: its launcher's, and those of
-    // the threads running rounds it handed on, which are in the block too.
+    // A task that fails or crashes cuts short every wait its block is in, once nothing else under
+    // the block can go on: its launcher's, and those of the threads running rounds it handed on,
+    // which are in the block too.
     if stopped && let Some(launcher) = launcher {
         let mut block = vec![launcher];
         while let Some(more) = state.actors.iter().enumerate().position(|(at, actor)| {

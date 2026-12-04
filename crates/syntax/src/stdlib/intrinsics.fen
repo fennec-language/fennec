@@ -281,9 +281,10 @@ export def crash_cleanup(cleanup: () -> str)
 export def crash_cleanup_done(cleanup: () -> str)
 
 ## Starts `task` beside the caller, and gives back its handle for `launch_end`. `task` is a
-## closure taking nothing, which may fail.
+## closure taking nothing, which may fail. `inbox` is the channel it reads its inbox from, or 0:
+## that one is closed when the task crashes or fails, since nothing reads it after.
 @intrinsic
-export def launch[F](task: F) -> int
+export def launch[F](task: F, inbox: int) -> int
 
 ## Where the `with launch` block ends: waits for task `task`, cutting its waits short after
 ## `stop_after_ns`, or never when that's -1, or at once when `failed`. `why` is set to 0 for a task

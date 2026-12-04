@@ -53,7 +53,7 @@ fn a_shared_value_isnt_shown_inside_a_lock_body() {
         "{ACCOUNT}struct Bank:\n    accounts: list[shared Account]\n\n\
          def main(stdout: Stdout):\n    shared account = Account()\n    bank = Bank(accounts=[account])\n    \
          lock account as ref held:\n        held.add(1)\n        stdout.print(account)\n        stdout.print(f\"{{bank}}\")\n        \
-         text = str(bank)\n        assert [account] != []\n        same = account == account\n        stdout.print(held.total, text, same)\n"
+         text = str(bank)\n        stdout.print(held.total, text)\n"
     );
     let shown = "would take the lock of the `shared` value in it while `held` is locked";
     assert_eq!(
@@ -62,8 +62,53 @@ fn a_shared_value_isnt_shown_inside_a_lock_body() {
             format!("printing this {shown} @ account"),
             format!("this f-string {shown} @ bank"),
             format!("`str` of this {shown} @ bank"),
-            format!("comparing this {shown} @ [account]"),
-            format!("comparing this {shown} @ account"),
+        ]
+    );
+}
+
+/// A `shared` value is never compared, nor anything holding one: `==`, `!=` and `in` on one,
+/// a list of them asked for `index`, `count` or `remove(item)`, and a generic's `T: Eq` given
+/// one. What it holds would be read under its lock, and the answer would be old by the time it's
+/// used. Each shows the lock it's compared inside, which is fine, as is showing one.
+#[test]
+fn a_shared_value_is_compared_only_inside_its_lock() {
+    let text = format!(
+        "{ACCOUNT}struct Bank:\n    main: shared Account\n\n\
+         def same[T: Eq](first: T, second: T) -> bool:\n    return first == second\n\n\
+         def main(stdout: Stdout):\n    shared ana = Account()\n    shared ben = Account()\n    \
+         mut accounts = [ana]\n    \
+         stdout.print(ana == ben, Bank(main=ana) != Bank(main=ben), ana in accounts)\n    \
+         stdout.print(accounts.index(ben), accounts.count(ben), same(ana, second=ben))\n    \
+         _ = accounts.remove(ben)\n    \
+         stdout.print(ana)\n    \
+         lock ana, ben as left, right:\n        stdout.print(left == right)\n"
+    );
+    let compared = "can't compare a `shared` value: what it holds is read under its lock, and the answer \
+                    would be old by the time it's used";
+    let eq = |method: &str, call: &str| {
+        format!("`{method}` needs `T` to fit `Eq`, but here `T` is `shared Account` @ {call}")
+    };
+    assert_eq!(
+        problems(&text),
+        [
+            format!("`==` {compared} @ ana"),
+            format!("`!=` {compared} @ Bank(main=ana)"),
+            format!("`in` {compared} @ ana in accounts"),
+            eq("index", "accounts.index(ben)"),
+            eq("count", "accounts.count(ben)"),
+            "`shared Account` isn't an `Eq`: a `shared` value can't be compared @ same(ana, second=ben)"
+                .to_owned(),
+            eq("remove", "accounts.remove(ben)"),
+        ]
+    );
+    let help = helps(&format!(
+        "{ACCOUNT}def main(stdout: Stdout):\n    shared ana = Account()\n    stdout.print(ana == ana)\n"
+    ));
+    assert_eq!(
+        help,
+        [
+            "compare where it's true, inside the lock: `lock ana, ben as left, right:` then `left == right`; to ask \
+          whether two are the same one, compare the keys or `Id`s they were found by"
         ]
     );
 }
@@ -180,8 +225,13 @@ fn a_lock_takes_only_shared_values_and_names_each_one() {
     );
     assert_eq!(
         problems(&lock("    lock a as ref x:\n        x = b\n")),
-        ["`x` names what this `lock` holds, so it can't name anything else @ x"]
+        ["`x` holds an Account, so it can't be given a shared Account @ x"]
     );
+    assert_eq!(problems(&lock("    lock a as ref x:\n        x = Account(total=2)\n")), Vec::<String>::new());
+    assert_eq!(problems(&lock("    lock a as x:\n        x = Account(total=2)\n")), ["`x` isn't `ref` @ x"]);
+    // A `shared int` changes only as a whole, so it's counted this way.
+    let counted = "def main(stdout: Stdout):\n    shared finished = 0\n    lock finished as ref count:\n        count += 1\n        count = count * 2\n    lock finished as seen:\n        stdout.print(seen)\n";
+    assert_eq!(problems(counted), Vec::<String>::new());
     assert_eq!(problems(&lock("    lock a, b as x:\n")), ["parse: this `lock` holds 2 values but names 1"]);
 }
 

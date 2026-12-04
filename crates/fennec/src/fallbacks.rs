@@ -85,7 +85,11 @@ pub(crate) fn not_lowered(path: &str) -> ExitCode {
     match crate::aot::takes(&reached) {
         Ok(()) => println!("everything compiles to native code"),
         Err(why) => {
-            let places: Vec<&str> = why.lines().filter(|line| !line.trim().is_empty()).collect();
+            let places: Vec<&str> = why
+                .lines()
+                // Under a function, or under them all, a `help` line is advice, not another place.
+                .filter(|line| !line.trim().is_empty() && !line.starts_with("  = help: "))
+                .collect();
             for place in &places {
                 println!("{place}");
             }

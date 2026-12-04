@@ -256,8 +256,8 @@ def main(stdout: Stdout) fails Closed | Crashed:
 const NESTED_OPTIONALS_PRINTS: &str =
     "None 7 99\nFalse True\nTrue\ngot 12 False\ngot None True\ngot 3 False\n";
 
-/// A local written as an optional of an optional keeps both levels when it's given an optional
-/// (#2465): `outer: int?? = inner`, with `inner` a `None` the checker can't see, holds a `None`
+/// A local holding an optional of an optional, a generic's `T?` of an `int?`, keeps both levels
+/// (#2465): `outer = kept(inner)`, with `inner` a `None` the checker can't see, holds a `None`
 /// inside, not `None` itself, and so does one given it again, as a parameter or field already did.
 #[test]
 fn a_local_optional_of_an_optional_keeps_a_none_it_was_given_inside() -> std::io::Result<()> {
@@ -267,13 +267,19 @@ fn a_local_optional_of_an_optional_keeps_a_none_it_was_given_inside() -> std::io
     prints_in_both_builds("nested_optional_locals", NESTED_OPTIONAL_LOCALS, NESTED_OPTIONAL_LOCALS_PRINTS)
 }
 
-const NESTED_OPTIONAL_LOCALS: &str = r#"def shown(stdout: Stdout, inner: int?, text: str?):
-    outer: int?? = inner
+const NESTED_OPTIONAL_LOCALS: &str = r#"def kept[T](value: T) -> T?:
+    return value
+
+def four() -> int?:
+    return 4
+
+def shown(stdout: Stdout, inner: int?, text: str?):
+    outer = kept(inner)
     stdout.print(outer is None, (outer else 5) is None)
-    mut again: int?? = 4
-    again = inner
+    mut again = kept(four())
+    again = kept(inner)
     stdout.print(again is None, (again else 5) is None)
-    words: str?? = text
+    words = kept(text)
     stdout.print(words is None, (words else "none") is None)
 
 def main(stdout: Stdout):

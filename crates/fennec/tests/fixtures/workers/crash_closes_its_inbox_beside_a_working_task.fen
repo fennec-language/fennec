@@ -1,0 +1,45 @@
+# A crashed task's inbox closes at its crash: a send to it fails with `Closed` while another task
+# beside it is still working, rather than once that one ends.
+from std.concurrent import Closed, Crashed, Inbox, Sender, channel
+
+struct Stop:
+    asked = False
+
+# Says it has its first message, then crashes.
+def reader(inbox: Inbox[int], said: Sender[int]) fails Closed:
+    for n in inbox:
+        said.send(n)?
+        short = [1, 2]
+        _ = short[n + 5]
+
+# Works until it's asked to stop, or for a good while, then says whether it was asked.
+def worker(stop: shared Stop, out: Sender[bool]) fails Closed:
+    mut asked = False
+    for _ in range(50_000_000):
+        lock stop as now:
+            asked = now.asked
+        if asked: break
+    out.send(asked)?
+
+def sends(stdout: Stdout, stop: shared Stop) fails Closed | Crashed:
+    with channel[int](size=1) as said, channel[bool](size=1) as done:
+        with launch((inbox) => reader(inbox, said.sender())?)? as to_reader, launch(
+            () => worker(stop, done.sender())?,
+        )? as working:
+            to_reader.send(0)?
+            _ = said.receive()
+            mut closed = False
+            for n in range(100):
+                to_reader.send(n) except Closed():
+                    closed = True
+                    break
+            stdout.print("closed:", closed)
+            lock stop as ref now:
+                now.asked = True
+            asked = done.receive() else False
+            stdout.print("closed while the worker worked:", asked)
+
+def main(stdout: Stdout):
+    shared stop = Stop()
+    sends(stdout, stop) except why:
+        stdout.print(f"then {why}")

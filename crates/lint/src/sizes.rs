@@ -85,8 +85,14 @@ fn counts(param: &Param) -> bool {
     !param.is_self && !param.ty.as_ref().is_some_and(|ty| CAPABILITIES.contains(&ty.name.as_str()))
 }
 
+/// The size lints of one function. Std's `@intrinsic` declarations have none: each says what an
+/// engine function takes, held to the checker's table, and has no body, so its size is the
+/// engine's, which grouping its parameters wouldn't change.
 fn function(def: &FnDef, sources: &Sources) -> Vec<Lint> {
     let mut found = Vec::new();
+    if def.annotations.iter().any(|annotation| annotation.name == "intrinsic") {
+        return found;
+    }
     let span = def.span;
     let end = end_of(&def.body).max(span.end);
     let text = sources.file_at(span).and_then(|(_, text, base)| {

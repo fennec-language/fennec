@@ -338,6 +338,48 @@ def note(fs: Fs, text: str) fails IoError:
 - `fs.open` reads with `lines()` or `chunks(size)`, and `read_text()` or `read_bytes()` for what's left. Writing to a file opened to read, or reading one made to write, fails with an `IoError` when the program runs.
 - The `?` on the `with` line covers both opening the file and finishing it at the block's end. There's no `close()`.
 
+## Counting and grouping
+
+`std.collections`' `Counter` counts how many times each thing turns up, and `most_common` gives the most common first:
+
+```fennec
+from std.collections import Counter
+
+## The `n` words used most in `text`, each with how many times, the most used first.
+def top_words(text: str, n: int) -> list[(str, int)]:
+    return Counter.of(text.lower().split()).most_common(n)
+
+test "the words used most come first":
+    assert top_words("The cat and the hat", n=1) == [("the", 2)]
+```
+
+`words.add(word)` counts one more, and `words[word]` is how many so far, 0 for a word it hasn't seen.
+
+Grouping puts each item under its key, starting the key's list the first time the key turns up:
+
+```fennec
+struct Order:
+    customer: str
+    total: int
+
+## Each customer's orders, under the customer's name.
+def by_customer(orders: list[Order]) -> dict[str, list[Order]]:
+    mut groups = dict[str, list[Order]]()
+    for order in orders:
+        if order.customer not in groups:
+            groups[order.customer] = list[Order]()
+        groups[order.customer].append(order)
+    return groups
+
+test "orders are grouped by customer":
+    ana = Order(customer="ana", total=3)
+    groups = by_customer([ana, Order(customer="ben", total=5), ana])
+    assert len(groups["ana"]) == 2 and len(groups["ben"]) == 1
+```
+
+- A count kept in a plain dict starts each key at 0, since a key it hasn't got is a failure to read: `counts[key] = (counts.get(key) else 0) + 1`.
+- Sorting by count, most first, then by name, sorts pairs with the count made negative: `sorted([(-count, word) for word, count in counts.items()])`.
+
 ## Shared state with `shared` and `lock`
 
 Most code passes plain values around: `=` gives you your own copy, and `ref` lets a function change yours. When many tasks have to reach the same value, make it `shared` in `main`, pass it down, and touch it inside `lock`. This is `src/index.fen`:
@@ -460,11 +502,10 @@ A `Request` holds:
 - its `headers`, by their names in lower case, as a `dict[str, str]` too;
 - its `body`, as `bytes`.
 
-`request.text()` reads the body as text, and `request.json[T]()` reads it as JSON into a `T`. Both fail with a `ParseError` saying where, which, like `IoError`, needs no import. A `Response` takes `status`, `headers` and `body`:
+`request.text()` reads the body as text, and `request.json[T]()` reads it as JSON into a `T`. Both fail with a `ParseError` saying where, which, like `IoError`, needs no import. A `Response` takes `status`, `headers` and `body`. `json_response(value, status=200)` makes one of a value written as JSON, and `text_response(text, status=200)` one of text, each with its `content-type` set:
 
 ```fennec
-from std import json
-from std.net import Request, Response
+from std.net import Request, Response, json_response, text_response
 
 struct NewNote:
     text: str
@@ -476,10 +517,8 @@ struct Note:
 ## Answers `POST /notes` with the note it makes from the JSON it's sent.
 def add_note(request: Request, next_id: int) -> Response:
     new = request.json[NewNote]() except why:
-        return Response(status=400, body=f"{why}".encode())
-    note = Note(id=next_id, text=new.text)
-    body = json.dumps(note).encode()
-    return Response(status=201, headers={"content-type": "application/json"}, body=body)
+        return text_response(f"{why}", status=400)
+    return json_response(Note(id=next_id, text=new.text), status=201)
 
 test "a note is made from the JSON it's sent":
     sent = Request(method="POST", path="/notes", body="{\"text\": \"hi\"}".encode())
@@ -488,7 +527,7 @@ test "a note is made from the JSON it's sent":
     assert add_note(Request(method="POST", path="/notes"), next_id=8).status == 400
 ```
 
-- `json.dumps` writes a struct as an object of its fields, in the order they're declared, with a space after each `:` and `,`, as `{"id": 7, "text": "hi"}`. `indent=2` puts each on a line of its own.
+- `json_response` writes its value as `json.dumps` does: a struct as an object of its fields, in the order they're declared, with a space after each `:` and `,`, as `{"id": 7, "text": "hi"}`. `json.dumps(value, indent=2)` puts each on a line of its own.
 - `json.loads[T](text)` reads text into a `T`, as `request.json[T]()` does. A key `T` has no field for is refused, saying which, and `extra=.Ignore` lets it be.
 - A server's store, such as the notes so far, is a `shared` value made in `main`, which the arrow handed to `serve` passes to the function that answers. That function changes it inside `lock`, as [Shared state](#shared-state-with-shared-and-lock) says.
 
@@ -746,7 +785,7 @@ test "a hash names its content" for text: str:
 
 `fennec lint` has no settings and no off switch. It refuses everything `fennec check` does first. Beyond the checker, it refuses a name of one or two letters, as too short to say what it is. Three kinds are let through: `i`, `j`, `k`, `n`, `x`, `y`, `z`, `w`, `dt`, `dx`, `dy`, `dz`, `vx`, `vy`, `vz`, `id`, `db`, `tx` and `ch`; two-letter words, like `at` and `to`; and a name that's its type's own in lowercase, like `fs: Fs`. Its hints never fail it. They say where code allocates or copies, for when speed matters: lint only counts them in one line, and `fennec lint --hints` shows each. Its last line says how it went.
 
-`fennec fmt` has no settings either. Every body goes on its own lines, `case` arms included. Only a guard clause that fits stays on the `if`'s line, as `if hp <= 0: return`: an `if` with no `else` whose body is one `return`, `fail`, `break` or `continue`. Lines are at most 100 characters, and imports are sorted, `std` first, then other kits, then the kit's own modules.
+`fennec fmt` has no settings either. Every body goes on its own lines, `case` arms included. Only a guard clause that fits stays on the `if`'s line, as `if hp <= 0: return`: an `if` with no `else` whose body is one `return`, `fail`, `break` or `continue`. A bracketed list breaks across lines at 100 characters, while a long string or a long import runs past them. Imports are sorted in two groups, `std` first and then the rest, each alphabetically.
 
 Builds go through LLVM a function at a time and are cached, so an edit rebuilds only what changed. Where LLVM can't build something yet, `fennec run` and `fennec build` say why.
 

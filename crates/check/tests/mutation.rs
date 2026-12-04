@@ -150,7 +150,7 @@ fn the_fix_for_a_name_depends_on_where_it_came_from() {
     );
     assert_eq!(
         helps("def f(items: list[int]):\n    for item in items:\n        item += 1\n"),
-        ["loop with `for ref item in ...` to change each item"]
+        ["loop with `for ref item in items:` to change each item where it is"]
     );
 }
 

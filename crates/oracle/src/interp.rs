@@ -1297,8 +1297,9 @@ impl Interp {
             (Value::Instance(_), Some(ty)) if !keyed => self.own_positions(&place, ty, iter.span)?,
             (Value::List(items), _) if !keyed => (0..items.len()).map(|at| Value::Int(as_int(at))).collect(),
             (Value::Dict(pairs), _) if keyed => pairs.into_iter().map(|(key, _)| key).collect(),
-            // A `Table`'s items are reached by their `Id`s, in slot order.
-            (Value::Table(table), _) if !keyed => table.live().map(|(id, _)| Value::Id(id)).collect(),
+            // A `Table`'s items are reached by their `Id`s, in slot order, and `items()` gives
+            // each `Id` too.
+            (Value::Table(table), _) => table.live().map(|(id, _)| Value::Id(id)).collect(),
             (other, _) => return unsupported(format!("`for ref` over a {}", other.kind())),
         };
         let item_name = names.last().map_or("_", String::as_str);

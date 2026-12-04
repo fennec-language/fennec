@@ -1,0 +1,27 @@
+# `case .Button(ref clicks):` changes a field inside the enum a `match` statement is over, as
+# `for ref` changes an item, and the case is put back however its body ends, a failure included.
+error Broke:
+    Twice(clicks: int)
+
+enum Kind:
+    Button(clicks: int)
+    Label(text: str)
+
+struct Widget:
+    kind: Kind
+
+def click(ref widgets: list[Widget], widget_id: int) fails Broke:
+    match widgets[widget_id].kind:
+        case .Button(ref clicks):
+            clicks += 1
+            if clicks > 1:
+                fail .Twice(clicks=clicks)
+        case .Label(_):
+            return
+
+def main(stdout: Stdout):
+    mut widgets = [Widget(kind=.Button(clicks=0)), Widget(kind=.Label(text="hi"))]
+    for widget_id in [0, 0, 1]:
+        click(ref widgets, widget_id) except why:
+            stdout.print(why)
+    stdout.print(widgets)

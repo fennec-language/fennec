@@ -81,19 +81,43 @@ const MOST_BODY: usize = 10_485_760;
 /// The most blank lines `std.net` passes over before a request line.
 const MOST_BLANK_LINES: usize = 8;
 
-/// The most the runtime reads into one line, `MOST_LINE_BYTES`: a longer line fails before its end
-/// is seen.
+/// How much a served connection reads at a time, as `READ_BYTES` in the runtime's `embed/serve.rs`.
+const READ_BYTES: usize = 16 * 1024;
+
+/// The most the runtime reads into a line outside a request's head, as a chunked body's line,
+/// `MOST_LINE_BYTES`: a longer one fails before its end is seen. A head's lines are held to what's
+/// left of the head's room instead (`past_room`).
 const MOST_LINE_BYTES: usize = 1 << 20;
 
-/// What a request line from `at` too long to be read gets: a 414, whatever it ends with, since the
-/// runtime gives up on it before its end. Near the limit, how its end is counted decides, which
-/// isn't promised.
-fn unreadable(input: &[u8], at: usize) -> Option<Result<(Wanted, bool), Stop>> {
-    let (found, _) = line(input, at)?;
-    if found.len().abs_diff(MOST_LINE_BYTES) <= 2 {
+/// Whether the line of a head from `at` is past its room, `room` bytes and two for its ending, as
+/// the server reads each line of a head with what's left of the head's room (#2836): `Ok` when
+/// it's refused, a 414 for a request line and a 431 for a header, however it ends, since the
+/// server's line reader gives up on it before its end. `None` for a line within its room.
+///
+/// The reader reads `READ_BYTES` at a time and gives up the first time it holds more than the room
+/// with no `\n` in it. So a line ended by a bare `\n` past the room is read whole, and refused as a
+/// bare `\n` is, when its `\n` came in the read that took it past the room: within a read of the
+/// room's end, how the bytes came decides, which isn't promised, nor is a line near the room's end.
+/// Before the input's end, a line that hasn't ended is refused all the same once it's past the
+/// room, as the reader doesn't wait for its end.
+fn past_room(input: &[u8], at: usize, room: usize) -> Option<Result<(), Stop>> {
+    let rest = input.get(at..)?;
+    let most = room.saturating_add(2);
+    // What the reader holds of the line by its end: up to its `\n`, or all that's left.
+    let (held, bare) = match rest.iter().position(|byte| *byte == b'\n') {
+        Some(end) => (end + 1, end.checked_sub(1).and_then(|at| rest.get(at)) != Some(&b'\r')),
+        None => (rest.len(), false),
+    };
+    if held.abs_diff(most) <= 2 || (bare && held > most && held <= most + READ_BYTES + 2) {
         return Some(Err(Stop::Unpromised));
     }
-    (found.len() > MOST_LINE_BYTES).then_some(Ok((Wanted::Refused(414), false)))
+    (held > most).then_some(Ok(()))
+}
+
+/// What a request line, or a blank line before it, from `at` gets when it's past a whole head's
+/// room: a 414.
+fn long_first(input: &[u8], at: usize) -> Option<Result<(Wanted, bool), Stop>> {
+    past_room(input, at, MOST_HEADER_BYTES).map(|past| past.map(|()| (Wanted::Refused(414), false)))
 }
 
 /// How long the server may take to answer and close.
@@ -229,7 +253,7 @@ fn wanted(input: &[u8]) -> (Vec<Wanted>, Stop) {
 /// The next request from `at`, and whether the connection's kept open after it.
 fn request(input: &[u8], at: &mut usize) -> Result<(Wanted, bool), Stop> {
     let refused = |status| Ok((Wanted::Refused(status), false));
-    if let Some(long) = unreadable(input, *at) {
+    if let Some(long) = long_first(input, *at) {
         return long;
     }
     let Ok((first, next)) = request_line(input, *at).ok_or(Stop::End)? else { return refused(400) };
@@ -239,7 +263,7 @@ fn request(input: &[u8], at: &mut usize) -> Result<(Wanted, bool), Stop> {
     let mut blank = 0;
     while first.is_empty() && blank < MOST_BLANK_LINES {
         blank += 1;
-        if let Some(long) = unreadable(input, *at) {
+        if let Some(long) = long_first(input, *at) {
             return long;
         }
         let Ok((line, next)) = request_line(input, *at).ok_or(Stop::End)? else { return refused(400) };
@@ -484,10 +508,15 @@ fn cut_head(input: &[u8], at: usize) -> Early {
 
 /// Whether the header lines from `at` end, with an empty line, within the head's limits, `size`
 /// bytes counted from its first line, as the server reads a head in one go before taking any of it
-/// apart: a line ended by a bare `\n`, or none ending them, is a 400, and over a limit a 431.
+/// apart: a line ended by a bare `\n`, or none ending them, is a 400, and over a limit, or past
+/// what's left of the head's room however it ends (`past_room`), a 431.
 fn head_fits(input: &[u8], mut at: usize, size: usize) -> Result<(), Early> {
     let (mut size, mut lines) = (size, 0);
     loop {
+        // A header line past what's left of the head's room is a 431, however it ends.
+        if let Some(past) = past_room(input, at, MOST_HEADER_BYTES.saturating_sub(size)) {
+            return Err(past.map_or_else(Early::Stop, |()| Early::Refused(431)));
+        }
         let Some(Ok((line, next))) = request_line(input, at) else { return Err(cut_head(input, at)) };
         at = next;
         if line.is_empty() {
@@ -747,9 +776,7 @@ pub(crate) fn judged(input: &[u8], said: &[u8], cut: bool) -> Result<(), String>
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        Answer, MOST_HEADER_BYTES, MOST_LINE_BYTES, Stop, Wanted, answer, answers_before_end, wanted,
-    };
+    use super::{Answer, MOST_HEADER_BYTES, READ_BYTES, Stop, Wanted, answer, answers_before_end, wanted};
 
     /// Before the input's end, the server answers only what's whole: a request cut short anywhere
     /// is waited on, not refused, and a bare `\n` is refused at once, as it is with the end.
@@ -777,6 +804,35 @@ mod tests {
                 wanted(input).0.iter().map(|wanted| matches!(wanted, Wanted::Head)).collect();
             assert!(all.starts_with(&answers_before_end(input)), "{input:?}");
         }
+    }
+
+    /// A line of a head past what's left of the head's room is refused however it ends, as the
+    /// server's line reader gives up on it before its end since #2836: a 414 for a request line
+    /// and a 431 for a header, before the input's end too. A bare `\n` within a read of the room's
+    /// end may come before the reader gives up, so that isn't promised. The nightly fuzzing run
+    /// found the first and the last from 2026-12-01 on, kept in `found/http-server`.
+    #[test]
+    fn a_line_past_the_heads_room_is_refused_however_it_ends() {
+        let refused = |input: &[u8]| match wanted(input).0.as_slice() {
+            [Wanted::Refused(status)] => Some(*status),
+            _ => None,
+        };
+        let far = MOST_HEADER_BYTES + READ_BYTES + 8;
+        let bare_first = format!("{}\n\n", "G".repeat(far));
+        assert_eq!(refused(bare_first.as_bytes()), Some(414));
+        let bare_header = format!("GET / HTTP/1.1\r\nx-a: {}\n\r\n", "b".repeat(far));
+        assert_eq!(refused(bare_header.as_bytes()), Some(431));
+        let near = format!("{}\n\n", "G".repeat(MOST_HEADER_BYTES + 100));
+        let (answers, stop) = wanted(near.as_bytes());
+        assert!(answers.is_empty() && matches!(stop, Stop::Unpromised), "{answers:?}");
+        // Before the input's end, a line that hasn't ended is refused once it's past the room.
+        let unended_first = "a".repeat(MOST_HEADER_BYTES + 10);
+        assert_eq!(answers_before_end(unended_first.as_bytes()), [false]);
+        let unended_header = format!(
+            "GET / HTTP/1.1\r\nHost: x\r\n\r\nPOST /echo HTTP/1.1\r\nContent{}",
+            "9".repeat(MOST_HEADER_BYTES)
+        );
+        assert_eq!(answers_before_end(unended_header.as_bytes()), [false, false]);
     }
 
     #[test]
@@ -825,10 +881,10 @@ mod tests {
         assert_eq!((path.as_str(), bare.as_str()), ("/a", "/"));
         assert_eq!(query, &[("b".to_owned(), "c".to_owned())]);
         assert_eq!(headers, &[("host".to_owned(), "h:8".to_owned())]);
-        // A first line longer than a whole head may be, and one longer than the runtime reads,
-        // whatever ends it.
+        // A first line longer than a whole head may be, and one of a mebibyte, more than the
+        // runtime reads into any line, whatever ends it.
         let long_target = format!("GET /{} HTTP/1.1\r\n\r\n", "a".repeat(MOST_HEADER_BYTES));
-        let long_line = format!("{}\n", "G".repeat(MOST_LINE_BYTES + 3));
+        let long_line = format!("{}\n", "G".repeat((1 << 20) + 3));
         for (asked, status) in [
             (&b"GET / HTTP/1.1\r\nContent-Length: 1\r\nContent-Length: 1\r\n\r\nx"[..], 400),
             (b"GET / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n", 400),

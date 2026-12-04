@@ -823,6 +823,9 @@ fn fstring_parts(parts: Vec<FPart>, depth: usize) -> Result<Vec<FStrPart>, Diagn
         .collect()
 }
 
+/// What a string written in `'`s in an f-string's braces is told.
+const QUOTED_IN_BRACES: &str = "and a `\"` in an f-string's braces ends the string: name the value on the line before, and write its name in the braces";
+
 /// The expression written in an f-string's or template's `{}`, from the source the lexer kept,
 /// read as nested `depth` deep, as the string holding it is.
 pub(super) fn interpolated(source: &str, offset: u32, what: &str, depth: usize) -> Result<Expr, Diagnostic> {
@@ -833,12 +836,11 @@ pub(super) fn interpolated(source: &str, offset: u32, what: &str, depth: usize) 
         )
         .with_help("put an expression inside, or write `{{` for a literal brace"));
     }
-    // `{', '.join(names)}`: a string in `'`s is in `"`s in Fennec, which the `{}` can't hold.
+    // `{', '.join(names)}`: a string in `'`s is in `"`s in Fennec, and a `"` in the braces ends the
+    // f-string, so the help that writes it in `"`s would send the writer round in a circle.
     let tokens = super::interpolated_tokens(source, offset).map_err(|problem| {
-        if problem.message == crate::lexer::DOUBLE_QUOTES {
-            let help =
-                format!("and a `\"` can't go inside `{{}}` in a string: {}", crate::lexer::NAMED_FIRST);
-            problem.with_help(help)
+        if problem.message == "a string is written in double quotes" {
+            problem.with_help(QUOTED_IN_BRACES)
         } else {
             problem
         }

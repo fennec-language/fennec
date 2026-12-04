@@ -1,3 +1,0 @@
-def main(stdout: Stdout):
-    names = ["a", "b"]
-    stdout.print(f"{", ".join(names)}")

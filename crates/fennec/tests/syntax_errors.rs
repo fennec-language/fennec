@@ -52,33 +52,23 @@ fn lexer_errors_point_at_one_character() {
 }
 
 /// Two of Python's forms say how Fennec writes them, without sending the writer back to what was
-/// refused: a string inside an f-string's `{}`, in either quote, is named before it, and a tuple
-/// unpacked inside another is named and unpacked on a line of its own, in an assignment, a loop or
-/// a comprehension. Before, `'` was told to write `"`, and `"` then said the string never ended.
+/// refused: a string in `'`s inside an f-string's braces is named on the line before, as one in
+/// `"`s is, and a tuple unpacked inside another is named and unpacked on a line of its own, in an
+/// assignment, a loop or a comprehension. Before, `'` was told to write `"`, which ends the string.
 #[test]
-fn a_string_in_an_f_string_s_braces_and_nested_unpacking_say_how_to_write_them() {
+fn a_quoted_string_in_an_f_string_s_braces_and_nested_unpacking_say_how_to_write_them() {
     let said = |source: &str| {
         fennec_syntax::parse(&format!("{source}\n"))
             .err()
             .map(|diagnostic| (diagnostic.message, diagnostic.help.unwrap_or_default()))
     };
     let owned = |message: &str, help: &str| Some((message.to_owned(), help.to_owned()));
-    let named = "give the value a name before the string, and write the name in the `{}`";
-    assert_eq!(
-        said("x = f\"{\", \".join(names)}\""),
-        owned("a `\"` can't go inside `{}` in a string", named)
-    );
     assert_eq!(
         said("x = f\"{', '.join(names)}\""),
         owned(
             "a string is written in double quotes",
-            &format!("and a `\"` can't go inside `{{}}` in a string: {named}")
+            "and a `\"` in an f-string's braces ends the string: name the value on the line before, and write its name in the braces"
         )
-    );
-    // A `{` never closed on its line is still a string that never ends.
-    assert_eq!(
-        said("x = f\"{names\"").map(|(message, _)| message).as_deref(),
-        Some("this string never ends")
     );
     let pair = "`product, units = pair`";
     assert_eq!(

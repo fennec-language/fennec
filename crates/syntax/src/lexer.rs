@@ -328,11 +328,11 @@ impl Lexer<'_> {
                 let quoted = line.find('\'').and_then(|close| line.get(..close).map(|text| (close, text)));
                 match quoted {
                     Some((close, text)) if !text.contains(['"', '\\', '{', '}']) => Diagnostic::new(
-                        DOUBLE_QUOTES,
+                        "a string is written in double quotes",
                         Span::new(start, start + close + 2).shifted(self.base),
                     )
                     .with_help(format!("write `\"{text}\"`")),
-                    _ => Diagnostic::new(DOUBLE_QUOTES, one)
+                    _ => Diagnostic::new("a string is written in double quotes", one)
                         .with_help("write it in `\"`s, as `\"text\"`"),
                 }
             }
@@ -645,7 +645,9 @@ impl Lexer<'_> {
                 }
                 Some('"') => {
                     let quote = Span::new(self.offset_at(at), self.offset_at(at) + 1).shifted(self.base);
-                    return Err(quote_in_braces(quote));
+                    return Err(Diagnostic::new("a `\"` can't go inside `{}` in a string", quote).with_help(
+                        "give the value a name before the string, and write the name in the `{}`",
+                    ));
                 }
                 Some('(' | '[' | '{') => nesting += 1,
                 Some(')' | ']') => nesting = nesting.saturating_sub(1),
@@ -655,12 +657,6 @@ impl Lexer<'_> {
             }
             at = self.after(at);
         }
-    }
-
-    /// Whether a `}` comes after where the lexer is, on its line.
-    fn closed_on_its_line(&self) -> bool {
-        let rest = self.source.get(self.pos + 1..).unwrap_or("");
-        rest.split('\n').next().is_some_and(|line| line.contains('}'))
     }
 
     /// A `"""` with no `"""` after it, named by the line it's on, which may be far above where
@@ -696,13 +692,6 @@ impl Lexer<'_> {
         let mut spec_start = None;
         loop {
             match self.peek(0) {
-                // A string inside the braces, as Python 3.12's `{", ".join(names)}`, is told from
-                // the f-string's own end by a `}` after it on its line.
-                Some('"') if self.closed_on_its_line() => {
-                    return Err(quote_in_braces(
-                        Span::new(self.offset(), self.offset() + 1).shifted(self.base),
-                    ));
-                }
                 None | Some('\n' | '"') => return Err(self.unterminated(start)),
                 Some('(' | '[' | '{') => nesting += 1,
                 Some(')' | ']') => nesting = nesting.saturating_sub(1),
@@ -721,18 +710,6 @@ impl Lexer<'_> {
         let offset = Span::new(expr_start, expr_start).shifted(self.base).start;
         Ok(FPart::Expr { source, offset, spec })
     }
-}
-
-/// How a string goes in an f-string's `{}`, where its quote can't: named before it.
-pub(crate) const NAMED_FIRST: &str =
-    "give the value a name before the string, and write the name in the `{}`";
-
-/// What a single quote starts, said where it does.
-pub(crate) const DOUBLE_QUOTES: &str = "a string is written in double quotes";
-
-/// A `"` at `quote`, inside an f-string's `{}`, which would end the f-string there.
-fn quote_in_braces(quote: Span) -> Diagnostic {
-    Diagnostic::new("a `\"` can't go inside `{}` in a string", quote).with_help(NAMED_FIRST)
 }
 
 /// What an f-string's `{expression=}` shows: written out with its `=`, as in Python, the

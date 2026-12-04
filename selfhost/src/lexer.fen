@@ -351,14 +351,6 @@ struct Lexer:
             help="close it with `\"` on the same line",
         )
 
-    ## Whether a `}` comes after where the lexer is, on its line.
-    def closed_on_its_line(self) -> bool:
-        mut at = self.pos + 1
-        while at < len(self.chars) and self.chars[at] != "\n":
-            if self.chars[at] == "}": return True
-            at += 1
-        return False
-
     ## Whether `"""` starts `ahead` characters on.
     def triple_at(self, ahead: int) -> bool:
         return self.peek(ahead) == "\"" and self.peek(ahead + 1) == "\"" and self.peek(ahead + 2) == "\""
@@ -477,7 +469,11 @@ struct Lexer:
                     help="close it with `}` on the same line, or write `{{` for a brace",
                 )
             elif character == "\"":
-                fail quote_in_braces(Span(start=self.offset(at), end=self.offset(at) + 1))
+                fail Diagnostic(
+                    message="a `\"` can't go inside `{}` in a string",
+                    span=Span(start=self.offset(at), end=self.offset(at) + 1),
+                    help="give the value a name before the string, and write the name in the `{}`",
+                )
             elif character in "([{":
                 nesting += 1
             elif character in ")]}" and nesting > 0:
@@ -620,12 +616,6 @@ struct Lexer:
         mut spec_start = None
         while not (self.peek(0) == "}" and nesting == 0):
             c = self.peek(0)
-            # A string inside the braces, as Python 3.12's `{", ".join(names)}`, is told from the
-            # f-string's own end by a `}` after it on its line.
-            if c == "\"" and self.closed_on_its_line():
-                fail quote_in_braces(
-                    Span(start=self.offset(self.pos), end=self.offset(self.pos) + 1),
-                )
             if c == "" or c == "\n" or c == "\"":
                 fail self.unterminated(start)
             elif c in "([{":
@@ -640,18 +630,6 @@ struct Lexer:
         code_end = spec_start else end
         spec = self.text(spec_start + 1, end) if spec_start is not None else None
         return .Code(self.text(code_start, code_end), self.offset(code_start), spec)
-
-## How a string goes in an f-string's `{}`, where its quote can't: named before it.
-def named_first() -> str:
-    return "give the value a name before the string, and write the name in the `{}`"
-
-## A `"` at `quote`, inside an f-string's `{}`, which would end the f-string there.
-def quote_in_braces(quote: Span) -> Diagnostic:
-    return Diagnostic(
-        message="a `\"` can't go inside `{}` in a string",
-        span=quote,
-        help=named_first(),
-    )
 
 ## What an f-string's `{expression=}` shows: written out with its `=`, as in Python, the
 ## expression before the `=`, or `None` for a plain `{expression}`. A `=` that ends `==`, `!=`,

@@ -453,15 +453,15 @@ pub(crate) fn io_words(instance: &Instance) -> Run<String> {
     Ok(match instance.case.as_deref() {
         Some("NotFound") => match text("path")? {
             path if path.is_empty() => "nothing is there".to_owned(),
-            path => format!("nothing is at `{path}`"),
+            path => format!("nothing is at \"{path}\""),
         },
         Some("PermissionDenied") => match (text("path")?, text("reason")?) {
             (path, reason) if path.is_empty() => reason,
-            (path, reason) => format!("`{path}`: {reason}"),
+            (path, reason) => format!("\"{path}\": {reason}"),
         },
         Some("AlreadyExists") => match text("path")? {
             path if path.is_empty() => "something is there already".to_owned(),
-            path => format!("something is at `{path}` already"),
+            path => format!("something is at \"{path}\" already"),
         },
         _ => text("reason")?,
     })

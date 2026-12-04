@@ -1,5 +1,5 @@
-//! `fennec build --llvm` against `fennec run`, on programs that backend takes so far. Skipped
-//! where LLVM's tools aren't installed, as `fennec build --llvm` itself would say, unless
+//! `fennec build` against `fennec run`, on programs that backend takes so far. Skipped
+//! where LLVM's tools aren't installed, as `fennec build` itself would say, unless
 //! `FENNEC_EXPECT_LLVM` says they have to be.
 
 //!

@@ -4,9 +4,12 @@
 # of what it made holds (`task held`, #1794), and the freed blocks every thread keeps for reuse are
 # read every second, the lowest of each minute kept, and a line fitted through those after a
 # warm-up has to rise by less than a small part of where it started. The pages of the runtime's
-# tables of blocks are read too and shown, as they rise and fall between looks for empty ones. The
-# lowest, because a reading in the middle of a round holds what that round has in flight, which
-# comes and goes: what a leak leaves is the floor between rounds creeping up.
+# tables of blocks are read too and shown, as they rise and fall between looks for empty ones. On
+# Linux, each minute's lowest resident memory is shown split into anonymous pages and pages from
+# files, with its count of anonymous mappings, so memory past a ceiling with the runtime's own
+# caches level says where it sat (game_server in a task, 12-04's nightly). The lowest, because a
+# reading in the middle of a round holds what that round has in flight, which comes and goes: what
+# a leak leaves is the floor between rounds creeping up.
 #
 #   .github/scripts/soak.sh target/release/fennec bench/realworld/game_server.fen soak.md [minutes]
 #
@@ -104,7 +107,7 @@ blocked=$(sed -nE 's/.* blocked_waits ([0-9]+).*/\1/p' <<< "$counted")
 # Started in a folder of its own, its output thrown away, and read every minute.
 FENNEC_LIVE_REPORT="$work/live" TMPDIR="$work" "$work/$name" > "$work/printed" 2> "$work/said" &
 pid=$!
-echo "minute rss_kb live_blocks printed_lines task_held spare_words table_pages" > "$work/samples"
+echo "minute rss_kb live_blocks printed_lines task_held spare_words table_pages rss_anon_kb rss_file_kb anon_maps" > "$work/samples"
 stopped=no
 stalled=no
 printed=0
@@ -114,12 +117,22 @@ printed=0
 read_minutes=0
 reported=0
 for minute in $(seq 1 "$minutes"); do
-  rss='' live='' held='' spare='' pages=''
+  rss='' live='' held='' spare='' pages='' anon='' file='' maps=''
   for _ in $(seq 1 60); do
     sleep 1
     kill -0 "$pid" 2> /dev/null || break
     now=$(ps -o rss= -p "$pid" | tr -d ' ')
-    [ -n "$now" ] && { [ -z "$rss" ] || [ "$now" -lt "$rss" ]; } && rss=$now
+    if [ -n "$now" ] && { [ -z "$rss" ] || [ "$now" -lt "$rss" ]; }; then
+      rss=$now
+      # Where the lowest reading's memory sits, where Linux says: anonymous pages (the heaps, the
+      # allocator's, and stacks), pages from files, and how many anonymous mappings hold them. A
+      # ceiling passed with the runtime's own caches level was outside them, and this says where.
+      if [ -r "/proc/$pid/status" ]; then
+        anon=$(awk '/^RssAnon:/ { print $2 }' "/proc/$pid/status" 2> /dev/null)
+        file=$(awk '/^RssFile:/ { print $2 }' "/proc/$pid/status" 2> /dev/null)
+        maps=$(awk 'NF < 6 { n++ } END { print n + 0 }' "/proc/$pid/maps" 2> /dev/null)
+      fi
+    fi
     now=$(sed -n 's/^blocks //p' "$work/live" 2> /dev/null)
     [ -n "$now" ] && { [ -z "$live" ] || [ "$now" -lt "$live" ]; } && live=$now
     # The most any running task's list of what it made holds, where the runtime says (#1794).
@@ -141,7 +154,7 @@ for minute in $(seq 1 "$minutes"); do
   now=$(wc -l < "$work/printed" | tr -d ' ')
   [ "$now" -gt "$printed" ] || [ "$stalled" != no ] || stalled=$minute
   printed=$now
-  echo "$minute ${rss:-0} ${live:-0} $printed ${held:-0} ${spare:-0} ${pages:-0}" >> "$work/samples"
+  echo "$minute ${rss:-0} ${live:-0} $printed ${held:-0} ${spare:-0} ${pages:-0} ${anon:--} ${file:--} ${maps:--}" >> "$work/samples"
   read_minutes=$minute
   [ -n "$live" ] && reported=$((reported + 1))
   echo "$name $([ "$where" = task ] && echo "in a task" || echo "on its own thread"), minute $minute: at least ${rss:-?} KB resident and ${live:-?} live blocks, $printed lines printed"
@@ -223,18 +236,20 @@ failed=0
   done
   # Every minute's floor of resident memory, from the first, warm-up and all, under the ceiling.
   if [ -n "$rss_most" ]; then
-    read -r most at <<< "$(awk 'NR > 1 && $2 > most { most = $2; at = $1 } END { print most + 0, at + 0 }' "$work/samples")"
+    read -r most at anon file maps <<< "$(awk 'NR > 1 && $2 > most { most = $2; at = $1; anon = $8; file = $9; maps = $10 } END { print most + 0, at + 0, anon, file, maps }' "$work/samples")"
+    # Where it sat, where Linux said.
+    split=$([ "${anon:--}" != - ] && echo ": $anon KB anonymous and $file KB from files, in $maps anonymous mappings")
     if [ "$most" -gt "$rss_most" ]; then
-      echo "- resident memory's highest minute, KB: $most at minute $at, past its ceiling of $rss_most"
+      echo "- resident memory's highest minute, KB: $most at minute $at, past its ceiling of $rss_most$split"
       failed=1
     else
-      echo "- resident memory's highest minute, KB: $most at minute $at, under its ceiling of $rss_most"
+      echo "- resident memory's highest minute, KB: $most at minute $at, under its ceiling of $rss_most$split"
     fi
   else
     echo "- resident memory has no ceiling set (SOAK_RSS_MOST), so only its slope after the warm-up was judged"
   fi
   echo
-  echo "Each minute's lowest reading, resident memory in KB, live blocks, the lines it had printed, the most a task's list held, the words of freed blocks kept for reuse, and the pages of the tables of blocks:"
+  echo "Each minute's lowest reading, resident memory in KB, live blocks, the lines it had printed, the most a task's list held, the words of freed blocks kept for reuse, and the pages of the tables of blocks. Then, at the moment of that lowest resident memory, where Linux says, its anonymous KB, its KB from files, and its count of anonymous mappings:"
   echo
   echo '```'
   cat "$work/samples"

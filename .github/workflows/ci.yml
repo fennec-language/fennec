@@ -129,9 +129,12 @@ jobs:
       - run: cargo fmt --check
       - name: Check the Fennec code is formatted
         if: env.CODE == 'true'
-        # Not examples/errors: some don't parse on purpose, and --check fails on a file it skips.
-        # fennec-fmt's own test holds each one that parses to the formatter.
-        run: cargo run --locked --quiet -p fennec -- fmt --check examples/*.fen examples/projects examples/proof crates/syntax/src/stdlib bench
+        shell: bash
+        # Every `.fen` file git tracks, the test fixtures and selfhost too, so a change to the
+        # formatter can't leave one behind, but those .github/fmt-unchecked.txt lists with why.
+        run: |
+          cargo build --locked --quiet -p fennec
+          .github/scripts/fmt-check-all.sh target/debug/fennec
       # The linter has no off switch, so the examples, which people and AI learn from, pass it.
       - name: Lint the examples
         if: env.CODE == 'true'

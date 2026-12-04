@@ -261,6 +261,8 @@ pub(crate) fn no_method(ty: &Type, method: &str, span: Span) -> Diagnostic {
         "log" | "println" => diagnostic.with_help("use `stdout.print(...)`"),
         "copy" | "clone" => diagnostic.with_help("a plain `=` makes a copy already: `kept = value`"),
         "format" if matches!(ty, Type::Str | Type::LiteralStr) => diagnostic.with_help(F_STRINGS),
+        // Python's name, spelled too far from Fennec's to be offered as one like it.
+        "splitlines" if matches!(ty, Type::Str | Type::LiteralStr) => diagnostic.with_help("use `lines()`"),
         _ => diagnostic,
     }
 }
@@ -509,6 +511,18 @@ pub(crate) fn shared_case(owners: &[String], case: &str, span: Span) -> Diagnost
     let message = format!("`.{case}` is a case of {named}, so say which");
     let help = format!("write which: {}", written.join(" or "));
     Diagnostic::new(message, span).with_help(help)
+}
+
+/// How to compare what `shared` values hold, said where one is compared outside its lock.
+pub(crate) const SHARED_COMPARED_FIX: &str = "compare where it's true, inside the lock: `lock ana, ben as left, right:` then `left == right`; to ask whether two are the same one, compare the keys or `Id`s they were found by";
+
+/// `==`, `!=` or `in` on a value holding a `shared` one, which `what` names.
+pub(crate) fn shared_compared(what: &str, at: Span) -> Diagnostic {
+    Diagnostic::new(
+        format!("{what} can't compare a `shared` value: what it holds is read under its lock, and the answer would be old by the time it's used"),
+        at,
+    )
+    .with_help(SHARED_COMPARED_FIX)
 }
 
 /// `with value as name:` where `value` isn't a source: it lends nothing for a block, so `name`

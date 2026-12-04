@@ -300,7 +300,7 @@ fn changes(params: &[Type], returns: Type) -> Method {
 impl Method {
     /// Its signature as a person reads it, for a hover: `def split(self, str) -> list[str]`, with
     /// `ref self` when it changes the value, and the arguments that can be left out in `[...]`.
-    /// The engines know only the arguments' types, not their names.
+    /// A built-in method's entry has only its arguments' types, not their names.
     pub(crate) fn shown(&self, name: &str) -> String {
         let receiver = if self.changes { "ref self" } else { "self" };
         let mut takes = vec![receiver.to_owned()];
@@ -337,7 +337,7 @@ impl Method {
     }
 }
 
-/// The signature of a method or operator the engines give a built-in type, for fitting it
+/// The signature of a method or operator a built-in type has, for fitting it
 /// to an interface: `abs` on an int, or `+` on text.
 pub(crate) fn engine_signature(ty: &Type, name: &str) -> Option<Signature> {
     let param = |name: &str, ty: &Type, is_mut| ParamType {
@@ -575,7 +575,7 @@ fn test_only(ty: &Type, name: &str) -> Option<&'static str> {
     })
 }
 
-/// The methods the engines give built-in types, as the checker's `method` knows them. Those
+/// The methods built-in types have, written in Rust, as the checker's `method` knows them. Those
 /// written in Fennec come from the standard library's `extend` blocks instead.
 pub fn engine_methods(ty: &Type) -> &'static [&'static str] {
     match ty {
@@ -651,7 +651,7 @@ impl FnCx<'_> {
 
     /// What to call instead of a method a built-in type doesn't have: the one of its methods
     /// spelled most like it, or, for a type with a few, each of them, as `Stderr`'s `write_line`
-    /// for a `print` it hasn't got. Its methods are found among the engines' and every method
+    /// for a `print` it hasn't got. Its methods are found among the built-in ones and every method
     /// name the standard library writes, asked of the type one by one.
     fn methods_like(&self, ty: &Type, name: &str) -> Option<String> {
         let program = &self.checker.program;
@@ -1459,7 +1459,7 @@ fn get_with_default(object: &Expr, args: &[Arg], span: Span, (key, default): (Sp
 
 #[cfg(test)]
 mod declared {
-    //! What std declares the engines provide, held to the checker's tables, so a method's
+    //! The built-in methods and functions std declares, held to the checker's tables, so a method's
     //! declaration, which hover and the docs show, says what the checker takes and gives.
 
     use fennec_syntax::{EngineDeclaration, FnDef, TypeExpr};
@@ -1610,7 +1610,7 @@ mod declared {
         None
     }
 
-    /// Each method std declares the engines provide is one the checker has, and says what the
+    /// Each built-in method std declares is one the checker has, and says what the
     /// checker takes and gives: whether it changes what it's called on, its arguments' types,
     /// which can be left out, its named arguments, what an arrow it's given receives, and what it
     /// gives back and fails with.
@@ -1619,7 +1619,7 @@ mod declared {
         let declared = fennec_syntax::engine_declarations().unwrap();
         let methods: Vec<&EngineDeclaration> =
             declared.iter().filter(|declaration| declaration.owner.is_some()).collect();
-        assert!(methods.len() > 40, "only {} engine methods are declared", methods.len());
+        assert!(methods.len() > 40, "only {} built-in methods are declared", methods.len());
         let mut wrong = Vec::new();
         for declaration in methods {
             let Some((owner, generics)) = &declaration.owner else { continue };
@@ -1639,7 +1639,7 @@ mod declared {
         assert!(wrong.is_empty(), "declarations that aren't what the checker has:\n{}", wrong.join("\n"));
     }
 
-    /// Each module function std declares the engines provide, for its signature and its doc, is
+    /// Each built-in module function std declares, for its signature and its doc, is
     /// one the checker has by its full name, as `json.loads`: it takes as many arguments by
     /// position as the declaration has parameters with no default, and the rest by name.
     #[test]
@@ -1647,7 +1647,7 @@ mod declared {
         let declared = fennec_syntax::engine_declarations().unwrap();
         let functions: Vec<&EngineDeclaration> =
             declared.iter().filter(|declaration| declaration.owner.is_none()).collect();
-        assert!(functions.len() >= 36, "only {} engine functions are declared", functions.len());
+        assert!(functions.len() >= 36, "only {} built-in functions are declared", functions.len());
         let mut wrong = Vec::new();
         for declaration in functions {
             let name = format!("{}.{}", declaration.file, declaration.def.name);

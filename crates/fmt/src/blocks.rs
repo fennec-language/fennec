@@ -268,14 +268,24 @@ impl<'s, 't> Driver<'s, 't> {
     }
 }
 
-/// Whether a line is a declaration that gets blank lines around it: anything with a body at
-/// the top level, where only declarations have one, or a method in a type.
+/// Whether a line is a declaration that gets blank lines around it: one with a body at the top
+/// level, or a method in a type. A typed constant, `TYPED: float = 1.5`, has a `:` too, but no
+/// body, and stays with the constants around it (#3003).
 fn is_item(toks: &[Tok<'_>], kind: BlockKind) -> bool {
     match kind {
-        BlockKind::TopLevel => top_level_colon(toks),
+        BlockKind::TopLevel => top_level_colon(toks) && declares(toks),
         BlockKind::TypeBody => top_level_colon(toks) && toks.iter().any(|tok| tok.text == "def"),
         BlockKind::MatchBody | BlockKind::Other => false,
     }
+}
+
+/// Whether a line starts with a word that declares something with a body, after `export`.
+fn declares(toks: &[Tok<'_>]) -> bool {
+    let first = toks.iter().map(|tok| tok.text).find(|text| *text != "export");
+    matches!(
+        first,
+        Some("def" | "struct" | "enum" | "error" | "interface" | "extend" | "test" | "bench" | "shared")
+    )
 }
 
 /// Writes one line of code at `level`, with the comment that ends it.

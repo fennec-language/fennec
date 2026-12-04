@@ -509,7 +509,7 @@ fn every_line_a_test_and_its_tasks_print_reaches_it_whole() {
 #[test]
 fn an_assert_that_something_fails_says_what_really_happened() {
     let output = fennec(&["test", "crates/fennec/tests/fixtures/assert_fails.fen"], "").unwrap();
-    assert_eq!(text(&output.stdout), "  ✗ fails some other way\n  ✗ gives a value\n1 passed, 2 failed\n");
+    assert_eq!(text(&output.stdout), "  ✗ fails some other way\n\n  ✗ gives a value\n1 passed, 2 failed\n");
     let stderr = text(&output.stderr);
     assert!(stderr.contains("= help: it failed with Oops(line=4, why=\"worse\")"), "{stderr}");
     assert!(stderr.contains("= help: it gave Config(size=4)"), "{stderr}");
@@ -520,7 +520,10 @@ fn test_shrinks_and_replays_property_failures() {
     let output = fennec(&["test", "crates/fennec/tests/fixtures/failing_properties.fen"], "").unwrap();
     assert_eq!(output.status.code(), Some(1));
     let stdout = text(&output.stdout);
-    assert!(stdout.ends_with("1 passed, 15 failed\n") && !stdout.contains('✓'), "{stdout}");
+    // More than three failed, so their names follow the totals, one a line.
+    let (_, listed) = stdout.split_once("1 passed, 15 failed\n").unwrap_or_default();
+    assert!(listed.lines().filter(|line| line.starts_with("  ✗ ")).count() == 15, "{stdout}");
+    assert!(!stdout.contains('✓'), "{stdout}");
     let stderr = text(&output.stderr);
     let reported: Vec<&str> = stderr
         .lines()
@@ -3911,6 +3914,37 @@ fn fix_names_an_argument_beside_one_of_its_type() {
     assert!(after.contains("area(3, height=4)"), "{after}");
     assert!(fennec(&["check", &path], "").unwrap().status.success());
     assert_eq!(text(&fennec(&["run", "--no-test", &path], "").unwrap().stdout), "12\n");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// `fennec fix` passes a failure nothing handles up, in one run, all the way to `main`: `?` after
+/// it, and the `fails` its function then needs, three functions deep. `return int.parse(text)`
+/// took two rounds by hand, `?` and then the `fails` a second error asked for, and `fennec fix`
+/// made neither (#3002's newcomer review).
+#[test]
+fn fix_passes_a_failure_up_through_its_callers_in_one_run() {
+    let dir = scratch("fix_passes_up").unwrap();
+    let program = dir.join("config.fen");
+    let path = program.to_string_lossy().into_owned();
+    std::fs::write(
+        &program,
+        "def port(text: str) -> int:\n    return int.parse(text)\n\ndef address(text: str) -> int:\n    \
+         return port(text) + 1\n\ndef config(text: str) -> int:\n    return address(text) * 2\n\n\
+         def main(stdout: Stdout) -> int:\n    stdout.print(config(\"80\"))\n    return 0\n",
+    )
+    .unwrap();
+    assert_eq!(fennec(&["check", &path], "").unwrap().status.code(), Some(1));
+    let fixed = fennec(&["fix", &path], "").unwrap();
+    assert!(fixed.status.success(), "{}", text(&fixed.stderr));
+    assert_eq!(
+        std::fs::read_to_string(&program).unwrap(),
+        "def port(text: str) -> int fails InvalidValue:\n    return int.parse(text)?\n\n\
+         def address(text: str) -> int fails InvalidValue:\n    return port(text)? + 1\n\n\
+         def config(text: str) -> int fails InvalidValue:\n    return address(text)? * 2\n\n\
+         def main(stdout: Stdout) -> int:\n    stdout.print(config(\"80\")?)\n    return 0\n"
+    );
+    assert!(fennec(&["check", &path], "").unwrap().status.success());
+    assert_eq!(text(&fennec(&["run", "--no-test", &path], "").unwrap().stdout), "162\n");
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -10218,9 +10252,13 @@ fn edit_build(dir: &Path, name: &str, cached: bool, boxed: bool) -> std::io::Res
     Ok((output, linked, std::fs::read(dir.join(name))?))
 }
 
-/// How many functions' text a build wrote, of how many, as it says when it used others again.
+/// How many functions' text a build wrote, of how many, as it says when it used others again. One
+/// that wrote none says what it used again in words instead.
 fn written_of(output: &Output) -> Option<(usize, usize)> {
     let said = text(&output.stdout);
+    if said.contains("changed since an earlier build") {
+        return compiled_of(output).map(|(_, total)| (0, total));
+    }
     let (_, rest) = said.split_once("(wrote ")?;
     let (counts, _) = rest.split_once(')')?;
     let (written, total) = counts.split_once(" of ")?;

@@ -187,8 +187,12 @@ fn served(kind: Kind, arguments: [&str; 3]) -> Option<Outcome> {
 }
 
 /// `fennec build` made by the daemon: how it ended, once what it printed is printed here. None
-/// means it's to be built here (`served`).
+/// means it's to be built here (`served`), as one asked to keep its symbols always is: the daemon
+/// is told only the path, the output and the mode.
 pub(crate) fn build(path: &str, output: Option<&str>, release: bool) -> Option<ExitCode> {
+    if crate::aot::SYMBOLS.load(std::sync::atomic::Ordering::Relaxed) {
+        return None;
+    }
     let mode = if release { "release" } else { "dev" };
     served(Kind::Build, [path, output.unwrap_or(NO_OUTPUT), mode]).map(Outcome::print)
 }

@@ -256,8 +256,8 @@ def main(stdout: Stdout) fails Closed | Crashed:
 const NESTED_OPTIONALS_PRINTS: &str =
     "None 7 99\nFalse True\nTrue\ngot 12 False\ngot None True\ngot 3 False\n";
 
-/// A local written as an optional of an optional keeps both levels when it's given an optional
-/// (#2465): `outer: int?? = inner`, with `inner` a `None` the checker can't see, holds a `None`
+/// A local holding an optional of an optional, a generic's `T?` of an `int?`, keeps both levels
+/// (#2465): `outer = kept(inner)`, with `inner` a `None` the checker can't see, holds a `None`
 /// inside, not `None` itself, and so does one given it again, as a parameter or field already did.
 #[test]
 fn a_local_optional_of_an_optional_keeps_a_none_it_was_given_inside() -> std::io::Result<()> {
@@ -267,13 +267,19 @@ fn a_local_optional_of_an_optional_keeps_a_none_it_was_given_inside() -> std::io
     prints_in_both_builds("nested_optional_locals", NESTED_OPTIONAL_LOCALS, NESTED_OPTIONAL_LOCALS_PRINTS)
 }
 
-const NESTED_OPTIONAL_LOCALS: &str = r#"def shown(stdout: Stdout, inner: int?, text: str?):
-    outer: int?? = inner
+const NESTED_OPTIONAL_LOCALS: &str = r#"def kept[T](value: T) -> T?:
+    return value
+
+def four() -> int?:
+    return 4
+
+def shown(stdout: Stdout, inner: int?, text: str?):
+    outer = kept(inner)
     stdout.print(outer is None, (outer else 5) is None)
-    mut again: int?? = 4
-    again = inner
+    mut again = kept(four())
+    again = kept(inner)
     stdout.print(again is None, (again else 5) is None)
-    words: str?? = text
+    words = kept(text)
     stdout.print(words is None, (words else "none") is None)
 
 def main(stdout: Stdout):
@@ -283,6 +289,55 @@ def main(stdout: Stdout):
 
 const NESTED_OPTIONAL_LOCALS_PRINTS: &str =
     "False True\nFalse True\nFalse True\nFalse False\nFalse False\nFalse False\n";
+
+/// An optional the checker has seen holds nothing is still an optional where a generic's `T?`
+/// makes an optional of it (#2830): `Kept[int?](item=known).item`, with `known` an `int?` given
+/// `None` just before, holds that `None` inside, not `None` itself, as one from a lookup always
+/// did. So do a parameter narrowed by `is None`, a field narrowed the same way, a `T` worked out
+/// from such a name, and a name holding the generic's `int??` given one. Only the word `None` is
+/// the outer `None`. Before, each of these was the outer `None`.
+#[test]
+fn a_none_the_checker_can_see_is_kept_inside_a_generics_optional() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    prints_in_both_builds("none_seen_inside", NONE_SEEN_INSIDE, NONE_SEEN_INSIDE_PRINTS)
+}
+
+const NONE_SEEN_INSIDE: &str = r#"struct Kept[T]:
+    item: T?
+
+struct Shelf:
+    item: int?
+
+def wrap[T](value: T) -> T?:
+    return value
+
+def narrowed(inner: int?) -> str:
+    if inner is None:
+        return f"{Kept[int?](item=inner).item is None} {wrap(inner) is None}"
+    return "held"
+
+def main(stdout: Stdout):
+    known: int? = None
+    ages = {"a": 1}
+    unknown = ages.get("zz")
+    stdout.print(Kept[int?](item=known).item is None, Kept[int?](item=unknown).item is None)
+    stdout.print(wrap(known) is None, wrap(unknown) is None, wrap(None) is None)
+    stdout.print(narrowed(None), narrowed(4))
+    shelf = Shelf(item=None)
+    if shelf.item is None:
+        stdout.print(Kept[int?](item=shelf.item).item is None)
+    mut item = Kept[int?](item=5).item
+    item = known
+    stdout.print(item is None, (item else 7) is None)
+    item = None
+    stdout.print(item is None)
+    stdout.print(Kept[int?](item=known) == Kept[int?](item=unknown), Kept[int?](item=known) == Kept[int?](item=None))
+"#;
+
+const NONE_SEEN_INSIDE_PRINTS: &str =
+    "False False\nFalse False True\nFalse False held\nFalse\nFalse True\nTrue\nTrue False\n";
 
 /// A function giving back something narrower fits where one giving the wider thing goes, as one
 /// giving an `Answer` where `(int) -> Answer?` goes, natively: an arrow written at the call, a
@@ -1033,7 +1088,7 @@ fn a_tuple_s_part_changes_in_place_as_a_field_does() -> std::io::Result<()> {
 
 /// A tuple indexed by a value, its items all one type or joining to one: ints, texts with one long
 /// enough to need a block of its own, from each end, and an int beside `None`. It checked and didn't
-/// build: "it indexes a Struct(72), which this backend doesn't take yet" (#2988). It prints what the
+/// build: the compiler couldn't index a tuple by a value (#2988). It prints what the
 /// reference evaluator prints, in a dev build, a release one and one checking proofs, with nothing
 /// left; and one past the end stops the program as a list's does, as the evaluator's does.
 #[test]

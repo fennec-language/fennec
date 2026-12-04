@@ -1895,6 +1895,63 @@ def main(net: Net, stdout: Stdout):
     Ok(())
 }
 
+/// Each line framing a chunked body is refused once it's past what it may hold, as it's read, not
+/// once its end comes (reviewer round 3, item 7): a size line past its 1,024 bytes, more than its
+/// ending after a chunk's data, and a trailer past what's left of the framing's 1 MiB. Each is sent
+/// with no end and answered at once, well within the request's 30 s. Before, a size line was read
+/// up to a mebibyte before its 1,024 were checked, so the first wasn't answered at all while its
+/// end didn't come, and the server held all of it.
+#[test]
+fn a_chunked_bodys_framing_line_is_refused_once_its_past_its_most() -> std::io::Result<()> {
+    use std::io::{ErrorKind, Read, Write};
+    if !ready() {
+        return Ok(());
+    }
+    let source = r"from std.net import Request, Response
+
+def respond(request: Request) -> Response:
+    return Response(status=200, body=request.path.encode())
+
+def main(net: Net, stdout: Stdout):
+    with net.listen(0)? as server:
+        stdout.print(server.port)
+        server.serve(respond, timeout=30s)
+";
+    let dir = folder("http_server_chunk_lines")?;
+    let program = dir.join("serve.fen");
+    std::fs::write(&program, source)?;
+    let (program, executable) = (program.to_string_lossy().into_owned(), dir.join("serve"));
+    let built = fennec(&["build", &program, "-o", &executable.to_string_lossy()], &dir)?;
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+    let mut server = Running(Command::new(&executable).stdout(std::process::Stdio::piped()).spawn()?);
+    let port: u16 = server.first_line()?.trim().parse().map_err(|_| ErrorKind::InvalidData)?;
+    let head = "POST /up HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n";
+    let lines: [(String, &str, &str); 3] = [
+        (format!("{head}{}", "f".repeat(2000)), "400", "a chunk's size line is too long"),
+        (format!("{head}1\r\nx{}", "y".repeat(100)), "400", "a chunk's data doesn't end where its size says"),
+        (format!("{head}0\r\nx-a: {}", "b".repeat(1_100_000)), "431", "the trailers are too big"),
+    ];
+    for (sent, status, reason) in lines {
+        let mut client = std::net::TcpStream::connect(("127.0.0.1", port))?;
+        client.set_read_timeout(Some(std::time::Duration::from_secs(10)))?;
+        let started = std::time::Instant::now();
+        // The server may close before it's all been sent.
+        let _ = client.write_all(sent.as_bytes());
+        let mut heard = Vec::new();
+        let _ = client.read_to_end(&mut heard);
+        let said = String::from_utf8_lossy(&heard);
+        let shown = &sent[..head.len() + 12];
+        assert!(
+            said.starts_with(&format!("HTTP/1.1 {status}")) && said.contains(reason),
+            "{shown:?}: {said}"
+        );
+        assert!(started.elapsed() < std::time::Duration::from_secs(5), "{shown:?}: answered late");
+    }
+    drop(server);
+    std::fs::remove_dir_all(&dir)?;
+    Ok(())
+}
+
 /// A request's `timeout` starts with its first byte, so a client that keeps its connection open
 /// between requests doesn't have the wait taken from its next one (#2999).
 ///

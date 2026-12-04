@@ -92,6 +92,28 @@ impl FnCx<'_> {
                 }
                 Type::List(item)
             }
+            // `[doubled, tripled]` where a list of functions goes: each item is written where that
+            // function type goes, so functions of it join, and an arrow among them takes its
+            // parameters' types from it.
+            ExprKind::List(items)
+                if let Type::List(item) = self.checker.settled(expected).without_none()
+                    && matches!(self.checker.settled(&item), Type::Arrow(..)) =>
+            {
+                for each in items {
+                    self.function_item(each, &item);
+                }
+                Type::List(item)
+            }
+            ExprKind::Dict(pairs)
+                if let Type::Dict(key, value) = self.checker.settled(expected).without_none()
+                    && matches!(self.checker.settled(&value), Type::Arrow(..)) =>
+            {
+                for (each_key, each_value) in pairs {
+                    self.item_as(each_key, &key);
+                    self.function_item(each_value, &value);
+                }
+                Type::Dict(key, value)
+            }
             ExprKind::Dict(pairs)
                 if let Type::Dict(key, value) = self.checker.settled(expected).without_none()
                     && self.checker.settled(&value).without_none().kind() == "array" =>
@@ -452,6 +474,16 @@ impl FnCx<'_> {
     }
 
     /// One item of a literal where `item` is expected, reporting one that doesn't fit.
+    /// An item where a function type goes, as in a `list[(int) -> int]`: a function that takes or
+    /// gives back something else, or has type parameters or a `ref` parameter, is said not to fit,
+    /// with what it has to take and give back.
+    fn function_item(&mut self, each: &Expr, item: &Type) {
+        let got = self.expr_as(each, item);
+        if !self.checker.fits(item, &got) {
+            self.error(crate::messages::mismatch("an item here", item, &got, each.span));
+        }
+    }
+
     fn item_as(&mut self, each: &Expr, item: &Type) {
         let got = self.expr_as(each, item);
         if !self.checker.fits(item, &got) {

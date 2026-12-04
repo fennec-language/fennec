@@ -5,15 +5,21 @@
 
 use fennec_syntax::{Diagnostic, Module, Sources};
 
+/// Each call whose positional arguments are easy to get backwards, in a module as it's written.
+/// It's asked before the module is checked to run, which gives some names one of the compiler's
+/// own, as a `with`'s: an argument written as its parameter's name would no longer be one.
+fn positional(module: &Module, sources: &Sources) -> Vec<Diagnostic> {
+    fennec_lint::positional_argument_errors(module, sources)
+}
+
 /// Anything a resolved module may allocate or copy in a `@hot` function or what it calls, or any check native code keeps there
-/// apart from overflow, and each call whose positional arguments are easy to get backwards.
+/// apart from overflow, after `positional`, what the module as written was found to have.
 pub(crate) fn implicit_copies(
     module: &Module,
     signatures: &fennec_check::Signatures,
-    sources: &Sources,
+    positional: Vec<Diagnostic>,
 ) -> Vec<Diagnostic> {
-    let mut problems = Vec::new();
-    problems.extend(fennec_lint::positional_argument_errors(module, sources));
+    let mut problems = positional;
     let hot = hot_functions(module);
     // What's lowered here is only for `@hot` functions and what they call, so a program with
     // none isn't lowered for it: a build lowers it anyway.
@@ -164,8 +170,9 @@ pub(crate) fn check_to_run(
     module: &mut Module,
     sources: &Sources,
 ) -> Result<fennec_check::Signatures, Vec<Diagnostic>> {
+    let written = positional(module, sources);
     let signatures = baked(module, fennec_check::check_to_run)?;
-    let copies = implicit_copies(module, &signatures, sources);
+    let copies = implicit_copies(module, &signatures, written);
     if copies.is_empty() { Ok(signatures) } else { Err(copies) }
 }
 
@@ -175,8 +182,9 @@ pub(crate) fn check_rules(
     module: &mut Module,
     sources: &Sources,
 ) -> Result<fennec_check::Signatures, Vec<Diagnostic>> {
+    let written = positional(module, sources);
     let signatures = fennec_check::check_to_run(module)?;
-    let copies = implicit_copies(module, &signatures, sources);
+    let copies = implicit_copies(module, &signatures, written);
     if copies.is_empty() { Ok(signatures) } else { Err(copies) }
 }
 
@@ -187,8 +195,9 @@ pub(crate) fn check_rules_to_build(
     module: &mut Module,
     sources: &Sources,
 ) -> Result<Option<fennec_check::Signatures>, Vec<Diagnostic>> {
+    let written = positional(module, sources);
     let (signatures, as_left) = crate::kept::check_to_build(module, sources)?;
-    let copies = implicit_copies(module, &signatures, sources);
+    let copies = implicit_copies(module, &signatures, written);
     if copies.is_empty() { Ok(as_left.then_some(signatures)) } else { Err(copies) }
 }
 

@@ -329,7 +329,14 @@ impl FnCx<'_> {
         if self.changes_constant(name, span) {
             return;
         }
-        if !declare_mut && self.origin(name) == Some(Origin::Locked) {
+        // A lock's own handle, as a lowered `lock` names one, can't name anything else. A name a
+        // written `lock ... as ref` gives takes `=` and `+=` as a `ref` parameter does, changing
+        // what the lock holds, so a `shared int` can be counted; one locked to read isn't `ref`.
+        let handle = self.lookup(name).is_some_and(|(held, _)| {
+            let held = self.checker.settled(&held);
+            self.checker.program.takes_lock(&held)
+        });
+        if !declare_mut && handle && self.origin(name) == Some(Origin::Locked) {
             self.error(
                 Diagnostic::new(
                     format!("`{name}` names what this `lock` holds, so it can't name anything else"),

@@ -270,6 +270,156 @@ export struct Net:
             socket.close()
         socket.close()
 
+    ## What a server answers to a `GET` of `url`, a 404 as much as a 200: `ok()` says which.
+    ## `params=` is added to the URL's query, each name and value encoded, and `headers=` is sent
+    ## with it. A redirect is followed, up to 10, but never from `https` to plain `http`. It gives
+    ## up after `timeout`, and fails with `NetError.Other` once the body passes `most_body` bytes,
+    ## 64 MiB unless given. A request sends `body=`, `bytes` or a `str` as its UTF-8 bytes, or
+    ## `json=`, a value as JSON, with `content-type: application/json` unless `headers=` says
+    ## otherwise, not both. A test's `Net` never touches the network: it answers what `script`
+    ## set for the request, and fails with `NetError.Other` for one it didn't.
+    ##
+    ## ```fennec
+    ## from std.net import Response
+    ##
+    ## net.script(
+    ##     "GET https://api.example.com/weather?city=Oslo",
+    ##     Response(status=200, body="sunny".encode()),
+    ## )
+    ## answer = net.get("https://api.example.com/weather", params={"city": "Oslo"})?
+    ## assert answer.ok() and answer.text() == "sunny"
+    ## ```
+    @intrinsic
+    def get(
+        self,
+        url: str,
+        params = dict[str, str](),
+        headers = dict[str, str](),
+        body = "",
+        json: Serializable? = None,
+        timeout = 30s,
+        most_body = 67108864,
+    ) -> Response fails NetError
+
+    ## What a server answers to a `POST` of `url`, taking what `get` takes: most often `json=`, a
+    ## value sent as JSON, or `body=`.
+    ##
+    ## ```fennec
+    ## from std.net import Response
+    ##
+    ## struct Reminder:
+    ##     text: str
+    ##
+    ## net.script("POST https://api.example.com/reminders", Response(status=201))
+    ## answer = net.post("https://api.example.com/reminders", json=Reminder(text="milk"))?
+    ## assert answer.status == 201
+    ## assert net.requests() == ["POST https://api.example.com/reminders"]
+    ## ```
+    @intrinsic
+    def post(
+        self,
+        url: str,
+        params = dict[str, str](),
+        headers = dict[str, str](),
+        body = "",
+        json: Serializable? = None,
+        timeout = 30s,
+        most_body = 67108864,
+    ) -> Response fails NetError
+
+    ## What a server answers to `method`, in any case, of `url`, taking what `get` takes: for
+    ## `PUT`, `PATCH`, `DELETE` and the rest.
+    ##
+    ## ```fennec
+    ## from std.net import Response
+    ##
+    ## net.script("DELETE https://api.example.com/notes/3", Response(status=204))
+    ## answer = net.request("delete", "https://api.example.com/notes/3")?
+    ## assert answer.status == 204
+    ## ```
+    @intrinsic
+    def request(
+        self,
+        method: str,
+        url: str,
+        params = dict[str, str](),
+        headers = dict[str, str](),
+        body = "",
+        json: Serializable? = None,
+        timeout = 30s,
+        most_body = 67108864,
+    ) -> Response fails NetError
+
+    ## In a test, what a request is answered with: `request` is its method and its whole URL, as
+    ## `"GET https://api.example.com/weather?city=Oslo"`, query included. Scripting it again
+    ## changes the answer. Only a test's own body can call it, on the `Net` it was given.
+    ##
+    ## ```fennec
+    ## from std.net import Response
+    ##
+    ## net.script("GET https://example.com/", Response(status=503))
+    ## assert net.get("https://example.com/")?.status == 503
+    ## ```
+    @intrinsic
+    def script(self, request: str, response: Response)
+
+    ## In a test, each request sent so far, in order, as `script` names one: its method and its
+    ## whole URL. Only a test's own body can call it, on the `Net` it was given.
+    ##
+    ## ```fennec
+    ## from std.net import Response
+    ##
+    ## net.script("GET https://example.com/a?n=1", Response(status=200))
+    ## _ = net.get("https://example.com/a", params={"n": "1"})?
+    ## assert net.requests() == ["GET https://example.com/a?n=1"]
+    ## ```
+    @intrinsic
+    def requests(self) -> list[str]
+
+    ## A `Net` that only connects out: given to code that should never listen. What it's refused
+    ## fails with `NetError.Denied`, saying why.
+    ##
+    ## ```fennec
+    ## from std.net import NetError
+    ##
+    ## def listens(net: Net) -> bool fails NetError:
+    ##     with net.listen(0)? as server:
+    ##         return server.port > 0
+    ##     return False
+    ##
+    ## assert listens(net.client()) fails NetError.Denied()
+    ## ```
+    @intrinsic
+    def client(self) -> Net
+
+    ## A `Net` that only listens: given to a server that should never call out. What it's refused
+    ## fails with `NetError.Denied`, saying why.
+    ##
+    ## ```fennec
+    ## from std.net import NetError
+    ##
+    ## assert net.server().get("https://example.com/") fails NetError.Denied()
+    ## ```
+    @intrinsic
+    def server(self) -> Net
+
+    ## A `Net` that only connects out, to the hosts named alone, its requests' redirects included:
+    ## `net.hosts(["api.example.com", "*.cdn.example.com", "10.0.0.5:5432"])`. A name matches in
+    ## any case, `*.` covers the names under a domain but not the domain itself, and `:port` holds
+    ## it to one port. What it's refused fails with `NetError.Denied`, saying why. Narrowing again
+    ## only takes more away.
+    ##
+    ## ```fennec
+    ## from std.net import NetError, Response
+    ##
+    ## api = net.hosts(["api.example.com"])
+    ## net.script("GET https://api.example.com/", Response(status=200))
+    ## assert api.get("https://api.example.com/")?.ok()
+    ## assert api.get("https://elsewhere.example.com/") fails NetError.Denied()
+    ## ```
+    @intrinsic
+    def hosts(self, names: list[str]) -> Net
+
 ## A TCP port being listened on. Looping over it gives each connection as it arrives, and
 ## `accept()` waits for the next one.
 export shared Server:

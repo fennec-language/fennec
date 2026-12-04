@@ -859,6 +859,33 @@ def main(stdout: Stdout):
     )
 }
 
+/// A function named in a list or a dict, whose type is that function's, is called through what
+/// it's taken from, as `steps[0](5)` and `named["double"](4)`: each is held as a closure of its
+/// arrow's type. Native code refused the call, and then the dict.
+#[test]
+fn a_named_function_taken_from_a_list_or_a_dict_is_called() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    prints_in_both_builds(
+        "named_functions_held",
+        r#"def doubled(x: int) -> int:
+    return x * 2
+
+def main(stdout: Stdout):
+    alone = [doubled]
+    stdout.print(alone[0](7))
+    named = {"double": doubled}
+    stdout.print(named["double"](4))
+    mut total = 0
+    for at in range(3):
+        total += alone[0](at)
+    stdout.print(total)
+"#,
+        "14\n8\n6\n",
+    )
+}
+
 /// `list`, `sorted`, `set`, `min` and `max` of a type with an `iter` of its own take what it
 /// gives, as a `for` loop does: the program's own type, and the standard library's, which write
 /// themselves with `list(self)`.

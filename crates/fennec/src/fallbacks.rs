@@ -1,5 +1,5 @@
-//! `fennec dev fallbacks [path]`: every function LLVM doesn't take yet in what `main` reaches,
-//! which keeps the program from building. `--llvm` says the same, as it used to.
+//! `fennec dev fallbacks [path]`: every function in what `main` reaches that the compiler can't
+//! build yet, which keeps the program from building.
 
 use std::process::ExitCode;
 
@@ -74,7 +74,7 @@ pub(crate) fn waits(path: &str) -> ExitCode {
     ExitCode::SUCCESS
 }
 
-/// `fennec dev fallbacks --llvm [path]`: what LLVM doesn't take yet in what `main` reaches, a
+/// `fennec dev fallbacks [path]`: what LLVM doesn't take yet in what `main` reaches, a
 /// line for each function, and how many there are.
 pub(crate) fn not_lowered(path: &str) -> ExitCode {
     let Some(mut program) = crate::load(path, fennec_kit::Entry::Main) else { return ExitCode::FAILURE };

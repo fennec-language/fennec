@@ -180,14 +180,7 @@ fn benchmark_kernels_copy_what_was_pinned() {
         let executable = dir.join(&kernel);
         // A Fennec folder of its own, so no other command's sweep or cleanup reaches its work.
         let built = crate::executables::fennec_command()
-            .args([
-                "build",
-                "--llvm",
-                "--release",
-                &path.to_string_lossy(),
-                "-o",
-                &executable.to_string_lossy(),
-            ])
+            .args(["build", "--release", &path.to_string_lossy(), "-o", &executable.to_string_lossy()])
             .env("FENNEC_HOME", dir.join("home"))
             .output()
             .unwrap();
@@ -245,7 +238,7 @@ fn benchmark_kernels_only_lose_fallbacks() {
     for path in &paths {
         let kernel = path.file_stem().unwrap().to_string_lossy().into_owned();
         let output = crate::executables::fennec_command()
-            .args(["dev", "fallbacks", "--llvm", &path.to_string_lossy()])
+            .args(["dev", "fallbacks", &path.to_string_lossy()])
             .output()
             .unwrap();
         assert!(output.status.success(), "{kernel}: {}", String::from_utf8_lossy(&output.stderr));
@@ -268,7 +261,7 @@ fn benchmark_kernels_only_lose_fallbacks() {
     assert!(
         wrong.is_empty(),
         "bench/fallbacks.txt is out of date. A count that went up means LLVM stopped taking part of a \
-         kernel; see `fennec dev fallbacks --llvm`. One that went down should be lowered there:\n{}",
+         kernel; see `fennec dev fallbacks`. One that went down should be lowered there:\n{}",
         wrong.join("\n")
     );
 }

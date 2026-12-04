@@ -9601,9 +9601,7 @@ fn a_build_refuses_what_a_check_refuses() -> std::io::Result<()> {
     let checked = fennec(&["check", &program], "")?;
     assert!(!checked.status.success());
     assert!(text(&checked.stderr).contains("`xs` is copied here"), "{}", text(&checked.stderr));
-    for build in
-        [vec!["build", &program, "-o", &executable], vec!["build", "--llvm", &program, "-o", &executable]]
-    {
+    for build in [vec!["build", &program, "-o", &executable], vec!["build", &program, "-o", &executable]] {
         let built = fennec(&build, "")?;
         assert!(!built.status.success(), "{build:?}");
         assert!(text(&built.stderr).contains("`xs` is copied here"), "{build:?}: {}", text(&built.stderr));

@@ -340,7 +340,7 @@ fn a_put_after_a_lookup_reuses_it_only_for_the_same_key_and_dict() -> std::io::R
     if !ready() {
         return Ok(());
     }
-    for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
+    for how in [&[][..], &["--release"][..]] {
         let dir = folder("lock_one_lookup")?;
         let (program, executable) = (dir.join("one.fen"), dir.join("one"));
         std::fs::write(&program, include_str!("../fixtures/lock_one_lookup.fen"))?;
@@ -375,7 +375,7 @@ fn a_put_after_the_dict_grew_writes_where_the_dict_is_now() -> std::io::Result<(
     if !ready() {
         return Ok(());
     }
-    for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
+    for how in [&[][..], &["--release"][..]] {
         let dir = folder("lock_put_after_growth")?;
         let (program, executable) = (dir.join("grown.fen"), dir.join("grown"));
         std::fs::write(&program, include_str!("../fixtures/lock_put_after_growth.fen"))?;
@@ -454,7 +454,7 @@ def main(stdout: Stdout):
     stdout.print(given(2, ref outside), outside[0])
     return
 ";
-    for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
+    for how in [&[][..], &["--release"][..]] {
         let dir = folder("dict_alone")?;
         let (program, executable) = (dir.join("alone.fen"), dir.join("alone"));
         std::fs::write(&program, source)?;
@@ -835,7 +835,7 @@ def main(stdout: Stdout):
     stdout.print(len(seen), len(kept), len(named), total, seen[first], seen[last], kept.get(last) else -1)
     stdout.print(order[0], order[1], order[4999], named[Cell(x=3 % 71, y=3 // 71)])
 "#;
-    for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
+    for how in [&[][..], &["--release"][..]] {
         let (out, err, code) = both_built_unpinned("struct_keys_native", source, how)?;
         assert_eq!(
             (out.as_str(), code),
@@ -856,7 +856,7 @@ fn a_dict_items_field_changed_through_a_copy_leaves_the_other_dict_be() -> std::
     if !ready() {
         return Ok(());
     }
-    for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
+    for how in [&[][..], &["--release"][..]] {
         let (out, err, code) = both_built_unpinned("dict_item_through_copy", DICT_ITEM_THROUGH_COPY, how)?;
         assert_eq!(
             (out.as_str(), code),
@@ -1399,7 +1399,7 @@ fn float_keys_hash_as_decided() -> std::io::Result<()> {
     let program = dir.join("keys.fen");
     std::fs::write(&program, source)?;
     let (program, executable) = (program.to_string_lossy().into_owned(), dir.join("keys"));
-    let built = fennec(&["build", "--llvm", &program, "-o", &executable.to_string_lossy()], &dir)?;
+    let built = fennec(&["build", &program, "-o", &executable.to_string_lossy()], &dir)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let ran = outcome(&Command::new(&executable).output_within()?);
     std::fs::remove_dir_all(&dir)?;
@@ -1482,7 +1482,7 @@ fn an_item_copied_out_and_put_back_means_a_copy() -> std::io::Result<()> {
     }
     let dir = folder("copied_out_put_back")?;
     std::fs::write(dir.join("copied_out_put_back.fen"), COPIED_OUT_PUT_BACK)?;
-    for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
+    for how in [&[][..], &["--release"][..]] {
         let (printed, counts) = printed_and_counts(&dir, "copied_out_put_back", how)?;
         assert_eq!(
             printed, "(988, 213) 790\n(950, 190) 190\nrefused too much\n(988, 213)\ncrashed\n(988, 213)\n",
@@ -1514,7 +1514,7 @@ fn an_item_put_back_twice_from_one_read_looks_it_up_each_time() -> std::io::Resu
     prints_in_both_builds("put_back_loops", loops, include_str!("../fixtures/put_back_loops.out"))?;
     assert!(counts_of("put_back_loops_counts", loops)?.ends_with(" live 0"));
     let removed = "from std.collections import Id, Table\n\nstruct Unit:\n    health: int\n\ndef twice(ref units: Table[Unit], id: Id[Unit]):\n    mut unit = units[id]\n    unit.health -= 1\n    mut turn = 0\n    while True:\n        units[id] = unit\n        turn += 1\n        if turn == 2:\n            break\n        _ = units.remove(id)\n    return\n\ndef main(stdout: Stdout):\n    mut units = Table[Unit]()\n    id = units.add(Unit(health=5))\n    twice(ref units, id)\n    stdout.print(\"not reached\")\n";
-    for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
+    for how in [&[][..], &["--release"][..]] {
         let dir = folder("put_back_twice_removed")?;
         let (at, executable) = (dir.join("twice.fen"), dir.join("twice"));
         std::fs::write(&at, removed)?;
@@ -1642,7 +1642,7 @@ fn a_dict_value_copied_out_and_put_back_means_a_copy() -> std::io::Result<()> {
     }
     let dir = folder("dict_value_put_back")?;
     std::fs::write(dir.join("dict_value_put_back.fen"), DICT_VALUE_PUT_BACK)?;
-    for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
+    for how in [&[][..], &["--release"][..]] {
         let (printed, counts) = printed_and_counts(&dir, "dict_value_put_back", how)?;
         assert_eq!(printed, "301 3 302 305 301 44851\n1 2 5 1\nrefused no\n1\n", "{how:?}");
         assert!(count(&counts, "copies") < Some(20) && counts.ends_with(" live 0"), "{how:?}: {counts}");
@@ -1830,7 +1830,7 @@ fn a_dicts_views_are_walked_where_they_are() -> std::io::Result<()> {
     let dir = folder("dict_views_walked")?;
     std::fs::write(dir.join("dict_views_walked.fen"), DICT_VIEWS_WALKED)?;
     std::fs::write(dir.join("dict_in_items.fen"), DICT_IN_ITEMS)?;
-    for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
+    for how in [&[][..], &["--release"][..]] {
         let (printed, counts) = printed_and_counts(&dir, "dict_views_walked", how)?;
         assert_eq!(printed, DICT_VIEWS_PRINT, "{how:?}");
         assert!(count(&counts, "allocations") < Some(60) && counts.ends_with(" live 0"), "{how:?}: {counts}");
@@ -1921,7 +1921,7 @@ fn an_item_put_back_by_a_key_that_moved_is_a_copy() -> std::io::Result<()> {
     }
     let dir = folder("put_back_moved_key")?;
     std::fs::write(dir.join("put_back_moved_key.fen"), PUT_BACK_MOVED_KEY)?;
-    for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
+    for how in [&[][..], &["--release"][..]] {
         let (printed, counts) = printed_and_counts(&dir, "put_back_moved_key", how)?;
         assert_eq!(printed, PUT_BACK_MOVED_KEY_PRINT, "{how:?}");
         assert!(counts.ends_with(" live 0"), "{how:?}: {counts}");
@@ -2074,7 +2074,7 @@ fn a_slice_of_a_short_line_as_a_key_makes_no_block_of_its_own() -> std::io::Resu
     }
     let dir = folder("inline_slice_keys")?;
     std::fs::write(dir.join("inline_slice_keys.fen"), INLINE_SLICE_KEYS)?;
-    for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
+    for how in [&[][..], &["--release"][..]] {
         let (printed, counts) = printed_and_counts(&dir, "inline_slice_keys", how)?;
         assert_eq!(printed, "3000 3000 3000 v2999\n", "{how:?}");
         let made = counts.split(' ').skip_while(|word| *word != "allocations").nth(1);
@@ -2135,7 +2135,7 @@ fn a_slice_as_a_key_works_for_every_kind_of_value() -> std::io::Result<()> {
             String::from_utf8_lossy(&run.stderr).into_owned(),
         ))
     };
-    for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
+    for how in [&[][..], &["--release"][..]] {
         let (sliced, counts) = ran("sliced", SLICED_KEYS, how)?;
         let (made, _) = ran("made", MADE_KEYS, how)?;
         assert_eq!(sliced, made, "{how:?}");
@@ -2257,7 +2257,7 @@ fn a_struct_copied_out_of_a_dict_owns_what_it_holds() -> std::io::Result<()> {
     let program = dir.join("struct_values_owned.fen");
     std::fs::write(&program, STRUCT_VALUES_OWNED)?;
     let executable = dir.join("struct_values_owned");
-    for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
+    for how in [&[][..], &["--release"][..]] {
         let mut args = vec!["build"];
         args.extend_from_slice(how);
         let (source, output) =
@@ -2410,7 +2410,7 @@ def main(stdout: Stdout):
     let program = dir.join("keys_holding_strings.fen");
     std::fs::write(&program, source)?;
     let (program, output) = (program.to_string_lossy().into_owned(), dir.join("out"));
-    let built = fennec(&["build", "--llvm", &program, "-o", &output.to_string_lossy()], &dir)?;
+    let built = fennec(&["build", &program, "-o", &output.to_string_lossy()], &dir)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let ran = Command::new(&output).output_within()?;
     assert!(ran.status.success());

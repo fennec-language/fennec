@@ -1,4 +1,4 @@
-//! A `for ref` whose body reads what it loops over sees its item as it is now. Every engine runs
+//! A `for ref` whose body reads what it loops over sees its item as it is now. Native code runs
 //! a `for ref` by taking the item out and putting it back when the round ends, so a read of the
 //! list in between would see it as it was. Such a loop is written in to go by position, or by
 //! `Id` for a `Table`, with each use of its name the item where it is:

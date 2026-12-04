@@ -349,7 +349,8 @@ fn source_text(inbox: bool) -> String {
     let lines = [
         Some(format!("def launched__({params}) -> with {lends} fails {FAILS}:")),
         channel("    channel__made = intrinsics.channel_new(inbox_size)"),
-        Some("    started__made = intrinsics.launch(task__placeholder)".to_owned()),
+        // With its inbox, which closes when the task crashes or fails, as nothing reads it then.
+        Some(format!("    started__made = intrinsics.launch(task__placeholder, {})", if inbox { "channel__made" } else { "0" })),
         // Above the `lend`, since its `except:` is written in at each place the block can fail.
         Some("    mut cut__made = 0".to_owned()),
         Some(format!("    lend {lent} except:")),

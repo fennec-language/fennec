@@ -670,7 +670,9 @@ fn native_code_serves_a_server_the_runtime_opened() {
     start(Tables::default(), crate::Inputs::default());
     let span = fennec_syntax::Span::default();
     let (server, port) = (|| {
-        let listened = crate::stdlib::net::real_net("_listen", &[Value::Int(0)], None, span).ok()?;
+        let listened =
+            crate::stdlib::net::real_net("_listen", &[Value::Int(0), Value::str("127.0.0.1")], None, span)
+                .ok()?;
         let Value::Ok(server) = listened else { return None };
         let Value::Instance(instance) = server.as_ref() else { return None };
         let (Some(Value::Int(port)), Some(Value::Int(handle))) =
@@ -739,7 +741,9 @@ fn closed_at(gap: super::Gap) {
     super::super::parallel::set_test_worker_setup();
     start(Tables::default(), crate::Inputs::default());
     let span = fennec_syntax::Span::default();
-    let listened = crate::stdlib::net::real_net("_listen", &[Value::Int(0)], None, span).unwrap();
+    let listened =
+        crate::stdlib::net::real_net("_listen", &[Value::Int(0), Value::str("127.0.0.1")], None, span)
+            .unwrap();
     let Value::Ok(server) = listened else { panic!("not listening: {listened:?}") };
     let Value::Instance(instance) = server.as_ref() else { panic!("no server") };
     let Some(Value::Int(server)) = instance.field("_handle") else { panic!("no handle") };
@@ -782,7 +786,9 @@ fn a_served_connection_reads_each_head_in_one_call_and_leaves_what_follows() {
     super::super::parallel::set_test_worker_setup();
     start(Tables::default(), crate::Inputs::default());
     let span = fennec_syntax::Span::default();
-    let listened = crate::stdlib::net::real_net("_listen", &[Value::Int(0)], None, span).unwrap();
+    let listened =
+        crate::stdlib::net::real_net("_listen", &[Value::Int(0), Value::str("127.0.0.1")], None, span)
+            .unwrap();
     let Value::Ok(server) = listened else { panic!("not listening: {listened:?}") };
     let Value::Instance(instance) = server.as_ref() else { panic!("no server") };
     let (Some(Value::Int(port)), Some(Value::Int(server))) =

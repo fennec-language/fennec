@@ -726,6 +726,36 @@ fn only_the_error_fails_names_can_escape() {
     );
 }
 
+/// A `fails` that leaves out an error its body can fail with says how to add it, beside how to
+/// handle it: with the one error it names, with several, and with more than one left out.
+#[test]
+fn a_fails_that_leaves_an_error_out_says_how_to_add_it() {
+    let empty = "    if path == \"\":\n        fail Other(why=\"empty\")\n";
+    assert_eq!(
+        helps(&format!("{LOAD_ERROR}def load(path: str) -> int fails LoadError:\n{empty}    return 1\n")),
+        [
+            "handle `Other` where it happens, fail with a `LoadError` in its place, or add it: `fails LoadError | Other`"
+        ]
+    );
+    let parse = "error ParseError:\n    Bad(text: str)\n\ndef parse(text: str) -> int fails ParseError:\n    \
+                 fail .Bad(text)\n\n";
+    assert_eq!(
+        helps(&format!(
+            "{LOAD_ERROR}{parse}def load(path: str) -> int fails LoadError:\n{empty}    return parse(path)?\n"
+        )),
+        [
+            "handle `Other` or `ParseError` where it happens, fail with a `LoadError` in its place, or add them: `fails LoadError | Other | ParseError`"
+        ]
+    );
+    assert_eq!(
+        helps(&format!(
+            "{LOAD_ERROR}{parse}def load(path: str) -> int fails LoadError | ParseError:\n{empty}    \
+             return parse(path)?\n"
+        )),
+        ["handle `Other` where it happens, or add it: `fails LoadError | ParseError | Other`"]
+    );
+}
+
 #[test]
 fn a_result_passed_on_adds_its_errors_to_the_functions() {
     let program = "error Bad:\n    why: str\n\nerror Worse:\n    why: str\n\ndef inner(n: int) -> int:\n    \

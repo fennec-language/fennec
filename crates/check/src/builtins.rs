@@ -613,12 +613,15 @@ impl FnCx<'_> {
         let mut start = None;
         let mut position = 0;
         for arg in args {
+            let reported = self.reported;
             let ty = self.arg_as(arg, receives, cased_param(arg, params, &mut position));
             match arg.name.as_deref() {
                 Some("key") if !named.contains(&"key") => {
                     let message = format!("`{name}` doesn't take `key`");
                     self.error(Diagnostic::new(message, span).with_help("take `key=` off"));
                 }
+                // A key refused already, as one that changes a name around it, is said once.
+                Some("key") if self.reported == reported => self.key_needs_order(name, &ty, arg.value.span),
                 Some("key") => {}
                 Some("start") if named.contains(&"start") => start = Some((ty, arg.value.span)),
                 Some("timeout") if named.contains(&"timeout") => {
@@ -871,6 +874,41 @@ impl FnCx<'_> {
         {
             let message = format!("`{name}` compares its items with `<`, but {why}");
             self.error(Diagnostic::new(message, span).with_help(fix));
+        }
+    }
+
+    /// `key=` says what `min`, `max`, `sorted` and a list's `sort` compare with `<`, so what it
+    /// gives needs an order, as the items do without one, and there has to be something it gives.
+    /// `at` is the key. A key that can fail is refused for that, and said once.
+    fn key_needs_order(&mut self, name: &str, key: &Type, at: Span) {
+        let Type::Arrow(_, gives) = self.checker.settled(key) else { return };
+        let gives = self.checker.settled(&gives);
+        if matches!(gives, Type::Result(..)) {
+            return;
+        }
+        if gives == Type::Unit {
+            let message = format!("`{name}` compares what `key=` gives with `<`, but it gives nothing");
+            let help = "give back what to compare, as `key=item => item.name`";
+            self.error(Diagnostic::new(message, at).with_help(help));
+            return;
+        }
+        if let Type::Optional(inner) = &gives
+            && self.fits_bound(inner, "Ordered").is_ok()
+        {
+            let message = format!("`{name}` compares what `key=` gives with `<`, but it might be None");
+            let help = "give the key a default with `else`, so it's never None";
+            self.error(Diagnostic::new(message, at).with_help(help));
+            return;
+        }
+        let gives = match gives {
+            Type::Optional(inner) => *inner,
+            gives => gives,
+        };
+        if gives.is_known()
+            && let Err((why, fix)) = self.fits_bound(&gives, "Ordered")
+        {
+            let message = format!("`{name}` compares what `key=` gives with `<`, but {why}");
+            self.error(Diagnostic::new(message, at).with_help(fix));
         }
     }
 

@@ -3,5 +3,6 @@ error: division by zero
   |
 2 |     return total // count
   |            ^^^^^^^^^^^^^^
+  |
   = in `average`
   = called from `main` at examples/errors/division_by_zero.fen:6:18

@@ -389,7 +389,7 @@ impl Interp {
                             Err(failed) => return self.settled(mark, Err(failed), expr.span),
                         }
                     }
-                    return match self.invoke_settled(mark, target, given, expr) {
+                    return match self.invoke_settled(mark, (target, given), &[], expr) {
                         Err(Flow::Fail(..)) => Ok(None),
                         other => other.map(Some),
                     };

@@ -208,8 +208,8 @@ export shared UdpSocket:
     ## Each packet as it arrives, until the socket is closed or fails.
     def iter(self) -> Iterator[Packet]:
         while True:
-            packet = self.receive() except .NotFound() | .Refused() | .TimedOut(
-            ) | .Closed | .Denied() | .Tls() | .Status() | .Other(): None
+            packet = self.receive() except .NotFound() | .Refused() | .TimedOut() | .Closed | .Denied() | .Tls() | .Status() | .Other():
+                None
             if packet is None: return
             yield packet
 
@@ -451,8 +451,8 @@ export shared Server:
     ## passed over, as `accept` passes it over, so a stranger can't end the loop.
     def iter(self) -> Iterator[Connection]:
         while True:
-            conn = accepted(self, timeout=None) except .NotFound() | .Refused() | .TimedOut(
-            ) | .Closed | .Denied() | .Tls() | .Status() | .Other(): return
+            conn = accepted(self, timeout=None) except .NotFound() | .Refused() | .TimedOut() | .Closed | .Denied() | .Tls() | .Status() | .Other():
+                return
             yield conn
             conn.close()
 
@@ -897,6 +897,151 @@ def read_pieces(
         left -= piece
     return .All
 
+## A request's body, framed by its `content-length`, `written`, or by its `transfer-encoding`,
+## `coding`, as a request of HTTP `version` may frame it. Both, or a coding that isn't plainly
+## `chunked`, is where two servers in a row disagree on where the body ends: one goes by the
+## length and one by the chunks, and a request hides in what's left. HTTP/1.0 has no
+## transfer-encoding, so one there is framing gone wrong (RFC 9112, 6.1).
+def framed_body(
+    connection: Connection,
+    version: str,
+    written: str?,
+    coding: str?,
+    timeout: Duration,
+) -> BodyRead fails NetError:
+    if coding is None:
+        if written is None: return .Read(body=bytes([]))
+        return read_body(connection, written, timeout)?
+    if written is not None:
+        return .Refused(status=400, reason="there's both a transfer-encoding and a content-length")
+    if version != "HTTP/1.1":
+        return .Refused(status=400, reason="an HTTP/1.0 request has no transfer-encoding")
+    match coded(coding):
+        case .Chunked:
+            pass
+        case .Unknown:
+            return .Refused(status=501, reason="the only transfer-encoding taken is `chunked`")
+        case .Unframed:
+            return .Refused(status=400, reason="a request's transfer-encoding ends with `chunked`")
+    read = read_chunked(connection, timeout) except error:
+        match error:
+            case .Other(reason=reason):
+                if reason == BARE_LINE_FEED:
+                    return .Refused(status=400, reason="a line ended without a carriage return")
+            case _:
+                pass
+        fail error
+    return read
+
+## How a request's body is framed by its `transfer-encoding`: in chunks, by a coding as well that
+## the server doesn't undo, or with no end it could find, as when `chunked` isn't last.
+enum Coding:
+    Chunked
+    Unknown
+    Unframed
+
+## What `transfer-encoding: {coding}` frames a body as. Only `chunked` alone, in any case, is
+## read. One that ends in `chunked` after other codings is one the server doesn't undo, a 501,
+## and any other leaves where the body ends unknown, a 400 (RFC 9112, 6.1 and 6.3).
+def coded(coding: str) -> Coding:
+    codings = [part.strip().lower() for part in coding.split(",")]
+    if codings == ["chunked"]: return .Chunked
+    # `chunked` given twice is framing gone wrong, not a coding to undo.
+    if codings[-1] == "chunked" and "chunked" not in codings[:-1]: return .Unknown
+    return .Unframed
+
+## The most bytes a chunk's size line may be, its extensions included, and the most the lines
+## framing a chunked body may be in all: its size lines and its trailers.
+MOST_CHUNK_LINE = 1024
+MOST_CHUNK_FRAMING = 1_048_576
+
+## What a chunked body that ends before its last chunk is refused with.
+CHUNKS_ENDED = "the body ended before its last chunk"
+
+## A chunked request body, under a sized body's limits: at most `MOST_BODY` in all, its room among
+## every server's bodies taken as its bytes come, past which it's refused, and the whole request
+## within `timeout`. Each chunk's extensions, and the trailers after the last, are read and passed
+## over. A size that isn't hexadecimal, data that doesn't end where its size says, or framing past
+## `MOST_CHUNK_LINE` or `MOST_CHUNK_FRAMING`, is refused.
+def read_chunked(connection: Connection, timeout: Duration) -> BodyRead fails NetError:
+    mut body = bytes([])
+    mut framing = 0
+    while True:
+        line = connection.read_line(timeout=timeout, crlf=True)? else return .Refused(
+            status=400,
+            reason=CHUNKS_ENDED,
+        )
+        framing += text_size(line) + 2
+        if text_size(line) > MOST_CHUNK_LINE or framing > MOST_CHUNK_FRAMING:
+            return .Refused(
+                status=400,
+                reason="a chunk's size line is too long, or there are too many",
+            )
+        # A control character in an extension could be read another way by a proxy in front.
+        if has_control(line, True):
+            return .Refused(status=400, reason="a chunk's size line holds a control character")
+        size = chunk_size(line) else return .Refused(
+            status=400,
+            reason="a chunk's size isn't hexadecimal",
+        )
+        if size == 0: break
+        if len(body) + size > MOST_BODY: return .Refused(status=413, reason="the body is too big")
+        # Its room's taken as its bytes come, as a body by its length takes it.
+        pieces = read_pieces(connection, ref body, size, timeout)?
+        match pieces:
+            case .All:
+                pass
+            case .NoRoom:
+                return .Refused(status=503, reason=NO_ROOM_FOR_BODY)
+            case .Ended:
+                return .Refused(status=400, reason=CHUNKS_ENDED)
+        after = connection.read_line(timeout=timeout, crlf=True)? else return .Refused(
+            status=400,
+            reason=CHUNKS_ENDED,
+        )
+        if after != "":
+            return .Refused(status=400, reason="a chunk's data doesn't end where its size says")
+    while True:
+        line = connection.read_line(timeout=timeout, crlf=True)? else return .Refused(
+            status=400,
+            reason="the trailers didn't end",
+        )
+        if line == "": return .Read(body=body)
+        framing += text_size(line) + 2
+        if framing > MOST_CHUNK_FRAMING:
+            return .Refused(status=431, reason="the trailers are too big")
+        if header_colon(line).colon < 0: return .Refused(status=400, reason=header_fault(line))
+
+## The size a chunk's line says, in hexadecimal before any `;` that starts its extensions, with
+## spaces or tabs allowed only before that `;`. `None` when it isn't one: no digits, a sign, or
+## anything else. A size past `MOST_BODY` is given as one past it, so it can't grow without end.
+def chunk_size(line: str) -> int?:
+    mut size = 0
+    mut digits = 0
+    for at in range(text_size(line)):
+        code = text_byte(line, at)
+        if code == 59 or code == 32 or code == 9:
+            return size if digits > 0 and extensions_start(line, at) else None
+        digit = hex_digit(code) else return None
+        digits += 1
+        size = min(size * 16 + digit, MOST_BODY + 1)
+    return size if digits > 0 else None
+
+## Whether only spaces and tabs come before a `;` from `at` in `line`.
+def extensions_start(line: str, at: int) -> bool:
+    for place in range(at, text_size(line)):
+        code = text_byte(line, place)
+        if code == 59: return True
+        if code != 32 and code != 9: return False
+    return False
+
+## The value of one hexadecimal digit's byte, or `None` for any other byte.
+def hex_digit(code: int) -> int?:
+    if 48 <= code <= 57: return code - 48
+    if 97 <= code <= 102: return code - 87
+    if 65 <= code <= 70: return code - 55
+    return None
+
 ## The runtime's words for a line ended by a bare line feed, which it won't read.
 BARE_LINE_FEED = "a line ended without a carriage return"
 
@@ -992,22 +1137,18 @@ def read_request(
             case _:
                 pass
         headers[name] = value
-    if coding is not None:
-        # Both, or a coding that isn't plainly `chunked`, is where two servers in a row disagree on
-        # where the body ends: one goes by the length and one by the chunks, and a request hides
-        # in what's left.
-        if sent_length is not None:
-            return .Bad(status=400, reason="there's both a transfer-encoding and a content-length")
-        if coding.lower() != "chunked":
-            return .Bad(status=400, reason="the only transfer-encoding taken is `chunked`")
-        return .Bad(status=501, reason="chunked bodies aren't taken yet")
     mut body = bytes([])
-    if sent_length is not None:
-        match read_body(connection, sent_length, timeout)?:
-            case .Read(read):
-                body = read
-            case .Refused(status, reason):
-                return .Bad(status=status, reason=reason)
+    match framed_body(
+        connection,
+        start_line.version,
+        written=sent_length,
+        coding=coding,
+        timeout=timeout,
+    )?:
+        case .Read(read):
+            body = read
+        case .Refused(status, reason):
+            return .Bad(status=status, reason=reason)
     if host is not None:
         headers["host"] = host
     keep = asked != "close" if start_line.version == "HTTP/1.1" else asked == "keep-alive"

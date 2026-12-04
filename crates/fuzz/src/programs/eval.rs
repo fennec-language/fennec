@@ -3068,7 +3068,7 @@ impl Machine {
                     let name = if step.second { "g" } else { "f" };
                     // Printed, an `IoError` gives its words: its path, then its reason.
                     lines.push(format!(
-                        "refused `d{id}/{name}.txt`: this Fs only reads, so it can't change it"
+                        "refused \"d{id}/{name}.txt\": this Fs only reads, so it can't change it"
                     ));
                 }
                 FileWay::Outside => lines.push("refused outside".to_owned()),

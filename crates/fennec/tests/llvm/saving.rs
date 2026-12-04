@@ -18,7 +18,7 @@ fn a_write_nothing_after_can_undo_goes_unsaved_and_the_rest_go_back() -> std::io
     if !ready() || !crate::executables::threads_runtime_built() {
         return Ok(());
     }
-    for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
+    for how in [&[][..], &["--release"][..]] {
         let dir = folder("lock_unsaved_writes")?;
         let (program, executable) = (dir.join("unsaved.fen"), dir.join("unsaved"));
         std::fs::write(&program, include_str!("../fixtures/workers/lock_unsaved_writes.fen"))?;
@@ -518,7 +518,7 @@ def main(stdout: Stdout):
     failed = load("{") except ParseError(): Bag(items=[], at=Point(x=9, y=9))
     stdout.print(failed.at.x)
 "#;
-    for (name, how) in [("json", &["--llvm"][..]), ("json_release", &["--llvm", "--release"][..])] {
+    for (name, how) in [("json", &[][..]), ("json_release", &["--release"][..])] {
         let (ours, wanted) = both_built(name, source, how)?;
         assert_eq!(ours, wanted);
     }
@@ -557,8 +557,7 @@ def main(stdout: Stdout, env: Env):
     stdout.print((got_value2) == placed)
     stdout.print("PATH" in [name.upper() for name in env.all().keys()])
 "#;
-    for (name, how) in [("json_dicts", &["--llvm"][..]), ("json_dicts_release", &["--llvm", "--release"][..])]
-    {
+    for (name, how) in [("json_dicts", &[][..]), ("json_dicts_release", &["--release"][..])] {
         let (ours, wanted) = both_built(name, source, how)?;
         assert_eq!(ours, wanted);
     }
@@ -667,7 +666,7 @@ def main(net: Net, stdout: Stdout):
     let program = program.to_string_lossy().into_owned();
     let server = std::thread::spawn(move || echo_three_bodies(&listener));
     let executable = dir.join(format!("post{}", std::env::consts::EXE_SUFFIX));
-    let built = fennec(&["build", "--llvm", &program, "-o", &executable.to_string_lossy()], &dir)?;
+    let built = fennec(&["build", &program, "-o", &executable.to_string_lossy()], &dir)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let ran = outcome(&Command::new(&executable).output_within()?);
     let answered = server.join().map_err(|_| std::io::Error::other("the test's server panicked"))?;
@@ -735,7 +734,7 @@ def main(stdout: Stdout):
     )?;
     let executable = dir.join("formats");
     let built = crate::executables::fennec_command()
-        .args(["build", "--llvm", &program.to_string_lossy(), "-o", &executable.to_string_lossy()])
+        .args(["build", &program.to_string_lossy(), "-o", &executable.to_string_lossy()])
         .env("FENNEC_HOME", &dir)
         .output_before(FENNEC_DEADLINE)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
@@ -930,7 +929,7 @@ def main(stdout: Stdout):
     )?;
     let executable = dir.join("tuples");
     let built = crate::executables::fennec_command()
-        .args(["build", "--llvm", &program.to_string_lossy(), "-o", &executable.to_string_lossy()])
+        .args(["build", &program.to_string_lossy(), "-o", &executable.to_string_lossy()])
         .env("FENNEC_HOME", &dir)
         .output_before(FENNEC_DEADLINE)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
@@ -1001,7 +1000,7 @@ def main(stdout: Stdout):
     )?;
     let executable = dir.join("marks");
     let built = crate::executables::fennec_command()
-        .args(["build", "--llvm", &dir.to_string_lossy(), "-o", &executable.to_string_lossy()])
+        .args(["build", &dir.to_string_lossy(), "-o", &executable.to_string_lossy()])
         .env("FENNEC_HOME", dir.join("home"))
         .output_before(FENNEC_DEADLINE)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
@@ -1041,7 +1040,7 @@ def main(stdout: Stdout):
     )?;
     let executable = dir.join("later");
     let built = crate::executables::fennec_command()
-        .args(["build", "--llvm", &program.to_string_lossy(), "-o", &executable.to_string_lossy()])
+        .args(["build", &program.to_string_lossy(), "-o", &executable.to_string_lossy()])
         .env("FENNEC_HOME", &dir)
         .output_before(FENNEC_DEADLINE)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
@@ -1080,7 +1079,7 @@ def main(stdout: Stdout):
     )?;
     let executable = dir.join("loaded");
     let built = crate::executables::fennec_command()
-        .args(["build", "--llvm", &program.to_string_lossy(), "-o", &executable.to_string_lossy()])
+        .args(["build", &program.to_string_lossy(), "-o", &executable.to_string_lossy()])
         .env("FENNEC_HOME", &dir)
         .output_before(FENNEC_DEADLINE)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
@@ -1257,8 +1256,7 @@ def main(stdout: Stdout):
 "#,
     )?;
     let executable = dir.join("saved");
-    let built =
-        fennec(&["build", "--llvm", &program.to_string_lossy(), "-o", &executable.to_string_lossy()], &dir)?;
+    let built = fennec(&["build", &program.to_string_lossy(), "-o", &executable.to_string_lossy()], &dir)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let ran = Command::new(&executable).output_within()?;
     std::fs::remove_dir_all(&dir)?;
@@ -1302,8 +1300,7 @@ def main(stdout: Stdout):
 "#,
     )?;
     let executable = dir.join("blob");
-    let built =
-        fennec(&["build", "--llvm", &program.to_string_lossy(), "-o", &executable.to_string_lossy()], &dir)?;
+    let built = fennec(&["build", &program.to_string_lossy(), "-o", &executable.to_string_lossy()], &dir)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let ran = Command::new(&executable).output_within()?;
     std::fs::remove_dir_all(&dir)?;
@@ -1329,7 +1326,7 @@ fn toml_reads_many_tables_and_keys_in_time_in_proportion_to_its_size() -> std::i
     }
     let dir = folder("toml_many")?;
     std::fs::write(dir.join("toml_many_tables.fen"), TOML_MANY_TABLES)?;
-    let (printed, counts) = printed_and_counts(&dir, "toml_many_tables", &["--llvm"])?;
+    let (printed, counts) = printed_and_counts(&dir, "toml_many_tables", &[])?;
     assert_eq!(printed, "3000 2999 3000 2999 3000 2999\n");
     let copied = counts.split(' ').skip_while(|word| *word != "copied_bytes").nth(1);
     let copied: u64 = copied.and_then(|bytes| bytes.parse().ok()).unwrap_or(u64::MAX);
@@ -1337,8 +1334,7 @@ fn toml_reads_many_tables_and_keys_in_time_in_proportion_to_its_size() -> std::i
     let program = dir.join("toml_many_keys.fen");
     std::fs::write(&program, TOML_MANY_KEYS)?;
     let executable = dir.join("toml_many_keys");
-    let built =
-        fennec(&["build", "--llvm", &program.to_string_lossy(), "-o", &executable.to_string_lossy()], &dir)?;
+    let built = fennec(&["build", &program.to_string_lossy(), "-o", &executable.to_string_lossy()], &dir)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let ran = Command::new(&executable).output_before(std::time::Duration::from_secs(20))?;
     std::fs::remove_dir_all(&dir)?;
@@ -2697,7 +2693,7 @@ fn a_table_saved_exactly_keeps_no_id_whose_item_has_gone() -> std::io::Result<()
         include_str!("../fixtures/table_saved_exactly.out"),
     )?;
     let program = "from std import pack\nfrom std.collections import Id, Table\n\nstruct Unit:\n    hp: int\n\nstruct Saved:\n    units: Table[Unit]\n    chosen: Id[Unit]\n\ndef main(stdout: Stdout):\n    mut units = Table[Unit]()\n    stale = units.add(Unit(hp=1))\n    _ = units.remove(stale)\n    data = pack.dumps(Saved(units=units, chosen=stale), exact=True)\n    stdout.print(len(data))\n";
-    for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
+    for how in [&[][..], &["--release"][..]] {
         let dir = folder("table_saved_exactly_stale")?;
         let (at, executable) = (dir.join("stale.fen"), dir.join("stale"));
         std::fs::write(&at, program)?;
@@ -2938,7 +2934,7 @@ fn a_format_reads_a_type_through_its_deserialize() -> std::io::Result<()> {
     let program = dir.join("words.fen");
     std::fs::write(&program, WORDS_FORMAT)?;
     let (program, executable) = (program.to_string_lossy().into_owned(), dir.join("words"));
-    let built = fennec(&["build", "--llvm", &program, "-o", &executable.to_string_lossy()], &dir)?;
+    let built = fennec(&["build", &program, "-o", &executable.to_string_lossy()], &dir)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let ours = outcome(&Command::new(&executable).output_within()?);
     std::fs::remove_dir_all(&dir)?;

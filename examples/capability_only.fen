@@ -5,8 +5,8 @@ from std.process import Output, ProcessError
 
 ## Reads what the version-control tool says, and nothing else.
 def last_commit(git: Process) -> str:
-    found = git.run("git", ["log", "-1", "--format=%s"]) except .NotRun() | .LooksLikeAnOption(
-    ) | .TimedOut() | .TooMuchOutput(): Output(stdout="")
+    found = git.run("git", ["log", "-1", "--format=%s"]) except .NotRun() | .LooksLikeAnOption() | .TimedOut() | .TooMuchOutput():
+        Output(stdout="")
     return found.stdout.strip()
 
 def failure[T](run: () -> T fails ProcessError) -> str:
@@ -42,8 +42,8 @@ test "narrowing again only takes more away"(process: Process):
 
 ## Whether `fs` can't look for `path` at all, as outside what a narrowed `Fs` reaches.
 def cant_look(fs: Fs, path: str) -> bool:
-    _ = fs.exists(path) except .NotFound() | .PermissionDenied() | .AlreadyExists() | .Other(
-    ): return True
+    _ = fs.exists(path) except .NotFound() | .PermissionDenied() | .AlreadyExists() | .Other():
+        return True
     return False
 
 test "a narrowed Fs reaches only what's in its folder"(fs: Fs):
@@ -56,15 +56,15 @@ test "a narrowed Fs reaches only what's in its folder"(fs: Fs):
     # Outside its folder it can't look at all, which fails rather than saying no.
     assert cant_look(saves, "secret.txt")
     assert io_failure(() => saves.read_text("secret.txt")?).startswith(
-        "`secret.txt`: it's outside what this Fs can reach",
+        "\"secret.txt\": it's outside what this Fs can reach",
     )
     # A path can't climb out by naming the folder's parent.
     assert io_failure(() => saves.read_text("saves/../secret.txt")?).startswith(
-        "`saves/../secret.txt`: it's outside",
+        "\"saves/../secret.txt\": it's outside",
     )
     # A folder whose name only starts the same way isn't inside it.
     assert io_failure(() => saves.write_text("saves2.txt", "x")?).startswith(
-        "`saves2.txt`: it's outside",
+        "\"saves2.txt\": it's outside",
     )
 
 test "narrowing an Fs again stays inside the first folder"(fs: Fs):
@@ -72,17 +72,17 @@ test "narrowing an Fs again stays inside the first folder"(fs: Fs):
     slot = fs.only("saves").only("saves/slot1")
     slot.write_text("saves/slot1/a.txt", "a")?
     assert io_failure(() => slot.write_text("saves/b.txt", "b")?).startswith(
-        "`saves/b.txt`: it's outside",
+        "\"saves/b.txt\": it's outside",
     )
     escaped = fs.only("saves").only("other")
     assert (
         io_failure(() => escaped.write_text("other/c.txt", "c")?)
-        == "`other/c.txt`: it's outside what this Fs can reach"
+        == "\"other/c.txt\": it's outside what this Fs can reach"
     )
 
 def main(stdout: Stdout, process: Process):
     echo = process.only("echo")
-    found = echo.run("echo", ["only echo runs"]) except .NotRun() | .LooksLikeAnOption(
-    ) | .TimedOut() | .TooMuchOutput(): Output()
+    found = echo.run("echo", ["only echo runs"]) except .NotRun() | .LooksLikeAnOption() | .TimedOut() | .TooMuchOutput():
+        Output()
     stdout.print(found.stdout.strip())
     stdout.print(failure(() => echo.run("ls", [])?))

@@ -84,7 +84,7 @@ fn a_for_mut_over_parallel_and_its_kin_run_as_parallel_calls_natively() -> std::
     let program = dir.join("ticks.fen");
     std::fs::write(&program, PROGRAM)?;
     let (source, executable) = (program.to_string_lossy().into_owned(), dir.join("ticks"));
-    let built = fennec(&["build", "--llvm", &source, "-o", &executable.to_string_lossy()], &dir)?;
+    let built = fennec(&["build", &source, "-o", &executable.to_string_lossy()], &dir)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let ran = Command::new(&executable).env("FENNEC_COUNTS", "1").output_within()?;
     let pinned_outcome = pinned_outcome(&dir, "ticks")?;
@@ -380,7 +380,7 @@ fn changed_apart(name: &str, source: &str, wanted: &str) -> std::io::Result<()> 
         let out = executable.to_string_lossy().into_owned();
         let release = if how == "release" { vec!["--release"] } else { Vec::new() };
         let args: Vec<&str> =
-            ["build", "--llvm"].into_iter().chain(release).chain([source.as_str(), "-o", &out]).collect();
+            ["build"].into_iter().chain(release).chain([source.as_str(), "-o", &out]).collect();
         let built = fennec(&args, &dir)?;
         assert!(built.status.success(), "{name} {how}: {}", String::from_utf8_lossy(&built.stderr));
         for (threads, stress) in [("1", false), ("4", false), ("4", true)] {
@@ -420,7 +420,7 @@ fn a_range_that_fails_stops_the_program_natively_as_pinned() -> std::io::Result<
     let program = dir.join("fails.fen");
     std::fs::write(&program, FAILING)?;
     let (source, executable) = (program.to_string_lossy().into_owned(), dir.join("fails"));
-    let built = fennec(&["build", "--llvm", &source, "-o", &executable.to_string_lossy()], &dir)?;
+    let built = fennec(&["build", &source, "-o", &executable.to_string_lossy()], &dir)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let ran = Command::new(&executable).output_within()?;
     let pinned_outcome = pinned_outcome(&dir, "fails")?;
@@ -451,7 +451,7 @@ fn items_put_back_unchanged_stay_whole() -> std::io::Result<()> {
     let pinned_outcome = pinned_outcome(&dir, "words")?;
     let executable = dir.join("words");
     let built = crate::executables::fennec_command()
-        .args(["build", "--llvm", &source, "-o"])
+        .args(["build", &source, "-o"])
         .arg(&executable)
         .env("FENNEC_HOME", &dir)
         .output_before(FENNEC_DEADLINE)?;
@@ -488,7 +488,7 @@ fn build_on_threads(dir: &Path, source: &str, name: &str) -> std::io::Result<std
     std::fs::write(&program, source)?;
     let executable = dir.join(name);
     let built = crate::executables::fennec_command()
-        .args(["build", "--llvm"])
+        .args(["build"])
         .arg(&program)
         .arg("-o")
         .arg(&executable)

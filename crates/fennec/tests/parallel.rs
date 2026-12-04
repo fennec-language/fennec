@@ -633,11 +633,13 @@ fn a_launched_task_nests_100_000_calls_and_one_too_deep_crashes_only_it() -> std
     // Too deep in a task is a failure at the call, not a crash of the process.
     assert_eq!(code, Some(0), "{stderr}");
     assert_eq!(stdout, "the task reached 100000\nthe task crashed\nafter\n");
-    // It says where it happened, as one in a range does (#2045).
+    // It says where it happened, as one in a range does (#2045), that a task crashed, and where
+    // the task was launched (#3001).
     assert_eq!(
         stderr,
-        "error: calls nested too deeply\n --> <dir>/deep.fen:6:16\n  |\n6 |     return 1 + depth(n - 1)\n  \
-         |                ^^^^^^^^^^^^\n  |\n  = help: check for recursion that never stops\n"
+        "error: a task crashed: calls nested too deeply\n --> <dir>/deep.fen:6:16\n  |\n6 |     return 1 + \
+         depth(n - 1)\n  |                ^^^^^^^^^^^^\n  |\n  = help: check for recursion that never stops\n  \
+         = in a task launched at <dir>/deep.fen:12:17\n"
     );
     Ok(())
 }
@@ -923,6 +925,26 @@ fn workers_take_turns_at_shared_values_holding_blocks() -> std::io::Result<()> {
     matches_what_was_pinned_on_workers(&dir, "shared_blocks", source)?;
     std::fs::remove_dir_all(&dir)?;
     Ok(())
+}
+
+/// A closure crosses a `shared` value's lock as any block does: made under a read lock or a write
+/// lock, keeping what the value holds, a list or a text of its own or nothing, made outside and
+/// called under one, given back from a function that made it under one, and kept while the value
+/// changes. A closure only a local held stayed with generated code, which gave the lock no block
+/// to copy: the program stopped saying the `shared` value lost it, and one read freed memory on
+/// the way out (#2780). It prints what the reference evaluator prints, in dev and release, at 1
+/// and 4 threads and stressed. It's a workers fixture, so CI's jobs also run it on real threads,
+/// under the address sanitizer and under the thread sanitizer.
+#[test]
+fn a_closure_crosses_a_lock_as_any_block_does() -> std::io::Result<()> {
+    if !ready() || !threads_runtime_built() {
+        return Ok(());
+    }
+    changed_apart(
+        "closures_across_a_lock",
+        include_str!("fixtures/workers/closures_across_a_lock.fen"),
+        include_str!("fixtures/workers/closures_across_a_lock.out"),
+    )
 }
 
 /// A `shared` value written while another is read, under one lock, given a list the other holds
@@ -2280,7 +2302,11 @@ fn a_native_server_runs_each_connection_as_its_own_task() -> std::io::Result<()>
     drop(server);
     std::fs::remove_dir_all(&dir)?;
     lines.sort_by_key(|line| line.as_ref().is_ok_and(|line| line.contains("nested")));
-    let wanted = ["error: division by zero".to_owned(), "error: calls nested too deeply".to_owned()];
+    // A crash ends only its connection's task, which the first line says (#3001).
+    let wanted = [
+        "error: a task crashed: division by zero".to_owned(),
+        "error: a task crashed: calls nested too deeply".to_owned(),
+    ];
     assert_eq!(lines, wanted.map(Ok), "{lines:?}");
     Ok(())
 }

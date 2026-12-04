@@ -1,7 +1,8 @@
 ## `std.net`: the network, through the `Net` capability, which `main` names like `Fs`. Every
 ## call waits until it's done, with no `async`: a server gives each connection its own
 ## `parallel` task. `net.connect(host, port)` gives a `Connection` and `net.listen(port)` a
-## `Server`, and `server.serve(respond)` answers HTTP with a function. Connecting gives up after
+## `Server`, on `127.0.0.1` unless `host="0.0.0.0"` opens it to the network, and
+## `server.serve(respond)` answers HTTP with a function. Connecting gives up after
 ## 30 seconds unless `timeout=` says otherwise.
 ##
 ## `Connection`, `Server` and `UdpSocket` are `shared`: a second name for one is the same socket.
@@ -195,6 +196,8 @@ export shared UdpSocket:
     _handle: int
     ## Which of the program's UDP sockets it is, counted from 1: what it prints as.
     _label: int
+    ## The address it's bound to, like `127.0.0.1`, or `0.0.0.0` for every address.
+    host: str
     ## The port it listens on: the one asked for, or the one the system picked for port 0.
     port: int
 
@@ -234,23 +237,35 @@ export struct Net:
         conn.close()
 
     ## A server listening on `port`, or on a port the system picks for 0, lent for a `with` block
-    ## and closed when it ends. It listens on every IPv4 address the machine has, not only
-    ## `localhost`, so other machines on its network can reach it. With `tls=`, each connection is TLS, shown by that certificate.
+    ## and closed when it ends. It listens on this machine only, `127.0.0.1`, unless `host=` says
+    ## otherwise: `host="0.0.0.0"` opens it to every address the machine has, which a server in a
+    ## container, or behind a load balancer on another machine, needs. `host` is an IPv4 address,
+    ## never a name: `"localhost"`, a name, fails with `NetError.Other` saying what to write, as
+    ## an IPv6 address does for now. With `tls=`, each connection is TLS, shown by that certificate.
     ## Connections wait for the server to take them in a queue as long as the system allows:
     ## 4,096 by default on Linux, where connections past it wait, and may time out, until there's
     ## room, but 128 on macOS, where they're reset. `sudo sysctl kern.ipc.somaxconn=4096` raises
     ## the Mac's.
-    def listen(self, port: int, tls: Certificate? = None) -> with Server fails NetError:
-        server = listened(self, port=port, tls=tls)?
+    def listen(
+        self,
+        port: int,
+        tls: Certificate? = None,
+        host = "127.0.0.1",
+    ) -> with Server fails NetError:
+        server = listened(self, port=port, host=host, tls=tls)?
         lend server except:
             server.close()
         server.close()
 
     ## A UDP socket on `port`, or on a port the system picks for 0, lent for a `with` block and
-    ## closed when it ends. Like `listen`, it takes packets sent to any IPv4 address the machine
-    ## has.
-    def udp(self, port = 0) -> with UdpSocket fails NetError:
-        socket = self._udp(port=port)?
+    ## closed when it ends. One on port 0 is a client, so it's bound to every address, `0.0.0.0`,
+    ## and talks to the network as any outgoing socket does. One on a port named is a server, so
+    ## it's bound to `127.0.0.1`, and hears only programs on this machine, as `net.listen` does.
+    ## `host=` says which address either way: `host="0.0.0.0"` opens a server to the network. A
+    ## socket on `127.0.0.1` that sends elsewhere fails, saying to open it with `host="0.0.0.0"`.
+    def udp(self, port = 0, host: str? = None) -> with UdpSocket fails NetError:
+        bound = host else ("0.0.0.0" if port == 0 else "127.0.0.1")
+        socket = self._udp(port, bound)?
         lend socket except:
             socket.close()
         socket.close()
@@ -262,6 +277,9 @@ export shared Server:
     _handle: int
     ## Which of the program's servers it is, counted from 1: what it prints as.
     _label: int
+    ## The address it listens on, like `127.0.0.1`, or `0.0.0.0` for every address: what a
+    ## startup line prints, as `f"serving on http://{server.host}:{server.port}"`.
+    host: str
     ## The port it listens on: the one asked for, or the one the system picked for port 0.
     port: int
 
@@ -303,6 +321,7 @@ export shared Server:
     ## connection's closed: a client sending a byte at a time can't hold it open for longer. Each
     ## answer has to be taken whole within `timeout` too, so a client that never reads can't hold
     ## the connection, or the answer's memory, for longer. So a server taking big uploads, or
+    ## It answers wherever the server listens: on `127.0.0.1` unless `net.listen` was given `host=`.
     ## sending big answers, over slow links gives a longer `timeout`. A request that's too big, or isn't HTTP, is answered with the 4xx status that
     ## says so, without calling `respond`. Given `until=signals`, it stops when the program's asked
     ## to, as `stop_on` says: requests being answered are finished, within `grace`, and then it
@@ -1161,7 +1180,7 @@ def accepted(server: Server, timeout: Duration?) -> Connection fails NetError:
     if timeout is None: return server._accept()?
     return server._accept(timeout=timeout)?
 
-## A server listening on `port`, with TLS when there's a certificate.
-def listened(net: Net, port: int, tls: Certificate?) -> Server fails NetError:
-    if tls is None: return net._listen(port)?
-    return net._listen(port, tls=tls)?
+## A server listening on `port` at `host`, with TLS when there's a certificate.
+def listened(net: Net, port: int, host: str, tls: Certificate?) -> Server fails NetError:
+    if tls is None: return net._listen(port, host)?
+    return net._listen(port, host, tls=tls)?

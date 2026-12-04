@@ -1783,7 +1783,7 @@ impl FnCx<'_> {
     ) -> Type {
         let owners = match enum_name {
             Some(name) => vec![name.to_owned()],
-            None => self.checker.program.enums_with_case(case),
+            None => self.checker.program.enums_with_case(case, span),
         };
         let owner = match owners.as_slice() {
             [owner] => owner.clone(),

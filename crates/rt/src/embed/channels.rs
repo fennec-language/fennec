@@ -761,16 +761,30 @@ fn wait<'a>(
         .flatten()
         .map(|here| (here, super::serve::next_token()));
     #[cfg(any(test, feature = "threads"))]
-    let said = match said_and_looked(channel, queue, (side, listener), marked.as_ref(), parks) {
-        Ok((held, said)) => {
+    let (said, bound) = match said_and_looked(channel, queue, (side, listener), marked.as_ref(), parks) {
+        Ok((held, said, bound)) => {
             queue = held;
-            said
+            (said, bound)
         }
         Err(waited) => return waited,
     };
+    // After a crash under the code waiting, it waits no longer than until the next `stop_after`
+    // there is up, as a timed wait, and then looks again, as what's past its bound no longer keeps
+    // the wait open. It's timed out only by its own limit.
+    #[cfg(any(test, feature = "threads"))]
+    let (deadline, by_bound) = match (deadline, bound) {
+        (Some(own), Some(bound)) if bound < own => (Some(bound), true),
+        (None, Some(bound)) => (Some(bound), true),
+        (own, _) => (own, false),
+    };
+    #[cfg(not(any(test, feature = "threads")))]
+    let by_bound = false;
     #[cfg(any(test, feature = "threads"))]
     if let Some((here, token)) = parks {
-        return wait_parked(channel, queue, deadline, (side, listener), (here, token), said);
+        return match wait_parked(channel, queue, deadline, (side, listener), (here, token), said) {
+            Waited::TimedOut if by_bound => Waited::Again,
+            waited => waited,
+        };
     }
     // What this thread printed comes out first, as before anything else that waits. The queue stays
     // held, so no change is missed before the wait.
@@ -815,7 +829,7 @@ fn wait<'a>(
     }
     #[cfg(any(test, feature = "threads"))]
     super::threads::Launcher::waited_here(said);
-    if timed_out { Waited::TimedOut } else { Waited::Again }
+    if timed_out && !by_bound { Waited::TimedOut } else { Waited::Again }
 }
 
 /// Says how to wake a wait on `channel`, whose queue is held, when something changes under the code
@@ -824,7 +838,8 @@ fn wait<'a>(
 /// channel's condition, told with the queue held. With a crash pending, or a launcher above the
 /// wait's `marked` task that has one, it asks whether the wait's cut short and tells those
 /// launchers, with no queue held, as both look at the queues of what's under them, then looks at
-/// the queue again. Gives back the queue, held, and what it said, or how the wait ends.
+/// the queue again. Gives back the queue, held, what it said, and when a `stop_after` under those
+/// launchers is next up, when the wait looks again, or how the wait ends.
 #[cfg(any(test, feature = "threads"))]
 fn said_and_looked<'a>(
     channel: &'a Arc<Channel>,
@@ -832,7 +847,7 @@ fn said_and_looked<'a>(
     (side, listener): (Side, Option<i64>),
     marked: Option<&super::threads::WaitMark>,
     parks: Option<((&'static super::parallel::Pool, usize), mio::Token)>,
-) -> Result<(MutexGuard<'a, Queue>, super::threads::Waiting), Waited> {
+) -> Result<(MutexGuard<'a, Queue>, super::threads::Waiting, Option<Instant>), Waited> {
     let said = if let Some(((pool, at), token)) = parks {
         super::threads::Launcher::waiting_here(move || {
             pool.run_on(at, Box::new(move |io: &mut super::serve::Io| io.wake_token(token)));
@@ -848,13 +863,14 @@ fn said_and_looked<'a>(
     };
     let tell = marked.is_some_and(super::threads::WaitMark::above_has_crash);
     if !said.crash_pending() && !tell {
-        return Ok((queue, said));
+        return Ok((queue, said, None));
     }
     drop(queue);
     if let Some(marked) = marked.filter(|_| tell) {
         marked.tell(&said);
     }
-    let cut = said.crash_pending() && super::threads::Launcher::cut_short_here();
+    let (cut, bound) =
+        if said.crash_pending() { super::threads::Launcher::cut_short_here() } else { (false, None) };
     // Looked at again, even once it's cut short: what's under the launcher may have sent it what
     // it waits for just before it was last found waiting, and that's taken first.
     let queue = channel.queue();
@@ -866,7 +882,7 @@ fn said_and_looked<'a>(
         super::threads::Launcher::waited_here(said);
         return Err(Waited::CutShort);
     }
-    Ok((queue, said))
+    Ok((queue, said, bound))
 }
 
 /// A wait with no time limit that blocks its thread, with `queue`, this channel's, held and counted

@@ -1,5 +1,11 @@
 # Two bucket lists, the inner loop left by `break`: each list in range and out of it in turn.
-def both(starts: list[int], order: list[int], other_starts: list[int], other: list[int], most: int) -> int:
+def both(
+    starts: list[int],
+    order: list[int],
+    other_starts: list[int],
+    other: list[int],
+    most: int,
+) -> int:
     mut added = 0
     for at in range(starts[0], starts[1]):
         added += order[at]

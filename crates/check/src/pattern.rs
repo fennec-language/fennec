@@ -750,7 +750,7 @@ impl FnCx<'_> {
         if !dotted && matches!(kind, Some(TypeKind::Struct | TypeKind::Error)) {
             return Some((name.to_owned(), None));
         }
-        match self.checker.program.enums_with_case(name).as_slice() {
+        match self.checker.program.enums_with_case(name, span).as_slice() {
             [owner] if dotted && *subject == Type::Unknown => Some((owner.clone(), Some(name.to_owned()))),
             _ => None,
         }

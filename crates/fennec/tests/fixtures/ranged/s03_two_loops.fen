@@ -6,7 +6,12 @@ def checked(value: int) -> int fails Small:
     if value < 0: fail Small(value=value)
     return value * 2
 
-def both(starts: list[int], order: list[int], other_starts: list[int], other: list[int]) -> int fails Small:
+def both(
+    starts: list[int],
+    order: list[int],
+    other_starts: list[int],
+    other: list[int],
+) -> int fails Small:
     mut added = 0
     for at in range(starts[0], starts[1]):
         added += checked(order[at])?

@@ -432,7 +432,11 @@ impl Lowering<'_> {
             let intrinsic = function.split_once('[').map_or(function.as_str(), |(base, _)| base);
             if self.context.intrinsics.contains(intrinsic) {
                 if LOWERED.contains(&intrinsic) {
-                    return self.lowered_intrinsic(intrinsic, dest, values, write_backs, span);
+                    // A `with launch`'s task is the program's own arrow, written into the standard
+                    // library's source for it: the task's launched where the arrow is, which its crash
+                    // names (#3001).
+                    let site = args.first().map_or(span, |task| task.value.span);
+                    return self.lowered_intrinsic(intrinsic, dest, values, (write_backs, site), span);
                 }
                 // One given something by `ref`, like `append_text(ref out, text)`, changes it, and
                 // it's put back after, as for any call.
@@ -545,7 +549,7 @@ impl Lowering<'_> {
         intrinsic: &str,
         dest: Option<LocalId>,
         values: Vec<Operand>,
-        write_backs: Vec<WriteBack>,
+        (write_backs, site): (Vec<WriteBack>, Span),
         span: Span,
     ) -> Lowered<Option<LocalId>> {
         match intrinsic {
@@ -588,7 +592,7 @@ impl Lowering<'_> {
                 self.abandoning(dest, span)?;
                 Ok(Some(dest))
             }
-            _ => self.launch_task(dest, &values, span).map(Some),
+            _ => self.launch_task(dest, &values, (span, site)).map(Some),
         }
     }
 

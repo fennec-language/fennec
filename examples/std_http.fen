@@ -81,8 +81,8 @@ test "a request the server won't take is answered with why"(net: Net):
 
 test "a body the server can't read is answered with why"(net: Net):
     assert (
-        refused(net, "GET / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n")?
-        == ("501 Not Implemented: chunked bodies aren't taken yet")
+        refused(net, "GET / HTTP/1.1\r\nTransfer-Encoding: gzip, chunked\r\n\r\n")?
+        == ("501 Not Implemented: the only transfer-encoding taken is `chunked`")
     )
     assert (
         refused(net, "GET / HTTP/1.1\r\nContent-Length: x\r\n\r\n")?

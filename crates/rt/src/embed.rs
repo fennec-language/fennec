@@ -366,8 +366,18 @@ thread_local! {
 /// `llvm.frameaddress`. Not a local's address: under `AddressSanitizer` a local whose address is
 /// taken lives on a stack the sanitizer keeps elsewhere, so a limit from it was off the real stack
 /// and a runaway recursion ran past it into the guard page.
+#[cfg(not(miri))]
 pub(crate) fn stack_here() -> usize {
     psm::stack_pointer().addr()
+}
+
+/// Where this thread's stack is now, under Miri: a local's address. Miri runs no assembly, so psm
+/// leaves out its stack pointer there, and Miri has no sanitizer's stack to put a local on.
+#[cfg(miri)]
+#[inline(never)]
+pub(crate) fn stack_here() -> usize {
+    let marker = 0_u8;
+    std::hint::black_box(&raw const marker).addr()
 }
 
 /// Whether a task launched from here writes as it goes: as what launches it does, whether that's a

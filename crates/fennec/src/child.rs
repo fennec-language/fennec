@@ -77,6 +77,8 @@ struct Job {
     output: String,
     release: bool,
     baseline: bool,
+    /// Whether `--symbols` asked a release build to keep its symbols.
+    symbols: bool,
     /// For an executable of a module's tests, as `fennec test` runs them, the functions it runs
     /// (see `aot::tests_executable`); for a program, nothing.
     tests: Option<Vec<String>>,
@@ -85,7 +87,7 @@ struct Job {
 }
 
 #[cfg(unix)]
-fennec_syntax::codec_fields!(Job { output, release, baseline, tests, real });
+fennec_syntax::codec_fields!(Job { output, release, baseline, symbols, tests, real });
 
 /// A program as a child needs it: what `aot::executable_checked` reads of a `fennec_kit::Program`.
 #[cfg(unix)]
@@ -308,6 +310,7 @@ mod unix {
             output: output.to_string_lossy().into_owned(),
             release,
             baseline: baseline(),
+            symbols: crate::aot::SYMBOLS.load(std::sync::atomic::Ordering::Relaxed),
             tests: None,
             real: false,
         };
@@ -327,6 +330,7 @@ mod unix {
             output: output.to_string_lossy().into_owned(),
             release: false,
             baseline: baseline(),
+            symbols: false,
             tests: Some(tests.to_vec()),
             real,
         };
@@ -663,6 +667,7 @@ mod unix {
             never_ends();
         }
         crate::aot::BASELINE.store(job.baseline, std::sync::atomic::Ordering::Relaxed);
+        crate::aot::SYMBOLS.store(job.symbols, std::sync::atomic::Ordering::Relaxed);
         let output = std::path::PathBuf::from(&job.output);
         let built = std::thread::Builder::new()
             .stack_size(crate::STACK_BYTES)

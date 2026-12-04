@@ -1831,34 +1831,31 @@ const CRASH_FIXTURES: [(&str, &str, &str); 16] = [
 
 /// The fixtures `a_task_with_stop_after_keeps_a_crashed_block_s_waits_open_for_at_most_that_long`
 /// runs.
-const BOUNDED_CRASH_FIXTURES: [(&str, &str, &str); 7] = [
+const BOUNDED_CRASH_FIXTURES: [(&str, &str, &str); 5] = [
     workers_fixture!("crash_beside_a_bounded_socket_read"),
-    workers_fixture!("crash_beside_a_bounded_computing_task"),
+    workers_fixture!("crash_beside_a_bounded_task_and_what_it_launched"),
     workers_fixture!("crash_beside_a_server_and_three_batches"),
     workers_fixture!("crash_heard_from_an_unbounded_worker_past_a_bound"),
-    workers_fixture!("crash_then_a_bounded_task_launched_after_it"),
-    workers_fixture!("crash_then_timed_receives_beside_a_bound"),
     workers_fixture!("crash_cuts_a_parallel_call_s_waits_at_a_bound"),
 ];
 
-/// A task launched with `stop_after` keeps a crashed block's waits open for at most that long after
-/// the crash, or after its own launch if that came later: past it, a `receive` gives `None` though
-/// the task's still running, and the block ends with `Crashed`. Nothing's stopped: a server
-/// launched first outlives three batches whose workers crash, and answers after them. A worker
-/// with no `stop_after` is heard for as long as it works, a timed receive shorter than the bound
-/// times out by its own limit, and the ranges of the launcher's `parallel` call are cut with it.
-/// Before, a task at work that never ended held the waits for good. Each runs at 1, 4 and 16
-/// threads.
-#[test]
-fn a_task_with_stop_after_keeps_a_crashed_block_s_waits_open_for_at_most_that_long() -> std::io::Result<()> {
-    if !ready() || !threads_runtime_built() {
-        return Ok(());
-    }
+/// The fixtures `a_crashed_block_hears_a_bounded_task_until_its_bound_and_no_longer` runs: in each,
+/// something must happen before a bound, so the bound is a second, which a busy machine's late wake
+/// can't push it past. They take a few seconds each, so they're a test of their own.
+const SECOND_BOUNDED_CRASH_FIXTURES: [(&str, &str, &str); 3] = [
+    workers_fixture!("crash_beside_a_bounded_computing_task"),
+    workers_fixture!("crash_then_a_bounded_task_launched_after_it"),
+    workers_fixture!("crash_then_timed_receives_beside_a_bound"),
+];
+
+/// Builds each of `fixtures` in a folder named for `named`, and runs it at 1, 4 and 16 threads, each
+/// run giving what it's pinned to.
+fn each_runs_as_pinned(named: &str, fixtures: &[(&str, &str, &str)]) -> std::io::Result<()> {
     let dir = fennec_temp::Temp::at(
-        std::env::temp_dir().join(format!("fennec-parallel-crash-bounded-{}", std::process::id())),
+        std::env::temp_dir().join(format!("fennec-parallel-{named}-{}", std::process::id())),
     );
     std::fs::create_dir_all(&dir)?;
-    for (name, source, wanted) in BOUNDED_CRASH_FIXTURES {
+    for (name, source, wanted) in fixtures {
         let built = build_on_threads(&dir, source, name)?;
         for threads in ["1", "4", "16"] {
             let ran = Command::new(&built).env("FENNEC_THREADS", threads).output_within()?;
@@ -1868,11 +1865,37 @@ fn a_task_with_stop_after_keeps_a_crashed_block_s_waits_open_for_at_most_that_lo
                 "{name} on {threads} threads: {}",
                 String::from_utf8_lossy(&ran.stderr)
             );
-            assert_eq!(String::from_utf8_lossy(&ran.stdout), wanted, "{name} on {threads} threads");
+            assert_eq!(String::from_utf8_lossy(&ran.stdout), *wanted, "{name} on {threads} threads");
         }
     }
     std::fs::remove_dir_all(&dir)?;
     Ok(())
+}
+
+/// A task launched with `stop_after` keeps a crashed block's waits open for at most that long after
+/// the crash: past it, a `receive` gives `None` though the task's still running, and the block ends
+/// with `Crashed`. Past its bound, nothing under it counts either. Nothing's stopped: a server
+/// launched first outlives three batches whose workers crash, and answers after them. A worker with
+/// no `stop_after` is heard for as long as it works, and the ranges of the launcher's `parallel`
+/// call are cut with it. Before, a task at work that never ended held the waits for good.
+#[test]
+fn a_task_with_stop_after_keeps_a_crashed_block_s_waits_open_for_at_most_that_long() -> std::io::Result<()> {
+    if !ready() || !threads_runtime_built() {
+        return Ok(());
+    }
+    each_runs_as_pinned("crash-bounded", &BOUNDED_CRASH_FIXTURES)
+}
+
+/// After a crash, a task with `stop_after` is heard until its bound and no longer: what a computing
+/// task sends before it comes through, a task launched after the crash is heard for its bound from
+/// its own launch, and a timed receive shorter than the bound times out by its own limit, while a
+/// longer one gives `None` at the bound.
+#[test]
+fn a_crashed_block_hears_a_bounded_task_until_its_bound_and_no_longer() -> std::io::Result<()> {
+    if !ready() || !threads_runtime_built() {
+        return Ok(());
+    }
+    each_runs_as_pinned("crash-bounded-second", &SECOND_BOUNDED_CRASH_FIXTURES)
 }
 
 /// A crash ends only its own task: the block that launched it goes on hearing from its other tasks,

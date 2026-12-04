@@ -144,9 +144,10 @@ impl Awaited for Launched {
     }
 }
 
-/// `fennec_launch(body, env, start, end, inbox, stop_after)`: starts a task running `body` with a copy
-/// of `env`, a block or 0, launched at the span from `start` to `end`, with `inbox` its inbox's channel
-/// or 0, and `stop_after` its bound in nanos or -1 (see `threads::Launcher`), and gives back the number `fennec_launch_end` takes. Fails only when there's no pool to run it on.
+/// `fennec_launch(body, env, start, end, inbox, stop_after)`: starts a task running `body` with a
+/// copy of `env`, a block or 0, launched at the span from `start` to `end`, with `inbox` its inbox's
+/// channel or 0, and `stop_after` its bound in nanos or -1 (see `threads::Launcher`), and gives back
+/// the number `fennec_launch_end` takes. Fails only when there's no pool to run it on.
 pub extern "C" fn launch(body: TaskBody, env: i64, start: i64, end: i64, inbox: i64, stop_after: i64) -> i64 {
     let Some(pool) = super::super::parallel::for_server() else {
         super::super::fail_with(Diagnostic::new("`launch` has no thread to run a task on", Span::default()));

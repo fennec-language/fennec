@@ -159,10 +159,12 @@ impl Waiting {
 /// itself. A task that's computing, or waiting on something outside the program, keeps the waits
 /// going: for as long as it works, or, launched with `stop_after`, for at most that long after the
 /// crash, or after its launch if that came later. Past that it's not looked at, nor is anything
-/// under it, and nothing's stopped: every stop still comes from a block's end. A wait of the
-/// launcher's waits no longer than until the soonest such bound to come, then looks again. Where
-/// everything in the program is stuck, so the deadlock check would report, a crash still unsaid
-/// cuts its launcher's waits instead (`backstop`), once for each crash.
+/// under it, and nothing's stopped: every stop still comes from a block's end. The launcher's waits
+/// last no longer than the soonest such bound to come, then look again. Where everything in the
+/// program is stuck, so the deadlock check would report, a crash still unsaid cuts its launcher's
+/// waits instead (`backstop`), once for each crash. A wait with a bound to come is a timed one,
+/// which the check doesn't count as stuck, so the backstop then comes once the last bound under
+/// that launcher has passed: later, by at most the longest `stop_after`, never not at all.
 ///
 /// What it waits in may be a `parallel` call, whose ranges wait on other threads: they're its
 /// code, so their waits are cut short the same way, each one said here by its number.

@@ -27,14 +27,14 @@ def waited(clock: Clock, stop: shared Stop, stdout: Stdout) fails Closed | Crash
         started = clock.now()
         with launch(() => crasher())? as broken, launch(
             () => computes(clock, stop, results.sender())?,
-            stop_after=300ms,
+            stop_after=1s,
         )? as computing:
             mut heard = []
             for n in results:
                 heard.append(n)
             took = clock.now() - started
             stdout.print("heard", heard)
-            stdout.print("after the bound:", took.nanos >= 300_000_000)
+            stdout.print("after the bound:", took.nanos >= 1_000_000_000)
             lock stop as ref now:
                 now.asked = True
 

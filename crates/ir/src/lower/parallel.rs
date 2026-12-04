@@ -363,10 +363,11 @@ impl Lowering<'_> {
         self.pass_up_round_failure(ended, span)
     }
 
-    /// `intrinsics.launch(task, inbox)`, the task a closure taking nothing: started as a closure
-    /// that calls it and gives back how it ended, as the runtime reads it, `0` normally, or `2` when
-    /// it failed, its failure handed over first. `inbox` is its inbox's channel, or 0, which the
-    /// runtime closes when it crashes or fails, and `stop_after` its bound in nanos, or -1. `site` is where it's launched, the task's own arrow.
+    /// `intrinsics.launch(task, inbox, stop_after)`, the task a closure taking nothing: started as a
+    /// closure that calls it and gives back how it ended, as the runtime reads it, `0` normally, or
+    /// `2` when it failed, its failure handed over first. `inbox` is its inbox's channel, or 0, which
+    /// the runtime closes when it crashes or fails, and `stop_after` its bound in nanos, or -1.
+    /// `site` is where it's launched, the task's own arrow.
     pub(super) fn launch_task(
         &mut self,
         dest: Option<LocalId>,

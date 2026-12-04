@@ -31,16 +31,13 @@ def waited(net: Net, clock: Clock, stdout: Stdout) fails Closed | Crashed | NetE
         with launch(() => says_then_crashes(results.sender())?)? as broken:
             _ = results.receive()
             # Well past where a bound counted from the crash would be up.
-            clock.sleep(400ms)
+            clock.sleep(1500ms)
             launched = clock.now()
-            with launch(
-                () => late(net, clock, port, results.sender())?,
-                stop_after=200ms,
-            )? as later:
+            with launch(() => late(net, clock, port, results.sender())?, stop_after=1s)? as later:
                 stdout.print("heard", results.receive())
                 stdout.print("then", results.receive())
                 took = clock.now() - launched
-                stdout.print("the bound counted from its launch:", took.nanos >= 200_000_000)
+                stdout.print("the bound counted from its launch:", took.nanos >= 1_000_000_000)
 
 def main(net: Net, clock: Clock, stdout: Stdout):
     waited(net, clock, stdout) except why:

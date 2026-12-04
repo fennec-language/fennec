@@ -16,8 +16,10 @@ const LINES: i64 = 0;
 const FOREVER: i64 = -1;
 const MILLISECOND: i64 = 1_000_000;
 /// How long the tests' tasks wait for each other at most, so a wake that's lost fails a test rather
-/// than hang it.
-const PATIENCE: i64 = 10_000 * MILLISECOND;
+/// than hang it. Under Miri, two minutes: its threads take turns on one of the host's, so a wait by
+/// the clock ran out while the others were being run. Eight threads sending through a channel of
+/// one gave up after 10 s with none of them asleep, on 1 core and on 4.
+const PATIENCE: i64 = if cfg!(miri) { 120_000 } else { 10_000 } * MILLISECOND;
 
 fn tables() -> Tables {
     let strings = Rc::new(Element::Str);
@@ -1012,14 +1014,15 @@ fn a_channel_tells_the_threads_asleep_on_it_and_nobody_when_there_are_none() {
 }
 
 /// Eight threads send through a channel with room for one message, so nearly every send sleeps
-/// until there's room, and none is left asleep: all 4,000 messages arrive, each once. A sender left
+/// until there's room, and none is left asleep: all 4,000 messages arrive, each once, or 800 under
+/// Miri, whose 4,000 took about 7 minutes of its CPU. A sender left
 /// asleep at the end shows as a send or a receive that runs out of time, not as a test that hangs.
 /// A wake lost along the way, and made up for by the next one, this can't see: that's what the test
 /// of the first free slot is for.
 #[test]
 fn many_threads_sending_through_a_channel_of_one_are_each_woken_for_room() {
     const SENDERS: i64 = 8;
-    const EACH: i64 = 500;
+    const EACH: i64 = if cfg!(miri) { 100 } else { 500 };
     begin();
     let channel = channel_new(1);
     let senders: Vec<_> = (0..SENDERS)

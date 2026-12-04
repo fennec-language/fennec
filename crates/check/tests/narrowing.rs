@@ -594,16 +594,56 @@ fn a_comprehension_given_where_optionals_go_keeps_the_declared_items() {
     assert_eq!(problems(program), ["this might be None @ rows[1]"]);
 }
 
-/// An optional of an optional, `int??`, is written as two `?` and stays apart from `int?` (#2413):
+/// An optional of an optional, as a generic's `T?` of an `int?`, stays apart from `int?` (#2413):
 /// `else` takes off one of them, and an `int?` given where one goes is the one inside.
 #[test]
 fn an_optional_of_an_optional_stays_apart_from_the_optional() {
-    let program = "def peeled(held: int??) -> int?:\n    return held else 5\n\n\
-                   def wrapped(held: int?) -> int??:\n    return held\n\n\
-                   def main(stdout: Stdout):\n    inner: int? = None\n    stdout.print(peeled(wrapped(inner)))\n";
+    let program = "def peeled[T](held: T?, fallback: T) -> T:\n    return held else fallback\n\n\
+                   def wrapped[T](held: T) -> T?:\n    return held\n\n\
+                   def main(stdout: Stdout):\n    inner: int? = None\n    \
+                   stdout.print(peeled(wrapped(inner), fallback=5))\n";
     assert_eq!(problems(program), Vec::<String>::new());
-    let flat = "def flat(held: int??) -> int:\n    return held else 5\n";
-    assert_eq!(problems(flat), ["this might be None @ held else 5"]);
+    let flat = "def flat(ref held: list[int?]) -> int:\n    return held.pop() else 5\n";
+    assert_eq!(problems(flat), ["this might be None @ held.pop() else 5"]);
+}
+
+/// A `T??` written by hand is a compile error that shows an enum, wherever a type is written: a
+/// parameter's, a return's, a field's, a case's, an alias's, a local's and a nested function's.
+/// One that forms through generics, as `pop()` on a `list[int?]`, is fine.
+#[test]
+fn an_optional_of_an_optional_cant_be_written() {
+    let program = "type Seen = int?\n\nstruct Cache:\n    held: int??\n\n\
+                   enum Reading:\n    Read(value: list[str??])\n    Unread\n\n\
+                   def f(held: int??, seen: Seen?) -> int???:\n    \
+                   local: int?? = None\n    \
+                   def inner() -> bool??:\n        return None\n    \
+                   _ = inner()\n    return local\n\n\
+                   def main(stdout: Stdout):\n    numbers: list[int?] = [1, None]\n    \
+                   stdout.print(numbers.pop())\n";
+    let refused = |written: &str| {
+        format!(
+            "`{written}` is an optional of an optional, which can't be written: its two kinds of nothing \
+             would be told apart only by how many `?` there are @ {written}"
+        )
+    };
+    assert_eq!(
+        problems(program),
+        [
+            refused("int??"),
+            refused("str??"),
+            refused("int??"),
+            refused("Seen?"),
+            refused("int???"),
+            refused("int??"),
+            refused("bool??"),
+        ]
+    );
+    assert_eq!(
+        helps("def f(held: int??) -> int:\n    return 0\n"),
+        ["write an enum that names each kind of nothing, like `enum Reading:` with the cases `Unread`, \
+          `Blank` and `Read(value: int)`, in place of an `int??` whose outer `None` is unread and inner \
+          `None` blank"]
+    );
 }
 
 #[test]

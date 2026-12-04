@@ -442,7 +442,7 @@ impl FnCx<'_> {
         };
         let is_error =
             self.checker.program.type_info(&owner).is_some_and(|info| info.kind == TypeKind::Error);
-        let owners = self.checker.program.enums_with_case(case);
+        let owners = self.checker.program.enums_with_case(case, span);
         let chosen =
             if is_error { self.has_case(&owner, case) } else { owners.len() > 1 && owners.contains(&owner) };
         chosen.then(|| {

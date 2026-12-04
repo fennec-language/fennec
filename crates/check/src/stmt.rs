@@ -101,7 +101,13 @@ impl FnCx<'_> {
                 Flow::unit()
             }
             StmtKind::Assign { target, op, value, declare_mut, ty } => {
+                let naming = match (&target.kind, op) {
+                    (ExprKind::Name(name), None) => Some((name.clone(), (value.span.start, value.span.end))),
+                    _ => None,
+                };
+                let before = std::mem::replace(&mut self.naming, naming);
                 self.assign_noting_arrows(target, *op, value, *declare_mut, ty.as_ref());
+                self.naming = before;
                 Flow::unit()
             }
             StmtKind::If { branches, otherwise } => {

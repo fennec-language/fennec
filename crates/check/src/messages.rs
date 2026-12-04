@@ -244,6 +244,8 @@ pub(crate) fn no_method(ty: &Type, method: &str, span: Span) -> Diagnostic {
         "log" | "println" => diagnostic.with_help("use `stdout.print(...)`"),
         "copy" | "clone" => diagnostic.with_help("a plain `=` makes a copy already: `kept = value`"),
         "format" if matches!(ty, Type::Str | Type::LiteralStr) => diagnostic.with_help(F_STRINGS),
+        // Python's name, spelled too far from Fennec's to be offered as one like it.
+        "splitlines" if matches!(ty, Type::Str | Type::LiteralStr) => diagnostic.with_help("use `lines()`"),
         _ => diagnostic,
     }
 }

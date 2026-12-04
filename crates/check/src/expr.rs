@@ -33,12 +33,19 @@ impl FnCx<'_> {
         };
         let ty = self.checker.settled(&ty);
         let ty = if literal { ty } else { ty.without_literal() };
-        if crate::lend::lent(&ty).is_some()
-            && matches!(expr.kind, ExprKind::Call { .. } | ExprKind::Try { .. })
-            && !self.with_values.contains(&(expr.span.start, expr.span.end))
-        {
-            self.source_outside_with(expr, &ty);
-        }
+        // A source called outside a `with` is said to be once, and what it lends is taken to be
+        // what's there, so `conn.write(...)` after `conn = net.connect(...)?` says nothing more.
+        let ty = match crate::lend::lent(&ty) {
+            Some(lent)
+                if matches!(expr.kind, ExprKind::Call { .. } | ExprKind::Try { .. })
+                    && !self.with_values.contains(&(expr.span.start, expr.span.end)) =>
+            {
+                let lent = lent.clone();
+                self.source_outside_with(expr, &ty);
+                lent
+            }
+            _ => ty,
+        };
         self.record(expr.span, &ty);
         ty
     }

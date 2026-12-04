@@ -1669,6 +1669,7 @@ impl Checker {
         if others.is_empty() {
             return;
         }
+        let added = add_to_fails(own, &others);
         let others: Vec<String> = others.iter().map(|name| format!("`{name}`")).collect();
         let others = others.join(" or ");
         self.diagnostics.push(
@@ -1676,7 +1677,9 @@ impl Checker {
                 format!("`{}` says it fails with `{own}`, but it can fail with {others} too", def.name),
                 fails.span,
             )
-            .with_help(format!("handle {others} where it happens, or fail with a `{own}` in its place")),
+            .with_help(format!(
+                "handle {others} where it happens, fail with a `{own}` in its place, or {added}"
+            )),
         );
     }
 
@@ -1689,18 +1692,20 @@ impl Checker {
         }
         .into_iter()
         .filter(|name| !owns.contains(name))
-        .map(|name| format!("`{name}`"))
         .collect();
         if others.is_empty() {
             return;
         }
-        let (others, owns) = (others.join(" or "), written(fails));
+        let owns = written(fails);
+        let added = add_to_fails(&owns, &others);
+        let others: Vec<String> = others.iter().map(|name| format!("`{name}`")).collect();
+        let others = others.join(" or ");
         self.diagnostics.push(
             Diagnostic::new(
                 format!("`{}` says it fails with `{owns}`, but it can fail with {others} too", def.name),
                 fails.span,
             )
-            .with_help(format!("handle {others} where it happens, or add it after `fails`")),
+            .with_help(format!("handle {others} where it happens, or {added}")),
         );
     }
 
@@ -2237,6 +2242,13 @@ fn written_inside(
         }
     }
     nested
+}
+
+/// How a `fails` that says `said` takes in the `others` its body can fail with too, as help: "add
+/// it: `fails Closed | Crashed`".
+fn add_to_fails(said: &str, others: &[String]) -> String {
+    let word = if others.len() == 1 { "it" } else { "them" };
+    format!("add {word}: `fails {said} | {}`", others.join(" | "))
 }
 
 /// Whether `at` overlaps `edited`, or touches it at either end: an edit there can make the token

@@ -771,7 +771,7 @@ fn library_read_by_rust() -> Result<String, String> {
 }
 
 /// Both front ends read the same standard library: `std.intrinsics`' own functions kept, every
-/// other module's engine declarations left out, and the rest as written. They once didn't, when
+/// other module's `@intrinsic` declarations left out, and the rest as written. They once didn't, when
 /// the self-hosted one looked for the intrinsics by a file name the corpus never used.
 #[test]
 fn both_front_ends_read_the_same_standard_library() {

@@ -164,6 +164,7 @@ impl FnCx<'_> {
             _ => {
                 self.mut_place(target, "this can't be assigned to");
                 self.own_indexes_can_write(target);
+                self.items_held_fixed(target);
                 let current = self.place_type(target);
                 self.record(target.span, &current);
                 // An item of a `list[LiteralStr]` takes only text written in the source, as the
@@ -407,6 +408,51 @@ impl FnCx<'_> {
             );
             self.error(Diagnostic::new(message, place.span).with_help(help));
         }
+    }
+
+    /// A `str`, `bytes` and a tuple are values whose items can't be changed in place, as
+    /// `text[0] = "x"`: what's said shows the new value to give the name instead. What an item
+    /// holds can change, as a field of a tuple's struct, `pair[0].x = 5`.
+    fn items_held_fixed(&mut self, place: &Expr) {
+        let ExprKind::Index { object, index } = &place.kind else { return };
+        let ty = self.peek_type(object);
+        let holder = crate::loops::place_text(object);
+        let (message, help) = match self.checker.settled(&ty) {
+            Type::Str | Type::LiteralStr => (
+                "a `str` can't be changed in place".to_owned(),
+                format!("make a new one and give it to `{holder}`, as `{holder} = \"x\" + {holder}[1:]`"),
+            ),
+            Type::Bytes => (
+                "`bytes` can't be changed in place".to_owned(),
+                format!(
+                    "change a list of its numbers, `numbers = list({holder})`, and make `bytes(numbers)` of it"
+                ),
+            ),
+            Type::Tuple(items) => {
+                // With the place written as a number, the new tuple keeps each other item.
+                let changed = match index.kind {
+                    ExprKind::Int(at) => usize::try_from(at).ok().filter(|at| *at < items.len()),
+                    _ => None,
+                };
+                let help = match changed {
+                    Some(changed) => {
+                        let parts: Vec<String> = (0..items.len())
+                            .map(
+                                |at| if at == changed { "...".to_owned() } else { format!("{holder}[{at}]") },
+                            )
+                            .collect();
+                        format!(
+                            "make a new tuple and give it to `{holder}`, as `{holder} = ({})`",
+                            parts.join(", ")
+                        )
+                    }
+                    None => format!("make a new tuple and give it to `{holder}`"),
+                };
+                ("a tuple's items can't be changed in place".to_owned(), help)
+            }
+            _ => return,
+        };
+        self.error(Diagnostic::new(message, place.span).with_help(help));
     }
 
     /// Whether `object[...] = value` calls the object's own `def []=`.

@@ -129,7 +129,7 @@ impl Emit<'_, '_, '_> {
                 self.line(&format!("{small} = trunc i64 {byte} to i8"));
                 self.line(&format!("store i8 {small}, ptr {at}"));
             }
-            other => return Err(format!("it calls `{other}`, which this backend doesn't take yet")),
+            other => return Err(format!("it calls `{other}`, which the compiler can't build yet")),
         }
         Ok(())
     }
@@ -356,7 +356,7 @@ impl Emit<'_, '_, '_> {
             BinOp::LtEq => "sle",
             BinOp::Gt => "sgt",
             BinOp::GtEq => "sge",
-            _ => return Err("it uses an operator on bytes that this backend doesn't take yet".to_owned()),
+            _ => return Err("it uses an operator on bytes that the compiler can't build yet".to_owned()),
         };
         self.declare("declare i64 @fennec_bytes_order(ptr, ptr) nounwind");
         let order = self.temp();

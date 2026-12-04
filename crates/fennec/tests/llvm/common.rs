@@ -79,7 +79,7 @@ pub(crate) fn pinned_outcome_of(program: &Path, name: &str) -> std::io::Result<O
 
 /// What the program printed, its errors and its exit code, built with LLVM, and what was pinned.
 pub(super) fn both(name: &str, source: &str) -> std::io::Result<(Outcome, Outcome)> {
-    both_built(name, source, &["--llvm"])
+    both_built(name, source, &[])
 }
 
 /// The same, built with these options.
@@ -189,7 +189,7 @@ pub(super) fn same_as_expected_in_both_builds(name: &str, source: &str) -> std::
     let (program, executable) = (program.to_string_lossy().into_owned(), dir.join(name));
     let output = executable.to_string_lossy().into_owned();
     let (wanted_out, wanted_err, wanted_code) = pinned_outcome(name, source)?;
-    for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
+    for how in [&[][..], &["--release"][..]] {
         let args: Vec<&str> = ["build"]
             .into_iter()
             .chain(how.iter().copied())
@@ -220,7 +220,7 @@ pub(super) fn same_with_and_without(
     wanted: &str,
 ) -> std::io::Result<()> {
     for set in [false, true] {
-        for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
+        for how in [&[][..], &["--release"][..]] {
             let dir = folder(name)?;
             let (program, executable) = (dir.join(format!("{name}.fen")), dir.join(name));
             std::fs::write(&program, source)?;
@@ -269,7 +269,7 @@ pub(super) fn prints_built(
     std::fs::write(&program, source)?;
     let (program, output) = (program.to_string_lossy().into_owned(), dir.join(name));
     let output = output.to_string_lossy().into_owned();
-    let ways = [(&["--llvm"][..], false), (&["--llvm", "--release"][..], false), (&["--llvm"][..], true)];
+    let ways = [(&[][..], false), (&["--release"][..], false), (&[][..], true)];
     for (how, checking) in ways.into_iter().filter(|(_, checking)| checking_too || !checking) {
         let mut command = crate::executables::fennec_command();
         command.arg("build").args(how).args([program.as_str(), "-o", &output]).env("FENNEC_HOME", &dir);
@@ -312,7 +312,7 @@ pub(super) fn prints_with_nothing_left_within(
 ) -> std::io::Result<()> {
     let output = program.with_extension("");
     let (program, output) = (program.to_string_lossy().into_owned(), output.to_string_lossy().into_owned());
-    for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
+    for how in [&[][..], &["--release"][..]] {
         let args: Vec<&str> = ["build"]
             .into_iter()
             .chain(how.iter().copied())
@@ -339,7 +339,7 @@ pub(super) fn same_as_expected(name: &str, source: &str) -> std::io::Result<()> 
     let program = dir.join(format!("{name}.fen"));
     std::fs::write(&program, source)?;
     let (program, executable) = (program.to_string_lossy().into_owned(), dir.join(name));
-    let built = fennec(&["build", "--llvm", &program, "-o", &executable.to_string_lossy()], &dir)?;
+    let built = fennec(&["build", &program, "-o", &executable.to_string_lossy()], &dir)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let ours = apart_from(&dir, outcome(&Command::new(&executable).output_within()?));
     let pinned_outcome = pinned_outcome(name, source)?;
@@ -362,7 +362,7 @@ pub(super) fn not_native_yet(path: &Path) -> bool {
 /// sanitizer's job sees; too late adds up.
 pub(super) fn read_until_its_last_use(name: &str, source: &str, wanted: &str) -> std::io::Result<()> {
     prints_in_both_builds(name, source, wanted)?;
-    for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
+    for how in [&[][..], &["--release"][..]] {
         let dir = folder(&format!("{name}_checked"))?;
         let (program, executable) = (dir.join(format!("{name}.fen")), dir.join(name));
         std::fs::write(&program, source)?;
@@ -402,7 +402,7 @@ pub(super) fn counts_of(name: &str, source: &str) -> std::io::Result<String> {
     let program = dir.join(format!("{name}.fen"));
     std::fs::write(&program, source)?;
     let (program, executable) = (program.to_string_lossy().into_owned(), dir.join(name));
-    let built = fennec(&["build", "--llvm", &program, "-o", &executable.to_string_lossy()], &dir)?;
+    let built = fennec(&["build", &program, "-o", &executable.to_string_lossy()], &dir)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let ran = Command::new(&executable).env("FENNEC_COUNTS", "1").output_within()?;
     std::fs::remove_dir_all(&dir)?;
@@ -698,8 +698,7 @@ pub(super) fn printed_by(name: &str, source: &str) -> std::io::Result<String> {
     let program = dir.join(format!("{name}.fen"));
     std::fs::write(&program, source)?;
     let executable = dir.join(name);
-    let built =
-        fennec(&["build", "--llvm", &program.to_string_lossy(), "-o", &executable.to_string_lossy()], &dir)?;
+    let built = fennec(&["build", &program.to_string_lossy(), "-o", &executable.to_string_lossy()], &dir)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let ran = Command::new(&executable).output_within()?;
     std::fs::remove_dir_all(&dir)?;

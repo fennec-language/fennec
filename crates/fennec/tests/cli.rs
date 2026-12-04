@@ -685,6 +685,38 @@ fn a_real_test_that_never_ends_is_stopped_and_the_rest_run() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// A real server a test launches gives each client a task, as a program's server does, so a test
+/// can hold two of its clients at once under `fennec test --real`. The tests' executable was built
+/// for the fake network, which takes a server's connections in order, so the server took the
+/// second client only once the first had gone, and the test hung until it was stopped.
+#[test]
+fn a_real_server_in_a_test_takes_a_second_client_while_the_first_is_connected() {
+    use crate::executables::Within as _;
+    if !llvm_ready_for_run() || !crate::executables::threads_runtime_built() {
+        return;
+    }
+    let dir = scratch("real-two-clients").unwrap();
+    let source = "from std.net import NetError, Server\n\n\
+         ## Each line a client sends comes back to it, each client on a task of its own.\n\
+         def echo(server: Server) fails NetError:\n    for conn in parallel(server):\n        \
+         for line in conn.lines()?:\n            conn.write(f\"{line}\\n\")?\n\n\
+         test \"two clients at once\"(net: Net):\n    with net.listen(0)? as server:\n        \
+         with launch(() => echo(server)?, stop_after=1s)? as _:\n            \
+         with net.connect(\"127.0.0.1\", server.port)? as first:\n                \
+         first.write(\"one\\n\")?\n                assert first.read_line()? == \"one\"\n                \
+         with net.connect(\"127.0.0.1\", server.port)? as second:\n                    \
+         second.write(\"two\\n\")?\n                    assert second.read_line()? == \"two\"\n";
+    let path = dir.join("two.fen");
+    std::fs::write(&path, source).unwrap();
+    let ran = crate::executables::fennec_command()
+        .args(["test", "--real", path.to_str().unwrap()])
+        .env("FENNEC_REAL_TEST_LIMIT", "20")
+        .output_within()
+        .unwrap();
+    assert!(ran.status.success(), "{}{}", text(&ran.stdout), text(&ran.stderr));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// A request to the test's own server, on its fake `Net`, says that server can't answer it and to
 /// call the handler, and the failure is shown in the test's own file, where it came from inside a
 /// `with` block, not past the end of another (fennec#2916).
@@ -9689,9 +9721,7 @@ fn a_build_refuses_what_a_check_refuses() -> std::io::Result<()> {
     let checked = fennec(&["check", &program], "")?;
     assert!(!checked.status.success());
     assert!(text(&checked.stderr).contains("`xs` is copied here"), "{}", text(&checked.stderr));
-    for build in
-        [vec!["build", &program, "-o", &executable], vec!["build", "--llvm", &program, "-o", &executable]]
-    {
+    for build in [vec!["build", &program, "-o", &executable], vec!["build", &program, "-o", &executable]] {
         let built = fennec(&build, "")?;
         assert!(!built.status.success(), "{build:?}");
         assert!(text(&built.stderr).contains("`xs` is copied here"), "{build:?}: {}", text(&built.stderr));

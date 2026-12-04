@@ -60,7 +60,7 @@
 //!   its 10ms timeout has given up, or any of them, by the byte's bits. A replay reads none of the
 //!   database, the program or the network: it gets what each gave from its recording.
 //!
-//! The program is built once, with `fennec build --llvm`, and run with `FENNEC_RECORD` and then
+//! The program is built once, with `fennec build`, and run with `FENNEC_RECORD` and then
 //! `FENNEC_REPLAY`, as `fennec run --record` and `fennec replay` run it. It needs what `llvm`
 //! needs, and the runtime with threads beside `fennec`.
 

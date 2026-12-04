@@ -859,9 +859,10 @@ def main(stdout: Stdout):
     )
 }
 
-/// A function named in a list or a dict, whose type is that function's, is called through what
-/// it's taken from, as `steps[0](5)` and `named["double"](4)`: each is held as a closure of its
-/// arrow's type. Native code refused the call, and then the dict.
+/// A function named alone in a list or a dict keeps that function's own type, where two or more
+/// join into a function type. It's called through what it's taken from, as `alone[0](7)` and
+/// `named["double"](4)`, held as a closure of its arrow's type. Native code refused the call,
+/// and then the dict.
 #[test]
 fn a_named_function_taken_from_a_list_or_a_dict_is_called() -> std::io::Result<()> {
     if !ready() {
@@ -883,6 +884,35 @@ def main(stdout: Stdout):
     stdout.print(total)
 "#,
         "14\n8\n6\n",
+    )
+}
+
+/// Functions of one type written side by side in a list or a dict, under that type or not, with an
+/// arrow among them, build and are called by index and key. They were refused, as mixing.
+#[test]
+fn functions_of_one_type_written_in_a_list_or_dict_build_natively() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    prints_in_both_builds(
+        "functions_side_by_side",
+        r#"def doubled(number: int) -> int:
+    return number * 2
+
+def tripled(number: int) -> int:
+    return number * 3
+
+def main(stdout: Stdout):
+    steps: list[(int) -> int] = [doubled, tripled]
+    plain = [doubled, tripled]
+    named: dict[str, (int) -> int] = {"double": doubled, "triple": tripled}
+    loose = {"double": doubled, "triple": tripled}
+    mixed: list[(int) -> int] = [doubled, (number) => number + 1]
+    for step in steps:
+        stdout.print(step(5))
+    stdout.print(plain[1](2), named["double"](3), loose["triple"](4), mixed[1](1))
+"#,
+        "10\n15\n6 6 12 2\n",
     )
 }
 

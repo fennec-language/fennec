@@ -47,7 +47,7 @@ def main(net: Net, signals: Signals, clock: Clock, stdout: Stdout):
     )?;
     let executable = dir.join("serve");
     let built = crate::executables::fennec_command()
-        .args(["build", "--llvm", &program.to_string_lossy(), "-o", &executable.to_string_lossy()])
+        .args(["build", &program.to_string_lossy(), "-o", &executable.to_string_lossy()])
         .env("FENNEC_HOME", &dir)
         .env("FENNEC_THREADS_RUNTIME", threads)
         .output_before(FENNEC_DEADLINE)?;
@@ -196,8 +196,7 @@ def main(net: Net, signals: Signals, stdout: Stdout):
 "#,
     )?;
     let executable = dir.join("rounds");
-    let built =
-        fennec(&["build", "--llvm", &program.to_string_lossy(), "-o", &executable.to_string_lossy()], &dir)?;
+    let built = fennec(&["build", &program.to_string_lossy(), "-o", &executable.to_string_lossy()], &dir)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let mut server = Running(Command::new(&executable).stdout(std::process::Stdio::piped()).spawn()?);
     let port: u16 = server.first_line()?.trim().parse().map_err(|_| std::io::ErrorKind::InvalidData)?;
@@ -383,7 +382,7 @@ fn a_server_whose_output_nobody_reads_keeps_serving_and_ticking() -> std::io::Re
     std::fs::write(&program, PRINTS_AND_TICKS)?;
     let executable = dir.join("serve");
     let built = crate::executables::fennec_command()
-        .args(["build", "--llvm", &program.to_string_lossy(), "-o", &executable.to_string_lossy()])
+        .args(["build", &program.to_string_lossy(), "-o", &executable.to_string_lossy()])
         .env("FENNEC_HOME", &dir)
         .env("FENNEC_THREADS_RUNTIME", "1")
         .output_before(FENNEC_DEADLINE)?;
@@ -486,7 +485,7 @@ fn everything_printed_comes_out_in_order_however_a_program_ends() -> std::io::Re
     std::fs::write(&program, PRINTS_THEN_ENDS)?;
     let executable = dir.join("ends");
     let built = crate::executables::fennec_command()
-        .args(["build", "--llvm", &program.to_string_lossy(), "-o", &executable.to_string_lossy()])
+        .args(["build", &program.to_string_lossy(), "-o", &executable.to_string_lossy()])
         .env("FENNEC_HOME", &dir)
         .env("FENNEC_THREADS_RUNTIME", "1")
         .output_before(FENNEC_DEADLINE)?;
@@ -717,7 +716,7 @@ fn tasks_wait_their_turn_at_a_connection_parked() -> std::io::Result<()> {
     std::fs::copy(fixtures.join(format!("{shape}.fen")), &program)?;
     let executable = dir.join(shape);
     let built = crate::executables::fennec_command()
-        .args(["build", "--llvm"])
+        .args(["build"])
         .arg(&program)
         .arg("-o")
         .arg(&executable)
@@ -947,7 +946,7 @@ def main(net: Net, stdout: Stdout):
     let program = dir.join("serve.fen");
     std::fs::write(&program, source)?;
     let (program, executable) = (program.to_string_lossy().into_owned(), dir.join("serve"));
-    let built = fennec(&["build", "--llvm", &program, "-o", &executable.to_string_lossy()], &dir)?;
+    let built = fennec(&["build", &program, "-o", &executable.to_string_lossy()], &dir)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let mut server = Running(Command::new(&executable).stdout(std::process::Stdio::piped()).spawn()?);
     let port: u16 = server.first_line()?.trim().parse().map_err(|_| std::io::ErrorKind::InvalidData)?;
@@ -1013,8 +1012,7 @@ def main(net: Net, stdout: Stdout):
     let program = dir.join("serve.fen");
     std::fs::write(&program, source)?;
     let executable = dir.join("serve");
-    let built =
-        fennec(&["build", "--llvm", &program.to_string_lossy(), "-o", &executable.to_string_lossy()], &dir)?;
+    let built = fennec(&["build", &program.to_string_lossy(), "-o", &executable.to_string_lossy()], &dir)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     // What it holds is measured, in `many_stalled_bodies_hold_what_they_sent_not_what_they_named`.
     let mut server = Running(
@@ -1217,7 +1215,7 @@ def main(net: Net, stdout: Stdout):
     let program = dir.join("serve.fen");
     std::fs::write(&program, source)?;
     let (program, executable) = (program.to_string_lossy().into_owned(), dir.join("serve"));
-    let built = fennec(&["build", "--llvm", &program, "-o", &executable.to_string_lossy()], &dir)?;
+    let built = fennec(&["build", &program, "-o", &executable.to_string_lossy()], &dir)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let answer = "HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\nok";
     for threads in ["1", "4"] {
@@ -1294,7 +1292,7 @@ def main(net: Net, fs: Fs, stdout: Stdout):
     std::fs::copy(testdata.join("tls-test-chain.pem"), dir.join("chain.pem"))?;
     std::fs::copy(testdata.join("tls-test-key.pem"), dir.join("key.pem"))?;
     let (program, executable) = (program.to_string_lossy().into_owned(), dir.join("serve"));
-    let built = fennec(&["build", "--llvm", &program, "-o", &executable.to_string_lossy()], &dir)?;
+    let built = fennec(&["build", &program, "-o", &executable.to_string_lossy()], &dir)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let mut server = Running(
         Command::new("sh")
@@ -1430,7 +1428,7 @@ def main(net: Net, fs: Fs, stdout: Stdout):
     std::fs::write(dir.join("kept.txt"), "the file's text")?;
     std::fs::write(dir.join("also.txt"), ", and another's")?;
     let (program, executable) = (program.to_string_lossy().into_owned(), dir.join("serve"));
-    let built = fennec(&["build", "--llvm", &program, "-o", &executable.to_string_lossy()], &dir)?;
+    let built = fennec(&["build", &program, "-o", &executable.to_string_lossy()], &dir)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let mut server = Running(
         Command::new("sh")
@@ -1585,7 +1583,7 @@ def main(net: Net, stdout: Stdout):
     let program = dir.join("serve.fen");
     std::fs::write(&program, source)?;
     let (program, executable) = (program.to_string_lossy().into_owned(), dir.join("serve"));
-    let built = fennec(&["build", "--llvm", &program, "-o", &executable.to_string_lossy()], &dir)?;
+    let built = fennec(&["build", &program, "-o", &executable.to_string_lossy()], &dir)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let mut server = Running(
         Command::new("sh")
@@ -1703,7 +1701,7 @@ def main(net: Net, stdout: Stdout):
     let program = dir.join("serve.fen");
     std::fs::write(&program, source)?;
     let (program, executable) = (program.to_string_lossy().into_owned(), dir.join("serve"));
-    let built = fennec(&["build", "--llvm", &program, "-o", &executable.to_string_lossy()], &dir)?;
+    let built = fennec(&["build", &program, "-o", &executable.to_string_lossy()], &dir)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     for threads in ["1", "4"] {
         let mut server = Running(
@@ -1842,7 +1840,7 @@ def main(net: Net, stdout: Stdout):
     let program = dir.join("serve.fen");
     std::fs::write(&program, source)?;
     let (program, executable) = (program.to_string_lossy().into_owned(), dir.join("serve"));
-    let built = fennec(&["build", "--llvm", &program, "-o", &executable.to_string_lossy()], &dir)?;
+    let built = fennec(&["build", &program, "-o", &executable.to_string_lossy()], &dir)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let mut server = Running(Command::new(&executable).stdout(std::process::Stdio::piped()).spawn()?);
     let port: u16 = server.first_line()?.trim().parse().map_err(|_| ErrorKind::InvalidData)?;
@@ -1912,7 +1910,7 @@ def main(net: Net, stdout: Stdout):
     let program = dir.join("serve.fen");
     std::fs::write(&program, source)?;
     let (program, executable) = (program.to_string_lossy().into_owned(), dir.join("serve"));
-    let built = fennec(&["build", "--llvm", &program, "-o", &executable.to_string_lossy()], &dir)?;
+    let built = fennec(&["build", &program, "-o", &executable.to_string_lossy()], &dir)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let mut server = Running(Command::new(&executable).stdout(std::process::Stdio::piped()).spawn()?);
     let port: u16 = server.first_line()?.trim().parse().map_err(|_| ErrorKind::InvalidData)?;
@@ -2057,8 +2055,7 @@ fn built_in(dir: &Path, name: &str, source: &str) -> std::io::Result<PathBuf> {
     let program = dir.join(format!("{name}.fen"));
     std::fs::write(&program, source)?;
     let executable = dir.join(name);
-    let built =
-        fennec(&["build", "--llvm", &program.to_string_lossy(), "-o", &executable.to_string_lossy()], dir)?;
+    let built = fennec(&["build", &program.to_string_lossy(), "-o", &executable.to_string_lossy()], dir)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     Ok(executable)
 }
@@ -2197,7 +2194,7 @@ def main(net: Net, stdout: Stdout):
     let program = dir.join("serve.fen");
     std::fs::write(&program, source)?;
     let (program, executable) = (program.to_string_lossy().into_owned(), dir.join("serve"));
-    let built = fennec(&["build", "--llvm", &program, "-o", &executable.to_string_lossy()], &dir)?;
+    let built = fennec(&["build", &program, "-o", &executable.to_string_lossy()], &dir)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let mut server = Running(Command::new(&executable).stdout(std::process::Stdio::piped()).spawn()?);
     let port: u16 = server.first_line()?.trim().parse().map_err(|_| std::io::ErrorKind::InvalidData)?;
@@ -2268,7 +2265,7 @@ def main(net: Net, stdout: Stdout):
     let program = dir.join("serve.fen");
     std::fs::write(&program, source)?;
     let (program, executable) = (program.to_string_lossy().into_owned(), dir.join("serve"));
-    let built = fennec(&["build", "--llvm", &program, "-o", &executable.to_string_lossy()], &dir)?;
+    let built = fennec(&["build", &program, "-o", &executable.to_string_lossy()], &dir)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let reported = dir.join("stderr");
     let mut server = Running(
@@ -2347,7 +2344,7 @@ def main(net: Net, stdout: Stdout):
     let program = dir.join("serve.fen");
     std::fs::write(&program, source)?;
     let (program, executable) = (program.to_string_lossy().into_owned(), dir.join("serve"));
-    let built = fennec(&["build", "--llvm", &program, "-o", &executable.to_string_lossy()], &dir)?;
+    let built = fennec(&["build", &program, "-o", &executable.to_string_lossy()], &dir)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let mut server = Running(Command::new(&executable).stdout(std::process::Stdio::piped()).spawn()?);
     let port: u16 = server.first_line()?.trim().parse().map_err(|_| std::io::ErrorKind::InvalidData)?;
@@ -2415,7 +2412,7 @@ def main(net: Net, stdout: Stdout):
     let program = dir.join("serve.fen");
     std::fs::write(&program, source)?;
     let (program, executable) = (program.to_string_lossy().into_owned(), dir.join("serve"));
-    let built = fennec(&["build", "--llvm", &program, "-o", &executable.to_string_lossy()], &dir)?;
+    let built = fennec(&["build", &program, "-o", &executable.to_string_lossy()], &dir)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let mut server = Running(Command::new(&executable).stdout(std::process::Stdio::piped()).spawn()?);
     let port: u16 = server.first_line()?.trim().parse().map_err(|_| std::io::ErrorKind::InvalidData)?;
@@ -2474,7 +2471,7 @@ def main(net: Net, stdout: Stdout):
     std::fs::write(&program, source)?;
     let executable = dir.join("serve");
     let built = crate::executables::fennec_command()
-        .args(["build", "--llvm", &program.to_string_lossy(), "-o", &executable.to_string_lossy()])
+        .args(["build", &program.to_string_lossy(), "-o", &executable.to_string_lossy()])
         .env("FENNEC_HOME", &dir)
         .env("FENNEC_THREADS_RUNTIME", threads)
         .output_before(FENNEC_DEADLINE)?;
@@ -2513,7 +2510,7 @@ def main(net: Net, stdout: Stdout):
     std::fs::write(&program, source)?;
     let executable = dir.join("serve");
     let built = crate::executables::fennec_command()
-        .args(["build", "--llvm", &program.to_string_lossy(), "-o", &executable.to_string_lossy()])
+        .args(["build", &program.to_string_lossy(), "-o", &executable.to_string_lossy()])
         .env("FENNEC_HOME", &dir)
         .env("FENNEC_THREADS_RUNTIME", threads)
         .env("FENNEC_NAMED_CONN_CALLS", if named { "1" } else { "0" })
@@ -2659,8 +2656,7 @@ fn hostile_built_from(name: &str, source: &str) -> std::io::Result<(fennec_temp:
     let program = dir.join("serve.fen");
     std::fs::write(&program, source)?;
     let executable = dir.join("serve");
-    let built =
-        fennec(&["build", "--llvm", &program.to_string_lossy(), "-o", &executable.to_string_lossy()], &dir)?;
+    let built = fennec(&["build", &program.to_string_lossy(), "-o", &executable.to_string_lossy()], &dir)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     Ok((dir, executable))
 }
@@ -3480,7 +3476,7 @@ def main(net: Net, stdout: Stdout):
     let program = dir.join("http.fen");
     std::fs::write(&program, source)?;
     let (program, executable) = (program.to_string_lossy().into_owned(), dir.join("http"));
-    let built = fennec(&["build", "--llvm", &program, "-o", &executable.to_string_lossy()], &dir)?;
+    let built = fennec(&["build", &program, "-o", &executable.to_string_lossy()], &dir)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let server = std::thread::spawn(move || answer_three_requests(&listener));
     let ours = outcome(&Command::new(&executable).output_within()?);
@@ -3508,7 +3504,7 @@ fn a_program_that_makes_no_requests_links_no_tls() -> std::io::Result<()> {
     let program = dir.join("plain.fen");
     std::fs::write(&program, "def main(stdout: Stdout):\n    stdout.print(\"hi\")\n")?;
     let (program, executable) = (program.to_string_lossy().into_owned(), dir.join("plain"));
-    let built = fennec(&["build", "--llvm", &program, "-o", &executable.to_string_lossy()], &dir)?;
+    let built = fennec(&["build", &program, "-o", &executable.to_string_lossy()], &dir)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let linked = std::fs::read(&executable)?;
     std::fs::remove_dir_all(&dir)?;
@@ -3545,7 +3541,7 @@ def main(net: Net, stdout: Stdout) fails NetError:
 ",
     )?;
     let (program, executable) = (program.to_string_lossy().into_owned(), dir.join("raw_tls"));
-    let built = fennec(&["build", "--llvm", &program, "-o", &executable.to_string_lossy()], &dir)?;
+    let built = fennec(&["build", &program, "-o", &executable.to_string_lossy()], &dir)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let ran = Command::new(&executable).output_within()?;
     std::fs::remove_dir_all(&dir)?;
@@ -3574,10 +3570,7 @@ fn a_raw_tls_connection_with_a_timeout_meets_the_servers_certificate() -> std::i
         let program = dir.join(format!("{name}.fen"));
         std::fs::write(&program, source)?;
         let executable = dir.join(name);
-        let made = fennec(
-            &["build", "--llvm", &program.to_string_lossy(), "-o", &executable.to_string_lossy()],
-            &dir,
-        )?;
+        let made = fennec(&["build", &program.to_string_lossy(), "-o", &executable.to_string_lossy()], &dir)?;
         assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stderr));
         Ok(executable)
     };
@@ -3671,7 +3664,7 @@ def main(net: Net, stdout: Stdout) fails NetError:
     )?;
     let executable = dir.join("rounds");
     let mut command = crate::executables::fennec_command();
-    command.args(["build", "--llvm", &program.to_string_lossy(), "-o", &executable.to_string_lossy()]);
+    command.args(["build", &program.to_string_lossy(), "-o", &executable.to_string_lossy()]);
     let built = command
         .env("FENNEC_HOME", &dir)
         .env_remove("FENNEC_THREADS_RUNTIME")
@@ -3750,7 +3743,7 @@ fn a_server_served_from_a_task_can_be_stopped_from_inside_the_program() -> std::
         std::fs::copy(fixtures.join(format!("{shape}.fen")), &program)?;
         let executable = dir.join(shape);
         let built = crate::executables::fennec_command()
-            .args(["build", "--llvm"])
+            .args(["build"])
             .arg(&program)
             .arg("-o")
             .arg(&executable)
@@ -3805,7 +3798,7 @@ fn a_server_answers_a_failed_handler_with_a_500_and_logs_it() -> std::io::Result
     )?;
     let executable = dir.join(shape);
     let built = crate::executables::fennec_command()
-        .args(["build", "--llvm"])
+        .args(["build"])
         .arg(&program)
         .arg("-o")
         .arg(&executable)
@@ -3876,7 +3869,7 @@ fn served_while_its_clients_post(name: &str, clients: &[usize]) -> std::io::Resu
     std::fs::copy(fixtures.join(format!("{shape}.fen")), &program)?;
     let executable = dir.join(shape);
     let built = crate::executables::fennec_command()
-        .args(["build", "--llvm"])
+        .args(["build"])
         .arg(&program)
         .arg("-o")
         .arg(&executable)
@@ -3947,7 +3940,7 @@ def main(net: Net, stdout: Stdout) fails NetError:
         std::fs::write(&program, format!("{head}{stops}{tail}"))?;
         let executable = dir.join(name);
         let built = crate::executables::fennec_command()
-            .args(["build", "--llvm"])
+            .args(["build"])
             .arg(&program)
             .arg("-o")
             .arg(&executable)
@@ -4060,7 +4053,7 @@ def main(net: Net, stdout: Stdout) fails NetError:
     )?;
     let executable = dir.join("rounds");
     let built = crate::executables::fennec_command()
-        .args(["build", "--llvm"])
+        .args(["build"])
         .arg(&program)
         .arg("-o")
         .arg(&executable)
@@ -4112,7 +4105,7 @@ fn a_block_a_round_leaves_is_found_wherever_the_server_runs() -> std::io::Result
         std::fs::copy(fixtures.join(format!("rounds_left_{shape}.fen")), &program)?;
         let executable = dir.join(shape);
         let built = crate::executables::fennec_command()
-            .args(["build", "--llvm"])
+            .args(["build"])
             .arg(&program)
             .arg("-o")
             .arg(&executable)
@@ -4192,7 +4185,7 @@ def main(net: Net, stdout: Stdout) fails NetError:
     )?;
     let executable = dir.join("crashing");
     let mut command = crate::executables::fennec_command();
-    command.args(["build", "--llvm", &program.to_string_lossy(), "-o", &executable.to_string_lossy()]);
+    command.args(["build", &program.to_string_lossy(), "-o", &executable.to_string_lossy()]);
     let built = command
         .env("FENNEC_HOME", &dir)
         .env_remove("FENNEC_THREADS_RUNTIME")
@@ -4283,14 +4276,7 @@ def main(net: Net, stdout: Stdout) fails NetError:
     )?;
     let executable = dir.join("ticking");
     let mut command = crate::executables::fennec_command();
-    command.args([
-        "build",
-        "--llvm",
-        "--release",
-        &program.to_string_lossy(),
-        "-o",
-        &executable.to_string_lossy(),
-    ]);
+    command.args(["build", "--release", &program.to_string_lossy(), "-o", &executable.to_string_lossy()]);
     let built = command
         .env("FENNEC_HOME", &dir)
         .env_remove("FENNEC_THREADS_RUNTIME")
@@ -4342,14 +4328,7 @@ fn a_round_spinning_through_any_way_back_lets_the_others_answer() -> std::io::Re
     std::fs::write(&program, WAYS_BACK)?;
     let executable = dir.join("ways_back");
     let mut command = crate::executables::fennec_command();
-    command.args([
-        "build",
-        "--llvm",
-        "--release",
-        &program.to_string_lossy(),
-        "-o",
-        &executable.to_string_lossy(),
-    ]);
+    command.args(["build", "--release", &program.to_string_lossy(), "-o", &executable.to_string_lossy()]);
     let built = command
         .env("FENNEC_HOME", &dir)
         .env_remove("FENNEC_THREADS_RUNTIME")
@@ -4477,14 +4456,7 @@ fn a_hub_on_another_worker_writes_to_every_members_connection() -> std::io::Resu
     std::fs::write(&program, HUB_WRITES_TO_EVERY_MEMBER)?;
     let executable = dir.join("hub");
     let mut command = crate::executables::fennec_command();
-    command.args([
-        "build",
-        "--llvm",
-        "--release",
-        &program.to_string_lossy(),
-        "-o",
-        &executable.to_string_lossy(),
-    ]);
+    command.args(["build", "--release", &program.to_string_lossy(), "-o", &executable.to_string_lossy()]);
     let built = command
         .env("FENNEC_HOME", &dir)
         .env_remove("FENNEC_THREADS_RUNTIME")
@@ -4642,14 +4614,7 @@ fn served_on_one_thread(dir: &Path, source: &str) -> std::io::Result<(Running, u
     std::fs::write(&program, source)?;
     let executable = dir.join("served");
     let mut command = crate::executables::fennec_command();
-    command.args([
-        "build",
-        "--llvm",
-        "--release",
-        &program.to_string_lossy(),
-        "-o",
-        &executable.to_string_lossy(),
-    ]);
+    command.args(["build", "--release", &program.to_string_lossy(), "-o", &executable.to_string_lossy()]);
     let built = command
         .env("FENNEC_HOME", dir)
         .env_remove("FENNEC_THREADS_RUNTIME")
@@ -4726,7 +4691,7 @@ def main(net: Net, stdout: Stdout):
     )?;
     let executable = dir.join("failing");
     let mut command = crate::executables::fennec_command();
-    command.args(["build", "--llvm", &program.to_string_lossy(), "-o", &executable.to_string_lossy()]);
+    command.args(["build", &program.to_string_lossy(), "-o", &executable.to_string_lossy()]);
     let built = command
         .env("FENNEC_HOME", &dir)
         .env_remove("FENNEC_THREADS_RUNTIME")
@@ -4922,7 +4887,7 @@ def main(net: Net, stdout: Stdout):
     let program = dir.join("serve.fen");
     std::fs::write(&program, source)?;
     let (program, executable) = (program.to_string_lossy().into_owned(), dir.join("serve"));
-    let built = fennec(&["build", "--llvm", &program, "-o", &executable.to_string_lossy()], &dir)?;
+    let built = fennec(&["build", &program, "-o", &executable.to_string_lossy()], &dir)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let mut server = Running(Command::new(&executable).stdout(std::process::Stdio::piped()).spawn()?);
     let port: u16 = server.first_line()?.trim().parse().map_err(|_| std::io::ErrorKind::InvalidData)?;
@@ -5191,7 +5156,7 @@ fn a_parallel_round_that_reads_its_list_sees_its_own_change() -> std::io::Result
     let dir = folder("parallel_round_reads_its_list")?;
     let (program, executable) = (dir.join("rounds.fen"), dir.join("rounds"));
     std::fs::write(&program, PARALLEL_ROUND_READS)?;
-    for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
+    for how in [&[][..], &["--release"][..]] {
         let args: Vec<&str> = ["build"]
             .into_iter()
             .chain(how.iter().copied())
@@ -5283,7 +5248,7 @@ fn a_type_parameter_used_only_in_a_body_is_given_by_the_call() -> std::io::Resul
     let program = dir.join("told.fen");
     std::fs::write(&program, source)?;
     let (program, executable) = (program.to_string_lossy().into_owned(), dir.join("told"));
-    let built = fennec(&["build", "--llvm", &program, "-o", &executable.to_string_lossy()], &dir)?;
+    let built = fennec(&["build", &program, "-o", &executable.to_string_lossy()], &dir)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let ours = outcome(&Command::new(&executable).output_within()?);
     std::fs::remove_dir_all(&dir)?;

@@ -1088,7 +1088,7 @@ fn a_tuple_s_part_changes_in_place_as_a_field_does() -> std::io::Result<()> {
 
 /// A tuple indexed by a value, its items all one type or joining to one: ints, texts with one long
 /// enough to need a block of its own, from each end, and an int beside `None`. It checked and didn't
-/// build: "it indexes a Struct(72), which this backend doesn't take yet" (#2988). It prints what the
+/// build: the compiler couldn't index a tuple by a value (#2988). It prints what the
 /// reference evaluator prints, in a dev build, a release one and one checking proofs, with nothing
 /// left; and one past the end stops the program as a list's does, as the evaluator's does.
 #[test]

@@ -125,8 +125,7 @@ def main(stdout: Stdout):
 }
 
 /// `str` of what's text already. The linter takes these out of the examples, since they change
-/// nothing, so it's here they're run. This backend doesn't take `int`, or `float` of a float,
-/// yet, so `cli.rs` runs those on the other engines.
+/// nothing, so it's here they're run.
 #[test]
 fn str_of_text_matches_what_was_pinned() -> std::io::Result<()> {
     if !ready() {

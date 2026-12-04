@@ -11,8 +11,9 @@ use super::common::serving;
 #[cfg(not(windows))]
 use super::common::stopping;
 use super::common::{
-    HUB_WRITES_TO_EVERY_MEMBER, every_member_hears_every_line, fennec, folder, next_connection, outcome,
-    printed_by, prints_in_both_builds, ready, same_as_expected_in_both_builds, whole_request,
+    HUB_WRITES_TO_EVERY_MEMBER, every_member_hears_every_line, fennec, folder, measured_asan_options,
+    next_connection, outcome, printed_by, prints_in_both_builds, ready, same_as_expected_in_both_builds,
+    whole_request,
 };
 
 /// A server built on the runtime `threads` names, `"1"` with threads and `"0"` without, serving
@@ -853,7 +854,13 @@ def main(net: Net, stdout: Stdout):
     let built =
         fennec(&["build", "--llvm", &program.to_string_lossy(), "-o", &executable.to_string_lossy()], &dir)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
-    let mut server = Running(Command::new(&executable).stdout(std::process::Stdio::piped()).spawn()?);
+    // What it holds is measured, in `many_stalled_bodies_hold_what_they_sent_not_what_they_named`.
+    let mut server = Running(
+        Command::new(&executable)
+            .envs(measured_asan_options())
+            .stdout(std::process::Stdio::piped())
+            .spawn()?,
+    );
     let port: u16 = server.first_line()?.trim().parse().map_err(|_| std::io::ErrorKind::InvalidData)?;
     Ok((server, port, dir))
 }
@@ -3449,6 +3456,8 @@ def main(net: Net, stdout: Stdout) fails NetError:
     let mut server = Running(
         Command::new(&executable)
             .env("FENNEC_THREADS", "2")
+            // What it holds is measured.
+            .envs(measured_asan_options())
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::null())
             .spawn()?,

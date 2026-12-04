@@ -134,7 +134,7 @@ const COMMANDS: &[Command] = &[
         lines: "  fennec test [path]        run a kit's tests, or a single file's, skipping unchanged ones that passed
   fennec test --all [path]  run every test
   fennec test --real [path]  run every test with real capabilities rather than fakes
-  fennec test --verbose [path]  list the tests that pass too, not only failures and the summary",
+  fennec test --verbose [path]  list the tests that pass too, unchanged ones included",
         options: &["--all", "--real", "--verbose", "-v"],
         valued: &[],
         needs: None,
@@ -159,7 +159,8 @@ const COMMANDS: &[Command] = &[
                             fetching the ones not fetched yet, narrow in kit.lock what each
                             dependency is handed, which a build stops at more of, and say what changed
   fennec update --accept    the same, and accept what each dependency would now hold, which update alone refuses
-  fennec update --check     whether kit.lock's holds are what the program hands each dependency, for CI",
+  fennec update --check     whether kit.lock's holds are what the program hands each dependency, for CI
+  fennec update --latest    the launcher's: pin the kit to the newest release first, then the same",
         options: &["--accept", "--check"],
         valued: &[],
         needs: None,
@@ -182,7 +183,7 @@ const COMMANDS: &[Command] = &[
     Command {
         name: "fmt",
         lines: "  fennec fmt [path...]      format files in place: a kit, a folder or a .fen file
-  fennec fmt --check        list the files that aren't formatted, and fail if any aren't",
+  fennec fmt --check        show the first change in each file that isn't formatted, and fail if any isn't",
         options: &["--check"],
         valued: &[],
         needs: None,
@@ -260,8 +261,29 @@ fn usage_text() -> String {
     }
     text.push_str("  fennec --version          show the version\n\n");
     text.push_str(PATH_NOTE);
+    text.push_str("\n\n");
+    text.push_str(LAUNCHER_USAGE);
     text
 }
+
+/// How `fennec version` and `fennec --version` are used.
+const VERSION_USAGE: &str = "usage:\n  fennec --version          show the version";
+
+/// The launcher's own commands and options, which come before a command: Fennec as it's installed
+/// is the launcher, which hands every other command to the toolchain a kit pins, so `fennec --help`
+/// lists them too. `fennec-setup` does them (crates/launcher/src/bin/fennec-setup/main.rs).
+const LAUNCHER_USAGE: &str = "the launcher, which runs each kit with the version of Fennec its kit.toml pins:
+  fennec +<version> <command>...  run a command with that version of Fennec, this once
+  fennec --version <version> <command>...  run it with that version, for a script outside a kit;
+                            `fennec --version` alone shows the version
+  fennec --offline <command>...  run it without fetching anything
+  fennec default [<version>]  say or set the version for scripts outside a kit
+  fennec toolchain list     the versions installed, the one for scripts, and this kit's
+  fennec toolchain install <version>  install a version, or `--latest` for the newest release
+  fennec toolchain remove <version>  remove a version, or unlink a linked build
+  fennec toolchain link <name> <path>  run the `fennec` in a folder of your own as <name>
+  fennec update --latest    pin the kit to the newest release, then update its dependencies
+  fennec self update        replace the launcher with the newest launcher release";
 
 /// One command's usage, as `fennec <command> --help` prints it.
 fn command_usage(command: &Command) -> String {
@@ -340,14 +362,7 @@ fn command() -> ExitCode {
         ["cache", "clean", "--quiet"] => upkeep::clean(true),
         ["run", rest @ ..] => run_command(rest),
         ["replay", log] => replay(log),
-        ["build", "--release"] => built::build(".", None, true),
-        ["build", "--release", "-o", output] => built::build(".", Some(output), true),
-        ["build", "--release", path] => built::build(path, None, true),
-        ["build", "--release", path, "-o", output] => built::build(path, Some(output), true),
-        ["build"] => built::build(".", None, false),
-        ["build", "-o", output] => built::build(".", Some(output), false),
-        ["build", path] => built::build(path, None, false),
-        ["build", path, "-o", output] => built::build(path, Some(output), false),
+        ["build", rest @ ..] => build_command(rest),
         ["test", rest @ ..] => test(rest),
         ["bench"] => bench::bench("."),
         ["bench", path] => bench::bench(path),
@@ -355,13 +370,7 @@ fn command() -> ExitCode {
         [which @ ("update" | "fetch"), rest @ ..] => dependencies::named(which, rest),
         ["init"] => init(),
         ["fmt", rest @ ..] => fmt_on_big_stack(rest),
-        ["lint", "--json", rest @ ..] if rest.len() <= 1 => on_big_stack(lint::lint_json, path_in(rest)),
-        ["lint", "--hints", rest @ ..] if rest.len() <= 1 => on_big_stack(lint::lint_hints, path_in(rest)),
-        ["lint", rest @ ..] if rest.len() <= 1 => on_big_stack(lint::lint, path_in(rest)),
-        ["check"] => on_big_stack(lint::check, "."),
-        ["check", "--json"] => on_big_stack(lint::check_json, "."),
-        ["check", "--json", path] => on_big_stack(lint::check_json, path),
-        ["check", path] => on_big_stack(lint::check, path),
+        [which @ ("lint" | "check"), rest @ ..] => checking_command(which, rest),
         ["fix"] => fix::fix(".", false),
         ["fix", "--migrate"] => fix::fix(".", true),
         ["fix", "--migrate", "--std"] => fix::migrate_std(),
@@ -405,6 +414,67 @@ fn command() -> ExitCode {
     }
 }
 
+/// `fennec build ...`: `--release` and `-o out` on either side of the path.
+fn build_command(words: &[&str]) -> ExitCode {
+    match options_and_path(words, &["-o"]) {
+        Some((options, path)) => {
+            built::build(path, options.get("-o").copied(), options.contains_key("--release"))
+        }
+        None => wrong_use(&[&["build"][..], words].concat()),
+    }
+}
+
+/// `fennec lint ...` or `fennec check ...`, as `which` says: `--json`, or lint's `--hints`, on
+/// either side of the path, and never both.
+fn checking_command(which: &str, words: &[&str]) -> ExitCode {
+    let Some((options, path)) = options_and_path(words, &[]) else {
+        return wrong_use(&[&[which][..], words].concat());
+    };
+    let option = options.keys().next().copied();
+    let command: fn(&str) -> ExitCode = match (which, options.len(), option) {
+        ("lint", 0, _) => lint::lint,
+        ("lint", 1, Some("--json")) => lint::lint_json,
+        ("lint", 1, Some("--hints")) => lint::lint_hints,
+        ("check", 0, _) => lint::check,
+        ("check", 1, Some("--json")) => lint::check_json,
+        _ => return wrong_use(&[&[which][..], words].concat()),
+    };
+    on_big_stack(command, path)
+}
+
+/// A command's options and its one path, with the options on either side of the path, as `test`
+/// and `fmt` take theirs: `check hello.fen --json` is `check --json hello.fen`, and `build -o out
+/// hello.fen` is `build hello.fen -o out`. Each option's value is what follows it for those in
+/// `valued`, and empty for the rest. The path is the current folder when none is written. `None`
+/// for two paths, or an option written twice. `asked_or_misused` has refused any option the command
+/// doesn't have, and a valued one with nothing after it, already.
+fn options_and_path<'a>(
+    words: &[&'a str],
+    valued: &[&str],
+) -> Option<(std::collections::BTreeMap<&'a str, &'a str>, &'a str)> {
+    let mut options = std::collections::BTreeMap::new();
+    let mut path = None;
+    let mut rest = words;
+    while let [word, others @ ..] = rest {
+        rest = others;
+        if word.starts_with('-') && *word != "-" {
+            let value = match rest {
+                [value, others @ ..] if valued.contains(word) => {
+                    rest = others;
+                    *value
+                }
+                _ => "",
+            };
+            if options.insert(*word, value).is_some() {
+                return None;
+            }
+        } else if path.replace(*word).is_some() {
+            return None;
+        }
+    }
+    Some((options, path.unwrap_or(".")))
+}
+
 /// The command named `name`, if there is one.
 fn command_named(name: &str) -> Option<&'static Command> {
     COMMANDS.iter().find(|command| command.name == name)
@@ -418,8 +488,12 @@ fn asked_or_misused(words: &[&str]) -> Option<ExitCode> {
     let (first, rest) = words.split_first()?;
     if *first == "help" {
         return Some(match rest {
-            [] | ["--help" | "-h"] => {
+            [] | ["--help" | "-h" | "help"] => {
                 println!("{}", usage_text());
+                ExitCode::SUCCESS
+            }
+            ["version"] => {
+                println!("{VERSION_USAGE}");
                 ExitCode::SUCCESS
             }
             [name] => match command_named(name) {
@@ -477,7 +551,7 @@ fn wrong_use(words: &[&str]) -> ExitCode {
     };
     if *first == "version" {
         if matches!(words, [_, "--help" | "-h"]) {
-            println!("usage:\n  fennec --version          show the version");
+            println!("{VERSION_USAGE}");
             return ExitCode::SUCCESS;
         }
         eprintln!("error: `fennec version` takes nothing after it");
@@ -497,7 +571,9 @@ fn wrong_use(words: &[&str]) -> ExitCode {
 
 /// A command there isn't, with the nearest one there is, as a misspelling would be.
 fn unknown_command(name: &str) -> ExitCode {
-    let names = COMMANDS.iter().map(|command| command.name).chain(["help", "version"]);
+    // Never the word itself: one that's a command has its own answer before this.
+    let names =
+        COMMANDS.iter().map(|command| command.name).chain(["help", "version"]).filter(|known| *known != name);
     let hint = nearest(name, names).map(|command| format!(": did you mean `{command}`?")).unwrap_or_default();
     eprintln!("error: `{name}` isn't a command{hint}");
     eprintln!("`fennec --help` lists them");
@@ -538,11 +614,6 @@ fn reference(check: bool) -> ExitCode {
     }
 }
 
-/// The path a command's last word names, or this folder when it names none.
-fn path_in<'a>(rest: &[&'a str]) -> &'a str {
-    rest.first().copied().unwrap_or(".")
-}
-
 fn on_big_stack(command: fn(&str) -> ExitCode, path: &str) -> ExitCode {
     let path = path.to_owned();
     big_stack(move || command(&path))
@@ -574,7 +645,9 @@ fn run(engine: run::Engine, path: &str, arguments: &[&str]) -> ExitCode {
 fn run_command(words: &[&str]) -> ExitCode {
     match words {
         [] => run(run::Engine::Native, ".", &[]),
-        ["--no-test", "--record", log, rest @ ..] => record(log, rest, run::Engine::Untested),
+        ["--no-test", "--record", log, rest @ ..] | ["--record", log, "--no-test", rest @ ..] => {
+            record(log, rest, run::Engine::Untested)
+        }
         ["--no-test"] => run(run::Engine::Untested, ".", &[]),
         ["--no-test", path, arguments @ ..] => run(run::Engine::Untested, path, arguments),
         ["--record", log, rest @ ..] => record(log, rest, run::Engine::Native),

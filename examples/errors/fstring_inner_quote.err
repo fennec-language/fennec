@@ -1,0 +1,7 @@
+error: a `"` can't go inside `{}` in a string
+ --> examples/errors/fstring_inner_quote.fen:3:21
+  |
+3 |     stdout.print(f"{", ".join(names)}")
+  |                     ^
+  |
+  = help: give the value a name before the string, and write the name in the `{}`

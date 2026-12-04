@@ -272,6 +272,11 @@ impl Parser {
             _ => false,
         };
         if !assignable {
+            if let (ExprKind::Tuple(items), None) = (&target.kind, op)
+                && let Some(inner) = items.iter().find(|item| matches!(item.kind, ExprKind::Tuple(_)))
+            {
+                return Err(nested_unpacking(items, inner));
+            }
             return Err(Diagnostic::new("this can't be assigned to", target.span));
         }
         let value = if op.is_none() { self.assigned()? } else { self.expr()? };
@@ -355,7 +360,7 @@ impl Parser {
     fn for_stmt(&mut self) -> Result<Stmt, Diagnostic> {
         let start = self.advance().span;
         let ref_first = self.eat_ref("a loop's name");
-        let mut names = vec![self.name("a loop variable")?];
+        let mut names = vec![self.loop_name(&[])?];
         let mut ref_second = false;
         while self.eat_p(Punct::Comma) {
             if ref_first {
@@ -367,7 +372,7 @@ impl Parser {
             if names.len() == 1 && self.eat_ref("a loop's name") {
                 ref_second = true;
             }
-            names.push(self.name("a loop variable")?);
+            names.push(self.loop_name(&names)?);
         }
         if !self.eat_kw(Kw::In) {
             return Err(self.unexpected("`in`"));
@@ -379,14 +384,41 @@ impl Parser {
 
     /// `name` or `a, b`, then `in`.
     pub(super) fn loop_names(&mut self) -> Result<Vec<String>, Diagnostic> {
-        let mut names = vec![self.name("a loop variable")?];
+        let mut names = vec![self.loop_name(&[])?];
         while self.eat_p(Punct::Comma) {
-            names.push(self.name("a loop variable")?);
+            names.push(self.loop_name(&names)?);
         }
         if !self.eat_kw(Kw::In) {
             return Err(self.unexpected("`in`"));
         }
         Ok(names)
+    }
+
+    /// A loop's name after the `before` it has, or, where `(` opens names of their own, as Python's
+    /// `for at, (name, count) in ...:`, how to unpack them one level at a time.
+    fn loop_name(&mut self, before: &[String]) -> Result<String, Diagnostic> {
+        if !self.at_p(Punct::LParen) {
+            return self.name("a loop variable");
+        }
+        let mut inner = Vec::new();
+        let mut ahead = 1;
+        while let Tok::Name(name) = self.peek_at(ahead) {
+            inner.push(name.clone());
+            match self.peek_at(ahead + 1) {
+                Tok::P(Punct::Comma) => ahead += 2,
+                _ => break,
+            }
+        }
+        let refused = Diagnostic::new("a loop unpacks one level at a time", self.span());
+        if inner.len() < 2 || self.peek_at(ahead + 1) != &Tok::P(Punct::RParen) {
+            return Err(refused.with_help("name the item, and unpack it on the first line inside the loop"));
+        }
+        let names: Vec<&str> = before.iter().map(String::as_str).chain(["pair"]).collect();
+        Err(refused.with_help(format!(
+            "name the item, as `for {} in ...:`, and unpack it on the first line inside: `{} = pair`",
+            names.join(", "),
+            inner.join(", ")
+        )))
     }
 
     /// `with game as ref current:`, or several at once: `with a as ref x, b as ref y:`, or
@@ -530,6 +562,30 @@ fn raise_help(raised: Option<&str>) -> String {
         None => format!(
             "Fennec has no exceptions: `fail {raised}()` returns an error, where `{raised}` is declared as `error {raised}:`"
         ),
+    }
+}
+
+/// `at, (name, count) = value`, Python's unpacking of a tuple inside a tuple: Fennec unpacks one
+/// level at a time, so the inner one is named and unpacked on a line of its own.
+fn nested_unpacking(items: &[Expr], inner: &Expr) -> Diagnostic {
+    let refused = Diagnostic::new("Fennec unpacks one level at a time", inner.span);
+    let name = |item: &Expr| match &item.kind {
+        ExprKind::Name(name) => Some(name.clone()),
+        _ => None,
+    };
+    let ExprKind::Tuple(held) = &inner.kind else { return refused };
+    let held: Option<Vec<String>> = held.iter().map(name).collect();
+    let outer: Option<Vec<String>> = items
+        .iter()
+        .map(|item| if std::ptr::eq(item, inner) { Some("pair".to_owned()) } else { name(item) })
+        .collect();
+    match (outer, held) {
+        (Some(outer), Some(held)) => refused.with_help(format!(
+            "name the inner part, as `{} = ...`, and unpack it on the next line: `{} = pair`",
+            outer.join(", "),
+            held.join(", ")
+        )),
+        _ => refused.with_help("name the inner part, and unpack it on the next line"),
     }
 }
 

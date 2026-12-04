@@ -1,0 +1,7 @@
+error: Fennec unpacks one level at a time
+ --> examples/errors/nested_unpacking.fen:2:9
+  |
+2 |     at, (product, units) = (0, ("a", 1))
+  |         ^^^^^^^^^^^^^^^^
+  |
+  = help: name the inner part, as `at, pair = ...`, and unpack it on the next line: `product, units = pair`

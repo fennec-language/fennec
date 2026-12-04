@@ -833,7 +833,17 @@ pub(super) fn interpolated(source: &str, offset: u32, what: &str, depth: usize) 
         )
         .with_help("put an expression inside, or write `{{` for a literal brace"));
     }
-    let mut parser = Parser::new(super::interpolated_tokens(source, offset)?);
+    // `{', '.join(names)}`: a string in `'`s is in `"`s in Fennec, which the `{}` can't hold.
+    let tokens = super::interpolated_tokens(source, offset).map_err(|problem| {
+        if problem.message == crate::lexer::DOUBLE_QUOTES {
+            let help =
+                format!("and a `\"` can't go inside `{{}}` in a string: {}", crate::lexer::NAMED_FIRST);
+            problem.with_help(help)
+        } else {
+            problem
+        }
+    })?;
+    let mut parser = Parser::new(tokens);
     parser.depth = depth;
     let expr = parser.expr()?;
     parser.eat(&Tok::Newline);

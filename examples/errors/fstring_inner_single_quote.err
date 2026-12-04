@@ -1,0 +1,7 @@
+error: a string is written in double quotes
+ --> examples/errors/fstring_inner_single_quote.fen:3:21
+  |
+3 |     stdout.print(f"{', '.join(names)}")
+  |                     ^^^^
+  |
+  = help: and a `"` can't go inside `{}` in a string: give the value a name before the string, and write the name in the `{}`

@@ -1,0 +1,7 @@
+error: a loop unpacks one level at a time
+ --> examples/errors/nested_loop_unpacking.fen:2:13
+  |
+2 |     for at, (product, units) in enumerate([("a", 1), ("b", 2)]):
+  |             ^
+  |
+  = help: name the item, as `for at, pair in ...:`, and unpack it on the first line inside: `product, units = pair`

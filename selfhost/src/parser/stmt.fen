@@ -237,6 +237,9 @@ extend Parser:
         if not starts_assignment(self.peek()): return .Expr(target)
         op = assignment_op(self.advance().tok)
         if not is_assignable(target, op is None):
+            if op is None:
+                nested = nested_unpacking(target)
+                if nested is not None: fail nested
             fail Diagnostic(message="this can't be assigned to", span=target.span)
         value = self.assigned()? if op is None else self.expr()?
         # Python's `a = b = 0`, which gives two names one value.
@@ -330,7 +333,7 @@ extend Parser:
     def for_stmt(ref self) -> Stmt fails Diagnostic:
         start = self.advance().span
         ref_first = self.eat_ref("a loop's name")
-        mut names = [self.name("a loop variable")?]
+        mut names = [self.loop_name(list[str]())?]
         mut ref_second = False
         while self.eat_punct(","):
             if ref_first:
@@ -341,7 +344,7 @@ extend Parser:
                 )
             if len(names) == 1 and self.eat_ref("a loop's name"):
                 ref_second = True
-            names.append(self.name("a loop variable")?)
+            names.append(self.loop_name(names)?)
         if not self.eat_keyword("in"): fail self.unexpected("`in`")
         is_mut = ref_first or ref_second
         iter, body = self.condition_and_block()?
@@ -349,11 +352,44 @@ extend Parser:
 
     ## `name` or `a, b`, then `in`.
     def loop_names(ref self) -> list[str] fails Diagnostic:
-        mut names = [self.name("a loop variable")?]
+        mut names = [self.loop_name(list[str]())?]
         while self.eat_punct(","):
-            names.append(self.name("a loop variable")?)
+            names.append(self.loop_name(names)?)
         if not self.eat_keyword("in"): fail self.unexpected("`in`")
         return names
+
+    ## A loop's name after the `before` it has, or, where `(` opens names of their own, as Python's
+    ## `for at, (name, count) in ...:`, how to unpack them one level at a time.
+    def loop_name(ref self, before: list[str]) -> str fails Diagnostic:
+        if not self.at_punct("("): return self.name("a loop variable")?
+        mut inner = list[str]()
+        mut ahead = 1
+        mut reading = True
+        while reading:
+            match self.peek_at(ahead):
+                case .Name(held):
+                    inner.append(held)
+                    if self.peek_at(ahead + 1) == .Punct(","):
+                        ahead += 2
+                    else:
+                        reading = False
+                case _:
+                    reading = False
+        if len(inner) < 2 or self.peek_at(ahead + 1) != .Punct(")"):
+            fail Diagnostic(
+                message="a loop unpacks one level at a time",
+                span=self.span(),
+                help="name the item, and unpack it on the first line inside the loop",
+            )
+        mut names = before
+        names.append("pair")
+        written = ", ".join(names)
+        unpacked = ", ".join(inner)
+        fail Diagnostic(
+            message="a loop unpacks one level at a time",
+            span=self.span(),
+            help=f"name the item, as `for {written} in ...:`, and unpack it on the first line inside: `{unpacked} = pair`",
+        )
 
     ## `with game as ref current:`, or several at once: `with a as ref x, b as ref y:`, or
     ## `with a, b as x, y:`, or one source's tuple split: `with conn.split() as reader, writer:`.
@@ -535,6 +571,49 @@ def starts_value(tok: Tok) -> bool:
             return False
 
 ## The name an expression is, if it's only a name.
+## The items of a tuple, when an expression is one.
+def tuple_items(expr: Expr) -> list[Expr]?:
+    match expr.kind:
+        case .Tuple(items):
+            return items
+        case _:
+            return None
+
+## `at, (name, count) = value`, Python's unpacking of a tuple inside a tuple: Fennec unpacks one
+## level at a time, so the inner one is named and unpacked on a line of its own.
+def nested_unpacking(target: Expr) -> Diagnostic?:
+    items = tuple_items(target) else return None
+    mut at = -1
+    for index, item in enumerate(items):
+        if at == -1 and tuple_items(item) is not None:
+            at = index
+    if at == -1: return None
+    inner = items[at]
+    message = "Fennec unpacks one level at a time"
+    general = Diagnostic(
+        message=message,
+        span=inner.span,
+        help="name the inner part, and unpack it on the next line",
+    )
+    mut outer = list[str]()
+    for index, item in enumerate(items):
+        if index == at:
+            outer.append("pair")
+        else:
+            name = expr_name(item) else return general
+            outer.append(name)
+    mut held = list[str]()
+    for item in tuple_items(inner) else list[Expr]():
+        name = expr_name(item) else return general
+        held.append(name)
+    written = ", ".join(outer)
+    unpacked = ", ".join(held)
+    return Diagnostic(
+        message=message,
+        span=inner.span,
+        help=f"name the inner part, as `{written} = ...`, and unpack it on the next line: `{unpacked} = pair`",
+    )
+
 def expr_name(expr: Expr) -> str?:
     match expr.kind:
         case .Name(name):

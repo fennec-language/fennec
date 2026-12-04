@@ -4,6 +4,7 @@
 ## `crates/syntax/src/parser/expr.rs`.
 
 from ast import Arg, BinOp, Case, CompKind, Expr, ExprKind, FStrPart, Field, FnDef, Generic, Import, Interface, Item, MatchArm, Module, Param, Pattern, Stmt, StmtKind, TestDef, TypeDef, TypeExpr, UnaryOp
+from lexer import named_first
 from parser import Parser, describe, interpolated_tokens, is_field_word, is_name
 from span import Diagnostic, Span
 from token import FPart, Tok, is_reserved
@@ -689,7 +690,15 @@ def interpolated(source: str, offset: int, what: str) -> Expr fails Diagnostic:
             span=Span(start=offset, end=offset + 1),
             help="put an expression inside, or write `{{` for a literal brace",
         )
-    mut parser = Parser.over(interpolated_tokens(source, offset)?)
+    # `{', '.join(names)}`: a string in `'`s is in `"`s in Fennec, which the `{}` can't hold.
+    tokens = interpolated_tokens(source, offset) except problem:
+        if problem.message != "a string is written in double quotes": fail problem
+        fail Diagnostic(
+            message=problem.message,
+            span=problem.span,
+            help=f"and a `\"` can't go inside `{{}}` in a string: {named_first()}",
+        )
+    mut parser = Parser.over(tokens)
     expr = parser.expr()?
     _ = parser.eat(.Newline)
     if not parser.at(.Eof): fail parser.unexpected("`}`")

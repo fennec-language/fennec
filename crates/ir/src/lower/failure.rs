@@ -297,12 +297,11 @@ impl Lowering<'_> {
     /// A value of type `from` read as `read`, the narrower type a check has shown it has.
     fn narrowed_as(&mut self, value: Operand, (from, read): (&Type, Type), span: Span) -> Lowered<Operand> {
         match (from, read) {
-            // A local given a function by name holds it as a closure.
-            (Type::Arrow(..), Type::Function(_)) => Ok(value),
-            // An optional a check has shown holds nothing is read as itself, not as the word
-            // `None`: given where a `T??` goes it's the `T?` inside, so its `None` is kept apart
-            // from the `T??`'s own (#2830). Where only `None` goes, `coerce` makes it that.
-            (Type::Optional(_), Type::None) => Ok(value),
+            // A local given a function by name holds it as a closure. An optional a check has
+            // shown holds nothing is read as itself, not as the word `None`: given where a `T??`
+            // goes it's the `T?` inside, so its `None` is kept apart from the `T??`'s own
+            // (#2830). Where only `None` goes, `coerce` makes it that.
+            (Type::Arrow(..), Type::Function(_)) | (Type::Optional(_), Type::None) => Ok(value),
             (Type::Optional(inner), read) if **inner == read => {
                 let dest = self.temporary(read);
                 self.emit(InstKind::GetSome { dest, value }, span);

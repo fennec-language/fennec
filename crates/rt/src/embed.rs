@@ -1035,6 +1035,11 @@ fn report_failure(crashed: Crashed) {
     let followed = crate::replay::divergence().is_none();
     if let Some(mut failure) = failure.filter(|_| followed) {
         write_kept_output();
+        // A test's task: its test's failure says why, as no one reads where this report goes.
+        if let Some(capture) = capture_given() {
+            let help = failure.help.as_deref().map_or_else(String::new, |help| format!("; {help}"));
+            capture.crashed(&format!("{}{help}", failure.message));
+        }
         failure.message = format!("a task crashed: {}", failure.message);
         // Where it happened, as `main`'s failure and a range's say it (#2045), then which task.
         let mut said =
@@ -1479,11 +1484,34 @@ thread_local! {
 }
 
 /// The capture what's started from here prints into: the test's own on the thread running it, or
-/// the one this task or range was given. `None` outside a test, and in `fennec test --real`.
+/// the one this task or range was given. `None` outside a test.
 pub(in crate::embed) fn capture_here() -> Option<std::sync::Arc<crate::fakes::Capture>> {
-    CAPTURE.with_borrow(Option::clone).or_else(|| {
-        with(|state| state.world().filter(|world| !world.real()).map(crate::fakes::TestWorld::capture))
-    })
+    CAPTURE
+        .with_borrow(Option::clone)
+        .or_else(|| with(|state| state.world().map(crate::fakes::TestWorld::capture)))
+}
+
+/// Why a task or range a test started can't use `capability`: the test's fakes are on its own
+/// thread, so on this one the call would reach the real disk, clock or network, which a test
+/// mustn't. `None` for printing, outside a test's task, and in `fennec test --real`, whose tasks
+/// use the real ones as the test does.
+pub(in crate::embed) fn refused_in_a_tests_task(capability: Capability, at: Span) -> Option<Diagnostic> {
+    if matches!(capability, Capability::Stdout | Capability::Stderr) {
+        return None;
+    }
+    let capture = capture_given()?;
+    if capture.is_real() || with(|state| state.world().is_some()) {
+        return None;
+    }
+    Some(
+        Diagnostic::new(
+            format!(
+                "a test's tasks can't use `{capability:?}` yet: the test's fakes don't reach them, so it would be the real one"
+            ),
+            at,
+        )
+        .with_help("give the task what it needs over a channel, or run the test with `fennec test --real`"),
+    )
 }
 
 /// Makes `capture` the one what runs here prints into, giving back the one before.
@@ -1539,12 +1567,14 @@ fn capture_given() -> Option<std::sync::Arc<crate::fakes::Capture>> {
     CAPTURE.with_borrow(Option::clone)
 }
 
-/// Writes what `parallel`'s ranges printed on workers, on this thread.
+/// Writes what `parallel`'s ranges printed on workers, on this thread. In a test, the ranges kept
+/// it in the test's capture as they printed it, so it goes straight out, and only in `fennec test
+/// --real`: a test with fakes hands over nothing.
 fn print_handed_over(printed: &[u8]) {
     if printed.is_empty() {
         return;
     }
-    printing(|state: &mut State| io::write(state, &String::from_utf8_lossy(printed)));
+    printing(|state: &mut State| io::write_out(state, &String::from_utf8_lossy(printed)));
 }
 
 /// `attempt`, for a print: once the runtime's state is free again, what printed waits if its
@@ -1571,10 +1601,17 @@ pub mod io {
             }
         } else if let Some(capture) = super::capture_given() {
             // A task or range a test started, on a thread of its own: what it prints is the test's,
-            // each line whole.
+            // each line whole, and in `fennec test --real` it goes out too.
             super::capture_lines(&capture, text);
-            return Ok(());
+            if !capture.is_real() {
+                return Ok(());
+            }
         }
+        write_out(state, text)
+    }
+
+    /// Writes `text` to standard output, as a program's output, held and going out in pieces.
+    pub(super) fn write_out(state: &mut State, text: &str) -> Result<(), Diagnostic> {
         state
             .output
             .write_all(text.as_bytes())

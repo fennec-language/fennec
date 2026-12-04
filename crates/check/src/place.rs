@@ -290,13 +290,15 @@ impl FnCx<'_> {
     /// `(int) -> str?` goes, is made to give back what that says, so the name holds that type:
     /// what it holds can't be read back as the narrower function. An optional of an optional,
     /// `int??`, given an `int?` that might be `None` holds an `int??` (#2465): read as the `int?`
-    /// it was given, the `None` inside would be the `None` of the name itself. A collection holds
+    /// it was given, the `None` inside would be the `None` of the name itself. So does one given
+    /// a `None`, which may be an `int?` a check has shown holds nothing: the `None` inside, not
+    /// the word `None` (#2830). A collection holds
     /// the items its declared type says, as `list[list[int]?]` given a comprehension making
     /// `list[list[int]]`: narrower items would refuse the `None` it can still be given.
     fn held_as(&mut self, declared: &Type, ty: Type) -> Type {
         if let Type::Optional(inner) = self.checker.settled(declared)
             && self.checker.settled(&inner).maybe_none()
-            && matches!(self.checker.settled(&ty), Type::Optional(_))
+            && matches!(self.checker.settled(&ty), Type::Optional(_) | Type::None)
         {
             return declared.clone();
         }
@@ -327,7 +329,14 @@ impl FnCx<'_> {
         if self.changes_constant(name, span) {
             return;
         }
-        if !declare_mut && self.origin(name) == Some(Origin::Locked) {
+        // A lock's own handle, as a lowered `lock` names one, can't name anything else. A name a
+        // written `lock ... as ref` gives takes `=` and `+=` as a `ref` parameter does, changing
+        // what the lock holds, so a `shared int` can be counted; one locked to read isn't `ref`.
+        let handle = self.lookup(name).is_some_and(|(held, _)| {
+            let held = self.checker.settled(&held);
+            self.checker.program.takes_lock(&held)
+        });
+        if !declare_mut && handle && self.origin(name) == Some(Origin::Locked) {
             self.error(
                 Diagnostic::new(
                     format!("`{name}` names what this `lock` holds, so it can't name anything else"),

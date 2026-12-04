@@ -297,13 +297,12 @@ fn bytes_method(name: &str) -> Option<Method> {
 /// The named arguments a method written in Rust takes, past its plain ones, like `sort`'s `key`.
 pub(crate) fn named_arguments(ty: &Type, name: &str) -> &'static [&'static str] {
     match ty.type_name() {
-        _ if name == "sort" => &["key"],
+        _ if name == "sort" => &["key", "reverse"],
         Some("Net") if name == "_connect" => &["timeout", "tls"],
         Some("Net") if name == "_listen" => &["tls"],
         // `crlf=True` takes a line as ending only at `\r\n`, as HTTP and SMTP do.
         Some("Connection") if name == "read_line" => &["crlf", "timeout"],
         Some(owner) if waits_on_network(owner, name) => &["timeout"],
-        Some("Net") if name == "_udp" => &["port"],
         // `durable=False` puts a whole file in its path's place without waiting for the disk.
         Some("Fs") if matches!(name, "write_text" | "write_bytes") => &["durable"],
         Some("Process") if name == "run" => &["cwd", "env", "input", "most_output", "timeout"],
@@ -655,7 +654,7 @@ impl FnCx<'_> {
                     }
                 }
                 Some("tls") if named.contains(&"tls") => self.tls_option(name, &ty, arg.value.span),
-                Some(option @ ("crlf" | "durable")) if named.contains(&option) => {
+                Some(option @ ("crlf" | "durable" | "reverse")) if named.contains(&option) => {
                     if !self.checker.fits(&Type::Bool, &ty) {
                         self.error(mismatch(&format!("`{option}`"), &Type::Bool, &ty, arg.value.span));
                     }
@@ -743,7 +742,8 @@ impl FnCx<'_> {
             .map_or(Type::Unknown, |arg| self.peek_type(&arg.value));
         let item = peek_item(&first);
         let named: &[&str] = match (name, stdlib::function(name)) {
-            ("min" | "max" | "sorted", _) => &["key"],
+            ("min" | "max", _) => &["key"],
+            ("sorted", _) => &["key", "reverse"],
             ("sum", _) => &["start"],
             (_, Some((_, function))) => function.named,
             _ => &[],
@@ -804,9 +804,25 @@ impl FnCx<'_> {
         sized.map_or_else(Vec::new, |ty| vec![ty; plain.len()])
     }
 
-    /// A number written out, or one negated, given to `u8(...)` and the like, which has to fit.
+    /// A number written out, or one negated, given to `u8(...)`, `f32(...)` and the like, which has
+    /// to fit.
     fn literal_fits(&mut self, num: crate::types::Num, value: &Expr) {
         use fennec_syntax::{ExprKind, UnaryOp};
+        // `f32(1e39)`: a float written out past an `f32`'s largest, which would stop the program.
+        let float = match &value.kind {
+            ExprKind::Float(x) => Some(*x),
+            ExprKind::Unary { op: UnaryOp::Neg, expr } if let ExprKind::Float(x) = expr.kind => Some(-x),
+            _ => None,
+        };
+        if num.is_float() {
+            if let Some(written) = float.filter(|x| crate::types::past_f32(*x)) {
+                let message = format!("{written:e} doesn't fit in f32");
+                let help =
+                    "an f32 holds -3.4028235e+38 to 3.4028235e+38: write one in that range, or use `float`";
+                self.error(Diagnostic::new(message, value.span).with_help(help));
+            }
+            return;
+        }
         let written = match &value.kind {
             ExprKind::Int(n) => i128::from(*n),
             ExprKind::Unary { op: UnaryOp::Neg, expr } if let ExprKind::Int(n) = expr.kind => -i128::from(n),

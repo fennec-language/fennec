@@ -154,6 +154,17 @@ pub(crate) fn unhandled_result(span: Span) -> Diagnostic {
     )
 }
 
+/// What can fail given where a plain value goes, as an argument: said with where it goes, and
+/// that an `except` on the call it's given to handles only that call's own failure, as
+/// `json.loads[Item](body.decode()) except why:` doesn't handle `decode`'s.
+fn unhandled_given(what: &str, expected: &Type, span: Span) -> Diagnostic {
+    let message =
+        format!("{what} should be {}, but this can fail, and nothing handles that here", a(expected));
+    Diagnostic::new(message, span).with_help(
+        "write `?` after it to pass the failure up, from a function that says `fails`, or give it a line of its own with `except`: an `except` after the call it's given to handles only that call's own failure",
+    )
+}
+
 /// A method called on what can fail, as `parse("12").upper()`: said with the call and what it
 /// fails with.
 pub(crate) fn result_used(called: &fennec_syntax::Expr, ty: &Type) -> Diagnostic {
@@ -366,7 +377,7 @@ pub(crate) fn mismatch(what: &str, expected: &Type, actual: &Type, span: Span) -
         return might_be_none(span);
     }
     if matches!(actual, Type::Result(..)) && !matches!(expected, Type::Result(..)) {
-        return unhandled_result(span);
+        return unhandled_given(what, expected, span);
     }
     let diagnostic =
         Diagnostic::new(format!("{what} should be {}, but this is {}", a(expected), a(actual)), span);

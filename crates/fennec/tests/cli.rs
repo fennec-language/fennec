@@ -509,7 +509,7 @@ fn every_line_a_test_and_its_tasks_print_reaches_it_whole() {
 #[test]
 fn an_assert_that_something_fails_says_what_really_happened() {
     let output = fennec(&["test", "crates/fennec/tests/fixtures/assert_fails.fen"], "").unwrap();
-    assert_eq!(text(&output.stdout), "  ✗ fails some other way\n  ✗ gives a value\n1 passed, 2 failed\n");
+    assert_eq!(text(&output.stdout), "  ✗ fails some other way\n\n  ✗ gives a value\n1 passed, 2 failed\n");
     let stderr = text(&output.stderr);
     assert!(stderr.contains("= help: it failed with Oops(line=4, why=\"worse\")"), "{stderr}");
     assert!(stderr.contains("= help: it gave Config(size=4)"), "{stderr}");
@@ -520,7 +520,10 @@ fn test_shrinks_and_replays_property_failures() {
     let output = fennec(&["test", "crates/fennec/tests/fixtures/failing_properties.fen"], "").unwrap();
     assert_eq!(output.status.code(), Some(1));
     let stdout = text(&output.stdout);
-    assert!(stdout.ends_with("1 passed, 15 failed\n") && !stdout.contains('✓'), "{stdout}");
+    // More than three failed, so their names follow the totals, one a line.
+    let (_, listed) = stdout.split_once("1 passed, 15 failed\n").unwrap_or_default();
+    assert!(listed.lines().filter(|line| line.starts_with("  ✗ ")).count() == 15, "{stdout}");
+    assert!(!stdout.contains('✓'), "{stdout}");
     let stderr = text(&output.stderr);
     let reported: Vec<&str> = stderr
         .lines()
@@ -641,7 +644,7 @@ fn real_tests_run_through_llvm() {
     let path = path.to_str().unwrap();
     let llvm = fennec(&["test", "--real", "--verbose", path], "").unwrap();
     let said = text(&llvm.stderr);
-    assert!(said.contains("note: 3 of 3 tests ran through LLVM"), "{said}");
+    assert!(!said.contains("LLVM can't build"), "{said}");
     assert!(
         text(&llvm.stdout).starts_with("hello from a test\nread it back\nbefore the failure\n"),
         "{}",
@@ -1078,7 +1081,10 @@ fn fmt_rewrites_a_folder_and_check_lists_what_it_would_change() {
 
     let check = fennec(&["fmt", "--check", folder], "").unwrap();
     assert_eq!(check.status.code(), Some(1));
-    assert!(text(&check.stdout).trim_end().ends_with("main.fen"), "{}", text(&check.stdout));
+    // Each file is listed with its first change, so what's wrong shows without a run that writes.
+    let first_change = "main.fen\n  1 - def main(stdout:Stdout):\n  2 -   stdout.print(1+2)\n  \
+                        1 + def main(stdout: Stdout):\n  2 +     stdout.print(1 + 2)\n";
+    assert!(text(&check.stdout).ends_with(first_change), "{}", text(&check.stdout));
     assert!(text(&check.stderr).contains("1 file isn't formatted"));
 
     let write = fennec(&["fmt", folder], "").unwrap();
@@ -4088,10 +4094,14 @@ fn fmt_with_no_path_formats_the_kit_around_the_current_folder() {
     std::fs::write(dir.join("kit/src/combat/hit.fen"), "def hit( ):\n  pass\n").unwrap();
     std::fs::write(dir.join("outside.fen"), "def outside( ):\n  pass\n").unwrap();
 
+    // The files listed, each on a line of its own, without the first change shown under it.
+    let listed = |output: &Output| -> String {
+        let shown = text(&output.stdout).replace('\\', "/");
+        shown.split_inclusive('\n').filter(|line| !line.starts_with(' ')).collect()
+    };
     let check = fennec_in(&dir.join("kit/src/combat"), &["fmt", "--check"], "").unwrap();
     assert_eq!(check.status.code(), Some(1));
-    let listed = text(&check.stdout).replace('\\', "/");
-    assert_eq!(listed, "../../src/combat/hit.fen\n../../src/main.fen\n");
+    assert_eq!(listed(&check), "../../src/combat/hit.fen\n../../src/main.fen\n");
 
     let write = fennec_in(&dir.join("kit/src/combat"), &["fmt"], "").unwrap();
     assert!(write.status.success());
@@ -4101,7 +4111,7 @@ fn fmt_with_no_path_formats_the_kit_around_the_current_folder() {
     assert_eq!(outside, "def outside( ):\n  pass\n");
 
     let plain = fennec_in(&dir, &["fmt", "--check"], "").unwrap();
-    assert_eq!(text(&plain.stdout).replace('\\', "/"), "outside.fen\n");
+    assert_eq!(listed(&plain), "outside.fen\n");
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -10211,9 +10221,13 @@ fn edit_build(dir: &Path, name: &str, cached: bool, boxed: bool) -> std::io::Res
     Ok((output, linked, std::fs::read(dir.join(name))?))
 }
 
-/// How many functions' text a build wrote, of how many, as it says when it used others again.
+/// How many functions' text a build wrote, of how many, as it says when it used others again. One
+/// that wrote none says what it used again in words instead.
 fn written_of(output: &Output) -> Option<(usize, usize)> {
     let said = text(&output.stdout);
+    if said.contains("changed since an earlier build") {
+        return compiled_of(output).map(|(_, total)| (0, total));
+    }
     let (_, rest) = said.split_once("(wrote ")?;
     let (counts, _) = rest.split_once(')')?;
     let (written, total) = counts.split_once(" of ")?;

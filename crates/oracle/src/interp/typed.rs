@@ -215,11 +215,12 @@ pub(crate) fn held_in(value: Value, given: Option<usize>, wanted: usize) -> Valu
     (given..wanted).fold(value, |value, _| Value::Some(Box::new(value)))
 }
 
-/// How many levels of optional a type is written as, with no type parameter filled in: 2 for
-/// `int??`, and 1 for `T?`, whatever `T` stands for.
-pub(crate) fn levels_spelled(written: &TypeExpr) -> usize {
+/// How many levels of optional a written type is, with what each type parameter in `bound` stands
+/// for counted: `T?` is 2 for a `T` that's an `int?`.
+pub(crate) fn levels_bound(written: &TypeExpr, bound: &[(&str, &Type)]) -> usize {
     let within = match (written.name.as_str(), written.args.as_slice()) {
-        (fennec_syntax::OPTIONAL, [held]) => 1 + levels_spelled(held),
+        (fennec_syntax::OPTIONAL, [held]) => 1 + levels_bound(held, bound),
+        (name, []) => bound.iter().find(|(param, _)| *param == name).map_or(0, |(_, ty)| levels(ty)),
         _ => 0,
     };
     within + usize::from(written.optional)

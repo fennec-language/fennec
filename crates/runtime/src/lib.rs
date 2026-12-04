@@ -346,7 +346,7 @@ export! {
     fennec_no_match(a0: i64, a1: i64, a2: i64) => eval::no_match(a0, a1, a2);
     fennec_lock_note(a0: u64) -> i64 => threads::lock_note(a0);
     fennec_lock_forget(a0: u64) => threads::lock_forget(a0);
-    fennec_launch(a0: serve::TaskBody, a1: i64) -> i64 => serve::launch(a0, a1);
+    fennec_launch(a0: serve::TaskBody, a1: i64, a2: i64, a3: i64) -> i64 => serve::launch(a0, a1, a2, a3);
     fennec_channel_new(a0: i64) -> i64 => channels::channel_new(a0);
     fennec_channel_new_every(a0: i64) -> i64 => channels::channel_new_every(a0);
     fennec_channel_listen(a0: i64, a1: i64) -> i64 => channels::channel_listen(a0, a1);

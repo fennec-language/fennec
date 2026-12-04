@@ -229,7 +229,33 @@ fn named(known: &Known<'_>, name: &str, path: &str) -> Vec<Shape> {
         }
     }
     shapes.truncate(1);
+    if shapes.is_empty() {
+        shapes = builtin(name);
+    }
     shapes
+}
+
+/// A builtin function's signatures, one for each way it's called, from the checker's table: none
+/// is declared in a file.
+fn builtin(name: &str) -> Vec<Shape> {
+    let Some(builtin) = fennec_check::builtin(name).filter(|builtin| builtin.offered) else {
+        return Vec::new();
+    };
+    let doc = Some(builtin.doc.to_owned());
+    builtin
+        .forms
+        .iter()
+        .map(|(params, gives)| {
+            let params = params
+                .iter()
+                .map(|written| {
+                    let name = written.split([':', '=']).next().unwrap_or(written).trim();
+                    (name.to_owned(), (*written).to_owned())
+                })
+                .collect();
+            Shape::new(name, params, &format!(" -> {gives}"), doc.clone())
+        })
+        .collect()
 }
 
 /// What a method called on the object ending at `at` can be.
@@ -321,11 +347,13 @@ pub(crate) fn help(program: &Path, file: &Path, text: &str, offset: usize, mut o
             at.map(|at| method(&known, at, name)).unwrap_or_default()
         }
     };
-    let Some(first) = shapes.first() else { return Json::Null };
+    // Of a builtin's several ways to be called, as `range`'s, the first that takes this many.
+    let chosen = shapes.iter().position(|shape| shape.names.len() > call.commas).unwrap_or(0);
+    let Some(first) = shapes.get(chosen) else { return Json::Null };
     let parameter = active(text, offset, &call, first);
     Json::object([
         ("signatures", Json::Array(shapes.iter().map(Shape::protocol).collect())),
-        ("activeSignature", Json::number(0)),
+        ("activeSignature", Json::number(chosen)),
         ("activeParameter", Json::number(parameter)),
     ])
 }

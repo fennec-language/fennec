@@ -11,6 +11,7 @@ use fennec_syntax::{Diagnostic, FnDef, Generic, Span, TypeExpr};
 
 use crate::function::FnCx;
 use crate::infer::Hole;
+use crate::messages::SHARED_COMPARED_FIX;
 use crate::types::{Type, a};
 use crate::{ParamType, Signature};
 
@@ -119,6 +120,16 @@ impl FnCx<'_> {
                     format!("write `{name}: {bound}` where `{name}` is declared"),
                 ))
             };
+        }
+        // A `shared` value is never compared: `list.index`, `remove(item)` and `count` and a
+        // generic's `==` on one would read what it holds outside the lock that makes it true.
+        if bound == "Eq" && self.checker.shows_shared(&self.checker.settled(ty), &mut Vec::new()) {
+            let what = if self.checker.program.is_shared(ty) {
+                "a `shared` value can't be compared".to_owned()
+            } else {
+                format!("{} holds a `shared` value, which can't be compared", show(ty))
+            };
+            return Err((what, SHARED_COMPARED_FIX.to_owned()));
         }
         let fits = match bound {
             "Eq" | "Format" => !matches!(ty, Type::Function(_) | Type::Arrow(..)),

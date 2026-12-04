@@ -127,3 +127,27 @@ fn formats_a_big_program_in_time_in_proportion() {
         lines(&small)
     );
 }
+
+/// A table of `count` values written on one line, as generated game data is: what the big
+/// program, made of the examples' short lines, never has.
+fn long_list(count: usize) -> String {
+    let values: Vec<String> = (0..count).map(|value| (value % 1000).to_string()).collect();
+    format!("TABLE = [{}]\n", values.join(", "))
+}
+
+/// One very long line formats in time in proportion too: a list of 100,000 values takes about
+/// four times what 25,000 take, where work that grows with the square would take sixteen (#3003).
+/// The other timing test's lines are short, so nothing held one long line to it. Run by the
+/// nightly Proofs run, in release, as that one is.
+#[test]
+#[ignore = "timing: the nightly Proofs run runs it"]
+fn formats_a_long_list_in_time_in_proportion() {
+    let (small, big) = (long_list(25_000), long_list(100_000));
+    assert!(fennec_fmt::format(&big).unwrap().lines().count() > 1_000, "it's broken across lines");
+    let (small_took, big_took) = (quickest(&small), quickest(&big));
+    let times = big_took.as_secs_f64() / small_took.as_secs_f64().max(1e-6);
+    assert!(
+        times < 4.0 * 2.0,
+        "100,000 values took {big_took:?} and 25,000 took {small_took:?}: {times:.1} times as long for 4 times the values"
+    );
+}

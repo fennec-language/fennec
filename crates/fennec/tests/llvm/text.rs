@@ -452,10 +452,9 @@ def main(stdout: Stdout):
         stdout.print(reader.read(), reader.at, reader.seen)
 "#;
     // Whether a read moves past a write is the optimizer's choice, so with it, too.
-    for (name, how) in [
-        ("lengths_beside_fields", &["--llvm"][..]),
-        ("lengths_beside_fields_release", &["--llvm", "--release"][..]),
-    ] {
+    for (name, how) in
+        [("lengths_beside_fields", &[][..]), ("lengths_beside_fields_release", &["--release"][..])]
+    {
         let (ours, wanted) = both_built(name, source, how)?;
         assert_eq!(ours, wanted);
     }
@@ -931,13 +930,55 @@ fn own_text_inside_other_values_is_written_by_native_code() -> std::io::Result<(
     std::fs::write(&program, OWN_TEXT_INSIDE)?;
     let executable = dir.join("program");
     let path = |file: &Path| file.display().to_string();
-    let built = fennec(&["build", "--llvm", &path(&program), "-o", &path(&executable)], &dir)?;
+    let built = fennec(&["build", &path(&program), "-o", &path(&executable)], &dir)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let ran = Command::new(&executable).output_within()?;
     let pinned_outcome = pinned_outcome_of(&program, "own_text_inside")?;
     std::fs::remove_dir_all(&dir)?;
     assert_eq!(apart_from(&dir, outcome(&ran)), pinned_outcome);
     Ok(())
+}
+
+/// A capability shows as its type, `<Stdout>`, and a generator as its own, `<Iterator[int]>`:
+/// printed, in an f-string, and as a union's member, an optional's or a field. Native code refused
+/// each but a generator printed alone.
+#[test]
+fn a_capability_and_a_generator_show_as_their_types() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    prints_in_both_builds(
+        "shown_types",
+        r#"def count() -> Iterator[int]:
+    yield 1
+
+struct Holder:
+    out: Stdout
+    size: int
+
+def pick(flag: bool, stdout: Stdout) -> int | Stdout:
+    if flag:
+        return 3
+    return stdout
+
+def maybe(flag: bool, stdout: Stdout) -> Stdout?:
+    if flag:
+        return stdout
+    return None
+
+def either(flag: bool) -> int | Iterator[int]:
+    if flag:
+        return 2
+    return count()
+
+def main(stdout: Stdout):
+    stdout.print(stdout, f"{stdout}", f"{count()}")
+    stdout.print(pick(False, stdout), pick(True, stdout), maybe(True, stdout), maybe(False, stdout))
+    stdout.print(either(False), f"{either(False)}", either(True), f"{pick(False, stdout)}")
+    stdout.print(Holder(out=stdout, size=2), [pick(False, stdout)])
+"#,
+        "<Stdout> <Stdout> <Iterator[int]>\n<Stdout> 3 <Stdout> None\n<Iterator[int]> <Iterator[int]> 2 <Stdout>\nHolder(out=<Stdout>, size=2) [<Stdout>]\n",
+    )
 }
 
 /// A value whose field writes its own text prints the same alone as inside a union or a list:
@@ -979,7 +1020,7 @@ def main(stdout: Stdout):
     std::fs::write(&program, source)?;
     let executable = dir.join("program");
     let path = |file: &Path| file.display().to_string();
-    for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
+    for how in [&[][..], &["--release"][..]] {
         let args: Vec<&str> = ["build"].into_iter().chain(how.iter().copied()).collect();
         let built = fennec(&[&args[..], &[&path(&program), "-o", &path(&executable)]].concat(), &dir)?;
         assert!(built.status.success(), "{how:?}: {}", String::from_utf8_lossy(&built.stderr));
@@ -1068,7 +1109,7 @@ fn values_read_from_their_blocks_show_as_pinned() -> std::io::Result<()> {
     std::fs::write(&program, SHOWN_VALUES)?;
     let executable = dir.join("program");
     let path = |file: &Path| file.display().to_string();
-    let built = fennec(&["build", "--llvm", &path(&program), "-o", &path(&executable)], &dir)?;
+    let built = fennec(&["build", &path(&program), "-o", &path(&executable)], &dir)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let ran = Command::new(&executable).output_within()?;
     let pinned_outcome = pinned_outcome_of(&program, "shown_values")?;
@@ -1192,7 +1233,7 @@ fn a_built_program_prints_what_it_should() -> std::io::Result<()> {
     let path = |file: &Path| file.display().to_string();
     let compile = |source: &Path, output: &Path| {
         crate::executables::fennec_command()
-            .args(["build", "--llvm", &path(source), "-o", &path(output)])
+            .args(["build", &path(source), "-o", &path(output)])
             .env("FENNEC_HOME", &dir)
             .output_before(FENNEC_DEADLINE)
     };
@@ -1272,7 +1313,7 @@ fn text_added_to_itself_grows_where_it_is() -> std::io::Result<()> {
     let dir = folder("text_grown")?;
     std::fs::write(dir.join("text_grown.fen"), TEXT_GROWN)?;
     std::fs::write(dir.join("text_chained.fen"), TEXT_CHAINED)?;
-    for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
+    for how in [&[][..], &["--release"][..]] {
         let (printed, counts) = printed_and_counts(&dir, "text_grown", how)?;
         assert_eq!(printed, TEXT_GROWN_PRINTS, "{how:?}");
         assert!(
@@ -1302,7 +1343,7 @@ fn a_field_grown_by_a_calls_text_grows_where_it_is() -> std::io::Result<()> {
     }
     let dir = folder("field_grown_by_call")?;
     std::fs::write(dir.join("field_grown_by_call.fen"), FIELD_GROWN_BY_CALL)?;
-    for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
+    for how in [&[][..], &["--release"][..]] {
         let (printed, counts) = printed_and_counts(&dir, "field_grown_by_call", how)?;
         assert_eq!(printed, "7000\na? <5:1><6:2>\n", "{how:?}");
         assert!(
@@ -1475,7 +1516,7 @@ fn text_grown_past_its_room_takes_no_box() -> std::io::Result<()> {
     }
     let dir = folder("text_grown_past_room")?;
     std::fs::write(dir.join("text_grown_past_room.fen"), TEXT_GROWN_PAST_ROOM)?;
-    for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
+    for how in [&[][..], &["--release"][..]] {
         let (printed, counts) = printed_and_counts(&dir, "text_grown_past_room", how)?;
         assert_eq!(printed, TEXT_GROWN_PAST_ROOM_PRINT, "{how:?}");
         assert!(count(&counts, "allocations") < Some(30) && counts.ends_with(" live 0"), "{how:?}: {counts}");
@@ -1585,7 +1626,7 @@ fn native_blocks_hold_strings() -> std::io::Result<()> {
     if !ready() {
         return Ok(());
     }
-    for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
+    for how in [&[][..], &["--release"][..]] {
         let (out, err, code) = both_built_unpinned("native_strings", NAMED_TREES, how)?;
         assert_eq!((out.as_str(), code), ("118916 273\n", Some(0)), "{how:?}: {err}");
     }

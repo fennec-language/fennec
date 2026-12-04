@@ -485,6 +485,28 @@ fn max_and_min_order_lists_as_less_than_does() -> std::io::Result<()> {
     Ok(())
 }
 
+/// `max` and `min` of bytes, several given and a list of them, order them as `<` does, byte by
+/// byte and then by length. Each checked, and stopped the build: "it calls `max` on a Bytes,
+/// which the compiler can't build yet".
+#[test]
+fn max_and_min_order_bytes_as_less_than_does() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let (name, source) = (
+        "max_min_of_bytes",
+        r#"def main(stdout: Stdout):
+    stdout.print(max("ab".encode(), "cd".encode()), min("ab".encode(), "a".encode()))
+    parts = ["z".encode(), "ab".encode(), "b".encode()]
+    stdout.print(max(parts), min(parts))
+"#,
+    );
+    let wanted = "bytes([99, 100]) bytes([97])\nbytes([122]) bytes([97, 98])\n";
+    prints_in_both_builds(name, source, wanted)?;
+    assert!(counts_of(name, source)?.ends_with(" live 0"), "{name}");
+    Ok(())
+}
+
 /// Shifts, `~`, sorting a list where it is, a `match` on a bool and `random_choice`.
 #[test]
 fn bits_sorts_and_choices_match_what_was_pinned() -> std::io::Result<()> {

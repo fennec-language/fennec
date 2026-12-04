@@ -995,6 +995,8 @@ impl Emit<'_, '_, '_> {
             // Lists order as `<` orders them: by their first items that differ, then their
             // lengths, a list of lists the same way all the way down.
             Kind::List(item) => self.lists_in_order(op, *item, (score, best), span),
+            // Bytes order as `<` orders them.
+            Kind::Bytes => self.bytes_binary(op, (score, best)),
             other => Err(format!("it calls `{name}` on a {other}, which the compiler can't build yet")),
         }
     }

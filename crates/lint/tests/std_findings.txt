@@ -77,7 +77,7 @@ math.fen: [short-name] `a6` is too short to say what it is: a name of one or two
 math.fen: [short-name] `a6` is too short to say what it is: a name of one or two letters is one of `i`, `j`, `k`, `n`, `x`, `y`, `z`, `w`, `dt`, `dx`, `dy`, `dz`, `vx`, `vy`, `vz`, `id`, `db`, `tx` and `ch`, or a two-letter word like `to`, so write a word
 math.fen: [short-name] `a7` is too short to say what it is: a name of one or two letters is one of `i`, `j`, `k`, `n`, `x`, `y`, `z`, `w`, `dt`, `dx`, `dy`, `dz`, `vx`, `vy`, `vz`, `id`, `db`, `tx` and `ch`, or a two-letter word like `to`, so write a word
 math.fen: [short-name] `a7` is too short to say what it is: a name of one or two letters is one of `i`, `j`, `k`, `n`, `x`, `y`, `z`, `w`, `dt`, `dx`, `dy`, `dz`, `vx`, `vy`, `vz`, `id`, `db`, `tx` and `ch`, or a two-letter word like `to`, so write a word
-net.fen: [long-function] `read_request` is 94 lines, and a function can be 80
+net.fen: [long-function] `read_request` is 90 lines, and a function can be 80
 net.fen: [missing-doc] the exported method `flush` has no doc comment
 net.fen: [missing-doc] the exported method `lines` has no doc comment
 net.fen: [missing-doc] the exported method `read_chunk` has no doc comment

@@ -115,7 +115,8 @@ impl Emit<'_, '_, '_> {
             self.release_inline(&item, &at);
         }
         self.store_field(&item, &value, &at, "");
-        if !put_back {
+        // A value made for this already has its owner here (#2833).
+        if !put_back && !fresh {
             self.retain_inline(&item, &at);
         }
         Ok(())

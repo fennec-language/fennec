@@ -1155,6 +1155,9 @@ impl Interp {
                 state.listeners.retain(|_, listener| listener.channel != *number);
                 Ok(Value::Unit)
             }
+            // What lets a listener go when its last copy goes: the evaluator doesn't free values, so
+            // its listeners are kept to the end, as every one was before it was let go.
+            ("keep_listener", [_, Value::Int(_)]) => Ok(Value::Unit),
             _ => unsupported(format!("std.intrinsics.channel_{name}")),
         }
     }

@@ -1362,7 +1362,7 @@ pub fn boxed_types(
 /// Whether native code holds a field of this type itself, rather than as a runtime value.
 fn natively_held(ty: &Type, defined: &BTreeMap<&str, &Written>, boxed: &BTreeSet<String>) -> bool {
     let keyed = |key: &Type| match key {
-        Type::Int | Type::Sized(_) | Type::Float | Type::Str => true,
+        Type::Int | Type::Sized(_) | Type::Float | Type::Bool | Type::Str => true,
         Type::Named(name) => defined.contains_key(name.as_str()) && !boxed.contains(name),
         _ => false,
     };
@@ -1568,6 +1568,8 @@ fn sized_word(num: fennec_check::Num) -> Word {
 fn key_word(layouts: &Layouts, key: &Type) -> Option<Word> {
     match key {
         Type::Int => Some(Word::Int),
+        // A bool is a key as its word, 0 or 1, and is shown as `True` or `False`.
+        Type::Bool => Some(Word::Bool),
         // A sized number is a key as an int is, but a `u64` and an `f32`, which have words of their
         // own, as they're shown differently.
         Type::Sized(num) => Some(sized_word(*num)),

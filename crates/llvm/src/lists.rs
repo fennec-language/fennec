@@ -1269,7 +1269,7 @@ impl Emit<'_, '_, '_> {
 
     /// The fields of a plain struct, with where they are and how they're held: not an error's
     /// notes, which `==` and ordering pass over.
-    fn struct_fields(&self, id: u32) -> Result<Vec<(u32, Kind)>, String> {
+    pub(crate) fn struct_fields(&self, id: u32) -> Result<Vec<(u32, Kind)>, String> {
         let layout = self.layout_of(id)?;
         layout
             .fields
@@ -2539,7 +2539,9 @@ impl Emit<'_, '_, '_> {
                 self.release_inline(&held, &at);
             }
             self.store_field(&held, &value, &at, ITEM_ACCESS);
-            if !put_back {
+            // A value made for this, as an optional text made an optional held in place, already
+            // has its owner here: owning it again left it one too many (#2833).
+            if !put_back && !fresh {
                 self.retain_inline(&held, &at);
             }
         }

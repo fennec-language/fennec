@@ -34,9 +34,15 @@ pub(crate) fn declarations(
     if !own.is_empty() || matches!(target, Target::Local { .. } | Target::Module(_)) {
         return own;
     }
-    // `json.loads`, with `json` a module of the library, is that module's function.
+    // `json.loads`, with `json` a module of the library, is that module's function. A value named
+    // like one, as `fs: Fs` or `net: Net` usually is, has a type the checker knows, and its member
+    // is found by that type, below, as anyone's is: a module has none.
     let module_named = match target {
-        Target::Member { object, .. } => covered(sources, *object),
+        Target::Member { object, function, .. }
+            if checked.and_then(|checked| checked.types.body(function)?.expr(*object)).is_none() =>
+        {
+            covered(sources, *object)
+        }
         _ => None,
     };
     let library = crate::library::library();

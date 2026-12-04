@@ -879,6 +879,12 @@ struct ReaderRare:
     fields = NO_FIELDS
     ids = NO_IDS
     tags = NO_TAGS
+    ## Where each object an explained read is inside starts, in the text, the innermost last.
+    starts = NO_STARTS
+    ## Where the object read last starts, which a broken `where` rule's failure gives the line of.
+    last_start = 0
+
+NO_STARTS = list[int]()
 
 NO_RARE = ReaderRare()
 
@@ -1425,6 +1431,10 @@ struct JsonReader:
             if at is not None:
                 wanted = name[:at]
             fail self._misfit(wanted)
+        if self._explain:
+            mut rare = self._take()
+            rare.starts.append(self._at)
+            self._rare = rare
         self._at += 1
         self._first = True
         self._depth += 1
@@ -1440,6 +1450,10 @@ struct JsonReader:
 
     ## Leaves the object being read, back to the one it's inside, if any.
     def _left(ref self):
+        if self._explain:
+            mut rare = self._take()
+            rare.last_start = rare.starts.pop() else 0
+            self._rare = rare
         self._depth -= 1
         if self._depth > 0:
             self._seen = self._outer.pop() else 0
@@ -1772,9 +1786,11 @@ struct JsonReader:
         if not self._explain: return no_reason()
         return ParseError(message=f"`{self._joined()}[{at}]` {message}", line=0, column=0)
 
+    ## A value that breaks its `where` rule, with the line and column of the object it was read
+    ## from (fennec#2917).
     def rule(self, message: str) -> ParseError:
         if not self._explain: return no_reason()
-        return ParseError(message=f"in {self._where()}, {message}", line=0, column=0)
+        return self._bad_at(f"in {self._where()}, {message}", self._seen_rare().last_start)
 
     def enum_case(ref self, name: str, cases: list[(str, bool)]) -> int fails ParseError:
         b = self._space()

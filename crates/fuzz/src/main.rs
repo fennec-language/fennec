@@ -28,7 +28,9 @@
 //! when named too: random, well-typed programs built both ways and checked against a reference
 //! evaluator written here, which `fennec-fuzz show programs <file>` writes out. `replay` runs only
 //! when named as well: tasks and a server's rounds that print and make way, recorded and replayed
-//! on several thread counts, which `fennec-fuzz show replay <file>` writes out. `fault-writes` runs
+//! on several thread counts, which `fennec-fuzz show replay <file>` writes out. `replay-reader`
+//! replays one program's recording, changed where each input says, which has to end without a
+//! crash, a panic or getting stuck, whatever it's changed to. `fault-writes` runs
 //! only when named, with `FENNEC_FAULTED` naming a `fennec` beside a runtime built with the
 //! `faults` feature: files written while the runtime fails its work on the disk partway, which
 //! `fennec-fuzz show fault-writes <file>` writes out with each run's rules. `fennec-fuzz oracle`
@@ -60,6 +62,7 @@ mod pack_rules;
 mod parked;
 mod postgres_rules;
 mod programs;
+mod replay_reader;
 mod replay_rules;
 mod router_rules;
 mod supervise;

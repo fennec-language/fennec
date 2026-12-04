@@ -118,7 +118,7 @@ fn refused<T>(why: &str) -> Run<T> {
 /// What the next value is, as a message names it.
 fn found(node: &Node) -> &'static str {
     match node {
-        Node::Object(_) => "an object",
+        Node::Object(..) => "an object",
         Node::Null => "null",
         Node::Str(_) => "a str",
         Node::Array(_) => "a list",
@@ -225,7 +225,7 @@ impl Interp {
     fn read_union(&mut self, node: &Node, members: &[Type], reading: &mut Reading) -> Run<Value> {
         let names: Vec<String> = members.iter().map(member_name).collect();
         let union = names.join(" | ");
-        let Node::Object(entries) = node else { return Err(reading.misfit(&union, node)) };
+        let Node::Object(entries, _) = node else { return Err(reading.misfit(&union, node)) };
         let Some(first) = entries.first() else { return Err(reading.misfit(&union, node)) };
         let Some(member) = names.iter().position(|name| *name == first.key).and_then(|at| members.get(at))
         else {
@@ -313,7 +313,7 @@ impl Interp {
             Node::Array(items) if !matches!(key_ty, Type::Str | Type::LiteralStr | Type::Int) => {
                 self.read_pairs(items, (key_ty, value_ty), reading)
             }
-            Node::Object(entries) => {
+            Node::Object(entries, _) => {
                 let mut pairs = Vec::with_capacity(entries.len());
                 for entry in entries {
                     let key = self.read(&Node::Str(entry.key.clone()), key_ty, reading, true)?;
@@ -395,16 +395,18 @@ impl Interp {
         }
         match self.saved_type(name)? {
             Kind::Struct => {
-                let Node::Object(entries) = node else { return Err(reading.misfit(shown, node)) };
+                let Node::Object(entries, (line, column)) = node else {
+                    return Err(reading.misfit(shown, node));
+                };
                 let fields = self.saved_fields(name, None, args)?;
                 let values = self.read_record(entries, &fields, shown, reading)?;
                 let instance =
                     Instance { ty: name.to_owned(), case: None, fields: values, notes: Vec::new() };
-                if let Some(broken) = self.broken_rule(&instance)? {
-                    return Err(says(format!(
-                        "in {}, {shown}.{broken} breaks its `where` rule",
-                        reading.here()
-                    )));
+                // A value breaking its rule is said with what was read and the place of its object
+                // (fennec#2917), as `json`'s reader says it.
+                if let Some(words) = self.broken_rule_words(&instance, shown)? {
+                    let message = format!("in {}, {words}, at line {line}, column {column}", reading.here());
+                    return Err(Flow::Fail(parse_error(message, *line, *column), Span::default()));
                 }
                 Ok(Value::Instance(Held::new(instance)))
             }
@@ -504,7 +506,7 @@ impl Interp {
         let [key_ty, value_ty] = types.as_slice() else {
             return unsupported("`map` read as what isn't a list of pairs");
         };
-        if !matches!(loading.node, Node::Object(_) | Node::Array(_)) {
+        if !matches!(loading.node, Node::Object(..) | Node::Array(_)) {
             return unsupported("a map read from what's neither an object nor an array");
         }
         // Every pair as the text gives it, a key given twice too, as json.fen's `map` reads them:
@@ -542,10 +544,10 @@ impl Interp {
                 }
                 return Ok(Value::instance(name, Some(key), Vec::new()));
             }
-            Node::Object(entries) => entries,
+            Node::Object(entries, _) => entries,
             _ => return Err(reading.misfit(shown, node)),
         };
-        let Some(Entry { key, value: Node::Object(inner), .. }) = entries.first() else {
+        let Some(Entry { key, value: Node::Object(inner, _), .. }) = entries.first() else {
             return Err(reading.misfit(shown, node));
         };
         let Some(case) = cases.iter().find(|case| case.name == *key) else {

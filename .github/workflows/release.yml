@@ -2,7 +2,7 @@ name: Release
 
 # Pushing a tag like v0.1.0 builds `fennec` and the launcher for each platform, attests where each
 # archive came from, and publishes them with checksums as a GitHub release. A pull request that changes
-# what goes in an archive builds them too, and tries each one with no toolchain around, but only
+# how a release is made builds them too, and tries each one with no toolchain around, but only
 # a tag publishes. Each night, and when it's started by hand, it also installs each archive
 # through the launcher and uses it for everything a person would, so a release can't quietly
 # stop working between tags. Started by hand on a tag that's been signed, it puts the launcher up
@@ -10,6 +10,12 @@ name: Release
 on:
   push:
     tags: ["v*"]
+  # Only for a change to how a release is made: this workflow, the scripts and pins it builds with,
+  # the install scripts, what an archive is tried with, and the notices it carries. A change to the
+  # compiler, the runtimes, the launcher or a dependency waits for the night's run on main, and CI's
+  # `static` job builds for release on Linux, musl and all, on each push to main. Every pull request
+  # touching the runtime or `Cargo.lock` used to build here too: 17 jobs each, four of them on
+  # macOS, so on 2026-12-03 main's own CI jobs waited behind them for a runner for over an hour.
   pull_request:
     paths:
       - .github/workflows/release.yml
@@ -29,25 +35,12 @@ on:
       - site/public/install.ps1
       - .github/programs/kits/**
       - .github/programs/told.fen
-      - crates/fennec/src/aot.rs
-      - crates/llvm/src/build.rs
-      # What the archives hold and how they're named: the toolchain Rust's LLVM tools, libLLVM and
-      # notices come from, the version and every dependency, the runtimes built for musl and for
-      # release builds, the launcher and the manifest it reads, and the notices beside them.
       - rust-toolchain.toml
-      - Cargo.toml
-      - Cargo.lock
-      - crates/runtime/**
-      - crates/rt/**
-      - crates/parked/**
-      - crates/launcher/**
       - crates/dist/**
       - licenses/**
-      - README.md
       - LICENSE-MIT
       - LICENSE-APACHE
       - RUNTIME-LIBRARY-EXCEPTION
-      # What the archive is tried with.
       - examples/hello.*
       - examples/parallel_loops.*
   workflow_dispatch:
@@ -57,6 +50,12 @@ on:
 
 permissions:
   contents: read
+
+# A newer push to the same pull request cancels its older run. A tag, a night and a run by hand
+# each get a group of their own, so none of them is ever cancelled or dropped.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   # A night whose commit a release run already passed on, which is most nights main didn't move,

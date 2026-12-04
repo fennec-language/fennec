@@ -4,9 +4,9 @@
 //!
 //! It runs the functions lowering gives each constant, and the functions they call, one
 //! instruction at a time within a budget of steps. It knows the operators, the collections and
-//! a set of the engines' builtins. Whatever else a constant reaches, it leaves for the program
+//! a set of the builtins. Whatever else a constant reaches, it leaves for the program
 //! to work out when it starts, as natively built code does for any constant that isn't a
-//! literal: it never guesses at what the engines would do. A constant that fails here fails the
+//! literal: it never guesses at what native code would do. A constant that fails here fails the
 //! same way every time the program starts, so it's a compile error.
 
 #![expect(clippy::too_many_lines, reason = "one match runs each instruction, and one each builtin")]
@@ -801,7 +801,7 @@ fn set_item(held: &mut Value, index: Value, value: Value, span: Span) -> Ran<()>
     }
 }
 
-/// A place from a possibly negative index, as the engines resolve it.
+/// A place from a possibly negative index, as native code resolves it.
 pub(crate) fn position(at: i64, len: usize, span: Span) -> Ran<usize> {
     let length = i64::try_from(len).unwrap_or(i64::MAX);
     let resolved = if at < 0 { at + length } else { at };

@@ -268,22 +268,21 @@ fn a_sized_integer_is_saved_and_toml_refuses_a_u64() {
     );
 }
 
-/// An optional of an optional can't be saved: `null` can't tell `None` from an optional holding
-/// `None`. That's so as a value and as a field.
+/// An optional of an optional, which forms through generics, can't be saved: `null` can't tell
+/// `None` from an optional holding `None`. That's so as a value and as a field.
 #[test]
 fn an_optional_of_an_optional_cant_be_saved() {
-    let declarations = "from std.json import dumps\n\nstruct Kept:\n    held: int??\n\n\
-                        def shown(value: int??) -> str:\n    return dumps(value)\n";
+    let declarations = "from std.json import dumps\n\nstruct Kept[T]:\n    held: T?\n";
     let program = "
-        inner: int? = None
-        a = dumps(Kept(held=inner))
-        b = shown(inner)
+        mut numbers: list[int?] = [1, None]
+        a = dumps(numbers.pop())
+        b = dumps(Kept[int?](held=numbers.pop()))
     ";
     assert_eq!(
         with_imports(declarations, program),
         [
-            "JSON can't hold an optional of an optional @ dumps(value)",
-            "JSON can't hold `Kept.held`, which is an optional of an optional @ dumps(Kept(held=inner))",
+            "JSON can't hold an optional of an optional @ dumps(numbers.pop())",
+            "JSON can't hold `Kept.held`, which is an optional of an optional @ dumps(Kept[int?](held=numbers.pop()))",
         ]
     );
 }
@@ -835,14 +834,14 @@ fn with_launch_takes_an_arrow_its_inbox_and_its_own_options() {
     );
 }
 
-/// A channel's message may be optional: `receive()` gives a `T??`, so a `None` that was sent is
+/// A channel's message may be optional: `receive()` gives an optional of the message, so a `None` that was sent is
 /// kept apart from the channel closing, and a task's inbox may take one too.
 #[test]
 fn a_channel_message_may_be_optional() {
     let program = "from std.concurrent import Closed, Crashed, Inbox, channel\n\n\
                    def gather(inbox: Inbox[int?]):\n    for got in inbox:\n        _ = got\n\n\
                    def main() fails Crashed:\n    with channel[int?](size=4) as numbers:\n        \
-                   held: int?? = numbers.receive()\n        _ = held\n    \
+                   held = numbers.receive()\n        _ = held\n    \
                    with launch((inbox) => gather(inbox))? as to:\n        _ = to\n";
     assert_eq!(problems(program), Vec::<String>::new());
 }

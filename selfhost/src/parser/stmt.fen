@@ -45,6 +45,7 @@ extend Parser:
                 if self.is_python_only(word):
                     if word == "try": fail self.try_refused(start)
                     if word == "raise": fail python_only(word, after=self.raised(), span=start)
+                    if word == "del": fail self.del_refused(start)
                     fail python_only(word, after=self.name_after(), span=start)
                 # `shared scores = Scores()`: a plain value made `shared`, written out.
                 if word == "shared" and is_name(self.peek_at(1)) and self.peek_at(2) == .Punct("="):
@@ -146,6 +147,40 @@ extend Parser:
                 return f"{name}(\"{text}\")"
             case _:
                 return name
+
+    ## `del` refused, with the `pop` and `remove` that take an item out written with what it
+    ## takes out of, and where, when they can be.
+    def del_refused(self, start: Span) -> Diagnostic:
+        refused = python_only("del", after=None, span=start)
+        found = self.deleted() else return refused
+        held, at = found
+        return Diagnostic(
+            message=refused.message,
+            span=start,
+            help=f"take an item out of a list with `_ = {held}.pop({at})`, or a key out of a dict with `_ = {held}.remove({at})`",
+        )
+
+    ## What `del names[at]` takes out of, and where, as they're written, when it's a name and a
+    ## name, a number or a string with nothing to escape.
+    def deleted(self) -> (str, str)?:
+        mut held = ""
+        match self.peek_at(1):
+            case .Name(word):
+                held = word
+            case _:
+                return None
+        if self.peek_at(2) != .Punct("[") or self.peek_at(4) != .Punct("]"): return None
+        match self.peek_at(3):
+            case .Name(name):
+                return (held, name)
+            case .Int(value):
+                return (held, str(value))
+            case .Str(text):
+                for mark in ["\"", "\\", "\n", "{", "}"]:
+                    if mark in text: return None
+                return (held, f"\"{text}\"")
+            case _:
+                return None
 
     ## The name after a Python-only word, as `Point` in `class Point:`.
     def name_after(self) -> str?:
@@ -505,7 +540,7 @@ def python_only(word: str, after: str?, span: Span) -> Diagnostic:
     elif word == "nonlocal":
         help = f"a function inside another can't change the names around it: give back the new value, and change `{name}` outside it"
     elif word == "del":
-        help = "take an item out of a list with `_ = items.pop(at)`, or a key out of a dict with `_ = table.remove(key)`"
+        help = "take an item out of a list with `_ = items.pop(at)`, or a key out of a dict with `_ = scores.remove(key)`"
     elif word == "class":
         help = f"write `struct {name}:`, with its fields under it: it makes its own constructor from them, as `{name}(x=1)`"
     elif word == "async":

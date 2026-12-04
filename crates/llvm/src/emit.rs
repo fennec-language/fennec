@@ -3812,7 +3812,7 @@ impl Emit<'_, '_, '_> {
                 self.parallel_builtin(dest, (name, changes), args, span)
             }
             channel if channel.starts_with("intrinsics.channel_") => self.channel_builtin(dest, name, args),
-            "intrinsics.launch" | "intrinsics.launch_take" => self.launch_builtin(dest, name, args),
+            "intrinsics.launch" | "intrinsics.launch_take" => self.launch_builtin(dest, name, args, span),
             "error.add_note" | "error.notes" => self.notes_builtin(dest, name, args),
             "error.raised" | "error.passed" => self.error_frame(name, args, span),
             "lock.roll_back" => {

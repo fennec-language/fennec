@@ -273,7 +273,7 @@ for at, ref score in enumerate(scores): ...
   Not built yet for your own types with positions: it holds for lists, arrays and `Table`s. <!-- claim: not-built-yet-for-your -->
   A `for ref` over `parallel(xs)` whose body reads `xs` runs its rounds one after another, as one with a `return` does, so each sees the items as they are now. <!-- claim: for-ref-over-parallel-xs -->
 - `ref` over a generator is a compile error, since its items are made one at a time and aren't anywhere to change. <!-- claim: ref-over-generator-compile-error -->
-- `case .Button(ref clicks):` changes a field inside the enum a `match` statement is over, as `for ref` changes an item: `match ui[widget_id].kind:` with `clicks += 1` in the case. <!-- claim: case-button-ref-clicks-changes -->
+- `case .Button(ref clicks):` changes a field inside the enum a `match` statement is over, as `for ref` changes an item: `match widgets[widget_id].kind:` with `clicks += 1` in the case. <!-- claim: case-button-ref-clicks-changes -->
   The case is put back however its body ends, a failure included. <!-- claim: case-put-back-however-body -->
   So inside the case, what the `match` is over can't change another way, as what a `for ref` loops over can't: it's a compile error. <!-- claim: inside-case-what-match-over -->
 - `items()` is for keyed things: a dict, a `Table`, and your own types that give `len`, `[]` and `key(i)`. <!-- claim: items-for-keyed-things-dict -->

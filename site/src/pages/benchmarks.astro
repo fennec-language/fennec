@@ -26,7 +26,7 @@ const ms = (value: number) => value.toLocaleString('en-US', { minimumFractionDig
     <span class="pill">In progress</span>
     <h1>Benchmarks</h1>
     <p class="claim">
-      <strong>About as fast as Rust.</strong> Across the suite's {score.suite.kernels} kernels, Fennec runs at {score.suite.instructions.toFixed(1)}% of its Rust twins' speed by instructions on an Apple M5, as the geometric mean, with {score.suite.note}. Kernels range from {score.suite.low}% to {score.suite.high}%, and the eight real programs below from {programLow.toFixed(1)}% to {programHigh.toFixed(1)}%.
+      <strong>Close to Rust, by instructions counted on an Apple M5.</strong> Across the suite's {score.suite.kernels} kernels, Fennec runs at {score.suite.instructions.toFixed(1)}% of its Rust twins' speed by that count, as the geometric mean, with {score.suite.note}. Kernels range from {score.suite.low}% to {score.suite.high}%, and the eight real programs below from {programLow.toFixed(1)}% to {programHigh.toFixed(1)}%.
     </p>
     <p class="lede">
       Every kernel is built as a native program and raced against a hand-written twin in Rust. These are CI's own numbers: {suite.source}, from <code>{suite.first_commit}</code> on {suite.first_date} to <code>{suite.commit}</code> on {suite.date}. Anyone can <a href="#run-them-yourself">run them again</a>.

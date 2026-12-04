@@ -10218,9 +10218,13 @@ fn edit_build(dir: &Path, name: &str, cached: bool, boxed: bool) -> std::io::Res
     Ok((output, linked, std::fs::read(dir.join(name))?))
 }
 
-/// How many functions' text a build wrote, of how many, as it says when it used others again.
+/// How many functions' text a build wrote, of how many, as it says when it used others again. One
+/// that wrote none says what it used again in words instead.
 fn written_of(output: &Output) -> Option<(usize, usize)> {
     let said = text(&output.stdout);
+    if said.contains("changed since an earlier build") {
+        return compiled_of(output).map(|(_, total)| (0, total));
+    }
     let (_, rest) = said.split_once("(wrote ")?;
     let (counts, _) = rest.split_once(')')?;
     let (written, total) = counts.split_once(" of ")?;

@@ -1,0 +1,5 @@
+home is a home long enough to need a block of its own, short is hi, missing is None
+a home long enough to need a block of its own None hi
+rows [1, 2, 3] and None [1, 2, 3] None
+3 18000000000000000000 3 18000000000000000000
+3 18000000000000000000 3

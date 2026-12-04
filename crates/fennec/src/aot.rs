@@ -751,10 +751,14 @@ fn emitted_with(
     let mut routed = reached.clone();
     match fennec_check::route_natively(&mut routed) {
         fennec_check::Routed::Changed => {
-            if let Ok(emitted) = emitted_as_written(&routed, emit, tests, None) {
-                return Ok(emitted);
-            }
-            emitted_as_written(reached, emit, tests, checked)
+            let routed_failed = match emitted_as_written(&routed, emit, tests, None) {
+                Ok(emitted) => return Ok(emitted),
+                Err(why) => why,
+            };
+            // As written, its saving calls aren't routed through std's code, so native code refuses
+            // each one: when that doesn't build either, what the routed program said is what's
+            // true of it, where the other attempt blamed every function that saves (#2824).
+            emitted_as_written(reached, emit, tests, checked).map_err(|_| routed_failed)
         }
         fennec_check::Routed::Unchanged(found) => {
             // Routing's own check of the cut module is exact, so it goes before what the build's
@@ -1466,9 +1470,22 @@ fn linker(objects: &[PathBuf], runtime: &Path, output: &Path, tls: bool) -> Comm
         .args(if tls { TLS_LIBRARIES } else { &[] })
         // `FENNEC_SANITIZE` links in its sanitizer's runtime.
         .args(fennec_llvm::sanitize_flag())
+        .args(sanitizer_link_flags())
         .arg("-o")
         .arg(output);
     command
+}
+
+/// What a link under `AddressSanitizer` adds on Linux. GNU ld keeps every section a `__start_` or
+/// `__stop_` symbol names, and the sanitizer finds the globals it watches through such a section,
+/// so once the runtime library was built with it, every global the library has stayed in every
+/// program, and all they lead to: TLS in a program that makes no requests. With `start-stop-gc` it
+/// keeps only what's used, as it does with no sanitizer, and for each global kept, the sanitizer's
+/// note of it.
+#[cfg(not(windows))]
+fn sanitizer_link_flags() -> &'static [&'static str] {
+    let address = fennec_llvm::sanitize_flag().is_some_and(|flag| flag == "-fsanitize=address");
+    if cfg!(target_os = "linux") && address { &["-Wl,-z,start-stop-gc"] } else { &[] }
 }
 
 /// Whether a build links its program on its own, with musl's C library in it: on Linux, when the

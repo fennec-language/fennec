@@ -130,9 +130,14 @@ fn asked_to_build() -> Option<&'static str> {
     }
 }
 
-/// Whether a program can be built and run here, or why not.
+/// Whether a program can be built and run here, or why not. While coverage is measured, nothing's
+/// built here, and each time it's asked is counted: see `fennec_llvm::coverage_passes_over`.
+/// Where building is asked for, that's a failure.
 pub(crate) fn ready() -> Result<(), String> {
     static READY: OnceLock<Result<(), String>> = OnceLock::new();
+    if let Some(why) = fennec_llvm::coverage_passes_over() {
+        return Err(why);
+    }
     READY
         .get_or_init(|| {
             forget_ended();
@@ -560,7 +565,7 @@ def main(fs: Fs, args: Args, stdout: Stdout) fails IoError:
 
 /// The programs the targets that read an input natively run it through, each reading the file
 /// it's given. A program here may fail, but never crash or get stuck.
-const READERS: [(&str, &str); 14] = [
+const READERS: [(&str, &str); 15] = [
     ("postgres", crate::postgres_rules::READER),
     ("http-client", crate::http_rules::CLIENT),
     ("http-client-scripts", crate::http_client_scripts::SCRIPTED_CLIENT),
@@ -575,6 +580,7 @@ const READERS: [(&str, &str); 14] = [
     ("numbers", crate::numbers_rules::READER),
     ("time", crate::time_rules::READER),
     ("base64", crate::base64_rules::READER),
+    ("replay-reader", crate::replay_reader::RECORDED),
 ];
 
 /// The Fennec program the target `name` reads its inputs through, if it has one.

@@ -63,17 +63,17 @@ struct Map:
         return Map.of(Grid.of([[tile_of(symbol) for symbol in row] for row in rows]))
 
     def width(self) -> int:
-        return self.tiles.width
+        return self.tiles.width()
 
     def height(self) -> int:
-        return self.tiles.height
+        return self.tiles.height()
 
     def number(self, at: (int, int)) -> int:
         x, y = at
-        return y * self.tiles.width + x
+        return y * self.tiles.width() + x
 
     def position(self, number: int) -> (int, int):
-        return (number % self.tiles.width, number // self.tiles.width)
+        return (number % self.tiles.width(), number // self.tiles.width())
 
     def walkable(self, at: (int, int)) -> bool:
         tile = self.tiles.get(at)
@@ -146,7 +146,7 @@ def links_of(tiles: Grid[Tile]) -> Packed[int]:
         for near in tiles.neighbors(at):
             if tiles[near].walkable():
                 x, y = near
-                links.push(y * tiles.width + x)
+                links.push(y * tiles.width() + x)
     return links
 
 ## Steps between two cells, going only across and down: a guess that's never too high.

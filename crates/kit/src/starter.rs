@@ -6,11 +6,7 @@ use std::path::Path;
 /// is the kit `my_game` (#3004). Gives the kit's name.
 pub fn create(dir: &Path) -> Result<String, String> {
     let folder = dir.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
-    let Some(name) = crate::init::kit_name(&folder) else {
-        return Err(format!(
-            "`{folder}` can't name a kit: use lowercase letters, digits and `_`, starting with a letter"
-        ));
-    };
+    let name = crate::init::kit_name(&folder).map_err(|why| format!("`{folder}` can't name a kit: {why}"))?;
     if dir.exists() {
         return Err(format!("{} already exists", dir.display()));
     }
@@ -47,9 +43,19 @@ pub(crate) fn write(dir: &Path, name: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// A new kit's `kit.toml`, with a dependency's line to copy, commented out, under `[dependencies]`
+/// (#3004).
 fn manifest(name: &str) -> String {
-    format!("name = \"{name}\"\nversion = \"0.1.0\"\nfennec = \"{}\"\n\n[dependencies]\n", made_by())
+    format!(
+        "name = \"{name}\"\nversion = \"0.1.0\"\nfennec = \"{}\"\n\n[dependencies]\n{DEPENDENCY_EXAMPLE}",
+        made_by()
+    )
 }
+
+const DEPENDENCY_EXAMPLE: &str =
+    "# A kit this one uses, from git, pinned to the commit `git ls-remote <its address> HEAD` gives:
+# physics = { git = \"https://example.com/physics\", commit = \"<the commit's whole hash>\" }
+";
 
 /// The version of Fennec a new kit asks for: this one's, or `dev` for a build the launcher runs as
 /// `dev`, of which there's no release to run (see `fennec toolchain link`).
@@ -92,5 +98,24 @@ mod tests {
         let old: Vec<String> =
             fennec_check::migration_fixes(&module, &sources).into_iter().map(|found| found.message).collect();
         assert!(old.is_empty(), "{old:?}");
+    }
+
+    /// A new kit's `kit.toml` reads with no dependency, and its commented line, once a commit's
+    /// whole hash is put in and the `#` taken off, is one: what it shows is what kit.toml takes.
+    #[test]
+    fn the_starters_dependency_line_is_one_kit_toml_takes() {
+        let text = super::manifest("arena");
+        let manifest =
+            fennec_deps::manifest::parse(&text, 0).map_err(|errors| format!("{errors:?}")).unwrap();
+        assert!(manifest.dependencies.is_empty(), "{text}");
+        let line = text.lines().find(|line| line.starts_with("# physics = ")).unwrap_or_default();
+        let hash = "3f9c2a1e7b4d3f9c2a1e7b4d3f9c2a1e7b4d3f9c";
+        let uncommented =
+            text.replace(line, &line.replacen("# ", "", 1).replace("<the commit's whole hash>", hash));
+        let manifest =
+            fennec_deps::manifest::parse(&uncommented, 0).map_err(|errors| format!("{errors:?}")).unwrap();
+        let names: Vec<&str> =
+            manifest.dependencies.iter().map(|dependency| dependency.name.as_str()).collect();
+        assert_eq!(names, ["physics"], "{uncommented}");
     }
 }

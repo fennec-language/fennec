@@ -1,10 +1,11 @@
 //! `positional-arguments`: an argument whose meaning can't be read from the call has to be named,
 //! or the program doesn't compile.
-//! That's a bare `True` or `False`, an argument beside a parameter of the same type, which is easy
-//! to swap unnoticed, and any argument past the first when there are three or more, unless every
-//! two neighbors have types that can't hold each other's values, so a swap wouldn't compile. The
-//! first argument and `self` are exempt, and so are parameters named `a`, `b`, `c` and `d`, which
-//! say only which comes first, as in `dot(a, b)`: naming them at the call would say nothing more. A call this can't be sure of the target of isn't flagged:
+//! That's a bare `True` or `False`, and an argument beside a parameter of the same type, which is
+//! easy to swap unnoticed. The first argument and `self` are exempt, and so are parameters named
+//! `a`, `b`, `c` and `d`, which say only which comes first, as in `dot(a, b)`: naming them at the
+//! call would say nothing more. So are neighbors each written as its own parameter's name, as in
+//! `spawn(count, seed)` for `spawn(count: int, seed: int)`, whose names already say which is
+//! which. A call this can't be sure of the target of isn't flagged:
 //! a name a function binds itself might be anything, and so might a method or case with the same
 //! name but different parameters on two types, since which type isn't known here.
 
@@ -59,8 +60,6 @@ struct Callees<'m> {
     enums: HashSet<&'m str>,
     /// The names some function binds for itself, which might not mean what's defined here.
     locals: HashSet<&'m str>,
-    /// Interfaces and aliases, whose values can be of other types.
-    open_types: HashSet<&'m str>,
 }
 
 /// The names a block binds, and those of the blocks inside it.
@@ -109,12 +108,6 @@ impl<'m> Callees<'m> {
                 }
                 Item::Enum(def) => self.add_enum(def),
                 Item::Extend(extension) => self.add_methods(&extension.methods, &extension.generics),
-                Item::Interface(interface) => {
-                    self.open_types.insert(&interface.name);
-                }
-                Item::TypeAlias { name, .. } => {
-                    self.open_types.insert(name);
-                }
                 _ => {}
             }
         }
@@ -133,16 +126,6 @@ impl<'m> Callees<'m> {
             let takes = takes_params(&method.params, &[owners, &method.generics]);
             self.methods.entry(&method.name).or_default().push(takes);
         }
-    }
-
-    /// Whether no value of one parameter's type is a value of the other's, so passing them
-    /// swapped wouldn't compile. `int` and `int?` aren't: an `int` passes as either.
-    fn distinct(&self, a: &Taken<'_>, b: &Taken<'_>) -> bool {
-        let fixed = |taken: &Taken<'_>| {
-            let ty = taken.ty?;
-            (!taken.generic && !self.open_types.contains(ty.name.as_str())).then(|| ty.name.clone())
-        };
-        fixed(a).zip(fixed(b)).is_some_and(|(a, b)| a != b)
     }
 
     /// What a call's target takes, if there's only one thing it can be.
@@ -184,9 +167,18 @@ fn placeholder(taken: Option<&Taken<'_>>) -> bool {
     taken.is_some_and(|taken| PLACEHOLDERS.contains(&taken.name))
 }
 
-/// Why the positional argument at `at`, not the first, has to be named, if it does, where `many`
-/// says there are three or more that a swap could go unnoticed among.
-fn needs_name(args: &[&Arg], takes: &Takes<'_>, at: usize, many: bool) -> Option<String> {
+/// Whether the argument at `at` is a plain name, the same as its parameter's, as `count` is in
+/// `spawn(count, seed)` for `spawn(count: int, seed: int)`: its name already says which it's for.
+fn named_as_its_parameter(args: &[&Arg], takes: &Takes<'_>, at: usize) -> bool {
+    let name = args.get(at).and_then(|arg| match &arg.value.kind {
+        ExprKind::Name(name) => Some(name.as_str()),
+        _ => None,
+    });
+    name.is_some_and(|name| takes.get(at).is_some_and(|taken| taken.name == name))
+}
+
+/// Why the positional argument at `at`, not the first, has to be named, if it does.
+fn needs_name(args: &[&Arg], takes: &Takes<'_>, at: usize) -> Option<String> {
     let param = |at: usize| takes.get(at);
     let ty = |at: usize| param(at).and_then(|taken| taken.ty);
     if let Some(ExprKind::Bool(value)) = args.get(at).map(|arg| &arg.value.kind) {
@@ -194,7 +186,13 @@ fn needs_name(args: &[&Arg], takes: &Takes<'_>, at: usize, many: bool) -> Option
         return Some(format!("a bare `{written}` doesn't say what it's for"));
     }
     for other in [at - 1, at + 1] {
-        if same_type(ty(at), ty(other)) && !(placeholder(param(at)) && placeholder(param(other))) {
+        // Two neighbors each written as its own parameter's name can't be swapped unnoticed.
+        let both_say_what_they_are = named_as_its_parameter(args, takes, at)
+            && (other >= args.len() || named_as_its_parameter(args, takes, other));
+        if same_type(ty(at), ty(other))
+            && !(placeholder(param(at)) && placeholder(param(other)))
+            && !both_say_what_they_are
+        {
             let (one, two) = (param(at.min(other))?.name, param(at.max(other))?.name);
             let shown = ty(at).map_or_else(String::new, type_text);
             return Some(format!(
@@ -202,7 +200,7 @@ fn needs_name(args: &[&Arg], takes: &Takes<'_>, at: usize, many: bool) -> Option
             ));
         }
     }
-    many.then(|| "three or more arguments in a row are easy to get backwards".to_owned())
+    None
 }
 
 /// A type as it's written: `list[int]`, `shared Account`, `(int, str)?`.
@@ -246,17 +244,13 @@ fn written_start(sources: &Sources, value: Span) -> u32 {
     u32::try_from(start).map_or(value.start, |start| base + start)
 }
 
-fn call(callees: &Callees<'_>, args: &[Arg], takes: &Takes<'_>, sources: &Sources) -> Option<Lint> {
+fn call(args: &[Arg], takes: &Takes<'_>, sources: &Sources) -> Option<Lint> {
     let positional: Vec<&Arg> = args.iter().take_while(|arg| arg.name.is_none()).collect();
     if positional.len() < 2 || positional.len() > takes.len() || positional.iter().any(|arg| arg.is_mut) {
         return None;
     }
-    let passed = takes.get(..positional.len())?;
-    let many = positional.len() >= 3
-        && !passed.iter().all(|taken| placeholder(Some(taken)))
-        && !passed.windows(2).all(|pair| matches!(pair, [a, b] if callees.distinct(a, b)));
     let (first, why) =
-        (1..positional.len()).find_map(|at| needs_name(&positional, takes, at, many).map(|why| (at, why)))?;
+        (1..positional.len()).find_map(|at| needs_name(&positional, takes, at).map(|why| (at, why)))?;
     let name = takes.get(first)?.name;
     let at = positional.get(first)?.value.span;
     let mut diagnostic = Diagnostic::new(format!("{why}: name it, as `{name}=`"), at)
@@ -274,7 +268,7 @@ pub(crate) fn of(module: &Module, sources: &Sources) -> Vec<Lint> {
     let mut found = Vec::new();
     fennec_syntax::read::exprs(module, &mut |expr| {
         if let ExprKind::Call { callee, args } = &expr.kind {
-            found.extend(callees.of_call(callee).and_then(|takes| call(&callees, args, takes, sources)));
+            found.extend(callees.of_call(callee).and_then(|takes| call(args, takes, sources)));
         }
     });
     found

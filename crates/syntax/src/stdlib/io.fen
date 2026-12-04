@@ -37,7 +37,53 @@ from std.intrinsics import bytes_builder, bytes_push_bytes, bytes_push_text
 ## no new line
 ## ```
 export struct Stdout:
+    @handle
     _given: int
+
+    ## Writes each value it's given as `str()` would, with a space between them, then a new
+    ## line: `stdout.print("score:", 42)`. It takes any number of values, of any type.
+    ##
+    ## ```fennec
+    ## stdout.print("level", 3, "of", 9)
+    ## ```
+    ## ```output
+    ## level 3 of 9
+    ## ```
+    @intrinsic
+    def print[T](self, value: T)
+
+    ## Writes what it's given as `print` does, with no new line after it.
+    ##
+    ## ```fennec
+    ## stdout.write("no new ")
+    ## stdout.write("line\n")
+    ## ```
+    ## ```output
+    ## no new line
+    ## ```
+    @intrinsic
+    def write[T](self, value: T)
+
+    ## In a test, all its `Stdout` has printed so far. Only a test's own body can call it, on the
+    ## `Stdout` it was given.
+    ##
+    ## ```fennec
+    ## stdout.print("hi")
+    ## assert stdout.captured() == "hi\n"
+    ## ```
+    @intrinsic
+    def captured(self) -> str
+
+    ## In a test, the lines its `Stdout` has printed so far, sorted: tasks print in no fixed
+    ## order, so a test of them reads these. Only a test's own body can call it.
+    ##
+    ## ```fennec
+    ## stdout.print("b")
+    ## stdout.print("a")
+    ## assert stdout.sorted_lines() == ["a", "b"]
+    ## ```
+    @intrinsic
+    def sorted_lines(self) -> list[str]
 
     ## Standard output as a `Writer`, for code written for any stream: `stdout.writer()`.
     ##
@@ -61,7 +107,41 @@ export struct Stdout:
 ##         stdout.print(line.upper())
 ## ```
 export struct Stdin:
+    @handle
     _given: int
+
+    ## The next line, without its ending, or `None` at the end of the input.
+    ##
+    ## ```fennec check
+    ## def main(stdin: Stdin, stdout: Stdout) fails IoError:
+    ##     name = stdin.read_line()? else "stranger"
+    ##     stdout.print(f"hello, {name}")
+    ## ```
+    @intrinsic
+    def read_line(self) -> str? fails IoError
+
+    ## Up to `size` bytes of what's next, fewer once the input runs short, and empty at its end.
+    ##
+    ## ```fennec check
+    ## def main(stdin: Stdin, stdout: Stdout) fails IoError:
+    ##     mut total = 0
+    ##     mut chunk = stdin.read_chunk(65536)?
+    ##     while len(chunk) > 0:
+    ##         total += len(chunk)
+    ##         chunk = stdin.read_chunk(65536)?
+    ##     stdout.print(total, "bytes")
+    ## ```
+    @intrinsic
+    def read_chunk(self, size: int) -> bytes fails IoError
+
+    ## Every line to the end of the input, each without its ending.
+    ##
+    ## ```fennec check
+    ## def main(stdin: Stdin, stdout: Stdout):
+    ##     stdout.print(len(stdin.lines()), "lines")
+    ## ```
+    @intrinsic
+    def lines(self) -> list[str]
 
     ## Standard input as a `Reader`, for code written for any stream: `stdin.reader()`.
     ##
@@ -131,7 +211,55 @@ export struct StdinReader:
 ## stderr.write_line("disk almost full")?
 ## ```
 export struct Stderr:
+    @handle
     _given: int
+
+    ## Writes `data` as it is.
+    ##
+    ## ```fennec
+    ## stderr.write("warning\n".encode())?
+    ## assert stderr.captured() == "warning\n"
+    ## ```
+    @intrinsic
+    def write(self, data: bytes) fails IoError
+
+    ## Writes `text`, with no new line after it.
+    ##
+    ## ```fennec
+    ## stderr.write_text("warn")?
+    ## stderr.write_text("ing\n")?
+    ## assert stderr.captured() == "warning\n"
+    ## ```
+    @intrinsic
+    def write_text(self, text: str) fails IoError
+
+    ## Writes `text` and a new line.
+    ##
+    ## ```fennec
+    ## stderr.write_line("disk almost full")?
+    ## assert stderr.captured() == "disk almost full\n"
+    ## ```
+    @intrinsic
+    def write_line(self, text: str) fails IoError
+
+    ## Nothing waits to go out: each write already has. It's there so `Stderr` is a `Writer`.
+    ##
+    ## ```fennec
+    ## stderr.write_line("done")?
+    ## stderr.flush()?
+    ## ```
+    @intrinsic
+    def flush(self) fails IoError
+
+    ## In a test, all its `Stderr` has had written so far. Only a test's own body can call it, on
+    ## the `Stderr` it was given.
+    ##
+    ## ```fennec
+    ## stderr.write_line("oops")?
+    ## assert stderr.captured() == "oops\n"
+    ## ```
+    @intrinsic
+    def captured(self) -> str
 
 ## Standard output as a `Writer`, from `stdout.writer()`. What's written goes out as `print` and
 ## `write` send it, so `flush` has nothing it can do sooner.

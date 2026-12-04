@@ -407,7 +407,7 @@ fn failing_inside_a_match_or_with_context_counts() {
 #[test]
 fn loops_that_break_out_of_blocks_still_end() {
     let cases = [
-        "def f(n: int):\n    while True:\n        with n as held:\n            break\n    'done'\n",
+        "from std.concurrent import channel\n\ndef f(n: int):\n    while True:\n        with channel[int](size=n) as held:\n            break\n    'done'\n",
         "def f(n: int):\n    while True:\n        match n:\n            case _: break\n    'done'\n",
     ];
     for program in cases {

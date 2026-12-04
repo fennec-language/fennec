@@ -1960,6 +1960,28 @@ def main(stdout: Stdout):
     Ok(())
 }
 
+/// `for _, ref value in x.items()` throws the key away and changes each value where it is,
+/// natively. Before, it stopped with an internal error, as the loop read `_` for its key.
+#[test]
+fn a_ref_over_items_can_throw_its_key_away_natively() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    assert_eq!(
+        printed_by(
+            "ref_over_items_key_thrown_away",
+            r"def main(stdout: Stdout):
+    mut healths = {1: 3, 2: 9}
+    for _, ref health in healths.items():
+        health -= 1
+    stdout.print(healths)
+"
+        )?,
+        "{1: 2, 2: 8}\n"
+    );
+    Ok(())
+}
+
 /// A `ref` local, and a `for ref`'s name, named again inside what follows, by a loop, is the
 /// loop's there; and a loop named like what the `ref` reaches through leaves the `ref` reaching
 /// through what it did. Before, each stopped the build, as what the `ref` was written in as read

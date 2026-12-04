@@ -1,0 +1,29 @@
+# A task reading a socket is still at work, so a timed receive after a crash times out.
+from std.concurrent import Closed, Crashed, Timeout, channel
+from std.net import NetError
+from std.time import Duration
+
+def crasher():
+    short = [1, 2]
+    _ = short[5]
+
+# Waits on a socket nothing writes to: waiting on the world outside, it's still at work.
+def reads(net: Net, port: int) fails NetError:
+    with net.connect("127.0.0.1", port)? as conn:
+        _ = conn.read(1)?
+
+def waited(net: Net, stdout: Stdout) fails Closed | Crashed | NetError:
+    with net.listen(0)? as server, channel[int](size=1) as results:
+        port = server.port
+        with launch(() => crasher())? as broken, launch(
+            () => reads(net, port)?,
+            stop_after=Duration(nanos=0),
+        )? as reader:
+            heard = results.receive_within(Duration(nanos=300_000_000)) except Timeout():
+                stdout.print("timed out")
+                return
+            stdout.print("heard", heard is not None)
+
+def main(net: Net, stdout: Stdout):
+    waited(net, stdout) except why:
+        stdout.print(f"then {why}")

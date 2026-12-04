@@ -859,6 +859,34 @@ def main(stdout: Stdout):
     )
 }
 
+/// A function named alone in a list or a dict keeps that function's own type, where two or more
+/// join into a function type. It's called through what it's taken from, as `alone[0](7)` and
+/// `named["double"](4)`, held as a closure of its arrow's type. Native code refused the call,
+/// and then the dict.
+#[test]
+fn a_named_function_taken_from_a_list_or_a_dict_is_called() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    prints_in_both_builds(
+        "named_functions_held",
+        r#"def doubled(x: int) -> int:
+    return x * 2
+
+def main(stdout: Stdout):
+    alone = [doubled]
+    stdout.print(alone[0](7))
+    named = {"double": doubled}
+    stdout.print(named["double"](4))
+    mut total = 0
+    for at in range(3):
+        total += alone[0](at)
+    stdout.print(total)
+"#,
+        "14\n8\n6\n",
+    )
+}
+
 /// Functions of one type written side by side in a list or a dict, under that type or not, with an
 /// arrow among them, build and are called by index and key. They were refused, as mixing.
 #[test]

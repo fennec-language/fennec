@@ -162,6 +162,9 @@ impl Lowering<'_> {
                 let (key, held, wanted) = ((**key).clone(), (**held).clone(), (**wanted).clone());
                 Ok(self.dict_as_dict(value, (&key, &held, &wanted), span)?)
             }
+            // A set where a set of wider items goes, as a `set[int]` where `set[int | str]` goes
+            // (#3111).
+            Type::Set(_) => self.items_widened(value, &from, to, span),
             // A function where one giving back something wider goes, as one giving an `Answer`
             // where `(int) -> Answer?` goes.
             Type::Arrow(wanted, _) if matches!(&from, Type::Arrow(held, _) if held.len() == wanted.len()) => {
@@ -208,6 +211,25 @@ impl Lowering<'_> {
             Ok(())
         })?;
         Ok(Operand::Local(dest))
+    }
+
+    /// A set remade as one of wider items, each made to fit where it goes and put in a new set in
+    /// the order they went in.
+    fn items_widened(&mut self, value: Operand, from: &Type, to: &Type, span: Span) -> Lowered<Operand> {
+        match (from, to) {
+            (Type::Set(held), Type::Set(wanted)) => {
+                let set = self.in_local(value, from, span);
+                let items = self.temporary(Type::List(held.clone()));
+                let (name, args) = ("list".to_owned(), vec![Operand::Local(set)]);
+                self.emit(InstKind::Builtin { dest: Some(items), name, args, changes: false }, span);
+                let fitted = self.list_as_list(Operand::Local(items), (held, wanted), span)?;
+                let dest = self.temporary(to.clone());
+                let (name, args) = ("set".to_owned(), vec![fitted]);
+                self.emit(InstKind::Builtin { dest: Some(dest), name, args, changes: false }, span);
+                Ok(Operand::Local(dest))
+            }
+            _ => Err(format!("it gives {from} where {to} goes")),
+        }
     }
 
     /// A dict remade as a dict of wider values under the same keys: each key's value read out, made

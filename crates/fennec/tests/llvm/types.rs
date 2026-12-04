@@ -1158,6 +1158,38 @@ fn a_collection_goes_where_one_of_wider_items_goes() -> std::io::Result<()> {
     Ok(())
 }
 
+/// A set given where a set of wider items goes, as a `set[int]` where `set[int | str]` goes: as an
+/// argument, a declared name and a return. It's remade, each item made to fit, in the order they
+/// went in, so changing the new one leaves the first as it was. It checked and didn't build: "it
+/// gives set[int] where set[int | str] goes" (#3111). Built checking proofs too, with nothing left.
+#[test]
+fn a_set_goes_where_a_set_of_wider_items_goes() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let source = r#"def members(seen: set[int | str]) -> int:
+    return len(seen)
+
+def widened(numbers: set[int]) -> set[int | str]:
+    return numbers
+
+def main(stdout: Stdout):
+    stdout.print(members({1, 2, 3}))
+    numbers = {3, 1, 2}
+    mut wide: set[int | str] = numbers
+    wide.add("four")
+    stdout.print(wide, numbers, 2 in wide, "2" in wide)
+    stdout.print(widened({5}))
+"#;
+    prints_built_checking_proofs_too(
+        "widened_set",
+        source,
+        "3\n{3, 1, 2, \"four\"} {3, 1, 2} True False\n{5}\n",
+    )?;
+    assert!(counts_of("widened_set", source)?.ends_with(" live 0"));
+    Ok(())
+}
+
 /// The same for every other way a walked item's parts are read: comprehensions and `sum` over a
 /// dict's keys, values and items, a `for` that takes each tuple apart, `enumerate`, `zip`, a
 /// generator that yields them, `parallel`, and a `Table`'s items and values. Before the fix a

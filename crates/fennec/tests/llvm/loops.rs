@@ -62,6 +62,35 @@ const ENUMERATE_COUNT_OWN: &str = r"def main(stdout: Stdout):
     stdout.print(at, items)
 ";
 
+/// A loop over a tuple whose items join goes through them in order, each as the type the
+/// checker joined: `int` for `(1, 2, 3)`, `int?` for `(1, None, 3)`, and a pair unpacked for
+/// a tuple of pairs, in a comprehension too. Native code refused a loop over a tuple.
+#[test]
+fn a_loop_over_a_tuple_goes_through_its_items() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    prints_in_both_builds(
+        "tuple_loops",
+        r#"def main(stdout: Stdout):
+    mut total = 0
+    for item in (1, 2, 3):
+        total += item
+    stdout.print(total)
+    for maybe in (1, None, 3):
+        stdout.print(maybe)
+    for left, right in ((1, "a"), (2, "b")):
+        stdout.print(left, right)
+    stdout.print([word.upper() for word in ("x", "y")])
+    for item in (4, 5, 6):
+        if item == 5:
+            continue
+        stdout.print(item)
+"#,
+        "6\n1\nNone\n3\n1 a\n2 b\n[\"X\", \"Y\"]\n4\n6\n",
+    )
+}
+
 /// A generator's item and what it keeps across a `yield` are its own: a struct holding a text in a
 /// block of its own, yielded, and another kept from one item to the next, both read whole after.
 #[test]

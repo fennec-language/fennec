@@ -383,7 +383,8 @@ fn renames_in(path: &Path, root: &Path) -> (usize, Vec<String>, Vec<String>) {
 /// Every name an example's outline lists, each of its types, members and functions, renamed as an
 /// editor renames it: each rename that's made gives a program that checks, and one that wouldn't
 /// is refused, saying why, as `rename` checks the program as renamed first (#3002). How many are
-/// refused is held to `RENAMES_REFUSED_AT_MOST`. Each file on a core of its own.
+/// refused is held to `RENAMES_REFUSED_AT_MOST`. Four files at a time: each rename checks a whole
+/// program, and one a core took the suite past 4 GB beside its other sweeps.
 #[test]
 fn every_examples_names_rename_to_a_program_that_checks() {
     let root = repo().unwrap();
@@ -393,7 +394,7 @@ fn every_examples_names_rename_to_a_program_that_checks() {
         .filter(|path| path.extension().is_some_and(|extension| extension == "fen"))
         .collect();
     paths.sort();
-    let threads = std::thread::available_parallelism().map_or(4, std::num::NonZero::get);
+    let threads = std::thread::available_parallelism().map_or(4, std::num::NonZero::get).min(4);
     let next = std::sync::atomic::AtomicUsize::new(0);
     let results = std::sync::Mutex::new(Vec::new());
     std::thread::scope(|scope| {

@@ -4952,7 +4952,9 @@ pub(crate) mod tests {
         fn a_silent_client_doesnt_hold_up_accept_and_a_late_first_read_still_shakes_hands() {
             http::use_tls();
             let span = Span::default();
-            let listened = real_net("_listen.tls", &[Value::Int(0), certificate()], None, span).unwrap();
+            let listened =
+                real_net("_listen.tls", &[Value::Int(0), Value::str("127.0.0.1"), certificate()], None, span)
+                    .unwrap();
             let (server, port) = (field(&listened, "_handle"), field(&listened, "port"));
             let port = u16::try_from(port).unwrap();
             let silent = connected_to(port);

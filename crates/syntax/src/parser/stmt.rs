@@ -91,6 +91,15 @@ impl Parser {
             Tok::Name(word) if word == "raise" && self.is_python_only(&word) => {
                 return Err(python_only(&word, self.raised().as_deref(), start));
             }
+            Tok::Name(word) if word == "del" && self.is_python_only(&word) => {
+                let refused = python_only(&word, None, start);
+                return Err(match self.deleted() {
+                    Some((held, at)) => refused.with_help(format!(
+                        "take an item out of a list with `_ = {held}.pop({at})`, or a key out of a dict with `_ = {held}.remove({at})`"
+                    )),
+                    None => refused,
+                });
+            }
             Tok::Name(word) if self.is_python_only(&word) => {
                 return Err(python_only(&word, self.name_after().as_deref(), start));
             }
@@ -162,6 +171,23 @@ impl Parser {
             }
             _ => Some(name.clone()),
         }
+    }
+
+    /// What `del names[at]` takes out of, and where, as they're written, when it's a name and a
+    /// name, a number or a string with nothing to escape.
+    fn deleted(&self) -> Option<(String, String)> {
+        let (Tok::Name(held), Tok::P(Punct::LBracket), Tok::P(Punct::RBracket)) =
+            (self.peek_at(1), self.peek_at(2), self.peek_at(4))
+        else {
+            return None;
+        };
+        let at = match self.peek_at(3) {
+            Tok::Name(name) => name.clone(),
+            Tok::Int(number) => number.to_string(),
+            Tok::Str(text) if !text.contains(['"', '\\', '\n', '{', '}']) => format!("\"{text}\""),
+            _ => return None,
+        };
+        Some((held.clone(), at))
     }
 
     /// The name after a Python-only word, as `Point` in `class Point:`.
@@ -547,7 +573,7 @@ fn python_only(word: &str, name: Option<&str>, span: Span) -> Diagnostic {
         "nonlocal" => format!(
             "a function inside another can't change the names around it: give back the new value, and change `{name}` outside it"
         ),
-        "del" => "take an item out of a list with `_ = items.pop(at)`, or a key out of a dict with `_ = table.remove(key)`".to_owned(),
+        "del" => "take an item out of a list with `_ = items.pop(at)`, or a key out of a dict with `_ = scores.remove(key)`".to_owned(),
         "class" => format!(
             "write `struct {name}:`, with its fields under it: it makes its own constructor from them, as `{name}(x=1)`"
         ),

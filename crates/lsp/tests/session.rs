@@ -420,6 +420,34 @@ fn a_file_that_doesnt_parse_leaves_the_rest_of_the_kit_answered() {
     assert!(names.contains(&"main"), "{outline:?}");
 }
 
+/// A call whose positional arguments are easy to get backwards is refused by `fennec check`, so
+/// the editor marks it as an error too, with the fix that names them: after a quick edit to a body
+/// and on a whole check alike (#3002). The editor never marked it, and `fennec run` refused it.
+#[test]
+fn a_call_fennec_check_refuses_for_its_arguments_is_an_error_in_the_editor() {
+    let mut editor = Editor::new("positional").unwrap();
+    let combat = format!("{COMBAT}\ndef area(width: int, height: int) -> int:\n    return width * height\n");
+    std::fs::write(editor.dir.join("src/combat.fen"), &combat).unwrap();
+    let main = MAIN.replace("import Fighter, hit", "import Fighter, area, hit");
+    editor.open("src/main.fen", &main);
+    let swappable = main.replace("damage, SIZE)", "damage, SIZE, area(2, 3))");
+    let marked = |published: &[(String, Vec<Json>)]| {
+        for_file(published, "main.fen").unwrap_or(&[]).iter().any(|diagnostic| {
+            diagnostic.get("severity") == Some(&Json::number(1))
+                && diagnostic
+                    .get("message")
+                    .and_then(Json::as_str)
+                    .is_some_and(|message| message.contains("name it, as `height=`"))
+        })
+    };
+    let quick = editor.change("src/main.fen", &swappable);
+    assert!(marked(&quick), "after a quick edit: {quick:?}");
+    let mut whole = Editor::new("positional_whole").unwrap();
+    std::fs::write(whole.dir.join("src/combat.fen"), &combat).unwrap();
+    let opened = whole.open("src/main.fen", &swappable);
+    assert!(marked(&opened), "on opening: {opened:?}");
+}
+
 #[test]
 fn definitions_of_functions_locals_members_and_constants() {
     let mut editor = Editor::new("definitions").unwrap();
@@ -511,14 +539,14 @@ fn hovers_show_signatures_docs_and_what_names_hold() {
     assert_eq!(shown(&size), "```fennec\nSIZE = 10\n```\n\nThe arena's size.");
 }
 
-/// A method of std's written in Rust that std doesn't declare yet, as a capability's, shows the
+/// A method of std's written in Rust that std doesn't declare yet, as `Process`'s `run`, shows the
 /// signature the checker knows, with what can fail said as a signature says it. One the engines
 /// give a built-in type shows its declaration in std, and a `Table`'s is its own, not every type's
-/// of the same name.
+/// of the same name. One std declares for a capability, as `Stdout`'s `print`, shows it too.
 #[test]
 fn hovers_on_methods_written_in_rust_show_their_signatures() {
     let mut editor = Editor::new("hovers-built-in").unwrap();
-    let text = "from std.collections import Table\n\nstruct Spot:\n    x = 0\n\nstruct Counter:\n    count = 0\n\n    def add(ref self, more: int):\n        self.count += more\n\ndef main(stdout: Stdout, fs: Fs):\n    parts = \"a,b\".split(\",\")\n    mut spots = Table[Spot]()\n    _ = spots.add(Spot())\n    saved = fs.read_text(\"notes.txt\") except why:\n        stdout.print(f\"couldn't read it: {why}\")\n        return\n    stdout.print(parts, saved)\n";
+    let text = "from std.collections import Table\n\nstruct Spot:\n    x = 0\n\nstruct Counter:\n    count = 0\n\n    def add(ref self, more: int):\n        self.count += more\n\ndef main(stdout: Stdout, process: Process):\n    parts = \"a,b\".split(\",\")\n    mut spots = Table[Spot]()\n    _ = spots.add(Spot())\n    saved = process.run(\"git\", [\"status\"]) except why:\n        stdout.print(f\"couldn't run it: {why}\")\n        return\n    stdout.print(parts, saved)\n";
     editor.open("src/main.fen", text);
     let shown = |editor: &mut Editor, needle: &str| {
         let hover = editor.at("textDocument/hover", "src/main.fen", text, needle, 1);
@@ -531,18 +559,50 @@ fn hovers_on_methods_written_in_rust_show_their_signatures() {
         shown(&mut editor, "split")
     );
     assert_eq!(
-        shown(&mut editor, "read_text"),
-        "```fennec\ndef read_text(self, str) -> str fails IoError\n```\n\nbuilt into `Fs`"
+        shown(&mut editor, "run(\"git"),
+        "```fennec\ndef run(self, value, [list[str]]) -> Output fails ProcessError\n```\n\nbuilt into `Process`"
     );
     assert_eq!(
-        shown(&mut editor, "print(parts"),
-        "```fennec\ndef print(self, ...)\n```\n\nbuilt into `Stdout`"
+        shown(&mut editor, "print(parts").split("\n\n").take(2).collect::<Vec<_>>().join("\n\n"),
+        "```fennec\ndef print[T](self, value: T)\n```\n\nWrites each value it's given as `str()` would, with a space between them, then a new\nline: `stdout.print(\"score:\", 42)`. It takes any number of values, of any type."
     );
     let add = shown(&mut editor, "add(Spot");
     assert_eq!(
         add,
         "```fennec\ndef add(ref self, item: T) -> Id[T]\n```\n\nAdds `item` and gives back its `Id`, which stays its own while it's there."
     );
+}
+
+/// A value named like one of std's modules, as `fs: Fs` usually is, is a value: a hover on its
+/// method shows what its type declares, and going to it goes there. It was taken for the module,
+/// whose functions have no `read_text_if_present`, so a hover showed nothing and going to it went
+/// nowhere. A module's own function, as `json.dumps`, is still found as one.
+#[test]
+fn a_value_named_like_a_std_module_shows_its_types_method() {
+    let mut editor = Editor::new("value-named-like-a-module").unwrap();
+    let text = "from std import json\n\ndef main(stdout: Stdout, fs: Fs):\n    text = fs.read_text_if_present(\"notes.txt\") except why:\n        stdout.print(f\"couldn't read it: {why}\")\n        return\n    stdout.print(text, json.dumps(1))\n";
+    editor.open("src/main.fen", text);
+    let hover = editor.at("textDocument/hover", "src/main.fen", text, "read_text_if_present", 0);
+    let shown = hover.at(&["contents", "value"]).and_then(Json::as_str).unwrap_or("nothing");
+    assert!(
+        shown.starts_with("```fennec\ndef read_text_if_present(self, path: str) -> str? fails IoError")
+            && shown.contains("The text at `path`, or `None` when nothing is there"),
+        "{shown}"
+    );
+    for (needle, file, declared) in [
+        ("read_text_if_present", "/fs.fen", "    def read_text_if_present(self, path: str)"),
+        ("dumps(1)", "/json.fen", "export def dumps["),
+    ] {
+        let found = editor.at("textDocument/definition", "src/main.fen", text, needle, 0);
+        let first = found.as_array().and_then(|found| found.first());
+        assert!(first.is_some(), "{needle}: {found:?}");
+        let found = first.unwrap();
+        let uri = found.get("uri").and_then(Json::as_str).unwrap();
+        assert!(uri.ends_with(file), "{needle}: {uri}");
+        let copy = std::fs::read_to_string(fennec_lsp::path_of(uri).unwrap()).unwrap();
+        let line = copy.lines().nth(line_of(found)).unwrap();
+        assert!(line.starts_with(declared), "{needle}: {line}");
+    }
 }
 
 #[test]

@@ -246,6 +246,12 @@ export def channel_new_every(size: int) -> int
 @intrinsic
 export def channel_listen(channel: int, drop_oldest: bool) -> int
 
+## Has the `shared` value `kept` stop listener `listener` listening when its last copy goes, on
+## whatever thread, letting go of what its channel keeps for it. Of a channel to one receiver, the
+## channel's own number, that does nothing; nor for a listener let go of already or a channel freed.
+@intrinsic
+export def channel_keep_listener[T](kept: T, listener: int)
+
 ## Sends `message` on channel `channel`, waiting while it's full, for at most `timeout_ns`, or as
 ## long as it takes when that's -1. 0 is sent, 1 closed and 2 timed out.
 @intrinsic
@@ -285,6 +291,12 @@ export def launch[F](task: F) -> int
 ## gives back.
 @intrinsic
 export def launch_end[E](task: int, stop_after_ns: int, failed: bool, ref why: int) -> E?
+
+## `error`, noted as raised at the place from `start` to `end`: what lowering writes in for a
+## `fail` in a block whose failure is held for a `with` source's cleanup. The failure is failed
+## again after the cleanup, and is reported where it was first failed.
+@intrinsic
+export def raised[E](error: E, start: int, end: int) -> E
 
 ## Whether the generator asking was let go right after the `yield` before this, and goes on
 ## only to leave: written in after each `yield` in a `with` source's block, so leaving runs the

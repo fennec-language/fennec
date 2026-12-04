@@ -123,7 +123,10 @@ fn broken(id: usize) -> [(String, String); 12] {
         ),
         (
             q("{\"kept\": {\"gauge\": {\"level\": -1}}}"),
-            format!("in `kept.gauge`, Gauge{id}.level breaks its `where` rule"),
+            // The `{` of `kept.gauge` is the text's 20th character.
+            format!(
+                "in `kept.gauge`, Gauge{id}.level is -1, which breaks its `where` rule `level >= 0`, at line 1, column 20"
+            ),
         ),
         (
             q("{\"picked\": 5}"),
@@ -530,8 +533,9 @@ impl SavedBox {
                         length += 1;
                     }
                     lines.push(format!(
-                        "refused Gauge{id}.level breaks its `where` rule, at byte {}",
-                        24 + length
+                        "refused Gauge{id}.level is {level}, which breaks its `where` rule `level >= 0`, at byte {}",
+                        24 + length,
+                        level = -level
                     ));
                 }
             }

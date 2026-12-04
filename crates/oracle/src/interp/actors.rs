@@ -896,7 +896,6 @@ impl Interp {
         task: Value,
         (inbox, names): (Option<usize>, &'static [WithName]),
         body: &'static [Stmt],
-        span: Span,
     ) -> Run<()> {
         // A task with an inbox has a channel of its own, which its block sends on through what it
         // lends, `as sends`, and which closes when the block ends.
@@ -973,10 +972,15 @@ impl Interp {
         }
         match ended {
             Ok(()) => pending.map_or(Ok(()), Err),
-            Err(Flow::Fail(error, _)) => Err(Flow::Fail(error, span)),
+            // A failure out of the task keeps the place it was made, which is where a stop names
+            // it, as compiled code's does.
+            Err(Flow::Fail(error, at)) => Err(Flow::Fail(error, at)),
+            // A crash becomes a failure made by no line of the program, so a stop names no place,
+            // as compiled code's doesn't: the crash itself was said where it happened.
             Err(Flow::Crash(..)) => {
                 let why = Value::Str(Text::from("the task crashed".to_owned()));
-                Err(Flow::Fail(Value::instance("Crashed", None, vec![("why".to_owned(), why)]), span))
+                let nowhere = Span { start: Span::PRELUDE, end: Span::PRELUDE };
+                Err(Flow::Fail(Value::instance("Crashed", None, vec![("why".to_owned(), why)]), nowhere))
             }
             Err(Flow::Return(_) | Flow::Break | Flow::Continue) => {
                 unsupported("a `return`, `break` or `continue` leaving a launched task")
@@ -1151,6 +1155,9 @@ impl Interp {
                 state.listeners.retain(|_, listener| listener.channel != *number);
                 Ok(Value::Unit)
             }
+            // What lets a listener go when its last copy goes: the evaluator doesn't free values, so
+            // its listeners are kept to the end, as every one was before it was let go.
+            ("keep_listener", [_, Value::Int(_)]) => Ok(Value::Unit),
             _ => unsupported(format!("std.intrinsics.channel_{name}")),
         }
     }

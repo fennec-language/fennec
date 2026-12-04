@@ -546,9 +546,10 @@ fn a_parallel_call_that_can_still_end_is_never_a_deadlock() -> std::io::Result<(
     for turn in 0..8 {
         let _ = writeln!(crashed, "{turn} it crashed");
     }
-    // Each says where it happened, as a crash on `main` does (#2045).
-    let said = "error: index 5 is out of range for length 2\n --> <dir>/crash_under_join.fen:9:12\n  |\n\
-                9 |     return numbers[5]\n  |            ^^^^^^^^^^\n"
+    // Each says where it happened, as a crash on `main` does (#2045), that a task crashed, and
+    // where it was launched (#3001).
+    let said = "error: a task crashed: index 5 is out of range for length 2\n --> <dir>/crash_under_join.fen:9:12\n  |\n\
+                9 |     return numbers[5]\n  |            ^^^^^^^^^^\n  = in a task launched at <dir>/crash_under_join.fen:22:21\n"
         .repeat(8);
     deadlock_fixture_runs_as("crash_under_join", 5, (&crashed, &said, 0))?;
     deadlock_fixture_runs_with("two_calls_napping", 5, &[("FENNEC_TEST_SLOW_WAKE_MS", "20")], ("42\n", "", 0))
@@ -572,8 +573,8 @@ fn a_wait_something_can_still_end_is_never_a_deadlock() -> std::io::Result<()> {
         (
             "crash_wakes",
             "it crashed\n",
-            "error: index 5 is out of range for length 2\n  --> <dir>/crash_wakes.fen:10:18\n   |\n\
-             10 |     stdout.print(numbers[5])\n   |                  ^^^^^^^^^^\n",
+            "error: a task crashed: index 5 is out of range for length 2\n  --> <dir>/crash_wakes.fen:10:18\n   |\n\
+             10 |     stdout.print(numbers[5])\n   |                  ^^^^^^^^^^\n  = in a task launched at <dir>/crash_wakes.fen:14:21\n",
         ),
         ("stopped_counting", "counted True\nthe block is over\n", ""),
     ];
@@ -941,7 +942,8 @@ def main(stdout: Stdout) fails Crashed:
 }
 
 /// A task that crashes while the code that launched it waits on a channel inside the `with launch`
-/// block ends that wait, so the block ends and says `Crashed`, rather than leaving its launcher
+/// block ends that wait, once nothing else that code launched is at work, so the block ends and
+/// says `Crashed`, rather than leaving its launcher
 /// waiting for good: a `receive` gives nothing, as from a closed channel, and a `send` fails with
 /// `Closed`. On the main thread, and in a task that launched one, on one thread and on many.
 #[test]
@@ -1530,11 +1532,11 @@ fn what_parallel_bodies_print_comes_out_whole_and_before_what_follows() -> std::
 }
 
 /// Hashing a password in a task parks the task while a thread of its own does the work: a
-/// launched task hashes and checks one, and a server's handler one for each of 12 clients at
-/// once. The call into `std.crypto` held the runtime's state, so no task could park there, and
-/// each hash ran on its task's worker, holding up every other task on it for the tens of
-/// milliseconds a hash takes. Under `FENNEC_COUNTS`, a wait that blocked its thread is counted, so
-/// the counts line has no `blocked_waits` now, where it had 26 (#1815).
+/// launched task hashes and checks one, and a server's handler one for each of several clients at
+/// once (`clients_signing_up`). The call into `std.crypto` held the runtime's state, so no task
+/// could park there, and each hash ran on its task's worker, holding up every other task on it for
+/// the tens of milliseconds a hash takes. Under `FENNEC_COUNTS`, a wait that blocked its thread is
+/// counted, so the counts line has no `blocked_waits` now, where it had 26 with 12 clients (#1815).
 ///
 /// It's built for a heap audit and run under it on 1, 4 and 16 threads, each run cut off at two
 /// minutes: it ends with what it should have printed, nothing live and nothing said.
@@ -1543,6 +1545,7 @@ fn hashing_a_password_in_a_task_parks_it() -> std::io::Result<()> {
     if !ready() || !crate::executables::audited_runtimes_built() {
         return Ok(());
     }
+    let clients = clients_signing_up();
     let dir = folder("passwords-hashed-parked")?;
     let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
     let shape = "passwords_hashed_in_tasks";
@@ -1565,6 +1568,7 @@ fn hashing_a_password_in_a_task_parks_it() -> std::io::Result<()> {
         // checked too: on CI's runner one run of the three used all of a minute's CPU time, in one
         // CI run of three.
         let ended = Command::new(&executable)
+            .arg(clients.to_string())
             .env("FENNEC_AUDIT", "1")
             .env("FENNEC_COUNTS", "1")
             .env("FENNEC_THREADS", threads)
@@ -1574,7 +1578,8 @@ fn hashing_a_password_in_a_task_parks_it() -> std::io::Result<()> {
             (String::from_utf8_lossy(&ended.stdout), String::from_utf8_lossy(&ended.stderr));
         assert_eq!(ended.status.code(), Some(0), "on {threads} threads: {printed}{said}");
         assert_eq!(
-            printed, "a task's hash checks: True\n12 of 12 signed up\n",
+            printed,
+            format!("a task's hash checks: True\n{clients} of {clients} signed up\n"),
             "on {threads} threads: {said}"
         );
         assert!(said.contains(" live 0"), "on {threads} threads: {said}");
@@ -1582,6 +1587,16 @@ fn hashing_a_password_in_a_task_parks_it() -> std::io::Result<()> {
         assert!(!said.contains("heap audit"), "on {threads} threads: {said}");
     }
     std::fs::remove_dir_all(&dir)
+}
+
+/// How many clients sign up at once in `hashing_a_password_in_a_task_parks_it`: 12, more than most
+/// machines hash at once, so some wait for a hashing thread. Under `AddressSanitizer`, which only
+/// CI's sanitizer jobs run, 3. There the runtime's own hashing is checked too, at 9 times a plain
+/// hash's CPU on a Mac (0.5 s to 57 ms), and a client gives up after the 30 s a request waits. On
+/// CI's runner, with 4 cores and the other tests beside it, 12 clients' 26 hashes went past that
+/// in 5 of 6 runs. 3 clients, fewer than its cores, each wait only for their own hash and check.
+fn clients_signing_up() -> usize {
+    if std::env::var_os("FENNEC_SANITIZE").is_some_and(|kind| kind == "address") { 3 } else { 12 }
 }
 
 /// A server on this machine that answers each connection with a line 300 ms after it's made, as a
@@ -2414,7 +2429,10 @@ fn a_deep_key_missing_in_a_task_crashes_only_the_task_saying_what_is_missing() -
     // The dict's failure names what's missing, all 20,000 levels of it.
     let failures: Vec<&str> = said.lines().filter(|line| line.starts_with("error: ")).collect();
     let [dict] = failures[..] else { panic!("{start}") };
-    assert!(dict.starts_with("error: the dict has no key Node(n=20000, kids=[Node(n=19999"), "{start}");
+    assert!(
+        dict.starts_with("error: a task crashed: the dict has no key Node(n=20000, kids=[Node(n=19999"),
+        "{start}"
+    );
     assert!(dict.contains("Node(n=-1, kids=[])"), "the key's last level is named too");
     std::fs::remove_dir_all(&dir)?;
     Ok(())

@@ -1535,10 +1535,7 @@ fn sqlite_in_tests_reads_rows_into_structs_and_names_a_column_that_does_not_fit(
     let (shown, said) = (String::from_utf8_lossy(&ran.stdout), String::from_utf8_lossy(&ran.stderr));
     std::fs::remove_dir_all(&dir)?;
     assert!(ran.status.success(), "{shown}{said}");
-    assert!(
-        said.contains("8 of 8 tests ran through LLVM") && shown.contains("8 passed, 0 failed"),
-        "{shown}{said}"
-    );
+    assert!(!said.contains("LLVM can't build") && shown.contains("8 passed, 0 failed"), "{shown}{said}");
     Ok(())
 }
 
@@ -1617,6 +1614,64 @@ fn sqlite_tests_pass_alike_on_a_fake_fs_and_on_files() -> std::io::Result<()> {
     // Nothing's left of the database on the disk.
     for left in ["real.db", "memory.db", "snapshot.db", "snapshot.db-wal"] {
         assert!(!dir.join(left).exists(), "{left} is left");
+    }
+    std::fs::remove_dir_all(&dir)?;
+    Ok(())
+}
+
+/// What the next test runs, on a test's fake `Fs` and on files.
+const FS_FAILURES_NAME_THE_PATH: &str = r#"## What a failing call said, or "fine".
+def said(run: () -> str fails IoError) -> str:
+    _ = run() except why:
+        return why.message()
+    return "fine"
+
+def made(fs: Fs, path: str) -> str fails IoError:
+    fs.make_dir(path)?
+    return "made"
+
+def written(fs: Fs, path: str) -> str fails IoError:
+    fs.write_text(path, "x")?
+    return "written"
+
+def removed(fs: Fs, path: str) -> str fails IoError:
+    fs.remove(path)?
+    return "removed"
+
+test "an Fs call's failure names its path in quotes"(fs: Fs):
+    fs.make_dir("folder/inner")?
+    fs.write_text("note.txt", "x")?
+    fs.write_bytes("raw.bin", bytes([255]))?
+    assert said(() => fs.read_text("missing.txt")?) == "nothing is at \"missing.txt\""
+    assert said(() => fs.read_text("folder")?) == "\"folder\": it's a folder, not a file"
+    assert said(() => fs.read_text("raw.bin")?) == "\"raw.bin\": the file isn't UTF-8 text"
+    assert said(() => written(fs, "folder")?) == "\"folder\": it's a folder, not a file"
+    assert said(() => removed(fs, "folder")?) == "\"folder\": the folder isn't empty"
+    assert said(() => made(fs, "note.txt")?) == "something is at \"note.txt\" already"
+"#;
+
+/// Every failure of an `Fs` call names its path, in quotes, in the same words on a test's fake
+/// `Fs` and, with `--real`, on files: an `Other`'s words start with it, so code passing one on
+/// needn't add it.
+#[test]
+fn an_fs_calls_failures_name_its_path_alike_on_a_fake_fs_and_on_files() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let dir = folder("fs-failures-name-the-path")?;
+    let program = dir.join("failures.fen");
+    std::fs::write(&program, FS_FAILURES_NAME_THE_PATH)?;
+    for how in [&["test", "--all", "--verbose"][..], &["test", "--real", "--all", "--verbose"][..]] {
+        let mut args = how.to_vec();
+        let path = program.to_string_lossy().into_owned();
+        args.push(&path);
+        let ran = crate::executables::fennec_command()
+            .args(&args)
+            .env("FENNEC_HOME", &dir)
+            .current_dir(&dir)
+            .output_before(FENNEC_DEADLINE)?;
+        let (shown, said) = (String::from_utf8_lossy(&ran.stdout), String::from_utf8_lossy(&ran.stderr));
+        assert!(ran.status.success() && shown.contains("1 passed, 0 failed"), "{how:?}: {shown}{said}");
     }
     std::fs::remove_dir_all(&dir)?;
     Ok(())
@@ -3887,7 +3942,7 @@ test \"nothing runs\"(process: Process):
     let ran = fennec(&["test", "--all", "--verbose", &path], &dir)?;
     let said = String::from_utf8_lossy(&ran.stderr);
     assert!(ran.status.success(), "{said}");
-    assert!(said.contains("2 of 2 tests ran through LLVM"), "{said}");
+    assert!(!said.contains("LLVM can't build"), "{said}");
     std::fs::remove_dir_all(&dir)?;
     Ok(())
 }

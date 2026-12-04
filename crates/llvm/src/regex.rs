@@ -173,7 +173,7 @@ impl Emit<'_, '_, '_> {
                 self.release_quietly(&places);
                 self.assign(dest, &found)
             }
-            other => Err(format!("it calls `{other}`, which this backend doesn't take yet")),
+            other => Err(format!("it calls `{other}`, which the compiler can't build yet")),
         }
     }
 
@@ -292,7 +292,7 @@ impl Emit<'_, '_, '_> {
         let item = list_item(&groups_kind)?;
         let held = self.item_kind(item)?;
         let (Kind::Enum(_) | Kind::Boxed(_) | Kind::MaybeText) = held else {
-            return Err(format!("a `Match`'s groups are {held:?}, which this backend doesn't take yet"));
+            return Err(format!("a `Match`'s groups are {held}, which the compiler can't build yet"));
         };
         let caught = self.new_list(item, groups);
         let memory = held.memory(self.module.layouts);

@@ -128,6 +128,56 @@ const LOCK_SUMS_VALUES: &str = r#"def main(stdout: Stdout):
     stdout.print(named, spent)
 "#;
 
+/// What a `lock ... as ref` names changes as a whole with `=` and `+=`, as a `ref` parameter does:
+/// a `shared int` counted by a thousand `parallel` rounds, a `shared str` and a struct given a new
+/// value. A failure in the block puts the old value back. It was refused: "`count` names what this
+/// `lock` holds, so it can't name anything else", so a `shared int` couldn't change at all.
+#[test]
+fn a_lock_s_ref_name_takes_a_whole_new_value() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    prints_built_checking_proofs_too(
+        "lock_whole_value",
+        LOCK_WHOLE_VALUE,
+        "1000\nabc\nAccount(total=7)\nstopped 1000\n",
+    )
+}
+
+const LOCK_WHOLE_VALUE: &str = r#"struct Account:
+    total = 0
+
+error Stopped:
+    pass
+
+def bump(counter: shared int, by: int):
+    lock counter as ref count:
+        count += by
+
+def zero(counter: shared int) fails Stopped:
+    lock counter as ref count:
+        count = 0
+        fail Stopped()
+
+def main(stdout: Stdout):
+    shared finished = 0
+    for _ in parallel(range(1000)):
+        bump(finished, 1)
+    lock finished as seen:
+        stdout.print(seen)
+    shared name = "a"
+    lock name as ref text:
+        text = text + "b"
+        text += "c"
+    stdout.print(name)
+    shared account = Account(total=1)
+    lock account as ref held:
+        held = Account(total=held.total + 6)
+    stdout.print(account)
+    zero(finished) except Stopped():
+        stdout.print("stopped", finished)
+"#;
+
 /// A name a `lock` gives, named again inside its block by a loop, a case or an arrow function's
 /// parameter, is that one there, of the same type: not what's locked. Before, a loop's and a
 /// case's read what's locked, and an arrow function's was refused as taking the lock again, or

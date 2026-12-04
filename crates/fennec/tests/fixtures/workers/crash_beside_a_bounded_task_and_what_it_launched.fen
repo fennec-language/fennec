@@ -1,0 +1,42 @@
+# After a crash, a task past its `stop_after` no longer keeps the block's waits open, and neither
+# does anything under it: here a task of its own, computing, that it waits for at its block's end.
+# Asked to, that one then ends, and so does the task that launched it.
+from std.concurrent import Closed, Crashed, channel
+
+struct Stop:
+    asked = False
+
+def crasher():
+    short = [1, 2]
+    _ = short[5]
+
+# Computes until it's asked to stop.
+def computes(stop: shared Stop):
+    mut asked = False
+    while not asked:
+        lock stop as now:
+            asked = now.asked
+
+# Launches a task that computes, and waits for it at its block's end.
+def waits_on_its_own(stop: shared Stop) fails Crashed:
+    with launch(() => computes(stop))? as inner:
+        pass
+
+def waited(clock: Clock, stop: shared Stop, stdout: Stdout) fails Closed | Crashed:
+    with channel[int](size=1) as results:
+        started = clock.now()
+        with launch(() => crasher())? as broken, launch(
+            () => waits_on_its_own(stop)?,
+            stop_after=300ms,
+        )? as outer:
+            heard = results.receive()
+            took = clock.now() - started
+            stdout.print("heard", heard is not None)
+            stdout.print("after the bound:", took.nanos >= 300_000_000)
+            lock stop as ref now:
+                now.asked = True
+
+def main(clock: Clock, stdout: Stdout):
+    shared stop = Stop()
+    waited(clock, stop, stdout) except why:
+        stdout.print(f"then {why}")

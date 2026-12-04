@@ -931,7 +931,8 @@ fn workers_take_turns_at_shared_values_holding_blocks() -> std::io::Result<()> {
 /// changes. A closure only a local held stayed with generated code, which gave the lock no block
 /// to copy: the program stopped saying the `shared` value lost it, and one read freed memory on
 /// the way out (#2780). It prints what the reference evaluator prints, in dev and release, at 1
-/// and 4 threads and stressed.
+/// and 4 threads and stressed. It's a workers fixture, so CI's jobs also run it on real threads,
+/// under AddressSanitizer and under ThreadSanitizer.
 #[test]
 fn a_closure_crosses_a_lock_as_any_block_does() -> std::io::Result<()> {
     if !ready() || !threads_runtime_built() {
@@ -939,8 +940,8 @@ fn a_closure_crosses_a_lock_as_any_block_does() -> std::io::Result<()> {
     }
     changed_apart(
         "closures_across_a_lock",
-        include_str!("fixtures/closures_across_a_lock.fen"),
-        include_str!("fixtures/closures_across_a_lock.out"),
+        include_str!("fixtures/workers/closures_across_a_lock.fen"),
+        include_str!("fixtures/workers/closures_across_a_lock.out"),
     )
 }
 

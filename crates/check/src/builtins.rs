@@ -527,6 +527,13 @@ impl FnCx<'_> {
         }
         let named = named_arguments(ty, name);
         let plain = self.builtin_args(name, args, named, (&method.params, &method.receives), span);
+        // `items.sort()` compares the items with `<`, as `sorted(items)` does, unless `key=` says
+        // what to compare.
+        if let (Type::List(item), "sort") = (ty, name)
+            && !args.iter().any(|arg| arg.name.as_deref() == Some("key"))
+        {
+            self.needs_order(name, item, Some(object), span);
+        }
         self.no_secret_printed(ty, name, &plain);
         if *ty == Type::named("Process") && name == "run" {
             self.process_run_given(&plain, span);
@@ -777,8 +784,19 @@ impl FnCx<'_> {
         }
         let result = self.builtin_result(name, &plain, span);
         let keyed = args.iter().any(|arg| arg.name.as_deref() == Some("key"));
+        // One argument holds the items: `max(scores)` or `sorted(scores)`, not `max(a, b)`.
+        let held = match plain.as_slice() {
+            [_] => args.iter().find(|arg| arg.name.is_none()).map(|arg| &arg.value),
+            _ => None,
+        };
         if matches!(name, "min" | "max") && !keyed {
-            self.needs_order(name, &result, span);
+            self.needs_order(name, &result, held, span);
+        }
+        if name == "sorted"
+            && !keyed
+            && let Type::List(item) = self.checker.settled(&result)
+        {
+            self.needs_order(name, &item, held, span);
         }
         result
     }
@@ -824,9 +842,30 @@ impl FnCx<'_> {
         }
     }
 
-    /// `min` and `max` compare the items with `<`, so the items need an order.
-    fn needs_order(&mut self, name: &str, item: &Type, span: Span) {
+    /// `min`, `max`, `sorted` and a list's `sort` compare the items with `<`, so the items need an
+    /// order. `held` is what holds them, when one argument or the list does, for the help.
+    ///
+    /// An item that might be None has none, but what it holds might: the help leaves the Nones out.
+    fn needs_order(&mut self, name: &str, item: &Type, held: Option<&Expr>, span: Span) {
         let item = self.checker.settled(item);
+        if let Type::Optional(inner) = &item
+            && self.fits_bound(inner, "Ordered").is_ok()
+        {
+            let message = format!("`{name}` compares its items with `<`, but an item might be None");
+            let help = match held {
+                Some(held) => {
+                    let held = crate::loops::place_text(held);
+                    format!("leave the Nones out first, as `[item for item in {held} if item is not None]`")
+                }
+                None => "check with `if x is None:` first, or give a default with `else`".to_owned(),
+            };
+            self.error(Diagnostic::new(message, span).with_help(help));
+            return;
+        }
+        let item = match item {
+            Type::Optional(inner) => *inner,
+            item => item,
+        };
         if item.is_known()
             && let Err((why, fix)) = self.fits_bound(&item, "Ordered")
         {

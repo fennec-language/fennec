@@ -83,6 +83,43 @@ fn arrow_functions_receive_the_items() {
     );
 }
 
+/// `sorted` and a list's `sort` compare the items with `<`, as `min` and `max` do, so the items
+/// need an order unless `key=` says what to compare, `reverse=` or not. Items that might be None
+/// have none, and the help leaves the Nones out, as the last line does.
+#[test]
+fn sorted_and_sort_need_items_with_an_order_as_min_and_max_do() {
+    let colors = "enum Color:\n    Red\n    Blue\n";
+    let program = "
+        mut colors = [Color.Blue, Color.Red]
+        _ = sorted(colors)
+        _ = sorted([Color.Blue], reverse=True)
+        colors.sort()
+        colors.sort(reverse=True)
+        mut found: list[int?] = [1, None]
+        _ = sorted(found)
+        found.sort(reverse=True)
+        _ = max(found)
+        _ = sorted(colors, key=color => str(color))
+        colors.sort(key=color => str(color), reverse=True)
+        _ = sorted([item for item in found if item is not None])
+    ";
+    assert_eq!(
+        in_main_after(colors, program),
+        [
+            "`sorted` compares its items with `<`, but `Color` can't be ordered @ sorted(colors)",
+            "`sorted` compares its items with `<`, but `Color` can't be ordered @ sorted([Color.Blue], reverse=True)",
+            "`sort` compares its items with `<`, but `Color` can't be ordered @ colors.sort()",
+            "`sort` compares its items with `<`, but `Color` can't be ordered @ colors.sort(reverse=True)",
+            "`sorted` compares its items with `<`, but an item might be None @ sorted(found)",
+            "`sort` compares its items with `<`, but an item might be None @ found.sort(reverse=True)",
+            "`max` compares its items with `<`, but an item might be None @ max(found)",
+        ]
+    );
+    let helps =
+        helps(&format!("{colors}\ndef main():\n    found: list[int?] = [1, None]\n    _ = sorted(found)\n"));
+    assert_eq!(helps, ["leave the Nones out first, as `[item for item in found if item is not None]`"]);
+}
+
 #[test]
 fn an_else_chain_calls_methods_only_when_there_is_a_value() {
     let program = "

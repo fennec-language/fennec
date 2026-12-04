@@ -6,6 +6,7 @@ use fennec_layout::ListItem;
 use fennec_rt::embed::checks::{NOT_AN_INT, ZERO_STEP};
 use fennec_syntax::{BinOp, Span};
 
+use crate::builtins::Ordered;
 use crate::emit::{Emit, HEADER_ACCESS, ITEM_ACCESS, float_text, symbol};
 use crate::kinds::Kind;
 
@@ -148,16 +149,24 @@ impl Emit<'_, '_, '_> {
                 dest.and_then(|dest| self.sized_from(dest, sized, value, &from, span))
             }
             ("max" | "min", [list], [Some(Kind::List(_))]) => {
-                dest.and_then(|dest| self.extreme_of_list(dest, name, list, None, span))
+                dest.and_then(|dest| self.extreme_of_list(dest, name, list, None, span)).map_err(|why| {
+                    self.cant_order(why, Ordered::Items(list), &format!("{name}(items, key=(item) => ...)"))
+                })
             }
-            ("max.key", [list, key], [Some(Kind::List(_)), _]) => {
-                dest.and_then(|dest| self.extreme_of_list(dest, "max", list, Some(key), span))
-            }
-            ("min.key", [list, key], [Some(Kind::List(_)), _]) => {
-                dest.and_then(|dest| self.extreme_of_list(dest, "min", list, Some(key), span))
-            }
-            ("max" | "min", [_, _, ..], _) => {
-                dest.and_then(|dest| self.extreme_of_values(dest, name, args, span))
+            ("max.key", [list, key], [Some(Kind::List(_)), _]) => dest
+                .and_then(|dest| self.extreme_of_list(dest, "max", list, Some(key), span))
+                .map_err(|why| self.cant_order(why, Ordered::Keys(key), "max(items, key=(item) => ...)")),
+            ("min.key", [list, key], [Some(Kind::List(_)), _]) => dest
+                .and_then(|dest| self.extreme_of_list(dest, "min", list, Some(key), span))
+                .map_err(|why| self.cant_order(why, Ordered::Keys(key), "min(items, key=(item) => ...)")),
+            ("max" | "min", [first, _, ..], _) => {
+                dest.and_then(|dest| self.extreme_of_values(dest, name, args, span)).map_err(|why| {
+                    self.cant_order(
+                        why,
+                        Ordered::Values(first),
+                        &format!("{name}([first, second], key=(item) => ...)"),
+                    )
+                })
             }
             ("list.contains", [list, item], [Some(Kind::List(_)), _]) => {
                 dest.and_then(|dest| self.list_contains(dest, list, item))
@@ -219,8 +228,14 @@ impl Emit<'_, '_, '_> {
                 Ok(())
             }
             ("set.discard", [Operand::Local(set), key], _) => self.set_discard(*set, key),
-            ("list.sort", [Operand::Local(list)], _) => self.sort_in_place(*list),
-            ("list.sort.key", [Operand::Local(list), key], _) => self.sort_by_in_place(*list, key, span),
+            ("list.sort", [list_given @ Operand::Local(list)], _) => {
+                self.sort_in_place(*list).map_err(|why| {
+                    self.cant_order(why, Ordered::Items(list_given), "items.sort(key=(item) => ...)")
+                })
+            }
+            ("list.sort.key", [Operand::Local(list), key], _) => self
+                .sort_by_in_place(*list, key, span)
+                .map_err(|why| self.cant_order(why, Ordered::Keys(key), "items.sort(key=(item) => ...)")),
             ("list.clear", [Operand::Local(list)], _) => {
                 let owned = self.unshared(*list);
                 // A list whose items hold no blocks is cleared by its length alone, as the runtime
@@ -348,7 +363,7 @@ impl Emit<'_, '_, '_> {
         let (err_case, err_fields) = self.case_of(&kind, "Err")?;
         let (_, ok_offset, _) = ok_fields.first().cloned().ok_or("an `Ok` holding nothing")?;
         let (_, err_offset, err_kind) = err_fields.first().cloned().ok_or("an `Err` holding nothing")?;
-        let err_kind = err_kind.ok_or("an error this backend doesn't take yet")?;
+        let err_kind = err_kind.ok_or("an error the compiler can't build yet")?;
         let (value, _) = self.operand(text)?;
         let boxed = if let Kind::Boxed(id) = kind { Some(self.new_block(id)?) } else { None };
         let base = if let Some(boxed) = &boxed {
@@ -553,9 +568,9 @@ impl Emit<'_, '_, '_> {
         let (ok_case, ok_fields) = self.case_of(&kind, "Ok")?;
         let (err_case, err_fields) = self.case_of(&kind, "Err")?;
         let (_, ok_offset, ok_kind) = ok_fields.first().cloned().ok_or("an `Ok` holding nothing")?;
-        let ok_kind = ok_kind.ok_or("a value this backend doesn't take yet")?;
+        let ok_kind = ok_kind.ok_or("a value the compiler can't build yet")?;
         let (_, err_offset, err_kind) = err_fields.first().cloned().ok_or("an `Err` holding nothing")?;
-        let err_kind = err_kind.ok_or("an error this backend doesn't take yet")?;
+        let err_kind = err_kind.ok_or("an error the compiler can't build yet")?;
         let boxed = if let Kind::Boxed(id) = kind { Some(self.new_block(id)?) } else { None };
         let base = if let Some(boxed) = &boxed {
             self.offset(boxed, crate::lists::FIELDS_OFFSET)
@@ -615,7 +630,7 @@ impl Emit<'_, '_, '_> {
         start: Option<&Operand>,
     ) -> Result<(), String> {
         let (Kind::Struct(whole) | Kind::Boxed(whole)) = *kind else {
-            return Err(format!("it slices a {kind:?}, which this backend doesn't take yet"));
+            return Err(format!("it slices a {kind}, which the compiler can't build yet"));
         };
         let wanted = self.kind_of(dest)?.clone();
         let (Kind::Struct(part) | Kind::Boxed(part)) = wanted else {
@@ -837,7 +852,7 @@ impl Emit<'_, '_, '_> {
         for other in others {
             let (value, other_kind) = given(self, other)?;
             if other_kind != kind {
-                return Err(format!("it calls `{name}` on a {kind:?} and a {other_kind:?}"));
+                return Err(format!("it calls `{name}` on a {kind} and a {other_kind}"));
             }
             let better = self.better(name, &kind, (&value, &best), span)?;
             let picked = self.temp();
@@ -922,7 +937,7 @@ impl Emit<'_, '_, '_> {
                         return self.tuple_before(*id, pair, span);
                     }
                     return Err(format!(
-                        "it calls `{name}` on `{}` values, which this backend doesn't take yet",
+                        "it calls `{name}` on `{}` values, which the compiler can't build yet",
                         self.layout_of(*id)?.name
                     ));
                 }
@@ -932,7 +947,7 @@ impl Emit<'_, '_, '_> {
                     self.compare_structs(op, *id, (score, best))
                 }
             }
-            other => Err(format!("it calls `{name}` on a {other:?}, which this backend doesn't take yet")),
+            other => Err(format!("it calls `{name}` on a {other}, which the compiler can't build yet")),
         }
     }
 

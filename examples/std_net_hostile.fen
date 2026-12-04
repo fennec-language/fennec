@@ -96,7 +96,7 @@ test "where a body ends is never left to a guess"(net: Net):
         "content-length: +3",
         "content-length: 0 3",
         "transfer-encoding: chunked, chunked",
-        "transfer-encoding: gzip, chunked",
+        "transfer-encoding: chunked, gzip",
         "transfer-encoding: xchunked",
         "transfer-encoding: chunked\r\ntransfer-encoding: chunked",
         "transfer-encoding : chunked",
@@ -106,19 +106,77 @@ test "where a body ends is never left to a guess"(net: Net):
         "x-a: 1\rb",
     ]:
         assert status_of(net, f"POST / HTTP/1.1\r\n{headers}\r\n{END}abc")? == BAD
-    # `chunked` alone isn't taken yet, junk after a chunk's size or not.
-    for body in [
-        "3\r\nabc\r\n0\r\n\r\n",
-        "3;x\x00\r\nabc\r\n0\r\n\r\n",
-        "3 junk\r\nabc\r\n0\r\n\r\n",
-    ]:
-        assert (
-            status_of(net, f"POST / HTTP/1.1\r\ntransfer-encoding: chunked\r\n{END}{body}")?
-            == "HTTP/1.1 501 Not Implemented"
-        )
+    # A coding the server doesn't undo, before the chunks.
+    assert (
+        status_of(
+            net,
+            f"POST / HTTP/1.1\r\ntransfer-encoding: gzip, chunked\r\n{END}3\r\nabc\r\n0\r\n\r\n",
+        )?
+        == "HTTP/1.1 501 Not Implemented"
+    )
+    # HTTP/1.0 has no transfer-encoding, so one there is framing gone wrong.
+    assert (
+        status_of(net, f"POST / HTTP/1.0\r\ntransfer-encoding: chunked\r\n{END}0\r\n\r\n")? == BAD
+    )
     # A line ended by a line feed alone, anywhere in the head.
     assert status_of(net, f"POST / HTTP/1.1\ncontent-length: 3\r\n{END}abc")? == BAD
     assert status_of(net, f"POST / HTTP/1.1\r\ncontent-length: 3\n{END}abc")? == BAD
+
+## The request `POST /c` with `body` sent in chunks, as `chunks` frames it.
+def chunked(chunks: str) -> str:
+    return f"POST /c HTTP/1.1\r\ntransfer-encoding: chunked\r\n{END}{chunks}"
+
+test "a chunked body is read whole, its extensions and trailers passed over"(net: Net):
+    for chunks, size in [
+        ("3\r\nabc\r\n0\r\n\r\n", 3),
+        ("3;name=value\r\nabc\r\n0\r\n\r\n", 3),
+        ("3 \t;x\r\nabc\r\n0;y\r\nx-sum: 1\r\nx-more: 2\r\n\r\n", 3),
+        ("1\r\na\r\n2\r\nbc\r\n000\r\n\r\n", 3),
+        ("a\r\n0123456789\r\nB\r\n0123456789a\r\n0\r\n\r\n", 21),
+        ("0\r\n\r\n", 0),
+    ]:
+        assert answer(net, chunked(chunks))?[-1] == f"POST /c {size}"
+    # What's in the chunks is the body, never a request of its own.
+    hidden = "GET /hidden HTTP/1.1\r\n\r\n"
+    lines = answer(net, chunked(f"18\r\n{hidden}\r\n0\r\n\r\n"))?
+    assert lines[-1] == "POST /c 24" and "GET /hidden 0" not in lines
+    # The connection goes on to the next request, once the body's last chunk is read.
+    kept = "POST /a HTTP/1.1\r\ntransfer-encoding: chunked\r\n\r\n2\r\nab\r\n0\r\n\r\nGET /b HTTP/1.1\r\n"
+    text = "\n".join(answer(net, kept + END)?)
+    assert (
+        text.count(GOOD) == 2 and text.find("POST /a 2") is not None and text.endswith("GET /b 0")
+    )
+
+test "a chunked body that doesn't say plainly where it ends is refused"(net: Net):
+    for chunks in [
+        "x\r\nabc\r\n0\r\n\r\n",
+        "+3\r\nabc\r\n0\r\n\r\n",
+        "-3\r\nabc\r\n0\r\n\r\n",
+        "0x3\r\nabc\r\n0\r\n\r\n",
+        " 3\r\nabc\r\n0\r\n\r\n",
+        "3 junk\r\nabc\r\n0\r\n\r\n",
+        "\r\nabc\r\n0\r\n\r\n",
+        ";x\r\nabc\r\n0\r\n\r\n",
+        "3;x\x00\r\nabc\r\n0\r\n\r\n",
+        "3;x\x1b\r\nabc\r\n0\r\n\r\n",
+        "3\r\nabcd\r\n0\r\n\r\n",
+        "3\r\nab\r\n0\r\n\r\n",
+        "3\nabc\r\n0\r\n\r\n",
+        "3\r\nabc\r\n0\r\nno colon\r\n\r\n",
+        "3;" + "x" * 1100 + "\r\nabc\r\n0\r\n\r\n",
+    ]:
+        assert status_of(net, chunked(chunks))? == BAD
+    # Past the most a body may be, by its sizes alone, it's refused before its data comes.
+    for chunks in ["a00001\r\n", "fffffffffffffffffffffffffffffff\r\n"]:
+        assert status_of(net, chunked(chunks))? == "HTTP/1.1 413 Content Too Large"
+    # Trailers past the most a chunked body's framing may be, here 1,100 lines of a thousand bytes.
+    trailer = "x-t: " + "t" * 995 + "\r\n"
+    trailers = trailer * 1100
+    assert status_of(net, chunked(f"0\r\n{trailers}\r\n"))? == TOO_BIG
+    # A body cut short anywhere gets no answer.
+    whole = "3\r\nabc\r\n0\r\n\r\n"
+    for end in range(len(whole)):
+        assert answer(net, chunked(whole[0:end]), timeout=100ms)? == []
 
 test "a program's transfer-encoding isn't written, so the body is read as it was sent"(net: Net):
     lines = answer(net, f"GET /chunks HTTP/1.1\r\n{END}")?

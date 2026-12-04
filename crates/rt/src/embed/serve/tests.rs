@@ -64,6 +64,16 @@ fn wait_for(finished: &Finished, count: usize) -> Vec<i64> {
 
 /// Serves with `handler` on `workers` workers while `clients` runs, then stops.
 fn run(workers: usize, handler: &Handler, clients: impl FnOnce(SocketAddr) + Send + 'static) -> Served {
+    let pool = crate::embed::parallel::with_setup(workers, &(Arc::new(|| {}) as Arc<dyn Fn() + Send + Sync>));
+    run_on(pool, handler, clients)
+}
+
+/// `run` on `pool`'s workers.
+fn run_on(
+    pool: &'static crate::embed::parallel::Pool,
+    handler: &Handler,
+    clients: impl FnOnce(SocketAddr) + Send + 'static,
+) -> Served {
     let (listener, address) = listener();
     let (sent, ran) = std::sync::mpsc::channel();
     let started = move |stopper: Stopper| {
@@ -75,7 +85,6 @@ fn run(workers: usize, handler: &Handler, clients: impl FnOnce(SocketAddr) + Sen
             let _ = sent.send(went);
         });
     };
-    let pool = crate::embed::parallel::with_setup(workers, &(Arc::new(|| {}) as Arc<dyn Fn() + Send + Sync>));
     let served = serve(listener, pool, None, handler, (started, None, Listened::default()));
     if let Ok(Err(panic)) = ran.recv() {
         std::panic::resume_unwind(panic);
@@ -1494,6 +1503,83 @@ fn answers_waiting_on_clients_that_dont_read_past_their_room_end_the_longest_wai
         });
         assert_eq!(super::ANSWERS_HELD.load(Ordering::SeqCst), 0, "on {workers} workers");
     }
+}
+
+/// The connection the task a round launches writes to, and what its write came to.
+static WRITERS_CONNECTION: std::sync::Mutex<Option<Arc<Conn>>> = std::sync::Mutex::new(None);
+static WRITER_WROTE: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+/// What that task writes: far more than the sockets' buffers hold, so it waits on its client.
+const WRITER_SENDS: usize = 16 << 20;
+
+extern "C" fn writes_to_its_rounds_connection(_env: i64, _thread: i64) -> i64 {
+    let Some(conn) = super::locked(&WRITERS_CONNECTION).take() else { return 1 };
+    let wrote = conn.write_within(&vec![b'x'; WRITER_SENDS], Some(Duration::from_secs(30)));
+    *super::locked(&WRITER_WROTE) = Some(format!("{wrote:?}"));
+    0
+}
+
+/// A task a round launches, writing to the round's connection while the round waits to read from
+/// it, parks while its client is slow to read, as a chat's writer task does. It blocked its
+/// worker's thread, and every task there with it: on one worker, no other client was answered
+/// until that one read, and as many slow clients as workers froze the server.
+#[test]
+fn a_task_writing_to_the_connection_its_round_reads_parks_and_others_are_served() {
+    use std::io::Read as _;
+    let read: Arc<std::sync::Mutex<Option<String>>> = Arc::default();
+    let reading = Arc::clone(&read);
+    let writes_beside_its_read: Handler = Arc::new(move |conn: Conn| {
+        let Ok(Some(mut line)) = conn.read_line(Some(Duration::from_secs(30))) else { return 1 };
+        if line != b"write" {
+            line.push(b'\n');
+            return i64::from(conn.write(&line).is_err());
+        }
+        let conn = Arc::new(conn);
+        *super::locked(&WRITERS_CONNECTION) = Some(Arc::clone(&conn));
+        let Some((pool, _)) = crate::embed::parallel::here() else { return 1 };
+        let writer = super::launch_on(pool, writes_to_its_rounds_connection, 0);
+        if writer == 0 {
+            *super::locked(&reading) = Some("the writer wasn't launched".to_owned());
+            return 1;
+        }
+        // It waits to read, parked on the socket, while the task beside it writes.
+        let line = conn.read_line(Some(Duration::from_secs(30)));
+        *super::locked(&reading) = Some(format!("{line:?}"));
+        let mut failure = 0;
+        super::launch_end(writer, 0, 0, &mut failure);
+        0
+    });
+    let rounds_read = Arc::clone(&read);
+    // Its worker runs the program's state, as a round launching a task needs.
+    let starts: Arc<dyn Fn() + Send + Sync> = Arc::new(|| {
+        crate::embed::start(crate::embed::parallel::test_worker_tables(), crate::Inputs::default());
+    });
+    let pool = crate::embed::parallel::with_setup(1, &starts);
+    run_on(pool, &writes_beside_its_read, move |address| {
+        let mut slow = std::net::TcpStream::connect(address).unwrap();
+        slow.set_read_timeout(Some(Duration::from_secs(30))).unwrap();
+        slow.write_all(b"write\n").unwrap();
+        // Its answer's begun to come, and the sockets' buffers fill well within this.
+        let mut first = [0; 1];
+        slow.read_exact(&mut first).unwrap();
+        std::thread::sleep(Duration::from_millis(500));
+        // Another client is answered while the writer waits on the first.
+        let mut other = std::net::TcpStream::connect(address).unwrap();
+        other.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+        other.write_all(b"still served\n").unwrap();
+        let mut said = String::new();
+        let mut reader = BufReader::new(other.try_clone().unwrap());
+        reader.read_line(&mut said).expect("another client wasn't answered while the writer waited");
+        assert_eq!(said, "still served\n");
+        goodbye(&mut other, &mut reader);
+        let mut rest = vec![0; WRITER_SENDS - 1];
+        slow.read_exact(&mut rest).unwrap();
+        wait_until("the write to end", || super::locked(&WRITER_WROTE).is_some());
+        slow.write_all(b"done\n").unwrap();
+        wait_until("the round to read", || super::locked(&rounds_read).is_some());
+    });
+    assert_eq!(super::locked(&WRITER_WROTE).take().as_deref(), Some("Ok(())"));
+    assert_eq!(super::locked(&read).take().as_deref(), Some("Ok(Some([100, 111, 110, 101]))"));
 }
 
 /// A connection ended to make room when the process ran out of files reads away what its client

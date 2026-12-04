@@ -29,7 +29,7 @@ fn a_value_a_loop_gives_no_owner_is_made_alone_once_on_the_way_in() -> std::io::
     let (program, executable) = (dir.join("alone.fen"), dir.join("alone"));
     std::fs::write(&program, source)?;
     let built = crate::executables::fennec_command()
-        .args(["build", "--llvm"])
+        .args(["build"])
         .arg(&program)
         .arg("-o")
         .arg(&executable)
@@ -519,7 +519,7 @@ fn a_program_asking_for_thousands_of_generic_copies_builds_and_runs() -> std::io
     let (program, executable) = (dir.join("copies.fen"), dir.join("copies"));
     std::fs::write(&program, &source)?;
     let built = crate::executables::fennec_command()
-        .args(["build", "--llvm", "--release"])
+        .args(["build", "--release"])
         .arg(&program)
         .arg("-o")
         .arg(&executable)
@@ -635,8 +635,7 @@ def main(stdout: Stdout):
         kept = (at, word)
         stdout.print(kept)
 "#;
-    for (name, how) in [("enumerates", &["--llvm"][..]), ("enumerates_release", &["--llvm", "--release"][..])]
-    {
+    for (name, how) in [("enumerates", &[][..]), ("enumerates_release", &["--release"][..])] {
         let (ours, wanted) = both_built(name, source, how)?;
         assert_eq!(ours, wanted);
     }
@@ -660,8 +659,7 @@ fn a_pool_smaller_than_asked_for_says_why() -> std::io::Result<()> {
         "def main(stdout: Stdout):\n    squares = [x * x for x in parallel(range(100000))]\n    stdout.print(sum(squares))\n",
     )?;
     let executable = dir.join("squares");
-    let built =
-        fennec(&["build", "--llvm", &program.to_string_lossy(), "-o", &executable.to_string_lossy()], &dir)?;
+    let built = fennec(&["build", &program.to_string_lossy(), "-o", &executable.to_string_lossy()], &dir)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let said = |ran: &Output| {
         (String::from_utf8_lossy(&ran.stdout).into_owned(), String::from_utf8_lossy(&ran.stderr).into_owned())

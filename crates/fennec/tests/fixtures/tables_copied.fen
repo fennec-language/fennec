@@ -43,9 +43,20 @@ def copies(stdout: Stdout):
     mut third = second
     third_id = third.add(Unit(health=30))
     later = second.add(Unit(health=22))
-    stdout.print("a copy of a copy:", third_id == later, found(third, later), found(second, third_id))
+    stdout.print(
+        "a copy of a copy:",
+        third_id == later,
+        found(third, later),
+        found(second, third_id),
+    )
     stdout.print("made before it:", found(third, second_id), third[before].health)
-    stdout.print("ids find their items:", all(found(third, id) for id in third.ids()), len(first), len(second), len(third))
+    stdout.print(
+        "ids find their items:",
+        all(found(third, id) for id in third.ids()),
+        len(first),
+        len(second),
+        len(third),
+    )
 
 # Adds an item to the Table it was given, and sends back its Id.
 def adds_one(units: Table[Unit], back: Sender[Id[Unit]]) fails Closed:
@@ -61,7 +72,12 @@ def sent(stdout: Stdout) fails Closed | Crashed:
         mut second = pipe.receive() else fail Closed()
         first_id = first.add(Unit(health=10))
         second_id = second.add(Unit(health=20))
-        stdout.print("through a channel:", first_id == second_id, found(first, second_id), found(second, first_id))
+        stdout.print(
+            "through a channel:",
+            first_id == second_id,
+            found(first, second_id),
+            found(second, first_id),
+        )
         stdout.print("made before it was sent:", second[before].health)
     mut third = Table[Unit]()
     _ = third.add(Unit(health=2))
@@ -96,14 +112,24 @@ def locked(stdout: Stdout):
     own_id = mine.add(Unit(health=10))
     shared_id = added(world, health=20)
     lock world as held:
-        stdout.print("out of a lock:", own_id == shared_id, found(held.units, own_id), found(mine, shared_id))
+        stdout.print(
+            "out of a lock:",
+            own_id == shared_id,
+            found(held.units, own_id),
+            found(mine, shared_id),
+        )
     # Its Id comes out with its failure, past the lock, which has put the Table back.
     mut undone = list[Id[Unit]]()
     added_and_undone(world) except Undone(made):
         undone.append(made)
     next_id = added(world, health=222)
     lock world as held:
-        stdout.print("a lock that failed:", len(held.units), undone[0] == next_id, found(held.units, undone[0]))
+        stdout.print(
+            "a lock that failed:",
+            len(held.units),
+            undone[0] == next_id,
+            found(held.units, undone[0]),
+        )
 
 def main(stdout: Stdout) fails Closed | Crashed:
     copies(stdout)

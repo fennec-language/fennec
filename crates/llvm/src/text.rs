@@ -205,7 +205,8 @@ impl Emit<'_, '_, '_> {
                 self.release_quietly(&text);
                 self.leave_if_failed();
             }
-            Kind::List(_) | Kind::Boxed(_) | Kind::Bytes | Kind::Dict(..) => {
+            // A capability is a block the runtime shows as its type, as `<Stdout>`.
+            Kind::List(_) | Kind::Boxed(_) | Kind::Bytes | Kind::Dict(..) | Kind::Cap => {
                 self.declare("declare void @fennec_print_block(ptr) nounwind");
                 self.line(&format!("call void @fennec_print_block(ptr {value})"));
                 self.leave_if_failed();
@@ -352,6 +353,7 @@ impl Emit<'_, '_, '_> {
                 self.retain(&text);
                 Ok(text)
             }
+            Kind::Cap => Ok(self.text_of_block(value)),
             other => Err(format!("it formats a {other} inside a struct, which the compiler can't build yet")),
         }
     }
@@ -513,6 +515,12 @@ impl Emit<'_, '_, '_> {
             // Printed as itself, a string member is its text, unquoted; anything else is written
             // as it's shown.
             let text = match (how, &held) {
+                // A generator member shows the type it's of, which names its case.
+                (_, Kind::Gen) => {
+                    let text = self.literal(&format!("<{}>", case.name));
+                    self.retain(&text);
+                    text
+                }
                 (Shown::Plain, Kind::Str) if self.headers() => self.owned_text_block(&inside),
                 (Shown::Plain, Kind::Str) => {
                     self.retain(&inside);
@@ -637,7 +645,9 @@ impl Emit<'_, '_, '_> {
                 }
                 Ok(text)
             }
-            Kind::List(_) | Kind::Boxed(_) | Kind::Bytes | Kind::Dict(..) => Ok(self.text_of_block(value)),
+            Kind::List(_) | Kind::Boxed(_) | Kind::Bytes | Kind::Dict(..) | Kind::Cap => {
+                Ok(self.text_of_block(value))
+            }
             _ => self.plain_text(value, kind),
         }
     }
@@ -701,7 +711,7 @@ impl Emit<'_, '_, '_> {
             Kind::Bool | Kind::Struct(_) | Kind::Enum(_) => return self.plain_text(value, kind),
             // A union of plain types is its value's text, written as `print` writes it.
             Kind::Boxed(_) if self.is_union(kind) => return self.plain_text(value, kind),
-            Kind::List(_) | Kind::Boxed(_) | Kind::Bytes | Kind::Dict(..) => {
+            Kind::List(_) | Kind::Boxed(_) | Kind::Bytes | Kind::Dict(..) | Kind::Cap => {
                 return Ok(self.text_of_block(value));
             }
             // A name narrowed to `None` is written so.
@@ -756,6 +766,15 @@ impl Emit<'_, '_, '_> {
 
     /// A new string holding a value, by a spec if it has one.
     fn piece(&mut self, value: &Operand, spec: Option<&str>, span: Span) -> Result<String, String> {
+        // A generator shows the type it's of, as `print` writes it.
+        if let (Operand::Local(local), None) = (value, spec)
+            && *self.kind_of(*local)? == Kind::Gen
+        {
+            let ty = self.function.locals.get(local.0).map(|held| held.ty.to_string()).unwrap_or_default();
+            let text = self.literal(&format!("<{ty}>"));
+            self.retain(&text);
+            return Ok(text);
+        }
         let (value, kind) = self.operand(value)?;
         let temp = self.temp();
         let Some(spec) = spec else {
@@ -1914,6 +1933,24 @@ tagged:
                 self.line(&format!("{temp} = call ptr @fennec_str_join(ptr {separator}, ptr {list})"));
                 let temp = self.text_value(&temp);
                 self.assign(dest.ok_or("no result")?, &temp)
+            }
+            // `strip(chars)` and its sides, as `loop_builtin` takes the ones with no characters
+            // given: the runtime's own code, giving the text itself back when nothing comes off.
+            "str.strip" | "str.lstrip" | "str.rstrip" => {
+                let which = match name {
+                    "str.lstrip" => 1,
+                    "str.rstrip" => 2,
+                    _ => 0,
+                };
+                let text = self.block_operand(first.ok_or("no argument")?, made)?;
+                let chars = self.block_operand(args.get(1).ok_or("no characters")?, made)?;
+                self.declare("declare ptr @fennec_str_strip_chars(ptr, ptr, i64) nounwind");
+                let stripped = self.temp();
+                self.line(&format!(
+                    "{stripped} = call ptr @fennec_str_strip_chars(ptr {text}, ptr {chars}, i64 {which})"
+                ));
+                let stripped = self.text_value(&stripped);
+                self.assign(dest.ok_or("no result")?, &stripped)
             }
             // The runtime's own code: a new block owned once.
             "str.upper" | "str.lower" | "str.replace" => {

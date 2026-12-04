@@ -1651,6 +1651,146 @@ fn a_task_writing_to_the_connection_its_round_reads_parks_and_others_are_served(
     assert_eq!(super::locked(&read).take().as_deref(), Some("Ok(Some([100, 111, 110, 101]))"));
 }
 
+/// The connection the task a round launches writes to, in the tests of a writer that's ended,
+/// whether that task finds no file for a copy of its socket, and what its write came to.
+static ENDED_WRITERS_CONNECTION: std::sync::Mutex<Option<Arc<Conn>>> = std::sync::Mutex::new(None);
+static ENDED_WRITER_FINDS_NO_COPY: AtomicBool = AtomicBool::new(false);
+static ENDED_WRITER_WROTE: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+extern "C" fn writes_to_its_rounds_connection_until_its_ended(_env: i64, _thread: i64) -> i64 {
+    let Some(conn) = super::locked(&ENDED_WRITERS_CONNECTION).take() else { return 1 };
+    super::COPIES_FAIL.set(ENDED_WRITER_FINDS_NO_COPY.load(Ordering::SeqCst));
+    let wrote = conn.write_within(&vec![b'x'; WRITER_SENDS], Some(Duration::from_secs(30)));
+    super::COPIES_FAIL.set(false);
+    *super::locked(&ENDED_WRITER_WROTE) = Some(format!("{wrote:?}"));
+    0
+}
+
+/// A round that launches a task writing to its connection, then reads a line itself: what that
+/// read came to, and how long after it began.
+fn writes_beside_its_read(read: &Arc<std::sync::Mutex<Option<(String, Duration)>>>) -> Handler {
+    let reading = Arc::clone(read);
+    Arc::new(move |conn: Conn| {
+        let Ok(Some(line)) = conn.read_line(Some(Duration::from_secs(30))) else { return 1 };
+        if line != b"write" {
+            return 1;
+        }
+        let conn = Arc::new(conn);
+        *super::locked(&ENDED_WRITERS_CONNECTION) = Some(Arc::clone(&conn));
+        let Some((pool, _)) = crate::embed::parallel::here() else { return 1 };
+        let writer = super::launch_on(pool, writes_to_its_rounds_connection_until_its_ended, 0);
+        if writer == 0 {
+            return 1;
+        }
+        let began = std::time::Instant::now();
+        let line = conn.read_line(Some(Duration::from_secs(30)));
+        *super::locked(&reading) = Some((format!("{line:?}"), began.elapsed()));
+        let mut failure = 0;
+        super::launch_end(writer, 0, 0, &mut failure);
+        0
+    })
+}
+
+/// Waits up to 10 seconds for what the round beside the writer read, and what the writer wrote.
+fn round_and_writer_ended(
+    read: &Arc<std::sync::Mutex<Option<(String, Duration)>>>,
+) -> (Option<(String, Duration)>, Option<String>) {
+    let started = std::time::Instant::now();
+    while started.elapsed() < Duration::from_secs(10) {
+        if super::locked(read).is_some() && super::locked(&ENDED_WRITER_WROTE).is_some() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    (super::locked(read).take(), super::locked(&ENDED_WRITER_WROTE).take())
+}
+
+/// A write that isn't its round's, ended to make room as its client holds it up, ends its
+/// connection both ways, so the round reading it reads the end, as for a read ended so. It only
+/// failed, and its round went on reading, with the room it was ended for counted as made (reviewer
+/// round 3, 2026-12-04). While it waited, its copy of the socket was counted among the files held.
+/// The round is partway through a line, so the writer is what's ended.
+#[test]
+fn a_writer_ended_to_make_room_ends_its_connection_and_its_round_reads_the_end() {
+    use std::io::Read as _;
+    let _one_at_a_time = super::locked(&ENDED_WRITER_TESTS);
+    ENDED_WRITER_FINDS_NO_COPY.store(false, Ordering::SeqCst);
+    let read: Arc<std::sync::Mutex<Option<(String, Duration)>>> = Arc::default();
+    let handler = writes_beside_its_read(&read);
+    let starts: Arc<dyn Fn() + Send + Sync> = Arc::new(|| {
+        crate::embed::start(crate::embed::parallel::test_worker_tables(), crate::Inputs::default());
+    });
+    let pool = crate::embed::parallel::with_setup(1, &starts);
+    let in_client = Arc::clone(&read);
+    run_on(pool, &handler, move |address| {
+        let mut slow = std::net::TcpStream::connect(address).unwrap();
+        slow.set_read_timeout(Some(Duration::from_secs(30))).unwrap();
+        slow.write_all(b"write\n").unwrap();
+        let mut first = [0; 1];
+        slow.read_exact(&mut first).unwrap();
+        // The round's read is partway through a line, and the writer waits on its client.
+        slow.write_all(b"part").unwrap();
+        std::thread::sleep(Duration::from_millis(500));
+        assert!(super::COPIES_HELD.load(Ordering::SeqCst) >= 1, "the writer's copy wasn't counted");
+        let started = std::time::Instant::now();
+        loop {
+            let (told, ended) = std::sync::mpsc::channel();
+            pool.run_on(
+                0,
+                Box::new(move |io: &mut super::Io| {
+                    let _ = told.send(io.end_longest_idle());
+                }),
+            );
+            if ended.recv().unwrap() {
+                break;
+            }
+            assert!(started.elapsed() < Duration::from_secs(10), "the writer never waited on its client");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let (round, writer) = round_and_writer_ended(&in_client);
+        assert_eq!(writer.as_deref(), Some("Err(Closed)"));
+        let round_read = round.map(|(read, _)| read);
+        assert!(
+            round_read.as_deref().is_some_and(|read| !read.contains("TimedOut")),
+            "the round went on reading: {round_read:?}"
+        );
+    });
+}
+
+/// A writer waiting on its client that finds no file for a copy of its socket is ended, as one
+/// is that running out of files ends, and its round reads the end. It looked again every moment
+/// for as long as its write had, here 30 seconds (reviewer round 3, 2026-12-04).
+#[test]
+fn a_writer_with_no_file_for_a_copy_is_ended_not_tried_again() {
+    use std::io::Read as _;
+    let _one_at_a_time = super::locked(&ENDED_WRITER_TESTS);
+    ENDED_WRITER_FINDS_NO_COPY.store(true, Ordering::SeqCst);
+    let read: Arc<std::sync::Mutex<Option<(String, Duration)>>> = Arc::default();
+    let handler = writes_beside_its_read(&read);
+    let starts: Arc<dyn Fn() + Send + Sync> = Arc::new(|| {
+        crate::embed::start(crate::embed::parallel::test_worker_tables(), crate::Inputs::default());
+    });
+    let pool = crate::embed::parallel::with_setup(1, &starts);
+    let in_client = Arc::clone(&read);
+    run_on(pool, &handler, move |address| {
+        let mut slow = std::net::TcpStream::connect(address).unwrap();
+        slow.set_read_timeout(Some(Duration::from_secs(30))).unwrap();
+        slow.write_all(b"write\n").unwrap();
+        let mut first = [0; 1];
+        slow.read_exact(&mut first).unwrap();
+        let (round, writer) = round_and_writer_ended(&in_client);
+        assert_eq!(writer.as_deref(), Some("Err(Closed)"));
+        assert!(
+            round.as_ref().is_some_and(|(read, _)| !read.contains("TimedOut")),
+            "the round went on reading: {round:?}"
+        );
+    });
+    ENDED_WRITER_FINDS_NO_COPY.store(false, Ordering::SeqCst);
+}
+
+/// The tests of a writer that's ended share its statics, so they take turns.
+static ENDED_WRITER_TESTS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 /// A connection ended to make room when the process ran out of files reads away what its client
 /// sent and it hadn't read yet before it closes, so its client reads the end. Closed with that
 /// unread, it was reset, which throws away anything the client hadn't read yet (#2747).

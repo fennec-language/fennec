@@ -834,6 +834,10 @@ impl Conn {
         PARKS_IDLE.set(None);
         ANSWERS_OVER.set(0);
         if self.ended_idle() {
+            // Ended both ways, so the round reads the end, as for a read ended so. A write that
+            // isn't its round's failed, and its round went on reading, with the room it was ended
+            // for counted as made (reviewer round 3, 2026-12-04).
+            self.end();
             return Err(Failure::Closed);
         }
         waited
@@ -916,7 +920,7 @@ impl Conn {
     /// the copy's token (`ENDED_ON_A_COPY`).
     fn park_on_its_copy(&self, interest: Interest, until: Until) -> Waited {
         let token = next_token();
-        let copy = || {
+        let copied = {
             let stream = locked(&self.stream);
             #[cfg(unix)]
             let copied =
@@ -925,9 +929,28 @@ impl Conn {
             let copied = std::os::windows::io::AsSocket::as_socket(&*stream)
                 .try_clone_to_owned()
                 .map(std::net::TcpStream::from);
+            #[cfg(test)]
+            let copied =
+                if COPIES_FAIL.get() { Err(std::io::Error::other("no copy, for a test")) } else { copied };
             copied.ok().map(|copy| Box::new(TcpStream::from_std(copy)) as PollCopy)
         };
-        let parked = park_on_a_copy(token, copy, interest, until.deadline);
+        let Some(copied) = copied else {
+            // A wait on its client with no file for a copy is ended, as running out of files ends
+            // one. Looking again every moment, as a wait does whose poll can't take it, a write
+            // with no time limit did so for good (reviewer round 3, 2026-12-04).
+            if PARKS_IDLE.get().is_some() {
+                ENDED_ON_A_COPY.set(true);
+                return Waited::Ready;
+            }
+            return match parked_a_moment(token, until.deadline) {
+                Parked::Ready => Waited::Ready,
+                Parked::TimedOut => Waited::TimedOut,
+                Parked::Cancelled => Waited::Cancelled,
+            };
+        };
+        COPIES_HELD.fetch_add(1, Ordering::Relaxed);
+        let parked = park_on_a_copy(token, || Some(copied), interest, until.deadline);
+        COPIES_HELD.fetch_sub(1, Ordering::Relaxed);
         ENDED_ON_A_COPY.set(ENDED_IDLE.with_borrow_mut(|ended| ended.remove(&token.0)));
         match parked {
             Parked::Ready => Waited::Ready,
@@ -1036,6 +1059,11 @@ static NEXT_SERVER: AtomicU64 = AtomicU64::new(0);
 
 /// How many served connections are open now, in every server.
 static OPEN: AtomicUsize = AtomicUsize::new(0);
+
+/// How many copies of served connections' sockets waits hold now (`Conn::park_on_its_copy`): each
+/// is a file, as a connection is, so the room for files counts them with `OPEN`. Uncounted, writer
+/// tasks whose clients didn't read took the files kept for handlers (reviewer round 3, 2026-12-04).
+static COPIES_HELD: AtomicUsize = AtomicUsize::new(0);
 
 /// How many served connections are open now from each address, in every server, counted by
 /// `share_of`: an address holding more than its share of the room has its own ended before
@@ -2212,7 +2240,8 @@ impl Io {
             // idle clients took every file a handler would open. With nothing here to end it's
             // taken anyway, and a handler's open can then fail for want of a file; past
             // `MOST_CONNECTIONS` it's refused instead, closed at once (#2999).
-            if room.is_some_and(|most| OPEN.load(Ordering::Relaxed) >= most) && !self.end_longest_idle() {
+            let files = OPEN.load(Ordering::Relaxed) + COPIES_HELD.load(Ordering::Relaxed);
+            if room.is_some_and(|most| files >= most) && !self.end_longest_idle() {
                 // At the ceiling, another worker may hold one to end: it goes to each in turn,
                 // which ends one of its own and takes it in that one's place, and it's refused,
                 // closed at once, only once none has one.
@@ -2590,6 +2619,13 @@ pub(crate) fn park_on_a_copy(
     let woken = fennec_parked::park(u64::try_from(token.0).unwrap_or(0));
     REGISTRY.with_borrow(|registry| registry.as_ref().map(|registry| registry.deregister(&mut source)));
     parked_as(woken)
+}
+
+#[cfg(test)]
+thread_local! {
+    /// For tests: whether a wait on this thread finds no file for a copy of its socket, as when the
+    /// process is out of files.
+    pub(super) static COPIES_FAIL: Cell<bool> = const { Cell::new(false) };
 }
 
 #[cfg(test)]

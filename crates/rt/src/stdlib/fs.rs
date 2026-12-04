@@ -1779,7 +1779,8 @@ mod tests {
             let folder = Value::str(&std::env::temp_dir().to_string_lossy());
             let shown = crate::format::repr(&real_fs(read, &[folder], Span::default()).unwrap());
             // Its words start with the path, in quotes.
-            let named = shown.contains("reason=\"\\\"") && shown.contains("\\\": it's a folder, not a file\"");
+            let named =
+                shown.contains("reason=\"\\\"") && shown.contains("\\\": it's a folder, not a file\"");
             assert!(named, "{read}: {shown}");
         }
         let binary = std::io::read_to_string(&[0xFF, 0xFE][..]).expect_err("it isn't text");

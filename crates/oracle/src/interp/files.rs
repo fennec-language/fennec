@@ -78,7 +78,8 @@ fn at_path<T>(run: Run<T>, path: &str) -> Run<T> {
                 .fields
                 .iter()
                 .map(|(name, value)| {
-                    let value = if name == field { Value::Str(Text::from(given.clone())) } else { value.clone() };
+                    let value =
+                        if name == field { Value::Str(Text::from(given.clone())) } else { value.clone() };
                     (name.clone(), value)
                 })
                 .collect();

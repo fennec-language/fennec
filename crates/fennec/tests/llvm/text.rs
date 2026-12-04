@@ -939,6 +939,48 @@ fn own_text_inside_other_values_is_written_by_native_code() -> std::io::Result<(
     Ok(())
 }
 
+/// A capability shows as its type, `<Stdout>`, and a generator as its own, `<Iterator[int]>`:
+/// printed, in an f-string, and as a union's member, an optional's or a field. Native code refused
+/// each but a generator printed alone.
+#[test]
+fn a_capability_and_a_generator_show_as_their_types() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    prints_in_both_builds(
+        "shown_types",
+        r#"def count() -> Iterator[int]:
+    yield 1
+
+struct Holder:
+    out: Stdout
+    size: int
+
+def pick(flag: bool, stdout: Stdout) -> int | Stdout:
+    if flag:
+        return 3
+    return stdout
+
+def maybe(flag: bool, stdout: Stdout) -> Stdout?:
+    if flag:
+        return stdout
+    return None
+
+def either(flag: bool) -> int | Iterator[int]:
+    if flag:
+        return 2
+    return count()
+
+def main(stdout: Stdout):
+    stdout.print(stdout, f"{stdout}", f"{count()}")
+    stdout.print(pick(False, stdout), pick(True, stdout), maybe(True, stdout), maybe(False, stdout))
+    stdout.print(either(False), f"{either(False)}", either(True), f"{pick(False, stdout)}")
+    stdout.print(Holder(out=stdout, size=2), [pick(False, stdout)])
+"#,
+        "<Stdout> <Stdout> <Iterator[int]>\n<Stdout> 3 <Stdout> None\n<Iterator[int]> <Iterator[int]> 2 <Stdout>\nHolder(out=<Stdout>, size=2) [<Stdout>]\n",
+    )
+}
+
 /// A value whose field writes its own text prints the same alone as inside a union or a list:
 /// the channel's `Timeout`, whose `Duration` has its own `def str`, didn't build printed alone.
 #[test]

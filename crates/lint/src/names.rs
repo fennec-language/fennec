@@ -11,11 +11,15 @@ use fennec_syntax::{
 use crate::Lint;
 use crate::sizes::{blocks, functions};
 
-/// Short names that say enough, by long use.
-const SHORT_ENOUGH: [&str; 12] = ["i", "j", "k", "n", "x", "y", "z", "w", "dt", "id", "db", "tx"];
+/// Short names that say enough, by long use: a change in each coordinate, and a speed along it,
+/// are as well known in game and physics code as `x` is, and `ch` for a character in a loop over
+/// text as `i` for an index.
+const SHORT_ENOUGH: [&str; 19] = [
+    "i", "j", "k", "n", "x", "y", "z", "w", "dt", "dx", "dy", "dz", "vx", "vy", "vz", "id", "db", "tx", "ch",
+];
 
-/// What `short-name` says of the rule, so a name it refuses says why `x` is fine and `ch` isn't.
-const SHORT_RULE: &str = "a name of one or two letters is one of `i`, `j`, `k`, `n`, `x`, `y`, `z`, `w`, `dt`, `id`, `db` and `tx`, or a two-letter word like `to`, so write a word";
+/// What `short-name` says of the rule, so a name it refuses says why `x` is fine and `nm` isn't.
+const SHORT_RULE: &str = "a name of one or two letters is one of `i`, `j`, `k`, `n`, `x`, `y`, `z`, `w`, `dt`, `dx`, `dy`, `dz`, `vx`, `vy`, `vz`, `id`, `db`, `tx` and `ch`, or a two-letter word like `to`, so write a word";
 
 /// Two-letter names that are words, not abbreviations.
 const WORDS: [&str; 18] = [

@@ -31,6 +31,24 @@ fn isdigit_matches_what_was_pinned() -> std::io::Result<()> {
     )
 }
 
+/// `isalpha`, `isalnum`, `isspace`, `isupper` and `islower` say what Python says: empty text,
+/// letters of other languages, numbers that aren't 0 to 9, white space past ASCII, a title case
+/// letter, and a mark or a symbol, which none of them take.
+#[test]
+fn letter_checks_match_what_was_pinned() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    same_as_pinned(
+        "letter_checks",
+        r#"def main(stdout: Stdout):
+    texts = ["", "a", "Z", "Zoë", "é", "ß", "漢字", "R2D2", "R2-D2", "7", "٣", "½", "Ⅻ", " ", " \t\n\r\u000b\u000c", "\u001c\u001f", "\u0085", "\u00a0", "\u3000", "\u2028", "\u200b", "x y", "HP 100", "Hp", "100", "level 3", "Level", "ÉCOLE", "école", "ǅ", "ΣΑΣ", "ς", "🦊", "a\u0301", "नमस्ते"]
+    for at, text in enumerate(texts):
+        stdout.print(at, text.isalpha(), text.isalnum(), text.isspace(), text.isupper(), text.islower())
+"#,
+    )
+}
+
 /// A remainder by a positive number is known to be from 0 up to it, which lets LLVM drop the work
 /// for a sign it can't have: the remainders of either sign, by any positive or negative number,
 /// still match, and so do ones fed back in, compared or cut again.
@@ -268,6 +286,50 @@ def main(stdout: Stdout):
 "#,
     )?;
     assert_eq!(printed, "0.030000001 True 0.1 a tenth\nmatched TooFast(speed=0.3)\n");
+    Ok(())
+}
+
+/// Numbers written out and joined by arithmetic, where a sized number goes, are worked out in that
+/// size: `16.0 / 9.0` as an `f32` is `f32` 16 over `f32` 9, rounded to 32 bits, not the `float`
+/// quotient rounded after. Beside a sized number, in a list of them and negated, too, and on a
+/// type's own operator's right, in `min` and `max` beside an `f32` and after `else`.
+#[test]
+fn sums_of_literals_are_worked_out_in_the_size_they_go_into() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let printed = printed_by(
+        "literal_sums_sized",
+        "struct Velocity:
+    x: f32 = 0.0
+
+    def *(self, scale: f32) -> Velocity:
+        return Velocity(x=self.x * scale)
+
+def scaled(by: f32) -> f32:
+    return by * (1.0 + 0.5)
+
+def picked(found: f32?) -> f32:
+    return found else 16.0 / 9.0
+
+def main(stdout: Stdout):
+    aspect: f32 = 16.0 / 9.0
+    back: f32 = -(1.5 + 2.0) * 2.0
+    mut level: u8 = 200 + 55
+    level -= 2 * 3
+    low: i8 = -(64 // 2) - 1
+    stdout.print(aspect, back, level, low, scaled(2.0 ** 3.0 - 1.0), aspect * (1.0 / 3.0))
+    sized: list[f32] = [16.0 / 9.0, 0.5 - 0.25]
+    stdout.print(sized, 16.0 / 9.0)
+    speed: f32 = 0.1
+    fast = Velocity(x=1.5) * (1.0 / 3.0)
+    stdout.print(fast.x, max(speed, 1.0 / 3.0), min(-(0.5 + 0.25), speed), picked(None))
+",
+    )?;
+    assert_eq!(
+        printed,
+        "1.7777778 -7.0 249 -33 10.5 0.5925926\n[1.7777778, 0.25] 1.7777777777777777\n0.5 0.33333334 -0.75 1.7777778\n"
+    );
     Ok(())
 }
 

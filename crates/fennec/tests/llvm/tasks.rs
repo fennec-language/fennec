@@ -7,9 +7,9 @@ use std::process::{Command, Output};
 use crate::executables::{FENNEC_DEADLINE, Running, Within, runtime_built};
 
 use super::common::{
-    apart_from, counts_of, fennec, folder, measured, outcome, peak_memory_of, printed_by,
-    prints_in_both_builds, prints_with_nothing_left, ready, same_as_expected_in_both_builds, same_as_pinned,
-    same_with_and_without,
+    apart_from, counts_of, cpu_with_the_sanitizers_cost, fennec, folder, measured, outcome, peak_memory_of,
+    printed_by, prints_in_both_builds, prints_with_nothing_left, ready, same_as_expected_in_both_builds,
+    same_as_pinned, same_with_and_without,
 };
 
 /// The same in a program with tasks, where a lock's value is read through the lock's edge: 2,000
@@ -546,9 +546,10 @@ fn a_parallel_call_that_can_still_end_is_never_a_deadlock() -> std::io::Result<(
     for turn in 0..8 {
         let _ = writeln!(crashed, "{turn} it crashed");
     }
-    // Each says where it happened, as a crash on `main` does (#2045).
-    let said = "error: index 5 is out of range for length 2\n --> <dir>/crash_under_join.fen:9:12\n  |\n\
-                9 |     return numbers[5]\n  |            ^^^^^^^^^^\n"
+    // Each says where it happened, as a crash on `main` does (#2045), that a task crashed, and
+    // where it was launched (#3001).
+    let said = "error: a task crashed: index 5 is out of range for length 2\n --> <dir>/crash_under_join.fen:9:12\n  |\n\
+                9 |     return numbers[5]\n  |            ^^^^^^^^^^\n  = in a task launched at <dir>/crash_under_join.fen:22:21\n"
         .repeat(8);
     deadlock_fixture_runs_as("crash_under_join", 5, (&crashed, &said, 0))?;
     deadlock_fixture_runs_with("two_calls_napping", 5, &[("FENNEC_TEST_SLOW_WAKE_MS", "20")], ("42\n", "", 0))
@@ -572,8 +573,8 @@ fn a_wait_something_can_still_end_is_never_a_deadlock() -> std::io::Result<()> {
         (
             "crash_wakes",
             "it crashed\n",
-            "error: index 5 is out of range for length 2\n  --> <dir>/crash_wakes.fen:10:18\n   |\n\
-             10 |     stdout.print(numbers[5])\n   |                  ^^^^^^^^^^\n",
+            "error: a task crashed: index 5 is out of range for length 2\n  --> <dir>/crash_wakes.fen:10:18\n   |\n\
+             10 |     stdout.print(numbers[5])\n   |                  ^^^^^^^^^^\n  = in a task launched at <dir>/crash_wakes.fen:14:21\n",
         ),
         ("stopped_counting", "counted True\nthe block is over\n", ""),
     ];
@@ -941,7 +942,8 @@ def main(stdout: Stdout) fails Crashed:
 }
 
 /// A task that crashes while the code that launched it waits on a channel inside the `with launch`
-/// block ends that wait, so the block ends and says `Crashed`, rather than leaving its launcher
+/// block ends that wait, once nothing else that code launched is at work, so the block ends and
+/// says `Crashed`, rather than leaving its launcher
 /// waiting for good: a `receive` gives nothing, as from a closed channel, and a `send` fails with
 /// `Closed`. On the main thread, and in a task that launched one, on one thread and on many.
 #[test]
@@ -1052,6 +1054,56 @@ fn a_program_that_launches_is_refused_without_the_threads_runtime() -> std::io::
     assert!(!built.status.success(), "{said}");
     assert!(said.contains("`launch` runs its task on the runtime's threads"), "{said}");
     assert!(!dir.join("launching").exists(), "nothing's built");
+    std::fs::remove_dir_all(&dir)
+}
+
+/// A server takes each connection on the runtime's threads. A `fennec` with no threads runtime
+/// beside it refuses a program that serves when it's built, saying how to build that runtime, rather
+/// than quietly taking one connection at a time, which one slow client would hold up over and over.
+/// `FENNEC_THREADS_RUNTIME=0` asks for that, and builds.
+#[test]
+fn a_program_that_serves_is_refused_without_the_threads_runtime() -> std::io::Result<()> {
+    if !ready() || !crate::executables::runtime_beside_fennec() {
+        return Ok(());
+    }
+    let dir = folder("serve-needs-threads")?;
+    // A `fennec`, with the plain runtime beside it and not the one with threads.
+    let base = crate::executables::fennec_command();
+    let original = Path::new(base.get_program());
+    let bin = dir.join("bin");
+    std::fs::create_dir_all(&bin)?;
+    std::fs::copy(original, bin.join("fennec"))?;
+    let runtime = crate::executables::runtime_file();
+    std::fs::copy(original.with_file_name(runtime), bin.join(runtime))?;
+    let program = dir.join("serving.fen");
+    std::fs::write(
+        &program,
+        "def main(net: Net, stdout: Stdout) -> int:\n    with net.listen(0)? as server:\n        for conn in parallel(server):\n            conn.write(\"hi\\n\") except why:\n                stdout.print(why)\n    return 0\n",
+    )?;
+    let build = |threads: Option<&str>| {
+        let mut command = Command::new(bin.join("fennec"));
+        for (name, value) in base.get_envs() {
+            match value {
+                Some(value) => command.env(name, value),
+                None => command.env_remove(name),
+            };
+        }
+        command.env("FENNEC_HOME", &dir).env_remove("FENNEC_THREADS_RUNTIME");
+        if let Some(threads) = threads {
+            command.env("FENNEC_THREADS_RUNTIME", threads);
+        }
+        command
+            .args(["build", &program.to_string_lossy(), "-o", &dir.join("serving").to_string_lossy()])
+            .output_before(FENNEC_DEADLINE)
+    };
+    let refused = build(None)?;
+    let said = String::from_utf8_lossy(&refused.stderr);
+    assert!(!refused.status.success(), "{said}");
+    assert!(said.contains("a server takes each connection on the runtime's threads"), "{said}");
+    assert!(said.contains("FENNEC_THREADS_RUNTIME=0"), "{said}");
+    assert!(!dir.join("serving").exists(), "nothing's built");
+    let one_at_a_time = build(Some("0"))?;
+    assert!(one_at_a_time.status.success(), "{}", String::from_utf8_lossy(&one_at_a_time.stderr));
     std::fs::remove_dir_all(&dir)
 }
 
@@ -1511,12 +1563,15 @@ fn hashing_a_password_in_a_task_parks_it() -> std::io::Result<()> {
         .output_before(FENNEC_DEADLINE)?;
     assert!(built.status.success(), "{shape}: {}", String::from_utf8_lossy(&built.stderr));
     for threads in ["1", "4", "16"] {
+        // Hashing a password is costly by design, and under the sanitizer the runtime's hashing is
+        // checked too: on CI's runner one run of the three used all of a minute's CPU time, in one
+        // CI run of three.
         let ended = Command::new(&executable)
             .env("FENNEC_AUDIT", "1")
             .env("FENNEC_COUNTS", "1")
             .env("FENNEC_THREADS", threads)
             .env_remove("FENNEC_AUDIT_SELFTEST")
-            .output_limited(crate::executables::PROGRAM_DEADLINE, std::time::Duration::from_secs(120))?;
+            .output_limited(cpu_with_the_sanitizers_cost(), std::time::Duration::from_secs(120))?;
         let (printed, said) =
             (String::from_utf8_lossy(&ended.stdout), String::from_utf8_lossy(&ended.stderr));
         assert_eq!(ended.status.code(), Some(0), "on {threads} threads: {printed}{said}");
@@ -2019,6 +2074,54 @@ fn a_channel_to_every_listener() -> std::io::Result<()> {
     Ok(())
 }
 
+/// Many short-lived listeners of one channel to `.Every` that lives the whole run, each leaving its
+/// loop another way: by `break`, by `return`, by a failure, and cut short by a stop while it waits.
+/// Each stops listening as it leaves, so a channel that lives as long as a server keeps nothing for
+/// a loop that's over: every listener `FENNEC_COUNTS` says was given out was unlistened, not left
+/// for the channel's freeing to forget (#2920). An inbox's goes with its last copy, here a task's.
+/// On 1 thread and on 4.
+#[test]
+fn listeners_of_a_long_lived_channel_stop_listening_however_their_loops_end() -> std::io::Result<()> {
+    if !ready() || !crate::executables::threads_runtime_built() {
+        return Ok(());
+    }
+    let dir = folder("listeners_let_go")?;
+    let program = dir.join("lets.fen");
+    std::fs::write(&program, include_str!("../fixtures/workers/listeners_let_go.fen"))?;
+    let executable = dir.join("lets");
+    let mut command = crate::executables::fennec_command();
+    command.args(["build", "--llvm", &program.to_string_lossy(), "-o", &executable.to_string_lossy()]);
+    let built = command
+        .env("FENNEC_HOME", &dir)
+        .env_remove("FENNEC_THREADS_RUNTIME")
+        .output_before(FENNEC_DEADLINE)?;
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+    for threads in ["1", "4"] {
+        let ran = Command::new(&executable)
+            .env("FENNEC_THREADS", threads)
+            .env("FENNEC_COUNTS", "1")
+            .current_dir(&dir)
+            .output_within()?;
+        let said = String::from_utf8_lossy(&ran.stderr).into_owned();
+        assert_eq!(
+            String::from_utf8_lossy(&ran.stdout),
+            include_str!("../fixtures/workers/listeners_let_go.out"),
+            "on {threads} threads: {said}"
+        );
+        let count = |word: &str| -> Option<u64> {
+            let mut words = said.split_whitespace();
+            words.by_ref().find(|seen| *seen == word)?;
+            words.next()?.parse().ok()
+        };
+        let (listened, unlistened) = (count("listened"), count("unlistened"));
+        // 40 loops each of four ways out, and 40 inboxes.
+        assert!(listened.is_some_and(|listened| listened >= 200), "on {threads} threads: {said}");
+        assert_eq!(listened, unlistened, "on {threads} threads: {said}");
+        assert!(said.contains(" live 0"), "on {threads} threads: {said}");
+    }
+    std::fs::remove_dir_all(&dir)
+}
+
 /// A generic function opens a channel of a generic struct of its own type parameter, as a pool
 /// of `T` does: `channel[Box[T]]` is written in once for each copy, of each kind.
 #[test]
@@ -2313,7 +2416,10 @@ fn a_deep_key_missing_in_a_task_crashes_only_the_task_saying_what_is_missing() -
     // The dict's failure names what's missing, all 20,000 levels of it.
     let failures: Vec<&str> = said.lines().filter(|line| line.starts_with("error: ")).collect();
     let [dict] = failures[..] else { panic!("{start}") };
-    assert!(dict.starts_with("error: the dict has no key Node(n=20000, kids=[Node(n=19999"), "{start}");
+    assert!(
+        dict.starts_with("error: a task crashed: the dict has no key Node(n=20000, kids=[Node(n=19999"),
+        "{start}"
+    );
     assert!(dict.contains("Node(n=-1, kids=[])"), "the key's last level is named too");
     std::fs::remove_dir_all(&dir)?;
     Ok(())

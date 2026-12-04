@@ -9,7 +9,8 @@
 //! or crashes cuts its task short at once, wherever it is, and a task that ends with messages left
 //! unread closes its inbox, so a send after that fails with `Closed` and one before it doesn't:
 //! both are refused. A `stop_after=` hangs on time, and is refused too. A task that crashes cuts
-//! short every wait its block is in, as a closed channel's, until the block ends (`actors.rs`). What the task ends with is
+//! short every wait its block is in, as a closed channel's, once nothing else under the block can
+//! go on, until the block ends (`actors.rs`). What the task ends with is
 //! what the `with` ends with, once the block has ended: the task's failure, or
 //! `Crashed(why="the task crashed")` for a crash.
 
@@ -109,7 +110,7 @@ impl Interp {
             },
             None => 16,
         };
-        self.launch_beside(task, (inbox.then_some(size), names), body, call.span)
+        self.launch_beside(task, (inbox.then_some(size), names), body)
     }
 
     /// A method of an end of a task's channel: `send` on the block's, `receive` on the task's.

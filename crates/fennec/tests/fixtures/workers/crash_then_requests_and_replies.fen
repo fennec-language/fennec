@@ -1,0 +1,31 @@
+# After a crash, each request sent to a task waiting on its inbox gets its reply.
+from std.concurrent import Channel, Closed, Crashed, Inbox, Sender, channel
+
+# Says it's started, then crashes.
+def crasher(started: Sender[int]) fails Closed:
+    started.send(0)?
+    short = [1, 2]
+    _ = short[5]
+
+# Answers each number with its double.
+def doubler(inbox: Inbox[int], replies: Sender[int]) fails Closed:
+    for n in inbox:
+        replies.send(n * 2)?
+
+def asked(replies: Channel[int], started: Channel[int], ref got: int) fails Closed | Crashed:
+    with launch(() => crasher(started.sender())?)? as broken, launch(
+        (inbox) => doubler(inbox, replies.sender())?,
+    )? as doubles:
+        _ = started.receive()
+        for n in range(1, 21):
+            doubles.send(n)?
+            reply = replies.receive() else break
+            got += reply
+
+def main(stdout: Stdout):
+    mut got = 0
+    with channel[int](size=1) as replies, channel[int](size=1) as started:
+        asked(replies, started, ref got) except why:
+            stdout.print(f"{got}, then {why}")
+            return
+    stdout.print(got)

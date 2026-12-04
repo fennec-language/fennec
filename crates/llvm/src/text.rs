@@ -665,41 +665,103 @@ impl Emit<'_, '_, '_> {
         text
     }
 
+    /// A new string holding a value with no spec, as `print` writes it.
+    fn plain_piece(&mut self, value: &str, kind: &Kind) -> Result<String, String> {
+        // An optional held as an enum, as a `(Circle | str)?`, is what it holds, written as `print`
+        // writes it, a string with no quotes, or `None`. The runtime's text of its block put a
+        // string in quotes, as inside a list (#2833).
+        if self.is_optional(kind) {
+            let (number, fields) = self.case_of(kind, "Some")?;
+            let (_, offset, held) = fields.first().cloned().ok_or("an optional with nothing in it")?;
+            let held = held.ok_or("an optional of something this backend doesn't take yet")?;
+            let base = self.fields_at(value, kind);
+            let (tag, none) = (self.temp(), self.temp());
+            self.line(&format!("{tag} = load i64, ptr {base}"));
+            self.line(&format!("{none} = icmp ne i64 {tag}, {number}"));
+            return self.piece_or_none(&none, |emit| {
+                let at = emit.offset(&base, offset);
+                let inner = if held.in_memory() { at } else { emit.load_field(&held, &at, "") };
+                emit.plain_piece(&inner, &held)
+            });
+        }
+        let temp = self.temp();
+        match kind {
+            Kind::Int => {
+                self.declare("declare ptr @fennec_int_text(i64) nounwind");
+                self.line(&format!("{temp} = call ptr @fennec_int_text(i64 {value})"));
+            }
+            Kind::Float => {
+                self.declare("declare ptr @fennec_float_text(double) nounwind");
+                self.line(&format!("{temp} = call ptr @fennec_float_text(double {value})"));
+            }
+            Kind::U64 | Kind::F32 => return Ok(self.sized_text(value, kind)),
+            Kind::Str if self.headers() => return Ok(self.owned_text_block(value)),
+            Kind::Str => {
+                self.retain(value);
+                return Ok(value.to_owned());
+            }
+            Kind::Bool | Kind::Struct(_) | Kind::Enum(_) => return self.plain_text(value, kind),
+            // A union of plain types is its value's text, written as `print` writes it.
+            Kind::Boxed(_) if self.is_union(kind) => return self.plain_text(value, kind),
+            Kind::List(_) | Kind::Boxed(_) | Kind::Bytes | Kind::Dict(..) => {
+                return Ok(self.text_of_block(value));
+            }
+            // A name narrowed to `None` is written so.
+            Kind::Unit => {
+                let none = self.literal("None");
+                self.retain(&none);
+                return Ok(none);
+            }
+            // An optional: `None` written so, and anything else as what it holds is written. Each
+            // checked and stopped the build: "it formats a MaybeText" (#2824).
+            Kind::MaybeText | Kind::Maybe(_) => {
+                let (none, held) = match kind {
+                    Kind::Maybe(held) => {
+                        let none = self.temp();
+                        self.line(&format!("{none} = icmp eq ptr {value}, null"));
+                        (none, (**held).clone())
+                    }
+                    _ => (self.header_is_none(value), Kind::Str),
+                };
+                return self.piece_or_none(&none, |emit| emit.plain_piece(value, &held));
+            }
+            other => return Err(format!("it formats a {other:?}, which this backend doesn't take yet")),
+        }
+        Ok(temp)
+    }
+
+    /// A new string holding `None` when `none` is true, and otherwise what `held` writes, in the
+    /// block it's written in.
+    fn piece_or_none(
+        &mut self,
+        none: &str,
+        held: impl FnOnce(&mut Self) -> Result<String, String>,
+    ) -> Result<String, String> {
+        let slot = self.temp_slot("null");
+        let (missing, holds, joined) =
+            (self.label("shown_none"), self.label("shown"), self.label("shown_done"));
+        self.line(&format!("br i1 {none}, label %{missing}, label %{holds}"));
+        self.start_block(&missing);
+        let literal = self.literal("None");
+        self.retain(&literal);
+        self.line(&format!("store ptr {literal}, ptr {slot}"));
+        self.line(&format!("br label %{joined}"));
+        self.start_block(&holds);
+        let text = held(self)?;
+        self.line(&format!("store ptr {text}, ptr {slot}"));
+        self.line(&format!("br label %{joined}"));
+        self.start_block(&joined);
+        let shown = self.temp();
+        self.line(&format!("{shown} = load ptr, ptr {slot}"));
+        Ok(shown)
+    }
+
     /// A new string holding a value, by a spec if it has one.
     fn piece(&mut self, value: &Operand, spec: Option<&str>, span: Span) -> Result<String, String> {
         let (value, kind) = self.operand(value)?;
         let temp = self.temp();
         let Some(spec) = spec else {
-            match kind {
-                Kind::Int => {
-                    self.declare("declare ptr @fennec_int_text(i64) nounwind");
-                    self.line(&format!("{temp} = call ptr @fennec_int_text(i64 {value})"));
-                }
-                Kind::Float => {
-                    self.declare("declare ptr @fennec_float_text(double) nounwind");
-                    self.line(&format!("{temp} = call ptr @fennec_float_text(double {value})"));
-                }
-                Kind::U64 | Kind::F32 => return Ok(self.sized_text(&value, &kind)),
-                Kind::Str if self.headers() => return Ok(self.owned_text_block(&value)),
-                Kind::Str => {
-                    self.retain(&value);
-                    return Ok(value);
-                }
-                Kind::Bool | Kind::Struct(_) | Kind::Enum(_) => return self.plain_text(&value, &kind),
-                // A union of plain types is its value's text, written as `print` writes it.
-                Kind::Boxed(_) if self.is_union(&kind) => return self.plain_text(&value, &kind),
-                Kind::List(_) | Kind::Boxed(_) | Kind::Bytes | Kind::Dict(..) => {
-                    return Ok(self.text_of_block(&value));
-                }
-                // A name narrowed to `None` is written so.
-                Kind::Unit => {
-                    let none = self.literal("None");
-                    self.retain(&none);
-                    return Ok(none);
-                }
-                other => return Err(format!("it formats a {other:?}, which this backend doesn't take yet")),
-            }
-            return Ok(temp);
+            return self.plain_piece(&value, &kind);
         };
         let spec = self.literal(spec);
         let (from, to) = self.place_in_source(span);

@@ -1,6 +1,6 @@
 //! `fennec test`: checks a program, then runs its `test` blocks and the examples in its `##`
 //! doc comments. For a kit, that's the tests in every file under `src`. It prints each failure and a line of totals, and lists the tests
-//! that pass only for `--verbose`, so that passing tests cost an agent nothing to read.
+//! that pass, unchanged ones too, only for `--verbose`, so that passing tests cost an agent nothing to read.
 //!
 //! A test that passed is run again only when something it depends on changed: the test
 //! itself, the functions it ran and what those rely on (see `fennec_build::TestGraph`). What
@@ -15,6 +15,7 @@
 //! test LLVM can't take yet fails, saying why.
 
 use std::collections::HashMap;
+use std::iter::Peekable;
 use std::process::ExitCode;
 
 use fennec_build::{Cache, TestGraph, TestRecord};
@@ -248,7 +249,6 @@ fn run_plan(
     plan: Plan,
 ) -> ExitCode {
     let Plan { program, rows, wanted, unchanged, facts } = plan;
-    let render = |diagnostic: &fennec_syntax::Diagnostic| program.sources.render(diagnostic);
     let graph = TestGraph::of(&program.module, env!("FENNEC_BUILD"));
     if let Some(why) = crate::aot::not_ready() {
         eprintln!("error: {why}");
@@ -256,9 +256,6 @@ fn run_plan(
     }
     let real = options.run == Run::Real;
     let through_llvm = crate::llvm_tests::run(&program.module, &wanted, &|name| graph.defines(name), real);
-    if options.verbose {
-        say_how_llvm_went(&through_llvm, wanted.len());
-    }
     let mut outcomes = through_llvm.outcomes;
     let mut ran_through_llvm = through_llvm.ran;
     // A test LLVM can't build yet fails, saying why, as `fennec build` would.
@@ -290,9 +287,11 @@ fn run_plan(
         return ExitCode::SUCCESS;
     }
     let modules = Modules::of(files.unwrap_or_default());
-    let mut failed = 0;
+    let mut failed_names: Vec<&str> = Vec::new();
     let mut passing: Vec<TestRecord> = unchanged.clone();
+    let mut unchanged_left = listed_unchanged(options, &unchanged, &place).into_iter().peekable();
     for outcome in &outcomes {
+        list_unchanged_before(&mut unchanged_left, place(&outcome.name));
         let cases = if outcome.cases > 1 { format!(" ({} inputs)", outcome.cases) } else { String::new() };
         match &outcome.failure {
             None => {
@@ -303,20 +302,13 @@ fn run_plan(
                 passing.extend(record_of((&graph, &program, &modules), &outcome.name, ran));
             }
             Some(diagnostic) => {
-                failed += 1;
-                if options.before_a_run {
-                    eprintln!("  ✗ {}", outcome.name);
-                } else {
-                    println!("  ✗ {}", outcome.name);
-                }
-                eprint!("{}", render(diagnostic));
-                // Past a call outside the program's own files, the chain is what runs the test, a
-                // property test's shrinking say, which says nothing of the test's own failure.
-                let own = outcome.trace.until(|span| program.sources.locate(span).is_none());
-                eprint!("{}", program.sources.render_trace(diagnostic.span, &own));
+                say_failure(options, &program.sources, outcome, diagnostic, !failed_names.is_empty());
+                failed_names.push(outcome.name.as_str());
             }
         }
     }
+    list_unchanged_before(&mut unchanged_left, None);
+    let failed = failed_names.len();
     // A run with real capabilities says nothing about the next one, so none of it is kept.
     if options.run != Run::Real {
         results.store(&passing);
@@ -330,7 +322,35 @@ fn run_plan(
     }
     let passed = outcomes.len() + unchanged.len() - failed;
     say_totals(options, (passed, failed), (outcomes.len(), unchanged.len()));
+    say_failed(options, &failed_names);
     if failed == 0 { ExitCode::SUCCESS } else { ExitCode::FAILURE }
+}
+
+/// The tests that passed before and haven't changed, as `--verbose` lists them, with where each
+/// is written: they pass too, so they're listed among the ones that ran. A test of a module this
+/// run didn't load has no place, and goes after them all, by its module and name.
+fn listed_unchanged<'r>(
+    options: Options,
+    unchanged: &'r [TestRecord],
+    place: &impl Fn(&str) -> Option<usize>,
+) -> Vec<(usize, &'r str)> {
+    if !options.verbose {
+        return Vec::new();
+    }
+    let mut listed: Vec<(usize, &TestRecord)> =
+        unchanged.iter().map(|record| (place(&record.test).unwrap_or(usize::MAX), record)).collect();
+    listed.sort_by(|(at, record), (other_at, other)| {
+        (at, &record.module, &record.test).cmp(&(other_at, &other.module, &other.test))
+    });
+    listed.into_iter().map(|(at, record)| (at, record.test.as_str())).collect()
+}
+
+/// Lists the unchanged tests `listed_unchanged` gave that are written before `at`, or all that are
+/// left for `None`.
+fn list_unchanged_before<'t>(left: &mut Peekable<impl Iterator<Item = (usize, &'t str)>>, at: Option<usize>) {
+    while let Some((_, test)) = left.next_if(|(written, _)| at.is_none_or(|at| *written < at)) {
+        println!("  ✓ {test} (unchanged)");
+    }
 }
 
 /// Remembers that all of a kit's tests passed, with what they depend on, if it's a kit and there's
@@ -362,13 +382,43 @@ fn say_totals(options: Options, (passed, failed): (usize, usize), (ran, unchange
     }
 }
 
-/// What LLVM took. Most of a program's tests still reach something it doesn't, and every run saying
-/// so would cost whoever reads it for nothing they can act on, so only `--verbose` says.
-fn say_how_llvm_went(through_llvm: &crate::llvm_tests::LlvmTests, wanted: usize) {
-    if let Some(why) = through_llvm.refused.as_deref().and_then(|why| why.lines().next()) {
-        eprintln!("note: some tests fail, since LLVM can't build what they reach yet: {why}");
+/// A test that failed: its name, after a blank line when another failed before it, so one test's
+/// report ends before the next test's name, then its report.
+fn say_failure(
+    options: Options,
+    sources: &fennec_syntax::Sources,
+    outcome: &fennec_rt::TestOutcome,
+    diagnostic: &fennec_syntax::Diagnostic,
+    after_another: bool,
+) {
+    let gap = if after_another { "\n" } else { "" };
+    if options.before_a_run {
+        eprintln!("{gap}  ✗ {}", outcome.name);
+    } else {
+        println!("{gap}  ✗ {}", outcome.name);
     }
-    eprintln!("note: {} of {wanted} tests ran through LLVM", through_llvm.outcomes.len());
+    eprint!("{}", sources.render(diagnostic));
+    // Past a call outside the program's own files, the chain is what runs the test, a property
+    // test's shrinking say, which says nothing of the test's own failure. The report ends naming
+    // the test, so it says which on standard error alone.
+    let own = outcome.trace.until(|span| sources.locate(span).is_none());
+    eprint!("{}", sources.render_test_trace(diagnostic, &own, &outcome.name));
+}
+
+/// The tests that failed, one a line, after the totals, when more than three did: their reports
+/// can run to hundreds of lines, with each name somewhere among them (fennec#3001). On the stream
+/// the totals went to.
+fn say_failed(options: Options, failed: &[&str]) {
+    if failed.len() <= 3 {
+        return;
+    }
+    for name in failed {
+        if options.before_a_run {
+            eprintln!("  ✗ {name}");
+        } else {
+            println!("  ✗ {name}");
+        }
+    }
 }
 
 /// Forgets which of the tests of the program at `path`, absolute, passed, and that all of them did,

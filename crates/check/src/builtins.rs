@@ -785,18 +785,18 @@ impl FnCx<'_> {
         let result = self.builtin_result(name, &plain, span);
         let keyed = args.iter().any(|arg| arg.name.as_deref() == Some("key"));
         // One argument holds the items: `max(scores)` or `sorted(scores)`, not `max(a, b)`.
-        let held = match plain.as_slice() {
+        let holder = match plain.as_slice() {
             [_] => args.iter().find(|arg| arg.name.is_none()).map(|arg| &arg.value),
             _ => None,
         };
         if matches!(name, "min" | "max") && !keyed {
-            self.needs_order(name, &result, held, span);
+            self.needs_order(name, &result, holder, span);
         }
         if name == "sorted"
             && !keyed
             && let Type::List(item) = self.checker.settled(&result)
         {
-            self.needs_order(name, &item, held, span);
+            self.needs_order(name, &item, holder, span);
         }
         result
     }
@@ -843,19 +843,19 @@ impl FnCx<'_> {
     }
 
     /// `min`, `max`, `sorted` and a list's `sort` compare the items with `<`, so the items need an
-    /// order. `held` is what holds them, when one argument or the list does, for the help.
+    /// order. `holder` is what holds them, when one argument or the list does, for the help.
     ///
     /// An item that might be None has none, but what it holds might: the help leaves the Nones out.
-    fn needs_order(&mut self, name: &str, item: &Type, held: Option<&Expr>, span: Span) {
+    fn needs_order(&mut self, name: &str, item: &Type, holder: Option<&Expr>, span: Span) {
         let item = self.checker.settled(item);
         if let Type::Optional(inner) = &item
             && self.fits_bound(inner, "Ordered").is_ok()
         {
             let message = format!("`{name}` compares its items with `<`, but an item might be None");
-            let help = match held {
-                Some(held) => {
-                    let held = crate::loops::place_text(held);
-                    format!("leave the Nones out first, as `[item for item in {held} if item is not None]`")
+            let help = match holder {
+                Some(holder) => {
+                    let place = crate::loops::place_text(holder);
+                    format!("leave the Nones out first, as `[item for item in {place} if item is not None]`")
                 }
                 None => "check with `if x is None:` first, or give a default with `else`".to_owned(),
             };

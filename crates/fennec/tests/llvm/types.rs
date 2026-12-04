@@ -1190,6 +1190,41 @@ def main(stdout: Stdout):
     Ok(())
 }
 
+/// An array given where an array of wider items of its size goes, as an `array[int, 3]` where
+/// `array[int?, 3]` goes: as an argument and a declared name, and an array of strings where one
+/// of optional strings goes. It's remade, each item made to fit, so changing the new one leaves
+/// the first as it was. It checked and didn't build: "it gives array[int, 3] where
+/// array[int?, 3] goes". Built checking proofs too, with nothing left.
+#[test]
+fn an_array_goes_where_an_array_of_wider_items_goes() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let source = r#"def doubled(items: array[int?, 3]) -> list[int]:
+    return [(item else 0) * 2 for item in items]
+
+def main(stdout: Stdout):
+    mut trio = array[int, 3]()
+    trio[0] = 4
+    trio[2] = 6
+    stdout.print(doubled(trio))
+    mut maybe: array[int?, 3] = trio
+    maybe[1] = None
+    stdout.print(maybe[0], maybe[1], maybe[2], trio[1])
+    mut words = array[str, 2]()
+    words[1] = "a word long enough to be held in a block of its own"
+    shown: array[str?, 2] = words
+    stdout.print(shown[0] == "", shown[1], len(shown))
+"#;
+    prints_built_checking_proofs_too(
+        "widened_array",
+        source,
+        "[8, 0, 12]\n4 None 6 0\nTrue a word long enough to be held in a block of its own 2\n",
+    )?;
+    assert!(counts_of("widened_array", source)?.ends_with(" live 0"));
+    Ok(())
+}
+
 /// The same for every other way a walked item's parts are read: comprehensions and `sum` over a
 /// dict's keys, values and items, a `for` that takes each tuple apart, `enumerate`, `zip`, a
 /// generator that yields them, `parallel`, and a `Table`'s items and values. Before the fix a

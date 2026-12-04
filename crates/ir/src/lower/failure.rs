@@ -162,9 +162,9 @@ impl Lowering<'_> {
                 let (key, held, wanted) = ((**key).clone(), (**held).clone(), (**wanted).clone());
                 Ok(self.dict_as_dict(value, (&key, &held, &wanted), span)?)
             }
-            // A set where a set of wider items goes, as a `set[int]` where `set[int | str]` goes
-            // (#3111).
-            Type::Set(_) => self.items_widened(value, &from, to, span),
+            // A set or an array where one of wider items goes, as a `set[int]` where
+            // `set[int | str]` goes (#3111) or an `array[int, 2]` where `array[int?, 2]` goes.
+            Type::Set(_) | Type::Array(..) => self.items_widened(value, &from, to, span),
             // A function where one giving back something wider goes, as one giving an `Answer`
             // where `(int) -> Answer?` goes.
             Type::Arrow(wanted, _) if matches!(&from, Type::Arrow(held, _) if held.len() == wanted.len()) => {
@@ -213,8 +213,8 @@ impl Lowering<'_> {
         Ok(Operand::Local(dest))
     }
 
-    /// A set remade as one of wider items, each made to fit where it goes and put in a new set in
-    /// the order they went in.
+    /// A set or an array remade as one of wider items, each made to fit where it goes: a set's
+    /// items put in a new set in the order they went in, and an array's in a new array of its size.
     fn items_widened(&mut self, value: Operand, from: &Type, to: &Type, span: Span) -> Lowered<Operand> {
         match (from, to) {
             (Type::Set(held), Type::Set(wanted)) => {
@@ -228,8 +228,60 @@ impl Lowering<'_> {
                 self.emit(InstKind::Builtin { dest: Some(dest), name, args, changes: false }, span);
                 Ok(Operand::Local(dest))
             }
+            (Type::Array(held, size), Type::Array(wanted, wanted_size)) if size == wanted_size => {
+                self.array_as_array(value, (held, wanted, *size), span)
+            }
             _ => Err(format!("it gives {from} where {to} goes")),
         }
+    }
+
+    /// An array remade as an array of wider items of its size: a new one filled with its first item
+    /// made to fit, then each item after that read out, made to fit and put in its place. An array
+    /// of no items is filled with nothing, which only an optional has to give.
+    fn array_as_array(
+        &mut self,
+        value: Operand,
+        (held, wanted, size): (&Type, &Type, u64),
+        span: Span,
+    ) -> Lowered<Operand> {
+        let from = Type::Array(Box::new(held.clone()), size);
+        let to = Type::Array(Box::new(wanted.clone()), size);
+        let array = self.in_local(value, &from, span);
+        let zero = if size > 0 {
+            let first = self.temporary(held.clone());
+            let (object, index) = (Operand::Local(array), Operand::Int(0));
+            self.emit(InstKind::GetIndex { dest: first, object, index }, span);
+            self.coerce(Operand::Local(first), wanted, span)?
+        } else if matches!(wanted, Type::Optional(_)) {
+            Operand::None
+        } else {
+            return Err(format!("it gives {from} where {to} goes"));
+        };
+        let count = i64::try_from(size).map_err(|_| "an array too long to count")?;
+        let dest = self.temporary(to);
+        let (name, args) = ("array.new".to_owned(), vec![zero, Operand::Int(count)]);
+        self.emit(InstKind::Builtin { dest: Some(dest), name, args, changes: false }, span);
+        // No name a program can write.
+        let names = ["\0widened".to_owned()];
+        let counting = super::lists::Counting {
+            names: &names,
+            first: Operand::Int(1),
+            limit: Operand::Int(count),
+            down: false,
+            items: None,
+            back: None,
+        };
+        self.counting(counting, span, |lowering| {
+            let at = lowering.lookup("\0widened").ok_or("a place in an array has no name")?;
+            let each = lowering.temporary(held.clone());
+            let (object, index) = (Operand::Local(array), Operand::Local(at));
+            lowering.emit(InstKind::GetIndex { dest: each, object, index }, span);
+            let fitted = lowering.coerce(Operand::Local(each), wanted, span)?;
+            let index = Operand::Local(at);
+            lowering.emit(InstKind::SetIndex { object: dest, path: Vec::new(), index, value: fitted }, span);
+            Ok(())
+        })?;
+        Ok(Operand::Local(dest))
     }
 
     /// A dict remade as a dict of wider values under the same keys: each key's value read out, made

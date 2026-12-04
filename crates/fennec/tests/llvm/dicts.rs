@@ -1262,7 +1262,7 @@ fn counting_into_a_missing_key_says_how_to_start_it() -> std::io::Result<()> {
             "def main(stdout: Stdout):\n    mut counts = {{{key}: 1}}\n    counts[{key}] += 1\n    stdout.print(counts[{key}])\n    other = {key}\n    counts[other] += 1\n    stdout.print(counts)\n"
         );
         let source = source.replace("other = \"fox\"", "other = \"hen\"").replace("other = 7", "other = 8");
-        let (out, err, code) = both_built_unpinned(name, &source, &["--llvm"])?;
+        let (out, err, code) = both_built_unpinned(name, &source, &[])?;
         assert_eq!((out.as_str(), code), ("2\n", Some(1)), "{err}");
         assert!(err.contains("the dict has no key"), "{err}");
         assert!(

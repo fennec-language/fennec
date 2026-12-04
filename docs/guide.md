@@ -655,7 +655,7 @@ def main(stdout: Stdout) fails Crashed | Closed:
         stdout.print(total)
 ```
 
-- A channel closes when its `with` block ends, and there's no `close()`. A task's inbox closes when its `with launch` block ends, so a `for` over it ends there, and that's how the workers above stop. A task looping over a channel made outside its block would wait for good, so give each task its own inbox, or send it a message that means stop.
+- A channel closes when its `with` block ends, and there's no `close()`. A task's inbox closes when its `with launch` block ends, so a `for` over it ends there, and that's how the workers above stop. It also closes when the task ends, so a send to a task that has returned fails with `Closed`. A task looping over a channel made outside its block would wait for good, so give each task its own inbox, or send it a message that means stop.
 - `receive()` gives the next message, or `None` once the channel is closed and empty, as `job = jobs.receive() else break`. `send_within(message, d)` and `receive_within(d)` give up after `d` with `Timeout`.
 - `answers.sender()` and `answers.inbox()` hand one end of a channel to a task, typed `Sender[T]` and `Inbox[T]`.
 - A task's inbox holds 16 messages unless `inbox_size=` says otherwise, as `launch(..., inbox_size=256)`.

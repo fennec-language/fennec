@@ -347,10 +347,11 @@ jobs:
         run: .github/scripts/release-dry-run.sh archive/fennec-v* archive/fennec-launcher-v* ${{ matrix.target }}
 
   # A newcomer's first hour, as the site and the guide tell it: the front page's install box for the
-  # platform, word for word, then `fennec test`, `fmt` and `check` in the kit it made, and the guide's
-  # HTTP server answering a request. On Linux it's a fresh container with only curl added, as a
-  # person's machine has it; on macOS and Windows a runner. Until there are release keys, the
-  # toolchain is installed first by the dry run's installer: see `.github/scripts/first-hour.sh`.
+  # platform that fetches the installer, word for word, then `fennec test`, `fmt` and `check` in the
+  # kit it made, and the guide's HTTP server answering a request. On Linux it's a fresh container
+  # with only curl added, as a person's machine has it; on macOS and Windows a runner. Until there
+  # are release keys, the toolchain is installed first by the dry run's installer: see
+  # `.github/scripts/first-hour.sh`.
   first-hour:
     name: The first hour (${{ matrix.target }})
     if: github.event_name != 'pull_request'
@@ -409,6 +410,31 @@ jobs:
           launcher=(archive/fennec-launcher-v*)
           docker run --rm -v "$PWD:/repo:ro" ubuntu:24.04 bash -c \
             "apt-get update -qq && apt-get install -y -qq curl ca-certificates > /dev/null && /repo/.github/scripts/first-hour.sh /repo/${toolchain[0]} /repo/${launcher[0]} /repo/target/$TARGET/release/examples/dry_run"
+
+  # The same first hour from the box Fennec is installed with until the first release, which clones
+  # this repository and runs `.github/scripts/install.sh`: on a runner, which has the git, Rust and
+  # C compiler that script asks for. Once a release ships and the front page drops that box, this
+  # says there's nothing to follow. It checks no archive, so a release doesn't wait on it.
+  first-hour-from-source:
+    name: The first hour from source (${{ matrix.os }})
+    if: github.event_name != 'pull_request'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the toolchain `rust-toolchain.toml` names
+        run: rustup toolchain install
+      - name: The first hour, from the box that installs from source
+        shell: bash
+        run: .github/scripts/first-hour.sh --from-source
 
   # Each archive built twice is the same bytes, so anyone can build a release from its tag and
   # check it's the one that was signed. Where one isn't, this says which files differ.

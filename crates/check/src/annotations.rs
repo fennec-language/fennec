@@ -2,7 +2,7 @@
 //! read at compile time. An annotation never changes the field, so each is checked here for
 //! being one the language has, written the way it reads. A `def` can have one too: `@hot`, for a
 //! function that may not allocate or copy, and std's `@intrinsic` functions, which have no body
-//! because the engines provide them.
+//! because the compiler provides them.
 
 use fennec_syntax::{Annotation, Diagnostic, ExprKind, Field, FnDef};
 

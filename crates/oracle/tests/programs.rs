@@ -6887,29 +6887,6 @@ fn a_collection_of_functions_is_made_with_a_function_type_in_its_brackets() {
     );
 }
 
-/// `==` on two `shared` values compares what they hold, as decided on 2026-11-14, not which cell
-/// they are: two cells holding equal values are equal, a cell is equal to itself and to a copy
-/// of itself, and a change through one cell is seen by the next comparison.
-#[test]
-fn two_shared_values_are_equal_when_they_hold_equal_values() {
-    prints(
-        "
-        struct Account:
-            total = 0
-
-        def main(stdout: Stdout):
-            shared first = Account(total=1)
-            shared second = Account(total=1)
-            copy = first
-            stdout.print(first == second, first == copy, first == first)
-            lock second as ref held:
-                held.total += 1
-            stdout.print(first == second, first != second)
-        ",
-        "True True True\nFalse True\n",
-    );
-}
-
 /// An optional of an optional keeps a `None` inside apart from `None`, nothing found (#2413): a
 /// `None` popped, got or removed from a `list[int?]` or a `SortedMap[int, str?]`, and a generic
 /// `T?` returned that holds an `int?` that's `None`. `else` takes off one level, as
@@ -7064,49 +7041,18 @@ fn a_generic_given_only_none_for_its_type_runs() {
     );
 }
 
-/// An optional `shared` value that's there is equal to the cell it holds and never to one that's
-/// missing, either way round.
+/// `==` on a `shared` value is a compile error since 2026-11-29, so the oracle never compares
+/// one: what it holds would be read under its lock, and the answer would be old by the time it's
+/// used. Until then two were equal when what they held was (2026-11-14), an optional one was never
+/// equal to a missing one, and a type's own `def ==` decided even for a cell with itself (#597).
 #[test]
-fn an_optional_shared_value_is_never_equal_to_a_missing_one() {
-    prints(
-        "
-        struct Account:
-            total = 0
-
-        def picked(account: shared Account, there: bool) -> (shared Account)?:
-            if there:
-                return account
-            return None
-
-        def main(stdout: Stdout):
-            shared account = Account(total=1)
-            held = picked(account, there=True)
-            missing = picked(account, there=False)
-            stdout.print(held == missing, missing == held, held == account, missing == None)
-        ",
-        "False False True True\n",
-    );
-}
-
-/// A type's own `def ==` decides `==` on `shared` values even for a cell compared with itself:
-/// there's no shortcut for one cell, as native code has none (#597).
-#[test]
-fn a_shared_value_is_unequal_to_itself_when_its_def_eq_says_so() {
-    prints(
-        "
-        struct Never:
-            n = 0
-
-            def ==(self, other: Never) -> bool:
-                return False
-
-        def main(stdout: Stdout):
-            shared never = Never(n=1)
-            copy = never
-            stdout.print(never == never, never == copy, never != never)
-        ",
-        "False False True\n",
-    );
+fn a_shared_value_is_never_compared() {
+    let source = "struct Account:\n    total = 0\n\n\
+                  def main(stdout: Stdout):\n    shared first = Account(total=1)\n    \
+                  shared second = Account(total=1)\n    stdout.print(first == second)\n";
+    let outcome = run_source_in(source, "test.fen", Workdir::current());
+    let Ended::Invalid(why) = &outcome.ended else { panic!("it ran: {:?}", outcome.ended) };
+    assert!(why.contains("`==` can't compare a `shared` value"), "{why}");
 }
 
 /// `parallel` gives its results in the list's order, a sum of ints adds up exactly, each `for ref`

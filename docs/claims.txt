@@ -21,7 +21,7 @@
 #
 # A new sentence takes an id the page doesn't have, from its first words, and a row here.
 
-at most | none yet | 724
+at most | none yet | 722
 
 page-source-truth-for-language | explains | coverage-lane
 if-decisions-md-disagrees-with | explains | coverage-lane
@@ -185,8 +185,10 @@ shared-value-holds-plain-values | none yet
 never-holds-one-own-type | none yet
 cant-store-function-captures-shared | none yet
 shown-as-what-holds-read | none yet
-compares-what-two-shared-values | none yet
-both-taken-in-fixed-order | none yet
+shared-value-never-compared-nor | refused | crates/check/tests/shared.rs::a_shared_value_is_compared_only_inside_its_lock crates/fennec/tests/llvm/locks.rs::shared_values_inside_other_values_cant_be_compared
+what-holds-would-read-under | explains | coverage-lane
+compare-where-true-inside-lock | runs | docs/claims/compare-inside-the-lock.fen
+ask-whether-two-same-one | explains | coverage-lane
 inside-lock-body-nothing-shows | none yet
 use-name-lock-gives-after | none yet
 memory-freed-when-last-holder | none yet
@@ -309,7 +311,9 @@ task-failure-comes-out-where | none yet
 crash-ends-only-own-task | none yet
 report-goes-standard-error-as | none yet
 http-server-answers-request-with | none yet
-task-fails-crashes-ends-block | none yet
+task-fails-crashes-closes-inbox | runs | crates/fennec/tests/parallel.rs::a_crash_ends_only_its_own_task_and_its_block_hears_the_rest
+task-inbox-own-closes-when | none yet
+ends-block-waits-as-closed | runs | crates/fennec/tests/parallel.rs::a_crash_ends_only_its_own_task_and_its_block_hears_the_rest
 task-computing-waiting-something-outside | none yet
 receive-then-gives-none-send | none yet
 crash-inside-lock-x-as | none yet

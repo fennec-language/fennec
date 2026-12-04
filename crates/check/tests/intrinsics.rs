@@ -1,5 +1,5 @@
 //! `@intrinsic` functions: std's machine operations, written as a signature with no body,
-//! which the engines provide. A program's own code can't write or import one.
+//! which the compiler provides. A program's own code can't write or import one.
 
 use crate::{problems, problems_as_written};
 

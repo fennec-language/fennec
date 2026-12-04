@@ -1,5 +1,5 @@
 //! `std.concurrent`: channels between tasks, written in Fennec over `std.intrinsics`' channel
-//! operations, which each engine supplies.
+//! operations, which the runtime supplies.
 
 use super::Module;
 

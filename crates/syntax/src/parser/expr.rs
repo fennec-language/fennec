@@ -206,7 +206,7 @@ impl Parser {
     }
 
     /// `continue`, `break`, `return` or `fail` after `else`, as a `match` with one case that leaves, which
-    /// every engine and analysis already follows out of the expression.
+    /// lowering and every analysis already follow out of the expression.
     fn leaving(&mut self) -> Result<Expr, Diagnostic> {
         let start = self.span();
         let word = self.peek().clone();
@@ -847,7 +847,7 @@ pub(super) fn interpolated(source: &str, offset: u32, what: &str, depth: usize) 
 }
 
 /// What a default that leaves parses to: a `match` with one case, holding the statements that
-/// leave, which every engine and analysis already follows out of the expression.
+/// leave, which lowering and every analysis already follow out of the expression.
 pub(super) fn leaving_match(start: Span, body: Vec<Stmt>, span: Span) -> Expr {
     let arm = MatchArm { pattern: Pattern::Wildcard, guard: None, body, span };
     // Expressions are told apart by span, and nothing's written here, so it's empty.

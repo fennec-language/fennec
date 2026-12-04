@@ -599,9 +599,11 @@ def main(stdout: Stdout):
   It never holds one of its own type, and never forms a cycle, so a tree uses a `Table` and `Id`s. <!-- claim: never-holds-one-own-type -->
   It can't store a function that captures a `shared` value. <!-- claim: cant-store-function-captures-shared -->
 - It's shown as what it holds, read under its lock: printed, in an f-string, by `str`, and in a failed `assert`, as `Account(total=1)`. <!-- claim: shown-as-what-holds-read -->
-- `==` compares what two `shared` values hold, as every other value compares: a snapshot taken under both locks, which may be stale once they're released. <!-- claim: compares-what-two-shared-values -->
-  Both are taken in a fixed order, by cell, so `a == b` on one thread and `b == a` on another can't wait for each other, and `a == a` takes one. <!-- claim: both-taken-in-fixed-order -->
-- Inside a lock body nothing shows or compares a `shared` value, or a value holding one, the locked one included: it would wait for a lock its own thread holds. <!-- claim: inside-lock-body-nothing-shows -->
+- A `shared` value is never compared, nor a value holding one: `==`, `!=` and `in` on one are compile errors, and so are `index`, `count` and `remove(item)` on a `list[shared T]`, and a generic's `T: Eq` given one. <!-- claim: shared-value-never-compared-nor -->
+  What it holds would be read under its lock, and the answer would be old by the time it's used. <!-- claim: what-holds-would-read-under -->
+  Compare where it's true, inside the lock, as `lock ana, ben as left, right:` then `left == right`. <!-- claim: compare-where-true-inside-lock -->
+  To ask whether two are the same one, compare the keys or `Id`s they were found by. <!-- claim: ask-whether-two-same-one -->
+- Inside a lock body nothing shows a `shared` value, or a value holding one, the locked one included: it would wait for a lock its own thread holds. <!-- claim: inside-lock-body-nothing-shows -->
   Use the name the lock gives, or do it after the block. <!-- claim: use-name-lock-gives-after -->
 - Its memory is freed when the last holder lets go, with no cleanup code. <!-- claim: memory-freed-when-last-holder -->
 
@@ -925,7 +927,9 @@ with postgres.connect(net, entropy, "postgres://app@db.internal/shop?pool_size=2
   A crash ends only its own task. <!-- claim: crash-ends-only-own-task -->
   Its report goes to standard error as it happens: the first line is `error: a task crashed: ...`, and the last says where the task was launched, or that it was serving a connection, since the program goes on. <!-- claim: report-goes-standard-error-as -->
   The HTTP server answers that request with a 500. <!-- claim: http-server-answers-request-with -->
-- A task that fails or crashes ends its block's waits as a closed channel does, once none of the block's other tasks is still at work: each has ended, or is asleep or waiting on a channel, and so are any tasks of its own. <!-- claim: task-fails-crashes-ends-block -->
+- A task that fails or crashes closes its inbox at once, since nothing reads it after, so a send to it fails with `Closed`. <!-- claim: task-fails-crashes-closes-inbox -->
+  A task's inbox is its own: it closes when the task fails or crashes, whoever else holds it. <!-- claim: task-inbox-own-closes-when -->
+  It ends its block's waits as a closed channel does, once none of the block's other tasks is still at work: each has ended, or is asleep or waiting on a channel, and so are any tasks of its own. <!-- claim: ends-block-waits-as-closed -->
   A task that's computing, or waiting on something outside the program, keeps them open. <!-- claim: task-computing-waiting-something-outside -->
   A `receive` then gives `None` and a `send` fails with `Closed`, so the block reaches its end, and the failure or crash comes out there. <!-- claim: receive-then-gives-none-send -->
 - **A crash inside `lock x as ref s:` rolls back.** <!-- claim: crash-inside-lock-x-as -->

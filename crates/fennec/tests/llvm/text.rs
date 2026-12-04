@@ -161,6 +161,47 @@ fn an_optional_is_written_as_none_or_what_it_holds_and_u64s_order_unsigned() -> 
     Ok(())
 }
 
+/// An optional union, as a `(Circle | str)?`, is written in an f-string and by `str()` as `print`
+/// writes it: what it holds, a string with no quotes, or `None`. It was written with its string in
+/// quotes, `"text"`, as inside a list, where `print` and the reference evaluator gave `text`
+/// (#2833). An optional enum and an optional struct are written the same, held or not. It prints
+/// what the reference evaluator prints, in a dev build, a release one and one checking proofs, with
+/// nothing left.
+#[test]
+fn an_optional_union_is_written_as_what_it_holds_with_its_string_in_no_quotes() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let (name, source) = ("optional_union_shown", OPTIONAL_UNION_SHOWN);
+    prints_built_checking_proofs_too(name, source, OPTIONAL_UNION_SHOWN_PRINTS)?;
+    assert!(counts_of(name, source)?.ends_with(" live 0"), "{name}");
+    Ok(())
+}
+
+const OPTIONAL_UNION_SHOWN: &str = r#"struct Circle:
+    radius: float
+
+enum Light:
+    Red
+    Green
+
+def picked(names: list[Circle | str], at: int) -> (Circle | str)?:
+    return names.get(at)
+
+def main(stdout: Stdout):
+    names: list[Circle | str] = [Circle(radius=1.0), "text"]
+    for at in [1, 0, 5]:
+        found = picked(names, at)
+        stdout.print(found, f"{found}", str(found))
+    lights = [Light.Green]
+    circles = [Circle(radius=3.0)]
+    stdout.print(f"{lights.get(0)} {lights.get(3)} {circles.get(0)} {circles.get(2)}")
+"#;
+
+const OPTIONAL_UNION_SHOWN_PRINTS: &str = "text text text\nCircle(radius=1.0) Circle(radius=1.0) \
+                                            Circle(radius=1.0)\nNone None None\nLight.Green None \
+                                            Circle(radius=3.0) None\n";
+
 /// A text growing in a field: short then long, from each kind of text, and with a copy held
 /// elsewhere that has to keep what it had.
 #[test]

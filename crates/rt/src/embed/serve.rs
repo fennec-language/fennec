@@ -697,6 +697,12 @@ impl Conn {
         let until = Until::after(Some(LINGER));
         let mut sink = [0_u8; READ_BYTES];
         loop {
+            // Its time's looked at every turn, as `net.rs`'s linger does: looked at only when a
+            // read would block, a client whose bytes kept coming kept it reading (reviewer round 3,
+            // 2026-12-04).
+            if until.deadline.is_some_and(|deadline| deadline <= Instant::now()) {
+                return;
+            }
             let read = locked(&self.stream).read(&mut sink);
             match read {
                 Ok(0) => return,
@@ -708,7 +714,13 @@ impl Conn {
                         (Some(quiet), Some(all)) if all < quiet => until,
                         _ => quiet,
                     };
-                    if self.wait(Interest::READABLE, soonest, "read").is_err() {
+                    // Its client is what it waits on, as a read waiting for a next request does,
+                    // so a server out of files ends it to make room, as it ends one of those. It
+                    // held its place for its second of quiet, or two of a trickle, before.
+                    PARKS_IDLE.set(Some((Idle::Reading, self.peer)));
+                    let waited = self.wait(Interest::READABLE, soonest, "read");
+                    PARKS_IDLE.set(None);
+                    if self.ended_idle() || waited.is_err() {
                         return;
                     }
                 }

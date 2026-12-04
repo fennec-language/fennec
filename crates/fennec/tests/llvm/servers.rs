@@ -1389,6 +1389,66 @@ fn a_server_out_of_files_on_macos_ends_its_longest_idle_connection_for_the_next(
     Ok(())
 }
 
+/// A server out of files ends a closing connection's linger to make room, as it ends an idle one.
+/// A linger waits on its client, for what it still sends, for a second of quiet or two of a
+/// trickle, and wasn't marked as waiting on its client: a server whose files all went to
+/// lingering connections took no new one until a linger ran out (reviewer round 3, 2026-12-04).
+/// Under `ulimit -n 40`, 60 clients come one after another, each asking to close, reading its
+/// answer and staying, silent. On macOS a connection that finds no file is dropped at once, so of
+/// any two in a row at least one is answered, half of them in all, as for idle connections. Before,
+/// every client after the limit was lost until the first lingers ran out. On one worker and on four.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_server_out_of_files_on_macos_ends_a_closing_connections_linger_for_the_next() -> std::io::Result<()> {
+    use std::io::{ErrorKind, Read, Write};
+    if !ready() {
+        return Ok(());
+    }
+    let (_dir, executable) = hostile_built("hostile_out_of_files_lingering", "30s")?;
+    for threads in ["1", "4"] {
+        let mut server = Running(
+            Command::new("sh")
+                .args(["-c", "ulimit -n 40 && exec \"$0\"", &executable.to_string_lossy()])
+                .env("FENNEC_THREADS", threads)
+                .stdout(std::process::Stdio::piped())
+                .spawn()?,
+        );
+        let port: u16 = server.first_line()?.trim().parse().map_err(|_| ErrorKind::InvalidData)?;
+        let mut kept = Vec::new();
+        let mut answered = Vec::new();
+        for client in 0..60 {
+            let path = format!("/{client}");
+            let asked = || -> std::io::Result<(bool, std::net::TcpStream)> {
+                let mut stream = std::net::TcpStream::connect(("127.0.0.1", port))?;
+                stream.set_read_timeout(Some(std::time::Duration::from_secs(10)))?;
+                stream.write_all(
+                    format!("GET {path} HTTP/1.1\r\nhost: here\r\nconnection: close\r\n\r\n").as_bytes(),
+                )?;
+                let wanted = format!(
+                    "HTTP/1.1 200 OK\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{path}",
+                    path.len()
+                );
+                let mut heard = vec![0; wanted.len()];
+                let read = stream.read_exact(&mut heard);
+                Ok((read.is_ok() && heard == wanted.as_bytes(), stream))
+            };
+            // A connection dropped as it was taken, or reset on the way, is a client lost.
+            let (heard, stream) = match asked() {
+                Ok((heard, stream)) => (heard, Some(stream)),
+                Err(_) => (false, None),
+            };
+            answered.push(heard);
+            kept.extend(stream);
+        }
+        let shown: String = answered.iter().map(|heard| if *heard { 'a' } else { '-' }).collect();
+        assert!(!shown.contains("--"), "on {threads} threads, `a` answered and `-` lost: {shown}");
+        assert!(shown.matches('a').count() >= 30, "on {threads} threads, `a` answered and `-` lost: {shown}");
+        drop(kept);
+        drop(server);
+    }
+    Ok(())
+}
+
 /// A server keeps files for its handlers: near the most the process may open, a new connection
 /// first ends the one that's waited longest for its next request. Under `ulimit -n 64`, 80 clients
 /// each send a request, read its answer and stay. Then a request whose handler holds one file open
@@ -3385,6 +3445,59 @@ fn a_client_still_sending_after_the_server_closes_is_let_go_within_its_linger() 
              with the client's longest pause {longest_pause:?}"
         );
         still_served(port, &format!("lingered-on-{threads}"), Duration::from_secs(10))?;
+        drop(server);
+    }
+    Ok(())
+}
+
+/// A client that sends as fast as it can after the server has answered and closed, so the server's
+/// reads of what's still coming never find it quiet, is let go once the server's 2 seconds of
+/// reading are up, as one sending slowly is. The linger looked at its time only when a read would
+/// block, so it read for as long as the client kept sending, and its task never made way: on one
+/// thread, no other client was served meanwhile (reviewer round 3, 2026-12-04). Another client is
+/// served while it lingers, before it's let go.
+#[test]
+fn a_client_sending_flat_out_after_the_server_closes_is_let_go_within_its_linger() -> std::io::Result<()> {
+    use std::io::{Read, Write};
+    use std::time::{Duration, Instant};
+    if !ready() {
+        return Ok(());
+    }
+    let (_dir, executable) = hostile_built("hostile_flat_out", "10s")?;
+    let wanted = hostile_refusal("413 Content Too Large", "the body is too big");
+    for threads in ["1", "4"] {
+        let (server, port) = hostile_started(&executable, threads)?;
+        let mut stream = std::net::TcpStream::connect(("127.0.0.1", port))?;
+        stream.write_all(b"POST /up HTTP/1.1\r\ncontent-length: 99999999\r\n\r\n")?;
+        // The answer comes at once, as the body's too big, and is read whole before the flood.
+        stream.set_read_timeout(Some(Duration::from_secs(10)))?;
+        let mut heard = vec![0; wanted.len()];
+        stream.read_exact(&mut heard)?;
+        assert_eq!(String::from_utf8_lossy(&heard), wanted, "on {threads} threads");
+        let answered = Instant::now();
+        // Sent flat out, on a thread of its own, until the server lets it go or 20 seconds pass.
+        let mut flood = stream.try_clone()?;
+        let sending = std::thread::spawn(move || {
+            let sent = vec![b'x'; 64 * 1024];
+            while answered.elapsed() < Duration::from_secs(20) {
+                if flood.write(&sent).is_err() {
+                    return Some(answered.elapsed());
+                }
+            }
+            None
+        });
+        std::thread::sleep(Duration::from_millis(200));
+        still_served(port, &format!("flat-out-on-{threads}"), Duration::from_secs(10))?;
+        let other_answered = answered.elapsed();
+        let let_go = sending.join().map_err(|_| std::io::Error::other("the sending thread panicked"))?;
+        assert!(
+            let_go.is_some_and(|let_go| let_go < Duration::from_secs(6)),
+            "on {threads} threads, a client sending flat out was let go at {let_go:?}"
+        );
+        assert!(
+            let_go.is_some_and(|let_go| other_answered < let_go),
+            "on {threads} threads, another client was served at {other_answered:?}, after the lingering one was let go at {let_go:?}"
+        );
         drop(server);
     }
     Ok(())

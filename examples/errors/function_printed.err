@@ -1,0 +1,7 @@
+error: this f-string would show a function, which has no text
+ --> examples/errors/function_printed.fen:3:31
+  |
+3 |     stdout.print(f"adds one: {add_one}")
+  |                               ^^^^^^^
+  |
+  = help: call it, and show what it gives

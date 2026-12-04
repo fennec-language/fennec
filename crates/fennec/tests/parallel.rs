@@ -1829,6 +1829,52 @@ const CRASH_FIXTURES: [(&str, &str, &str); 16] = [
     workers_fixture!("crash_closes_its_inbox_beside_a_working_task"),
 ];
 
+/// The fixtures `a_task_with_stop_after_keeps_a_crashed_block_s_waits_open_for_at_most_that_long`
+/// runs.
+const BOUNDED_CRASH_FIXTURES: [(&str, &str, &str); 7] = [
+    workers_fixture!("crash_beside_a_bounded_socket_read"),
+    workers_fixture!("crash_beside_a_bounded_computing_task"),
+    workers_fixture!("crash_beside_a_server_and_three_batches"),
+    workers_fixture!("crash_heard_from_an_unbounded_worker_past_a_bound"),
+    workers_fixture!("crash_then_a_bounded_task_launched_after_it"),
+    workers_fixture!("crash_then_timed_receives_beside_a_bound"),
+    workers_fixture!("crash_cuts_a_parallel_call_s_waits_at_a_bound"),
+];
+
+/// A task launched with `stop_after` keeps a crashed block's waits open for at most that long after
+/// the crash, or after its own launch if that came later: past it, a `receive` gives `None` though
+/// the task's still running, and the block ends with `Crashed`. Nothing's stopped: a server
+/// launched first outlives three batches whose workers crash, and answers after them. A worker
+/// with no `stop_after` is heard for as long as it works, a timed receive shorter than the bound
+/// times out by its own limit, and the ranges of the launcher's `parallel` call are cut with it.
+/// Before, a task at work that never ended held the waits for good. Each runs at 1, 4 and 16
+/// threads.
+#[test]
+fn a_task_with_stop_after_keeps_a_crashed_block_s_waits_open_for_at_most_that_long() -> std::io::Result<()> {
+    if !ready() || !threads_runtime_built() {
+        return Ok(());
+    }
+    let dir = fennec_temp::Temp::at(
+        std::env::temp_dir().join(format!("fennec-parallel-crash-bounded-{}", std::process::id())),
+    );
+    std::fs::create_dir_all(&dir)?;
+    for (name, source, wanted) in BOUNDED_CRASH_FIXTURES {
+        let built = build_on_threads(&dir, source, name)?;
+        for threads in ["1", "4", "16"] {
+            let ran = Command::new(&built).env("FENNEC_THREADS", threads).output_within()?;
+            assert_eq!(
+                ran.status.code(),
+                Some(0),
+                "{name} on {threads} threads: {}",
+                String::from_utf8_lossy(&ran.stderr)
+            );
+            assert_eq!(String::from_utf8_lossy(&ran.stdout), wanted, "{name} on {threads} threads");
+        }
+    }
+    std::fs::remove_dir_all(&dir)?;
+    Ok(())
+}
+
 /// A crash ends only its own task: the block that launched it goes on hearing from its other tasks,
 /// and its waits end as a closed channel's do once none of those is still at work, each having
 /// ended, or asleep or waiting on a channel, and so any tasks of their own. `docs/language.md` says

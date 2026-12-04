@@ -135,7 +135,14 @@ pub mod serve {
     pub type TaskBody = extern "C" fn(env: i64, thread: i64) -> i64;
 
     /// `with launch(...)` needs tasks, so threads.
-    pub extern "C" fn launch(_body: TaskBody, _env: i64, start: i64, end: i64, _inbox: i64) -> i64 {
+    pub extern "C" fn launch(
+        _body: TaskBody,
+        _env: i64,
+        start: i64,
+        end: i64,
+        _inbox: i64,
+        _stop_after: i64,
+    ) -> i64 {
         let site = Span { start: u32::try_from(start).unwrap_or(0), end: u32::try_from(end).unwrap_or(0) };
         super::fail_with(Diagnostic::new("`launch` needs a program built with threads", site));
         0

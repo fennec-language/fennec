@@ -368,6 +368,39 @@ fn a_crash_s_block_that_hears_its_other_tasks_replays_as_it_ran() -> std::io::Re
     Ok(())
 }
 
+/// A crash's block whose wait ended once a task's `stop_after` was up replays as it ran: the
+/// recording keeps the cut as a channel found closed, and the replay gives that back where the run
+/// waited, with no clock to wait on, so no bound is ever up in one.
+#[test]
+fn a_crash_s_block_cut_at_a_task_s_stop_after_replays_as_it_ran() -> std::io::Result<()> {
+    if !ready() || !threads_runtime_built() {
+        return Ok(());
+    }
+    let dir = folder("crash_bounded")?;
+    let program = dir.join("bounded.fen");
+    std::fs::write(&program, include_str!("fixtures/workers/crash_beside_a_bounded_socket_read.fen"))?;
+    for threads in ["1", "4"] {
+        let log = dir.join(format!("bounded-{threads}.log"));
+        let mut record = fennec_command();
+        record.env("FENNEC_THREADS", threads);
+        record.args(["run", "--no-test", "--record", &log.to_string_lossy()]).arg(&program).current_dir(&dir);
+        let recorded = without_build_hints(outcome(&record.output_before(DEADLINE)?));
+        assert_eq!(recorded.2, Some(0), "on {threads} threads: {}", recorded.1);
+        assert_eq!(
+            recorded.0,
+            include_str!("fixtures/workers/crash_beside_a_bounded_socket_read.out"),
+            "on {threads} threads"
+        );
+        let mut replay = fennec_command();
+        replay.env("FENNEC_THREADS", threads);
+        replay.args(["replay", &log.to_string_lossy()]).current_dir(&dir);
+        let replayed = without_build_hints(outcome(&replay.output_before(DEADLINE)?));
+        assert_eq!(replayed, recorded, "on {threads} threads");
+    }
+    std::fs::remove_dir_all(&dir)?;
+    Ok(())
+}
+
 /// A run recorded with `FENNEC_PARALLEL_STRESS` replays as it ran without it, and one recorded
 /// without it replays as it ran with it: a replay has the setting its recording had. It cuts a
 /// call's ranges to one item each, and ranges are named by where they start, so a replay with it

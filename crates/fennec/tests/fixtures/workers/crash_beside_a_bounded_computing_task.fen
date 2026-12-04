@@ -1,0 +1,44 @@
+# After a crash, a task computing past its `stop_after` keeps the block's waits open only that
+# long: what it sends before then is heard, and a receive after gives `None`, though it's still
+# computing. Asked to, it then ends.
+from std.concurrent import Closed, Crashed, Sender, channel
+
+struct Stop:
+    asked = False
+
+def crasher():
+    short = [1, 2]
+    _ = short[5]
+
+# Sends 1 at once and 2 a little later, then computes until it's asked to stop.
+def computes(clock: Clock, stop: shared Stop, out: Sender[int]) fails Closed:
+    began = clock.now()
+    out.send(1)?
+    while (clock.now() - began).nanos < 50_000_000:
+        pass
+    out.send(2)?
+    mut asked = False
+    while not asked:
+        lock stop as now:
+            asked = now.asked
+
+def waited(clock: Clock, stop: shared Stop, stdout: Stdout) fails Closed | Crashed:
+    with channel[int](size=4) as results:
+        started = clock.now()
+        with launch(() => crasher())? as broken, launch(
+            () => computes(clock, stop, results.sender())?,
+            stop_after=300ms,
+        )? as computing:
+            mut heard = []
+            for n in results:
+                heard.append(n)
+            took = clock.now() - started
+            stdout.print("heard", heard)
+            stdout.print("after the bound:", took.nanos >= 300_000_000)
+            lock stop as ref now:
+                now.asked = True
+
+def main(clock: Clock, stdout: Stdout):
+    shared stop = Stop()
+    waited(clock, stop, stdout) except why:
+        stdout.print(f"then {why}")

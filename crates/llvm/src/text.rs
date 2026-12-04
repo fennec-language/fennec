@@ -1934,6 +1934,24 @@ tagged:
                 let temp = self.text_value(&temp);
                 self.assign(dest.ok_or("no result")?, &temp)
             }
+            // `strip(chars)` and its sides, as `loop_builtin` takes the ones with no characters
+            // given: the runtime's own code, giving the text itself back when nothing comes off.
+            "str.strip" | "str.lstrip" | "str.rstrip" => {
+                let which = match name {
+                    "str.lstrip" => 1,
+                    "str.rstrip" => 2,
+                    _ => 0,
+                };
+                let text = self.block_operand(first.ok_or("no argument")?, made)?;
+                let chars = self.block_operand(args.get(1).ok_or("no characters")?, made)?;
+                self.declare("declare ptr @fennec_str_strip_chars(ptr, ptr, i64) nounwind");
+                let stripped = self.temp();
+                self.line(&format!(
+                    "{stripped} = call ptr @fennec_str_strip_chars(ptr {text}, ptr {chars}, i64 {which})"
+                ));
+                let stripped = self.text_value(&stripped);
+                self.assign(dest.ok_or("no result")?, &stripped)
+            }
             // The runtime's own code: a new block owned once.
             "str.upper" | "str.lower" | "str.replace" => {
                 let mut texts = Vec::with_capacity(args.len());

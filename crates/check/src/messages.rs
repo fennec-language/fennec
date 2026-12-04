@@ -159,6 +159,14 @@ pub(crate) const UNHANDLED_GIVEN: &str = ", but this can fail, and nothing handl
 /// function's name (`FnCx::returned_failure`).
 pub(crate) const RETURNED_WITHOUT_FAILS: &str = "` doesn't say it `fails`";
 
+/// Whether `message` tells of a failure nothing handles, in any of the forms above.
+pub(crate) fn unhandled_failure(message: &str) -> bool {
+    message == UNHANDLED_RESULT
+        || message == UNHANDLED
+        || message.ends_with(UNHANDLED_GIVEN)
+        || message.ends_with(RETURNED_WITHOUT_FAILS)
+}
+
 pub(crate) fn unhandled_result(span: Span) -> Diagnostic {
     Diagnostic::new(UNHANDLED_RESULT, span).with_help(
         "handle the failure where it's made, on a line of its own: pass it up with `?`, or handle it with `except why:` and a block that uses `why`",

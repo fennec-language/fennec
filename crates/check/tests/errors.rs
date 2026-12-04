@@ -1199,6 +1199,15 @@ fn a_failure_nothing_handles_is_given_the_fix_that_passes_it_up() {
     let module = fennec_syntax::parse(arrow).unwrap();
     let diagnostics = fennec_check::check(&module).err().unwrap_or_default();
     assert!(diagnostics.iter().all(|diagnostic| diagnostic.fixes.is_empty()), "{diagnostics:?}");
+    // Not where another change meets it, the round it's made: `fennec fix` makes
+    // `return Err(...)` into `fail ...` and `-> Result[int, Bad]` into `-> int fails Bad`, and a
+    // `fails Bad` written here too came out twice.
+    let gone = "error Bad:\n    why: str\n\ndef lower(n: int) -> Result[int, Bad]:\n    if n < 1:\n        return Err(Bad(\"small\"))\n    return n - 1\n";
+    let module = fennec_syntax::parse(gone).unwrap();
+    let diagnostics = fennec_check::check(&module).err().unwrap_or_default();
+    let returned =
+        diagnostics.iter().find(|diagnostic| diagnostic.message.ends_with("doesn't say it `fails`"));
+    assert!(returned.is_some_and(|diagnostic| diagnostic.fixes.is_empty()), "{diagnostics:?}");
     // A call whose value nothing uses keeps it unused.
     assert_eq!(
         fixed("def main(stdout: Stdout):\n    int.parse(\"1\")\n    stdout.print(1)\n"),

@@ -1669,20 +1669,20 @@ impl Checker {
     /// so on up to `main` and the tests, which need no `fails`. None where the failure's error
     /// isn't known, where the function's type isn't written, which `missing_return_type` writes
     /// `fails` into, or where it says `fails` and that doesn't name the error: whether to widen
-    /// it or fail with its own error is the writer's.
+    /// it or fail with its own error is the writer's. None, this round, in a function where another
+    /// change would meet these (`left_to_next_round`).
     fn pass_failures_up(&mut self) {
+        let left = self.left_to_next_round();
         // By function with no `fails`: its first such failure, which carries the `fails`, and the
         // errors of all.
         let mut by_function: BTreeMap<String, (usize, Vec<String>)> = BTreeMap::new();
         for at in 0..self.diagnostics.len() {
             let Some(diagnostic) = self.diagnostics.get(at) else { continue };
-            let message = diagnostic.message.as_str();
-            let unhandled = message == crate::messages::UNHANDLED_RESULT
-                || message == crate::messages::UNHANDLED
-                || message.ends_with(crate::messages::UNHANDLED_GIVEN)
-                || message.ends_with(crate::messages::RETURNED_WITHOUT_FAILS);
             let span = diagnostic.span;
-            if !unhandled || !diagnostic.fixes.is_empty() || span.in_prelude() {
+            if !crate::messages::unhandled_failure(&diagnostic.message)
+                || !diagnostic.fixes.is_empty()
+                || span.in_prelude()
+            {
                 continue;
             }
             let Some((key, failing, errors)) = self.failure_at(span) else { continue };
@@ -1694,6 +1694,7 @@ impl Checker {
                 || crate::lend_lowering::not_written_by_hand(def.span)
                 || unwritten
                 || inside_an_arrow(def, span)
+                || left.contains(&key)
             {
                 continue;
             }
@@ -1744,6 +1745,38 @@ impl Checker {
                 diagnostic.fixes.push(edit);
             }
         }
+    }
+
+    /// The functions `pass_failures_up` leaves to `fennec fix`'s next round, once another change
+    /// that would meet its own is made: those with a failure nothing handles in code another
+    /// error's fix changes, as `return Err(Bad("small"))` made `fail Bad("small")`, or with an
+    /// error in their written return type, which `fennec fix` may rewrite, as `-> Result[int, Bad]`
+    /// made `-> int fails Bad`. Both in one round wrote `-> int fails Bad fails Bad`.
+    fn left_to_next_round(&self) -> BTreeSet<String> {
+        use crate::messages::unhandled_failure;
+        let changed: Vec<Span> = self
+            .diagnostics
+            .iter()
+            .flat_map(|diagnostic| diagnostic.fixes.iter().map(|edit| edit.span))
+            .collect();
+        let meets =
+            |span: Span| changed.iter().any(|other| other.start <= span.end && span.start <= other.end);
+        let wrong: Vec<Span> = self
+            .diagnostics
+            .iter()
+            .filter(|diagnostic| !unhandled_failure(&diagnostic.message))
+            .map(|diagnostic| diagnostic.span)
+            .collect();
+        let wrong_in = |ret: Span| wrong.iter().any(|error| ret.start <= error.start && error.end <= ret.end);
+        self.diagnostics
+            .iter()
+            .filter(|diagnostic| unhandled_failure(&diagnostic.message))
+            .filter_map(|diagnostic| {
+                let (key, _, _) = self.failure_at(diagnostic.span)?;
+                let ret = self.program.functions.get(&key).and_then(|entry| entry.def.ret.as_ref());
+                (meets(diagnostic.span) || ret.is_some_and(|ret| wrong_in(ret.span))).then_some(key)
+            })
+            .collect()
     }
 
     /// The function a failure nothing handles at `span` is in, by its typed body; where each `?`

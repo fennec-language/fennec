@@ -695,7 +695,7 @@ impl Interp {
         src: &Place,
         span: Span,
     ) -> Run<Value> {
-        let made = self.made_unruled(name, case, given)?;
+        let made = self.made_unruled(name, case, given, None)?;
         let shown = fennec_syntax::rename::shown_type_name(name).to_owned();
         if let Value::Instance(instance) = &made
             && let Some(words) = self.broken_rule_words(instance, &shown)?

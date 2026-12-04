@@ -268,6 +268,37 @@ fn a_sized_integer_is_saved_and_toml_refuses_a_u64() {
     );
 }
 
+/// A tuple saves as an array of its items, but one of one item, or one holding a union, can't be
+/// saved yet: JSON and TOML refuse it, as `std.pack` does, alone, in a field or a list, and for a
+/// load. A tuple of plain items saves, and so does a union in a struct's field, as the help says.
+#[test]
+fn a_tuple_of_one_item_or_holding_a_union_isnt_saved_yet() {
+    let program = "
+        one = (1,)
+        a = json.dumps(one)
+        b = json.dumps(Box(one=one))
+        c = toml.dumps(Pair(both=(1, pick(True))))
+        d = json.dumps([(1, pick(False))])
+        e = json.loads[(int,)]('[1]')
+        f = json.dumps((1, 'two'))
+        g = json.dumps(Kept(first=1, second=pick(True)))
+    ";
+    let declarations = "from std import json, toml\n\nstruct Box:\n    one: (int,)\n\n\
+                        struct Pair:\n    both: (int, int | str)\n\nstruct Kept:\n    first: int\n    \
+                        second: int | str\n\ndef pick(flag: bool) -> int | str:\n    if flag:\n        \
+                        return 1\n    return 'a'\n";
+    assert_eq!(
+        with_imports(declarations, program),
+        [
+            "JSON can't hold a tuple of one item @ json.dumps(one)",
+            "JSON can't hold `Box.one`, which is a tuple of one item @ json.dumps(Box(one=one))",
+            "TOML can't hold `Pair.both`, which is a tuple holding a union @ toml.dumps(Pair(both=(1, pick(True))))",
+            "JSON can't hold a tuple holding a union @ json.dumps([(1, pick(False))])",
+            "JSON can't hold a tuple of one item @ (int,)",
+        ]
+    );
+}
+
 /// An optional of an optional, which forms through generics, can't be saved: `null` can't tell
 /// `None` from an optional holding `None`. That's so as a value and as a field.
 #[test]

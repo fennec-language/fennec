@@ -5,8 +5,7 @@ error TooBig:
 
 def checked(limit: int) -> Iterator[int] fails TooBig:
     for n in range(5):
-        if n >= limit:
-            fail .Reached(n=n)
+        if n >= limit: fail .Reached(n=n)
         yield n
 
 def total(numbers: Iterator[int]) -> int:

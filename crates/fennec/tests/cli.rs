@@ -2289,10 +2289,11 @@ fn every_sentence_on_the_language_page_is_a_claim_its_table_backs() {
 }
 
 /// Each program in `docs/claims/` does what its sentence says, as the compiled program: one with
-/// `# error:` lines fails `fennec check` with exactly those errors, and one without passes
-/// `fennec lint`, runs, and prints exactly its `.out`, written from the sentence and never pinned
-/// from a run. One with an `.err` stops with exit code 1, saying each of its lines on standard
-/// error. One `.github/known-failures.txt` names still doesn't, until it's taken off there.
+/// `# error:` lines fails `fennec check` with exactly those errors, and one without is as
+/// `fennec fmt` writes it, passes `fennec lint`, runs, and prints exactly its `.out`, written from
+/// the sentence and never pinned from a run. One with an `.err` stops with exit code 1, saying
+/// each of its lines on standard error. One `.github/known-failures.txt` names still doesn't, until
+/// it's taken off there.
 /// `crates/oracle/tests/claims.rs` holds the oracle to the same files.
 #[test]
 fn every_claim_program_does_what_its_sentence_says() {
@@ -2346,6 +2347,10 @@ fn claim_program_holds(dir: &Path, path: &Path, name: &str) -> Result<(), String
             return Err(format!("it should fail `fennec check` with {errors:?}, and says:\n{said}"));
         }
         return Ok(());
+    }
+    let formatted = fennec(&["fmt", "--check", name])?;
+    if !formatted.status.success() {
+        return Err(format!("it isn't as `fennec fmt` writes it:\n{}", text(&formatted.stdout)));
     }
     let linted = fennec(&["lint", name])?;
     if !linted.status.success() {

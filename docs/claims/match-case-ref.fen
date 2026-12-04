@@ -14,8 +14,7 @@ def click(ref widgets: list[Widget], widget_id: int) fails Broke:
     match widgets[widget_id].kind:
         case .Button(ref clicks):
             clicks += 1
-            if clicks > 1:
-                fail .Twice(clicks=clicks)
+            if clicks > 1: fail .Twice(clicks=clicks)
         case .Label(_):
             return
 

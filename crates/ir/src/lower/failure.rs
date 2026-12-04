@@ -453,8 +453,10 @@ impl Lowering<'_> {
         Operand::Local(dest)
     }
 
-    /// A tuple read item by item as the tuple the checker narrowed it to: an optional item it
-    /// knows holds something read out of it, a tuple item read the same way, the rest as they are.
+    /// A tuple read item by item as the tuple the checker narrowed it to, each item narrowed as a
+    /// value is: an optional item it knows holds something read out of it, a union item it knows
+    /// is one member read as that member, as `(int, Circle)` from `(int, Shape)`, and a tuple
+    /// item the same way. The rest are as they are.
     fn tuple_narrowed(
         &mut self,
         value: &Operand,
@@ -466,17 +468,10 @@ impl Lowering<'_> {
             let item = self.temporary(held.clone());
             self.emit(InstKind::GetTupleItem { dest: item, value: value.clone(), at }, span);
             let item = Operand::Local(item);
-            items.push(match (held, wanted) {
-                (held, wanted) if held == wanted => item,
-                (Type::Optional(inner), wanted) if **inner == *wanted => {
-                    let dest = self.temporary(wanted.clone());
-                    self.emit(InstKind::GetSome { dest, value: item }, span);
-                    Operand::Local(dest)
-                }
-                (Type::Tuple(inner), Type::Tuple(read)) if inner.len() == read.len() => {
-                    self.tuple_narrowed(&item, (inner, read), span)?
-                }
-                (held, wanted) => return Err(format!("it reads {held} as {wanted}")),
+            items.push(if held == wanted {
+                item
+            } else {
+                self.narrowed_as(item, (held, wanted.clone()), span)?
             });
         }
         let dest = self.temporary(Type::Tuple(wanted.to_vec()));

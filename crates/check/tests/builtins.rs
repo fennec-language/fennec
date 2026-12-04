@@ -397,3 +397,18 @@ fn a_std_function_written_in_fennec_is_checked_like_any_other() {
     let text = "from std.math import lerp\n\ndef main(stdout: Stdout):\n    stdout.print(lerp(0.0, 1.0))\n";
     assert!(problems(text).iter().any(|problem| problem.contains("amount")), "{:?}", problems(text));
 }
+
+/// Every builtin an editor offers says how it's called and what it does, since no file declares
+/// one, and the table holds every name the checker takes as a builtin, `len` and `abs` among them.
+#[test]
+fn every_builtin_an_editor_offers_says_how_its_called_and_what_it_does() {
+    for builtin in fennec_check::builtins().iter().filter(|builtin| builtin.offered) {
+        assert!(!builtin.doc.is_empty() && !builtin.forms.is_empty(), "{}", builtin.name);
+        assert!(builtin.signatures().all(|shown| shown.starts_with(builtin.name)), "{}", builtin.name);
+    }
+    let names: Vec<&str> = fennec_check::builtin_function_names().collect();
+    for name in ["len", "abs", "sorted", "range", "u8", "Ok"] {
+        assert!(names.contains(&name), "{name}");
+        assert!(fennec_check::builtin(name).is_some(), "{name}");
+    }
+}

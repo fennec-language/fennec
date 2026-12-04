@@ -999,6 +999,48 @@ def main(stdout: Stdout):
     Ok(())
 }
 
+/// A value written in place, with no string or list in it, that writes its own text or has a
+/// field that does, shows that text printed alone, in a tuple, in an f-string, through `repr` and
+/// as an optional's value, as it does inside a list. Native code wrote it field by field, so a
+/// `Duration` in a struct showed as `Duration(nanos=300000000)` and not `300ms`.
+#[test]
+fn a_value_in_place_whose_field_writes_its_own_text_shows_that_text() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    prints_in_both_builds(
+        "own_text_in_place",
+        r#"from std.time import Duration
+
+struct Wait:
+    after: Duration
+    tries = 1
+
+struct Pair:
+    x = 0
+    y = 0
+
+    def str(self, ref out: StrWriter):
+        out.write(f"{self.x}/{self.y}")
+
+struct Segment:
+    start: Pair
+    end: Pair
+
+def main(stdout: Stdout):
+    waited = Wait(after=300ms)
+    stdout.print(waited)
+    stdout.print((300ms, 1), (Pair(x=1), 2))
+    stdout.print(f"{waited} {Segment(start=Pair(x=1), end=Pair(y=2))}")
+    stdout.print(repr(waited), [waited])
+    maybe: Wait? = waited
+    stdout.print(maybe)
+"#,
+        "Wait(after=300ms, tries=1)\n(300ms, 1) (1/0, 2)\nWait(after=300ms, tries=1) Segment(start=1/0, end=0/2)\n\
+         Wait(after=300ms, tries=1) [Wait(after=300ms, tries=1)]\nWait(after=300ms, tries=1)\n",
+    )
+}
+
 /// Every shape of value printing reads from its block, nested, with text that needs quoting.
 const SHOWN_VALUES: &str = "\
 from std.collections import Table

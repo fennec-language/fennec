@@ -480,6 +480,7 @@ fn what_number(what: What) -> u8 {
         What::Abandons => 17,
         What::Layout => 18,
         What::Recurs => 19,
+        What::OwnTexts => 20,
     };
     debug_assert_eq!(what_of(number), Some(what), "`what_of` reads {what:?}'s number back as another");
     number
@@ -508,6 +509,7 @@ fn what_of(number: u8) -> Option<What> {
         17 => What::Abandons,
         18 => What::Layout,
         19 => What::Recurs,
+        20 => What::OwnTexts,
         _ => return None,
     })
 }

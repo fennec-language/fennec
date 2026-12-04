@@ -1,5 +1,6 @@
 //! Printing and f-strings.
 
+use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
 use fennec_ir::{FormatPart, LocalId, Operand};
@@ -255,10 +256,12 @@ impl Emit<'_, '_, '_> {
             }
             Kind::U64 | Kind::F32 => Ok(self.sized_text(value, kind)),
             // Holding strings or lists, or an enum's fields, it's written by the runtime, from a
-            // block made of it. So is an array, which is written as a list.
+            // block made of it. So is an array, which is written as a list, and a value that
+            // writes its own text or holds one that does, which the runtime writes through it.
             Kind::Struct(id) | Kind::Enum(id)
                 if self.holds_inline(kind)
                     || self.array_shape(kind).is_some()
+                    || self.holds_own_text(kind)
                     || self.module.layouts.get(*id).is_some_and(|layout| {
                         layout.cases.iter().flatten().any(|case| !case.fields.is_empty())
                     }) =>
@@ -652,6 +655,31 @@ impl Emit<'_, '_, '_> {
             self.release_quietly(second);
         }
         text
+    }
+
+    /// Whether a struct or an enum written in place writes its own text with a `def str`, or has a
+    /// field that does, however deep. Written field by field here, it would show that field's
+    /// fields, as a `Duration` showing `Duration(nanos=300000000)` for `300ms`.
+    fn holds_own_text(&self, kind: &Kind) -> bool {
+        let own = self.module.reads.own_texts();
+        !own.is_empty() && self.own_text_within(kind, own, &mut Vec::new())
+    }
+
+    fn own_text_within(&self, kind: &Kind, own: &BTreeSet<u32>, seen: &mut Vec<u32>) -> bool {
+        let (Kind::Struct(id) | Kind::Enum(id)) = kind else { return false };
+        if own.contains(id) {
+            return true;
+        }
+        if seen.contains(id) {
+            return false;
+        }
+        seen.push(*id);
+        let layouts = self.module.layouts;
+        let Some(layout) = layouts.get(*id) else { return false };
+        let cases = layout.cases.iter().flatten().flat_map(|case| &case.fields);
+        layout.fields.iter().chain(cases).any(|field| {
+            Kind::from_ty(layouts, field.ty).is_some_and(|held| self.own_text_within(&held, own, seen))
+        })
     }
 
     /// A new string with the text of a list, a dict or a block of a struct, which the runtime

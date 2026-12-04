@@ -16,6 +16,10 @@ use crate::{
 /// The local holding what `?.` calls a method on, which no name in a program can be.
 const OPTIONAL_OBJECT: &str = "?.";
 
+/// The local holding a union a method is called on when it's neither a name nor a field, as
+/// `shapes[1].area()`, which no name in a program can be.
+const UNION_HELD: &str = "|.";
+
 /// A place a call changes, the local holding it, and what's known of how it was read: the
 /// locals on the way, if it can be taken out, and the block they're in.
 type WriteBack = (Place, LocalId, Option<(Vec<LocalId>, BlockId)>);
@@ -292,7 +296,23 @@ impl Lowering<'_> {
         span: Span,
     ) -> Lowered<Option<LocalId>> {
         if fennec_syntax::dotted(object).is_none() {
-            return Err("it calls a method on a union that isn't a name or a field".to_owned());
+            // Anything else, as `shapes[1]` or `pick()`, is worked out once into a local of its
+            // own, which each member's branch reads.
+            let ty = self.type_at(object.span).ok_or("what a method is called on has no type")?;
+            let ExprKind::Attr { name, .. } = &callee.kind else {
+                return Err("it calls a method on a union that isn't a method call".to_owned());
+            };
+            let value = self.expr(object)?;
+            self.scopes.push(std::collections::HashMap::new());
+            let held = self.declare(UNION_HELD, ty);
+            self.emit(InstKind::Copy { dest: held, value }, span);
+            let named = Expr { kind: ExprKind::Name(UNION_HELD.to_owned()), span: object.span };
+            let kind =
+                ExprKind::Attr { object: Box::new(named.clone()), name: name.clone(), optional: false };
+            let ran =
+                self.union_method(&Expr { kind, span: callee.span }, (&named, members), args, keep, span);
+            self.scopes.pop();
+            return ran;
         }
         let union = self.expr(object)?;
         // What's left of a union after an `is` is held as the union it was, so each member is

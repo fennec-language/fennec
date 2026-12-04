@@ -28,6 +28,29 @@ let_go() {
   [ "$holder" != "$$" ] || "$root/.github/scripts/gate-lock.sh" release "$$"
 }
 trap let_go EXIT
+# The incremental builds gates leave here go before this one builds. Every branch gated in a
+# worktree leaves its own, which another branch's build barely uses, and they were about 18 of a
+# gate folder's 21 GB on 2026-12-03. Only `debug/incremental` goes, the runtime variants' and
+# Windows' too, so the dependencies stay built, and the workspace's own crates build cold. Not
+# while a compiler here is using them: one run by hand, outside the gate's lock, would lose its
+# files part way. What it freed is said.
+clear_incremental() {
+  local folder size kb=0
+  if pgrep -f -- "incremental=$root/target/" > /dev/null; then
+    echo "gate: a build here is using its incremental builds, so they stay" >&2
+    return 0
+  fi
+  for folder in target/debug/incremental target/*/debug/incremental target/*/*/debug/incremental; do
+    [ -d "$folder" ] || continue
+    size=$(du -sk "$folder" 2> /dev/null) || size=0
+    rm -rf "$folder" || { echo "gate: couldn't clear $folder" >&2; continue; }
+    kb=$((kb + ${size%%[[:space:]]*}))
+  done
+  # In tenths of a GB, rounded.
+  local tenths=$(((kb * 10 + 524288) / 1048576))
+  [ "$kb" -eq 0 ] || echo "gate: cleared the incremental builds left here, $((tenths / 10)).$((tenths % 10)) GB" >&2
+}
+clear_incremental
 # How much the disk it builds on has free, said loudly first when it's under 40 GB, and again by
 # its summary: a gate builds 7 to 13 GB in its worktree, and a build that runs out of room part way
 # leaves broken objects behind, as one lane's did with 12 GB free on 2026-11-17. It still runs.

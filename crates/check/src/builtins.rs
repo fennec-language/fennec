@@ -507,7 +507,6 @@ pub(crate) fn named_arguments(ty: &Type, name: &str) -> &'static [&'static str] 
         // `crlf=True` takes a line as ending only at `\r\n`, as HTTP and SMTP do.
         Some("Connection") if name == "read_line" => &["crlf", "timeout"],
         Some(owner) if waits_on_network(owner, name) => &["timeout"],
-        Some("Net") if name == "_udp" => &["port"],
         // `durable=False` puts a whole file in its path's place without waiting for the disk.
         Some("Fs") if matches!(name, "write_text" | "write_bytes") => &["durable"],
         Some("Process") if name == "run" => &["cwd", "env", "input", "most_output", "timeout"],

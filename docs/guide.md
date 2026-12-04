@@ -444,7 +444,7 @@ test "a saved object is served"(fs: Fs):
 
 def main(net: Net, fs: Fs, stdout: Stdout):
     with net.listen(8080)? as server:
-        stdout.print(f"serving on http://localhost:{server.port}")
+        stdout.print(f"serving on http://{server.host}:{server.port}")
         # each connection gets its own task
         server.serve((request) => respond(fs, request))
 ```
@@ -492,7 +492,7 @@ test "a note is made from the JSON it's sent":
 - `json.loads[T](text)` reads text into a `T`, as `request.json[T]()` does. A key `T` has no field for is refused, saying which, and `extra=.Ignore` lets it be.
 - A server's store, such as the notes so far, is a `shared` value made in `main`, which the arrow handed to `serve` passes to the function that answers. That function changes it inside `lock`, as [Shared state](#shared-state-with-shared-and-lock) says.
 
-`net.listen` listens on every IPv4 address the machine has, not only `localhost`, so other machines on your network can reach the server too.
+A server listens on this machine only, `127.0.0.1`, unless `host=` says otherwise, so only programs on this machine reach it. Deploying, below, says how to open it.
 
 For a protocol of your own, loop over the server's connections:
 
@@ -548,6 +548,28 @@ def main(net: Net, stdout: Stdout):
             echo(conn, here) except why:
                 stdout.print(f"a connection ended early: {why}")
 ```
+
+### Deploying
+
+In a container, or behind a load balancer on another machine, listen with `host="0.0.0.0"`. A server listens on `127.0.0.1` unless told otherwise, and nothing from outside this machine reaches that, so a server deployed without it is refused at its first health check.
+
+Read the address from the environment, so the same program runs on a laptop and in a container:
+
+```fennec
+from std.net import Request, Response, text_response
+
+def respond(request: Request) -> Response:
+    return text_response(f"hello from {request.path}")
+
+def main(net: Net, env: Env, stdout: Stdout):
+    # HOST=0.0.0.0 in the container, nothing set on a laptop
+    host = env.get("HOST") else "127.0.0.1"
+    with net.listen(8080, host=host)? as server:
+        stdout.print(f"serving on http://{server.host}:{server.port}")
+        server.serve(respond)
+```
+
+`std` never reads `HOST` itself: where a server listens is written in the program. `host` is an address, never a name, so `HOST=localhost` fails at startup saying what to write instead.
 
 ## A task beside you
 
@@ -716,7 +738,7 @@ test "a hash names its content" for text: str:
 | `fennec run` | Runs the tests a change affects, then the kit's `main`. Arguments after the path go to `main`: `fennec run . src`. |
 | `fennec run --no-test` | Runs it without the tests first |
 | `fennec test` | Runs the kit's tests, skipping unchanged ones that passed. `--all` runs every one |
-| `fennec build` | Makes a native program. `--release` optimizes the whole program as one, and `-o hoard` names it |
+| `fennec build` | Makes a native program. `--release` optimizes the whole program as one and leaves out its symbols, `--symbols` with it keeps them for a profiler or a debugger, and `-o hoard` names it |
 | `fennec check` | Type-checks without running anything |
 | `fennec lint` | What the checker finds, and the linter's rules on top. A kit is done when it passes. `--json` for tools |
 | `fennec fix` | Makes the fixes that can't change what the program does |

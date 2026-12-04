@@ -82,6 +82,11 @@ impl Lowering<'_> {
         if from == Type::None && matches!(to, Type::Optional(_)) {
             return Ok(Operand::None);
         }
+        // An optional a check has shown holds nothing, where only `None` goes, as a generic's
+        // `T` given one: it's the word `None`.
+        if *to == Type::None && matches!(from, Type::Optional(_)) {
+            return Ok(Operand::None);
+        }
         if fits(to, &from) {
             return Ok(value);
         }
@@ -292,9 +297,11 @@ impl Lowering<'_> {
     /// A value of type `from` read as `read`, the narrower type a check has shown it has.
     fn narrowed_as(&mut self, value: Operand, (from, read): (&Type, Type), span: Span) -> Lowered<Operand> {
         match (from, read) {
-            // A local given a function by name holds it as a closure.
-            (Type::Arrow(..), Type::Function(_)) => Ok(value),
-            (Type::Optional(_), Type::None) => Ok(Operand::None),
+            // A local given a function by name holds it as a closure. An optional a check has
+            // shown holds nothing is read as itself, not as the word `None`: given where a `T??`
+            // goes it's the `T?` inside, so its `None` is kept apart from the `T??`'s own
+            // (#2830). Where only `None` goes, `coerce` makes it that.
+            (Type::Arrow(..), Type::Function(_)) | (Type::Optional(_), Type::None) => Ok(value),
             (Type::Optional(inner), read) if **inner == read => {
                 let dest = self.temporary(read);
                 self.emit(InstKind::GetSome { dest, value }, span);
@@ -731,6 +738,12 @@ impl Lowering<'_> {
             return self.fail(otherwise, span);
         }
         let error = self.expr(raised)?;
+        // A failure held for a `with` source's cleanup, failed again after it, was raised where
+        // it was first failed, or passed up into the block by a `?`: it leaves keeping that
+        // place (#2720).
+        if matches!(&raised.kind, ExprKind::Name(held) if held.starts_with("failed__")) {
+            return self.leave_with_error(error, span);
+        }
         let error = self.with_cause_noted(raised, error, span)?;
         let error = self.traced(error, "error.raised", span)?;
         self.leave_with_error(error, span)
@@ -739,7 +752,7 @@ impl Lowering<'_> {
     /// An error leaving here, by `fail` (`error.raised`) or `?` (`error.passed`), with this place
     /// put in its call chain, which goes under it if it ends the program. Only an error, which
     /// has notes to keep it in, carries one.
-    fn traced(&mut self, error: Operand, how: &str, span: Span) -> Lowered<Operand> {
+    pub(super) fn traced(&mut self, error: Operand, how: &str, span: Span) -> Lowered<Operand> {
         let ty = type_in(&self.locals, &error).ok_or("a value has no type")?;
         if !self.takes_notes(&ty) {
             return Ok(error);

@@ -1,5 +1,5 @@
 //! Calls: to the program's functions and methods, to the standard library's written in
-//! Fennec, and to what the engines provide. An argument to a `mut` parameter that's a field
+//! Fennec, and to the builtins. An argument to a `mut` parameter that's a field
 //! is read into a temporary and written back after the call.
 
 use std::collections::{BTreeSet, HashSet};
@@ -16,6 +16,10 @@ use crate::{
 /// The local holding what `?.` calls a method on, which no name in a program can be.
 const OPTIONAL_OBJECT: &str = "?.";
 
+/// The local holding a union a method is called on when it's neither a name nor a field, as
+/// `shapes[1].area()`, which no name in a program can be.
+const UNION_HELD: &str = "|.";
+
 /// A place a call changes, the local holding it, and what's known of how it was read: the
 /// locals on the way, if it can be taken out, and the block they're in.
 type WriteBack = (Place, LocalId, Option<(Vec<LocalId>, BlockId)>);
@@ -26,6 +30,11 @@ type Lock = (Operand, bool);
 /// A field changed in place that's read after a call's arguments: the local it's reached from,
 /// and the block, the instruction and the count of changes noted where it would have been read.
 type ReadLater = (LocalId, (BlockId, usize, usize));
+
+/// The sorts taking `reverse=`, by the names their named arguments give them, which
+/// `sorted_either_way` lowers to sorts the backend has.
+const SORTS_EITHER_WAY: [&str; 4] =
+    ["sorted.reverse", "sorted.key.reverse", "list.sort.reverse", "list.sort.key.reverse"];
 
 /// The standard library's functions a program's calls reach, which aren't lowered yet.
 pub(super) fn external(program: &Program) -> Vec<String> {
@@ -287,7 +296,23 @@ impl Lowering<'_> {
         span: Span,
     ) -> Lowered<Option<LocalId>> {
         if fennec_syntax::dotted(object).is_none() {
-            return Err("it calls a method on a union that isn't a name or a field".to_owned());
+            // Anything else, as `shapes[1]` or `pick()`, is worked out once into a local of its
+            // own, which each member's branch reads.
+            let ty = self.type_at(object.span).ok_or("what a method is called on has no type")?;
+            let ExprKind::Attr { name, .. } = &callee.kind else {
+                return Err("it calls a method on a union that isn't a method call".to_owned());
+            };
+            let value = self.expr(object)?;
+            self.scopes.push(std::collections::HashMap::new());
+            let held = self.declare(UNION_HELD, ty);
+            self.emit(InstKind::Copy { dest: held, value }, span);
+            let named = Expr { kind: ExprKind::Name(UNION_HELD.to_owned()), span: object.span };
+            let kind =
+                ExprKind::Attr { object: Box::new(named.clone()), name: name.clone(), optional: false };
+            let ran =
+                self.union_method(&Expr { kind, span: callee.span }, (&named, members), args, keep, span);
+            self.scopes.pop();
+            return ran;
         }
         let union = self.expr(object)?;
         // What's left of a union after an `is` is held as the union it was, so each member is
@@ -413,7 +438,11 @@ impl Lowering<'_> {
                 // `items.pop(i)`, is made for that, and lets go of what it gives itself.
                 let keep = keep.or_else(|| self.type_at(span).filter(|ty| !changes && gives_a_value(ty)));
                 dest = keep.map(|ty| self.temporary(ty));
-                self.emit(InstKind::Builtin { dest, name, args: values, changes }, span);
+                if SORTS_EITHER_WAY.contains(&name.as_str()) {
+                    self.sorted_either_way((dest, &name, values, changes), span)?;
+                } else {
+                    self.emit(InstKind::Builtin { dest, name, args: values, changes }, span);
+                }
             }
         } else {
             let (function, values, lock) =
@@ -423,7 +452,11 @@ impl Lowering<'_> {
             let intrinsic = function.split_once('[').map_or(function.as_str(), |(base, _)| base);
             if self.context.intrinsics.contains(intrinsic) {
                 if LOWERED.contains(&intrinsic) {
-                    return self.lowered_intrinsic(intrinsic, dest, values, write_backs, span);
+                    // A `with launch`'s task is the program's own arrow, written into the standard
+                    // library's source for it: the task's launched where the arrow is, which its crash
+                    // names (#3001).
+                    let site = args.first().map_or(span, |task| task.value.span);
+                    return self.lowered_intrinsic(intrinsic, dest, values, (write_backs, site), span);
                 }
                 // One given something by `ref`, like `append_text(ref out, text)`, changes it, and
                 // it's put back after, as for any call.
@@ -445,13 +478,98 @@ impl Lowering<'_> {
         Ok(dest)
     }
 
+    /// `sorted(items, reverse=r)` and `items.sort(reverse=r)`, with or without `key=`, as Python
+    /// does them, so items that tie stay in the order they were in: with `r` true, the items are
+    /// reversed, sorted and reversed again, and with it false, only sorted. The backend sees only
+    /// `list`, `reversed`, `sorted` and `list.sort`, as for those written out.
+    fn sorted_either_way(
+        &mut self,
+        (dest, name, mut values, changes): (Option<LocalId>, &str, Vec<Operand>, bool),
+        span: Span,
+    ) -> Lowered<()> {
+        let reverse = values.pop().ok_or("`reverse=` without its value")?;
+        let sorting = name.strip_suffix(".reverse").ok_or("a sort that isn't either way")?.to_owned();
+        let in_place = sorting.starts_with("list.");
+        let target = if in_place {
+            let Some(Operand::Local(list)) = values.first() else {
+                return Err("a list sorted where it isn't held".to_owned());
+            };
+            *list
+        } else if let Some(dest) = dest {
+            dest
+        } else {
+            let ty = self.type_at(span).ok_or("a sort whose list has no type")?;
+            self.temporary(ty)
+        };
+        // Given as written, only one way is lowered. Known only as it runs, both are, and it
+        // branches between them.
+        if let Operand::Bool(high_to_low) = reverse {
+            if high_to_low {
+                return self.sorted_high_to_low(target, (sorting, values, in_place), span);
+            }
+            let dest = (!in_place).then_some(target);
+            self.emit(InstKind::Builtin { dest, name: sorting, args: values, changes }, span);
+            return Ok(());
+        }
+        let (high, low, join) = (self.new_block(), self.new_block(), self.new_block());
+        self.finish(Terminator::Branch { cond: reverse, then: high, otherwise: low });
+        self.current = low;
+        let dest = (!in_place).then_some(target);
+        let (name, args) = (sorting.clone(), values.clone());
+        self.emit(InstKind::Builtin { dest, name, args, changes }, span);
+        self.finish(Terminator::Jump(join));
+        self.current = high;
+        self.sorted_high_to_low(target, (sorting, values, in_place), span)?;
+        self.finish(Terminator::Jump(join));
+        self.current = join;
+        Ok(())
+    }
+
+    /// `sorted_either_way`'s sort high to low into `target`: the items, as a list, reversed, sorted
+    /// as `sorting` says, in place or as a copy, and reversed again.
+    fn sorted_high_to_low(
+        &mut self,
+        target: LocalId,
+        (sorting, mut values, in_place): (String, Vec<Operand>, bool),
+        span: Span,
+    ) -> Lowered<()> {
+        let list_ty = self.local_type(target);
+        let items = values.first().cloned().ok_or("a sort of nothing")?;
+        // A set's items, a dict's keys or a str's characters are made a list to be turned around.
+        let listed = match &items {
+            Operand::Local(local) if matches!(self.local_type(*local), Type::List(_)) => items,
+            _ => Operand::Local(self.made_by("list", vec![items], &list_ty, span)),
+        };
+        let turned = self.made_by("reversed", vec![listed], &list_ty, span);
+        if let Some(first) = values.first_mut() {
+            *first = Operand::Local(turned);
+        }
+        let sorted = if in_place {
+            self.emit(InstKind::Builtin { dest: None, name: sorting, args: values, changes: true }, span);
+            turned
+        } else {
+            self.made_by(&sorting, values, &list_ty, span)
+        };
+        let back = self.made_by("reversed", vec![Operand::Local(sorted)], &list_ty, span);
+        self.emit(InstKind::Copy { dest: target, value: Operand::Local(back) }, span);
+        Ok(())
+    }
+
+    /// A new temporary of type `ty`, which the builtin `name` given `args` makes.
+    fn made_by(&mut self, name: &str, args: Vec<Operand>, ty: &Type, span: Span) -> LocalId {
+        let made = self.temporary(ty.clone());
+        let name = name.to_owned();
+        self.emit(InstKind::Builtin { dest: Some(made), name, args, changes: false }, span);
+        made
+    }
+
     /// The intrinsics the IR lowers itself, rather than leave to the backend as they are.
     fn lowered_intrinsic(
         &mut self,
         intrinsic: &str,
         dest: Option<LocalId>,
         values: Vec<Operand>,
-        write_backs: Vec<WriteBack>,
+        (write_backs, site): (Vec<WriteBack>, Span),
         span: Span,
     ) -> Lowered<Option<LocalId>> {
         match intrinsic {
@@ -476,12 +594,25 @@ impl Lowering<'_> {
                 self.emit(kind, span);
                 Ok(None)
             }
+            // A failure noted as raised at the place given, where lend lowering wrote a `fail`
+            // in a held block (#2720).
+            "intrinsics.raised" => {
+                let [error, Operand::Int(start), Operand::Int(end)] = values.as_slice() else {
+                    return Err("a raised failure and its place".to_owned());
+                };
+                let place = |at: &i64| u32::try_from(*at).map_err(|_| "a place past the source".to_owned());
+                let at = Span { start: place(start)?, end: place(end)? };
+                let error = self.traced(error.clone(), "error.raised", at)?;
+                let dest = dest.ok_or("a raised failure is kept")?;
+                self.emit(InstKind::Copy { dest, value: error }, span);
+                Ok(Some(dest))
+            }
             "intrinsics.abandoning" => {
                 let dest = dest.ok_or("whether it's let go is kept")?;
                 self.abandoning(dest, span)?;
                 Ok(Some(dest))
             }
-            _ => self.launch_task(dest, &values, span).map(Some),
+            _ => self.launch_task(dest, &values, (span, site)).map(Some),
         }
     }
 
@@ -675,7 +806,7 @@ impl Lowering<'_> {
         let key = owner_name(&inner).map(|owner| format!("{owner}.{name}"));
         let written =
             key.and_then(|key| self.context.signatures.get(&key)).map(|found| found.returns.clone());
-        // One the engines provide that itself gives an optional, like `dict.get`, gives that: the
+        // A builtin that itself gives an optional, like `dict.get`, gives that: the
         // chain's `None` and its own are one.
         let written = written.or_else(|| {
             fennec_check::builtin_method_returns(&inner, name).filter(|ty| matches!(ty, Type::Optional(_)))
@@ -702,7 +833,7 @@ impl Lowering<'_> {
         self.lookup(name).is_none() && !self.context.constants.contains_key(name)
     }
 
-    /// What the engines provide that a callee names: its name, its object for a method, and
+    /// The builtin a callee names: its name, its object for a method, and
     /// whether it changes that object.
     fn builtin<'e>(&self, callee: &'e Expr) -> Option<(String, Option<&'e Expr>, bool)> {
         // A tuple's or a union's `serialize` and `deserialize` are functions the checker wrote.
@@ -716,7 +847,7 @@ impl Lowering<'_> {
         match &callee.kind {
             ExprKind::Name(name) => {
                 // What the checker accepted and nothing here defines, like an import of
-                // `sqrt`, is the engines'. A program's function of the same name as a builtin is
+                // `sqrt`, is the builtin. A program's function of the same name as a builtin is
                 // its own: std's code and a dependency's still mean the builtin.
                 let written = signatures.get(name).is_some();
                 let own = self.own_function(name);
@@ -1097,8 +1228,9 @@ fn gives_a_value(ty: &Type) -> bool {
 }
 
 /// The intrinsics the IR lowers itself, rather than leave to the backend as they are.
-const LOWERED: [&str; 6] = [
+const LOWERED: [&str; 7] = [
     "intrinsics.abandoning",
+    "intrinsics.raised",
     "intrinsics.channel_receive",
     "intrinsics.launch_end",
     "intrinsics.launch",

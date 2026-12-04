@@ -201,6 +201,16 @@ fn a_recording_without_the_tests_first_replays_as_it_ran() -> std::io::Result<()
             .output_within()?,
     );
     assert_eq!((recorded.0.as_str(), recorded.2), ("ran\n", Some(0)), "{}", recorded.1);
+    // `--no-test` after the recording's file is the same: it was read as the program's path
+    // (fennec#2821).
+    let other_log = dir.join("untested-other-order.log");
+    let other_order = outcome(
+        &fennec_command()
+            .args(["run", "--record", &other_log.to_string_lossy(), "--no-test"])
+            .arg(&program)
+            .output_within()?,
+    );
+    assert_eq!((other_order.0.as_str(), other_order.2), ("ran\n", Some(0)), "{}", other_order.1);
     let replayed = outcome(&fennec_command().args(["replay", &log.to_string_lossy()]).output_within()?);
     assert_eq!(without_build_hints(replayed), without_build_hints(recorded));
     std::fs::remove_dir_all(&dir)?;
@@ -314,6 +324,78 @@ fn a_replay_that_gives_a_call_other_arguments_than_its_recording_stops() -> std:
             "{to}: {}",
             replayed.1
         );
+    }
+    std::fs::remove_dir_all(&dir)?;
+    Ok(())
+}
+
+/// A crash's block that goes on hearing from its other tasks, and whose waits end once none of them
+/// is at work, replays as it ran: whose answers came before the cut, and the cut itself, are the
+/// recording's. A recording keeps a cut wait as a channel found closed, as it did when the crash
+/// cut it at once, so its format is the same.
+#[test]
+fn a_crash_s_block_that_hears_its_other_tasks_replays_as_it_ran() -> std::io::Result<()> {
+    if !ready() || !threads_runtime_built() {
+        return Ok(());
+    }
+    let dir = folder("crash_hears")?;
+    let programs = [
+        ("jobs", include_str!("fixtures/workers/crash_in_a_job_runner.fen")),
+        ("room", include_str!("fixtures/workers/crash_with_senders_waiting_for_room.fen")),
+        ("borrows", include_str!("fixtures/workers/crash_then_a_thousand_pool_borrows.fen")),
+    ];
+    for (name, source) in programs {
+        for threads in ["1", "4"] {
+            let program = dir.join(format!("{name}.fen"));
+            std::fs::write(&program, source)?;
+            let log = dir.join(format!("{name}-{threads}.log"));
+            let mut record = fennec_command();
+            record.env("FENNEC_THREADS", threads);
+            record
+                .args(["run", "--no-test", "--record", &log.to_string_lossy()])
+                .arg(&program)
+                .current_dir(&dir);
+            let recorded = without_build_hints(outcome(&record.output_before(DEADLINE)?));
+            assert_eq!(recorded.2, Some(0), "{name} on {threads} threads: {}", recorded.1);
+            let mut replay = fennec_command();
+            replay.env("FENNEC_THREADS", threads);
+            replay.args(["replay", &log.to_string_lossy()]).current_dir(&dir);
+            let replayed = without_build_hints(outcome(&replay.output_before(DEADLINE)?));
+            assert_eq!(replayed, recorded, "{name} on {threads} threads");
+        }
+    }
+    std::fs::remove_dir_all(&dir)?;
+    Ok(())
+}
+
+/// A crash's block whose wait ended once a task's `stop_after` was up replays as it ran: the
+/// recording keeps the cut as a channel found closed, and the replay gives that back where the run
+/// waited, with no clock to wait on, so no bound is ever up in one.
+#[test]
+fn a_crash_s_block_cut_at_a_task_s_stop_after_replays_as_it_ran() -> std::io::Result<()> {
+    if !ready() || !threads_runtime_built() {
+        return Ok(());
+    }
+    let dir = folder("crash_bounded")?;
+    let program = dir.join("bounded.fen");
+    std::fs::write(&program, include_str!("fixtures/workers/crash_beside_a_bounded_socket_read.fen"))?;
+    for threads in ["1", "4"] {
+        let log = dir.join(format!("bounded-{threads}.log"));
+        let mut record = fennec_command();
+        record.env("FENNEC_THREADS", threads);
+        record.args(["run", "--no-test", "--record", &log.to_string_lossy()]).arg(&program).current_dir(&dir);
+        let recorded = without_build_hints(outcome(&record.output_before(DEADLINE)?));
+        assert_eq!(recorded.2, Some(0), "on {threads} threads: {}", recorded.1);
+        assert_eq!(
+            recorded.0,
+            include_str!("fixtures/workers/crash_beside_a_bounded_socket_read.out"),
+            "on {threads} threads"
+        );
+        let mut replay = fennec_command();
+        replay.env("FENNEC_THREADS", threads);
+        replay.args(["replay", &log.to_string_lossy()]).current_dir(&dir);
+        let replayed = without_build_hints(outcome(&replay.output_before(DEADLINE)?));
+        assert_eq!(replayed, recorded, "on {threads} threads");
     }
     std::fs::remove_dir_all(&dir)?;
     Ok(())
@@ -759,12 +841,7 @@ fn a_recording_that_cant_be_opened_stops_the_program() -> std::io::Result<()> {
     let program = dir.join("hello.fen");
     std::fs::write(&program, "def main(stdout: Stdout, clock: Clock):\n    stdout.print(clock.now())\n")?;
     let executable = dir.join("hello");
-    let built = fennec_command()
-        .args(["build", "--llvm"])
-        .arg(&program)
-        .arg("-o")
-        .arg(&executable)
-        .output_within()?;
+    let built = fennec_command().args(["build"]).arg(&program).arg("-o").arg(&executable).output_within()?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let missing = dir.join("no such folder").join("log");
     for variable in ["FENNEC_RECORD", "FENNEC_REPLAY"] {
@@ -816,6 +893,17 @@ fn a_recorded_server_replays_its_rounds_with_no_network() -> std::io::Result<()>
     assert!(status.success(), "the recorded server failed");
     let recorded = format!("{port}\n{rest}");
     assert_eq!(rest.trim(), (0..20).map(|n| 6 + n).sum::<usize>().to_string());
+    // The recording notes the most rounds it had running at once, as many as its replay starts at
+    // once: one client after another, so a few at most of its 21, noted as the fewest it notes.
+    let held = std::fs::read(&log)?;
+    let at = held
+        .windows(9)
+        .position(|part| part == b"most open")
+        .ok_or_else(|| std::io::Error::other("the recording doesn't note the most rounds it had running"))?;
+    let noted = held.get(at + 9..at + 21).ok_or_else(|| std::io::Error::other("cut short"))?;
+    assert_eq!(noted.get(..4), Some(&8_u32.to_le_bytes()[..]), "{noted:?}");
+    let most = u64::from_le_bytes(noted.get(4..).and_then(|word| word.try_into().ok()).unwrap_or_default());
+    assert_eq!(most, 1024, "the most rounds running at once");
     for threads in ["4", "1"] {
         let replayed = fennec_command()
             .env("FENNEC_THREADS", threads)
@@ -1037,7 +1125,7 @@ fn a_replay_waits_for_every_turn_a_lock_of_two_values_has_before_taking_either()
     std::fs::write(&program, TURNS_AT_TWO_LOCKS)?;
     let executable = dir.join("accounts");
     let built = fennec_command()
-        .args(["build", "--llvm"])
+        .args(["build"])
         .arg(&program)
         .arg("-o")
         .arg(&executable)
@@ -1124,7 +1212,7 @@ fn reads_and_prints_inside_locks_of_two_values_replay_as_they_ran() -> std::io::
     std::fs::write(dir.join("note.txt"), "kept\n")?;
     let executable = dir.join("moves");
     let built = fennec_command()
-        .args(["build", "--llvm"])
+        .args(["build"])
         .arg(&program)
         .arg("-o")
         .arg(&executable)
@@ -1213,7 +1301,7 @@ fn readers_of_two_values_at_once_replay_however_their_entries_crossed() -> std::
     std::fs::write(&program, TWO_READERS)?;
     let executable = dir.join("readers");
     let built = fennec_command()
-        .args(["build", "--llvm"])
+        .args(["build"])
         .arg(&program)
         .arg("-o")
         .arg(&executable)
@@ -1317,7 +1405,7 @@ fn flat_messages_replay_as_they_ran_on_one_thread_and_four() -> std::io::Result<
     std::fs::write(&program, FLAT_NOTES)?;
     let executable = dir.join("notes");
     let built = fennec_command()
-        .args(["build", "--llvm"])
+        .args(["build"])
         .arg(&program)
         .arg("-o")
         .arg(&executable)
@@ -1406,7 +1494,7 @@ fn copied_tables_replay_as_they_ran_on_four_threads_and_one() -> std::io::Result
     std::fs::write(&program, include_str!("fixtures/tables_copied.fen"))?;
     let executable = dir.join("tables");
     let built = fennec_command()
-        .args(["build", "--llvm"])
+        .args(["build"])
         .arg(&program)
         .arg("-o")
         .arg(&executable)
@@ -2061,7 +2149,7 @@ fn a_server_recorded_stopping_when_asked_replays_its_drain() -> std::io::Result<
     std::fs::write(&program, STOPPING_SERVER)?;
     let executable = dir.join("server");
     let built = fennec_command()
-        .args(["build", "--llvm"])
+        .args(["build"])
         .arg(&program)
         .arg("-o")
         .arg(&executable)

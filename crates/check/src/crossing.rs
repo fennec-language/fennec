@@ -95,7 +95,7 @@ impl Crossing {
         self.types.iter()
     }
 
-    /// The same, with each `LiteralStr` the `str` it is to the engines.
+    /// The same, with each `LiteralStr` the `str` it is once compiled.
     pub(crate) fn without_literal(self) -> Crossing {
         Crossing {
             types: self.types.iter().map(Type::without_literal).collect(),

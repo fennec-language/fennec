@@ -26,6 +26,8 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicU8;
 use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU64, Ordering};
 use std::sync::{Mutex, PoisonError};
+#[cfg(any(test, feature = "threads"))]
+use std::time::{Duration, Instant};
 
 #[cfg(any(test, feature = "threads"))]
 use super::table::Table;
@@ -81,6 +83,9 @@ thread_local! {
     /// itself, which is `LAUNCHER`.
     static CALLER_S_LAUNCHER: std::cell::RefCell<Option<Arc<Launcher>>> =
         const { std::cell::RefCell::new(None) };
+    /// What's running on this thread, a launched task or a range of a waiting call, as the code
+    /// above it sees it: its channel waits are marked there (see [`Launcher`]).
+    static MEMBER: std::cell::RefCell<Option<Arc<Launcher>>> = const { std::cell::RefCell::new(None) };
     /// For a range of a `parallel` call whose body may wait, how a deadlock's report names it, as
     /// "range 3 of main's `parallel` call". Set as the range starts, and swapped with its task's
     /// accounts as it parks and resumes.
@@ -113,14 +118,53 @@ static NEXT_WAIT: AtomicU64 = AtomicU64::new(1);
 type Waking = Arc<dyn Fn() + Send + Sync>;
 
 /// A wait said to the launchers whose tasks' crashes cut it short, for `waited_here` to take back:
-/// its number, or 0 when there was no launcher to say it to.
+/// its number, or 0 when there was no launcher to say it to, whether one of those had a crash
+/// pending as it was said, and whether it's been woken since.
 #[cfg(any(test, feature = "threads"))]
-pub(in crate::embed) struct Waiting(u64);
+pub(in crate::embed) struct Waiting {
+    number: u64,
+    pending: bool,
+    woken: Option<Arc<AtomicBool>>,
+}
 
-/// The code that launched tasks, as they see it: how many of them crashed or failed with their
-/// `with launch` block yet to say so, and how to wake what it's waiting in now. While any has, each
-/// wait it's in, or comes to, is cut short, as a stop cuts a task's short: it would otherwise wait
-/// for good on a task that's gone, never reaching the block's end, which says `Crashed`.
+#[cfg(any(test, feature = "threads"))]
+impl Waiting {
+    /// Whether a launcher it was said to had a crash pending as it was said: the wait then asks
+    /// whether it's cut short, with nothing held, before it waits.
+    pub(in crate::embed) fn crash_pending(&self) -> bool {
+        self.pending
+    }
+
+    /// Whether something under a launcher it was said to has changed since: it looks again.
+    pub(in crate::embed) fn woken(&self) -> bool {
+        self.woken.as_ref().is_some_and(|woken| woken.load(Ordering::SeqCst))
+    }
+}
+
+/// What runs a part of the program, as the code that launched tasks sees it: that code itself, a
+/// task it launched, or a range of a `parallel` call it made. Each knows what it launched or called
+/// that's still running, what's above it, the channel it waits on with no time limit if it does,
+/// how many of its tasks crashed or failed with their `with launch` block yet to say so, and how to
+/// wake what it's waiting in now.
+///
+/// A crash ends only its own task: the code that launched it still hears from the others. Its waits
+/// are cut short, as a stop cuts a task's short, only once none of the others is still at work:
+/// each task it launched, and each range of a call it made, has ended, or is asleep, or waits on a
+/// channel that's still empty or still full, or at the end of a block, and so is everything under
+/// it. Otherwise it would wait for good on a task that's gone, never reaching the block's end,
+/// which says `Crashed`. Cut short as soon as a task crashed, `main` found its channel empty while
+/// the others were still at their work, and what they sent was never read.
+///
+/// It's asked at each wait, never kept: what was cut short once may be woken again by the launcher
+/// itself. A task that's computing, or waiting on something outside the program, keeps the waits
+/// going: for as long as it works, or, launched with `stop_after`, for at most that long after the
+/// crash, or after its launch if that came later. Past that it's not looked at, nor is anything
+/// under it, and nothing's stopped: every stop still comes from a block's end. The launcher's waits
+/// last no longer than the soonest such bound to come, then look again. Where everything in the
+/// program is stuck, so the deadlock check would report, a crash still unsaid cuts its launcher's
+/// waits instead (`backstop`), once for each crash. A wait with a bound to come is a timed one,
+/// which the check doesn't count as stuck, so the backstop then comes once the last bound under
+/// that launcher has passed: later, by at most the longest `stop_after`, never not at all.
 ///
 /// What it waits in may be a `parallel` call, whose ranges wait on other threads: they're its
 /// code, so their waits are cut short the same way, each one said here by its number.
@@ -128,7 +172,91 @@ pub(in crate::embed) struct Waiting(u64);
 #[derive(Default)]
 pub(in crate::embed) struct Launcher {
     crashed: std::sync::atomic::AtomicUsize,
+    /// The tasks it launched and the ranges of its calls still running, and how many, read
+    /// without the lock: a wait of code with none, and no crash pending, can't be cut short.
+    under: Mutex<Vec<Arc<Launcher>>>,
+    running: std::sync::atomic::AtomicUsize,
+    /// What launched it, or made the call it's a range of.
+    above: Option<std::sync::Weak<Launcher>>,
+    /// Whether it's a range of a call, rather than a task or code that isn't under anything.
+    range: bool,
+    /// What it waits in, as `wait_mark` makes it, or 0 when it's at work.
+    waits_on: AtomicU64,
+    /// How many times `waits_on` has changed: two looks that find the same counts and the same
+    /// waits holding found nothing under the launcher move between them (see `quiet`).
+    changes: AtomicU64,
+    /// Whether the deadlock check has cut its waits short for a crash still unsaid (`backstop`).
+    backstopped: AtomicBool,
     waking: Mutex<Vec<(u64, Waking)>>,
+    /// For a task launched with `stop_after`: when it was launched, and that bound.
+    bound: Option<(Instant, Duration)>,
+    /// When each of its tasks that crashed or failed, with its block yet to say so, did, by where
+    /// that task keeps what's under it: the bounds under it count from the oldest, so a later
+    /// crash doesn't start them again.
+    crashes: Mutex<Vec<(usize, Instant)>>,
+}
+
+/// What `quiet` and the deadline of a wait are worked out at: the time, taken once, and when the
+/// oldest crash still unsaid happened, or `None` in a replay, where no bound is ever up, as a
+/// replay takes no time and its recording says where each wait was cut.
+#[cfg(any(test, feature = "threads"))]
+#[derive(Clone, Copy)]
+struct Bounds {
+    now: Instant,
+    since: Option<Instant>,
+}
+
+/// What a wait is marked with, for the launcher above to find: for a channel's, the number the
+/// deadlock check finds its note by, and whether it receives or sends.
+#[cfg(any(test, feature = "threads"))]
+fn wait_mark(on: i64, kind: super::deadlock::Kind) -> Option<u64> {
+    let how = match kind {
+        super::deadlock::Kind::Receive => 1,
+        super::deadlock::Kind::Send => 2,
+        super::deadlock::Kind::BlockEnd | super::deadlock::Kind::Join | super::deadlock::Kind::Turn => {
+            return None;
+        }
+    };
+    u64::try_from(on).ok().filter(|on| *on > 0 && *on < 1 << 61).map(|on| on << 2 | how)
+}
+
+/// The mark of a sleep, which counts as waiting for as long as it lasts. A block's end is marked
+/// with where the task it waits for keeps what's under it, with these bits set too: it counts as
+/// waiting while that task is still running, and is stuck once that's stuck as well.
+#[cfg(any(test, feature = "threads"))]
+const RESTS: u64 = 3;
+
+/// The launchers with a crash pending, for the deadlock check's backstop to find.
+#[cfg(any(test, feature = "threads"))]
+static CRASHES_PENDING: Mutex<Vec<std::sync::Weak<Launcher>>> = Mutex::new(Vec::new());
+
+/// A channel wait marked on what's running here, until it's dropped.
+#[cfg(any(test, feature = "threads"))]
+pub(in crate::embed) struct WaitMark(Arc<Launcher>);
+
+#[cfg(any(test, feature = "threads"))]
+impl WaitMark {
+    /// Whether a launcher above it has a crash pending, which its wait may be the last thing to
+    /// let cut short: it's told (`tell`), with no queue held.
+    pub(in crate::embed) fn above_has_crash(&self) -> bool {
+        self.0.above_has_crash()
+    }
+
+    /// Tells each launcher above it that has a crash pending that it waits now, waking their
+    /// waits, but not `own`, this wait's own, said to the caller of the call it's a range of:
+    /// woken by its own telling, it would look again, and tell again, for good.
+    pub(in crate::embed) fn tell(&self, own: &Waiting) {
+        if let Some(above) = self.0.above.as_ref().and_then(std::sync::Weak::upgrade) {
+            above.tell_up(own.number);
+        }
+    }
+}
+
+#[cfg(any(test, feature = "threads"))]
+impl Drop for WaitMark {
+    fn drop(&mut self) {
+        self.0.marked(0);
+    }
 }
 
 #[cfg(any(test, feature = "threads"))]
@@ -138,11 +266,56 @@ impl Launcher {
         LAUNCHER.with_borrow_mut(|launcher| Arc::clone(launcher.get_or_insert_with(Arc::default)))
     }
 
-    /// Whether a task this thread or task launched has crashed or failed, unreported: what it
-    /// waits in ends.
-    pub(in crate::embed) fn cut_short_here() -> bool {
-        let cut_short = |launcher: &Option<Arc<Launcher>>| launcher.as_ref().is_some_and(|it| it.cut_short());
-        LAUNCHER.with_borrow(cut_short) || CALLER_S_LAUNCHER.with_borrow(cut_short)
+    /// A task launched from what's running here, with its `stop_after` if it has one, or a range
+    /// of a call it made when `range`: it's under that, until it ends (`ended`).
+    pub(in crate::embed) fn under(
+        above: &Arc<Launcher>,
+        range: bool,
+        stop_after: Option<Duration>,
+    ) -> Arc<Launcher> {
+        let made = Arc::new(Launcher {
+            above: Some(Arc::downgrade(above)),
+            range,
+            bound: stop_after.map(|stop_after| (Instant::now(), stop_after)),
+            ..Launcher::default()
+        });
+        above.under.lock().unwrap_or_else(PoisonError::into_inner).push(Arc::clone(&made));
+        above.running.fetch_add(1, Ordering::SeqCst);
+        made
+    }
+
+    /// It's ended, crashed or failed when `crashed`: it's no longer under what's above it, which,
+    /// and each launcher above that with a crash pending, looks again.
+    pub(in crate::embed) fn ended(self: &Arc<Launcher>, crashed: bool) {
+        let Some(above) = self.above.as_ref().and_then(std::sync::Weak::upgrade) else { return };
+        // When it crashed, kept before the count says so, so a wait that finds the count finds it.
+        if crashed {
+            let at = (Arc::as_ptr(self).addr(), Instant::now());
+            above.crashes.lock().unwrap_or_else(PoisonError::into_inner).push(at);
+        }
+        if crashed && above.crashed.fetch_add(1, Ordering::SeqCst) == 0 {
+            CRASHES_PENDING.lock().unwrap_or_else(PoisonError::into_inner).push(Arc::downgrade(&above));
+        }
+        above.under.lock().unwrap_or_else(PoisonError::into_inner).retain(|under| !Arc::ptr_eq(under, self));
+        above.running.fetch_sub(1, Ordering::SeqCst);
+        above.tell_up(0);
+    }
+
+    /// Whether the waits here are cut short: a task this thread or task launched, or that the
+    /// caller of the call it's a range of launched, has crashed or failed, unreported, and nothing
+    /// under that code can change what it waits on. Asked with no channel's queue held, as it looks
+    /// at the queues of what's under it. When they're not, also gives back the soonest bound to
+    /// come under those launchers, from a `stop_after` (see `next_bound`): the wait looks again
+    /// then, as what's past it no longer counts.
+    pub(in crate::embed) fn cut_short_here() -> (bool, Option<Instant>) {
+        let now = Instant::now();
+        let (mut cut, mut next) = (false, None);
+        Launcher::each_here(|launcher| {
+            let (here, bound) = launcher.cut_short_at(now);
+            cut |= here;
+            next = next.into_iter().chain(bound).min();
+        });
+        (cut, next.filter(|_| !cut))
     }
 
     /// Does `each` with this thread's or task's own, and with its call's caller's when it's a range
@@ -152,8 +325,221 @@ impl Launcher {
         CALLER_S_LAUNCHER.with_borrow(|launcher| launcher.as_deref().map(&mut each));
     }
 
+    /// Whether its waits are cut short: one of its tasks crashed or failed, unreported, and nothing
+    /// under it can change what it waits on. Looks at the queues of what's under it.
     pub(in crate::embed) fn cut_short(&self) -> bool {
-        self.crashed.load(Ordering::SeqCst) > 0
+        self.cut_short_at(Instant::now()).0
+    }
+
+    /// `cut_short`, at `now`, taken once for both of `quiet`'s looks and the bound it gives back
+    /// when they're not cut: a bound that passed between two times would make the looks differ,
+    /// or be left out of the deadline, and the wait would then wait with none, for good.
+    fn cut_short_at(&self, now: Instant) -> (bool, Option<Instant>) {
+        if self.crashed.load(Ordering::SeqCst) == 0 {
+            return (false, None);
+        }
+        if self.backstopped.load(Ordering::SeqCst) {
+            return (true, None);
+        }
+        let since = if super::super::replay::replaying() {
+            None
+        } else {
+            let crashes = self.crashes.lock().unwrap_or_else(PoisonError::into_inner);
+            crashes.iter().map(|(_, at)| *at).min()
+        };
+        let at = Bounds { now, since };
+        if self.quiet(at) { (true, None) } else { (false, self.next_bound(at)) }
+    }
+
+    /// When its `stop_after` is up, counted from the crash at `since`, or from its launch if that
+    /// came later: `None` for a task without one, or one whose end the clock can't hold.
+    fn bound_ends(&self, since: Instant) -> Option<Instant> {
+        let (launched, stop_after) = self.bound?;
+        since.max(launched).checked_add(stop_after)
+    }
+
+    /// Whether its `stop_after` is up, at `at`, so it no longer keeps the waits above it open.
+    fn bound_up(&self, at: Bounds) -> bool {
+        at.since.and_then(|since| self.bound_ends(since)).is_some_and(|ends| ends <= at.now)
+    }
+
+    /// The soonest bound still to come under it at `at`, of everything under it, at work or not:
+    /// one asleep now may be reading a socket by the time something else ends. One whose bound is
+    /// up has nothing under it that counts, so nothing to look again for.
+    fn next_bound(&self, at: Bounds) -> Option<Instant> {
+        let since = at.since?;
+        let under = self.under.lock().unwrap_or_else(PoisonError::into_inner).clone();
+        under
+            .iter()
+            .filter(|under| !under.bound_up(at))
+            .flat_map(|under| under.bound_ends(since).into_iter().chain(under.next_bound(at)))
+            .min()
+    }
+
+    /// Marks it as waiting in `mark`, or at work for 0, counting the change.
+    fn marked(&self, mark: u64) {
+        self.waits_on.store(mark, Ordering::SeqCst);
+        self.changes.fetch_add(1, Ordering::SeqCst);
+    }
+
+    /// Where the deadlock check has proven that nothing in the program can move, and would report:
+    /// each launcher with a crash pending whose waits it hasn't cut yet has them cut now, and wakes
+    /// them, so its block ends in `Crashed`, as it would have once its tasks had all ended. Gives
+    /// back whether there was one. Cut once for each crash: stuck again with no new one, the
+    /// program's reported.
+    pub(in crate::embed) fn backstop() -> bool {
+        let pending: Vec<Arc<Launcher>> = {
+            let mut pending = CRASHES_PENDING.lock().unwrap_or_else(PoisonError::into_inner);
+            pending.retain(|launcher| {
+                launcher.upgrade().is_some_and(|launcher| launcher.crashed.load(Ordering::SeqCst) > 0)
+            });
+            pending.iter().filter_map(std::sync::Weak::upgrade).collect()
+        };
+        let mut cut = false;
+        for launcher in pending {
+            if !launcher.backstopped.swap(true, Ordering::SeqCst) {
+                launcher.wake_all();
+                cut = true;
+            }
+        }
+        cut
+    }
+
+    /// Whether a wait of its code may be cut short: something's running under it, or a crash of
+    /// one of its tasks is pending.
+    fn may_cut(&self) -> bool {
+        self.running.load(Ordering::SeqCst) > 0 || self.crashed.load(Ordering::SeqCst) > 0
+    }
+
+    /// Whether nothing under it can change what it waits on: looked at twice, each task's and
+    /// range's changes counted before its wait's looked at. One look goes through them one at a
+    /// time, so a task found waiting may be woken by one looked at after it, which then waits too.
+    /// The second look finds that one woken, or its count moved, and nothing's cut: what moved
+    /// tells the launcher again as it next waits or ends. Both looks are at the time in `at`.
+    fn quiet(&self, at: Bounds) -> bool {
+        let (mut first, mut second) = (Vec::new(), Vec::new());
+        self.quiet_counting(at, &mut first) && self.quiet_counting(at, &mut second) && first == second
+    }
+
+    /// One look of `quiet`'s, noting each task's or range's changes, as it found them, in `seen`. A
+    /// task whose `stop_after` is up at `at` is passed over, with everything under it.
+    fn quiet_counting(&self, at: Bounds, seen: &mut Vec<(usize, u64)>) -> bool {
+        let under = self.under.lock().unwrap_or_else(PoisonError::into_inner).clone();
+        under.iter().filter(|under| !under.bound_up(at)).all(|under| {
+            seen.push((Arc::as_ptr(under).addr(), under.changes.load(Ordering::SeqCst)));
+            under.stuck(at, seen)
+        })
+    }
+
+    /// Whether it can't change what's above it: it waits on a channel that's still empty or still
+    /// full, or sleeps, or waits at a block's end, with nothing under it able to change that, and
+    /// no crash of its own pending, which would cut its wait short once that's so.
+    fn stuck(&self, at: Bounds, seen: &mut Vec<(usize, u64)>) -> bool {
+        self.crashed.load(Ordering::SeqCst) == 0 && self.holds() && self.quiet_counting(at, seen)
+    }
+
+    /// Whether the channel wait marked on it still finds nothing to do, looked at with the channel's
+    /// queue held, and the mark looked at again there: whoever it waits for takes the queue to
+    /// change it, so it's seen either as changed or as no longer waiting.
+    fn holds(&self) -> bool {
+        let mark = self.waits_on.load(Ordering::SeqCst);
+        if mark == 0 {
+            return false;
+        }
+        // Asleep, or at a block's end while the task it waits for is still running: `quiet` looks
+        // at that task.
+        if mark & RESTS == RESTS {
+            let awaited = mark & !RESTS;
+            return awaited == 0
+                || self
+                    .under
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .iter()
+                    .any(|under| u64::try_from(Arc::as_ptr(under).addr()).is_ok_and(|at| at == awaited));
+        }
+        let kind = if mark & 3 == 2 { super::deadlock::Kind::Send } else { super::deadlock::Kind::Receive };
+        let on = i64::try_from(mark >> 2).unwrap_or(0);
+        super::channels::still_waits_marked(on, kind, || self.waits_on.load(Ordering::SeqCst) == mark)
+    }
+
+    /// Whether this or a launcher above it has a crash pending.
+    fn above_has_crash(&self) -> bool {
+        let mut above = self.above.as_ref().and_then(std::sync::Weak::upgrade);
+        while let Some(launcher) = above {
+            if launcher.crashed.load(Ordering::SeqCst) > 0 {
+                return true;
+            }
+            above = launcher.above.as_ref().and_then(std::sync::Weak::upgrade);
+        }
+        false
+    }
+
+    /// Wakes each wait of this launcher and of those above it, where one has a crash pending, but
+    /// the wait numbered `own`, if there is one.
+    fn tell_up(self: &Arc<Launcher>, own: u64) {
+        let mut launcher = Some(Arc::clone(self));
+        while let Some(at) = launcher {
+            if at.crashed.load(Ordering::SeqCst) > 0 {
+                at.wake_all_but(own);
+            }
+            launcher = at.above.as_ref().and_then(std::sync::Weak::upgrade);
+        }
+    }
+
+    /// Wakes each wait it's in, its own and those of the ranges of a call it's waiting for, in the
+    /// order they were said, but the one numbered `own`, which stays said.
+    fn wake_all_but(&self, own: u64) {
+        let waking = {
+            let mut said = self.waking.lock().unwrap_or_else(PoisonError::into_inner);
+            let (kept, waking) =
+                std::mem::take(&mut *said).into_iter().partition(|(number, _)| *number == own && own != 0);
+            *said = kept;
+            waking
+        };
+        let waking: Vec<(u64, Waking)> = waking;
+        for (_, wake) in waking {
+            wake();
+        }
+    }
+
+    /// Wakes each wait it's in, as one of its tasks crashed, or its counts in the deadlock check
+    /// say it's cut short.
+    pub(in crate::embed) fn wake_all(&self) {
+        self.wake_all_but(0);
+    }
+
+    /// Marks what's running here, a task or a range of a call, as waiting on the channel numbered
+    /// `on` with no time limit, in a wait of `kind`, until the mark's dropped. Marked with the
+    /// channel's queue held, before the wait's last look. Nothing's marked for code that isn't
+    /// under anything, nor for a range run where its call was made, which is that code's own.
+    pub(in crate::embed) fn waits_here(on: i64, kind: super::deadlock::Kind) -> Option<WaitMark> {
+        let launcher = MEMBER.with_borrow(Clone::clone)?;
+        if RANGE_NAME.with_borrow(Option::is_some) && !launcher.range {
+            return None;
+        }
+        launcher.marked(wait_mark(on, kind)?);
+        Some(WaitMark(launcher))
+    }
+
+    /// Marks what's running here as asleep, or at the end of the block that launched `awaited`,
+    /// until the mark's dropped, telling the launchers above with a crash pending: nothing's held
+    /// here.
+    pub(in crate::embed) fn rests_here(awaited: Option<&Arc<Launcher>>) -> Option<WaitMark> {
+        let launcher = MEMBER.with_borrow(Clone::clone)?;
+        if RANGE_NAME.with_borrow(Option::is_some) && !launcher.range {
+            return None;
+        }
+        // Where an `Arc`'s value is, aligned to at least 8, so the low bits are free for the mark's.
+        let at = awaited.map_or(0, |awaited| u64::try_from(Arc::as_ptr(awaited).addr()).unwrap_or(0));
+        launcher.marked(at | RESTS);
+        let marked = WaitMark(launcher);
+        if marked.above_has_crash()
+            && let Some(above) = marked.0.above.as_ref().and_then(std::sync::Weak::upgrade)
+        {
+            above.tell_up(0);
+        }
+        Some(marked)
     }
 
     /// The launchers a crash of whose tasks would cut short a wait here: this thread's or task's
@@ -163,44 +549,71 @@ impl Launcher {
         [LAUNCHER.with_borrow(Clone::clone), CALLER_S_LAUNCHER.with_borrow(Clone::clone)]
     }
 
-    /// Says how to wake what this thread or task is about to wait in, for a crash to cut it short.
-    /// Said before the wait's last look, so a crash between the two is never missed. Nothing's said
-    /// when neither it nor the caller of the call it's a range of launched anything.
+    /// Says how to wake what this thread or task is about to wait in, for a crash to cut it short,
+    /// or a change under the launcher once one has crashed. Said before the wait's last look, so a
+    /// change between the two is never missed. Nothing's said when neither it nor the caller of the
+    /// call it's a range of launched anything.
     pub(in crate::embed) fn waiting_here(waking: impl Fn() + Send + Sync + 'static) -> Waiting {
-        let waking: Waking = Arc::new(waking);
-        let mut wait = 0;
-        Launcher::each_here(|launcher| {
-            if wait == 0 {
-                wait = NEXT_WAIT.fetch_add(1, Ordering::Relaxed);
-            }
-            launcher.waking.lock().unwrap_or_else(PoisonError::into_inner).push((wait, Arc::clone(&waking)));
+        // Code with nothing running under it and no crash pending can't be cut short in this wait,
+        // as it launches nothing while it waits: nearly every task's wait, which says nothing.
+        let mut launched = false;
+        Launcher::each_here(|launcher| launched |= launcher.may_cut());
+        if !launched {
+            return Waiting { number: 0, pending: false, woken: None };
+        }
+        let woken = Arc::new(AtomicBool::new(false));
+        let told = Arc::clone(&woken);
+        let waking: Waking = Arc::new(move || {
+            told.store(true, Ordering::SeqCst);
+            waking();
         });
-        Waiting(wait)
+        let (mut number, mut pending) = (0, false);
+        Launcher::each_here(|launcher| {
+            if !launcher.may_cut() {
+                return;
+            }
+            if number == 0 {
+                number = NEXT_WAIT.fetch_add(1, Ordering::Relaxed);
+            }
+            launcher
+                .waking
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push((number, Arc::clone(&waking)));
+            // Looked at once it's said, so a crash after this wakes it.
+            pending |= launcher.crashed.load(Ordering::SeqCst) > 0;
+        });
+        Waiting { number, pending, woken: Some(woken) }
     }
 
     /// The wait's over: it's not to be woken.
-    pub(in crate::embed) fn waited_here(Waiting(wait): Waiting) {
-        if wait == 0 {
+    pub(in crate::embed) fn waited_here(Waiting { number, .. }: Waiting) {
+        if number == 0 {
             return;
         }
         Launcher::each_here(|launcher| {
-            launcher.waking.lock().unwrap_or_else(PoisonError::into_inner).retain(|(said, _)| *said != wait);
+            launcher
+                .waking
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .retain(|(said, _)| *said != number);
         });
     }
 
-    /// A task it launched crashed or failed: its waits end from now on, and each one it's in wakes,
-    /// its own and those of the ranges of a call it's waiting for, in the order they were said.
+    /// A task it launched crashed or failed, as `ended` says of a task under it: for tests.
+    #[cfg(test)]
     pub(in crate::embed) fn task_crashed(&self) {
         self.crashed.fetch_add(1, Ordering::SeqCst);
-        let waking = std::mem::take(&mut *self.waking.lock().unwrap_or_else(PoisonError::into_inner));
-        for (_, wake) in waking {
-            wake();
-        }
+        self.wake_all();
     }
 
     /// The block that launched a task that crashed or failed has ended, saying so.
-    pub(in crate::embed) fn crash_said(&self) {
+    /// `of` is where the task that crashed kept what was under it, which its crash is kept by.
+    pub(in crate::embed) fn crash_said(&self, of: &Launcher) {
+        let of = std::ptr::from_ref(of).addr();
+        self.crashes.lock().unwrap_or_else(PoisonError::into_inner).retain(|(crashed, _)| *crashed != of);
         let _ = self.crashed.try_update(Ordering::SeqCst, Ordering::SeqCst, |count| count.checked_sub(1));
+        self.backstopped.store(false, Ordering::SeqCst);
     }
 }
 
@@ -314,13 +727,21 @@ pub(super) struct Calling {
     cleaning: usize,
     /// What the caller waits in as the code that launched tasks, if it has launched any.
     launcher: Option<Arc<Launcher>>,
+    /// Whether the call's body may wait: each range is then under its caller while it runs, as a
+    /// task it launched is, so a wait the caller's in isn't cut short while one could change it.
+    waits: bool,
 }
 
 #[cfg(any(test, feature = "threads"))]
 impl Calling {
     /// What a call made here, now, gives its ranges.
     pub(super) fn here() -> Calling {
-        Calling { stop: None, cleaning: 0, launcher: LAUNCHER.with_borrow(Clone::clone) }
+        Calling { stop: None, cleaning: 0, launcher: LAUNCHER.with_borrow(Clone::clone), waits: false }
+    }
+
+    /// The same, for a call whose body may wait.
+    pub(super) fn waits(&mut self) {
+        self.waits = true;
     }
 
     /// The same, for a call made by the launched task told to stop with `stop`.
@@ -344,6 +765,8 @@ pub(super) struct BeforeRange {
     /// launched task's.
     task_s: Option<(Option<Arc<AtomicU8>>, bool, usize)>,
     caller_s_launcher: Option<Arc<Launcher>>,
+    /// The range, under its caller, when the call's body may wait, and what was running before.
+    member: Option<(Arc<Launcher>, Option<Arc<Launcher>>)>,
 }
 
 /// Starts a range on a thread other than its call's caller waits on, or as a task of its own: a
@@ -357,12 +780,20 @@ pub(super) fn range_off_its_caller_starts(calling: &Calling) -> BeforeRange {
             (STOP.replace(Some(stop)), RANGE_OF_TASK.replace(true), CLEANING.replace(calling.cleaning))
         }),
         caller_s_launcher: CALLER_S_LAUNCHER.replace(calling.launcher.clone()),
+        member: calling.launcher.as_ref().filter(|_| calling.waits).map(|caller| {
+            let range = Launcher::under(caller, true, None);
+            (Arc::clone(&range), MEMBER.replace(Some(range)))
+        }),
     }
 }
 
 /// Ends such a range on this thread.
 #[cfg(any(test, feature = "threads"))]
-pub(super) fn range_off_its_caller_ends(BeforeRange { task_s, caller_s_launcher }: BeforeRange) {
+pub(super) fn range_off_its_caller_ends(BeforeRange { task_s, caller_s_launcher, member }: BeforeRange) {
+    if let Some((range, before)) = member {
+        MEMBER.set(before);
+        range.ended(false);
+    }
     if let Some((stop, range, cleaning)) = task_s {
         STOP.set(stop);
         RANGE_OF_TASK.set(range);
@@ -581,8 +1012,12 @@ pub(crate) struct Accounts {
     replay: Option<crate::replay::Task>,
     /// Whether what it prints is written as it goes.
     writes: bool,
-    /// What it waits in as the code that launched tasks, once it has.
+    /// What it waits in as the code that launched tasks, once it has: for a launched task, from
+    /// its start, under the code that launched it.
     launcher: Option<Arc<Launcher>>,
+    /// What it is under the code above it, a launched task or a range of a waiting call, if it's
+    /// one: its channel waits are marked there.
+    member: Option<Arc<Launcher>>,
     /// The mark in the blocks it makes, so that when it ends it takes only its own.
     task: u64,
     /// The capture of the test that launched it, if a test did, for what it prints.
@@ -625,14 +1060,20 @@ impl Accounts {
         self.of == Of::Range
     }
 
-    /// A launched task's, reading what's `lent` to the code that launched it, if anything, and
-    /// stopping when `stop` is set.
-    pub(in crate::embed) fn for_task(lent: Option<Arc<Table>>, stop: Arc<AtomicU8>) -> Accounts {
+    /// A launched task's, reading what's `lent` to the code that launched it, if anything,
+    /// stopping when `stop` is set, and `under` what launched it.
+    pub(in crate::embed) fn for_task(
+        lent: Option<Arc<Table>>,
+        stop: Arc<AtomicU8>,
+        under: Arc<Launcher>,
+    ) -> Accounts {
         let writes = super::program_writes();
         let capture = super::capture_here();
         Accounts {
             lent,
             stop: Some(stop),
+            launcher: Some(Arc::clone(&under)),
+            member: Some(under),
             replay: crate::replay::child(),
             writes,
             capture,
@@ -699,6 +1140,7 @@ pub(crate) fn swap_accounts(accounts: &mut Accounts) {
         std::mem::swap(&mut *state.output.0.borrow_mut(), &mut accounts.printed);
         STOP.with_borrow_mut(|stop| std::mem::swap(stop, &mut accounts.stop));
         LAUNCHER.with_borrow_mut(|launcher| std::mem::swap(launcher, &mut accounts.launcher));
+        MEMBER.with_borrow_mut(|member| std::mem::swap(member, &mut accounts.member));
         accounts.writes = super::swap_task_writes(accounts.writes);
         super::swap_capture(&mut accounts.capture);
         accounts.cleaning = CLEANING.replace(accounts.cleaning);

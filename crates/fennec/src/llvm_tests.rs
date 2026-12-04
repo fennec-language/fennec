@@ -429,15 +429,17 @@ fn inputs_can_be_made(module: &Module, test: &TestDef) -> bool {
 /// The tests LLVM has text for, from `tests`, which may mean splitting them to find the ones it
 /// can't take: what one of them reaches may stop all of them. Each that can't be taken goes in
 /// `refused`. When it takes them all at once, the text it wrote for them comes too, for their
-/// executable to be built from rather than written again.
+/// executable to be built from rather than written again: for the real capabilities when `real`
+/// says so.
 fn takeable<'t>(
     module: &Module,
     tests: &[&'t TestDef],
     refused: &mut Vec<(&'t TestDef, String)>,
+    real: bool,
 ) -> (Vec<&'t TestDef>, Option<crate::aot::TestsText>) {
     let answer = trimmed_for(module, tests).map_or_else(
         || Err("a test's inputs aren't ready".to_owned()),
-        |trimmed| crate::aot::tests_take(&trimmed),
+        |trimmed| crate::aot::tests_take(&trimmed, real),
     );
     match answer {
         Ok(text) => (tests.to_vec(), Some(text)),
@@ -449,8 +451,8 @@ fn takeable<'t>(
             }
             _ => {
                 let (first, second) = tests.split_at(tests.len() / 2);
-                let (mut taken, _) = takeable(module, first, refused);
-                taken.extend(takeable(module, second, refused).0);
+                let (mut taken, _) = takeable(module, first, refused, real);
+                taken.extend(takeable(module, second, refused, real).0);
                 (taken, None)
             }
         },
@@ -723,14 +725,15 @@ fn stoppable_output(mut command: Command) -> std::io::Result<std::process::Outpu
     Ok(std::process::Output { status, stdout: out, stderr: err })
 }
 
-/// Builds the `taken` tests of `module` into `work`, as functions by `names`, and gives the flags
-/// each set, or `None` when the program couldn't be trimmed to them.
+/// Builds the `taken` tests of `module` into `work`, as functions by `names`, for the real
+/// capabilities when `real` says so, and gives the flags each set, or `None` when the program
+/// couldn't be trimmed to them.
 fn tests_built(
     module: &Module,
     taken: &[&TestDef],
     written: Option<crate::aot::TestsText>,
     names: &[String],
-    work: &std::path::Path,
+    (work, real): (&std::path::Path, bool),
 ) -> Option<Result<Vec<String>, String>> {
     // The text written to see they could all be taken is the text of the very program built here.
     // A daemon whose builds go to processes of their own builds the tests in one, with the analyses
@@ -742,11 +745,11 @@ fn tests_built(
     }
     let trimmed = trimmed_for(module, taken)?;
     if !apart {
-        return Some(crate::aot::tests_executable(&trimmed, names, work));
+        return Some(crate::aot::tests_executable(&trimmed, names, work, real));
     }
-    Some(crate::child::tests_built(&trimmed, names, work).unwrap_or_else(|no_answer| {
+    Some(crate::child::tests_built(&trimmed, names, work, real).unwrap_or_else(|no_answer| {
         crate::child::said_no_answer(&no_answer, work);
-        crate::aot::tests_executable(&trimmed, names, work)
+        crate::aot::tests_executable(&trimmed, names, work, real)
     }))
 }
 
@@ -774,7 +777,7 @@ pub(crate) fn run(
         }
     }
     let mut refused = Vec::new();
-    let (taken, written) = takeable(module, &plain, &mut refused);
+    let (taken, written) = takeable(module, &plain, &mut refused, real);
     for (test, why) in refused {
         result.left.push(test.name.clone());
         result.refused.get_or_insert(why);
@@ -787,7 +790,7 @@ pub(crate) fn run(
     // Ctrl-C, can have written some of it.
     let made = Removed(crate::own_temp("tests").with_extension(std::env::consts::EXE_EXTENSION));
     let work = made.0.as_path();
-    let flags = match tests_built(module, &taken, written, &names, work) {
+    let flags = match tests_built(module, &taken, written, &names, (work, real)) {
         None => {
             result.left.extend(taken.iter().map(|test| test.name.clone()));
             return result;

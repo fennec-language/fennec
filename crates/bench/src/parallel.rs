@@ -72,7 +72,7 @@ pub(crate) fn built(
     threads: bool,
 ) -> Result<PathBuf, String> {
     let mut command = Command::new(fennec);
-    command.args(["build", "--llvm", "--release"]).arg(source).arg("-o").arg(&executable);
+    command.args(["build", "--release"]).arg(source).arg("-o").arg(&executable);
     if threads {
         command.env("FENNEC_THREADS_RUNTIME", "1");
     }

@@ -749,6 +749,34 @@ fn an_int_that_overflows_stops_the_program() {
     assert!(matches!(&ended, Ended::Stopped(said) if said.contains("overflows an int")), "{ended:?}");
 }
 
+/// `f32(x)` of a finite float past an `f32`'s largest stops the program, in compiled code's words,
+/// where one that rounds to the largest, NaN and infinity convert without a word.
+#[test]
+fn an_f32_of_a_float_past_its_largest_stops_the_program() {
+    prints(
+        "
+        from std.math import INFINITY, NAN
+
+        def main(stdout: Stdout):
+            stdout.print(f32(3.4028235e38), f32(NAN), f32(-INFINITY), f32(3.0e38) * f32(3.0e38))
+        ",
+        "3.4028235e+38 nan -inf inf\n",
+    );
+    let (printed, ended) = ran("
+        def main(stdout: Stdout):
+            x = -1e300
+            stdout.print('before')
+            stdout.print(f32(x))
+        ");
+    assert_eq!(printed, "before\n");
+    assert!(
+        matches!(&ended, Ended::Stopped(said) if said.starts_with(
+            "error: it doesn't fit in f32, which holds -3.4028235e+38 to 3.4028235e+38: -1e+300\n"
+        )),
+        "{ended:?}"
+    );
+}
+
 /// A `-` in front of a written number is part of the number, so the least each size holds can be
 /// written out, alone, in a list, as an argument and as a field's default (Fable's oracle audit,
 /// finding 1). Before, `128` was held to an `i8` before the `-` was applied, and stopped.
@@ -3831,6 +3859,112 @@ fn a_types_own_index_reads_writes_back_and_gives_positions() {
     );
 }
 
+/// A field of a part read through a type's plain `def []` and lent by `ref` to a call comes back
+/// at the call's end, is checked against its struct's `where` rule, and is written back through
+/// `def []=`, nested too, in a program with `where` rules anywhere. The oracle used to look for
+/// the part after writing it back, and refused such a program, "a place whose name is gone": the
+/// night of 2026-12-04's random program 155 for seed 47264438176 (#3087). A part kept within its
+/// rule is written back; one that breaks it stops the program at the call. What each prints is
+/// what the compiled program printed.
+#[test]
+fn a_part_lent_through_a_types_own_index_is_checked_and_written_back() {
+    prints(
+        PART_LENT_THROUGH_AN_INDEX,
+        "[Part(name=\"bolt\", x=11), Part(name=\"nut\", x=3)] 1\n\
+         [Gauge(name=\"a\", level=5), Gauge(name=\"b\", level=10)] 2\n\
+         [Gauge(name=\"a\", level=7), Gauge(name=\"b\", level=10)] 3\n",
+    );
+    let (printed, ended) = ran(PART_BROKEN_THROUGH_AN_INDEX);
+    assert_eq!(printed, "[Gauge(name=\"a\", level=15)] 1\n");
+    let broken = "this breaks the `where` rule on `Gauge.level`\n  --> test.fen:23:5\n";
+    assert!(matches!(&ended, Ended::Stopped(said) if said.contains(broken)), "{ended:?}");
+}
+
+const PART_LENT_THROUGH_AN_INDEX: &str = r#"struct Part:
+    name: str
+    x = 0
+
+struct Shelf:
+    parts: list[Part]
+    writes = 0
+
+    def [](self, at: int) -> Part:
+        return self.parts[at]
+
+    def []=(ref self, at: int, part: Part):
+        self.parts[at] = part
+        self.writes += 1
+
+struct Gauge:
+    name: str
+    level = 0 where level <= 20
+
+struct Rack:
+    gauges: list[Gauge]
+    writes = 0
+
+    def [](self, at: int) -> Gauge:
+        return self.gauges[at]
+
+    def []=(ref self, at: int, gauge: Gauge):
+        self.gauges[at] = gauge
+        self.writes += 1
+
+struct Room:
+    rack: Rack
+
+    def [](self, name: str) -> Rack:
+        return self.rack
+
+    def []=(ref self, name: str, rack: Rack):
+        self.rack = rack
+
+def bumped(ref value: int, by: int):
+    value += by
+
+def dipped(ref value: int, by: int):
+    value += by
+    value -= by
+
+def main(stdout: Stdout):
+    mut shelf = Shelf(parts=[Part(name="bolt", x=2), Part(name="nut", x=3)])
+    bumped(ref shelf[0].x, by=9)
+    stdout.print(shelf.parts, shelf.writes)
+    mut rack = Rack(gauges=[Gauge(name="a", level=5), Gauge(name="b")])
+    dipped(ref rack[0].level, by=30)
+    bumped(ref rack[1].level, by=10)
+    stdout.print(rack.gauges, rack.writes)
+    mut room = Room(rack=rack)
+    bumped(ref room["back"][0].level, by=2)
+    stdout.print(room.rack.gauges, room.rack.writes)
+"#;
+
+const PART_BROKEN_THROUGH_AN_INDEX: &str = r#"struct Gauge:
+    name: str
+    level = 0 where level <= 20
+
+struct Rack:
+    gauges: list[Gauge]
+    writes = 0
+
+    def [](self, at: int) -> Gauge:
+        return self.gauges[at]
+
+    def []=(ref self, at: int, gauge: Gauge):
+        self.gauges[at] = gauge
+        self.writes += 1
+
+def bumped(ref value: int, by: int):
+    value += by
+
+def main(stdout: Stdout):
+    mut rack = Rack(gauges=[Gauge(name="a", level=5)])
+    bumped(ref rack[0].level, by=10)
+    stdout.print(rack.gauges, rack.writes)
+    bumped(ref rack[0].level, by=30)
+    stdout.print(rack.gauges, rack.writes)
+"#;
+
 /// Through a type's own `def []`, every built-in method that changes its value is written back
 /// through `def []=`, as compiled code does: a list's `sort`, with a key too, and `remove_where`,
 /// and a table's `add`, `modify` and `remove_where`. One that only reads, a list's `count`,
@@ -4304,7 +4438,7 @@ fn an_f32_is_rounded_after_each_step_and_prints_shortest() {
             three = f32(3)
             summed = tenth + tenth + tenth
             stdout.print(tenth, three, summed, tenth * three, three / f32(7), -tenth, summed == f32(0.3), summed < three)
-            stdout.print(float(tenth), int(three / f32(2)), f32(16777217), f32(1e39), f32(2.5e-7), f32(123456789.0))
+            stdout.print(float(tenth), int(three / f32(2)), f32(16777217), f32(3.4028235e38), f32(2.5e-7), f32(123456789.0))
             body = Body(mass=1.5, speed=f32(1) / f32(3))
             stdout.print(body, [tenth, three], {tenth: 'tenth'}, f'{summed}')
             mut total: f32 = 0.0
@@ -4314,9 +4448,38 @@ fn an_f32_is_rounded_after_each_step_and_prints_shortest() {
             return
         ",
         "0.1 3.0 0.3 0.3 0.42857143 -0.1 True True\n\
-         0.10000000149011612 1 16777216.0 inf 2.5e-07 123456790.0\n\
+         0.10000000149011612 1 16777216.0 3.4028235e+38 2.5e-07 123456790.0\n\
          Body(mass=1.5, speed=0.33333334) [0.1, 3.0] {0.1: \"tenth\"} 0.3\n\
          4.5 200.0 -0.0 1e+20\n",
+    );
+}
+
+/// Numbers written out and joined by arithmetic, where an `f32` goes, are worked out in `f32`, as
+/// compiled code works them out (`llvm::sums_of_literals_are_worked_out_in_the_size_they_go_into`).
+#[test]
+fn sums_of_literals_are_worked_out_in_the_size_they_go_into() {
+    prints(
+        "
+        struct Velocity:
+            x: f32 = 0.0
+
+            def *(self, scale: f32) -> Velocity:
+                return Velocity(x=self.x * scale)
+
+        def picked(found: f32?) -> f32:
+            return found else 16.0 / 9.0
+
+        def main(stdout: Stdout):
+            aspect: f32 = 16.0 / 9.0
+            mut level: u8 = 200 + 55
+            level -= 2 * 3
+            sized: list[f32] = [16.0 / 9.0, 0.5 - 0.25]
+            speed: f32 = 0.1
+            fast = Velocity(x=1.5) * (1.0 / 3.0)
+            stdout.print(aspect, level, sized, 16.0 / 9.0, aspect * (1.0 / 3.0))
+            stdout.print(fast.x, max(speed, 1.0 / 3.0), min(-(0.5 + 0.25), speed), picked(None))
+        ",
+        "1.7777778 249 [1.7777778, 0.25] 1.7777777777777777 0.5925926\n0.5 0.33333334 -0.75 1.7777778\n",
     );
 }
 
@@ -6216,13 +6379,13 @@ fn the_file_system_fails_with_the_case_and_the_words_the_runtime_gives() {
         "
         ),
         "IoError.NotFound(path=\"missing.txt\")\n\
-         IoError.Other(reason=\"it's a folder, not a file\")\n\
-         IoError.Other(reason=\"it's a folder, not a file\")\n\
+         IoError.Other(reason=\"\\\"folder\\\": it's a folder, not a file\")\n\
+         IoError.Other(reason=\"\\\"folder\\\": it's a folder, not a file\")\n\
          IoError.NotFound(path=\"missing\")\n\
-         IoError.Other(reason=\"the folder isn't empty\")\n\
+         IoError.Other(reason=\"\\\"folder\\\": the folder isn't empty\")\n\
          IoError.AlreadyExists(path=\"note.txt\")\n\
          IoError.Other(reason=\"this file was opened to read, not to write\")\n\
-         IoError.Other(reason=\"`a\\\\0b` can't be a path: it holds a NUL\")\n",
+         IoError.Other(reason=\"\\\"a\\\\0b\\\" can't be a path: it holds a NUL\")\n",
     );
 }
 
@@ -6240,7 +6403,9 @@ fn a_path_through_a_file_fails_as_not_a_folder() {
             stdout.print(why(() => fs.list_dir('note.txt')?))
         "
         ),
-        &"IoError.Other(reason=\"part of the path is a file, not a folder\")\n".repeat(3),
+        "IoError.Other(reason=\"\\\"note.txt/x\\\": part of the path is a file, not a folder\")\n\
+         IoError.Other(reason=\"\\\"note.txt/x\\\": part of the path is a file, not a folder\")\n\
+         IoError.Other(reason=\"\\\"note.txt\\\": part of the path is a file, not a folder\")\n",
     );
 }
 
@@ -6272,12 +6437,12 @@ fn a_narrowed_fs_reaches_only_its_folder_and_a_read_only_one_changes_nothing() {
             stdout.print(why(() => saves.read_text('saves/a\\x00b')?))
         ",
         "{} True\n\
-         `secret.txt`: it's outside what this Fs can reach\n\
-         `saves/../secret.txt`: it's outside what this Fs can reach\n\
-         `other`: it's outside what this Fs can reach\n\
-         nothing is at `missing/x`\n\
-         {} `saves/new.txt`: this Fs only reads, so it can't change it\n\
-         `saves/a\\0b` can't be a path: it holds a NUL\n",
+         \"secret.txt\": it's outside what this Fs can reach\n\
+         \"saves/../secret.txt\": it's outside what this Fs can reach\n\
+         \"other\": it's outside what this Fs can reach\n\
+         nothing is at \"missing/x\"\n\
+         {} \"saves/new.txt\": this Fs only reads, so it can't change it\n\
+         \"saves/a\\0b\" can't be a path: it holds a NUL\n",
     );
 }
 
@@ -6511,7 +6676,7 @@ fn a_program_makes_an_io_error_of_its_own() {
                 stdout.print(repr(why), why.message())
                 ''
         ",
-        "IoError.Other(reason=\"missing.txt is missing: nothing is at `missing.txt`\") missing.txt is missing: nothing is at `missing.txt`\n",
+        "IoError.Other(reason=\"missing.txt is missing: nothing is at \\\"missing.txt\\\"\") missing.txt is missing: nothing is at \"missing.txt\"\n",
     );
 }
 
@@ -6713,32 +6878,9 @@ fn a_collection_of_functions_is_made_with_a_function_type_in_its_brackets() {
     );
 }
 
-/// `==` on two `shared` values compares what they hold, as decided on 2026-11-14, not which cell
-/// they are: two cells holding equal values are equal, a cell is equal to itself and to a copy
-/// of itself, and a change through one cell is seen by the next comparison.
-#[test]
-fn two_shared_values_are_equal_when_they_hold_equal_values() {
-    prints(
-        "
-        struct Account:
-            total = 0
-
-        def main(stdout: Stdout):
-            shared first = Account(total=1)
-            shared second = Account(total=1)
-            copy = first
-            stdout.print(first == second, first == copy, first == first)
-            lock second as ref held:
-                held.total += 1
-            stdout.print(first == second, first != second)
-        ",
-        "True True True\nFalse True\n",
-    );
-}
-
 /// An optional of an optional keeps a `None` inside apart from `None`, nothing found (#2413): a
 /// `None` popped, got or removed from a `list[int?]` or a `SortedMap[int, str?]`, and a generic
-/// `T?` or an `int??` returned that holds an `int?` that's `None`. `else` takes off one level, as
+/// `T?` returned that holds an `int?` that's `None`. `else` takes off one level, as
 /// narrowing with `is not None` does, and it prints as what it holds. Held to native code, debug
 /// and release.
 #[test]
@@ -6752,10 +6894,13 @@ fn an_optional_of_an_optional_keeps_a_none_inside_apart() {
                 return None
             return items[0]
 
-        def held_as_found(given: int?) -> int??:
+        def held_as_found[T](given: T) -> T?:
             return given
 
-        def described(found: int??) -> str:
+        def blank() -> int?:
+            return None
+
+        def described[T](found: T?) -> str:
             match found:
                 case None:
                     return "nothing"
@@ -6763,7 +6908,7 @@ fn an_optional_of_an_optional_keeps_a_none_inside_apart() {
                     return f"found {inner}"
 
         def main(stdout: Stdout):
-            none_int: int? = None
+            none_int = blank()
             mut numbers: list[int?] = [none_int, 5]
             stdout.print(numbers.get(0) is None, numbers.get(9) is None, numbers.get(0) else 8, numbers.get(9) else 8)
             stdout.print(numbers.remove(none_int) is None, numbers.remove(none_int) is None, len(numbers))
@@ -6785,29 +6930,27 @@ fn an_optional_of_an_optional_keeps_a_none_inside_apart() {
     );
 }
 
-/// A `T?` that's `None`, passed to a `T??` parameter or put in a `T??` field, is held there
-/// apart from nothing, as native code holds it and as a `return` does: a `T??` never collapses
-/// into a `T?` (#2465). A `None` written out is nothing at every level, and a `T??` given to a
-/// `T??` is kept as it is. A `T??` local the checker narrows to the `T?` it was given is read as
-/// that `T?`, natively too, until the checker keeps its levels.
+/// A `T?` that's `None`, put in a generic's `T?` field with `T` an optional, is held there apart
+/// from nothing, as native code holds it and as a `return` does: an optional of an optional never
+/// collapses into a `T?` (#2465). A `None` written out is nothing at every level.
 #[test]
 fn a_none_put_in_an_optional_of_an_optional_is_held_apart() {
     prints(
         r"
-        struct Holder:
-            value: int??
+        struct Holder[T]:
+            value: T?
 
-        def shown(value: int??) -> bool:
-            return value is None
+        def shown(held: Holder[int?]) -> bool:
+            return held.value is None
 
-        def given_back(inner: int?) -> int??:
-            return inner
+        def given_back(inner: int?) -> Holder[int?]:
+            return Holder[int?](value=inner)
 
         def probe(inner: int?, stdout: Stdout):
-            stdout.print(shown(inner), shown(None), shown(given_back(inner)))
-            held = Holder(value=inner)
+            stdout.print(shown(Holder[int?](value=inner)), shown(Holder[int?](value=None)), shown(given_back(inner)))
+            held = Holder[int?](value=inner)
             stdout.print(held.value is None, (held.value else 1) is None)
-            mut box = Holder(value=None)
+            mut box = Holder[int?](value=None)
             stdout.print(box.value is None)
             box.value = inner
             stdout.print(box.value is None)
@@ -6817,6 +6960,48 @@ fn a_none_put_in_an_optional_of_an_optional_is_held_apart() {
             probe(3, stdout)
         ",
         "False True False\nFalse True\nTrue\nFalse\nFalse True False\nFalse False\nTrue\nFalse\n",
+    );
+}
+
+/// A `T?` a check has shown holds `None` is still the `T?` it was declared: put in a generic's
+/// `T?` with `T` an optional, or given to a type parameter, it's held apart from nothing, as one
+/// the check can't see is, and as native code holds it (#2830).
+#[test]
+fn a_none_the_check_can_see_is_held_apart_as_one_it_cant_see_is() {
+    prints(
+        r"
+        struct Kept[T]:
+            item: T?
+
+        struct Shelf:
+            item: int?
+
+        def wrap[T](value: T) -> T?:
+            return value
+
+        def narrowed(inner: int?) -> str:
+            if inner is None:
+                return f'{Kept[int?](item=inner).item is None} {wrap(inner) is None}'
+            return 'held'
+
+        def main(stdout: Stdout):
+            known: int? = None
+            ages = {'a': 1}
+            unknown = ages.get('zz')
+            stdout.print(Kept[int?](item=known).item is None, Kept[int?](item=unknown).item is None)
+            stdout.print(wrap(known) is None, wrap(unknown) is None, wrap(None) is None)
+            stdout.print(narrowed(None), narrowed(4))
+            shelf = Shelf(item=None)
+            if shelf.item is None:
+                stdout.print(Kept[int?](item=shelf.item).item is None)
+            mut item = Kept[int?](item=5).item
+            item = known
+            stdout.print(item is None, (item else 7) is None)
+            item = None
+            stdout.print(item is None)
+            stdout.print(Kept[int?](item=known) == Kept[int?](item=unknown), Kept[int?](item=known) == Kept[int?](item=None))
+        ",
+        "False False\nFalse False True\nFalse False held\nFalse\nFalse True\nTrue\nTrue False\n",
     );
 }
 
@@ -6847,49 +7032,18 @@ fn a_generic_given_only_none_for_its_type_runs() {
     );
 }
 
-/// An optional `shared` value that's there is equal to the cell it holds and never to one that's
-/// missing, either way round.
+/// `==` on a `shared` value is a compile error since 2026-11-29, so the oracle never compares
+/// one: what it holds would be read under its lock, and the answer would be old by the time it's
+/// used. Until then two were equal when what they held was (2026-11-14), an optional one was never
+/// equal to a missing one, and a type's own `def ==` decided even for a cell with itself (#597).
 #[test]
-fn an_optional_shared_value_is_never_equal_to_a_missing_one() {
-    prints(
-        "
-        struct Account:
-            total = 0
-
-        def picked(account: shared Account, there: bool) -> (shared Account)?:
-            if there:
-                return account
-            return None
-
-        def main(stdout: Stdout):
-            shared account = Account(total=1)
-            held = picked(account, there=True)
-            missing = picked(account, there=False)
-            stdout.print(held == missing, missing == held, held == account, missing == None)
-        ",
-        "False False True True\n",
-    );
-}
-
-/// A type's own `def ==` decides `==` on `shared` values even for a cell compared with itself:
-/// there's no shortcut for one cell, as native code has none (#597).
-#[test]
-fn a_shared_value_is_unequal_to_itself_when_its_def_eq_says_so() {
-    prints(
-        "
-        struct Never:
-            n = 0
-
-            def ==(self, other: Never) -> bool:
-                return False
-
-        def main(stdout: Stdout):
-            shared never = Never(n=1)
-            copy = never
-            stdout.print(never == never, never == copy, never != never)
-        ",
-        "False False True\n",
-    );
+fn a_shared_value_is_never_compared() {
+    let source = "struct Account:\n    total = 0\n\n\
+                  def main(stdout: Stdout):\n    shared first = Account(total=1)\n    \
+                  shared second = Account(total=1)\n    stdout.print(first == second)\n";
+    let outcome = run_source_in(source, "test.fen", Workdir::current());
+    let Ended::Invalid(why) = &outcome.ended else { panic!("it ran: {:?}", outcome.ended) };
+    assert!(why.contains("`==` can't compare a `shared` value"), "{why}");
 }
 
 /// `parallel` gives its results in the list's order, a sum of ints adds up exactly, each `for ref`

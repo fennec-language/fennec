@@ -117,6 +117,9 @@ pub(crate) struct FnCx<'c> {
     pub(crate) lend_in_loop: Option<Span>,
     /// The spans of the values `with` blocks are taking now, where a source may be called.
     pub(crate) with_values: Vec<(u32, u32)>,
+    /// The name a plain `=` is giving a value now, and the value's span: a source called there is
+    /// shown going in a `with` under that name.
+    pub(crate) naming: Option<(String, (u32, u32))>,
     /// The `match`es written as statements of their own, which may change what they're over
     /// through a `ref` case.
     pub(crate) statement_matches: Vec<(u32, u32)>,
@@ -183,6 +186,9 @@ pub(crate) struct FnCx<'c> {
     pub(crate) value_functions: usize,
     /// How many loops this is inside, which `break` and `continue` need.
     pub(crate) loops: usize,
+    /// The plain `for` loops being checked, innermost last: each one's names, and the `for ref`
+    /// that changes each item where it is, written out, when there's one to show.
+    pub(crate) ref_loops: Vec<(Vec<String>, Option<String>)>,
     /// How many arrow functions the code being checked is inside.
     pub(crate) arrows: usize,
     /// The fields and method calls in the chain before an `else`, which may be on a value
@@ -226,6 +232,7 @@ impl<'c> FnCx<'c> {
             lent_here: Lending::NotYet,
             lend_in_loop: None,
             with_values: Vec::new(),
+            naming: None,
             statement_matches: Vec::new(),
             routes_here: Vec::new(),
             fallible: false,
@@ -254,6 +261,7 @@ impl<'c> FnCx<'c> {
             direct_read: None,
             value_functions: 0,
             loops: 0,
+            ref_loops: Vec::new(),
             arrows: 0,
             else_chain: std::collections::HashSet::new(),
             discarded: std::collections::HashSet::new(),
@@ -440,7 +448,7 @@ impl<'c> FnCx<'c> {
         BodyType { value, error }
     }
 
-    /// A `def` with no body: an intrinsic, which the engines provide, gives back what its
+    /// A `def` with no body: an intrinsic, which the compiler provides, gives back what its
     /// signature says. Only the standard library's `@intrinsic` functions have no body.
     fn bodiless(mut self, def: &FnDef) -> BodyType {
         if !def.annotations.iter().any(|annotation| annotation.name == "intrinsic") {
@@ -1120,7 +1128,17 @@ impl<'c> FnCx<'c> {
                 "parameters are read-only: to change it, write `ref {name}` in `{}`'s parameters, and pass it with `ref` at each call",
                 self.name
             ),
-            Origin::Loop => format!("loop with `for ref {name} in ...` to change each item"),
+            Origin::Loop => {
+                // The loop that gave the name, innermost first, as a `for ref` written out.
+                let written =
+                    self.ref_loops.iter().rev().find(|(names, _)| names.iter().any(|given| given == name));
+                match written {
+                    Some((_, Some(written))) => {
+                        format!("loop with `{written}` to change each item where it is")
+                    }
+                    _ => format!("loop with `for ref {name} in ...` to change each item"),
+                }
+            }
             Origin::Locked => format!("it's locked to read: lock it to write with `as ref {name}`"),
             Origin::Local | Origin::Captured => return not_mut(name, span, binding.mut_at),
         };

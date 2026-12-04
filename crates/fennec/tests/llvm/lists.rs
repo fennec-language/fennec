@@ -232,7 +232,7 @@ fn a_list_a_loop_fills_is_made_with_room_for_every_turn() -> std::io::Result<()>
     let (program, executable) = (dir.join("sized.fen"), dir.join("sized"));
     std::fs::write(&program, source)?;
     let built = crate::executables::fennec_command()
-        .args(["build", "--llvm"])
+        .args(["build"])
         .arg(&program)
         .arg("-o")
         .arg(&executable)
@@ -329,6 +329,58 @@ def main(stdout: Stdout):
     stdout.print(grid)
     return
 "#;
+
+/// `reverse=` sorts high to low as Python's does, keeping items that tie in the order they were
+/// in: by themselves and by a key, a copy and in place, given as written or known only as it
+/// runs, of a set, a dict's keys and a str's characters, and in place in a struct's field.
+#[test]
+fn sorting_in_reverse_keeps_ties_in_order_as_python_does() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    prints_in_both_builds(
+        "sort_reverse",
+        r#"struct Board:
+    scores: list[int]
+
+def main(stdout: Stdout):
+    scores = [3, 1, 2, 3, 0]
+    stdout.print(sorted(scores, reverse=True), sorted(scores, reverse=False))
+    names = ["bo", "al", "cy", "al"]
+    stdout.print(sorted(names, reverse=True))
+    words = ["aa", "b", "cc", "d", "eee"]
+    stdout.print(sorted(words, key=(word) => len(word), reverse=True))
+    mut kept = words
+    kept.sort(key=(word) => len(word), reverse=True)
+    stdout.print(kept)
+    mut numbers = [2.5, -1.0, 2.5, 9.0]
+    numbers.sort(reverse=True)
+    stdout.print(numbers)
+    for high_first in [True, False]:
+        stdout.print(sorted(words, key=(word) => len(word), reverse=high_first))
+        mut again = [5, 3, 8]
+        again.sort(reverse=high_first)
+        stdout.print(again)
+    stdout.print(sorted({3, 1, 2}, reverse=True), sorted({"b": 1, "a": 2}, reverse=True), sorted("fox", reverse=True))
+    mut board = Board(scores=[1, 3, 2])
+    board.scores.sort(reverse=True)
+    stdout.print(board.scores)
+    stdout.print(sorted(list[int](), reverse=True), sorted([7], reverse=True))
+"#,
+        "[3, 3, 2, 1, 0] [0, 1, 2, 3, 3]\n\
+         [\"cy\", \"bo\", \"al\", \"al\"]\n\
+         [\"eee\", \"aa\", \"cc\", \"b\", \"d\"]\n\
+         [\"eee\", \"aa\", \"cc\", \"b\", \"d\"]\n\
+         [9.0, 2.5, 2.5, -1.0]\n\
+         [\"eee\", \"aa\", \"cc\", \"b\", \"d\"]\n\
+         [8, 5, 3]\n\
+         [\"b\", \"d\", \"aa\", \"cc\", \"eee\"]\n\
+         [3, 5, 8]\n\
+         [3, 2, 1] [\"b\", \"a\"] [\"x\", \"o\", \"f\"]\n\
+         [3, 2, 1]\n\
+         [] [7]\n",
+    )
+}
 
 /// `sorted` of a type with its own `<` sorts by it: stable, so items `<` says are
 /// neither before nor after keep their order, and the standard library's `Uuid` too.
@@ -700,7 +752,7 @@ fn nested_items_changed_through_a_copy_leave_the_original_be() -> std::io::Resul
         return Ok(());
     }
     let expected = "60 30\n20 50\nUnit(hp=1, tags=[1, 2, 3]) Unit(hp=2, tags=[4, 5]) Unit(hp=3, tags=[6]) Unit(hp=4, tags=[7, 8, 9, 10])\n";
-    for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
+    for how in [&[][..], &["--release"][..]] {
         let (out, err, code) = both_built_unpinned("nested_through_copy", NESTED_THROUGH_COPY, how)?;
         assert_eq!((out.as_str(), code), (expected, Some(0)), "{how:?}: {err}");
     }
@@ -804,6 +856,63 @@ def main(stdout: Stdout):
     stdout.print("made")
     stdout.print(list(held))
 "#,
+    )
+}
+
+/// A function named alone in a list or a dict keeps that function's own type, where two or more
+/// join into a function type. It's called through what it's taken from, as `alone[0](7)` and
+/// `named["double"](4)`, held as a closure of its arrow's type. Native code refused the call,
+/// and then the dict.
+#[test]
+fn a_named_function_taken_from_a_list_or_a_dict_is_called() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    prints_in_both_builds(
+        "named_functions_held",
+        r#"def doubled(x: int) -> int:
+    return x * 2
+
+def main(stdout: Stdout):
+    alone = [doubled]
+    stdout.print(alone[0](7))
+    named = {"double": doubled}
+    stdout.print(named["double"](4))
+    mut total = 0
+    for at in range(3):
+        total += alone[0](at)
+    stdout.print(total)
+"#,
+        "14\n8\n6\n",
+    )
+}
+
+/// Functions of one type written side by side in a list or a dict, under that type or not, with an
+/// arrow among them, build and are called by index and key. They were refused, as mixing.
+#[test]
+fn functions_of_one_type_written_in_a_list_or_dict_build_natively() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    prints_in_both_builds(
+        "functions_side_by_side",
+        r#"def doubled(number: int) -> int:
+    return number * 2
+
+def tripled(number: int) -> int:
+    return number * 3
+
+def main(stdout: Stdout):
+    steps: list[(int) -> int] = [doubled, tripled]
+    plain = [doubled, tripled]
+    named: dict[str, (int) -> int] = {"double": doubled, "triple": tripled}
+    loose = {"double": doubled, "triple": tripled}
+    mixed: list[(int) -> int] = [doubled, (number) => number + 1]
+    for step in steps:
+        stdout.print(step(5))
+    stdout.print(plain[1](2), named["double"](3), loose["triple"](4), mixed[1](1))
+"#,
+        "10\n15\n6 6 12 2\n",
     )
 }
 
@@ -929,7 +1038,7 @@ fn a_kept_length_is_the_lists_own_however_the_list_is_used() -> std::io::Result<
     for ((name, source, wanted), proofs) in
         programs.iter().flat_map(|program| [(program, "0"), (program, "1")])
     {
-        for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
+        for how in [&[][..], &["--release"][..]] {
             let dir = folder(name)?;
             let (program, executable) = (dir.join(format!("{name}.fen")), dir.join(name));
             std::fs::write(&program, source)?;
@@ -992,7 +1101,7 @@ def main(stdout: Stdout):
     bag.drop_last()
     stdout.print(bag.items[at])
 ";
-    for (name, how) in [("range", &["--llvm"][..]), ("range_release", &["--llvm", "--release"][..])] {
+    for (name, how) in [("range", &[][..]), ("range_release", &["--release"][..])] {
         let (ours, wanted) = both_built(name, source, how)?;
         assert_eq!(ours, wanted);
     }
@@ -1044,9 +1153,7 @@ def main(stdout: Stdout):
     put_in_sheet(ref sheet)
     stdout.print(sheet.cells)
 "#;
-    for (name, how) in
-        [("pieces_given", &["--llvm"][..]), ("pieces_given_release", &["--llvm", "--release"][..])]
-    {
+    for (name, how) in [("pieces_given", &[][..]), ("pieces_given_release", &["--release"][..])] {
         let (ours, wanted) = both_built(name, source, how)?;
         assert_eq!(ours, wanted);
     }
@@ -1104,7 +1211,7 @@ fn a_negative_insert_counts_from_the_end() -> std::io::Result<()> {
     if !ready() {
         return Ok(());
     }
-    for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
+    for how in [&[][..], &["--release"][..]] {
         let (out, err, code) = both_built_unpinned("insert_from_end", INSERT_FROM_END, how)?;
         assert_eq!(
             (out.as_str(), code),
@@ -1348,7 +1455,7 @@ fn a_struct_made_with_a_list_built_for_it_takes_it_over() -> std::io::Result<()>
     let dir = folder("made_with_a_list")?;
     std::fs::write(dir.join("made_with_a_list.fen"), MADE_WITH_A_LIST)?;
     std::fs::write(dir.join("list_built_for_it.fen"), LIST_BUILT_FOR_IT)?;
-    for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
+    for how in [&[][..], &["--release"][..]] {
         let (printed, counts) = printed_and_counts(&dir, "made_with_a_list", how)?;
         assert_eq!(printed, MADE_WITH_A_LIST_PRINTS, "{how:?}");
         assert!(counts.ends_with(" live 0"), "{how:?}: {counts}");
@@ -1648,7 +1755,7 @@ fn native_blocks_hold_lists() -> std::io::Result<()> {
     if !ready() {
         return Ok(());
     }
-    for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
+    for how in [&[][..], &["--release"][..]] {
         let (out, err, code) = both_built_unpinned("native_lists", WORD_TREES, how)?;
         assert_eq!((out.as_str(), code), ("14519248 2833\n", Some(0)), "{how:?}: {err}");
     }

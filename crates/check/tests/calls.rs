@@ -148,6 +148,40 @@ fn enum_cases_are_built_by_name() {
     );
 }
 
+/// A case written with no enum is never offered as a case of a std module's own enum, which the
+/// program can't name: `fail .Now` in a `main` was offered `.Row`, as `PgMessage.Row`, of
+/// `std.postgres`'s inside (fennec#2821). An enum of the program's own still is.
+#[test]
+fn a_case_no_enum_has_is_never_offered_one_of_std_s_own() {
+    let help = helps("def main() -> int:\n    x = .Now\n    return 0\n");
+    assert!(help.iter().all(|said| !said.contains("PgMessage")), "{help:?}");
+    let help =
+        helps("enum Weather:\n    Snow\n    Rain\n\ndef main() -> int:\n    x = .Rian\n    return 0\n");
+    assert_eq!(help, ["did you mean `.Rain`, as `Weather.Rain`?"]);
+}
+
+/// A case written with no enum is only ever one of the enums the program can name: `.Failed`
+/// where an `int` goes was said to be `Outcome.Failed` or `PgMessage.Failed`, of `std.postgres`'s
+/// inside, which left what was wrong unsaid.
+#[test]
+fn a_case_written_with_no_enum_is_never_one_of_std_s_own() {
+    let program = "enum Outcome:\n    Failed(reason: str)\n    Done\n\ndef main(stdout: Stdout):\n    \
+                   n = int.parse('x') except InvalidValue(): .Failed(reason='bad')\n    stdout.print(n)\n";
+    assert_eq!(
+        problems(program),
+        [
+            "the call and this `except` give an int and an Outcome @ int.parse(\"x\") except InvalidValue(): .Failed(reason=\"bad\")\n"
+        ]
+    );
+}
+
+/// Python's `splitlines` is spelled too far from `lines` to be offered as one like it, so it's
+/// pointed at it by name.
+#[test]
+fn python_s_splitlines_is_pointed_at_lines() {
+    assert_eq!(helps("def main(stdout: Stdout):\n    stdout.print('a b'.splitlines())\n"), ["use `lines()`"]);
+}
+
 #[test]
 fn named_constructors_and_methods_exist() {
     let program = "
@@ -244,20 +278,19 @@ fn builtin_values_have_their_methods() {
 }
 
 /// A call given too many or too few arguments says how many its function takes and how it's
-/// written, at the first argument too many: Python's `strip(".,")` meets a `strip()` that takes
-/// none (the first-hour trial).
+/// written, at the first argument too many: an `upper(".,")` meets an `upper()` that takes none.
 #[test]
 fn a_call_given_the_wrong_number_of_arguments_shows_how_its_written() {
     let program =
-        "def main(stdout: Stdout):\n    stdout.print(\" a.b \".strip(\".,\"), \"a b\".replace(\"a\"))\n";
+        "def main(stdout: Stdout):\n    stdout.print(\" a.b \".upper(\".,\"), \"a b\".replace(\"a\"))\n";
     assert_eq!(
         problems(program),
         [
-            "`strip` takes no arguments, but this gives it 1 @ \".,\"",
+            "`upper` takes no arguments, but this gives it 1 @ \".,\"",
             "`replace` takes 2 arguments, but this gives it 1 @ \"a b\".replace(\"a\")",
         ]
     );
-    assert_eq!(helps(program), ["it's written `str.strip()`", "it's written `str.replace(str, str)`"]);
+    assert_eq!(helps(program), ["it's written `str.upper()`", "it's written `str.replace(str, str)`"]);
 }
 
 /// A method a built-in type doesn't have names the one spelled most like it, or what to write
@@ -303,7 +336,7 @@ fn builtin_methods_take_the_right_arguments() {
 fn builtins_take_the_right_arguments() {
     let program = "
         _ = [1].len(2)
-        _ = sorted([1], key=n => n, reverse=True)
+        _ = sorted([1], key=n => n, reverse=1)
         _ = sum([1], key=n => n)
         _ = range(1, 2, 3, 4)
         _ = range('a')
@@ -317,7 +350,7 @@ fn builtins_take_the_right_arguments() {
         in_main(program),
         [
             "`len` takes no arguments, but this gives it 1 @ 2",
-            "`sorted` has no parameter called `reverse` @ True",
+            "`reverse` should be a bool, but this is an int @ 1",
             "`sum` doesn't take `key` @ sum([1], key=n => n)",
             "`range` takes 1 to 3 arguments, but this gives it 4 @ 4",
             "`range` takes one to three ints @ range('a')".replace('\'', "\"").as_str(),

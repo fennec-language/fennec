@@ -1,6 +1,6 @@
 # Benchmarks
 
-Each kernel in `kernels/` is a Fennec program that stands for one way a language has to be fast. Every kernel has a target pinned in `targets/`, and the suite reports how fast Fennec runs it as a percentage of that target. Each kernel is built by `fennec build --llvm --release` and run as an executable, the way a program ships.
+Each kernel in `kernels/` is a Fennec program that stands for one way a language has to be fast. Every kernel has a target pinned in `targets/`, and the suite reports how fast Fennec runs it as a percentage of that target. Each kernel is built by `fennec build --release` and run as an executable, the way a program ships.
 
 ```bash
 cargo build --release -p fennec -p fennec-bench
@@ -49,7 +49,7 @@ A kernel's speed is its target's instructions divided by the instructions its wo
 
 Instructions aren't time, though. They can disagree by a lot, in either direction: on an Apple M3 under load, `sieve` was 57% by instructions and 93% by time. So the table shows both. The percentage by time compares with how long the twin took when it was pinned, so it's only as good as how alike the two machines are. The floor and the ratchet go by instructions, because they're stable.
 
-The table also counts the functions in each kernel that LLVM doesn't take yet, from `fennec dev fallbacks --llvm`, and the run warns about them. A kernel with any doesn't build, so the run fails on it too. `fallbacks.txt` holds those counts, which are all zero, and a test keeps them so. CI's "Every example and kernel built natively" job also builds every kernel natively and checks that it links and prints what it should.
+The table also counts the functions in each kernel that LLVM doesn't take yet, from `fennec dev fallbacks`, and the run warns about them. A kernel with any doesn't build, so the run fails on it too. `fallbacks.txt` holds those counts, which are all zero, and a test keeps them so. CI's "Every example and kernel built natively" job also builds every kernel natively and checks that it links and prints what it should.
 
 Each kernel also has to print exactly what its target expects, which the target file holds as a hash.
 
@@ -83,13 +83,13 @@ These hold on both sides, the kernel and its twin:
 
 ## LLVM against Rust, Go and Java
 
-`fennec-bench llvm-suite` builds every kernel with `fennec build --llvm --release` and runs it
+`fennec-bench llvm-suite` builds every kernel with `fennec build --release` and runs it
 beside its overflow-checked twin, counting instructions where it can and timing both: ten runs
 each, taking turns and swapping which goes first. Each number is the twin's count or time over
 LLVM's, so 100 matches Rust. Times are each side's best run, which filters out other work on a
 shared machine, with the median beside it. A kernel is marked noisy when a median run is more
 than 5% slower than the best, on either side. Each kernel is also built the dev way,
-`fennec build --llvm` without `--release`, cached a function at a time, and raced against the
+`fennec build` without `--release`, cached a function at a time, and raced against the
 twin too, so a slip in dev builds shows. Both builds are timed, each from an empty Fennec home
 so no cache helps. The Suite report workflow runs it on
 x86-64 Linux and Arm Linux, where Valgrind counts, and on Arm macOS, after every push to `main`

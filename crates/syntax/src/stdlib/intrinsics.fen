@@ -281,9 +281,12 @@ export def crash_cleanup(cleanup: () -> str)
 export def crash_cleanup_done(cleanup: () -> str)
 
 ## Starts `task` beside the caller, and gives back its handle for `launch_end`. `task` is a
-## closure taking nothing, which may fail.
+## closure taking nothing, which may fail. `inbox` is the channel it reads its inbox from, or 0:
+## that one is closed when the task crashes or fails, since nothing reads it after. `stop_after_ns`
+## is its `stop_after`, or -1: after another of its block's tasks crashes, it keeps the block's
+## waits open for at most that long.
 @intrinsic
-export def launch[F](task: F) -> int
+export def launch[F](task: F, inbox: int, stop_after_ns: int) -> int
 
 ## Where the `with launch` block ends: waits for task `task`, cutting its waits short after
 ## `stop_after_ns`, or never when that's -1, or at once when `failed`. `why` is set to 0 for a task
@@ -291,6 +294,12 @@ export def launch[F](task: F) -> int
 ## gives back.
 @intrinsic
 export def launch_end[E](task: int, stop_after_ns: int, failed: bool, ref why: int) -> E?
+
+## `error`, noted as raised at the place from `start` to `end`: what lowering writes in for a
+## `fail` in a block whose failure is held for a `with` source's cleanup. The failure is failed
+## again after the cleanup, and is reported where it was first failed.
+@intrinsic
+export def raised[E](error: E, start: int, end: int) -> E
 
 ## Whether the generator asking was let go right after the `yield` before this, and goes on
 ## only to leave: written in after each `yield` in a `with` source's block, so leaving runs the

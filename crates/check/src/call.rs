@@ -926,7 +926,7 @@ impl FnCx<'_> {
                 Type::Unknown
             }
             // Methods the standard library writes in Fennec for a built-in type, like
-            // `str.startswith`; the rest are the engines' own.
+            // `str.startswith`; the rest are built in.
             ty if let Some(found) = self.std_method(ty, method) => {
                 self.call_method(call, ty, (&found.0, found.1))
             }
@@ -1051,7 +1051,7 @@ impl FnCx<'_> {
         UnionSource::Refused
     }
 
-    /// Whether a type has a method by this name, its own or one std or the engines give it.
+    /// Whether a type has a method by this name, its own or one std gives it, or a built-in one.
     pub(crate) fn has_method(&self, ty: &Type, method: &str) -> bool {
         let own = ty.type_name().is_some_and(|name| self.checker.program.method(name, method).is_some());
         let errors_own =
@@ -1236,6 +1236,9 @@ impl FnCx<'_> {
             .types
             .values()
             .filter(|info| info.kind == TypeKind::Enum)
+            // Never a std module's own enum, which the program can't name: `fail .Now` in a `main`
+            // was offered `PgMessage.Row`, of `std.postgres`'s inside (fennec#2821).
+            .filter(|info| !(info.prelude && fennec_syntax::std_private_type(&info.def.name)))
             .flat_map(|info| {
                 info.def.cases.iter().map(move |known| format!("{}.{}", info.def.name, known.name))
             })
@@ -1780,7 +1783,7 @@ impl FnCx<'_> {
     ) -> Type {
         let owners = match enum_name {
             Some(name) => vec![name.to_owned()],
-            None => self.checker.program.enums_with_case(case),
+            None => self.checker.program.enums_with_case(case, span),
         };
         let owner = match owners.as_slice() {
             [owner] => owner.clone(),

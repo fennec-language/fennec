@@ -357,6 +357,9 @@ fn passed_up(passed: &Passed) -> i64 {
 /// never ended (#1832).
 fn replayed(rounds: u64, body: ConnBody, env: i64, call: Option<&crate::replay::Task>) -> i64 {
     let Some(call) = call else { return 0 };
+    // The most rounds the recorded run had running at once: no more start at once here.
+    let most_open =
+        crate::replay::logged_numbers(&call.name(), super::MOST_OPEN).and_then(|most| most.first().copied());
     let in_task = super::super::parallel::here().is_some();
     let given = if in_task && env != 0 {
         let copied = attempt(|state: &mut State| {
@@ -387,7 +390,7 @@ fn replayed(rounds: u64, body: ConnBody, env: i64, call: Option<&crate::replay::
         Some((_, table)) => Arc::clone(table),
         None => threads::lend(),
     };
-    let finished = super::serve_replayed(rounds, pool, Some(&lent), (replayed, call));
+    let finished = super::serve_replayed((rounds, most_open), pool, Some(&lent), (replayed, call));
     if let Some((copy, table)) = given {
         drop(lent);
         let table = Arc::try_unwrap(table).unwrap_or_default();

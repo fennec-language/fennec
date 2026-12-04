@@ -96,7 +96,7 @@ Every build gets a root hash: one hash of everything the finished program depend
 - the Fennec version and the build of `fennec`, and so the standard library;
 - the target, as the LLVM triple and the CPU it's built for;
 - the version of LLVM that compiles it, so a program built before LLVM's tools changed isn't handed back after;
-- the flags and switches that change what's built: a release build, a static one, `--cpu baseline`, and `FENNEC_SANITIZE`, `FENNEC_CHECK_PROOFS` and `FENNEC_STRIP_FACTS`, so a program built one way is never handed back for another;
+- the flags and switches that change what's built: a release build, a static one, `--cpu baseline`, `--symbols`, and `FENNEC_SANITIZE`, `FENNEC_CHECK_PROOFS` and `FENNEC_STRIP_FACTS`, so a program built one way is never handed back for another;
 - the runtime library linked in, and a release's runtime bitcode, by the hash of each one's bytes, kept by its path, size and when it changed so it's read once each time it changes. Its stamp names only the source it's built from, so two built from the same source with other features or another profile once keyed the same program (#2593).
 
 The finished program is kept in the store under its root hash, with the list of its functions'

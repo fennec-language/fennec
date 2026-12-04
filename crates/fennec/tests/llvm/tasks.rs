@@ -7,9 +7,9 @@ use std::process::{Command, Output};
 use crate::executables::{FENNEC_DEADLINE, Running, Within, runtime_built};
 
 use super::common::{
-    apart_from, counts_of, fennec, folder, measured, outcome, peak_memory_of, printed_by,
-    prints_in_both_builds, prints_with_nothing_left, ready, same_as_expected_in_both_builds, same_as_pinned,
-    same_with_and_without,
+    apart_from, counts_of, cpu_with_the_sanitizers_cost, fennec, folder, measured, outcome, peak_memory_of,
+    printed_by, prints_in_both_builds, prints_with_nothing_left, ready, same_as_expected_in_both_builds,
+    same_as_pinned, same_with_and_without,
 };
 
 /// The same in a program with tasks, where a lock's value is read through the lock's edge: 2,000
@@ -546,9 +546,10 @@ fn a_parallel_call_that_can_still_end_is_never_a_deadlock() -> std::io::Result<(
     for turn in 0..8 {
         let _ = writeln!(crashed, "{turn} it crashed");
     }
-    // Each says where it happened, as a crash on `main` does (#2045).
-    let said = "error: index 5 is out of range for length 2\n --> <dir>/crash_under_join.fen:9:12\n  |\n\
-                9 |     return numbers[5]\n  |            ^^^^^^^^^^\n"
+    // Each says where it happened, as a crash on `main` does (#2045), that a task crashed, and
+    // where it was launched (#3001).
+    let said = "error: a task crashed: index 5 is out of range for length 2\n --> <dir>/crash_under_join.fen:9:12\n  |\n\
+                9 |     return numbers[5]\n  |            ^^^^^^^^^^\n  = in a task launched at <dir>/crash_under_join.fen:22:21\n"
         .repeat(8);
     deadlock_fixture_runs_as("crash_under_join", 5, (&crashed, &said, 0))?;
     deadlock_fixture_runs_with("two_calls_napping", 5, &[("FENNEC_TEST_SLOW_WAKE_MS", "20")], ("42\n", "", 0))
@@ -572,8 +573,8 @@ fn a_wait_something_can_still_end_is_never_a_deadlock() -> std::io::Result<()> {
         (
             "crash_wakes",
             "it crashed\n",
-            "error: index 5 is out of range for length 2\n  --> <dir>/crash_wakes.fen:10:18\n   |\n\
-             10 |     stdout.print(numbers[5])\n   |                  ^^^^^^^^^^\n",
+            "error: a task crashed: index 5 is out of range for length 2\n  --> <dir>/crash_wakes.fen:10:18\n   |\n\
+             10 |     stdout.print(numbers[5])\n   |                  ^^^^^^^^^^\n  = in a task launched at <dir>/crash_wakes.fen:14:21\n",
         ),
         ("stopped_counting", "counted True\nthe block is over\n", ""),
     ];
@@ -1561,12 +1562,15 @@ fn hashing_a_password_in_a_task_parks_it() -> std::io::Result<()> {
         .output_before(FENNEC_DEADLINE)?;
     assert!(built.status.success(), "{shape}: {}", String::from_utf8_lossy(&built.stderr));
     for threads in ["1", "4", "16"] {
+        // Hashing a password is costly by design, and under the sanitizer the runtime's hashing is
+        // checked too: on CI's runner one run of the three used all of a minute's CPU time, in one
+        // CI run of three.
         let ended = Command::new(&executable)
             .env("FENNEC_AUDIT", "1")
             .env("FENNEC_COUNTS", "1")
             .env("FENNEC_THREADS", threads)
             .env_remove("FENNEC_AUDIT_SELFTEST")
-            .output_limited(crate::executables::PROGRAM_DEADLINE, std::time::Duration::from_secs(120))?;
+            .output_limited(cpu_with_the_sanitizers_cost(), std::time::Duration::from_secs(120))?;
         let (printed, said) =
             (String::from_utf8_lossy(&ended.stdout), String::from_utf8_lossy(&ended.stderr));
         assert_eq!(ended.status.code(), Some(0), "on {threads} threads: {printed}{said}");
@@ -2411,7 +2415,10 @@ fn a_deep_key_missing_in_a_task_crashes_only_the_task_saying_what_is_missing() -
     // The dict's failure names what's missing, all 20,000 levels of it.
     let failures: Vec<&str> = said.lines().filter(|line| line.starts_with("error: ")).collect();
     let [dict] = failures[..] else { panic!("{start}") };
-    assert!(dict.starts_with("error: the dict has no key Node(n=20000, kids=[Node(n=19999"), "{start}");
+    assert!(
+        dict.starts_with("error: a task crashed: the dict has no key Node(n=20000, kids=[Node(n=19999"),
+        "{start}"
+    );
     assert!(dict.contains("Node(n=-1, kids=[])"), "the key's last level is named too");
     std::fs::remove_dir_all(&dir)?;
     Ok(())

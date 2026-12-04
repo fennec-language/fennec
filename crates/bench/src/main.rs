@@ -1,5 +1,5 @@
 //! `fennec-bench`: the benchmark suite. Each kernel in `bench/kernels/` is built by
-//! `fennec build --llvm --release` and measured on its own, against a target pinned in
+//! `fennec build --release` and measured on its own, against a target pinned in
 //! `bench/targets/`: how many instructions its work should take.
 //! The table shows how long each kernel takes to start and to do its work, its speed as a
 //! percentage of its target, and how it compares with the previous commit's `fennec`.
@@ -30,7 +30,7 @@
 //! `budgets` measures something else: see the `budgets` module. `build-times` measures how much
 //! work building, checking and starting the real programs takes: see the `build_times` module.
 //! `big-codebase` measures how checking, building and testing grow with a generated program's
-//! size: see the `big` module. `llvm-suite` compares what `fennec build --llvm --release` makes
+//! size: see the `big` module. `llvm-suite` compares what `fennec build --release` makes
 //! with the Rust twins: see the `llvm_suite` module.
 //! `parallel` compares `parallel` with rayon, by threads: see the `parallel` module. `realworld`
 //! compares programs using the standard library with Rust using crates: see the `realworld` module.
@@ -235,7 +235,7 @@ fn report(options: &Options, mut found: Found) -> ExitCode {
             println!("::warning title=Not native::{kernel} has {count} functions LLVM doesn't take yet");
         }
         eprintln!(
-            "warning: {kernel} has {count} functions LLVM doesn't take yet: see `fennec dev fallbacks --llvm`"
+            "warning: {kernel} has {count} functions LLVM doesn't take yet: see `fennec dev fallbacks`"
         );
     }
     for error in &found.errors {

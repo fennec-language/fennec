@@ -1,5 +1,5 @@
-# How many functions in each benchmark kernel LLVM doesn't take yet, by `fennec dev fallbacks
-# --llvm`. A test keeps this exact, so a count can only go down: a change that adds one must be
+# How many functions in each benchmark kernel LLVM doesn't take yet, by `fennec dev
+# fallbacks`. A test keeps this exact, so a count can only go down: a change that adds one must be
 # undone, and one that removes some lowers its count here. The goal is zero everywhere, and every
 # kernel is there.
 api_handler 0

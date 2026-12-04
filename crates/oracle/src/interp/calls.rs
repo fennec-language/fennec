@@ -180,16 +180,7 @@ impl Interp {
         match self.prepare(expr, callee, args) {
             Ok((target, given)) => {
                 let lent = lent_here(args, &given);
-                let ended = self.invoke_settled(mark, target, given, expr);
-                // What a `ref` lent out of a struct here comes back when the call ends, however it
-                // ends but by a crash, and that struct's `where` rules run on it then: a broken one
-                // stops the program before a failure passes up.
-                if matches!(ended, Ok(_) | Err(Flow::Fail(..))) {
-                    for place in &lent {
-                        self.rules_along(place, expr.span)?;
-                    }
-                }
-                ended
+                self.invoke_settled(mark, (target, given), &lent, expr)
             }
             Err(failed) => self.settled(mark, Err(failed), expr.span),
         }
@@ -198,11 +189,19 @@ impl Interp {
     /// Makes a call worked out since `mark`, and writes back what it changed through a type's
     /// own `def []=`. A call that can't change what it reached writes nothing back, however it
     /// ended.
+    ///
+    /// What a `ref` lent out of a struct, `lent`, comes back when the call ends, however it ends
+    /// but by a crash, and that struct's `where` rules run on it then: a broken one stops the
+    /// program before a failure passes up. They run before a part read through a type's own
+    /// `def []` is written back, since a part lent from, as in `bumped(ref shelf[0].x)`, is held
+    /// in a hidden local only until then, as a part changed by assigning is checked before it's
+    /// written back (#3087). A broken one stops the program at the call, as compiled code says,
+    /// with the part not written back, which nothing after the stop could see.
     pub(crate) fn invoke_settled(
         &mut self,
         mark: usize,
-        target: Target,
-        given: Vec<ArgVal>,
+        (target, given): (Target, Vec<ArgVal>),
+        lent: &[Place],
         expr: &'static Expr,
     ) -> Run<Value> {
         let changes = match self.changes_what_it_reaches(&target, &given, expr.span)? {
@@ -224,6 +223,12 @@ impl Interp {
         if !changes {
             self.settle_write_backs(mark, false, expr.span)?;
         }
+        let called = match called {
+            ended @ (Ok(_) | Err(Flow::Fail(..))) => {
+                lent.iter().try_for_each(|place| self.rules_along(place, expr.span)).and(ended)
+            }
+            other => other,
+        };
         self.settled(mark, called, expr.span)
     }
 

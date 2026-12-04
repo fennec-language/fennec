@@ -299,6 +299,57 @@ fn a_send_to_a_channel_whose_block_left_from_an_except_case_is_closed() -> std::
     Ok(())
 }
 
+/// What the next test runs: three workers drain one queue, which its producer closes rather than
+/// sending each a stop message, and then end; a send after the close fails; a task that's done
+/// closes its `Sender`, so the loop reading the other end ends; and a channel to `.Every` closed
+/// early lets its listener hear what was sent, then end.
+const CLOSED_QUEUE: &str = r#"from std.concurrent import Channel, Closed, Crashed, Sender, channel
+
+## Squares each job, until the queue is closed and drained.
+def work(jobs: Channel[int], results: Sender[int]) fails Closed:
+    for job in jobs:
+        results.send(job * job)?
+
+## Sends five numbers, then closes its end.
+def produce(numbers: Sender[int]) fails Closed:
+    for number in range(5):
+        numbers.send(number)?
+    numbers.close()
+
+def main(stdout: Stdout) fails Closed | Crashed:
+    with channel[int](size=4) as jobs, channel[int](size=32) as results:
+        with launch(() => work(jobs, results.sender())?)?:
+            with launch(() => work(jobs, results.sender())?)?:
+                with launch(() => work(jobs, results.sender())?)?:
+                    for job in range(1, 21):
+                        jobs.send(job)?
+                    jobs.close()
+        results.close()
+        squares = [square for square in results]
+        stdout.print(len(squares), sum(squares))
+        jobs.send(1) except Closed():
+            stdout.print("closed")
+    with channel[int](size=2) as numbers:
+        with launch(() => produce(numbers.sender())?)?:
+            stdout.print(sum(number for number in numbers))
+    with channel[int](size=4, to=.Every) as news:
+        heard = news.inbox()
+        news.send(1)?
+        news.send(2)?
+        news.close()
+        stdout.print([number for number in heard])
+"#;
+
+/// `close()` ends a queue before its block does: workers reading it drain what's left and end,
+/// with no stop message each, which a pool of them needed before.
+#[test]
+fn workers_drain_a_closed_queue_then_end() -> std::io::Result<()> {
+    if !ready() || !crate::executables::threads_runtime_built() {
+        return Ok(());
+    }
+    prints_in_both_builds("closed_queue", CLOSED_QUEUE, "20 2870\nclosed\n10\n[1, 2]\n")
+}
+
 /// Builds `tests/fixtures/deadlocks/{name}.fen` and runs it `runs` times each on 1, 4, 8 and 16
 /// threads, wanting what it prints, what it says and its exit code every time. Where it's said a
 /// failure happened, its folder is `<dir>`.

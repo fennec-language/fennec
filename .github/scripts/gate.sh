@@ -418,7 +418,9 @@ oracle_agrees() {
 
 # What takes a minute or two, rather than the hour the rest takes, and has failed gates an hour
 # in: each check runs, and what fails is named.
-# - The Fennec code is formatted: the examples, the standard library and the benchmarks.
+# - Every `.fen` file git tracks is formatted, but those `.github/fmt-unchecked.txt` lists with
+#   why: the test fixtures, selfhost and the scripts' programs too, so a change to the formatter
+#   can't leave one behind.
 # - The examples pass the linter.
 # - The uses of `unsafe` are what `.github/unsafe-allowed.txt` lists.
 # - The ratchet of unchecked runtime calls, `crates/llvm/unchecked_runtime_calls.txt`, holds.
@@ -434,7 +436,7 @@ oracle_agrees() {
 #   git's own, as on CI's runners.
 quick() {
   local failed=0 program said="$logs/quick.txt"
-  if ! ./target/debug/fennec fmt --check examples crates/syntax/src/stdlib bench; then
+  if ! .github/scripts/fmt-check-all.sh ./target/debug/fennec; then
     echo "fennec fmt --check" >> "$names"
     failed=1
   fi

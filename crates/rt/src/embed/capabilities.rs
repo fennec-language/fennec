@@ -413,6 +413,11 @@ fn call_in<M: Module>(word: i64, method: i64, (count, start, end): (i64, i64, i6
     if let Some(pushed) = M::fakes(&receiver, &name, &given, at) {
         return pushed;
     }
+    // A test's task has no fakes on its thread, and mustn't reach the real ones.
+    if let Some(refused) = capability.and_then(|capability| super::refused_in_a_tests_task(capability, at)) {
+        super::fail_with(refused);
+        return 0;
+    }
     // The method runs with nothing borrowed, so a task waiting in it, on the network, can park.
     let live = || match &receiver {
         Value::Capability(capability) => M::whole(*capability, &name, &given, at),
@@ -843,9 +848,13 @@ fn small_method(capability: Capability, method: &str, args: &[Value], at: Span) 
         (Capability::Env, "get", [Value::Str(name)]) => Ok(crate::env::variable(name)),
         (Capability::Env, "all", []) => Ok(crate::env::variables()),
         (Capability::Stderr, _, _) => {
-            // A task or range a test started writes into the test's capture.
-            if let Some(capture) = super::capture_given() {
-                return crate::stderr::faked(&capture, method, args, at);
+            // A task or range a test started writes into the test's capture, and so does a test
+            // run with `fennec test --real`, whose writes go out too.
+            if let Some(capture) = super::capture_here() {
+                let kept = crate::stderr::faked(&capture, method, args, at)?;
+                if !capture.is_real() {
+                    return Ok(kept);
+                }
             }
             // What's been printed to standard output comes out first, so the two read in order.
             super::write_kept_output();
@@ -873,12 +882,27 @@ pub extern "C" fn clock_now() -> i64 {
     if let Some(nanos) = fake_clock() {
         return nanos;
     }
+    if clock_refused() {
+        return 0;
+    }
     recorded_word("Clock.now", crate::collections::monotonic_nanos)
 }
 
 /// A test's fake clock's reading, which stands still but for sleeping, if a test's running.
 fn fake_clock() -> Option<i64> {
     with(|state| state.world().filter(|world| !world.real()).map(crate::fakes::TestWorld::now))
+}
+
+/// Whether the clock is refused here, as a test's task is refused the real one, having failed if
+/// so. The clock's calls carry no place, so the failure's is the task's call chain.
+fn clock_refused() -> bool {
+    match super::refused_in_a_tests_task(Capability::Clock, Span::default()) {
+        Some(refused) => {
+            super::fail_with(refused);
+            true
+        }
+        None => false,
+    }
 }
 
 /// A word an outside call gives, recorded and replayed (see `crate::replay`). A replay that's
@@ -895,6 +919,9 @@ pub extern "C" fn clock_time() -> i64 {
     if let Some(elapsed) = fake_clock() {
         return crate::collections::FAKE_TIME.saturating_add(elapsed);
     }
+    if clock_refused() {
+        return 0;
+    }
     recorded_word("Clock.time", crate::collections::wall_nanos)
 }
 
@@ -910,7 +937,7 @@ pub extern "C" fn clock_sleep(nanos: i64) {
         }
         None => false,
     });
-    if faked {
+    if faked || clock_refused() {
         return;
     }
     super::write_kept_output();

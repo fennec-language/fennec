@@ -3686,6 +3686,30 @@ def main(stdout: Stdout):
     )
 }
 
+/// `int` and `float` of a bool give 1 or 0, as the checker takes them and a constant's
+/// `int(True)` already gave: native code refused both.
+#[test]
+fn int_and_float_of_a_bool_are_one_or_zero() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    prints_in_both_builds(
+        "bool_numbers",
+        r"def as_int(flag: bool) -> int:
+    return int(flag)
+
+def as_float(flag: bool) -> float:
+    return float(flag)
+
+def main(stdout: Stdout):
+    flags = [True, False]
+    stdout.print([as_int(flag) for flag in flags], [as_float(flag) for flag in flags])
+    stdout.print(int(len(flags) > 1) + 1, f64(flags[1]), i64(flags[0]))
+",
+        "[1, 0] [1.0, 0.0]\n2 0.0 1\n",
+    )
+}
+
 /// `len(x)` and `abs(x)` call the value's own method: a list's, a string's, a dict's, a
 /// comprehension's, a number's and a type's own `def len` and `def abs`.
 #[test]

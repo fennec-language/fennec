@@ -121,6 +121,19 @@ impl Emit<'_, '_, '_> {
             ("math.log", [value], [Some(Kind::Float | Kind::Int)]) => {
                 dest.and_then(|dest| self.turned(dest, "fennec_log", value))
             }
+            // A bool as a number: `True` is 1 and `False` is 0, as the checker takes them.
+            ("int", [value], [Some(Kind::Bool)]) => dest.and_then(|dest| {
+                let (flag, _) = self.operand(value)?;
+                let word = self.temp();
+                self.line(&format!("{word} = zext i1 {flag} to i64"));
+                self.assign(dest, &word)
+            }),
+            ("float", [value], [Some(Kind::Bool)]) => dest.and_then(|dest| {
+                let (flag, _) = self.operand(value)?;
+                let float = self.temp();
+                self.line(&format!("{float} = uitofp i1 {flag} to double"));
+                self.assign(dest, &float)
+            }),
             ("int", [value], [Some(Kind::Int)]) | ("float", [value], [Some(Kind::Float)]) => {
                 dest.and_then(|dest| self.copy(dest, value))
             }

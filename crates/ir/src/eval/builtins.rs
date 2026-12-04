@@ -1,4 +1,4 @@
-//! The engines' builtins a constant can call while compiling: conversions, the math functions,
+//! The builtins a constant can call while compiling: conversions, the math functions,
 //! and the plain methods of strs, lists, sets and dicts. Each does what the native one does.
 //! Any other is left for the program to work out when it starts.
 
@@ -270,7 +270,7 @@ fn strs(machine: &mut Machine<'_>, name: &str, args: &[Value]) -> Ran<Called> {
     Ok((value, None))
 }
 
-/// The math functions, through the same library the engines use, so the bits are the same.
+/// The math functions, through the same library native code uses, so the bits are the same.
 fn math(name: &str, x: f64, span: Span) -> Ran<Value> {
     Ok(Value::Float(match name {
         "math.floor" => return to_int(x.floor()),
@@ -315,7 +315,7 @@ fn to_int(x: f64) -> Ran<Value> {
     Ok(Value::Int(n))
 }
 
-/// `a ** b` on floats, as the engines compute it.
+/// `a ** b` on floats, as native code computes it.
 pub(super) fn float_power(a: f64, b: f64) -> f64 {
     if b.to_bits() == 2.0_f64.to_bits() {
         a * a
@@ -364,7 +364,7 @@ fn range(machine: &mut Machine<'_>, bounds: &[Value]) -> Ran<Value> {
 }
 
 fn sum(items: Vec<Value>, start: Option<Value>, span: Span) -> Ran<Value> {
-    // Floats add in the one fixed order every engine uses.
+    // Floats add in the one fixed order native code uses.
     let floats: Option<Vec<f64>> =
         items.iter().map(|item| if let Value::Float(x) = item { Some(*x) } else { None }).collect();
     match (&floats, &start) {

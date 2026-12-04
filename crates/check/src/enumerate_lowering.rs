@@ -1,5 +1,5 @@
 //! `for at, ref item in enumerate(items):` changes each item where it is, with its position.
-//! Once checked, it's written in as a `for ref` that counts, which every engine already runs:
+//! Once checked, it's written in as a `for ref` that counts, which the compiler already builds:
 //!
 //! ```fennec
 //! mut at__at1 = -1

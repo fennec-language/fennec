@@ -859,6 +859,35 @@ def main(stdout: Stdout):
     )
 }
 
+/// Functions of one type written side by side in a list or a dict, under that type or not, with an
+/// arrow among them, build and are called by index and key. They were refused, as mixing.
+#[test]
+fn functions_of_one_type_written_in_a_list_or_dict_build_natively() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    prints_in_both_builds(
+        "functions_side_by_side",
+        r#"def doubled(number: int) -> int:
+    return number * 2
+
+def tripled(number: int) -> int:
+    return number * 3
+
+def main(stdout: Stdout):
+    steps: list[(int) -> int] = [doubled, tripled]
+    plain = [doubled, tripled]
+    named: dict[str, (int) -> int] = {"double": doubled, "triple": tripled}
+    loose = {"double": doubled, "triple": tripled}
+    mixed: list[(int) -> int] = [doubled, (number) => number + 1]
+    for step in steps:
+        stdout.print(step(5))
+    stdout.print(plain[1](2), named["double"](3), loose["triple"](4), mixed[1](1))
+"#,
+        "10\n15\n6 6 12 2\n",
+    )
+}
+
 /// `list`, `sorted`, `set`, `min` and `max` of a type with an `iter` of its own take what it
 /// gives, as a `for` loop does: the program's own type, and the standard library's, which write
 /// themselves with `list(self)`.

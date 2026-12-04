@@ -67,8 +67,7 @@ def written(rows: list[list[str]], delimiter: str) -> str:
         return why.message
     return text
 
-test "a delimiter is one character, and not a quote or a line break, for reading and writing alike"(
-):
+test "a delimiter is one character, and not a quote or a line break, for reading and writing alike"():
     # Written with a line break between its fields, a row read back as two.
     for delimiter in ["\"", "\n", "\r"]:
         assert (

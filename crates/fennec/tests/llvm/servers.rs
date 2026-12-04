@@ -212,6 +212,80 @@ def main(net: Net, signals: Signals, stdout: Stdout):
     Ok(())
 }
 
+/// A server's round whose task crashed, beside one of its own reading a socket with `stop_after`,
+/// is answered once that bound is up, while another round computes: the bound is the round's, as
+/// its tasks are. Before, the reader held the round's wait for good.
+#[cfg(unix)]
+#[test]
+fn a_round_s_crashed_block_waits_on_its_bounded_task_only_that_long_while_other_rounds_work()
+-> std::io::Result<()> {
+    use std::io::{Read as _, Write as _};
+    if !ready() || !crate::executables::threads_runtime_built() {
+        return Ok(());
+    }
+    let dir = folder("round_crash_bounded")?;
+    let program = dir.join("rounds.fen");
+    std::fs::write(
+        &program,
+        r#"from std.concurrent import Channel, Closed, Crashed, channel
+from std.net import NetError, Request, Response
+
+def crasher():
+    short = [1, 2]
+    _ = short[5]
+
+# Waits on a socket nothing writes to: waiting on the world outside, it's still at work.
+def reads(net: Net, port: int) fails NetError:
+    with net.connect("127.0.0.1", port)? as conn:
+        _ = conn.read(1)?
+
+def computes(size: int) -> int:
+    return sum(k * k % 7 for k in range(size))
+
+def waited(net: Net, port: int, answer: Channel[int], ref said: str) fails Closed | Crashed | NetError:
+    with launch(() => crasher())? as broken, launch(
+        () => reads(net, port)?,
+        stop_after=200ms,
+    )? as reader:
+        got = answer.receive()
+        said = f"heard {got is not None}"
+
+def heard(net: Net, port: int) -> str:
+    mut said = "nothing"
+    with channel[int](size=1) as answer:
+        waited(net, port, answer, ref said) except why:
+            return f"{said}, then {why}"
+    return said
+
+def respond(request: Request, net: Net, port: int) -> Response:
+    if request.path == "/busy":
+        return Response(status=200, body=f"{computes(400_000_000)}".encode())
+    return Response(status=200, body=heard(net, port).encode())
+
+def main(net: Net, signals: Signals, stdout: Stdout):
+    with net.listen(0)? as server, net.listen(0)? as unanswered:
+        stdout.print(server.port)
+        port = unanswered.port
+        server.serve((request) => respond(request, net, port), timeout=60s, until=signals, grace=1s)
+"#,
+    )?;
+    let executable = dir.join("rounds");
+    let built = fennec(&["build", &program.to_string_lossy(), "-o", &executable.to_string_lossy()], &dir)?;
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+    let mut server = Running(Command::new(&executable).stdout(std::process::Stdio::piped()).spawn()?);
+    let port: u16 = server.first_line()?.trim().parse().map_err(|_| std::io::ErrorKind::InvalidData)?;
+    let mut busy = connected(port)?;
+    busy.write_all(b"GET /busy HTTP/1.1\r\nconnection: close\r\n\r\n")?;
+    let mut crashed = connected(port)?;
+    crashed.write_all(b"GET /crash HTTP/1.1\r\nconnection: close\r\n\r\n")?;
+    let mut answered = String::new();
+    crashed.read_to_string(&mut answered)?;
+    assert!(answered.ends_with("heard False, then the task crashed"), "{answered}");
+    drop(server);
+    std::fs::remove_dir_all(&dir)?;
+    Ok(())
+}
+
 /// The answer to a request whose handler is at work when the server's asked to stop says the
 /// connection closes, as it then does (HTTP audit, 2026-11-29). Before, whether to keep it was
 /// settled before the handler ran: the answer said nothing of closing, and the connection closed

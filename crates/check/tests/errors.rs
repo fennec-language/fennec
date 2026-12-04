@@ -161,6 +161,52 @@ fn leaving_without_the_failure_names_it_on_the_line() {
     );
 }
 
+/// A failure is always named, never `_`, so leaving without it names what's left behind, and each
+/// help that refuses a drop shows how: one arm under `except why:` for each case of an error with
+/// cases, or for each of several errors, and each form it shows checks. Before, only one error
+/// with no cases was shown a way, and `except _` and `except Bad()` weren't shown one at all.
+#[test]
+fn every_refused_drop_shows_the_arms_that_name_what_s_left_behind() {
+    let declared = "error Bad:\n    Empty\n    Long(size: int)\n\n\
+        error NotFound:\n    why: str\n\n\
+        error Gone:\n    why: str\n\n\
+        def load(n: int) -> int fails Bad:\n    if n == 1: fail .Empty\n    return n\n\n\
+        def find(n: int) -> int fails NotFound | Gone:\n    if n == 1: fail NotFound(why=\"one\")\n    \
+        if n == 2: fail Gone(why=\"two\")\n    return n\n\n";
+    let program = |handled: &str| format!("{declared}def f(n: int) -> int:\n    {handled}\n    return x\n");
+    let pass_on = "pass it on with `fail why`, or show it with what the function was given";
+    let cases = "give each an arm of its own under `except why:`, `case .Empty:` and `case .Long():`";
+    assert_eq!(
+        helps(&program("x = load(n) except why:\n        return 0")),
+        [format!("{pass_on}; or, to leave without it, {cases}, with `return ...` under each")]
+    );
+    assert_eq!(
+        helps(&program("x = find(n) except why:\n        return 0")),
+        [format!(
+            "{pass_on}; or, to leave without it, give each an arm of its own under `except why:`, `case Gone():` and `case NotFound():`, with `return ...` under each"
+        )]
+    );
+    assert_eq!(
+        helps(&program("x = load(n) except _: 0")),
+        [format!(
+            "name the failure, as `except why:`, and use it; or, to leave without it, {cases}, with `...` under each"
+        )]
+    );
+    assert_eq!(
+        helps(&program("x = load(n) except Bad(): 0")),
+        [format!(
+            "write `except why:` and use `why`; or, to leave without it, {cases}, with `...` under each"
+        )]
+    );
+    // What each shows checks.
+    for named in [
+        "x = load(n) except why:\n        case .Empty:\n            return 0\n        case .Long():\n            return 0",
+        "x = find(n) except why:\n        case Gone():\n            return 0\n        case NotFound():\n            return 0",
+    ] {
+        assert_eq!(problems(&program(named)), Vec::<String>::new(), "{named}");
+    }
+}
+
 /// What `except` names goes somewhere on every way out: read into an argument, an f-string, a
 /// field read or `fail why`. Looking at it with `match` or `is`, or throwing it away with `_ =`,
 /// drops it. A `case _:` under it uses it too, and nothing else may drop every failure.

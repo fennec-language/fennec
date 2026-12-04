@@ -4,4 +4,4 @@ error: `except _` drops every failure
 10 |     score = load("save.txt") except _: 0
    |                                      ^^^
    |
-   = help: name the failure, as `except why:`, and use it, or name the case it handles
+   = help: name the failure, as `except why:`, and use it; or, to leave without it, give each an arm of its own under `except why:`, `case .Missing():` and `case .Damaged():`, with `...` under each

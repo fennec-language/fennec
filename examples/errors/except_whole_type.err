@@ -4,4 +4,4 @@ error: `LoadError()` takes every case of `LoadError`, which drops them all
 10 |     score = load("save.txt") except LoadError(): 0
    |                                                ^^^
    |
-   = help: name the cases it handles, as `case .Missing():`, or write `except why:` and use `why`
+   = help: write `except why:` and use `why`; or, to leave without it, give each an arm of its own under `except why:`, `case .Missing():` and `case .Damaged():`, with `...` under each

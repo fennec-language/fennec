@@ -66,7 +66,7 @@ impl FnCx<'_> {
             let at = (subject.span.start, subject.span.end);
             self.except_subjects.insert(at);
             for arm in arms {
-                if self.except_arm(name, arm) {
+                if self.except_arm(name, arm, value) {
                     self.except_refused.insert(at);
                 }
             }
@@ -80,27 +80,52 @@ impl FnCx<'_> {
         }
         if let Some(span) = unused_way_out(body, name, handler.span) {
             let message = format!("`{name}` isn't used on this way out, so it drops the failure");
-            let help = match self.only_failure(value) {
-                // Leaving without the failure is written by naming it, on the line.
-                Some(error) => format!(
-                    "{}; or, to leave without it, name it on the line: `except {error}(): {}`",
-                    self.use_it(name),
-                    way_out_at(body, span)
-                ),
+            let help = match self.named_to_leave(value, way_out_at(body, span)) {
+                Some(named) => format!("{}; or, to leave without it, {named}", self.use_it(name)),
                 None => self.use_it(name),
             };
             self.error(Diagnostic::new(message, span).with_help(help));
         }
     }
 
-    /// The one error `value` fails with, when it has no cases, so `except E(): ...` handles all of
-    /// it by name.
-    fn only_failure(&mut self, value: &Expr) -> Option<String> {
+    /// How to leave an `except` without the failure `value` can fail with, `way` out: by naming
+    /// what's left behind, as a failure is always named. One error with no cases is named on the
+    /// line, as `except NotFound(): return ...`. Otherwise each case, or each error of several, has
+    /// an arm of its own under `except why:`, which checks that none is left out.
+    fn named_to_leave(&mut self, value: &Expr, way: &str) -> Option<String> {
         let ty = self.peek_type(value);
         let Type::Result(_, error) = self.checker.settled(&ty) else { return None };
-        let Type::Named(error) = self.checker.settled(&error) else { return None };
-        let info = self.checker.program.type_info(&error)?;
-        (info.def.cases.is_empty() && !error.contains('.')).then_some(error)
+        let errors = match self.checker.settled(&error) {
+            Type::Named(error) => vec![error],
+            Type::Errors(errors) => errors,
+            _ => return None,
+        };
+        if errors.iter().any(|error| error.contains('.')) {
+            return None;
+        }
+        if let [error] = errors.as_slice()
+            && !self.has_cases(error)
+        {
+            return Some(format!("name it on the line: `except {error}(): {way}`"));
+        }
+        let mut arms = Vec::new();
+        for error in &errors {
+            let cases = &self.checker.program.type_info(error)?.def.cases;
+            if cases.is_empty() {
+                arms.push(format!("`case {error}():`"));
+            }
+            for case in cases {
+                let owner = if errors.len() == 1 { String::new() } else { error.clone() };
+                let fields = if case.fields.is_empty() { "" } else { "()" };
+                arms.push(format!("`case {owner}.{}{fields}:`", case.name));
+            }
+        }
+        let (last, rest) = arms.split_last()?;
+        let listed = match rest {
+            [] => last.clone(),
+            rest => format!("{} and {last}", rest.join(", ")),
+        };
+        Some(format!("give each an arm of its own under `except why:`, {listed}, with `{way}` under each"))
     }
 
     /// The failure `except` handles, when `written` can't fail: there's nothing to handle. Building
@@ -134,9 +159,9 @@ impl FnCx<'_> {
         );
     }
 
-    /// One `case` arm under `except why:`, or the one case of `except Case(): value`. Whether it
-    /// takes a whole type of error, which is refused.
-    fn except_arm(&mut self, name: &str, arm: &MatchArm) -> bool {
+    /// One `case` arm under `except why:`, or the one case of `except Case(): value`, after `value`.
+    /// Whether it takes a whole type of error, which is refused.
+    fn except_arm(&mut self, name: &str, arm: &MatchArm, value: &Expr) -> bool {
         let one_case = name == ONE_CASE;
         let mut whole_type = false;
         for pattern in alternatives(&arm.pattern) {
@@ -150,9 +175,14 @@ impl FnCx<'_> {
                     );
                 }
                 Pattern::Wildcard if one_case => {
-                    self.error(Diagnostic::new("`except _` drops every failure", arm.span).with_help(
-                        "name the failure, as `except why:`, and use it, or name the case it handles",
-                    ));
+                    let help = match self.named_to_leave(value, arm_way_out(arm)) {
+                        Some(named) => format!(
+                            "name the failure, as `except why:`, and use it; or, to leave without it, {named}"
+                        ),
+                        None => "name the failure, as `except why:`, and use it, or name the case it handles"
+                            .to_owned(),
+                    };
+                    self.error(Diagnostic::new("`except _` drops every failure", arm.span).with_help(help));
                 }
                 Pattern::Wildcard => {
                     if let Some(span) = unused_way_out(&arm.body, name, arm.span) {
@@ -163,10 +193,16 @@ impl FnCx<'_> {
                 Pattern::Variant { name: owner, dotted: false, .. } if self.has_cases(owner) => {
                     whole_type = true;
                     let message = format!("`{owner}()` takes every case of `{owner}`, which drops them all");
-                    self.error(Diagnostic::new(message, arm.span).with_help(format!(
-                        "name the cases it handles, as `case .{}():`, or write `except why:` and use `why`",
-                        self.first_case(owner).unwrap_or_else(|| "Other".to_owned())
-                    )));
+                    let help = match self.named_to_leave(value, arm_way_out(arm)) {
+                        Some(named) => {
+                            format!("write `except why:` and use `why`; or, to leave without it, {named}")
+                        }
+                        None => format!(
+                            "name the cases it handles, as `case .{}():`, or write `except why:` and use `why`",
+                            self.first_case(owner).unwrap_or_else(|| "Other".to_owned())
+                        ),
+                    };
+                    self.error(Diagnostic::new(message, arm.span).with_help(help));
                 }
                 _ => {}
             }
@@ -234,6 +270,12 @@ fn way_out_at(body: &[Stmt], span: Span) -> &'static str {
         Some(StmtKind::Continue) => "continue",
         _ => "...",
     }
+}
+
+/// How an arm leaves, as `way_out_at` says it, at its last line: the one-case form's value, as the
+/// `0` of `except _: 0`, is `...`.
+fn arm_way_out(arm: &MatchArm) -> &'static str {
+    arm.body.last().map_or("...", |last| way_out_at(&arm.body, last.span))
 }
 
 /// The first way out of `body` on which `name` hasn't been used yet, or where it ends without

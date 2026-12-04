@@ -288,6 +288,55 @@ def main(stdout: Stdout):
 const NESTED_OPTIONAL_LOCALS_PRINTS: &str =
     "False True\nFalse True\nFalse True\nFalse False\nFalse False\nFalse False\n";
 
+/// An optional the checker has seen holds nothing is still an optional where a generic's `T?`
+/// makes an optional of it (#2830): `Kept[int?](item=known).item`, with `known` an `int?` given
+/// `None` just before, holds that `None` inside, not `None` itself, as one from a lookup always
+/// did. So do a parameter narrowed by `is None`, a field narrowed the same way, a `T` worked out
+/// from such a name, and a name holding the generic's `int??` given one. Only the word `None` is
+/// the outer `None`. Before, each of these was the outer `None`.
+#[test]
+fn a_none_the_checker_can_see_is_kept_inside_a_generics_optional() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    prints_in_both_builds("none_seen_inside", NONE_SEEN_INSIDE, NONE_SEEN_INSIDE_PRINTS)
+}
+
+const NONE_SEEN_INSIDE: &str = r#"struct Kept[T]:
+    item: T?
+
+struct Shelf:
+    item: int?
+
+def wrap[T](value: T) -> T?:
+    return value
+
+def narrowed(inner: int?) -> str:
+    if inner is None:
+        return f"{Kept[int?](item=inner).item is None} {wrap(inner) is None}"
+    return "held"
+
+def main(stdout: Stdout):
+    known: int? = None
+    ages = {"a": 1}
+    unknown = ages.get("zz")
+    stdout.print(Kept[int?](item=known).item is None, Kept[int?](item=unknown).item is None)
+    stdout.print(wrap(known) is None, wrap(unknown) is None, wrap(None) is None)
+    stdout.print(narrowed(None), narrowed(4))
+    shelf = Shelf(item=None)
+    if shelf.item is None:
+        stdout.print(Kept[int?](item=shelf.item).item is None)
+    mut item = Kept[int?](item=5).item
+    item = known
+    stdout.print(item is None, (item else 7) is None)
+    item = None
+    stdout.print(item is None)
+    stdout.print(Kept[int?](item=known) == Kept[int?](item=unknown), Kept[int?](item=known) == Kept[int?](item=None))
+"#;
+
+const NONE_SEEN_INSIDE_PRINTS: &str =
+    "False False\nFalse False True\nFalse False held\nFalse\nFalse True\nTrue\nTrue False\n";
+
 /// A function giving back something narrower fits where one giving the wider thing goes, as one
 /// giving an `Answer` where `(int) -> Answer?` goes, natively: an arrow written at the call, a
 /// function named there, a nested function, either of those kept in a struct's field, and a

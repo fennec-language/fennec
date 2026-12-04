@@ -6850,6 +6850,48 @@ fn a_none_put_in_an_optional_of_an_optional_is_held_apart() {
     );
 }
 
+/// A `T?` a check has shown holds `None` is still the `T?` it was declared: put in a generic's
+/// `T?` with `T` an optional, or given to a type parameter, it's held apart from nothing, as one
+/// the check can't see is, and as native code holds it (#2830).
+#[test]
+fn a_none_the_check_can_see_is_held_apart_as_one_it_cant_see_is() {
+    prints(
+        r"
+        struct Kept[T]:
+            item: T?
+
+        struct Shelf:
+            item: int?
+
+        def wrap[T](value: T) -> T?:
+            return value
+
+        def narrowed(inner: int?) -> str:
+            if inner is None:
+                return f'{Kept[int?](item=inner).item is None} {wrap(inner) is None}'
+            return 'held'
+
+        def main(stdout: Stdout):
+            known: int? = None
+            ages = {'a': 1}
+            unknown = ages.get('zz')
+            stdout.print(Kept[int?](item=known).item is None, Kept[int?](item=unknown).item is None)
+            stdout.print(wrap(known) is None, wrap(unknown) is None, wrap(None) is None)
+            stdout.print(narrowed(None), narrowed(4))
+            shelf = Shelf(item=None)
+            if shelf.item is None:
+                stdout.print(Kept[int?](item=shelf.item).item is None)
+            mut item = Kept[int?](item=5).item
+            item = known
+            stdout.print(item is None, (item else 7) is None)
+            item = None
+            stdout.print(item is None)
+            stdout.print(Kept[int?](item=known) == Kept[int?](item=unknown), Kept[int?](item=known) == Kept[int?](item=None))
+        ",
+        "False False\nFalse False True\nFalse False held\nFalse\nFalse True\nTrue\nTrue False\n",
+    );
+}
+
 /// A generic function given only a `None` for its type parameter runs with it standing for
 /// nothing, as native code builds it (#2842).
 #[test]

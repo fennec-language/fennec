@@ -3949,6 +3949,59 @@ fn a_server_answers_a_failed_handler_with_a_500_and_logs_it() -> std::io::Result
     std::fs::remove_dir_all(&dir)
 }
 
+/// `serve` answers a request its handler crashed on with a 500, as `docs/language.md` says, the
+/// same one it answers a failed handler with, and carries on: the next request is answered as
+/// before. Before, the round's crash closed the connection with no answer at all, which a client
+/// or a proxy takes for a broken connection (reviewer round 3, 2026-12-04). Built for a heap
+/// audit and run under it on 1, 4 and 16 threads, it ends with what it should have printed and
+/// nothing live, and says the crash.
+#[test]
+fn a_server_answers_a_crashed_handler_with_a_500() -> std::io::Result<()> {
+    if !ready() || !crate::executables::audited_runtimes_built() {
+        return Ok(());
+    }
+    let dir = folder("server-crashed-handler")?;
+    let shape = "http_server_answers_a_crash_500";
+    let program = dir.join(format!("{shape}.fen"));
+    std::fs::copy(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures").join(format!("{shape}.fen")),
+        &program,
+    )?;
+    let executable = dir.join(shape);
+    let built = crate::executables::fennec_command()
+        .args(["build"])
+        .arg(&program)
+        .arg("-o")
+        .arg(&executable)
+        .env("FENNEC_HOME", &dir)
+        .env("FENNEC_AUDIT", "1")
+        .env("FENNEC_NO_DAEMON", "1")
+        .env_remove("FENNEC_THREADS_RUNTIME")
+        .output_before(FENNEC_DEADLINE)?;
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+    let wanted =
+        ["200 hello /den", "500 the server couldn't answer this request", "serve returned", "stopped"];
+    for threads in ["1", "4", "16"] {
+        let how = format!("on {threads} threads");
+        let ended = Command::new(&executable)
+            .env("FENNEC_AUDIT", "1")
+            .env("FENNEC_COUNTS", "1")
+            .env("FENNEC_THREADS", threads)
+            .env_remove("FENNEC_AUDIT_SELFTEST")
+            .output_limited(crate::executables::PROGRAM_DEADLINE, std::time::Duration::from_secs(120))?;
+        let (printed, said) =
+            (String::from_utf8_lossy(&ended.stdout), String::from_utf8_lossy(&ended.stderr));
+        assert_eq!(ended.status.code(), Some(0), "{how}: {printed}{said}");
+        let mut lines: Vec<&str> = printed.lines().collect();
+        lines.sort_unstable();
+        assert_eq!(lines, wanted, "{how}: {said}");
+        assert!(said.contains("index"), "{how}: the crash wasn't said: {said}");
+        assert!(said.contains(" live 0"), "{how}: {said}");
+        assert!(!said.contains("heap audit"), "{how}: {said}");
+    }
+    std::fs::remove_dir_all(&dir)
+}
+
 /// A server's blocking work isn't starved by clients waiting on that same server. Clients in
 /// `parallel` rounds `net.post` to a server served from a task, whose handler writes to SQLite on
 /// a blocking thread. When each client's exchange held a blocking thread while it waited for its

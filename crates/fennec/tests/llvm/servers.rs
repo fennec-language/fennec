@@ -3531,7 +3531,7 @@ def main(net: Net, stdout: Stdout) fails NetError:
         std::fs::write(&program, source)?;
         let executable = dir.join("lines");
         let built = crate::executables::fennec_command()
-            .args(["build", "--llvm", &program.to_string_lossy(), "-o", &executable.to_string_lossy()])
+            .args(["build", &program.to_string_lossy(), "-o", &executable.to_string_lossy()])
             .env("FENNEC_HOME", &dir)
             .env("FENNEC_THREADS_RUNTIME", threads)
             .output_before(FENNEC_DEADLINE)?;

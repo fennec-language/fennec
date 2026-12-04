@@ -437,6 +437,62 @@ fn a_named_function_goes_where_its_function_type_is_written() {
     );
 }
 
+/// What a call that gives back nothing gives, `?` after one that fails included, isn't printed or
+/// kept in a name, and a function with type parameters or a `ref` parameter isn't held as a
+/// value: native code has nothing to hold for either. Each is said once, where it's kept, and
+/// called on a line of its own, or by its name, each is fine, as is `_ =`.
+#[test]
+fn what_has_no_value_to_hold_isnt_kept_or_shown() {
+    let program = "
+        error Oops:
+            Bad
+
+        def greet(stdout: Stdout):
+            stdout.print('hi')
+
+        def risky(flag: bool) fails Oops:
+            if flag:
+                fail .Bad
+
+        def same[T](value: T) -> T:
+            return value
+
+        def bump(ref total: int):
+            total += 1
+
+        def doubled(number: int) -> int:
+            return number * 2
+
+        def main(stdout: Stdout) fails Oops:
+            stdout.print(greet(stdout))
+            kept = greet(stdout)
+            stdout.print(kept)
+            stdout.print(risky(False)?)
+            done = risky(False)?
+            step = same
+            pushed = bump
+            greet(stdout)
+            risky(False)?
+            _ = greet(stdout)
+            mut total = same(1)
+            bump(ref total)
+            twice = doubled
+            stdout.print(f'{twice(total)}')
+            _ = (step, pushed, done)
+    ";
+    assert_eq!(
+        problems(program),
+        [
+            "printing this would show nothing: what it calls gives back nothing @ greet(stdout)",
+            "`kept` would hold nothing: what it calls gives back nothing @ greet(stdout)",
+            "printing this would show nothing: what it calls gives back nothing @ risky(False)?",
+            "`done` would hold nothing: what it calls gives back nothing @ risky(False)?",
+            "`same` has type parameters, so it can't be held as a value @ same",
+            "`bump` takes `ref total`, so it can't be held as a value @ bump",
+        ]
+    );
+}
+
 #[test]
 fn result_expect_needs_a_reason() {
     let program = "

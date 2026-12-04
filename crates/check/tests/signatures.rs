@@ -326,9 +326,14 @@ fn written_return_types_are_checked() {
             for i in [n]:
                 yield 'x'
     ";
+    // A function that yields gives back an `Iterator`, which `-> int` doesn't say.
     assert_eq!(
         problems(program),
-        ["`a` returns a str, but this is an int @ n", "this might be None @ [1].index(n)",]
+        [
+            "`a` returns a str, but this is an int @ n",
+            "this might be None @ [1].index(n)",
+            "`e` yields, so it gives back an `Iterator[str]`, not an int @ yield \"x\"",
+        ]
     );
     assert_eq!(helps("def a(n: int) -> str:\n    return n\n"), ["return a str, or change the return type"]);
 }
@@ -440,5 +445,11 @@ fn only_the_value_a_function_ends_with_is_checked_against_its_return_type() {
             x = risky(n)?
             return risky(x)?
     ";
-    assert_eq!(problems(program), ["this can fail, but `c` doesn't say it `fails` @ risky(n)"]);
+    assert_eq!(
+        problems(program),
+        [
+            "`b` yields, so it gives back an `Iterator[int]`, not a str @ yield n",
+            "this can fail, but `c` doesn't say it `fails` @ risky(n)",
+        ]
+    );
 }

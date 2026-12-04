@@ -1,5 +1,5 @@
 //! Calls: to the program's functions and methods, to the standard library's written in
-//! Fennec, and to what the engines provide. An argument to a `mut` parameter that's a field
+//! Fennec, and to the builtins. An argument to a `mut` parameter that's a field
 //! is read into a temporary and written back after the call.
 
 use std::collections::{BTreeSet, HashSet};
@@ -786,7 +786,7 @@ impl Lowering<'_> {
         let key = owner_name(&inner).map(|owner| format!("{owner}.{name}"));
         let written =
             key.and_then(|key| self.context.signatures.get(&key)).map(|found| found.returns.clone());
-        // One the engines provide that itself gives an optional, like `dict.get`, gives that: the
+        // A builtin that itself gives an optional, like `dict.get`, gives that: the
         // chain's `None` and its own are one.
         let written = written.or_else(|| {
             fennec_check::builtin_method_returns(&inner, name).filter(|ty| matches!(ty, Type::Optional(_)))
@@ -813,7 +813,7 @@ impl Lowering<'_> {
         self.lookup(name).is_none() && !self.context.constants.contains_key(name)
     }
 
-    /// What the engines provide that a callee names: its name, its object for a method, and
+    /// The builtin a callee names: its name, its object for a method, and
     /// whether it changes that object.
     fn builtin<'e>(&self, callee: &'e Expr) -> Option<(String, Option<&'e Expr>, bool)> {
         // A tuple's or a union's `serialize` and `deserialize` are functions the checker wrote.
@@ -827,7 +827,7 @@ impl Lowering<'_> {
         match &callee.kind {
             ExprKind::Name(name) => {
                 // What the checker accepted and nothing here defines, like an import of
-                // `sqrt`, is the engines'. A program's function of the same name as a builtin is
+                // `sqrt`, is the builtin. A program's function of the same name as a builtin is
                 // its own: std's code and a dependency's still mean the builtin.
                 let written = signatures.get(name).is_some();
                 let own = self.own_function(name);

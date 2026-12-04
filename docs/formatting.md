@@ -103,9 +103,9 @@ check fails, the file is left alone and the command reports a bug.
   replaces and renamed into its place, so a full disk or a stop partway leaves it as it was.
 - With no paths, it formats the whole kit around the current folder: the nearest folder at or
   above it with a `kit.toml`. Outside a kit, it formats the current folder.
-- `fennec fmt --check [paths]` lists the files that aren't formatted and fails if there are
-  any. CI runs it on the examples, all but `examples/errors`, and on `crates/syntax/src/stdlib`
-  and `bench`.
+- `fennec fmt --check [paths]` shows the first change in each file that isn't formatted, and
+  fails if there are any. CI runs it on the examples, all but `examples/errors`, and on
+  `crates/syntax/src/stdlib` and `bench`.
 - A file that doesn't parse is skipped with a note, and counted apart in the last line, as
   `3 files: 2 formatted, 0 changed, 1 skipped`. `fennec fmt` goes on, and `--check` fails, since
   it can't vouch for a file it couldn't read as code. `fennec check` says what's wrong. A file

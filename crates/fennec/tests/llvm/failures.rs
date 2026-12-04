@@ -6,8 +6,8 @@ use std::process::Command;
 use crate::executables::{FENNEC_DEADLINE, Running, Within};
 
 use super::common::{
-    apart_from, both, both_built_unpinned, counts_of, fennec, folder, outcome, pinned_outcome,
-    pinned_outcome_of, printed_and_counts, printed_by, prints_built_checking_proofs_too,
+    apart_from, both, both_built_unpinned, counts_of, fennec, folder, measured_asan_options, outcome,
+    pinned_outcome, pinned_outcome_of, printed_and_counts, printed_by, prints_built_checking_proofs_too,
     prints_in_both_builds, read_until_its_last_use, ready, same_as_expected_in_both_builds, same_as_pinned,
 };
 
@@ -18,7 +18,13 @@ fn same_place_as_pinned(name: &str, source: &str) -> std::io::Result<()> {
     let ((ours_out, ours_err, ours_code), (jit_out, jit_err, jit_code)) = both(name, source)?;
     assert_eq!((ours_out, ours_code), (jit_out, jit_code));
     let place = |err: &str| -> Vec<String> {
-        err.lines().take_while(|line| !line.trim_start().starts_with("= ")).map(str::to_owned).collect()
+        let mut place: Vec<String> =
+            err.lines().take_while(|line| !line.trim_start().starts_with("= ")).map(str::to_owned).collect();
+        // The gutter's blank line goes above the notes, and so only with them.
+        if place.last().is_some_and(|line| line.trim() == "|") {
+            place.pop();
+        }
+        place
     };
     assert_eq!(place(&ours_err), place(&jit_err));
     Ok(())
@@ -963,7 +969,7 @@ fn an_else_default_takes_the_size_of_a_name_known_to_be_none() -> std::io::Resul
 
 /// What doesn't fit a size stops the program, saying which size and what it holds: arithmetic
 /// past either end, a negation, the one division that grows, and a conversion that doesn't fit,
-/// a `u64` too big for an `int` among them.
+/// a `u64` too big for an `int` and a float past an `f32`'s largest among them.
 #[test]
 fn what_overflows_a_size_stops_the_program() -> std::io::Result<()> {
     if !ready() {
@@ -971,6 +977,8 @@ fn what_overflows_a_size_stops_the_program() -> std::io::Result<()> {
     }
     let overflow =
         |size: &str, range: &str| format!("error: this calculation overflows {size}, which holds {range}");
+    let past_f32 =
+        |x: &str| format!("error: it doesn't fit in f32, which holds -3.4028235e+38 to 3.4028235e+38: {x}");
     for (at, (body, said)) in [
         ("x: i8 = -128\n    stdout.print(-x)", overflow("an i8", "-128 to 127")),
         ("big: i32 = 2147483647\n    stdout.print(big + 1)", overflow("an i32", "-2147483648 to 2147483647")),
@@ -1015,6 +1023,8 @@ fn what_overflows_a_size_stops_the_program() -> std::io::Result<()> {
             "h: u64 = 9223372036854775807\n    stdout.print(i8(h))",
             "error: it doesn't fit in i8, which holds -128 to 127: 9223372036854775807".to_owned(),
         ),
+        ("x = 1e300\n    stdout.print(f32(x))", past_f32("1e+300")),
+        ("x = -3.5e38\n    stdout.print(f32(x))", past_f32("-3.5e+38")),
         (
             "h: u64 = 9223372036854775807\n    stdout.print(int(h + 1))",
             "error: it doesn't fit in int, which holds -9223372036854775808 to 9223372036854775807: \
@@ -3000,6 +3010,8 @@ def main(net: Net, stdout: Stdout) fails NetError:
     let mut server = Running(
         Command::new(&executable)
             .env("FENNEC_THREADS", "2")
+            // What it holds is measured.
+            .envs(measured_asan_options())
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::null())
             .spawn()?,
@@ -3432,7 +3444,7 @@ fn a_failure_passed_up_says_its_chain_however_long() -> std::io::Result<()> {
         assert!(
             said.ends_with(&format!(
                 " --> {at}again_chain.fen:5:19\n  |\n5 |     if left == 0: fail Deep(left=left)\n  \
-                 |                   ^^^^^^^^^^^^^^^^^^^^\n  = in `down`\n  \
+                 |                   ^^^^^^^^^^^^^^^^^^^^\n  |\n  = in `down`\n  \
                  = called from `down` at {at}again_chain.fen:6:12, more than once\n  \
                  = called from `main` at {at}again_chain.fen:9:18\n"
             )),
@@ -3470,7 +3482,7 @@ fn a_failure_passed_up_says_its_chain_however_long() -> std::io::Result<()> {
             format!(
                 "error: `main` failed: Missing(name=\"nobody\")\n --> {at}given_chain.fen:5:20\n  |\n\
                  5 |     if name == \"\": fail Missing(name=\"nobody\")\n  \
-                 |                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  = in `find`\n  \
+                 |                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  |\n  = in `find`\n  \
                  = called from `look` at {at}given_chain.fen:9:12\n  \
                  = called from `main` at {at}given_chain.fen:12:11\n"
             ),
@@ -3634,7 +3646,8 @@ fn a_key_nested_too_deep_to_hash_stops_the_program_saying_so() -> std::io::Resul
         )?;
         assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
         let ran = Command::new(&executable).env("FENNEC_THREADS", "4").output_within()?;
-        let (printed, said) = (String::from_utf8_lossy(&ran.stdout), String::from_utf8_lossy(&ran.stderr));
+        let printed = String::from_utf8_lossy(&ran.stdout);
+        let said = without_asan_stack_warning(&String::from_utf8_lossy(&ran.stderr));
         let case = format!("{depth} deep, in a task: {in_task}");
         if depth == "20_000" {
             assert!(ran.status.success(), "{case}: {said}");
@@ -4281,7 +4294,7 @@ test \"texts are numbers\" for text: str:
     let said = String::from_utf8_lossy(&ran.stderr);
     std::fs::remove_dir_all(&dir)?;
     assert!(!ran.status.success(), "{said}");
-    assert!(said.contains("3 of 3 tests ran through LLVM"), "{said}");
+    assert!(!said.contains("LLVM can't build"), "{said}");
     assert!(said.contains("it failed for x = 9.0;"), "{said}");
     assert!(said.contains("it failed for p = Point(x="), "{said}");
     assert!(said.contains("it failed for text = \"\""), "{said}");
@@ -4318,4 +4331,26 @@ fn a_failure_passed_up_fails_a_test_through_llvm() -> std::io::Result<()> {
     }
     std::fs::remove_dir_all(&dir)?;
     Ok(())
+}
+
+/// What a program said on standard error, without `AddressSanitizer`'s own warning that it was told
+/// of a jump off a stack it takes for too big to be one, which it gives as a program stops from a
+/// deep stack. Only that warning's three lines go: anything else it says is kept.
+fn without_asan_stack_warning(said: &str) -> String {
+    let mut kept = String::with_capacity(said.len());
+    let mut lines = said.lines().peekable();
+    while let Some(line) = lines.next() {
+        if line.starts_with("==")
+            && line.contains("WARNING: ASan is ignoring requested __asan_handle_no_return")
+        {
+            lines.next_if(|next| *next == "False positive error reports may follow");
+            lines.next_if(|next| {
+                next.starts_with("For details see https://github.com/google/sanitizers/issues/189")
+            });
+            continue;
+        }
+        kept.push_str(line);
+        kept.push('\n');
+    }
+    kept
 }

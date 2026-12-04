@@ -657,6 +657,83 @@ fn a_failure_out_of_main_stops_the_program_with_exit_code_1() {
     );
 }
 
+/// A failure a launched task passes up out of `main` names where it was made, in the task, and a
+/// task's crash passed up names no place, as compiled code's stops do. Before, both named the
+/// `with launch` they came out of.
+#[test]
+fn a_failure_out_of_a_task_names_where_it_was_made() {
+    let (printed, ended) = ran("
+        from std.concurrent import Crashed
+
+        error Late:
+            by: int
+
+        def slow() fails Late:
+            fail Late(by=1)
+
+        def main(stdout: Stdout) fails Late | Crashed:
+            with launch(() => slow()?)?:
+                stdout.print('launched')
+        ");
+    assert_eq!(printed, "launched\n");
+    let Ended::Stopped(said) = ended else { panic!("{ended:?}") };
+    assert!(said.starts_with("error: `main` failed: Late(by=1)\n --> test.fen:7:5"), "{said}");
+    let (printed, ended) = ran("
+        from std.concurrent import Crashed
+
+        def crashes(stdout: Stdout):
+            limits = [1, 2, 3]
+            stdout.print(limits[len(limits) + 40])
+
+        def main(stdout: Stdout) fails Crashed:
+            with launch(() => crashes(stdout))?:
+                stdout.print('launched')
+        ");
+    assert_eq!(printed, "launched\n");
+    let Ended::Stopped(said) = ended else { panic!("{ended:?}") };
+    assert!(
+        said.contains("error: `main` failed: the task crashed\n  Crashed(why=\"the task crashed\")\n"),
+        "{said}"
+    );
+    assert!(!said.contains("-->"), "{said}");
+}
+
+/// A failure that stops the program shows its notes after it, a line each, as compiled code does,
+/// out of `main` and through `.expect`, whose stop says it was expected to succeed. `max` and
+/// `min` of an empty list say so in compiled code's words.
+#[test]
+fn a_stop_shows_a_failures_notes_and_says_what_compiled_code_says() {
+    let program = "
+        error Missing:
+            path: str
+
+        def load(path: str) -> int fails Missing:
+            mut missing = Missing(path=path)
+            missing.add_note('looked everywhere')
+            fail missing
+
+        def main(stdout: Stdout) fails Missing:
+            WHAT
+        ";
+    let stops = [
+        (
+            "stdout.print(load('x')?)",
+            "error: `main` failed: Missing(path=\"x\")\nnote: looked everywhere\n --> test.fen:7:5",
+        ),
+        (
+            "stdout.print(load('x').expect('x is there'))",
+            "error: this was expected to succeed (x is there), but it failed: Missing(path=\"x\")\nnote: looked everywhere\n  --> test.fen:10:18",
+        ),
+        ("stdout.print(max([1][1:]))", "error: `max` of an empty list\n  --> test.fen:10:18"),
+        ("stdout.print(min([1][1:]))", "error: `min` of an empty list\n  --> test.fen:10:18"),
+    ];
+    for (what, stop) in stops {
+        let (_, ended) = ran(&program.replace("WHAT", what));
+        let Ended::Stopped(said) = ended else { panic!("{what}: {ended:?}") };
+        assert!(said.starts_with(stop), "{what}: {said}");
+    }
+}
+
 #[test]
 fn an_int_that_overflows_stops_the_program() {
     let (printed, ended) = ran("
@@ -670,6 +747,34 @@ fn an_int_that_overflows_stops_the_program() {
         ");
     assert_eq!(printed, "2432902008176640000\n");
     assert!(matches!(&ended, Ended::Stopped(said) if said.contains("overflows an int")), "{ended:?}");
+}
+
+/// `f32(x)` of a finite float past an `f32`'s largest stops the program, in compiled code's words,
+/// where one that rounds to the largest, NaN and infinity convert without a word.
+#[test]
+fn an_f32_of_a_float_past_its_largest_stops_the_program() {
+    prints(
+        "
+        from std.math import INFINITY, NAN
+
+        def main(stdout: Stdout):
+            stdout.print(f32(3.4028235e38), f32(NAN), f32(-INFINITY), f32(3.0e38) * f32(3.0e38))
+        ",
+        "3.4028235e+38 nan -inf inf\n",
+    );
+    let (printed, ended) = ran("
+        def main(stdout: Stdout):
+            x = -1e300
+            stdout.print('before')
+            stdout.print(f32(x))
+        ");
+    assert_eq!(printed, "before\n");
+    assert!(
+        matches!(&ended, Ended::Stopped(said) if said.starts_with(
+            "error: it doesn't fit in f32, which holds -3.4028235e+38 to 3.4028235e+38: -1e+300\n"
+        )),
+        "{ended:?}"
+    );
 }
 
 /// A `-` in front of a written number is part of the number, so the least each size holds can be
@@ -1167,6 +1272,10 @@ fn a_field_lent_by_ref_is_checked_when_it_comes_back() {
         assert_eq!(got, printed, "{program}");
         assert!(matches!(&ended, Ended::Stopped(said) if said.contains(&broken(field))), "{ended:?}");
     }
+    // A turn a `return` leaves brings its item back at the `return`'s value, where compiled code
+    // says the rule is broken, and not at the loop.
+    let (_, ended) = ran(WHERE_LENT_TO_A_RETURNING_TURN);
+    assert!(matches!(&ended, Ended::Stopped(said) if said.contains(" --> test.fen:7:16\n")), "{ended:?}");
 }
 
 const WHERE_LENT_TO_A_CALL: &str = r#"struct Stats:
@@ -1320,7 +1429,7 @@ Holder(order=Order.Move(steps=2), orders=[Order.Wait, Order.Move(steps=5)])
         ),
         (
             SAVED_RULE_THROUGH_PACK,
-            r"refused Gauge.level breaks its `where` rule, at byte 25
+            r"refused Gauge.level is -4, which breaks its `where` rule `level >= 0`, at byte 25
 ",
         ),
     ] {
@@ -1514,8 +1623,10 @@ fn a_generator_let_go_of_partway_runs_its_cleanup_where_compiled_code_frees_it()
     ] {
         let (printed, ended) = ran(&format!("{LETTING_GO}{body}"));
         assert_eq!(printed, expected, "{body}");
+        // The stop names where the generator function is written, as compiled code's free does.
         if stops {
-            assert!(matches!(&ended, Ended::Stopped(said) if said.contains(stopped)), "{ended:?}");
+            let named = |said: &str| said.contains(stopped) && said.contains(" --> test.fen:14:1\n");
+            assert!(matches!(&ended, Ended::Stopped(said) if named(said)), "{ended:?}");
         } else {
             assert_eq!(ended, Ended::Exited(0));
         }
@@ -2893,6 +3004,34 @@ fn a_buffer_is_held_as_the_list_it_prints_as() {
     );
 }
 
+/// `list.insert` and `Buffer.insert` count a negative place from the end, as `[]` does: `-1` goes
+/// before the last item. One before the front stops the program (#2825). The compiled program does
+/// the same, in `llvm/lists.rs`'s `a_negative_insert_counts_from_the_end`.
+#[test]
+fn a_negative_insert_counts_from_the_end() {
+    let (printed, ended) = ran("
+        def main(stdout: Stdout):
+            mut ns = [2, 4]
+            ns.insert(-1, 3)
+            ns.insert(-3, 1)
+            ns.insert(len(ns), 5)
+            mut words = ['b', 'd']
+            words.insert(-1, 'c')
+            words.insert(-3, 'a')
+            mut buffer = Buffer[int](capacity=2)
+            buffer.push(7)
+            buffer.push(9)
+            buffer.insert(-1, 8)
+            buffer.insert(-3, 6)
+            stdout.print(ns, words, buffer)
+            ns.insert(-7, 0)
+            stdout.print(ns)
+        ");
+    assert_eq!(printed, "[1, 2, 3, 4, 5] [\"a\", \"b\", \"c\", \"d\"] [6, 7, 8, 9]\n", "{ended:?}");
+    let Ended::Stopped(said) = ended else { panic!("{ended:?}") };
+    assert!(said.starts_with("error: can't insert at -7 in a list of length 5"), "{said}");
+}
+
 /// A struct with no fields is equal to every other of its type: a list with any of them holds one,
 /// at its front, a dict or a set keeps one key for them all, and two lists of them are equal when
 /// they're as long as each other. The compiled program is to print the same (#2854).
@@ -4193,7 +4332,7 @@ fn an_f32_is_rounded_after_each_step_and_prints_shortest() {
             three = f32(3)
             summed = tenth + tenth + tenth
             stdout.print(tenth, three, summed, tenth * three, three / f32(7), -tenth, summed == f32(0.3), summed < three)
-            stdout.print(float(tenth), int(three / f32(2)), f32(16777217), f32(1e39), f32(2.5e-7), f32(123456789.0))
+            stdout.print(float(tenth), int(three / f32(2)), f32(16777217), f32(3.4028235e38), f32(2.5e-7), f32(123456789.0))
             body = Body(mass=1.5, speed=f32(1) / f32(3))
             stdout.print(body, [tenth, three], {tenth: 'tenth'}, f'{summed}')
             mut total: f32 = 0.0
@@ -4203,9 +4342,38 @@ fn an_f32_is_rounded_after_each_step_and_prints_shortest() {
             return
         ",
         "0.1 3.0 0.3 0.3 0.42857143 -0.1 True True\n\
-         0.10000000149011612 1 16777216.0 inf 2.5e-07 123456790.0\n\
+         0.10000000149011612 1 16777216.0 3.4028235e+38 2.5e-07 123456790.0\n\
          Body(mass=1.5, speed=0.33333334) [0.1, 3.0] {0.1: \"tenth\"} 0.3\n\
          4.5 200.0 -0.0 1e+20\n",
+    );
+}
+
+/// Numbers written out and joined by arithmetic, where an `f32` goes, are worked out in `f32`, as
+/// compiled code works them out (`llvm::sums_of_literals_are_worked_out_in_the_size_they_go_into`).
+#[test]
+fn sums_of_literals_are_worked_out_in_the_size_they_go_into() {
+    prints(
+        "
+        struct Velocity:
+            x: f32 = 0.0
+
+            def *(self, scale: f32) -> Velocity:
+                return Velocity(x=self.x * scale)
+
+        def picked(found: f32?) -> f32:
+            return found else 16.0 / 9.0
+
+        def main(stdout: Stdout):
+            aspect: f32 = 16.0 / 9.0
+            mut level: u8 = 200 + 55
+            level -= 2 * 3
+            sized: list[f32] = [16.0 / 9.0, 0.5 - 0.25]
+            speed: f32 = 0.1
+            fast = Velocity(x=1.5) * (1.0 / 3.0)
+            stdout.print(aspect, level, sized, 16.0 / 9.0, aspect * (1.0 / 3.0))
+            stdout.print(fast.x, max(speed, 1.0 / 3.0), min(-(0.5 + 0.25), speed), picked(None))
+        ",
+        "1.7777778 249 [1.7777778, 0.25] 1.7777777777777777 0.5925926\n0.5 0.33333334 -0.75 1.7777778\n",
     );
 }
 
@@ -6627,7 +6795,7 @@ fn two_shared_values_are_equal_when_they_hold_equal_values() {
 
 /// An optional of an optional keeps a `None` inside apart from `None`, nothing found (#2413): a
 /// `None` popped, got or removed from a `list[int?]` or a `SortedMap[int, str?]`, and a generic
-/// `T?` or an `int??` returned that holds an `int?` that's `None`. `else` takes off one level, as
+/// `T?` returned that holds an `int?` that's `None`. `else` takes off one level, as
 /// narrowing with `is not None` does, and it prints as what it holds. Held to native code, debug
 /// and release.
 #[test]
@@ -6641,10 +6809,13 @@ fn an_optional_of_an_optional_keeps_a_none_inside_apart() {
                 return None
             return items[0]
 
-        def held_as_found(given: int?) -> int??:
+        def held_as_found[T](given: T) -> T?:
             return given
 
-        def described(found: int??) -> str:
+        def blank() -> int?:
+            return None
+
+        def described[T](found: T?) -> str:
             match found:
                 case None:
                     return "nothing"
@@ -6652,7 +6823,7 @@ fn an_optional_of_an_optional_keeps_a_none_inside_apart() {
                     return f"found {inner}"
 
         def main(stdout: Stdout):
-            none_int: int? = None
+            none_int = blank()
             mut numbers: list[int?] = [none_int, 5]
             stdout.print(numbers.get(0) is None, numbers.get(9) is None, numbers.get(0) else 8, numbers.get(9) else 8)
             stdout.print(numbers.remove(none_int) is None, numbers.remove(none_int) is None, len(numbers))
@@ -6674,29 +6845,27 @@ fn an_optional_of_an_optional_keeps_a_none_inside_apart() {
     );
 }
 
-/// A `T?` that's `None`, passed to a `T??` parameter or put in a `T??` field, is held there
-/// apart from nothing, as native code holds it and as a `return` does: a `T??` never collapses
-/// into a `T?` (#2465). A `None` written out is nothing at every level, and a `T??` given to a
-/// `T??` is kept as it is. A `T??` local the checker narrows to the `T?` it was given is read as
-/// that `T?`, natively too, until the checker keeps its levels.
+/// A `T?` that's `None`, put in a generic's `T?` field with `T` an optional, is held there apart
+/// from nothing, as native code holds it and as a `return` does: an optional of an optional never
+/// collapses into a `T?` (#2465). A `None` written out is nothing at every level.
 #[test]
 fn a_none_put_in_an_optional_of_an_optional_is_held_apart() {
     prints(
         r"
-        struct Holder:
-            value: int??
+        struct Holder[T]:
+            value: T?
 
-        def shown(value: int??) -> bool:
-            return value is None
+        def shown(held: Holder[int?]) -> bool:
+            return held.value is None
 
-        def given_back(inner: int?) -> int??:
-            return inner
+        def given_back(inner: int?) -> Holder[int?]:
+            return Holder[int?](value=inner)
 
         def probe(inner: int?, stdout: Stdout):
-            stdout.print(shown(inner), shown(None), shown(given_back(inner)))
-            held = Holder(value=inner)
+            stdout.print(shown(Holder[int?](value=inner)), shown(Holder[int?](value=None)), shown(given_back(inner)))
+            held = Holder[int?](value=inner)
             stdout.print(held.value is None, (held.value else 1) is None)
-            mut box = Holder(value=None)
+            mut box = Holder[int?](value=None)
             stdout.print(box.value is None)
             box.value = inner
             stdout.print(box.value is None)
@@ -6706,6 +6875,48 @@ fn a_none_put_in_an_optional_of_an_optional_is_held_apart() {
             probe(3, stdout)
         ",
         "False True False\nFalse True\nTrue\nFalse\nFalse True False\nFalse False\nTrue\nFalse\n",
+    );
+}
+
+/// A `T?` a check has shown holds `None` is still the `T?` it was declared: put in a generic's
+/// `T?` with `T` an optional, or given to a type parameter, it's held apart from nothing, as one
+/// the check can't see is, and as native code holds it (#2830).
+#[test]
+fn a_none_the_check_can_see_is_held_apart_as_one_it_cant_see_is() {
+    prints(
+        r"
+        struct Kept[T]:
+            item: T?
+
+        struct Shelf:
+            item: int?
+
+        def wrap[T](value: T) -> T?:
+            return value
+
+        def narrowed(inner: int?) -> str:
+            if inner is None:
+                return f'{Kept[int?](item=inner).item is None} {wrap(inner) is None}'
+            return 'held'
+
+        def main(stdout: Stdout):
+            known: int? = None
+            ages = {'a': 1}
+            unknown = ages.get('zz')
+            stdout.print(Kept[int?](item=known).item is None, Kept[int?](item=unknown).item is None)
+            stdout.print(wrap(known) is None, wrap(unknown) is None, wrap(None) is None)
+            stdout.print(narrowed(None), narrowed(4))
+            shelf = Shelf(item=None)
+            if shelf.item is None:
+                stdout.print(Kept[int?](item=shelf.item).item is None)
+            mut item = Kept[int?](item=5).item
+            item = known
+            stdout.print(item is None, (item else 7) is None)
+            item = None
+            stdout.print(item is None)
+            stdout.print(Kept[int?](item=known) == Kept[int?](item=unknown), Kept[int?](item=known) == Kept[int?](item=None))
+        ",
+        "False False\nFalse False True\nFalse False held\nFalse\nFalse True\nTrue\nTrue False\n",
     );
 }
 

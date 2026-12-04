@@ -72,19 +72,26 @@ fn new_kit(dir: &Path) -> Result<String, String> {
     let absolute = std::fs::canonicalize(dir)
         .map_err(|err| format!("couldn't read {}: {}", dir.display(), crate::io_said(&err)))?;
     let folder = absolute.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
-    let name = kit_name(&folder).ok_or_else(|| {
-        format!(
-            "the folder `{folder}` can't name a kit: use lowercase letters, digits and `_`, starting with a letter"
-        )
-    })?;
+    let name = kit_name(&folder).map_err(|why| format!("the folder `{folder}` can't name a kit: {why}"))?;
     starter::write(dir, &name)?;
     Ok(name)
 }
 
-/// The kit name a folder's name gives: `My-Game` is the kit `my_game`.
-fn kit_name(folder: &str) -> Option<String> {
+/// The kit name a folder's name gives, `My-Game` giving the kit `my_game`, or why it gives none.
+pub(crate) fn kit_name(folder: &str) -> Result<String, &'static str> {
     let name = folder.to_lowercase().replace('-', "_");
-    valid_name(&name).then_some(name)
+    if !valid_name(&name) {
+        return Err("use lowercase letters, digits and `_`, starting with a letter");
+    }
+    // `fennec build` writes the program, named after the kit, in the kit's folder, which already
+    // has the folder `src`; and a new kit's `.gitignore` names the program, which would leave the
+    // kit's code out of git (#3004).
+    if name == "src" {
+        return Err(
+            "a kit's code is in its folder `src`, and `fennec build` writes the program, named after the kit, beside it",
+        );
+    }
+    Ok(name)
 }
 
 /// `AGENTS.md`'s text with the current guidance in it, or why it can't be put there safely.
@@ -149,10 +156,14 @@ mod tests {
 
     #[test]
     fn a_folder_names_a_kit_when_it_can() {
-        assert_eq!(kit_name("My-Game").as_deref(), Some("my_game"));
-        assert_eq!(kit_name("arena").as_deref(), Some("arena"));
-        assert_eq!(kit_name("1st"), None);
-        assert_eq!(kit_name("a b"), None);
+        assert_eq!(kit_name("My-Game").as_deref(), Ok("my_game"));
+        assert_eq!(kit_name("arena").as_deref(), Ok("arena"));
+        assert!(kit_name("1st").is_err());
+        assert!(kit_name("a b").is_err());
+        for src in ["src", "Src", "SRC"] {
+            assert!(kit_name(src).is_err_and(|why| why.contains("folder `src`")), "{src}");
+        }
+        assert_eq!(kit_name("src_tools").as_deref(), Ok("src_tools"));
     }
 
     #[test]

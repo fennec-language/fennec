@@ -1,7 +1,8 @@
 //! `fennec fmt`: formats files in place, or with `--check` lists the ones that aren't
-//! formatted. A folder means every `.fen` file under it. With no path, it formats the kit
+//! formatted, each with its first change. A folder means every `.fen` file under it. With no path, it formats the kit
 //! around the current folder, or the current folder if it isn't in a kit.
 
+use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -140,6 +141,7 @@ fn format_file(path: &Path, check: bool) -> Result<Done, ()> {
     }
     if check {
         println!("{shown}");
+        print!("{}", first_change(&source, &formatted));
     } else {
         write_over(path, &formatted).map_err(|err| eprintln!("error: couldn't write {shown}: {err}"))?;
         println!("formatted {shown}");
@@ -163,6 +165,52 @@ fn write_over(path: &Path, text: &str) -> std::io::Result<()> {
     written
 }
 
+/// The most lines of each side of a change `--check` shows, so a file that's one change from top
+/// to bottom shows what's wrong without all of it.
+const SHOWN_LINES: usize = 4;
+
+/// How many lines, taken out and put in together, a change can be and still be found as one.
+const LONGEST_CHANGE: usize = 80;
+
+/// The first place formatting changes a file, as `--check` shows it under the file's name: the
+/// lines it would take out, marked `-`, then the ones it would put in, marked `+`, each with its
+/// line number, and a last line when there's more. Spaces at the end of a line show as `·`, since
+/// taking them off is a change too.
+fn first_change(source: &str, formatted: &str) -> String {
+    let old: Vec<&str> = source.split('\n').collect();
+    let new: Vec<&str> = formatted.split('\n').collect();
+    let same = old.iter().zip(&new).take_while(|(one, other)| one == other).count();
+    let (old, new) = (old.get(same..).unwrap_or_default(), new.get(same..).unwrap_or_default());
+    let (taken, put) =
+        change_at_start(old, new).unwrap_or((old.len().min(SHOWN_LINES + 1), new.len().min(SHOWN_LINES + 1)));
+    let width = (same + taken.max(put).min(SHOWN_LINES)).to_string().len();
+    let mut shown = String::new();
+    for (sign, lines, count) in [('-', old, taken), ('+', new, put)] {
+        for (at, whole) in lines.iter().take(count.min(SHOWN_LINES)).enumerate() {
+            let line = whole.trim_end_matches(' ');
+            let spaces = "·".repeat(whole.len() - line.len());
+            let _ = writeln!(shown, "  {:>width$} {sign} {line}{spaces}", same + at + 1);
+        }
+    }
+    if taken > SHOWN_LINES || put > SHOWN_LINES || old.get(taken..) != new.get(put..) {
+        shown.push_str("  and more after this\n");
+    }
+    shown
+}
+
+/// How many lines at the start of `old` formatting takes out, and how many at the start of `new`
+/// it puts in, for its first change: the fewest in all after which both read the same for two
+/// lines, or to both their ends. None for a change longer than `LONGEST_CHANGE` lines.
+fn change_at_start(old: &[&str], new: &[&str]) -> Option<(usize, usize)> {
+    (1..=LONGEST_CHANGE).find_map(|size| {
+        (0..=size).map(|taken| (taken, size - taken)).find(|&(taken, put)| {
+            // Two slices that are the same and shorter than two lines both run to their ends.
+            let after_old = old.get(taken..(taken + 2).min(old.len()));
+            after_old.is_some() && after_old == new.get(put..(put + 2).min(new.len()))
+        })
+    })
+}
+
 /// The one-based line and column of a byte offset.
 pub(crate) fn position(source: &str, offset: u32) -> (usize, usize) {
     let offset = usize::try_from(offset).unwrap_or(0).min(source.len());
@@ -170,4 +218,45 @@ pub(crate) fn position(source: &str, offset: u32) -> (usize, usize) {
     let line_start = before.rfind('\n').map_or(0, |newline| newline + 1);
     let column = before.get(line_start..).map_or(0, |text| text.chars().count());
     (before.matches('\n').count() + 1, column + 1)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::first_change;
+
+    /// A line changed in place shows as itself taken out and put back formatted, at its line.
+    #[test]
+    fn a_line_changed_in_place_is_shown_both_ways() {
+        let source = "def main(stdout: Stdout):\n    total = 1+2\n    stdout.print(total)\n";
+        let formatted = "def main(stdout: Stdout):\n    total = 1 + 2\n    stdout.print(total)\n";
+        assert_eq!(first_change(source, formatted), "  2 -     total = 1+2\n  2 +     total = 1 + 2\n");
+    }
+
+    /// A line put in, a blank one between two functions say, is shown alone, and the lines after
+    /// it that only moved down aren't.
+    #[test]
+    fn a_line_put_in_is_shown_alone() {
+        let source = "def one() -> int:\n    return 1\ndef two() -> int:\n    return 2\n";
+        let formatted = "def one() -> int:\n    return 1\n\n\ndef two() -> int:\n    return 2\n";
+        assert_eq!(first_change(source, formatted), "  3 + \n  4 + \n");
+    }
+
+    /// Spaces at the end of a line show, since taking them off is the change; and a change further
+    /// down is said, not shown.
+    #[test]
+    fn spaces_at_the_end_show_and_a_later_change_is_said() {
+        let source = "x = 1  \ny = 2\nz = 3\nw = 4+4\n";
+        let formatted = "x = 1\ny = 2\nz = 3\nw = 4 + 4\n";
+        assert_eq!(first_change(source, formatted), "  1 - x = 1··\n  1 + x = 1\n  and more after this\n");
+    }
+
+    /// A change of more lines than are shown shows the first of them, and says there's more.
+    #[test]
+    fn a_long_change_shows_its_first_lines() {
+        let source = "a=1\nb=2\nc=3\nd=4\ne=5\nf=6\n";
+        let formatted = "a = 1\nb = 2\nc = 3\nd = 4\ne = 5\nf = 6\n";
+        let shown = first_change(source, formatted);
+        assert!(shown.starts_with("  1 - a=1\n  2 - b=2\n  3 - c=3\n  4 - d=4\n  1 + a = 1\n"), "{shown}");
+        assert!(shown.ends_with("  4 + d = 4\n  and more after this\n"), "{shown}");
+    }
 }

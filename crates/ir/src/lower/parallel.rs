@@ -365,12 +365,12 @@ impl Lowering<'_> {
 
     /// `intrinsics.launch(task)`, the task a closure taking nothing: started as a closure that
     /// calls it and gives back how it ended, as the runtime reads it, `0` normally, or `2` when it
-    /// failed, its failure handed over first.
+    /// failed, its failure handed over first. `site` is where it's launched, the task's own arrow.
     pub(super) fn launch_task(
         &mut self,
         dest: Option<LocalId>,
         values: &[Operand],
-        span: Span,
+        (span, site): (Span, Span),
     ) -> Lowered<LocalId> {
         let [Operand::Local(closure)] = values else {
             return Err("`launch` given something other than a task".to_owned());
@@ -409,7 +409,7 @@ impl Lowering<'_> {
                 args,
                 changes: false,
             },
-            span,
+            site,
         );
         Ok(dest)
     }

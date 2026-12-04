@@ -28,6 +28,29 @@ let_go() {
   [ "$holder" != "$$" ] || "$root/.github/scripts/gate-lock.sh" release "$$"
 }
 trap let_go EXIT
+# The incremental builds gates leave here go before this one builds. Every branch gated in a
+# worktree leaves its own, which another branch's build barely uses, and they were about 18 of a
+# gate folder's 21 GB on 2026-12-03. Only `debug/incremental` goes, the runtime variants' and
+# Windows' too, so the dependencies stay built, and the workspace's own crates build cold. Not
+# while a compiler here is using them: one run by hand, outside the gate's lock, would lose its
+# files part way. What it freed is said.
+clear_incremental() {
+  local folder size kb=0
+  if pgrep -f -- "incremental=$root/target/" > /dev/null; then
+    echo "gate: a build here is using its incremental builds, so they stay" >&2
+    return 0
+  fi
+  for folder in target/debug/incremental target/*/debug/incremental target/*/*/debug/incremental; do
+    [ -d "$folder" ] || continue
+    size=$(du -sk "$folder" 2> /dev/null) || size=0
+    rm -rf "$folder" || { echo "gate: couldn't clear $folder" >&2; continue; }
+    kb=$((kb + ${size%%[[:space:]]*}))
+  done
+  # In tenths of a GB, rounded.
+  local tenths=$(((kb * 10 + 524288) / 1048576))
+  [ "$kb" -eq 0 ] || echo "gate: cleared the incremental builds left here, $((tenths / 10)).$((tenths % 10)) GB" >&2
+}
+clear_incremental
 # How much the disk it builds on has free, said loudly first when it's under 40 GB, and again by
 # its summary: a gate builds 7 to 13 GB in its worktree, and a build that runs out of room part way
 # leaves broken objects behind, as one lane's did with 12 GB free on 2026-11-17. It still runs.
@@ -72,7 +95,8 @@ export FENNEC_NO_DAEMON=1
 export CI=true
 # But with `CI` set, cargo builds without incremental compilation, and the debug runtime a release
 # hello world links came out 64 KB bigger after dead-strip, past `linkage-check`'s budget, measured
-# from builds without it. So the builds stay incremental, as they were.
+# from builds without it. So the builds stay incremental, as they were, but the runtime's own crate,
+# which `runtime_cargo` builds as `Cargo.toml` says.
 export CARGO_INCREMENTAL=1
 # Every executable a build makes as a new file, a line each, which macOS may hold at its first
 # launch: counted for each step at the end.
@@ -205,17 +229,25 @@ whole_runtime() {
     crates+=(-p "$(sed -n 's/^name = "\(.*\)"$/\1/p' "$manifest" | sed -n 1p)")
   done
   cargo clean --target-dir "$folder" "${crates[@]}" || return 1
-  cargo build --locked --target-dir "$folder" "$@" || return 1
+  runtime_cargo build --locked --target-dir "$folder" "$@" || return 1
   .github/scripts/whole-archive.sh "$library"
 }
 
+# Cargo without `CI` or `CARGO_INCREMENTAL`, each of which turns incremental compilation on or off
+# for every crate at once, over what `Cargo.toml` says: so the runtime's own crate is built whole,
+# as it says, and every other incrementally, as the rest of the gate builds them. A build only, so
+# nothing that runs reads the `CI` it leaves out.
+runtime_cargo() {
+  env -u CI -u CARGO_INCREMENTAL cargo "$@"
+}
+
 runtime() {
-  cargo build --locked -p fennec -p fennec-runtime || return 1
+  runtime_cargo build --locked -p fennec -p fennec-runtime || return 1
   whole_runtime target/debug/libfennec_runtime.a target -p fennec -p fennec-runtime || return 1
   # Every variant `fennec build` may take, fresh, so none is left over from another commit.
   for features in threads audit threads,audit; do
     dir="target/$(echo "$features" | tr , -)"
-    cargo build --locked -p fennec-runtime --features "$features" --target-dir "$dir" || return 1
+    runtime_cargo build --locked -p fennec-runtime --features "$features" --target-dir "$dir" || return 1
     whole_runtime "$dir/debug/libfennec_runtime.a" "$dir" -p fennec-runtime --features "$features" || return 1
     cp "$dir/debug/libfennec_runtime.a" "target/debug/libfennec_runtime_$(echo "$features" | tr , _).a" || return 1
   done
@@ -449,7 +481,7 @@ quick() {
   # With no git settings but git's own, as CI's runners have: this Mac's git names a new
   # repository's first branch `main`, which hid two tests that needed it, and CI found them.
   local script
-  for script in test-fetch test-open-pr test-landing test-sweep-worktrees test-flakes test-nightly-report test-mutants test-gate-lock; do
+  for script in test-fetch test-open-pr test-landing test-sweep-worktrees test-flakes test-nightly-report test-mutants test-gate-lock test-runtimes-current; do
     if ! GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null ".github/scripts/$script.sh" > "$said" 2>&1; then
       cat "$said"
       echo "$script" >> "$names"
@@ -496,6 +528,18 @@ quick() {
 tests() {
   local said="$logs/tests.txt" status=0
   : > "$said"
+  # What the tests of `fennec` run, built first, and then the runtime libraries they link checked,
+  # right before they run: each whole, and from the same source as the `fennec` just built (see
+  # runtimes-current.sh). A change to the source after `runtime` built them has the tests build the
+  # plain library again in place, which `runtime` never checked: so #2848's gate checked a whole
+  # library, and its LLVM tests then linked one missing 65 `….llvm.<number>` names.
+  if ! { cargo test --locked --no-run -p fennec && .github/scripts/runtimes-current.sh target/debug/fennec; } \
+    >> "$said" 2>&1; then
+    cat "$said"
+    echo "runtimes-current" >> "$names"
+    echo "$every_named" >> "$names"
+    return 1
+  fi
   # A failing test keeps its temporary folder and says where (see `fennec-temp`), for the step's
   # failure to keep with its log.
   FENNEC_KEEP_FAILED=1 cargo test --locked --no-fail-fast -p fennec --test fennec 'llvm::' >> "$said" 2>&1 \

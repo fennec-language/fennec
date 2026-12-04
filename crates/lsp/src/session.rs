@@ -457,7 +457,7 @@ impl Session {
         if let Some(why) = program.and_then(|program| self.breaks(&program, &spans, &new_name)) {
             return Err(why);
         }
-        let Some((_, analysis)) = self.at_position(params, true) else {
+        let Some((_, analysis)) = self.at_position(params, true, false) else {
             return Err("there's no name here to rename".to_owned());
         };
         let mut changes: Vec<(String, Json)> = Vec::new();

@@ -128,6 +128,56 @@ const LOCK_SUMS_VALUES: &str = r#"def main(stdout: Stdout):
     stdout.print(named, spent)
 "#;
 
+/// What a `lock ... as ref` names changes as a whole with `=` and `+=`, as a `ref` parameter does:
+/// a `shared int` counted by a thousand `parallel` rounds, a `shared str` and a struct given a new
+/// value. A failure in the block puts the old value back. It was refused: "`count` names what this
+/// `lock` holds, so it can't name anything else", so a `shared int` couldn't change at all.
+#[test]
+fn a_lock_s_ref_name_takes_a_whole_new_value() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    prints_built_checking_proofs_too(
+        "lock_whole_value",
+        LOCK_WHOLE_VALUE,
+        "1000\nabc\nAccount(total=7)\nstopped 1000\n",
+    )
+}
+
+const LOCK_WHOLE_VALUE: &str = r#"struct Account:
+    total = 0
+
+error Stopped:
+    pass
+
+def bump(counter: shared int, by: int):
+    lock counter as ref count:
+        count += by
+
+def zero(counter: shared int) fails Stopped:
+    lock counter as ref count:
+        count = 0
+        fail Stopped()
+
+def main(stdout: Stdout):
+    shared finished = 0
+    for _ in parallel(range(1000)):
+        bump(finished, 1)
+    lock finished as seen:
+        stdout.print(seen)
+    shared name = "a"
+    lock name as ref text:
+        text = text + "b"
+        text += "c"
+    stdout.print(name)
+    shared account = Account(total=1)
+    lock account as ref held:
+        held = Account(total=held.total + 6)
+    stdout.print(account)
+    zero(finished) except Stopped():
+        stdout.print("stopped", finished)
+"#;
+
 /// A name a `lock` gives, named again inside its block by a loop, a case or an arrow function's
 /// parameter, is that one there, of the same type: not what's locked. Before, a loop's and a
 /// case's read what's locked, and an arrow function's was refused as taking the lock again, or
@@ -469,7 +519,7 @@ def main(stdout: Stdout) fails Crashed:
     if crate::executables::audited_runtimes_built() {
         let executable = dir.join("audited");
         let built = crate::executables::fennec_command()
-            .args(["build", "--llvm"])
+            .args(["build"])
             .arg(&program)
             .arg("-o")
             .arg(&executable)
@@ -800,7 +850,7 @@ fn a_list_taken_in_a_locks_own_body_goes_back_on_a_crash_or_a_failure() -> std::
         std::fs::write(&program, source)?;
         let (program, executable) = (program.to_string_lossy().into_owned(), dir.join(name));
         let output = executable.to_string_lossy().into_owned();
-        let ways = [(&["--llvm"][..], false), (&["--llvm", "--release"][..], false), (&["--llvm"][..], true)];
+        let ways = [(&[][..], false), (&["--release"][..], false), (&[][..], true)];
         for (how, checking) in ways {
             let mut command = crate::executables::fennec_command();
             command.arg("build").args(how).args([program.as_str(), "-o", &output]).env("FENNEC_HOME", &dir);
@@ -865,7 +915,7 @@ fn a_write_under_a_lock_costs_the_same_however_much_the_lock_holds() -> std::io:
             .and_then(|number| number.parse().ok())
             .unwrap_or(u64::MAX)
     };
-    for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
+    for how in [&[][..], &["--release"][..]] {
         let args: Vec<&str> = ["build"]
             .into_iter()
             .chain(how.iter().copied())
@@ -927,7 +977,7 @@ fn appends_through_a_lists_item_under_a_lock_copy_nothing_however_many() -> std:
     std::fs::write(&program, include_str!("../fixtures/lock_appends_through_an_item.fen"))?;
     let executable = dir.join("lock_appends_through_an_item");
     let built = crate::executables::fennec_command()
-        .args(["build", "--llvm"])
+        .args(["build"])
         .arg(&program)
         .arg("-o")
         .arg(&executable)
@@ -1018,7 +1068,7 @@ fn values_out_of_a_dict_or_a_list_across_a_lock_are_not_the_lock_s_to_check() ->
     if !ready() || !crate::executables::threads_runtime_built() {
         return Ok(());
     }
-    for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
+    for how in [&[][..], &["--release"][..]] {
         let dir = folder("lock_values_out")?;
         let (program, executable) = (dir.join("values_out.fen"), dir.join("values_out"));
         std::fs::write(&program, include_str!("../fixtures/workers/lock_with_values_out_around_it.fen"))?;
@@ -1053,7 +1103,7 @@ fn locks_begun_without_the_runtime_put_back_exactly_whatever_comes_inside() -> s
     if !ready() || !crate::executables::threads_runtime_built() {
         return Ok(());
     }
-    for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
+    for how in [&[][..], &["--release"][..]] {
         let dir = folder("lock_begun_inline")?;
         let (program, executable) = (dir.join("inline.fen"), dir.join("inline"));
         std::fs::write(&program, include_str!("../fixtures/workers/lock_begun_inline.fen"))?;
@@ -1100,7 +1150,7 @@ fn a_found_put_under_a_lock_is_written_in_place_and_put_back() -> std::io::Resul
     if !ready() || !crate::executables::threads_runtime_built() {
         return Ok(());
     }
-    for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
+    for how in [&[][..], &["--release"][..]] {
         let dir = folder("lock_put_in_place")?;
         let (program, executable) = (dir.join("put.fen"), dir.join("put"));
         std::fs::write(&program, include_str!("../fixtures/lock_put_in_place.fen"))?;
@@ -1743,7 +1793,7 @@ fn taking_a_lock_already_held_through_a_closure_is_refused_where_its_built() -> 
         let program = dir.join(format!("{name}.fen"));
         std::fs::write(&program, format!("{LOCK_HELD}{shape}    stdout.print(\"not here\")\n"))?;
         let executable = dir.join(name);
-        let built = fennec(&["build", "--llvm", &path(&program), "-o", &path(&executable)], &dir)?;
+        let built = fennec(&["build", &path(&program), "-o", &path(&executable)], &dir)?;
         let said = String::from_utf8_lossy(&built.stderr);
         assert!(!built.status.success(), "{name} built");
         assert!(
@@ -1800,7 +1850,7 @@ fn a_lock_taking_one_value_twice_ends_the_program() -> std::io::Result<()> {
     for (name, shape) in SPELLED_TWICE {
         let program = dir.join(format!("{name}.fen"));
         std::fs::write(&program, format!("{TAKING}{shape}    stdout.print(\"not here\")\n"))?;
-        let built = fennec(&["build", "--llvm", &path(&program), "-o", &path(&dir.join(name))], &dir)?;
+        let built = fennec(&["build", &path(&program), "-o", &path(&dir.join(name))], &dir)?;
         let said = String::from_utf8_lossy(&built.stderr);
         assert!(!built.status.success(), "{name}: built");
         assert!(
@@ -1812,7 +1862,7 @@ fn a_lock_taking_one_value_twice_ends_the_program() -> std::io::Result<()> {
         let program = dir.join(format!("{name}.fen"));
         std::fs::write(&program, format!("{TAKING}{shape}    stdout.print(\"not here\")\n"))?;
         let executable = dir.join(name);
-        let built = fennec(&["build", "--llvm", &path(&program), "-o", &path(&executable)], &dir)?;
+        let built = fennec(&["build", &path(&program), "-o", &path(&executable)], &dir)?;
         assert!(built.status.success(), "{name}: {}", String::from_utf8_lossy(&built.stderr));
         let ran = outcome(&Command::new(&executable).output_within()?);
         let pinned_outcome = pinned_outcome_of(&program, &format!("taken_twice_{name}"))?;
@@ -1899,7 +1949,7 @@ fn every_name_for_a_shared_value_sees_it_change() -> std::io::Result<()> {
     std::fs::write(&program, SHARED_NAMES)?;
     let executable = dir.join("program");
     let path = |file: &Path| file.display().to_string();
-    let built = fennec(&["build", "--llvm", &path(&program), "-o", &path(&executable)], &dir)?;
+    let built = fennec(&["build", &path(&program), "-o", &path(&executable)], &dir)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let ran = Command::new(&executable).output_within()?;
     let pinned_outcome = pinned_outcome_of(&program, "shared_names")?;
@@ -2145,7 +2195,7 @@ fn a_shared_empty_list_or_dict_written_once_copies_nothing() -> std::io::Result<
     let source = "NO_ITEMS = list[int]()\nNO_TAGS = dict[str, int]()\n\nstruct Holder:\n    items = NO_ITEMS\n    tags = NO_TAGS\n\ndef main(stdout: Stdout):\n    mut total = 0\n    for i in range(50):\n        mut holder = Holder()\n        holder.items.append(i)\n        holder.tags[\"a\"] = i\n        total += len(holder.items) + len(holder.tags) + holder.items[0]\n    stdout.print(total, len(NO_ITEMS), len(NO_TAGS))\n    return\n";
     let dir = folder("shared_empty_written")?;
     std::fs::write(dir.join("shared_empty_written.fen"), source)?;
-    for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
+    for how in [&[][..], &["--release"][..]] {
         let (printed, counts) = printed_and_counts(&dir, "shared_empty_written", how)?;
         assert_eq!(printed, "1325 0 0\n", "{how:?}");
         assert_eq!(count(&counts, "copies"), Some(0), "{how:?}: {counts}");
@@ -2176,7 +2226,7 @@ fn a_failure_out_of_a_lock_puts_back_what_it_changed() -> std::io::Result<()> {
          Nope(why=\"both undone\")\n{after_spending}\nAccount(balance=20, name=\"bob\", log=[])\n\
          107 1\n{after_leaving}\n114\n{after_leaving}\n-16\n{after_leaving}\n"
     );
-    for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
+    for how in [&[][..], &["--release"][..]] {
         let args: Vec<&str> = ["build"]
             .into_iter()
             .chain(how.iter().copied())
@@ -2339,7 +2389,7 @@ def main(net: Net, stdout: Stdout):
     let program = dir.join("serve.fen");
     std::fs::write(&program, source)?;
     let (program, executable) = (program.to_string_lossy().into_owned(), dir.join("serve"));
-    let built = fennec(&["build", "--llvm", &program, "-o", &executable.to_string_lossy()], &dir)?;
+    let built = fennec(&["build", &program, "-o", &executable.to_string_lossy()], &dir)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let mut server = Running(
         Command::new(&executable)
@@ -2462,7 +2512,7 @@ fn shared_values_are_equal_when_what_they_hold_is() -> std::io::Result<()> {
     let (program, executable) = (program.to_string_lossy().into_owned(), dir.join("shared_equal"));
     let output = executable.to_string_lossy().into_owned();
     let wanted = "True True False True\nFalse True True False False\nTrue False False\nTrue False False True\nTrue True\nTrue False False\nTrue False False\nTrue True True True True True\n2000 done\n";
-    for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
+    for how in [&[][..], &["--release"][..]] {
         let args: Vec<&str> = ["build"]
             .into_iter()
             .chain(how.iter().copied())
@@ -2550,10 +2600,7 @@ fn a_shared_value_of_a_type_parameter_is_refused_and_one_written_out_runs() -> s
     let build = |name: &str, source: &str| -> std::io::Result<Output> {
         let program = dir.join(format!("{name}.fen"));
         std::fs::write(&program, source)?;
-        fennec(
-            &["build", "--llvm", &program.to_string_lossy(), "-o", &dir.join(name).to_string_lossy()],
-            &dir,
-        )
+        fennec(&["build", &program.to_string_lossy(), "-o", &dir.join(name).to_string_lossy()], &dir)
     };
     let refused = build(
         "of_t",

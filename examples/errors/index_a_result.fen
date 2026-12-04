@@ -1,9 +1,9 @@
 error Empty:
     reason: str
 
-def first(items: list[int]) -> int fails Empty:
-    if len(items) == 0: fail Empty("no items")
-    return items[0]
+def first(rows: list[list[int]]) -> list[int] fails Empty:
+    if len(rows) == 0: fail Empty("no rows")
+    return rows[0]
 
 def main(stdout: Stdout):
-    stdout.print(first([1, 2])[0])
+    stdout.print(first([[1, 2]])[0])

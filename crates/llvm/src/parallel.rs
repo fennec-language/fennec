@@ -417,6 +417,7 @@ impl Emit<'_, '_, '_> {
         dest: Option<LocalId>,
         name: &str,
         args: &[Operand],
+        span: Span,
     ) -> Result<(), String> {
         match (name, args) {
             ("intrinsics.launch", [task]) => {
@@ -424,9 +425,13 @@ impl Emit<'_, '_, '_> {
                 let env = self.temp();
                 self.line(&format!("{env} = ptrtoint ptr {closure} to i64"));
                 let shim = self.shim(Shape::Launch);
-                self.declare("declare i64 @fennec_launch(ptr, i64) nounwind");
+                // Where it was launched, which its crash names (#3001).
+                let (from, to) = self.place_in_source(span);
+                self.declare("declare i64 @fennec_launch(ptr, i64, i64, i64) nounwind");
                 let started = self.temp();
-                self.line(&format!("{started} = call i64 @fennec_launch(ptr {shim}, i64 {env})"));
+                self.line(&format!(
+                    "{started} = call i64 @fennec_launch(ptr {shim}, i64 {env}, i64 {from}, i64 {to})"
+                ));
                 // With no thread to run it on, it fails.
                 self.leave_if_failed();
                 self.assign(dest.ok_or("a task no one waits for")?, &started)
@@ -469,7 +474,7 @@ impl Emit<'_, '_, '_> {
                 self.start_block(&done);
                 Ok(())
             }
-            _ => Err(format!("it calls `{name}` in a way this backend doesn't take yet")),
+            _ => Err(format!("it calls `{name}` in a way the compiler can't build yet")),
         }
     }
 
@@ -794,7 +799,7 @@ impl Emit<'_, '_, '_> {
                 value
             }
             other => {
-                return Err(format!("a task fails with a {other:?}, which this backend doesn't take yet"));
+                return Err(format!("a task fails with a {other}, which the compiler can't build yet"));
             }
         };
         self.declare("declare void @fennec_task_failed(i64) nounwind");
@@ -816,7 +821,7 @@ impl Emit<'_, '_, '_> {
                 Ok(())
             }
             Kind::Boxed(_) => self.assign(dest, block),
-            other => Err(format!("a task fails with a {other:?}, which this backend doesn't take yet")),
+            other => Err(format!("a task fails with a {other}, which the compiler can't build yet")),
         }
     }
 
@@ -913,7 +918,7 @@ impl Emit<'_, '_, '_> {
         let float = match self.kind_of(dest)? {
             Kind::Int => false,
             Kind::Float => true,
-            other => return Err(format!("it sums {other:?}s, which this backend doesn't take yet")),
+            other => return Err(format!("it sums {other}s, which the compiler can't build yet")),
         };
         let (start, _) = self.operand(start)?;
         let call = format!("fennec_parallel_reduce{}", self.waiting(range));

@@ -1,13 +1,25 @@
 //! Builtins written out here: loops over a list that the runtime has no call for.
 
+use fennec_check::Type;
 use fennec_ir::{LocalId, Operand};
 use fennec_layout::ListItem;
 use fennec_rt::embed::layout::{TEXT, TEXT_BYTES, TEXT_CHARS};
 use fennec_rt::embed::lists::{SORT_FLOATS, SORT_INTS, SORT_STRINGS, SORT_U64S};
 use fennec_syntax::Span;
 
-use crate::emit::{Emit, ITEM_ACCESS};
+use crate::emit::{CANT_BUILD_YET, Emit, ITEM_ACCESS};
 use crate::kinds::Kind;
+
+/// What a sort, `max` or `min` is given that holds or gives the values it orders.
+#[derive(Clone, Copy)]
+pub(crate) enum Ordered<'a> {
+    /// A list of them.
+    Items(&'a Operand),
+    /// A key, giving what it orders by.
+    Keys(&'a Operand),
+    /// One of them, as `max(a, b)` is given.
+    Values(&'a Operand),
+}
 
 /// A loop that's underway: the slot holding its count, and where it goes back to and out to.
 pub(crate) struct LoopEnd {
@@ -51,7 +63,7 @@ impl Emit<'_, '_, '_> {
         let (list, kind) = self.operand(operand)?;
         let Kind::List(item) = kind else { return Err(format!("it goes through a {kind:?} as if a list")) };
         let held = Kind::from_ty(self.module.layouts, item.ty())
-            .ok_or("a list item this backend doesn't take yet")?;
+            .ok_or("a list item the compiler can't build yet")?;
         Ok((list, item, held))
     }
 
@@ -194,7 +206,7 @@ impl Emit<'_, '_, '_> {
             return Err("`enumerate`, not as a list".to_owned());
         };
         let item_kind = Kind::from_ty(self.module.layouts, item.ty())
-            .ok_or("a list item this backend doesn't take yet")?;
+            .ok_or("a list item the compiler can't build yet")?;
         let length = self.list_length(list);
         let result = self.new_list(item, &length);
         let memory = item_kind.memory(self.module.layouts);
@@ -214,7 +226,7 @@ impl Emit<'_, '_, '_> {
             return Err("`zip`, not as a list".to_owned());
         };
         let item_kind = Kind::from_ty(self.module.layouts, item.ty())
-            .ok_or("a list item this backend doesn't take yet")?;
+            .ok_or("a list item the compiler can't build yet")?;
         let (a_length, b_length) = (self.list_length(&a), self.list_length(&b));
         let (shorter, length) = (self.temp(), self.temp());
         self.line(&format!("{shorter} = icmp slt i64 {a_length}, {b_length}"));
@@ -236,8 +248,32 @@ impl Emit<'_, '_, '_> {
             // An `f32` is held as the float it rounds to, so it orders as a float does.
             Kind::Float | Kind::F32 => Ok(SORT_FLOATS),
             Kind::Str => Ok(SORT_STRINGS),
-            other => Err(format!("it sorts by a {other:?}, which this backend doesn't take yet")),
+            other => Err(format!("it sorts by a {other}, which the compiler can't build yet")),
         }
+    }
+
+    /// What stops a sort, `max` or `min` whose order the compiler can't build yet: what it orders,
+    /// with the type as the program writes it, and the nearby form that builds, `with_key`, a key
+    /// giving what it can order (#2820). Any other failure is given as it is.
+    pub(crate) fn cant_order(&self, why: String, ordered: Ordered<'_>, with_key: &str) -> String {
+        if !why.ends_with(CANT_BUILD_YET) {
+            return why;
+        }
+        let (ty, what) = match ordered {
+            Ordered::Items(list) => match self.function.type_of(list) {
+                Some(Type::List(item)) => (Some(*item), "values"),
+                _ => (None, "values"),
+            },
+            Ordered::Keys(key) => match self.function.type_of(key) {
+                Some(Type::Arrow(_, gives)) => (Some(*gives), "keys"),
+                _ => (None, "keys"),
+            },
+            Ordered::Values(value) => (self.function.type_of(value), "values"),
+        };
+        let said = ty.map_or(why, |ty| format!("it orders `{ty}` {what}, {CANT_BUILD_YET}"));
+        format!(
+            "{said}\n  = help: give it a key that gives a number, a `str`, a `bool` or a tuple of those, as `{with_key}`"
+        )
     }
 
     pub(crate) fn sorted(&mut self, dest: LocalId, list: &Operand) -> Result<(), String> {
@@ -266,7 +302,7 @@ impl Emit<'_, '_, '_> {
         let layouts = self.module.layouts;
         let layout = layouts.get(*id).ok_or("no such layout")?;
         if !layout.name.starts_with('(') {
-            return Err(format!("it sorts `{}` values, which this backend doesn't take yet", layout.name));
+            return Err(format!("it sorts `{}` values, which the compiler can't build yet", layout.name));
         }
         let boxed = matches!(held, Kind::Boxed(_));
         let name = format!("@\"cmp_{}\"", layout.name);
@@ -280,8 +316,7 @@ impl Emit<'_, '_, '_> {
         }
         text += "  br label %f0\n";
         for (at, field) in layout.fields.iter().enumerate() {
-            let kind =
-                Kind::from_ty(layouts, field.ty).ok_or("a tuple item this backend doesn't take yet")?;
+            let kind = Kind::from_ty(layouts, field.ty).ok_or("a tuple item the compiler can't build yet")?;
             let next = at + 1;
             let offset = field.offset;
             text += &format!(
@@ -323,7 +358,7 @@ impl Emit<'_, '_, '_> {
                 }
                 other => {
                     return Err(format!(
-                        "it sorts tuples holding a {other:?}, which this backend doesn't take yet"
+                        "it sorts tuples holding a {other}, which the compiler can't build yet"
                     ));
                 }
             };
@@ -531,13 +566,13 @@ impl Emit<'_, '_, '_> {
             return self.pop_at(dest, *local, at, span);
         }
         let [Operand::Local(local)] = args else {
-            return Err("`list.pop` on a literal, which this backend doesn't take yet".to_owned());
+            return Err("`list.pop` on a literal, which the compiler can't build yet".to_owned());
         };
         let Kind::List(item) = self.kind_of(*local)?.clone() else {
             return Err("`pop` on something else".to_owned());
         };
         let held = Kind::from_ty(self.module.layouts, item.ty())
-            .ok_or("a list item this backend doesn't take yet")?;
+            .ok_or("a list item the compiler can't build yet")?;
         let list = self.popped_from(*local);
         let length = self.list_length(&list);
         let (empty, fail, ok) = (self.temp(), self.label("empty"), self.label("ok"));
@@ -687,7 +722,7 @@ impl Emit<'_, '_, '_> {
             return Err("`remove_where` on something else".to_owned());
         };
         let held = Kind::from_ty(self.module.layouts, item.ty())
-            .ok_or("a list item this backend doesn't take yet")?;
+            .ok_or("a list item the compiler can't build yet")?;
         let (closure, kind) = self.operand(test)?;
         let Kind::Closure(_, returns) = kind else { return Err("a test that isn't a closure".to_owned()) };
         let list = self.unshared(*local);
@@ -870,10 +905,12 @@ impl Emit<'_, '_, '_> {
             ("any", [list]) => result(dest).and_then(|dest| self.all_or_any(dest, list, false)),
             ("enumerate", [list]) => result(dest).and_then(|dest| self.enumerate(dest, list)),
             ("zip", [a, b]) => result(dest).and_then(|dest| self.zip(dest, a, b)),
-            ("sorted", [list]) => result(dest).and_then(|dest| self.sorted(dest, list)),
-            ("sorted.key", [list, key]) => {
-                result(dest).and_then(|dest| self.sorted_by(dest, list, key, span))
-            }
+            ("sorted", [list]) => result(dest).and_then(|dest| self.sorted(dest, list)).map_err(|why| {
+                self.cant_order(why, Ordered::Items(list), "sorted(items, key=(item) => ...)")
+            }),
+            ("sorted.key", [list, key]) => result(dest)
+                .and_then(|dest| self.sorted_by(dest, list, key, span))
+                .map_err(|why| self.cant_order(why, Ordered::Keys(key), "sorted(items, key=(item) => ...)")),
             ("list.pop", _) => self.pop(dest, args, span),
             ("list.insert", _) => self.insert(args, "fennec_list_insert", span),
             ("list.remove_where", _) => self.remove_where(args, span),

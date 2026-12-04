@@ -25,6 +25,7 @@ export struct Metadata:
 ## assert fs.exists("saves")?
 ## ```
 export struct Fs:
+    @handle
     _given: int
 
     ## Whether anything is at `path`, a file or a folder. It fails, rather than say `False`, when
@@ -238,6 +239,7 @@ export struct Fs:
 ##     assert file.read_line()? == "started"
 ## ```
 export struct File:
+    @handle
     _handle: int
 
     ## Writes `text` as UTF-8.

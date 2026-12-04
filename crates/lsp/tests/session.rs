@@ -398,6 +398,28 @@ fn a_quick_edit_keeps_what_other_files_show_and_lints_the_edited_one() {
     assert_eq!(codes(for_file(&published, "combat.fen").unwrap()), ["needless-pass"], "still kept");
 }
 
+/// While a file doesn't parse, as most of the time while typing, a request about another file of
+/// the kit is answered from the last time all of them parsed, and so is the broken file's outline
+/// (#3002). Hover, definition and the outline answered nothing anywhere in the kit.
+#[test]
+fn a_file_that_doesnt_parse_leaves_the_rest_of_the_kit_answered() {
+    let mut editor = Editor::new("unparsed").unwrap();
+    editor.open("src/combat.fen", COMBAT);
+    editor.open("src/main.fen", MAIN);
+    editor.change("src/main.fen", &MAIN.replace("    damage = hit(fighter, 3)\n", "    damage = \n"));
+    let hover = editor.at("textDocument/hover", "src/combat.fen", COMBAT, "hit(", 1);
+    let shown = hover.at(&["contents", "value"]).and_then(Json::as_str).unwrap_or("nothing");
+    assert!(shown.contains("def hit("), "{shown}");
+    let defined = editor.at("textDocument/definition", "src/combat.fen", COMBAT, "fighter.health", 1);
+    assert!(defined.as_array().is_some_and(|found| !found.is_empty()), "{defined:?}");
+    let params =
+        Json::object([("textDocument", Json::object([("uri", Json::string(editor.uri("src/main.fen")))]))]);
+    let outline = editor.request("textDocument/documentSymbol", params);
+    let names: Vec<&str> =
+        outline.as_array().unwrap_or(&[]).iter().filter_map(|symbol| symbol.get("name")?.as_str()).collect();
+    assert!(names.contains(&"main"), "{outline:?}");
+}
+
 /// A call whose positional arguments are easy to get backwards is refused by `fennec check`, so
 /// the editor marks it as an error too, with the fix that names them: after a quick edit to a body
 /// and on a whole check alike (#3002). The editor never marked it, and `fennec run` refused it.
@@ -1046,6 +1068,48 @@ fn signature_help_shows_what_a_call_takes_and_marks_the_argument() {
     let help = editor.at("textDocument/signatureHelp", "src/main.fen", &typing, "\", )", 3);
     assert_eq!(signatures(&help), (vec!["Fighter(name: str, health = 100)".to_owned()], Some(1.0)));
     assert_eq!(editor.at("textDocument/signatureHelp", "src/main.fen", &typing, "damage =", 0), Json::Null);
+}
+
+/// A builtin function, which no file declares, is described from the checker's table (#3002):
+/// its hover is each way it's called and what it does, signature help shows those ways and marks
+/// the one that takes as many arguments as are written, and completion offers each, `len` among
+/// them, but never one only lowering writes. They had none of it, and `len` was never offered.
+#[test]
+fn builtin_functions_have_hover_signature_help_and_completion() {
+    let mut editor = Editor::new("builtins").unwrap();
+    let text = MAIN.replace("damage, SIZE)", "sorted([damage, SIZE]), len(\"ab\"))");
+    editor.open("src/main.fen", &text);
+    let mut shown = |needle: &str| {
+        let hover = editor.at("textDocument/hover", "src/main.fen", &text, needle, 1);
+        hover.at(&["contents", "value"]).and_then(Json::as_str).unwrap_or("nothing").to_owned()
+    };
+    let sorted = shown("sorted(");
+    assert!(
+        sorted.starts_with("```fennec\nsorted(items, key=f) -> list[T]\n```\n\nThe items in a new list"),
+        "{sorted}"
+    );
+    let len = shown("len(");
+    assert!(len.starts_with("```fennec\nlen(items) -> int\n```\n\nHow many items"), "{len}");
+    let typing = MAIN.replace("hit(fighter, 3)", "range(1, ");
+    editor.change("src/main.fen", &typing);
+    let help = editor.at("textDocument/signatureHelp", "src/main.fen", &typing, "range(1, ", 9);
+    assert_eq!(
+        signatures(&help),
+        (
+            vec![
+                "range(stop: int) -> list[int]".to_owned(),
+                "range(start: int, stop: int) -> list[int]".to_owned(),
+                "range(start: int, stop: int, step: int) -> list[int]".to_owned(),
+            ],
+            Some(1.0)
+        )
+    );
+    assert_eq!(help.get("activeSignature"), Some(&Json::number(1)), "the way that takes two: {help:?}");
+    let typing = MAIN.replace("    damage = hit", "    le\n    damage = hit");
+    editor.change("src/main.fen", &typing);
+    let offered = labels(&editor.at("textDocument/completion", "src/main.fen", &typing, "le\n", 2));
+    assert!(offered.iter().any(|label| label == "len"), "{offered:?}");
+    assert!(!offered.iter().any(|label| label == "Ok" || label == "replace"), "{offered:?}");
 }
 
 #[test]

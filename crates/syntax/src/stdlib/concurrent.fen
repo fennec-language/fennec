@@ -194,6 +194,7 @@ export enum Behind:
 ## wash dry
 ## ```
 export struct Channel[T]:
+    @handle
     _channel: int
     ## Whether it's to `.Every` listener: its messages are listened to, never taken one at a time.
     _every = False
@@ -228,6 +229,25 @@ export struct Channel[T]:
     ## ```
     def send_within(self, message: T, wait: Duration) fails Closed | Timeout:
         sent(channel_send[T](self._channel, message, nanos_of(wait)), wait=wait)?
+
+    ## Closes it before its `with` block ends, as that end would: a send after it fails with
+    ## `Closed`, and receivers take what's left, then `None`, so a loop over it ends. Workers
+    ## reading one queue each stop once it's closed and drained, with no stop message for each.
+    ##
+    ## ```fennec
+    ## from std.concurrent import channel
+    ##
+    ## with channel[int](size=4) as numbers:
+    ##     numbers.send(1)?
+    ##     numbers.send(2)?
+    ##     numbers.close()
+    ##     stdout.print([number for number in numbers])
+    ## ```
+    ## ```output
+    ## [1, 2]
+    ## ```
+    def close(self):
+        channel_close(self._channel)
 
     ## The next message, waiting as long as the channel is empty, or `None` once it's closed and
     ## nothing's left in it. A channel to `.Every` has no one next message, so asking it for one
@@ -380,6 +400,7 @@ export struct Channel[T]:
 ## 10
 ## ```
 export struct Inbox[T]:
+    @handle
     _channel: int
     ## What stops its listener listening, of a channel to `.Every`, once the last copy of the
     ## inbox goes, in whatever task. None for a task's own inbox, of a channel no one else
@@ -466,6 +487,7 @@ export struct Inbox[T]:
 ## 1 2 3
 ## ```
 export struct Sender[T]:
+    @handle
     _channel: int
 
     ## Sends `message`, waiting as long as the channel is full.
@@ -502,6 +524,27 @@ export struct Sender[T]:
     ## ```
     def send_within(self, message: T, wait: Duration) fails Closed | Timeout:
         sent(channel_send[T](self._channel, message, nanos_of(wait)), wait=wait)?
+
+    ## Closes the channel it sends on, as `Channel`'s `close()` does: how a producer says it's
+    ## done, so a loop over the other end ends once it's read what's left.
+    ##
+    ## ```fennec
+    ## from std.concurrent import Closed, Sender, channel
+    ##
+    ## def counts_to_three(to: Sender[int]) fails Closed:
+    ##     for number in range(3):
+    ##         to.send(number)?
+    ##     to.close()
+    ##
+    ## with channel[int](size=1) as numbers:
+    ##     with launch(() => counts_to_three(numbers.sender())?)?:
+    ##         stdout.print(sum(number for number in numbers))
+    ## ```
+    ## ```output
+    ## 3
+    ## ```
+    def close(self):
+        channel_close(self._channel)
 
 ## How long to wait, in nanoseconds, as the runtime takes it: -1 for as long as it takes. A
 ## negative `timeout` has already run out, so it doesn't wait at all.
@@ -893,6 +936,7 @@ export struct Borrowed[T]:
     value: T
     _back: Sender[Given[T]]
     _notes: Sender[PoolNote[T]]
+    @handle
     _keeper: int
 
     ## Hands the value back to its keeper, saying whether the block that had it succeeded: one

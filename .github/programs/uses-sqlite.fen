@@ -1,0 +1,7 @@
+# Opens a database and asks it something, for `linkage-check.sh` to see a program that does use
+# SQLite link it: it's built, never run.
+from std import sqlite
+
+def main(fs: Fs, stdout: Stdout):
+    with sqlite.open(fs, "linkage.db")? as db:
+        stdout.print(db.query[int](t"select 1")?)

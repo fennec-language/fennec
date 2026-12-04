@@ -395,9 +395,35 @@ fn shipped_tools() -> Option<PathBuf> {
     (folder.join(tool("opt")).is_file() && folder.join(tool("llc")).is_file()).then_some(folder)
 }
 
+/// The toolchain's tools, asked of `rustc`. A `fennec` built by a toolchain rustup named asks for
+/// that toolchain's, so it finds the same tools run from any folder. Asked plainly, `rustc` in a
+/// folder outside the repository is the machine's default toolchain, which may have no
+/// `llvm-tools`. The first run's answer was remembered for every later build, so which tools a
+/// machine used hung on the folder its first build ran in. A `RUSTUP_TOOLCHAIN` set where `fennec`
+/// runs is still followed, and where the toolchain it was built with has gone or has no tools,
+/// `rustc` is asked plainly.
 fn toolchain_tools() -> Result<PathBuf, String> {
+    let built_with =
+        option_env!("RUSTUP_TOOLCHAIN").filter(|_| std::env::var_os("RUSTUP_TOOLCHAIN").is_none());
+    if let Some(toolchain) = built_with
+        && let Ok(folder) = sysroot_tools(Some(toolchain))
+        && folder.join(tool("opt")).is_file()
+        && folder.join(tool("llc")).is_file()
+    {
+        return Ok(folder);
+    }
+    sysroot_tools(None)
+}
+
+/// Where `rustc` keeps LLVM's tools, for `toolchain` or the one rustup picks here. A toolchain
+/// that's gone isn't installed for it: nothing's downloaded.
+fn sysroot_tools(toolchain: Option<&str>) -> Result<PathBuf, String> {
     let rustc = |arg: &str| {
-        Command::new("rustc")
+        let mut command = Command::new("rustc");
+        if let Some(toolchain) = toolchain {
+            command.env("RUSTUP_TOOLCHAIN", toolchain).env("RUSTUP_AUTO_INSTALL", "0");
+        }
+        command
             .args(["--print", arg])
             .output()
             .map_err(|err| format!("couldn't run `rustc` to find LLVM's tools: {err}"))

@@ -533,8 +533,9 @@ impl Session {
             })
             .collect();
         let shown = if shown.is_empty() {
-            // A method written in Rust has no declaration: what the checker knows of it.
-            match builtin_signature(&found, analysis.checked.as_ref()) {
+            // A method written in Rust has no declaration: what the checker knows of it. Nor
+            // has a builtin function: the checker's table describes it.
+            match builtin_signature(&found, analysis.checked.as_ref()).or_else(|| builtin_function(&found)) {
                 Some(signature) => vec![signature],
                 None => return Json::Null,
             }
@@ -662,6 +663,15 @@ fn capabilities() -> Json {
         ("version", Json::string(env!("CARGO_PKG_VERSION"))),
     ]);
     Json::object([("capabilities", capabilities), ("serverInfo", info)])
+}
+
+/// A builtin function's hover, as `sorted(items, key=f) -> list[T]` and what it does, from the
+/// checker's table: none is declared in a file.
+fn builtin_function(target: &Target) -> Option<String> {
+    let Target::Global(name) = target else { return None };
+    let builtin = fennec_check::builtin(name).filter(|builtin| builtin.offered)?;
+    let signatures: Vec<String> = builtin.signatures().collect();
+    Some(format!("```fennec\n{}\n```\n\n{}\n\nbuilt in", signatures.join("\n"), builtin.doc))
 }
 
 /// The signature of a method written in Rust, of a built-in type or the standard library's, that

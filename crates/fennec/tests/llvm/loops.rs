@@ -29,7 +29,7 @@ fn a_value_a_loop_gives_no_owner_is_made_alone_once_on_the_way_in() -> std::io::
     let (program, executable) = (dir.join("alone.fen"), dir.join("alone"));
     std::fs::write(&program, source)?;
     let built = crate::executables::fennec_command()
-        .args(["build", "--llvm"])
+        .args(["build"])
         .arg(&program)
         .arg("-o")
         .arg(&executable)
@@ -168,6 +168,47 @@ def main(stdout: Stdout):
 ",
     )?;
     assert_eq!(printed, "[\"name\", \"inner\", \"depth\"]\ndepth 4\n");
+    Ok(())
+}
+
+/// A copy of a generic struct, like `Pair[int]`, has the generic's fields, of the types its
+/// arguments give them. Its copy's name isn't a struct the checker knows, so the loop once found
+/// no fields and printed `[]`.
+#[test]
+fn a_loop_over_a_generic_structs_fields_finds_them() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let printed = printed_by(
+        "fields_of_generic",
+        "struct Pair[T]:
+    left: T
+    right: T
+
+struct Named[T]:
+    name: str
+    held: Pair[T]
+
+def names[T](value: T, ref found: list[str]):
+    for field in fields(T):
+        found.append(field.name)
+        names(field.get(value), ref found)
+
+def say[V](name: str, value: V, stdout: Stdout):
+    stdout.print(name, value)
+
+def describe[T](value: T, stdout: Stdout):
+    for field in fields(T):
+        say(field.name, value=field.get(value), stdout=stdout)
+
+def main(stdout: Stdout):
+    mut found = list[str]()
+    names(Named(name=\"a\", held=Pair(left=1.5, right=2.5)), ref found)
+    stdout.print(found)
+    describe(Pair(left=\"x\", right=\"y\"), stdout)
+",
+    )?;
+    assert_eq!(printed, "[\"name\", \"held\", \"left\", \"right\"]\nleft x\nright y\n");
     Ok(())
 }
 
@@ -507,7 +548,7 @@ fn a_program_asking_for_thousands_of_generic_copies_builds_and_runs() -> std::io
     let (program, executable) = (dir.join("copies.fen"), dir.join("copies"));
     std::fs::write(&program, &source)?;
     let built = crate::executables::fennec_command()
-        .args(["build", "--llvm", "--release"])
+        .args(["build", "--release"])
         .arg(&program)
         .arg("-o")
         .arg(&executable)
@@ -623,8 +664,7 @@ def main(stdout: Stdout):
         kept = (at, word)
         stdout.print(kept)
 "#;
-    for (name, how) in [("enumerates", &["--llvm"][..]), ("enumerates_release", &["--llvm", "--release"][..])]
-    {
+    for (name, how) in [("enumerates", &[][..]), ("enumerates_release", &["--release"][..])] {
         let (ours, wanted) = both_built(name, source, how)?;
         assert_eq!(ours, wanted);
     }
@@ -648,8 +688,7 @@ fn a_pool_smaller_than_asked_for_says_why() -> std::io::Result<()> {
         "def main(stdout: Stdout):\n    squares = [x * x for x in parallel(range(100000))]\n    stdout.print(sum(squares))\n",
     )?;
     let executable = dir.join("squares");
-    let built =
-        fennec(&["build", "--llvm", &program.to_string_lossy(), "-o", &executable.to_string_lossy()], &dir)?;
+    let built = fennec(&["build", &program.to_string_lossy(), "-o", &executable.to_string_lossy()], &dir)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let said = |ran: &Output| {
         (String::from_utf8_lossy(&ran.stdout).into_owned(), String::from_utf8_lossy(&ran.stderr).into_owned())

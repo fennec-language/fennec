@@ -329,6 +329,45 @@ fn a_replay_that_gives_a_call_other_arguments_than_its_recording_stops() -> std:
     Ok(())
 }
 
+/// A crash's block that goes on hearing from its other tasks, and whose waits end once none of them
+/// is at work, replays as it ran: whose answers came before the cut, and the cut itself, are the
+/// recording's. A recording keeps a cut wait as a channel found closed, as it did when the crash
+/// cut it at once, so its format is the same.
+#[test]
+fn a_crash_s_block_that_hears_its_other_tasks_replays_as_it_ran() -> std::io::Result<()> {
+    if !ready() || !threads_runtime_built() {
+        return Ok(());
+    }
+    let dir = folder("crash_hears")?;
+    let programs = [
+        ("jobs", include_str!("fixtures/workers/crash_in_a_job_runner.fen")),
+        ("room", include_str!("fixtures/workers/crash_with_senders_waiting_for_room.fen")),
+        ("borrows", include_str!("fixtures/workers/crash_then_a_thousand_pool_borrows.fen")),
+    ];
+    for (name, source) in programs {
+        for threads in ["1", "4"] {
+            let program = dir.join(format!("{name}.fen"));
+            std::fs::write(&program, source)?;
+            let log = dir.join(format!("{name}-{threads}.log"));
+            let mut record = fennec_command();
+            record.env("FENNEC_THREADS", threads);
+            record
+                .args(["run", "--no-test", "--record", &log.to_string_lossy()])
+                .arg(&program)
+                .current_dir(&dir);
+            let recorded = without_build_hints(outcome(&record.output_before(DEADLINE)?));
+            assert_eq!(recorded.2, Some(0), "{name} on {threads} threads: {}", recorded.1);
+            let mut replay = fennec_command();
+            replay.env("FENNEC_THREADS", threads);
+            replay.args(["replay", &log.to_string_lossy()]).current_dir(&dir);
+            let replayed = without_build_hints(outcome(&replay.output_before(DEADLINE)?));
+            assert_eq!(replayed, recorded, "{name} on {threads} threads");
+        }
+    }
+    std::fs::remove_dir_all(&dir)?;
+    Ok(())
+}
+
 /// A run recorded with `FENNEC_PARALLEL_STRESS` replays as it ran without it, and one recorded
 /// without it replays as it ran with it: a replay has the setting its recording had. It cuts a
 /// call's ranges to one item each, and ranges are named by where they start, so a replay with it

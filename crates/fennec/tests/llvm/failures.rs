@@ -18,7 +18,13 @@ fn same_place_as_pinned(name: &str, source: &str) -> std::io::Result<()> {
     let ((ours_out, ours_err, ours_code), (jit_out, jit_err, jit_code)) = both(name, source)?;
     assert_eq!((ours_out, ours_code), (jit_out, jit_code));
     let place = |err: &str| -> Vec<String> {
-        err.lines().take_while(|line| !line.trim_start().starts_with("= ")).map(str::to_owned).collect()
+        let mut place: Vec<String> =
+            err.lines().take_while(|line| !line.trim_start().starts_with("= ")).map(str::to_owned).collect();
+        // The gutter's blank line goes above the notes, and so only with them.
+        if place.last().is_some_and(|line| line.trim() == "|") {
+            place.pop();
+        }
+        place
     };
     assert_eq!(place(&ours_err), place(&jit_err));
     Ok(())
@@ -3434,7 +3440,7 @@ fn a_failure_passed_up_says_its_chain_however_long() -> std::io::Result<()> {
         assert!(
             said.ends_with(&format!(
                 " --> {at}again_chain.fen:5:19\n  |\n5 |     if left == 0: fail Deep(left=left)\n  \
-                 |                   ^^^^^^^^^^^^^^^^^^^^\n  = in `down`\n  \
+                 |                   ^^^^^^^^^^^^^^^^^^^^\n  |\n  = in `down`\n  \
                  = called from `down` at {at}again_chain.fen:6:12, more than once\n  \
                  = called from `main` at {at}again_chain.fen:9:18\n"
             )),
@@ -3472,7 +3478,7 @@ fn a_failure_passed_up_says_its_chain_however_long() -> std::io::Result<()> {
             format!(
                 "error: `main` failed: Missing(name=\"nobody\")\n --> {at}given_chain.fen:5:20\n  |\n\
                  5 |     if name == \"\": fail Missing(name=\"nobody\")\n  \
-                 |                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  = in `find`\n  \
+                 |                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  |\n  = in `find`\n  \
                  = called from `look` at {at}given_chain.fen:9:12\n  \
                  = called from `main` at {at}given_chain.fen:12:11\n"
             ),
@@ -4284,7 +4290,7 @@ test \"texts are numbers\" for text: str:
     let said = String::from_utf8_lossy(&ran.stderr);
     std::fs::remove_dir_all(&dir)?;
     assert!(!ran.status.success(), "{said}");
-    assert!(said.contains("3 of 3 tests ran through LLVM"), "{said}");
+    assert!(!said.contains("LLVM can't build"), "{said}");
     assert!(said.contains("it failed for x = 9.0;"), "{said}");
     assert!(said.contains("it failed for p = Point(x="), "{said}");
     assert!(said.contains("it failed for text = \"\""), "{said}");

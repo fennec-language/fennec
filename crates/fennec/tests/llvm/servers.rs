@@ -146,6 +146,73 @@ fn a_server_serving_until_signals_drains_when_asked() -> std::io::Result<()> {
     Ok(())
 }
 
+/// A server's round that launched a task that crashed is cut short as `main` would be, once nothing
+/// under it is at work: its own tasks are all that's under it, so another round computing beside it
+/// keeps nothing going. Counted over every round, a busy server would never quiet down, and the
+/// round would wait for good.
+#[cfg(unix)]
+#[test]
+fn a_round_s_crashed_task_cuts_its_waits_short_while_other_rounds_work() -> std::io::Result<()> {
+    use std::io::{Read as _, Write as _};
+    if !ready() || !crate::executables::threads_runtime_built() {
+        return Ok(());
+    }
+    let dir = folder("round_crash_cuts")?;
+    let program = dir.join("rounds.fen");
+    std::fs::write(
+        &program,
+        r#"from std.concurrent import Channel, Closed, Crashed, Sender, channel
+from std.net import Request, Response
+
+# Crashes before it answers.
+def answers(out: Sender[int]) fails Closed:
+    short = [1, 2]
+    out.send(short[5])?
+
+def computes(size: int) -> int:
+    return sum(k * k % 7 for k in range(size))
+
+def waited(answer: Channel[int], ref said: str) fails Closed | Crashed:
+    with launch(() => answers(answer.sender())?)? as broken:
+        got = answer.receive()
+        said = f"heard {got is not None}"
+
+def heard() -> str:
+    mut said = "nothing"
+    with channel[int](size=1) as answer:
+        waited(answer, ref said) except why:
+            return f"{said}, then {why}"
+    return said
+
+def respond(request: Request) -> Response:
+    if request.path == "/busy":
+        return Response(status=200, body=f"{computes(400_000_000)}".encode())
+    return Response(status=200, body=heard().encode())
+
+def main(net: Net, signals: Signals, stdout: Stdout):
+    with net.listen(0)? as server:
+        stdout.print(server.port)
+        server.serve((request) => respond(request), timeout=60s, until=signals, grace=1s)
+"#,
+    )?;
+    let executable = dir.join("rounds");
+    let built =
+        fennec(&["build", "--llvm", &program.to_string_lossy(), "-o", &executable.to_string_lossy()], &dir)?;
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+    let mut server = Running(Command::new(&executable).stdout(std::process::Stdio::piped()).spawn()?);
+    let port: u16 = server.first_line()?.trim().parse().map_err(|_| std::io::ErrorKind::InvalidData)?;
+    let mut busy = connected(port)?;
+    busy.write_all(b"GET /busy HTTP/1.1\r\nconnection: close\r\n\r\n")?;
+    let mut crashed = connected(port)?;
+    crashed.write_all(b"GET /crash HTTP/1.1\r\nconnection: close\r\n\r\n")?;
+    let mut answered = String::new();
+    crashed.read_to_string(&mut answered)?;
+    assert!(answered.ends_with("heard False, then the task crashed"), "{answered}");
+    drop(server);
+    std::fs::remove_dir_all(&dir)?;
+    Ok(())
+}
+
 /// The answer to a request whose handler is at work when the server's asked to stop says the
 /// connection closes, as it then does (HTTP audit, 2026-11-29). Before, whether to keep it was
 /// settled before the handler ran: the answer said nothing of closing, and the connection closed
@@ -759,6 +826,101 @@ fn the_real_network_works_natively() -> std::io::Result<()> {
         return Ok(());
     }
     same_as_expected_in_both_builds("real_network", REAL_NETWORK)
+}
+
+/// `net.listen`'s `host=` reaches the runtime from native code, and `server.host` says what it
+/// bound: a server on `0.0.0.0` is reached at `127.0.0.1` too, a name, even `localhost`, fails
+/// saying what to write, and so does an address that isn't this machine's. That the default isn't
+/// reached from the network is the runtime's test,
+/// `a_server_listens_on_this_machine_only_unless_its_given_a_host`.
+#[test]
+fn a_server_listens_where_its_host_says_natively() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let source = "from std.net import NetError
+
+def heard(net: Net, host: str) -> str fails NetError:
+    with net.listen(0, host=host)? as server:
+        with net.connect(\"127.0.0.1\", server.port)? as client:
+            client.write(\"hi\\n\")?
+            with server.accept()? as conn:
+                line = conn.read_line()?
+                said = line else \"nothing\"
+                return f\"{server.host} heard {said}\"
+
+def main(net: Net, stdout: Stdout):
+    for host in [\"127.0.0.1\", \"0.0.0.0\", \"localhost\", \"192.0.2.1\"]:
+        said = heard(net, host) except why:
+            stdout.print(f\"{host}: {why.message()}\")
+            continue
+        stdout.print(f\"{host}: {said}\")
+";
+    prints_in_both_builds(
+        "listen_host",
+        source,
+        "127.0.0.1: 127.0.0.1 heard hi\n0.0.0.0: 0.0.0.0 heard hi\nlocalhost: `host=\"localhost\"` isn't an address, \
+         and a server listens on an address, not a name: leave `host=` out for this machine only, \
+         or write `host=\"0.0.0.0\"` for every address\n192.0.2.1: `192.0.2.1` isn't an address of this machine\n",
+    )
+}
+
+/// The address this machine would send from to reach the network: one of its own that isn't
+/// loopback. A UDP socket's `connect` only picks the route, and sends nothing.
+fn this_machines_other_address() -> std::io::Result<std::net::IpAddr> {
+    let socket = std::net::UdpSocket::bind(("0.0.0.0", 0))?;
+    // 192.0.2.1 is kept for documentation (RFC 5737), so nothing's there to hear it.
+    socket.connect(("192.0.2.1", 9))?;
+    let address = socket.local_addr()?.ip();
+    assert!(!address.is_loopback() && !address.is_unspecified(), "no address but loopback: {address}");
+    Ok(address)
+}
+
+/// A UDP socket on port 0 is a client, bound to every address: it sends to this machine's
+/// non-loopback address and hears the answer. One on a port named is a server, bound to
+/// `127.0.0.1`, so a packet to it at that address isn't heard, until `host="0.0.0.0"` opens it,
+/// and what it sends elsewhere fails, saying so. Each says what it's bound to as its `host`. The
+/// packet that isn't heard goes from a socket of its own, as Windows tells the socket that sent it
+/// that nothing was there.
+#[test]
+fn a_udp_client_reaches_the_network_and_a_udp_server_only_this_machine_natively() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let other = this_machines_other_address()?.to_string();
+    let port = std::net::UdpSocket::bind(("0.0.0.0", 0))?.local_addr()?.port().to_string();
+    let source = "from std.net import NetError, UdpSocket
+
+def heard(socket: UdpSocket) -> str:
+    packet = socket.receive(timeout=1s) except why:
+        return \"nothing\" if why.message().startswith(\"gave up\") else why.message()
+    return f\"{len(packet.data)} bytes\"
+
+def main(net: Net, stdout: Stdout) fails NetError:
+    with net.udp(port=PORT)? as server:
+        with net.udp()? as prober:
+            stdout.print(f\"port 0 on {prober.host}, named on {server.host}\")
+            prober.send_to(\"one\", \"OTHER:PORT\")?
+        stdout.print(f\"named, from off loopback: {heard(server)}\")
+        server.send_to(\"out\", \"OTHER:9\") except why:
+            stdout.print(why.message())
+    with net.udp()? as client:
+        with net.udp(port=PORT, host=\"0.0.0.0\")? as server:
+            client.send_to(\"two!\", \"OTHER:PORT\")?
+            packet = server.receive(timeout=5s)?
+            stdout.print(f\"named on 0.0.0.0 heard {len(packet.data)} bytes\")
+            server.send_to(\"back\", packet.sender)?
+            stdout.print(f\"port 0 heard back: {heard(client)}\")
+"
+    .replace("OTHER", &other)
+    .replace("PORT", &port);
+    prints_in_both_builds(
+        "udp_hosts",
+        &source,
+        "port 0 on 0.0.0.0, named on 127.0.0.1\nnamed, from off loopback: nothing\n\
+         this socket is on 127.0.0.1, so it reaches only this machine: open it with `host=\"0.0.0.0\"`\n\
+         named on 0.0.0.0 heard 4 bytes\nport 0 heard back: 4 bytes\n",
+    )
 }
 
 /// The server's answers reach a client that's still sending when it's refused. A refused request's answer, here a 413 while the body is still coming, isn't lost to a

@@ -670,7 +670,9 @@ fn native_code_serves_a_server_the_runtime_opened() {
     start(Tables::default(), crate::Inputs::default());
     let span = fennec_syntax::Span::default();
     let (server, port) = (|| {
-        let listened = crate::stdlib::net::real_net("_listen", &[Value::Int(0)], None, span).ok()?;
+        let listened =
+            crate::stdlib::net::real_net("_listen", &[Value::Int(0), Value::str("127.0.0.1")], None, span)
+                .ok()?;
         let Value::Ok(server) = listened else { return None };
         let Value::Instance(instance) = server.as_ref() else { return None };
         let (Some(Value::Int(port)), Some(Value::Int(handle))) =
@@ -739,7 +741,9 @@ fn closed_at(gap: super::Gap) {
     super::super::parallel::set_test_worker_setup();
     start(Tables::default(), crate::Inputs::default());
     let span = fennec_syntax::Span::default();
-    let listened = crate::stdlib::net::real_net("_listen", &[Value::Int(0)], None, span).unwrap();
+    let listened =
+        crate::stdlib::net::real_net("_listen", &[Value::Int(0), Value::str("127.0.0.1")], None, span)
+            .unwrap();
     let Value::Ok(server) = listened else { panic!("not listening: {listened:?}") };
     let Value::Instance(instance) = server.as_ref() else { panic!("no server") };
     let Some(Value::Int(server)) = instance.field("_handle") else { panic!("no handle") };
@@ -782,7 +786,9 @@ fn a_served_connection_reads_each_head_in_one_call_and_leaves_what_follows() {
     super::super::parallel::set_test_worker_setup();
     start(Tables::default(), crate::Inputs::default());
     let span = fennec_syntax::Span::default();
-    let listened = crate::stdlib::net::real_net("_listen", &[Value::Int(0)], None, span).unwrap();
+    let listened =
+        crate::stdlib::net::real_net("_listen", &[Value::Int(0), Value::str("127.0.0.1")], None, span)
+            .unwrap();
     let Value::Ok(server) = listened else { panic!("not listening: {listened:?}") };
     let Value::Instance(instance) = server.as_ref() else { panic!("no server") };
     let (Some(Value::Int(port)), Some(Value::Int(server))) =
@@ -1403,6 +1409,64 @@ fn a_write_nobody_reads_times_out() {
     assert!(matches!(wrote, Err(Failure::TimedOut(_))), "{wrote:?}");
     assert!(started.elapsed() < Duration::from_secs(20));
     drop(client);
+}
+
+/// Answers waiting on clients that don't read hold no more than `MOST_ANSWERS_HELD` together: past
+/// it, the write that's waited longest is ended, as closed, long before its timeout, and the rest
+/// wait on (#2999).
+#[test]
+fn answers_waiting_on_clients_that_dont_read_past_their_room_end_the_longest_waiting() {
+    const ANSWER: usize = 64 << 20;
+    // One more than the room holds.
+    let clients = super::MOST_ANSWERS_HELD / ANSWER + 1;
+    for workers in [1, 2] {
+        let writing = Arc::new(AtomicUsize::new(0));
+        let ended: Arc<std::sync::Mutex<Vec<(usize, String)>>> = Arc::default();
+        let (writing_here, ended_here) = (writing.clone(), ended.clone());
+        let answers: Handler = Arc::new(move |conn: Conn| {
+            let Ok(Some(line)) = conn.read_line(Some(Duration::from_secs(10))) else { return 1 };
+            let client: usize = String::from_utf8_lossy(&line).parse().unwrap_or(usize::MAX);
+            let answer = vec![b'x'; ANSWER];
+            writing_here.fetch_add(1, Ordering::SeqCst);
+            let wrote = conn.write_within(&answer, Some(Duration::from_secs(60)));
+            super::locked(&ended_here).push((client, format!("{wrote:?}")));
+            0
+        });
+        let in_clients = (writing.clone(), ended.clone());
+        run(workers, &answers, move |address| {
+            let (writing, ended) = in_clients;
+            let mut streams = Vec::new();
+            for client in 0..clients {
+                let mut stream = std::net::TcpStream::connect(address).unwrap();
+                stream.write_all(format!("{client}\n").as_bytes()).unwrap();
+                streams.push(stream);
+                // Each starts writing, and waits on its client, before the next asks.
+                let started = std::time::Instant::now();
+                while writing.load(Ordering::SeqCst) <= client {
+                    assert!(started.elapsed() < Duration::from_secs(20), "client {client} wasn't answered");
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                std::thread::sleep(Duration::from_millis(300));
+            }
+            let started = std::time::Instant::now();
+            while super::locked(&ended).is_empty() && started.elapsed() < Duration::from_secs(20) {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            // Nothing else ends while the rest are within the room.
+            std::thread::sleep(Duration::from_millis(500));
+            let ended_then = super::locked(&ended).clone();
+            drop(streams);
+            if workers == 1 {
+                assert_eq!(ended_then, [(0, "Err(Closed)".to_owned())]);
+            } else {
+                // The longest waiting on the last one's worker, which is one of the others.
+                let one_earlier = matches!(ended_then.as_slice(),
+                    [(client, wrote)] if *client + 1 < clients && wrote == "Err(Closed)");
+                assert!(one_earlier, "on {workers} workers: {ended_then:?}");
+            }
+        });
+        assert_eq!(super::ANSWERS_HELD.load(Ordering::SeqCst), 0, "on {workers} workers");
+    }
 }
 
 /// A connection ended to make room when the process ran out of files reads away what its client

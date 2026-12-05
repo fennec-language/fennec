@@ -424,6 +424,7 @@ hash = hash.wrapping_mul(16777619)
   Arithmetic and `sqrt` are exact in IEEE 754, and `sin`, `cos`, `tan`, `acos`, `exp`, `log` and `**` are computed by one library, `libm`, on arm64, x86-64, Windows and WebAssembly alike, so replays and lockstep multiplayer agree. <!-- claim: arithmetic-sqrt-exact-in-ieee -->
   Each platform's own C library rounds some of these differently in the last bit. <!-- claim: each-platform-own-c-library -->
   `round(x, places)` scales by a power of ten that's the same bits everywhere too: exact up to ten to the 22, and past that the float nearest it. <!-- claim: round-x-places-scales-power -->
+  A tie goes by the number `x` really is: `round(2.675, 2)` is `2.67`, since the float written 2.675 is a little under it. <!-- claim: round-tie-goes-by-what-x-is -->
 - `std.random`'s `Random(seed=...)` draws the same numbers in the same order on every platform. <!-- claim: std-random-random-seed-draws -->
   Its `n`th draw is the `n`th number of the seed's SplitMix64 sequence. <!-- claim: n-th-draw-n-th -->
   `randint(low, high)` and `choice` take a range by Lemire's method: a draw times the range's size, whose high 64 bits are the number, drawn again when the low 64 bits are below 2 to the 64 mod the size, which would bias it. <!-- claim: randint-low-high-choice-take -->
@@ -436,7 +437,7 @@ hash = hash.wrapping_mul(16777619)
   A number written out goes into them as an `f32`, as in `Vec3(x=1.5) * 2.0`, `max(speed, 0.5)` and `case 0.5:`. <!-- claim: number-written-out-goes-into -->
   Each matches glam's own type bit for bit: `Vec3` glam's `Vec3` worked a part at a time, its `scalar-math` way, since glam's SIMD sums add in a different order on each kind of machine, and `DVec3` glam's `DVec3`. <!-- claim: each-matches-glam-own-type -->
   Numbers written out and joined by arithmetic, like `16.0 / 9.0`, go in the same way wherever one alone would, and are worked out in `f32`. <!-- claim: numbers-written-out-joined-arithmetic -->
-  A sum that mixes a float with a whole number stays a `float`. <!-- claim: sum-mixes-float-with-whole -->
+  A float and a whole number written out don't mix: `16.0 / 9` is a compile error that says to write `float(...)` around the whole number, or write `9.0`. <!-- claim: float-whole-number-written-out-dont-mix -->
 
 ## Fixed-size arrays
 

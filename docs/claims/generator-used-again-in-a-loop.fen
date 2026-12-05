@@ -1,0 +1,7 @@
+# A second use of a generator the compiler can't see, like one in a later round of a loop, stops
+# the program instead.
+def main(stdout: Stdout):
+    numbers = [1, 2, 3, 4]
+    found = (n for n in numbers if n % 2 == 0)
+    for turn in range(2):
+        stdout.print(turn, sum(found))

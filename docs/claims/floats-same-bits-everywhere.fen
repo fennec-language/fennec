@@ -1,0 +1,13 @@
+from std import math
+
+# Floats give the same bits on every platform: each line is what the sentence says, worked out to
+# 80 digits and taken to the nearest float.
+def main(stdout: Stdout):
+    # arithmetic and `sqrt` are exact in IEEE 754
+    stdout.print(0.1 + 0.2, math.sqrt(2.0), math.sqrt(3.0))
+    # one library, `libm`, gives these everywhere: macOS's own gives `tan(1.0)` the float below
+    stdout.print(math.sin(1.0), math.tan(1.0), math.cos(0.5), math.acos(0.0))
+    stdout.print(math.exp(2.0), math.log(2.0), 2.0 ** 0.3)
+    # `round` scales by ten to the places, exact up to ten to the 22, and past that the float
+    # nearest it: one bit off, and the first would be 1.2000000000000002
+    stdout.print(round(1.2345, 1), round(1.2345678901234567e40, -33))

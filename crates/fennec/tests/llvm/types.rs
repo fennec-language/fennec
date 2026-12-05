@@ -116,6 +116,74 @@ def main(stdout: Stdout):
     stdout.print(counts)
 "#;
 
+/// A field of a union the checker narrowed with `is` to one member changes where the union is
+/// held: a union given by `ref`, the item of a `for ref` over a list of them, an optional union
+/// narrowed with `is not None` and then `is`, and an item of a list in the member. A union holding
+/// another member, and an optional holding `None`, stay as they were. Each checked and didn't
+/// build: "it changes `.radius` of something else".
+#[test]
+fn a_narrowed_unions_field_changes_where_the_union_is_held() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    prints_in_both_builds(
+        "narrowed_union_field_changed",
+        NARROWED_UNION_FIELD_CHANGED,
+        "Square(side=1.0)\nCircle(radius=3.0)\n[Circle(radius=10.0), Square(side=2.0), Circle(radius=30.0)]\n\
+         Circle(radius=4.75)\nNone\nBox(items=[7, 2, 3, 4])\n",
+    )?;
+    let counts = counts_of("narrowed_union_field_changed_counts", NARROWED_UNION_FIELD_CHANGED)?;
+    assert!(counts.ends_with(" live 0"), "{counts}");
+    Ok(())
+}
+
+const NARROWED_UNION_FIELD_CHANGED: &str = r"struct Circle:
+    radius: float
+
+struct Square:
+    side: float
+
+struct Box:
+    items: list[int]
+
+type Shape = Circle | Square
+
+def grow(ref shape: Shape):
+    if shape is Circle:
+        shape.radius += 1.0
+
+def shrink(ref maybe: Shape?):
+    if maybe is not None:
+        if maybe is Circle:
+            maybe.radius -= 0.25
+
+def main(stdout: Stdout):
+    mut shape: Shape = Square(side=1.0)
+    grow(ref shape)
+    stdout.print(shape)
+    mut round: Shape = Circle(radius=2.0)
+    grow(ref round)
+    stdout.print(round)
+    mut shapes: list[Shape] = [Circle(radius=1.0), Square(side=2.0), Circle(radius=3.0)]
+    for ref each in shapes:
+        if each is Circle:
+            each.radius *= 10.0
+    stdout.print(shapes)
+    mut maybe: Shape? = Circle(radius=5.0)
+    shrink(ref maybe)
+    stdout.print(maybe)
+    mut none: Shape? = None
+    shrink(ref none)
+    stdout.print(none)
+    mut held: Box | Circle = Box(items=[1, 2, 3])
+    if len(shapes) > 5:
+        held = Circle(radius=1.0)
+    if held is Box:
+        held.items[0] = 7
+        held.items.append(4)
+    stdout.print(held)
+";
+
 /// A field path checked for `None` stays checked while what changes leaves it as it was (#2267): a
 /// change inside it, and one to a field beside it, nested a struct down, and in a `for ref` item,
 /// where `None` is passed over. The oracle runs it the same.
@@ -395,6 +463,60 @@ def main(stdout: Stdout):
         "Answer(status=41, body=\"made\") Answer(status=2, body=\"even\") Answer(status=3, body=\"from a function named where the closure goes\") Answer(status=45, body=\"nested\")\nAnswer(status=47, body=\"nested\") Answer(status=8, body=\"from a function named where the closure goes\") nested named\n[9]\n",
     )
 }
+
+/// An iterator goes where one of wider items goes, natively: a generator function's where an
+/// `Iterator[int?]` or an `Iterator[int | str]` goes, a generator expression's, one let go after
+/// its first item, and a name declared `Iterator[int?]` and given one, which the checker reads as
+/// the `Iterator[int]` it holds. Each item is made to fit as it's asked for. It checked and didn't
+/// build: "it gives Iterator[int] where Iterator[int?] goes".
+#[test]
+fn an_iterator_goes_where_an_iterator_of_wider_items_goes() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    prints_in_both_builds(
+        "iterator_widened",
+        ITERATOR_WIDENED,
+        "2\n1;2;\n3;6;9;\nlong enough for a block of its own!\n[1, 2]\n",
+    )?;
+    let counts = counts_of("iterator_widened_counts", ITERATOR_WIDENED)?;
+    assert!(counts.ends_with(" live 0"), "{counts}");
+    Ok(())
+}
+
+const ITERATOR_WIDENED: &str = r#"def numbers() -> Iterator[int]:
+    yield 1
+    yield 2
+
+def count(items: Iterator[int?]) -> int:
+    mut total = 0
+    for item in items:
+        total += 1
+    return total
+
+def show(items: Iterator[int | str]) -> str:
+    mut said = ""
+    for item in items:
+        said += f"{item};"
+    return said
+
+def labelled(words: list[str]) -> Iterator[str]:
+    for word in words:
+        yield word + "!"
+
+def first(items: Iterator[str?]) -> str?:
+    for item in items:
+        return item
+    return None
+
+def main(stdout: Stdout):
+    stdout.print(count(numbers()))
+    stdout.print(show(numbers()))
+    stdout.print(show((n * 3 for n in [1, 2, 3])))
+    stdout.print(first(labelled(["long enough for a block of its own", "b"])))
+    held: Iterator[int?] = numbers()
+    stdout.print(list(held))
+"#;
 
 /// A type with an operator for each of several types on its right calls the one for the type
 /// that's there, in its own methods, from an extension, and in a function.

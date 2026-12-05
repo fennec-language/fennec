@@ -3767,8 +3767,8 @@ def main(net: Net, stdout: Stdout) fails NetError:
 /// A raw TLS connection with a timeout runs its handshake to the end against a TLS server: here a
 /// second program, serving with the runtime's test certificate. The client trusts only what the
 /// system trusts, with nothing that turns that off, so the certificate is refused, saying why,
-/// before the time runs out; and the server says it took that connection, so the refusal came
-/// from its handshake and from nowhere else.
+/// before the time runs out; and the server says it took that connection and its first write, which
+/// shakes hands, failed, so the refusal came from its handshake and from nowhere else.
 #[test]
 fn a_raw_tls_connection_with_a_timeout_meets_the_servers_certificate() -> std::io::Result<()> {
     use std::io::BufRead as _;
@@ -3794,8 +3794,8 @@ fn a_raw_tls_connection_with_a_timeout_meets_the_servers_certificate() -> std::i
 from std.net import Certificate, NetError, Server
 
 def taken(server: Server) fails NetError:
-    with server.accept(timeout=20s)? as _:
-        pass
+    with server.accept(timeout=20s)? as conn:
+        conn.write(\"hello\")?
 
 def main(net: Net, stdout: Stdout) fails NetError:
     certificate = Certificate(chain=\"{chain}\", key=Secret.of(\"{key}\"))

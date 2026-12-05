@@ -655,6 +655,127 @@ fn real_tests_run_through_llvm() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// A test's fakes are on its own thread, and a task it launched once reached the real disk, clock,
+/// network, environment and programs from its own: it wrote a file the test's fake `Fs` never saw.
+/// Now each is refused there, failing the test with why and what to do, and nothing reaches the
+/// disk. A task that only prints is fine, and its lines are the test's.
+#[test]
+fn a_tests_tasks_are_refused_the_real_capabilities() {
+    if !llvm_ready_for_run() {
+        return;
+    }
+    let dir = scratch("tasks-refused-the-real-ones").unwrap();
+    let written = dir.join("written_by_a_task.txt");
+    let touched = dir.join("touched_by_a_task.txt");
+    let source = r#"from std.concurrent import Crashed
+from std.net import NetError
+from std.process import ProcessError
+
+def write_one(fs: Fs) fails IoError:
+    fs.write_text(WRITTEN, "from the task\n")?
+
+def nap(clock: Clock):
+    clock.sleep(2s)
+
+def reach(net: Net) fails NetError:
+    with net.connect("127.0.0.1", 9)? as conn:
+        conn.close()
+
+def home(env: Env, stdout: Stdout):
+    stdout.print(env.get("HOME") else "none")
+
+def run_it(process: Process) fails ProcessError:
+    _ = process.run("touch", [TOUCHED])?
+
+def say(stdout: Stdout):
+    stdout.print("from the task")
+
+test "fs"(fs: Fs):
+    with launch(() => write_one(fs)?)?:
+        pass
+
+test "clock"(clock: Clock):
+    with launch(() => nap(clock))?:
+        pass
+
+test "net"(net: Net):
+    with launch(() => reach(net)?)?:
+        pass
+
+test "env"(env: Env, stdout: Stdout):
+    with launch(() => home(env, stdout))?:
+        pass
+
+test "process"(process: Process):
+    with launch(() => run_it(process)?)?:
+        pass
+
+test "prints"(stdout: Stdout):
+    with launch(() => say(stdout))?:
+        pass
+    assert stdout.captured() == "from the task\n"
+"#
+    .replace("WRITTEN", &format!("{:?}", written.to_str().unwrap()))
+    .replace("TOUCHED", &format!("{:?}", touched.to_str().unwrap()));
+    let path = dir.join("tasks.fen");
+    std::fs::write(&path, source).unwrap();
+    let ran = fennec(&["test", "--all", path.to_str().unwrap()], "").unwrap();
+    let said = format!("{}{}", text(&ran.stdout), text(&ran.stderr));
+    assert!(said.contains("1 passed, 5 failed"), "{said}");
+    for capability in ["Fs", "Clock", "Net", "Env", "Process"] {
+        assert!(
+            said.contains(&format!(
+                "a task it started crashed: a test's tasks can't use `{capability}` yet: the test's fakes don't reach them, so it would be the real one; give the task what it needs over a channel, or run the test with `fennec test --real`"
+            )),
+            "{capability}: {said}"
+        );
+    }
+    assert!(!written.exists() && !touched.exists(), "a test's task reached the real disk");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// With `--real`, a test's `captured()` holds what it printed and what a task it launched printed,
+/// which go out too, as its standard error does: the real `Stdout` once had no `captured()`, and
+/// failed as the test ran, after `check` passed.
+#[test]
+fn real_tests_capture_what_they_and_their_tasks_print() {
+    if !llvm_ready_for_run() {
+        return;
+    }
+    let dir = scratch("real-captured").unwrap();
+    let source = "from std.concurrent import Crashed\n\n\
+                  def ticks(clock: Clock, stdout: Stdout):\n    for count in range(1, 4):\n        clock.sleep(10ms)\n        stdout.print(\"tick\", count)\n\n\
+                  test \"captured\"(clock: Clock, stdout: Stdout, stderr: Stderr):\n    stdout.print(\"before\")\n    with launch(() => ticks(clock, stdout))?:\n        pass\n    stderr.write_line(\"a warning\")?\n    assert stdout.captured() == \"before\\ntick 1\\ntick 2\\ntick 3\\n\"\n    assert stderr.captured() == \"a warning\\n\"\n";
+    let path = dir.join("captured.fen");
+    std::fs::write(&path, source).unwrap();
+    let real = fennec(&["test", "--real", path.to_str().unwrap()], "").unwrap();
+    assert!(real.status.success(), "{}{}", text(&real.stdout), text(&real.stderr));
+    assert!(text(&real.stdout).starts_with("before\ntick 1\ntick 2\ntick 3\n"), "{}", text(&real.stdout));
+    assert!(text(&real.stderr).contains("a warning\n"), "{}", text(&real.stderr));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// A test that deadlocks says each task's wait, as a program does: once it said only the report's
+/// first line.
+#[test]
+fn a_deadlocked_test_says_each_tasks_wait() {
+    if !llvm_ready_for_run() {
+        return;
+    }
+    let dir = scratch("deadlocked-test").unwrap();
+    let source = "from std.concurrent import Closed, Crashed, Inbox, Sender, channel\n\n\
+                  def work(jobs: Inbox[int], results: Sender[int]) fails Closed:\n    for job in jobs:\n        results.send(job * 2)?\n\n\
+                  test \"a pool left without close\"():\n    with channel[int](size=4) as jobs, channel[int](size=4) as results:\n        with launch(() => work(jobs.inbox(), results.sender())?)?:\n            jobs.send(1)?\n            for doubled in results:\n                assert doubled == 2\n";
+    let path = dir.join("stuck.fen");
+    std::fs::write(&path, source).unwrap();
+    let ran = fennec(&["test", path.to_str().unwrap()], "").unwrap();
+    let said = format!("{}{}", text(&ran.stdout), text(&ran.stderr));
+    assert!(said.contains("error: a deadlock: every task is waiting for another"), "{said}");
+    assert!(said.contains("\n  main is waiting to receive on a channel that's empty\n"), "{said}");
+    assert!(said.contains("\n  task 1 is waiting to receive on a channel that's empty\n"), "{said}");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 /// A real test that runs past its limit is stopped, failing with why it likely didn't end, and the
 /// tests after it run: one waiting on a launched server held `fennec test --real` for good
 /// (fennec#2916). Here the limit is a second and the test sleeps a minute.

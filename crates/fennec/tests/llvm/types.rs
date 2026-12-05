@@ -464,6 +464,60 @@ def main(stdout: Stdout):
     )
 }
 
+/// An iterator goes where one of wider items goes, natively: a generator function's where an
+/// `Iterator[int?]` or an `Iterator[int | str]` goes, a generator expression's, one let go after
+/// its first item, and a name declared `Iterator[int?]` and given one, which the checker reads as
+/// the `Iterator[int]` it holds. Each item is made to fit as it's asked for. It checked and didn't
+/// build: "it gives Iterator[int] where Iterator[int?] goes".
+#[test]
+fn an_iterator_goes_where_an_iterator_of_wider_items_goes() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    prints_in_both_builds(
+        "iterator_widened",
+        ITERATOR_WIDENED,
+        "2\n1;2;\n3;6;9;\nlong enough for a block of its own!\n[1, 2]\n",
+    )?;
+    let counts = counts_of("iterator_widened_counts", ITERATOR_WIDENED)?;
+    assert!(counts.ends_with(" live 0"), "{counts}");
+    Ok(())
+}
+
+const ITERATOR_WIDENED: &str = r#"def numbers() -> Iterator[int]:
+    yield 1
+    yield 2
+
+def count(items: Iterator[int?]) -> int:
+    mut total = 0
+    for item in items:
+        total += 1
+    return total
+
+def show(items: Iterator[int | str]) -> str:
+    mut said = ""
+    for item in items:
+        said += f"{item};"
+    return said
+
+def labelled(words: list[str]) -> Iterator[str]:
+    for word in words:
+        yield word + "!"
+
+def first(items: Iterator[str?]) -> str?:
+    for item in items:
+        return item
+    return None
+
+def main(stdout: Stdout):
+    stdout.print(count(numbers()))
+    stdout.print(show(numbers()))
+    stdout.print(show((n * 3 for n in [1, 2, 3])))
+    stdout.print(first(labelled(["long enough for a block of its own", "b"])))
+    held: Iterator[int?] = numbers()
+    stdout.print(list(held))
+"#;
+
 /// A type with an operator for each of several types on its right calls the one for the type
 /// that's there, in its own methods, from an extension, and in a function.
 #[test]

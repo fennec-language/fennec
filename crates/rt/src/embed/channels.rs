@@ -892,6 +892,12 @@ fn wait_once<'a>(
 /// the queue again. Gives back the queue, held, what it said, and when a `stop_after` under those
 /// launchers is next up, when the wait looks again, or how the wait ends and whether a change under
 /// them woke it.
+/// What `said_and_looked` gives back: the queue, held, what the wait said, and when a `stop_after`
+/// is next up; or how the wait ended, and whether a change under the code that launched tasks woke
+/// it.
+#[cfg(any(test, feature = "threads"))]
+type Looked<'a> = Result<(MutexGuard<'a, Queue>, super::threads::Waiting, Option<Instant>), (Waited, bool)>;
+
 #[cfg(any(test, feature = "threads"))]
 fn said_and_looked<'a>(
     channel: &'a Arc<Channel>,
@@ -899,7 +905,7 @@ fn said_and_looked<'a>(
     (side, listener): (Side, Option<i64>),
     marked: Option<&super::threads::WaitMark>,
     parks: Option<((&'static super::parallel::Pool, usize), mio::Token)>,
-) -> Result<(MutexGuard<'a, Queue>, super::threads::Waiting, Option<Instant>), (Waited, bool)> {
+) -> Looked<'a> {
     let said = if let Some(((pool, at), token)) = parks {
         super::threads::Launcher::waiting_here(move || {
             pool.run_on(at, Box::new(move |io: &mut super::serve::Io| io.wake_token(token)));
@@ -1019,9 +1025,9 @@ fn wait_parked(
         None => super::serve::park_on(token, deadline),
     };
     channel.take_back(side, (pool, at, token), left_at);
-    let woken = said.woken();
+    let by_launcher = said.woken();
     super::threads::Launcher::waited_here(said);
-    let waited = match parked {
+    let ended = match parked {
         // Stopped, it's failing. Cancelled, as by a server that's stopping, it can't wait any more
         // and ends here: it'd never be parked again, and nothing would ever change what it saw.
         super::serve::Parked::Cancelled => {
@@ -1033,7 +1039,7 @@ fn wait_parked(
         super::serve::Parked::TimedOut => Waited::TimedOut,
         super::serve::Parked::Ready => Waited::Again,
     };
-    (waited, woken)
+    (ended, by_launcher)
 }
 
 /// The notes taken off one side of a channel, of parked tasks to wake.

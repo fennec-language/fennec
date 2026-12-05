@@ -8,10 +8,11 @@
 
 use std::sync::Arc;
 
-use fennec_syntax::{Arg, Diagnostic, Expr, ExprKind, Item, Span, WithName};
+use fennec_syntax::{Arg, Diagnostic, Expr, ExprKind, Item, Span, Stmt, WithName};
 
 use crate::function::FnCx;
 use crate::infer::Hole;
+use crate::stmt::Flow;
 use crate::types::{Type, a};
 
 /// What to do instead of handing a generator to a task or a `shared` value.
@@ -247,10 +248,24 @@ impl FnCx<'_> {
         }
     }
 
+    /// A `with` block's body, checked. Where its value is a launch whose task takes no inbox and
+    /// it names one, a problem where that name is read says why it holds nothing.
+    pub(crate) fn with_body(
+        &mut self,
+        (value, names): (&Expr, &[WithName]),
+        body: &[Stmt],
+        used: bool,
+    ) -> Flow {
+        let nothing = self.lent_nothing(value, names);
+        let flow = self.stmts(body, used);
+        self.say_why_nothing(nothing);
+        flow
+    }
+
     /// `with launch(...) as name:` where the task takes no inbox, so `name` holds nothing. It's
     /// noted for the block, with how many problems were said before it and why it holds nothing,
     /// for `say_why_nothing` when the block's checked.
-    pub(crate) fn lent_nothing(&mut self, value: &Expr, names: &[WithName]) -> Option<LentNothing> {
+    fn lent_nothing(&mut self, value: &Expr, names: &[WithName]) -> Option<LentNothing> {
         let call = match &value.kind {
             ExprKind::Try { value, .. } => value,
             _ => value,
@@ -273,7 +288,7 @@ impl FnCx<'_> {
 
     /// Each problem a block said at a read of the name `lent_nothing` noted for it says why that
     /// name holds nothing, where it said only that it's nothing.
-    pub(crate) fn say_why_nothing(&mut self, noted: Option<LentNothing>) {
+    fn say_why_nothing(&mut self, noted: Option<LentNothing>) {
         let Some(LentNothing { name, said_before, why }) = noted else { return };
         self.lending_nothing.pop();
         let (reads, others): (Vec<_>, Vec<_>) =
@@ -289,7 +304,7 @@ impl FnCx<'_> {
 
 /// The name a `with launch(...) as name:` gives where the task takes no inbox, how many problems
 /// were said before its block, and why it holds nothing.
-pub(crate) struct LentNothing {
+struct LentNothing {
     name: String,
     said_before: usize,
     why: String,
@@ -472,11 +487,7 @@ impl Task {
     /// its inbox, when it has one, as the receiving end of the channel the source made. It's
     /// written in once the source's own names are hidden, each as `hidden` gives it, so a name of
     /// the caller's the arrow reads is the caller's: none of the source's can take it.
-    pub(crate) fn written_in(
-        &self,
-        body: &mut [fennec_syntax::Stmt],
-        hidden: &dyn Fn(&str) -> String,
-    ) -> Option<()> {
+    pub(crate) fn written_in(&self, body: &mut [Stmt], hidden: &dyn Fn(&str) -> String) -> Option<()> {
         let ExprKind::Lambda { params, body: arrow } = &self.arrow.kind else { return None };
         let mut called = arrow.as_ref().clone();
         if let (Some(name), Some(inbox)) = (params.first(), &self.inbox) {

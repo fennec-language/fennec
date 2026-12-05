@@ -1,0 +1,13 @@
+# A `where` rule runs on every write to its field through the struct: this one breaks it, and
+# the program stops there. where-on-every-write.fen keeps to it.
+struct Stats:
+    level: int where level >= 1
+
+    def lower(ref self, by: int):
+        self.level -= by
+
+def main(stdout: Stdout):
+    mut stats = Stats(level=3)
+    stdout.print(stats)
+    stats.lower(by=5)
+    stdout.print(stats)

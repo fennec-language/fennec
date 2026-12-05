@@ -1,0 +1,7 @@
+# A `for ref` over `parallel(xs)` whose body reads `xs` runs its rounds one after another, so each
+# sees the items as they are now.
+def main(stdout: Stdout):
+    mut levels = [1, 2, 3]
+    for ref level in parallel(levels):
+        level += levels[0]
+    stdout.print(levels)

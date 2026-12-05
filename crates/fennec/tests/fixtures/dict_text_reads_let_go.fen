@@ -4,11 +4,15 @@
 # used again.
 
 def made(at: int, in_blocks: bool) -> str:
-    if in_blocks:
-        return f"a value long enough to be held in a block of its own, {at}"
+    if in_blocks: return f"a value long enough to be held in a block of its own, {at}"
     return f"v{at}"
 
-def looked_at(values: dict[str, str], others: dict[str, str], items: list[str], stdout: Stdout) -> int:
+def looked_at(
+    values: dict[str, str],
+    others: dict[str, str],
+    items: list[str],
+    stdout: Stdout,
+) -> int:
     mut found = 0
     for at in range(3):
         key = f"k{at}"

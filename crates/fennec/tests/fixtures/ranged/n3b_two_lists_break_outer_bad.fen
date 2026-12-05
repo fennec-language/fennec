@@ -1,5 +1,11 @@
 # As n3, the outer bucket list out of range and the inner one in range.
-def both(starts: list[int], order: list[int], other_starts: list[int], other: list[int], most: int) -> int:
+def both(
+    starts: list[int],
+    order: list[int],
+    other_starts: list[int],
+    other: list[int],
+    most: int,
+) -> int:
     mut added = 0
     for at in range(starts[0], starts[1]):
         added += order[at]

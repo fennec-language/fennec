@@ -439,7 +439,18 @@ pub(crate) fn emit_keeping(
     let waiting: BTreeSet<String> = waits.marked.into_keys().collect();
     // What units read of these is noted, so they're kept apart from what units write while
     // they're written, and put in `shared` after, for the entry.
-    let reads = Reads::new(&everything, &native, (&waiting, !waiting_closures.is_empty()), keeping);
+    // The types that write their own text: a value holding one is written by the runtime, which
+    // calls the program's `def str` for it.
+    let own_texts: BTreeSet<u32> = program
+        .own_texts
+        .iter()
+        .filter_map(|own| match Kind::of(&layouts, &own.ty).ok()? {
+            Kind::Struct(id) | Kind::Enum(id) | Kind::Boxed(id) => Some(id),
+            _ => None,
+        })
+        .collect();
+    let reads =
+        Reads::new(&everything, (&native, &own_texts), (&waiting, !waiting_closures.is_empty()), keeping);
     let build = build_key(&shared, (header, &attributes), (threads, &reads), &layouts);
     // Each unit's IR key, worked out once, where units are used again: what their reuse checks
     // compare, and, together, which builds check the index they bring up to date, as an edit
@@ -3106,9 +3117,9 @@ impl Emit<'_, '_, '_> {
                 self.lists_in_order(op, item, (&a, &b), span)?
             }
             Kind::Enum(id) if matches!(op, BinOp::Eq | BinOp::NotEq) => self.same_enums(op, id, (&a, &b))?,
-            Kind::Struct(id) => self.compare_structs(op, id, (&a, &b))?,
+            Kind::Struct(id) => self.compare_structs(op, id, (&a, &b), span)?,
             Kind::Boxed(id) if matches!(op, BinOp::Lt | BinOp::LtEq | BinOp::Gt | BinOp::GtEq) => {
-                self.compare_boxed(op, id, (&a, &b))?
+                self.compare_boxed(op, id, (&a, &b), span)?
             }
             other => {
                 return Err(format!("it uses an operator on {other}, which the compiler can't build yet"));
@@ -3877,9 +3888,8 @@ impl Emit<'_, '_, '_> {
             }
             buffer if buffer.starts_with("Buffer.") => self.buffer_builtin(dest, name, args, span),
             "str.len" | "str" | "repr" | "str.code" | "str.join" | "str.contains" | "str.upper"
-            | "str.lower" | "str.replace" | "str.find" | "str.split" | "str.split_at" => {
-                self.text_builtin(dest, name, args, span)
-            }
+            | "str.lower" | "str.replace" | "str.find" | "str.split" | "str.split_at" | "str.strip"
+            | "str.lstrip" | "str.rstrip" => self.text_builtin(dest, name, args, span),
             "float" => {
                 let (value, kind) = self.operand(first.ok_or("no argument")?)?;
                 let temp = self.temp();

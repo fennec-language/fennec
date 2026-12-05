@@ -62,6 +62,35 @@ const ENUMERATE_COUNT_OWN: &str = r"def main(stdout: Stdout):
     stdout.print(at, items)
 ";
 
+/// A loop over a tuple whose items join goes through them in order, each as the type the
+/// checker joined: `int` for `(1, 2, 3)`, `int?` for `(1, None, 3)`, and a pair unpacked for
+/// a tuple of pairs, in a comprehension too. Native code refused a loop over a tuple.
+#[test]
+fn a_loop_over_a_tuple_goes_through_its_items() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    prints_in_both_builds(
+        "tuple_loops",
+        r#"def main(stdout: Stdout):
+    mut total = 0
+    for item in (1, 2, 3):
+        total += item
+    stdout.print(total)
+    for maybe in (1, None, 3):
+        stdout.print(maybe)
+    for left, right in ((1, "a"), (2, "b")):
+        stdout.print(left, right)
+    stdout.print([word.upper() for word in ("x", "y")])
+    for item in (4, 5, 6):
+        if item == 5:
+            continue
+        stdout.print(item)
+"#,
+        "6\n1\nNone\n3\n1 a\n2 b\n[\"X\", \"Y\"]\n4\n6\n",
+    )
+}
+
 /// A generator's item and what it keeps across a `yield` are its own: a struct holding a text in a
 /// block of its own, yielded, and another kept from one item to the next, both read whole after.
 #[test]
@@ -639,6 +668,75 @@ def main(stdout: Stdout):
         let (ours, wanted) = both_built(name, source, how)?;
         assert_eq!(ours, wanted);
     }
+    Ok(())
+}
+/// `sum`, `any`, `all`, `max` and `min` go through a set, a dict's keys or a string's characters
+/// where they are, as a loop over a dict's `keys()` does, with no list made. `max` of an empty set
+/// stops the program as `max` of an empty list does. Each checked, and stopped the build: "it calls
+/// `max`, which the compiler can't build yet" or "it goes through a Dict(Int, Nothing) as if a list".
+#[test]
+fn sum_any_all_max_and_min_go_through_a_set_a_dict_or_a_string_where_it_is() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let (name, source) = (
+        "folded_in_place",
+        r#"def main(stdout: Stdout):
+    seen = {3, 1, 2}
+    counts = {"b": 2, "a": 1, "c": 3}
+    stdout.print(max(seen), min(seen), sum(seen), sum(seen, start=10))
+    stdout.print(any({False}), any({False, True}), all({True, False}), all(set[bool]()))
+    stdout.print(max(counts), min(counts), max("hello"), min("hello"), max("ab", "cd"), min("zz", "a"))
+    halves = {0.5, 0.25}
+    stdout.print(sum(halves), sum({1: "one", 2: "two"}))
+"#,
+    );
+    prints_in_both_builds(name, source, "3 1 6 16\nFalse True False True\nc a o e cd a\n0.75 3\n")?;
+    assert!(counts_of(name, source)?.ends_with(" live 0"), "{name}");
+    let dir = folder("max_of_an_empty_set")?;
+    let program = dir.join("empty.fen");
+    let empty = "def main(stdout: Stdout, args: Args):\n    mut seen = {1}\n    seen.discard(len(args) + 1)\n    stdout.print(max(seen))\n";
+    std::fs::write(&program, empty)?;
+    let executable = dir.join("empty");
+    let built = fennec(&["build", &program.to_string_lossy(), "-o", &executable.to_string_lossy()], &dir)?;
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+    let ran = Command::new(&executable).output_within()?;
+    std::fs::remove_dir_all(&dir)?;
+    let said = String::from_utf8_lossy(&ran.stderr);
+    assert_eq!(ran.status.code(), Some(1), "{said}");
+    assert!(said.contains("`max` of an empty list"), "{said}");
+    Ok(())
+}
+
+/// `reversed`, `zip`, `enumerate`, and `max` and `min` by a key or of floats, go through a set, a
+/// dict's keys or a string's characters as a list of them, made for each call. Each checked, and
+/// stopped the build: "an `enumerate` of something else" or "it goes through a Str as if a list".
+#[test]
+fn reversed_zip_enumerate_and_keyed_max_go_through_a_set_a_dict_or_a_string() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let (name, source) = (
+        "walked_as_lists",
+        r#"def main(stdout: Stdout):
+    seen = {3, 1, 2}
+    counts = {"b": 2, "a": 1, "c": 3}
+    stdout.print(list(reversed(seen)), list(reversed(counts)))
+    stdout.print(max(seen, key=(number) => -number), min(counts, key=(key) => counts.get(key) else 0))
+    stdout.print(max({0.5, 2.5}), min({0.5, 2.5}))
+    for at, value in enumerate(seen):
+        stdout.print(at, value)
+    for at, key in enumerate(counts):
+        stdout.print(at, key)
+    for letter, number in zip("ab", seen):
+        stdout.print(letter, number)
+    for key, number in zip(counts, [10, 20, 30]):
+        stdout.print(key, number)
+"#,
+    );
+    let wanted = "[2, 1, 3] [\"c\", \"a\", \"b\"]\n1 a\n2.5 0.5\n0 3\n1 1\n2 2\n0 b\n1 a\n2 c\na 3\nb 1\nb 10\na 20\nc 30\n";
+    prints_in_both_builds(name, source, wanted)?;
+    assert!(counts_of(name, source)?.ends_with(" live 0"), "{name}");
     Ok(())
 }
 

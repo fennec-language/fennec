@@ -476,7 +476,9 @@ fn id_map_method(item: &Type, name: &str) -> Option<Method> {
 fn str_method(name: &str) -> Option<Method> {
     let text = Type::Str;
     Some(match name {
-        "upper" | "lower" | "strip" | "lstrip" | "rstrip" => reads(&[], Type::Str),
+        "upper" | "lower" => reads(&[], Type::Str),
+        // White space, or any of the characters given, as Python's.
+        "strip" | "lstrip" | "rstrip" => reads(std::slice::from_ref(&text), Type::Str).optional(1),
         "split" => reads(&[text], Type::list(Type::Str)).optional(1),
         "replace" => reads(&[text.clone(), text], Type::Str),
         "find" => reads(&[text], Type::optional(Type::Int)),
@@ -788,7 +790,10 @@ impl FnCx<'_> {
 
     /// `{name}(other=...)`, where `name` takes only `named` by name.
     fn no_parameter(&mut self, name: &str, other: &str, named: &[&str], at: Span) {
-        let help = if named.is_empty() {
+        let help = if name == "enumerate" && other == "start" {
+            "take `start=` off: `enumerate` counts from 0, so write `at + 1` where you'd count from 1"
+                .to_owned()
+        } else if named.is_empty() {
             format!("take `{other}=` off: `{name}` takes nothing by name")
         } else {
             named_help(other, named, &format!("take `{other}=` off: `{name}` takes "))
@@ -980,6 +985,11 @@ impl FnCx<'_> {
         if name == "str" {
             for (given, at) in &plain {
                 self.shown(given, "`str` of this", *at);
+            }
+        }
+        if name == "repr" {
+            for (given, at) in &plain {
+                self.no_function_shown(given, "`repr` of this", *at);
             }
         }
         let result = self.builtin_result(name, &plain, span);
@@ -1473,7 +1483,7 @@ mod declared {
     /// A declaration can't say an argument is given by position and can be left out: one with a
     /// default is passed by name. So each such method declares one form, and its doc the other,
     /// until the checker reads its signatures from the declarations (#2214).
-    const AS_CALLED: [(&str, &str, &str); 4] = [
+    const AS_CALLED: [(&str, &str, &str); 7] = [
         (
             "list",
             "pop",
@@ -1483,6 +1493,21 @@ mod declared {
             "str",
             "split",
             "`separator` is given by position and can be left out: the declaration says it's given, and its doc what's done without it",
+        ),
+        (
+            "str",
+            "strip",
+            "`chars` is given by position and can be left out: the declaration says it's given, and its doc what's done without it",
+        ),
+        (
+            "str",
+            "lstrip",
+            "`chars` is given by position and can be left out: the declaration says it's given, and its doc what's done without it",
+        ),
+        (
+            "str",
+            "rstrip",
+            "`chars` is given by position and can be left out: the declaration says it's given, and its doc what's done without it",
         ),
         (
             "bytes",

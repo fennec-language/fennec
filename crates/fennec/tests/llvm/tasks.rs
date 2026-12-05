@@ -1715,6 +1715,76 @@ def main(net: Net, stdout: Stdout):
     Ok(())
 }
 
+/// A `parallel` loop whose body has a `?` or a `fail`, and a `parallel` sum whose items can fail,
+/// run their rounds at once, as a comprehension with `?` does. They ran one round at a time, four
+/// 200 ms naps taking 800 ms, with nothing said (first-hour pass 3). A round's failure still
+/// passes up, from the loop and from the sum.
+#[test]
+fn a_parallel_loop_or_sum_that_can_fail_runs_its_rounds_at_once() -> std::io::Result<()> {
+    if !ready() || !crate::executables::threads_runtime_built() {
+        return Ok(());
+    }
+    let dir = folder("parallel-failing")?;
+    let program = dir.join("failing.fen");
+    std::fs::write(
+        &program,
+        "error Tired:
+    worker: int
+
+def nap(worker: int, clock: Clock) -> int fails Tired:
+    clock.sleep(200ms)
+    if worker == 9:
+        fail Tired(worker=worker)
+    return worker
+
+def looped(workers: list[int], clock: Clock) -> int fails Tired:
+    for worker in parallel(workers):
+        _ = nap(worker, clock)?
+    return 1
+
+def failed(workers: list[int], clock: Clock) -> int fails Tired:
+    for worker in parallel(workers):
+        clock.sleep(200ms)
+        if worker == 9:
+            fail Tired(worker=worker)
+    return 2
+
+def summed(workers: list[int], clock: Clock) -> int fails Tired:
+    return sum((nap(worker, clock)? for worker in parallel(workers)), start=100)
+
+def main(clock: Clock, stdout: Stdout):
+    for workers in [[1, 2, 3, 4], [1, 2, 9, 4]]:
+        start = clock.now()
+        loop_said = looped(workers, clock) except Tired(worker=worker): -worker
+        loop_time = clock.now() - start
+        start_two = clock.now()
+        fail_said = failed(workers, clock) except Tired(worker=worker): -worker
+        fail_time = clock.now() - start_two
+        start_three = clock.now()
+        sum_said = summed(workers, clock) except Tired(worker=worker): -worker
+        sum_time = clock.now() - start_three
+        stdout.print(loop_said, fail_said, sum_said, loop_time < 600ms, fail_time < 600ms, sum_time < 600ms)
+",
+    )?;
+    let executable = dir.join("failing");
+    let mut command = crate::executables::fennec_command();
+    command.args(["build", &program.to_string_lossy(), "-o", &executable.to_string_lossy()]);
+    let built = command
+        .env("FENNEC_HOME", &dir)
+        .env_remove("FENNEC_THREADS_RUNTIME")
+        .output_before(FENNEC_DEADLINE)?;
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+    let ran = Command::new(&executable).env("FENNEC_THREADS", "4").output_within()?;
+    assert_eq!(
+        String::from_utf8_lossy(&ran.stdout),
+        "1 2 110 True True True\n-9 -9 -9 True True True\n",
+        "{}",
+        String::from_utf8_lossy(&ran.stderr)
+    );
+    std::fs::remove_dir_all(&dir)?;
+    Ok(())
+}
+
 /// A program's own types named like the library's, `Delivery`, `Duration` and `Match`, go through
 /// a launched task's inbox and a `with` of two channels. Each is checked under a name no source
 /// can write, and the source the checker writes in for a `with launch` and for a channel's type
@@ -2093,6 +2163,78 @@ fn what_main_printed_comes_out_before_a_block_end_waits_for_its_task() -> std::i
             errors.read_to_string(&mut said)?;
         }
         assert_eq!(ended.code(), Some(0), "on {threads} threads: {said}");
+        assert!(said.contains(" live 0"), "on {threads} threads: {said}");
+        assert!(!said.contains("heap audit"), "on {threads} threads: {said}");
+    }
+    std::fs::remove_dir_all(&dir)
+}
+
+/// A stop cuts a task's read of standard input short, as `docs/language.md` says it cuts every
+/// wait the task is in. The read waited on a blocking thread, which a stop couldn't cut, so the
+/// stopped task's block waited until input came or ended (reviewer round 3, 2026-12-04). The task
+/// reads a line in a block whose end gives it 200 ms, with standard input held open and silent:
+/// the block ends at its stop. Built for a heap audit and run under it, on 1, 4 and 16 threads: it
+/// ends with nothing live and nothing said.
+#[cfg(unix)]
+#[test]
+fn a_stop_cuts_a_tasks_read_of_standard_input_short() -> std::io::Result<()> {
+    use std::io::Read as _;
+    if !ready() || !crate::executables::audited_runtimes_built() {
+        return Ok(());
+    }
+    let dir = folder("stdin-read-cut-short")?;
+    let program = dir.join("listens.fen");
+    std::fs::write(&program, include_str!("../fixtures/stdin_read_cut_short_by_a_stop.fen"))?;
+    let executable = dir.join("listens");
+    let built = crate::executables::fennec_command()
+        .args(["build"])
+        .arg(&program)
+        .arg("-o")
+        .arg(&executable)
+        .env("FENNEC_HOME", &dir)
+        .env("FENNEC_AUDIT", "1")
+        .env("FENNEC_NO_DAEMON", "1")
+        .env_remove("FENNEC_THREADS_RUNTIME")
+        .output_before(FENNEC_DEADLINE)?;
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+    for threads in ["1", "4", "16"] {
+        let mut command = Command::new(&executable);
+        command
+            .env("FENNEC_AUDIT", "1")
+            .env("FENNEC_COUNTS", "1")
+            .env("FENNEC_THREADS", threads)
+            .env_remove("FENNEC_AUDIT_SELFTEST")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped());
+        let mut listening = Running(command.spawn()?);
+        // Held open and silent until the program ends, or for 20 seconds, when it's closed so a
+        // program still waiting for input ends rather than hanging the test.
+        let silent = listening.0.stdin.take().ok_or(std::io::ErrorKind::BrokenPipe)?;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        let mut silent = Some(silent);
+        let ended = loop {
+            if let Some(status) = listening.0.try_wait()? {
+                break status;
+            }
+            if std::time::Instant::now() >= deadline {
+                silent = None;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        };
+        drop(silent);
+        let (mut printed, mut said) = (String::new(), String::new());
+        if let Some(mut out) = listening.0.stdout.take() {
+            out.read_to_string(&mut printed)?;
+        }
+        if let Some(mut errors) = listening.0.stderr.take() {
+            errors.read_to_string(&mut said)?;
+        }
+        assert_eq!(ended.code(), Some(0), "on {threads} threads: {printed}{said}");
+        assert_eq!(
+            printed, "in the block\nthe block ended within two seconds: True\n",
+            "on {threads} threads"
+        );
         assert!(said.contains(" live 0"), "on {threads} threads: {said}");
         assert!(!said.contains("heap audit"), "on {threads} threads: {said}");
     }

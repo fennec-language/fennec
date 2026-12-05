@@ -1,0 +1,16 @@
+# A `where` rule belongs to its struct, and runs on every write to its field through the struct:
+# setting the field, `+=`, a method that changes it, `copy`, and making a value. Each keeps to the
+# rule here; where-*-breaks.fen each break it one way.
+struct Stats:
+    level: int where level >= 1
+
+    def lower(ref self, by: int):
+        self.level -= by
+
+def main(stdout: Stdout):
+    mut stats = Stats(level=5)
+    stats.level = 4
+    stats.level += 1
+    stats.lower(by=2)
+    kept = copy(stats, level=2)
+    stdout.print(stats, kept)

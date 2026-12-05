@@ -122,6 +122,19 @@ impl Emit<'_, '_, '_> {
             ("math.log", [value], [Some(Kind::Float | Kind::Int)]) => {
                 dest.and_then(|dest| self.turned(dest, "fennec_log", value))
             }
+            // A bool as a number: `True` is 1 and `False` is 0, as the checker takes them.
+            ("int", [value], [Some(Kind::Bool)]) => dest.and_then(|dest| {
+                let (flag, _) = self.operand(value)?;
+                let word = self.temp();
+                self.line(&format!("{word} = zext i1 {flag} to i64"));
+                self.assign(dest, &word)
+            }),
+            ("float", [value], [Some(Kind::Bool)]) => dest.and_then(|dest| {
+                let (flag, _) = self.operand(value)?;
+                let float = self.temp();
+                self.line(&format!("{float} = uitofp i1 {flag} to double"));
+                self.assign(dest, &float)
+            }),
             ("int", [value], [Some(Kind::Int)]) | ("float", [value], [Some(Kind::Float)]) => {
                 dest.and_then(|dest| self.copy(dest, value))
             }
@@ -974,11 +987,16 @@ impl Emit<'_, '_, '_> {
                     ));
                 }
                 if matches!(kind, Kind::Boxed(_)) {
-                    self.compare_boxed(op, *id, (score, best))
+                    self.compare_boxed(op, *id, (score, best), span)
                 } else {
-                    self.compare_structs(op, *id, (score, best))
+                    self.compare_structs(op, *id, (score, best), span)
                 }
             }
+            // Lists order as `<` orders them: by their first items that differ, then their
+            // lengths, a list of lists the same way all the way down.
+            Kind::List(item) => self.lists_in_order(op, *item, (score, best), span),
+            // Bytes order as `<` orders them.
+            Kind::Bytes => self.bytes_binary(op, (score, best)),
             other => Err(format!("it calls `{name}` on a {other}, which the compiler can't build yet")),
         }
     }
@@ -1004,11 +1022,20 @@ impl Emit<'_, '_, '_> {
         let layouts = self.module.layouts;
         let Some(layout) = layouts.get(id) else { return false };
         layout.name.starts_with('(')
-            && layout.fields.iter().all(|field| match Kind::from_ty(layouts, field.ty) {
-                Some(Kind::Int | Kind::Float | Kind::Bool | Kind::Str) => true,
-                Some(Kind::Struct(inner) | Kind::Boxed(inner)) => self.orders_by_fields(inner),
-                _ => false,
+            && layout.fields.iter().all(|field| {
+                Kind::from_ty(layouts, field.ty).is_some_and(|kind| self.item_orders_by_fields(&kind))
             })
+    }
+
+    /// Whether a tuple's item orders with no type's own `<` in it: a number, a bool or a text, a
+    /// tuple that does, or a list of any of those, which orders by its items, then its length.
+    fn item_orders_by_fields(&self, kind: &Kind) -> bool {
+        match kind {
+            Kind::Int | Kind::Float | Kind::Bool | Kind::Str => true,
+            Kind::Struct(inner) | Kind::Boxed(inner) => self.orders_by_fields(*inner),
+            Kind::List(item) => self.item_kind(*item).is_ok_and(|held| self.item_orders_by_fields(&held)),
+            _ => false,
+        }
     }
 
     /// Whether a tuple orders item by item with a type's own `<` somewhere in it: each item is a

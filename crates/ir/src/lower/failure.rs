@@ -162,10 +162,18 @@ impl Lowering<'_> {
                 let (key, held, wanted) = ((**key).clone(), (**held).clone(), (**wanted).clone());
                 Ok(self.dict_as_dict(value, (&key, &held, &wanted), span)?)
             }
+            // A set or an array where one of wider items goes, as a `set[int]` where
+            // `set[int | str]` goes (#3111) or an `array[int, 2]` where `array[int?, 2]` goes.
+            Type::Set(_) | Type::Array(..) => self.items_widened(value, &from, to, span),
             // A function where one giving back something wider goes, as one giving an `Answer`
             // where `(int) -> Answer?` goes.
             Type::Arrow(wanted, _) if matches!(&from, Type::Arrow(held, _) if held.len() == wanted.len()) => {
                 self.fitted_closure(value, &from, to, span)
+            }
+            // An iterator where one of wider items goes, as an `Iterator[int]` where
+            // `Iterator[int?]` goes: a generator giving each of its items made to fit there.
+            Type::Iterator(..) if matches!(&from, Type::Iterator(..)) => {
+                self.fitted_generator(value, (&from, to), true, span)
             }
             _ => Err(format!("it gives {from} where {to} goes")),
         }
@@ -205,6 +213,77 @@ impl Lowering<'_> {
                 InstKind::Builtin { dest: None, name: "list.append".to_owned(), args, changes: true },
                 span,
             );
+            Ok(())
+        })?;
+        Ok(Operand::Local(dest))
+    }
+
+    /// A set or an array remade as one of wider items, each made to fit where it goes: a set's
+    /// items put in a new set in the order they went in, and an array's in a new array of its size.
+    fn items_widened(&mut self, value: Operand, from: &Type, to: &Type, span: Span) -> Lowered<Operand> {
+        match (from, to) {
+            (Type::Set(held), Type::Set(wanted)) => {
+                let set = self.in_local(value, from, span);
+                let items = self.temporary(Type::List(held.clone()));
+                let (name, args) = ("list".to_owned(), vec![Operand::Local(set)]);
+                self.emit(InstKind::Builtin { dest: Some(items), name, args, changes: false }, span);
+                let fitted = self.list_as_list(Operand::Local(items), (held, wanted), span)?;
+                let dest = self.temporary(to.clone());
+                let (name, args) = ("set".to_owned(), vec![fitted]);
+                self.emit(InstKind::Builtin { dest: Some(dest), name, args, changes: false }, span);
+                Ok(Operand::Local(dest))
+            }
+            (Type::Array(held, size), Type::Array(wanted, wanted_size)) if size == wanted_size => {
+                self.array_as_array(value, (held, wanted, *size), span)
+            }
+            _ => Err(format!("it gives {from} where {to} goes")),
+        }
+    }
+
+    /// An array remade as an array of wider items of its size: a new one filled with its first item
+    /// made to fit, then each item after that read out, made to fit and put in its place. An array
+    /// of no items is filled with nothing, which only an optional has to give.
+    fn array_as_array(
+        &mut self,
+        value: Operand,
+        (held, wanted, size): (&Type, &Type, u64),
+        span: Span,
+    ) -> Lowered<Operand> {
+        let from = Type::Array(Box::new(held.clone()), size);
+        let to = Type::Array(Box::new(wanted.clone()), size);
+        let array = self.in_local(value, &from, span);
+        let zero = if size > 0 {
+            let first = self.temporary(held.clone());
+            let (object, index) = (Operand::Local(array), Operand::Int(0));
+            self.emit(InstKind::GetIndex { dest: first, object, index }, span);
+            self.coerce(Operand::Local(first), wanted, span)?
+        } else if matches!(wanted, Type::Optional(_)) {
+            Operand::None
+        } else {
+            return Err(format!("it gives {from} where {to} goes"));
+        };
+        let count = i64::try_from(size).map_err(|_| "an array too long to count")?;
+        let dest = self.temporary(to);
+        let (name, args) = ("array.new".to_owned(), vec![zero, Operand::Int(count)]);
+        self.emit(InstKind::Builtin { dest: Some(dest), name, args, changes: false }, span);
+        // No name a program can write.
+        let names = ["\0widened".to_owned()];
+        let counting = super::lists::Counting {
+            names: &names,
+            first: Operand::Int(1),
+            limit: Operand::Int(count),
+            down: false,
+            items: None,
+            back: None,
+        };
+        self.counting(counting, span, |lowering| {
+            let at = lowering.lookup("\0widened").ok_or("a place in an array has no name")?;
+            let each = lowering.temporary(held.clone());
+            let (object, index) = (Operand::Local(array), Operand::Local(at));
+            lowering.emit(InstKind::GetIndex { dest: each, object, index }, span);
+            let fitted = lowering.coerce(Operand::Local(each), wanted, span)?;
+            let index = Operand::Local(at);
+            lowering.emit(InstKind::SetIndex { object: dest, path: Vec::new(), index, value: fitted }, span);
             Ok(())
         })?;
         Ok(Operand::Local(dest))
@@ -295,7 +374,12 @@ impl Lowering<'_> {
     }
 
     /// A value of type `from` read as `read`, the narrower type a check has shown it has.
-    fn narrowed_as(&mut self, value: Operand, (from, read): (&Type, Type), span: Span) -> Lowered<Operand> {
+    pub(super) fn narrowed_as(
+        &mut self,
+        value: Operand,
+        (from, read): (&Type, Type),
+        span: Span,
+    ) -> Lowered<Operand> {
         match (from, read) {
             // A local given a function by name holds it as a closure. An optional a check has
             // shown holds nothing is read as itself, not as the word `None`: given where a `T??`
@@ -342,6 +426,11 @@ impl Lowering<'_> {
             (Type::Tuple(held), Type::Tuple(wanted)) if held.len() == wanted.len() => {
                 self.tuple_narrowed(&value, (held, &wanted), span)
             }
+            // An iterator the checker has shown gives narrower items, as a name declared
+            // `Iterator[int?]` and given an `Iterator[int]`: each item read as it is.
+            (Type::Iterator(..), read @ Type::Iterator(..)) => {
+                self.fitted_generator(value, (from, &read), false, span)
+            }
             // An optional a check has shown holds something, read as something narrower than what it
             // holds, as a `(Circle | Square)?` after `is not None` and then `is Square`: read out of the
             // optional first, then narrowed as what it holds (#2833).
@@ -379,8 +468,10 @@ impl Lowering<'_> {
         Operand::Local(dest)
     }
 
-    /// A tuple read item by item as the tuple the checker narrowed it to: an optional item it
-    /// knows holds something read out of it, a tuple item read the same way, the rest as they are.
+    /// A tuple read item by item as the tuple the checker narrowed it to, each item narrowed as a
+    /// value is: an optional item it knows holds something read out of it, a union item it knows
+    /// is one member read as that member, as `(int, Circle)` from `(int, Shape)`, and a tuple
+    /// item the same way. The rest are as they are.
     fn tuple_narrowed(
         &mut self,
         value: &Operand,
@@ -392,17 +483,10 @@ impl Lowering<'_> {
             let item = self.temporary(held.clone());
             self.emit(InstKind::GetTupleItem { dest: item, value: value.clone(), at }, span);
             let item = Operand::Local(item);
-            items.push(match (held, wanted) {
-                (held, wanted) if held == wanted => item,
-                (Type::Optional(inner), wanted) if **inner == *wanted => {
-                    let dest = self.temporary(wanted.clone());
-                    self.emit(InstKind::GetSome { dest, value: item }, span);
-                    Operand::Local(dest)
-                }
-                (Type::Tuple(inner), Type::Tuple(read)) if inner.len() == read.len() => {
-                    self.tuple_narrowed(&item, (inner, read), span)?
-                }
-                (held, wanted) => return Err(format!("it reads {held} as {wanted}")),
+            items.push(if held == wanted {
+                item
+            } else {
+                self.narrowed_as(item, (held, wanted.clone()), span)?
             });
         }
         let dest = self.temporary(Type::Tuple(wanted.to_vec()));

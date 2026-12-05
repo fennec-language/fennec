@@ -76,6 +76,11 @@ struct Stream {
     /// Whether it's been closed from here. A task about to park on it looks first, as nothing
     /// would wake it after.
     closed: AtomicBool,
+    /// Where the server's half of its TLS handshake is, for a connection `accept` took with TLS,
+    /// which has it on its first read or write (see `shaken`).
+    handshake: Mutex<Handshake>,
+    /// Whether `handshake` is anything but done, so a read or a write looks at it only then.
+    handshake_due: AtomicBool,
     /// Whether its socket has been made not to block, which it then never does again: from the
     /// first time a task that can park reads from it or writes to it. From then on every wait on
     /// it is on a poll, a worker's for a task and a thread's own for anything else.
@@ -135,6 +140,19 @@ fn wake_waits(stream: &Stream) {
 enum Reading {
     Plain(BufReader<TcpStream>),
     Tls(Box<dyn SecureStream>),
+}
+
+/// Where a connection's TLS handshake is. A connection `accept` takes with TLS has its handshake
+/// on its first read or write, in the task or thread that makes it, rather than as it's taken: a
+/// client that never finishes one then can't hold up taking the next connection.
+enum Handshake {
+    /// Done, or never wanted: a plain connection, a client's, or one a task shook hands on.
+    Done,
+    /// Still to come, with the server's TLS.
+    Due(Arc<dyn TlsServer>),
+    /// Failed: the connection reads as ended, as if its client had hung up at once, and a write
+    /// fails as `Closed`, so a stranger can't fail a loop over a server's connections.
+    Failed,
 }
 
 impl Reading {
@@ -1679,6 +1697,10 @@ fn start_tls(handle: i64, host: &str, timeout: Duration) -> Result<(), Failure> 
 /// so nothing else reads or writes in the middle of the handshake.
 fn upgrade(handle: i64, host: &str, timeout: Duration, shake: http::RawTls) -> Result<(), Failure> {
     let stream = stream(handle)?;
+    // A server's connection whose handshake is still to come has TLS already.
+    if stream.handshake_due.load(Ordering::SeqCst) {
+        return Err(Failure::Tls(ALREADY_TLS.to_owned()));
+    }
     let _writing = stream.writing.lock().unwrap_or_else(PoisonError::into_inner);
     let mut reader = stream.reader.lock().unwrap_or_else(PoisonError::into_inner);
     let Reading::Plain(plain) = &*reader else { return Err(Failure::Tls(ALREADY_TLS.to_owned())) };
@@ -1796,6 +1818,8 @@ fn keep_stream_made(
         reads_by: Mutex::new(None),
         body_held: BodyHeld::default(),
         closed: AtomicBool::new(false),
+        handshake: Mutex::new(Handshake::Done),
+        handshake_due: AtomicBool::new(false),
         never_blocks: AtomicBool::new(never_blocks),
         #[cfg(windows)]
         reader_never_blocks: AtomicBool::new(never_blocks),
@@ -2051,6 +2075,9 @@ fn write(handle: i64, data: &[u8]) -> Result<(), Failure> {
 fn write_within(handle: i64, mut data: &[u8], timeout: Option<Duration>) -> Result<(), Failure> {
     wrote_to_a_connection();
     let stream = stream(handle)?;
+    if !shaken(&stream) {
+        return Err(Failure::Closed);
+    }
     let deadline = timeout.map(|timeout| Instant::now() + timeout);
     stream.read_since_write.store(false, Ordering::SeqCst);
     let _writing = lock_parking(&stream.writing);
@@ -2329,6 +2356,9 @@ fn reading<T>(
     between: bool,
     mut read: impl FnMut(&mut dyn BufRead) -> std::io::Result<T>,
 ) -> Result<T, Failure> {
+    if !shaken(stream) {
+        return read(&mut std::io::empty()).map_err(|error| Failure::of(&error, timeout));
+    }
     // A read waits no longer than what's left before the connection's reads have to be done by.
     let timeout = match *stream.reads_by.lock().unwrap_or_else(PoisonError::into_inner) {
         Some((by, whole)) => {
@@ -2944,49 +2974,66 @@ fn accept_in_the_kernel(
 }
 
 /// The next connection on a server, by its handle, within `timeout` if there is one. On a server
-/// with TLS, a connection whose handshake fails is that client's, never the server's: it's closed,
-/// and the server goes on to the next, within what's left of `timeout` (TLS audit, 2026-11-30).
-/// Before, the failure was `accept`'s, so a port scan, or a browser that doesn't trust the
-/// certificate, ended a `for conn in server` loop. Only the listener's own failures are the server's.
+/// with TLS, the handshake comes on the connection's first read or write (`shaken`), so a client
+/// that never shakes hands holds up no one taking connections one at a time, and a handshake that
+/// fails is that client's, never the server's: a port scan, or a browser that doesn't trust the
+/// certificate, never ends a `for conn in server` loop. Only the listener's own failures are the
+/// server's.
 fn accept(handle: i64, timeout: Option<Duration>) -> Result<(i64, String), Failure> {
     let Some(Socket::Listener(listening)) = open(|open| open.get(&handle).cloned()) else {
         return Err(closed_here());
     };
-    let deadline = timeout.map(|timeout| Instant::now() + timeout);
-    loop {
-        let left = deadline.map(|deadline| deadline.saturating_duration_since(Instant::now()));
-        #[cfg(any(test, feature = "threads"))]
-        let accepted = accept_on_a_poll(&listening, left);
-        #[cfg(not(any(test, feature = "threads")))]
-        let accepted = accept_in_the_kernel(&listening.listener, left);
-        // Timed out after a handshake failed, it's still the whole `timeout` the caller waited.
-        let (stream, peer) = accepted.map_err(|failure| match failure {
-            Failure::TimedOut(_) => Failure::TimedOut(timeout.unwrap_or_default()),
-            failure => failure,
-        })?;
-        stream.set_nonblocking(false).map_err(|error| Failure::Other(error.to_string()))?;
-        match kept_after_accept(listening.tls.as_ref(), stream, peer.to_string()) {
-            Err(_) if listening.tls.is_some() => {}
-            kept => return kept,
-        }
-    }
+    #[cfg(any(test, feature = "threads"))]
+    let (stream, peer) = accept_on_a_poll(&listening, timeout)?;
+    #[cfg(not(any(test, feature = "threads")))]
+    let (stream, peer) = accept_in_the_kernel(&listening.listener, timeout)?;
+    stream.set_nonblocking(false).map_err(|error| Failure::Other(error.to_string()))?;
+    kept_after_accept(listening.tls.as_ref(), stream, peer.to_string())
 }
 
-/// Keeps a connection a server just took, by its handle, with TLS over it first when the server
-/// has it: the server's half of the handshake is done here.
+/// Keeps a connection a server just took, by its handle. When the server has TLS, the server's
+/// half of the handshake is still to come, on the connection's first read or write (`shaken`).
 fn kept_after_accept(
     tls: Option<&Arc<dyn TlsServer>>,
     stream: TcpStream,
     peer: String,
 ) -> Result<(i64, String), Failure> {
-    let (secured, never_blocks) = match tls {
-        Some(tls) => {
-            let (secured, never_blocks) = accepted_securely(tls, &stream)?;
-            (Some(secured), never_blocks)
-        }
-        None => (None, false),
-    };
-    Ok((keep_stream_made(stream, peer.clone(), secured, (true, never_blocks))?, peer))
+    let handle = keep_stream_made(stream, peer.clone(), None, (true, false))?;
+    if let Some(tls) = tls {
+        let kept = self::stream(handle)?;
+        *kept.handshake.lock().unwrap_or_else(PoisonError::into_inner) = Handshake::Due(Arc::clone(tls));
+        kept.handshake_due.store(true, Ordering::SeqCst);
+    }
+    Ok((handle, peer))
+}
+
+/// Whether a connection can be read and written: once the server's half of a TLS handshake that
+/// was still to come is done, here, in the task or thread reading or writing first, with
+/// `HANDSHAKE_TIMEOUT` from when it starts. One whose handshake failed can't be, and reads as
+/// ended. A second task reading or writing meanwhile waits for the handshake to be done.
+fn shaken(stream: &Stream) -> bool {
+    if !stream.handshake_due.load(Ordering::SeqCst) {
+        return true;
+    }
+    let mut handshake = lock_parking(&stream.handshake);
+    if let Handshake::Due(tls) = &*handshake {
+        let tls = Arc::clone(tls);
+        *handshake = if let Ok((secured, never_blocks)) = accepted_securely(&tls, &stream.socket) {
+            *stream.reader.lock().unwrap_or_else(PoisonError::into_inner) = Reading::Tls(secured);
+            if never_blocks {
+                stream.never_blocks.store(true, Ordering::SeqCst);
+                #[cfg(windows)]
+                stream.reader_never_blocks.store(true, Ordering::SeqCst);
+            }
+            stream.handshake_due.store(false, Ordering::SeqCst);
+            Handshake::Done
+        } else {
+            // The client's to blame, so it's let go of as if it had hung up.
+            let _ = stream.socket.shutdown(Shutdown::Both);
+            Handshake::Failed
+        };
+    }
+    matches!(*handshake, Handshake::Done)
 }
 
 /// How long a connection a server took has to finish its handshake.
@@ -3019,6 +3066,14 @@ fn accepted_securely(tls: &Arc<dyn TlsServer>, stream: &TcpStream) -> Result<(Se
 #[cfg(not(any(test, feature = "threads")))]
 pub(crate) fn accepted(server: i64) -> Result<i64, Failure> {
     accept(server, None).map(|(connection, _)| connection)
+}
+
+/// Whether a connection a server took one at a time is through its TLS handshake, doing it now if
+/// it's still to come: as a server serving many connections does, a server serving one at a time
+/// shakes hands before a round starts, and a client whose handshake fails is never served.
+#[cfg(not(any(test, feature = "threads")))]
+pub(crate) fn shook_hands(connection: i64) -> bool {
+    stream(connection).is_ok_and(|kept| shaken(&kept))
 }
 
 /// Closes a connection a server took one at a time.
@@ -4467,8 +4522,8 @@ pub(crate) mod tests {
 
         use super::super::http::tls::handshake;
         use super::super::{
-            Failure, close, http, keep_stream, read, read_line, real_connection, real_net, real_server,
-            upgrade, write,
+            Failure, HANDSHAKE_TIMEOUT, close, http, keep_stream, read, read_line, real_connection, real_net,
+            real_server, upgrade, write,
         };
         use crate::value::Value;
 
@@ -4639,13 +4694,20 @@ pub(crate) mod tests {
             server
         }
 
-        /// What `accept` does with a connection it took for a server with TLS: the server's half of
-        /// the handshake, and the connection's handle.
+        /// What `accept` and a connection's first read or write do with a connection a server took
+        /// with TLS: the server's half of the handshake, and the connection's handle. A connection
+        /// whose handshake failed is closed, and that's the failure.
         pub(crate) fn taken_by(
             tls: &Arc<dyn super::super::TlsServer>,
             stream: TcpStream,
         ) -> Result<i64, Failure> {
-            super::super::kept_after_accept(Some(tls), stream, "client".to_owned()).map(|(handle, _)| handle)
+            let (handle, _) = super::super::kept_after_accept(Some(tls), stream, "client".to_owned())?;
+            let kept = super::super::stream(handle)?;
+            if super::super::shaken(&kept) {
+                return Ok(handle);
+            }
+            close(handle);
+            Err(Failure::Closed)
         }
 
         /// Reads a line from a connection a server took, answers `pong`, and closes it: whether a
@@ -4926,10 +4988,11 @@ pub(crate) mod tests {
             client.join().unwrap();
         }
 
-        /// A client whose handshake fails is that client's: `accept` closes it and gives the next
-        /// one through its handshake, so a stranger can't end a `for conn in server` loop (TLS
-        /// audit, 2026-11-30). One client speaks plain HTTP and one hangs up at once, then one does
-        /// TLS, and the one `accept` gives the third.
+        /// A client whose handshake fails is that client's: its connection reads as ended, as if
+        /// it had hung up, and a write to it fails as closed, so a stranger can't fail a
+        /// `for conn in server` loop (TLS audit, 2026-11-30), and the next client is served. One
+        /// client speaks plain HTTP and one hangs up at once, then one does TLS: the first two read
+        /// as ended, and the third answers.
         #[test]
         fn a_failed_handshake_is_its_clients_and_accept_goes_on_to_the_next() {
             use std::io::Read as _;
@@ -4941,13 +5004,32 @@ pub(crate) mod tests {
             let (server, port) = (field(&listened, "_handle"), field(&listened, "port"));
             let serving = std::thread::spawn(move || {
                 let span = Span::default();
-                let taken = real_server(server, "_accept", &[], Some(Duration::from_secs(20)), span).unwrap();
-                let conn = field(&taken, "_handle");
-                let line =
-                    real_connection(conn, "read_line", &[], Some(Duration::from_secs(10)), span).unwrap();
-                let wrote = real_connection(conn, "write", &[Value::str("pong\n")], None, span).unwrap();
-                close(conn);
-                (line == Value::Ok(Rc::new(Value::str("ping"))), matches!(wrote, Value::Ok(_)))
+                let mut ended = 0;
+                loop {
+                    let taken =
+                        real_server(server, "_accept", &[], Some(Duration::from_secs(20)), span).unwrap();
+                    let conn = field(&taken, "_handle");
+                    let line =
+                        real_connection(conn, "read_line", &[], Some(Duration::from_secs(10)), span).unwrap();
+                    if line == Value::Ok(Rc::new(Value::None)) {
+                        let wrote =
+                            real_connection(conn, "write", &[Value::str("late\n")], None, span).unwrap();
+                        assert!(
+                            matches!(wrote, Value::Err(_)),
+                            "a write after a failed handshake: {wrote:?}"
+                        );
+                        ended += 1;
+                        close(conn);
+                        continue;
+                    }
+                    let wrote = real_connection(conn, "write", &[Value::str("pong\n")], None, span).unwrap();
+                    close(conn);
+                    return (
+                        ended,
+                        line == Value::Ok(Rc::new(Value::str("ping"))),
+                        matches!(wrote, Value::Ok(_)),
+                    );
+                }
             });
             let port = u16::try_from(port).unwrap();
             let mut plain = connected_to(port);
@@ -4967,7 +5049,56 @@ pub(crate) mod tests {
             let mut back = String::new();
             secured.read_line(&mut back).unwrap();
             assert_eq!(back, "pong\n");
-            assert_eq!(serving.join().unwrap(), (true, true));
+            assert_eq!(serving.join().unwrap(), (2, true, true));
+            close(server);
+        }
+
+        /// A server taking connections one at a time with TLS shakes hands on a connection's first
+        /// read or write, in whatever reads or writes first, not as it takes the connection: a
+        /// client that never says anything doesn't hold up taking the next one, and a first read
+        /// long after the connection was taken still shakes hands, its `HANDSHAKE_TIMEOUT` counted
+        /// from when the handshake starts (HTTP server limits audit, #2999).
+        #[test]
+        fn a_silent_client_doesnt_hold_up_accept_and_a_late_first_read_still_shakes_hands() {
+            http::use_tls();
+            let span = Span::default();
+            let listened =
+                real_net("_listen.tls", &[Value::Int(0), Value::str("127.0.0.1"), certificate()], None, span)
+                    .unwrap();
+            let (server, port) = (field(&listened, "_handle"), field(&listened, "port"));
+            let port = u16::try_from(port).unwrap();
+            let silent = connected_to(port);
+            let started = std::time::Instant::now();
+            let taken = real_server(server, "_accept", &[], Some(Duration::from_secs(20)), span).unwrap();
+            let quiet = field(&taken, "_handle");
+            let client = std::thread::spawn(move || {
+                let tcp = connected_to(port);
+                tcp.set_read_timeout(Some(Duration::from_secs(30))).unwrap();
+                let Ok(mut secured) =
+                    handshake(tcp, "localhost", Duration::from_secs(30), client_config(), None)
+                else {
+                    panic!("the handshake failed");
+                };
+                secured.write_all(b"ping\n").unwrap();
+                secured.flush().unwrap();
+                let mut back = String::new();
+                secured.read_line(&mut back).unwrap();
+                back
+            });
+            let taken = real_server(server, "_accept", &[], Some(Duration::from_secs(20)), span).unwrap();
+            let took = started.elapsed();
+            assert!(took < Duration::from_secs(5), "taking a client behind a silent one took {took:?}");
+            let conn = field(&taken, "_handle");
+            // Past when a handshake started as the connection was taken would have given up.
+            std::thread::sleep(HANDSHAKE_TIMEOUT + Duration::from_secs(1));
+            let line = real_connection(conn, "read_line", &[], Some(Duration::from_secs(10)), span).unwrap();
+            assert_eq!(line, Value::Ok(Rc::new(Value::str("ping"))));
+            let wrote = real_connection(conn, "write", &[Value::str("pong\n")], None, span).unwrap();
+            assert!(matches!(wrote, Value::Ok(_)), "{wrote:?}");
+            close(conn);
+            assert_eq!(client.join().unwrap(), "pong\n");
+            close(quiet);
+            drop(silent);
             close(server);
         }
 

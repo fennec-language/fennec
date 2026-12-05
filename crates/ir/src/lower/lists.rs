@@ -66,7 +66,185 @@ pub(super) struct Over<'a> {
     pub(super) back: Option<Back>,
 }
 
+/// The builtins that go through what they're given and take only a list, though the checker lets
+/// them go through a set, a dict or a string: those are given to them as a new list of the set's
+/// items, the dict's keys or the string's characters, where they aren't gone through in place
+/// (`folded_in_place`).
+const WALKED_AS_LISTS: &[&str] = &["max", "min", "sum", "any", "all", "reversed", "zip", "enumerate"];
+
 impl Lowering<'_> {
+    /// `sum`, `any`, `all`, `max` or `min` of a set, a dict or a string, gone through where it is
+    /// with no list made of it: a set or a dict by its keys, whose walk reads its slots in place,
+    /// and a string by its characters, as a `for` loop over each goes. What it gives, or `None`
+    /// for anything else, which `walked_as_lists` gives a list. `max` and `min` here take ints and
+    /// strings, and `sum` ints and floats, added in order as the list's `sum` adds them: floats
+    /// order with NaN apart in `max`, so they're given a list.
+    pub(super) fn folded_in_place(
+        &mut self,
+        name: &str,
+        values: &[Operand],
+        keep: Option<&Type>,
+        span: Span,
+    ) -> Lowered<Option<LocalId>> {
+        let [walked, rest @ ..] = values else { return Ok(None) };
+        let item = match crate::type_in(&self.locals, walked) {
+            Some(Type::Set(item) | Type::Dict(item, _)) => *item,
+            Some(Type::Str) => Type::Str,
+            _ => return Ok(None),
+        };
+        let Some(gives) = keep.cloned().or_else(|| self.type_at(span)) else { return Ok(None) };
+        let walked = walked.clone();
+        let folded = match (name, rest, &item) {
+            ("sum" | "sum.start", [] | [_], Type::Int | Type::Float) => {
+                self.summed_in_place(walked, rest.first().cloned(), &gives, span)?
+            }
+            ("any" | "all", [], Type::Bool) => self.tested_in_place(walked, name == "any", span)?,
+            ("max" | "min", [], Type::Int | Type::Str) => self.best_in_place(walked, (name, &item), span)?,
+            _ => return Ok(None),
+        };
+        let dest = self.temporary(gives);
+        self.emit(InstKind::Copy { dest, value: folded }, span);
+        Ok(Some(dest))
+    }
+
+    /// Runs `body` for each of a set's items, a dict's keys or a string's characters, in order,
+    /// given each: a set or a dict through its keys, which a loop that only reads them never
+    /// makes, and a string as a `for` loop goes through one.
+    fn walk_in_place<F>(&mut self, walked: Operand, span: Span, body: F) -> Lowered<()>
+    where
+        F: FnOnce(&mut Self, Operand) -> Lowered<()>,
+    {
+        let names = ["\0walked".to_owned()];
+        let each = |lowering: &mut Self| {
+            lowering
+                .lookup("\0walked")
+                .map(Operand::Local)
+                .ok_or_else(|| "a walked item has no name".to_owned())
+        };
+        match crate::type_in(&self.locals, &walked) {
+            Some(Type::Set(item) | Type::Dict(item, _)) => {
+                let keys = self.temporary(Type::List(item.clone()));
+                let (name, args) = ("dict.keys".to_owned(), vec![walked]);
+                self.emit(InstKind::Builtin { dest: Some(keys), name, args, changes: false }, span);
+                self.count_through(&names, (keys, *item), None, span, |lowering| {
+                    let item = each(lowering)?;
+                    body(lowering, item)
+                })
+            }
+            Some(Type::Str) => self.through_text(&names, walked, span, |lowering| {
+                let item = each(lowering)?;
+                body(lowering, item)
+            }),
+            _ => Err("it goes through something other than a set, a dict or a string".to_owned()),
+        }
+    }
+
+    /// `sum` of what's walked, from `start` or zero, each added in order.
+    fn summed_in_place(
+        &mut self,
+        walked: Operand,
+        start: Option<Operand>,
+        gives: &Type,
+        span: Span,
+    ) -> Lowered<Operand> {
+        let total = self.temporary(gives.clone());
+        let start = match start {
+            Some(start) => self.coerce(start, gives, span)?,
+            None if *gives == Type::Float => Operand::Float(0.0),
+            None => Operand::Int(0),
+        };
+        self.emit(InstKind::Copy { dest: total, value: start }, span);
+        self.walk_in_place(walked, span, |lowering, each| {
+            let each = lowering.coerce(each, gives, span)?;
+            let added = lowering.operate(BinOp::Add, (Operand::Local(total), each), gives, span)?;
+            lowering.emit(InstKind::Copy { dest: total, value: added }, span);
+            Ok(())
+        })?;
+        Ok(Operand::Local(total))
+    }
+
+    /// `any` or `all` of the bools walked: whether one is true, or none is false.
+    fn tested_in_place(&mut self, walked: Operand, any: bool, span: Span) -> Lowered<Operand> {
+        let found = self.temporary(Type::Bool);
+        self.emit(InstKind::Copy { dest: found, value: Operand::Bool(!any) }, span);
+        self.walk_in_place(walked, span, |lowering, each| {
+            let (settles, next) = (lowering.new_block(), lowering.new_block());
+            let (then, otherwise) = if any { (settles, next) } else { (next, settles) };
+            lowering.finish(Terminator::Branch { cond: each, then, otherwise });
+            lowering.current = settles;
+            lowering.emit(InstKind::Copy { dest: found, value: Operand::Bool(any) }, span);
+            lowering.finish(Terminator::Jump(next));
+            lowering.current = next;
+            Ok(())
+        })?;
+        Ok(Operand::Local(found))
+    }
+
+    /// `max` or `min` of the ints or strings walked: the first that beats every one before it,
+    /// and a stop, as for an empty list, when there are none.
+    fn best_in_place(
+        &mut self,
+        walked: Operand,
+        (name, item): (&str, &Type),
+        span: Span,
+    ) -> Lowered<Operand> {
+        let best = self.temporary(item.clone());
+        let zero = if *item == Type::Str { Operand::Str(String::new()) } else { Operand::Int(0) };
+        self.emit(InstKind::Copy { dest: best, value: zero }, span);
+        let first = self.temporary(Type::Bool);
+        self.emit(InstKind::Copy { dest: first, value: Operand::Bool(true) }, span);
+        let beats = if name == "max" { BinOp::Gt } else { BinOp::Lt };
+        self.walk_in_place(walked, span, |lowering, each| {
+            let (take, weigh, next) = (lowering.new_block(), lowering.new_block(), lowering.new_block());
+            lowering.finish(Terminator::Branch { cond: Operand::Local(first), then: take, otherwise: weigh });
+            lowering.current = weigh;
+            let better = lowering.operate(beats, (each.clone(), Operand::Local(best)), &Type::Bool, span)?;
+            lowering.finish(Terminator::Branch { cond: better, then: take, otherwise: next });
+            lowering.current = take;
+            lowering.emit(InstKind::Copy { dest: best, value: each }, span);
+            lowering.emit(InstKind::Copy { dest: first, value: Operand::Bool(false) }, span);
+            lowering.finish(Terminator::Jump(next));
+            lowering.current = next;
+            Ok(())
+        })?;
+        let (empty, found) = (self.new_block(), self.new_block());
+        self.finish(Terminator::Branch { cond: Operand::Local(first), then: empty, otherwise: found });
+        self.current = empty;
+        self.finish(Terminator::Stop { message: format!("`{name}` of an empty list"), span });
+        self.current = found;
+        Ok(Operand::Local(best))
+    }
+
+    /// Gives a builtin that goes through what it's given, and takes only a list, a set's items, a
+    /// dict's keys or a string's characters as a new list of them, in the order a `for` loop goes
+    /// through them. `max` and `min` go through what they're given only when it's one value, with
+    /// a `key=` or not: given several they compare them, so two strings stay strings. `sum` goes
+    /// through its first. A string's characters go only to `max`, `min` and `zip`: `enumerate`
+    /// goes through a string as it is already, and `reversed` of one gives a string.
+    pub(super) fn walked_as_lists(&mut self, name: &str, values: &mut [Operand], span: Span) {
+        let called = name.split('.').next().unwrap_or(name);
+        if !WALKED_AS_LISTS.contains(&called) {
+            return;
+        }
+        let keyed = matches!(name, "max.key" | "min.key");
+        let walked = match called {
+            "max" | "min" => usize::from(values.len() == if keyed { 2 } else { 1 }),
+            "sum" => values.len().min(1),
+            _ => values.len(),
+        };
+        for value in values.iter_mut().take(walked) {
+            let item = match crate::type_in(&self.locals, value) {
+                Some(Type::Set(item) | Type::Dict(item, _)) => *item,
+                Some(Type::Str) if matches!(called, "max" | "min" | "zip") => Type::Str,
+                _ => continue,
+            };
+            let list = self.temporary(Type::List(Box::new(item)));
+            let (name, args) = ("list".to_owned(), vec![value.clone()]);
+            self.emit(InstKind::Builtin { dest: Some(list), name, args, changes: false }, span);
+            *value = Operand::Local(list);
+        }
+    }
+
     /// `list.pop()` on a place that can be read twice, like `self.items`: the last item, or
     /// `None` when it's empty. The length is tested first, and only then is the list taken
     /// out, popped and put back, with nothing between, so it has one owner while it changes and
@@ -408,11 +586,6 @@ impl Lowering<'_> {
         self.holds(held, seen, &|_, ty| ty.to_string().starts_with("Secret["))
     }
 
-    /// Whether a value of this type is a `shared` value or has one in it.
-    pub(super) fn holds_shared(&self, held: &Type) -> bool {
-        self.holds(held, &mut Vec::new(), &|lowering, ty| lowering.context.is_handle(ty))
-    }
-
     /// Whether a value of this type is one `wanted` picks, or has one in it, however deep. `seen`
     /// are the types looked at.
     fn holds(&self, held: &Type, seen: &mut Vec<Type>, wanted: &dyn Fn(&Self, &Type) -> bool) -> bool {
@@ -673,6 +846,10 @@ impl Lowering<'_> {
         if ty == Type::Str && back.is_none() {
             return self.through_text(names, value, span, body);
         }
+        if let Type::Tuple(items) = &ty {
+            let (list, item) = self.tuple_as_list(names, (value, items), span)?;
+            return self.count_through(names, (list, item), back, span, body);
+        }
         let (held, item, conversion) = match &ty {
             // A loop goes through the list as it was, whatever the body does to the name.
             Type::List(item) | Type::Buffer(item) | Type::Array(item, _) => (ty.clone(), *item.clone(), None),
@@ -681,23 +858,7 @@ impl Lowering<'_> {
             Type::Bytes => (Type::List(Box::new(Type::Int)), Type::Int, Some("list")),
             Type::Named(name) if name == "Args" => (Type::List(Box::new(Type::Str)), Type::Str, Some("list")),
             Type::Named(name) => {
-                let found = self.resolve(&format!("{name}.iter"), &[Some(ty.clone())], None);
-                let Some((function, found)) = found else {
-                    return Err(format!("it has a `for` loop over {name}"));
-                };
-                if let Type::Iterator(item, _) = &found.returns {
-                    let generated = self.temporary(found.returns.clone());
-                    let kind = InstKind::Call { dest: Some(generated), function, args: vec![value] };
-                    self.emit(kind, span);
-                    let source = (Operand::Local(generated), (**item).clone());
-                    return self.through_generator(names, source, (None, None), (span, iter.span), body);
-                }
-                let Type::List(item) = found.returns else {
-                    return Err(format!("it has a `for` loop over {name}"));
-                };
-                let items = self.temporary(Type::List(item.clone()));
-                self.emit(InstKind::Call { dest: Some(items), function, args: vec![value] }, span);
-                return self.count_through(names, (items, *item), back, span, body);
+                return self.through_own_iter(names, (value, name), back, (span, iter.span), body);
             }
             other => return Err(format!("it has a `for` loop over {other}")),
         };
@@ -933,6 +1094,73 @@ impl Lowering<'_> {
     fn step(&mut self, count: LocalId, span: Span) {
         let lhs = Operand::Local(count);
         self.emit(InstKind::Binary { dest: count, op: BinOp::Add, lhs, rhs: Operand::Int(1) }, span);
+    }
+
+    /// A loop over a type with an `iter` of its own: through the generator it gives, or the list.
+    fn through_own_iter<F>(
+        &mut self,
+        names: &[String],
+        (value, name): (Operand, &str),
+        back: Option<Back>,
+        (span, at): (Span, Span),
+        body: F,
+    ) -> Lowered<()>
+    where
+        F: FnOnce(&mut Self) -> Lowered<()>,
+    {
+        let found = self.resolve(&format!("{name}.iter"), &[Some(Type::Named(name.to_owned()))], None);
+        let Some((function, found)) = found else {
+            return Err(format!("it has a `for` loop over {name}"));
+        };
+        if let Type::Iterator(item, _) = &found.returns {
+            let generated = self.temporary(found.returns.clone());
+            let kind = InstKind::Call { dest: Some(generated), function, args: vec![value] };
+            self.emit(kind, span);
+            let source = (Operand::Local(generated), (**item).clone());
+            return self.through_generator(names, source, (None, None), (span, at), body);
+        }
+        let Type::List(item) = found.returns else {
+            return Err(format!("it has a `for` loop over {name}"));
+        };
+        let items = self.temporary(Type::List(item.clone()));
+        self.emit(InstKind::Call { dest: Some(items), function, args: vec![value] }, span);
+        self.count_through(names, (items, *item), back, span, body)
+    }
+
+    /// A tuple whose items join, as `(1, 2, 3)` or `(1, None)`, as a list of its items for a loop
+    /// to go through, each as the type the loop's names are declared with, and that type.
+    fn tuple_as_list(
+        &mut self,
+        names: &[String],
+        (value, items): (Operand, &[Type]),
+        span: Span,
+    ) -> Lowered<(LocalId, Type)> {
+        let item = self.tuple_loop_item(names, items, span)?;
+        let mut held = Vec::with_capacity(items.len());
+        for (at, item_ty) in items.iter().enumerate() {
+            let dest = self.temporary(item_ty.clone());
+            self.emit(InstKind::GetTupleItem { dest, value: value.clone(), at }, span);
+            held.push(self.coerce(Operand::Local(dest), &item, span)?);
+        }
+        let list = self.temporary(Type::List(Box::new(item.clone())));
+        self.emit(InstKind::MakeList { dest: list, items: held }, span);
+        Ok((list, item))
+    }
+
+    /// The type a loop over a tuple gives each item: the one its names are declared with at the
+    /// loop, which the checker joined from the tuple's items, as `int?` for `(1, None)`, or a
+    /// tuple of theirs when it unpacks each. Items all of one type are that type.
+    fn tuple_loop_item(&self, names: &[String], items: &[Type], span: Span) -> Lowered<Type> {
+        let declared: Option<Vec<Type>> =
+            names.iter().map(|name| self.body.name(span, name).map(|ty| self.concrete(ty))).collect();
+        match declared {
+            Some(mut one) if one.len() == 1 => Ok(one.remove(0)),
+            Some(several) if several.len() > 1 => Ok(Type::Tuple(several)),
+            _ => match items {
+                [first, rest @ ..] if rest.iter().all(|item| item == first) => Ok(first.clone()),
+                _ => Err(format!("it has a `for` loop over {}", Type::Tuple(items.to_vec()))),
+            },
+        }
     }
 
     /// Goes through a list held in a local of its own.

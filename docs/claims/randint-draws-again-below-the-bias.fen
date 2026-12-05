@@ -1,0 +1,11 @@
+from std.random import Random
+
+def main(stdout: Stdout):
+    # A range of 2 to the 62, plus one: a draw whose low 64 bits are below 2 to the 64 mod that
+    # size is drawn again, and seed 1's fourth draw is one, so four numbers take five draws.
+    mut wide = Random(seed=1)
+    first = wide.randint(0, high=4_611_686_018_427_387_904)
+    second = wide.randint(0, high=4_611_686_018_427_387_904)
+    third = wide.randint(0, high=4_611_686_018_427_387_904)
+    fourth = wide.randint(0, high=4_611_686_018_427_387_904)
+    stdout.print(first, second, third, fourth, wide.drawn)

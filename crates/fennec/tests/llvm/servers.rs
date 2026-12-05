@@ -2071,10 +2071,10 @@ def main(net: Net, stdout: Stdout):
         let started = std::time::Instant::now();
         // The server may close before it's all been sent.
         let _ = client.write_all(sent.as_bytes());
-        let mut heard = Vec::new();
-        let _ = client.read_to_end(&mut heard);
-        let said = String::from_utf8_lossy(&heard);
-        let shown = &sent[..head.len() + 12];
+        let mut answer = Vec::new();
+        let _ = client.read_to_end(&mut answer);
+        let said = String::from_utf8_lossy(&answer);
+        let shown: String = sent.chars().take(head.len() + 12).collect();
         assert!(
             said.starts_with(&format!("HTTP/1.1 {status}")) && said.contains(reason),
             "{shown:?}: {said}"

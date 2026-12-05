@@ -1,0 +1,6 @@
+enum Color:
+    Red
+    Blue
+
+def main(stdout: Stdout):
+    stdout.print(sorted([Color.Blue, Color.Red], reverse=True))

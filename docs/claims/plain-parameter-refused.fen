@@ -1,0 +1,8 @@
+# A plain parameter can't change.
+def emptied(numbers: list[int]) -> int:
+    numbers.append(1)
+    # error: `numbers` isn't `ref`
+    return len(numbers)
+
+def main(stdout: Stdout):
+    stdout.print(emptied([1, 2]))

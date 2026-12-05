@@ -1,0 +1,25 @@
+# While a local `ref` is alive, nothing else may change its container, and a second `ref` into it
+# is refused.
+struct Unit:
+    name: str
+    health: int
+
+def grow(ref units: list[Unit]):
+    ref first = units[0]
+    first.health -= 10
+    units.append(Unit(name="Cy", health=1))
+    # error: this changes `units` while `first` is a `ref` to `units[0]`
+    first.health -= 10
+
+def both(ref units: list[Unit]):
+    ref first = units[0]
+    ref second = units[1]
+    # error: `second` is a second `ref` into `units[...]` while `first` is still in use
+    first.health -= 10
+    second.health -= 5
+
+def main(stdout: Stdout):
+    mut units = [Unit(name="Ana", health=50), Unit(name="Bo", health=70)]
+    grow(ref units)
+    both(ref units)
+    stdout.print(units)

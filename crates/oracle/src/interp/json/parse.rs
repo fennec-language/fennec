@@ -43,7 +43,7 @@ pub(crate) struct Bad {
 /// JSON, and what reads it says whether it fits: a float or a u64 may hold it.
 pub(crate) fn parse(text: &str) -> Result<Node, Bad> {
     let mut reader = Reader { text, at: 0, counted: (0, 1, 1) };
-    let read = reader.value(0).and_then(|node| {
+    reader.value(0).and_then(|node| {
         if reader.space() >= 0 {
             let found = reader.next_char();
             return Err(
@@ -51,8 +51,7 @@ pub(crate) fn parse(text: &str) -> Result<Node, Bad> {
             );
         }
         Ok(node)
-    });
-    read
+    })
 }
 
 /// Whether a number is written as a float, with a point or an exponent.

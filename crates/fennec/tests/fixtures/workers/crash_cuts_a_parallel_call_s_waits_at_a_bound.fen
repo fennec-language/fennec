@@ -16,7 +16,9 @@ def waited(net: Net, clock: Clock, stdout: Stdout) fails Closed | Crashed | NetE
     with net.listen(0)? as server, channel[int](size=4) as results:
         port = server.port
         started = clock.now()
-        with launch(() => crasher())? as broken, launch(
+        with launch(
+            () => crasher(),
+        )? as broken, launch(
             () => reads(net, port)?,
             stop_after=200ms,
         )? as reader:

@@ -16,7 +16,10 @@ def ticker(clock: Clock, inbox: Inbox[int]):
 
 def sends(clock: Clock, stdout: Stdout) fails Crashed:
     mut closed = False
-    with launch((inbox) => once(inbox), inbox_size=2)? as to_once, launch(
+    with launch(
+        (inbox) => once(inbox),
+        inbox_size=2,
+    )? as to_once, launch(
         (inbox) => ticker(clock, inbox),
     )? as ticks:
         for n in range(20):

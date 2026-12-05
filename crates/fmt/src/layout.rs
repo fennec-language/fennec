@@ -87,6 +87,8 @@ impl Writer {
         }
         let loosest = if in_brackets { loosest_operator(&item.nodes) } else { None };
         let follows = following_widths(&item.nodes, rest, loosest);
+        let alike =
+            if in_brackets { Vec::new() } else { broken_alike(&item.nodes, (self.column, indent), &follows) };
         for (at, node) in item.nodes.iter().enumerate() {
             match node {
                 // An item starts its line, where `space` writes nothing.
@@ -105,6 +107,7 @@ impl Writer {
                     }
                     let follow = follows.get(at).copied().unwrap_or(0);
                     match group.flat {
+                        _ if alike.contains(&at) => self.break_group(group, indent),
                         Some(width) if self.column + width + follow <= WIDTH => self.flat_group(group),
                         // An empty bracket has nothing to put on a line of its own: broken, it
                         // saves two columns and costs the line its shape, as `.Other(\n)`.
@@ -265,6 +268,73 @@ fn loosest_operator(nodes: &[Node<'_>]) -> Option<u8> {
         _ => None,
     });
     if blocked { None } else { operators.min() }
+}
+
+/// The brackets of a line outside brackets that break because one written alike does. Its parts
+/// are what its commas split, as `with launch(...)?, launch(...)?:` holds several values. Where
+/// the last call of one part breaks, the last call of each part calling the same name breaks too,
+/// at its last bracket, so parts written alike read alike, rather than only the one crossing the
+/// width breaking. A line with a comment in it is left as it is.
+fn broken_alike(nodes: &[Node<'_>], (column, indent): (usize, usize), follows: &[usize]) -> Vec<usize> {
+    if nodes.iter().any(|node| matches!(node, Node::Comment { .. })) {
+        return Vec::new();
+    }
+    // Each part's last call: a name and the brackets right after it, as `channel[int](size=4)`
+    // has two, of which the last that isn't empty is where it breaks.
+    let mut calls: Vec<(Vec<usize>, &str)> = Vec::new();
+    let mut last: Option<(Vec<usize>, &str)> = None;
+    let mut call: Option<(Vec<usize>, &str)> = None;
+    for (at, node) in nodes.iter().enumerate() {
+        match node {
+            Node::Token { text: ",", .. } => {
+                calls.extend(last.take());
+                call = None;
+            }
+            Node::Token { text, .. } => call = Some((Vec::new(), *text)),
+            Node::Group(group) if !group.space => {
+                if let Some((brackets, called)) = call.as_mut() {
+                    brackets.push(at);
+                    if !empty(group) {
+                        last = Some((brackets.clone(), *called));
+                    }
+                }
+            }
+            Node::Group(_) => call = None,
+            Node::Comment { .. } => {}
+        }
+    }
+    calls.extend(last);
+    // Which brackets break as the line is written, a bracket at a time: as `item` writes it.
+    let mut at_column = column;
+    let mut broken = Vec::new();
+    for (at, node) in nodes.iter().enumerate() {
+        match node {
+            Node::Token { space, width, .. } => at_column += usize::from(*space && at > 0) + width,
+            Node::Group(group) => {
+                at_column += usize::from(group.space && at > 0);
+                let follow = follows.get(at).copied().unwrap_or(0);
+                match group.flat {
+                    Some(width) if at_column + width + follow <= WIDTH || empty(group) => at_column += width,
+                    _ => {
+                        broken.push(at);
+                        at_column = indent + group.close.len();
+                    }
+                }
+            }
+            Node::Comment { .. } => {}
+        }
+    }
+    let breaking: Vec<&str> = calls
+        .iter()
+        .filter(|(brackets, _)| brackets.iter().any(|at| broken.contains(at)))
+        .map(|&(_, called)| called)
+        .collect();
+    let alike = |called: &str| calls.iter().filter(|&&(_, other)| other == called).count() > 1;
+    calls
+        .iter()
+        .filter(|&&(_, called)| breaking.contains(&called) && alike(called))
+        .filter_map(|(brackets, _)| brackets.last().copied())
+        .collect()
 }
 
 /// For each node, the width that has to fit on the same line after it: the tokens up to the

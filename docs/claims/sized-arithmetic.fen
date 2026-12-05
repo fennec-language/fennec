@@ -1,0 +1,26 @@
+# `/` gives a `float` and `//` keeps the size, `~` stays within an unsigned size's width, and every
+# integer size wraps and saturates when asked.
+def main(stdout: Stdout):
+    seven: u8 = 7
+    two: u8 = 2
+    # 3 less 4 wraps as a `u8` does
+    halves = seven // two
+    stdout.print(seven / two, halves, halves.wrapping_sub(4))
+    empty: u16 = 0
+    stdout.print(~empty, ~seven)
+    low: i8 = -128
+    short: i16 = 32767
+    middle: i32 = 65536
+    long: i64 = 9_223_372_036_854_775_807
+    byte: u8 = 0
+    word: u16 = 256
+    wide: u32 = 4294967295
+    huge: u64 = 0
+    stdout.print(low.wrapping_sub(1), low.saturating_sub(1))
+    stdout.print(short.wrapping_add(1), short.saturating_add(1))
+    stdout.print(middle.wrapping_mul(65536), middle.saturating_mul(65536))
+    stdout.print(long.wrapping_add(1), long.saturating_add(1))
+    stdout.print(byte.wrapping_sub(1), byte.saturating_sub(1))
+    stdout.print(word.wrapping_mul(256), word.saturating_mul(256))
+    stdout.print(wide.wrapping_add(1), wide.saturating_add(1))
+    stdout.print(huge.wrapping_sub(1), huge.saturating_sub(1))

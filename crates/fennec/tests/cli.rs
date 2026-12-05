@@ -2532,17 +2532,23 @@ fn claim_program_holds(dir: &Path, path: &Path, name: &str) -> Result<(), String
     let fennec = |args: &[&str]| fennec_in(dir, args, "").map_err(|why| format!("fennec {args:?}: {why}"));
     let source = read(path)?;
     std::fs::write(dir.join(name), &source).map_err(|why| why.to_string())?;
-    let errors: Vec<&str> =
-        source.lines().filter_map(|line| line.trim().strip_prefix("# error:")).map(str::trim).collect();
+    let marked = |mark: &str| -> Vec<&str> {
+        source.lines().filter_map(|line| line.trim().strip_prefix(mark)).map(str::trim).collect()
+    };
+    let errors = marked("# error:");
     if !errors.is_empty() {
+        // A `# help:` line is said too, where the sentence says what the error tells you to do.
+        let helps = marked("# help:");
         let output = fennec(&["check", name])?;
         let said = text(&output.stderr);
         let count = said.lines().filter(|line| line.starts_with("error")).count();
         if output.status.success()
             || count != errors.len()
-            || !errors.iter().all(|error| said.contains(error))
+            || !errors.iter().chain(&helps).all(|error| said.contains(error))
         {
-            return Err(format!("it should fail `fennec check` with {errors:?}, and says:\n{said}"));
+            return Err(format!(
+                "it should fail `fennec check` with {errors:?} and {helps:?}, and says:\n{said}"
+            ));
         }
         return Ok(());
     }

@@ -1,0 +1,13 @@
+# A literal with nothing to go by is an `int`, and numbers of two sizes don't mix: the error says
+# to convert one side.
+def main(stdout: Stdout):
+    count = 0
+    small: i32 = 1
+    wide: i64 = 2
+    # error: can't mix int and i32 in `+`
+    # help: convert one side, like `int(x)`
+    first = count + small
+    # error: can't mix i32 and int in `+`
+    # help: convert one side, like `i32(x)`
+    second = small + wide
+    stdout.print(first, second)

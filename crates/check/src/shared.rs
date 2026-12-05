@@ -470,6 +470,9 @@ impl FnCx<'_> {
             (_, ty) => (vec![value], vec![ty]),
         };
         self.several_held(value, &items, &types);
+        for item in &items {
+            self.launch_takes_a_try(item);
+        }
         for (item, ty) in items.iter().zip(&types) {
             let shared = self.checker.program.takes_lock(ty);
             if shared && names.is_empty() {
@@ -542,6 +545,32 @@ impl FnCx<'_> {
         self.lock = outer;
         self.locked_types = outer_types;
         flow
+    }
+
+    /// `with launch(...)` with no `?` in a function whose failure has nowhere to go: one that says
+    /// no `fails`, and isn't `main`, a test or what the compiler writes in, which may leave theirs
+    /// unwritten. The task's crash passed up there anyway, and stopped the compiler, saying its
+    /// own signature was wrong. Elsewhere it still passes up unmarked, for now (#3118's sweep).
+    fn launch_takes_a_try(&mut self, item: &Expr) {
+        let ExprKind::Call { callee, .. } = &item.kind else { return };
+        if !matches!(&callee.kind, ExprKind::Name(name) if name == "launch") {
+            return;
+        }
+        let Some(entry) = self.checker.program.functions.get(&self.key) else { return };
+        let test = self.key.starts_with("test \"") || self.key.starts_with("test:");
+        let def = &entry.def;
+        if def.fails.is_some()
+            || def.name == "main"
+            || test
+            || crate::lend_lowering::not_written_by_hand(def.span)
+        {
+            return;
+        }
+        let name = def.name.clone();
+        self.error(
+            Diagnostic::new("a task can crash, and its failure passes up only with `?`", item.span)
+                .with_help(format!("add `?`, as `with launch(...)?:`, and say `fails Crashed` on `{name}`")),
+        );
     }
 
     /// A `with` block's name for what it opens, of type `ty`. What a source lends is the block's

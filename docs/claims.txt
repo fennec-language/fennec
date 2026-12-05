@@ -7,8 +7,8 @@
 # - runs: programs held to an output written from the sentence, never pinned from a run, both
 #   as compiled and in the oracle: a program in docs/claims/ with its `.out`, and its `.err` if it
 #   stops; an example the oracle runs, in crates/oracle/runs.txt; or a test, as `file::name`.
-# - refused: a program in docs/claims/ the checker refuses, with its `# error:` lines, and its
-#   twin that checks; or a test of the refusal.
+# - refused: a program in docs/claims/ the checker refuses, with its `# error:` lines, and any
+#   `# help:` lines it says too, and its twin that checks; or a test of the refusal.
 # - outside: a test against the real system or a hostile peer, which a recording can't show.
 # - cost: a count, or a bench with a bound.
 # - explains: a sentence with nothing of its own to show, and who read it and found so.
@@ -21,7 +21,7 @@
 #
 # A new sentence takes an id the page doesn't have, from its first words, and a row here.
 
-at most | none yet | 721
+at most | none yet | 686
 
 page-source-truth-for-language | explains | coverage-lane
 if-decisions-md-disagrees-with | explains | coverage-lane
@@ -94,43 +94,44 @@ where-rule-belongs-struct-runs | runs | docs/claims/where-on-every-write.fen doc
 field-lent-alone-ref-call | runs | docs/claims/where-field-lent-alone.fen
 value-breaks-rule-in-between | runs | docs/claims/where-field-lent-alone.fen
 whole-struct-lent-ref-still | runs | docs/claims/where-whole-struct-lent.fen
-there-ten-i8-i16-i32 | none yet
-int-i64-float-f64 | none yet
-there-no-128-bit-type | none yet
-literal-with-nothing-go-int | none yet
-mixing-types-like-i32-i64 | none yet
-widening-written-too-as-i64 | none yet
-gives-float-between-integers-any | none yet
-arithmetic-checked-against-each-size | none yet
-u64-unsigned-all-64-bits | none yet
-sum-sized-numbers-gives-one | none yet
-u8-from-x-u8-parse | none yet
-every-integer-size-wrapping-add | none yet
-examples-sized-numbers-fen-shows | none yet
+there-ten-i8-i16-i32 | runs | docs/claims/sized-types-and-their-ends.fen
+int-i64-float-f64 | runs | docs/claims/sized-types-and-their-ends.fen crates/fennec/tests/llvm/numbers.rs::i64_and_f64_build_as_int_and_float_do
+there-no-128-bit-type | refused | docs/claims/no-128-bit-or-platform-sized-refused.fen
+literal-with-nothing-go-int | refused | docs/claims/mixing-sizes-refused.fen crates/check/tests/types.rs::literals_take_the_size_they_go_into
+mixing-types-like-i32-i64 | refused | docs/claims/mixing-sizes-refused.fen crates/check/tests/types.rs::sized_numbers_mix_only_with_their_own_size
+widening-written-too-as-i64 | runs | examples/sized_numbers.fen crates/fennec/tests/llvm/numbers.rs::i64_and_f64_build_as_int_and_float_do
+gives-float-between-integers-any | runs | docs/claims/sized-arithmetic.fen examples/sized_numbers.fen crates/fennec/tests/llvm/numbers.rs::sized_integers_work_out_as_their_sizes_say
+arithmetic-checked-against-each-size | runs | crates/fennec/tests/llvm/failures.rs::what_overflows_a_size_stops_the_program docs/claims/sized-arithmetic.fen crates/fennec/tests/llvm/numbers.rs::sized_integers_work_out_as_their_sizes_say
+u64-unsigned-all-64-bits | runs | docs/claims/sized-types-and-their-ends.fen crates/fennec/tests/llvm/numbers.rs::u64_and_f32_work_out_as_their_sizes_say crates/oracle/tests/programs.rs::an_f32_is_rounded_after_each_step_and_prints_shortest
+sum-sized-numbers-gives-one | runs | docs/claims/sized-sums-and-collections.fen crates/fennec/tests/llvm/numbers.rs::a_sum_of_sized_numbers_is_of_their_size_natively crates/fennec/tests/llvm/dicts.rs::sets_and_dicts_of_sized_numbers
+u8-from-x-u8-parse | runs | docs/claims/sized-types-and-their-ends.fen crates/fennec/tests/llvm/failures.rs::sized_integers_from_outside_fail_cleanly crates/fennec/tests/llvm/numbers.rs::a_u64_from_outside_and_its_wrapping_and_saturating_methods
+every-integer-size-wrapping-add | runs | docs/claims/sized-arithmetic.fen crates/fennec/tests/llvm/numbers.rs::sized_wrapping_and_saturating_arithmetic_is_native_and_the_same
+examples-sized-numbers-fen-shows | runs | examples/sized_numbers.fen
 not-built-yet-u64-literal | not built
-sized-integer-saves-as-number | none yet
-u64-saves-as-whole-number | none yet
-every-sized-type-checks-overflow | none yet
-wrapping-saturating-methods-for-when | none yet
-bit-work-not-arithmetic-drops | none yet
-count-past-type-width-stops | none yet
-floats-give-same-bits-every | none yet
-arithmetic-sqrt-exact-in-ieee | none yet
-each-platform-own-c-library | none yet
-round-x-places-scales-power | none yet
-std-random-random-seed-draws | none yet
-n-th-draw-n-th | none yet
-randint-low-high-choice-take | none yet
-random-draw-top-53-bits | none yet
-floats-one-total-order-nan | none yet
-hashing-sorting-all-follow | none yet
+sized-integer-saves-as-number | runs | examples/json_sized_ints.fen
+u64-saves-as-whole-number | runs | examples/json_u64.fen crates/fennec/tests/examples.rs::error_examples_the_checker_catches_fail_with_their_expected_message
+every-sized-type-checks-overflow | runs | crates/fennec/tests/llvm/failures.rs::what_overflows_a_size_stops_the_program
+wrapping-saturating-methods-for-when | explains | coverage-lane
+bit-work-not-arithmetic-drops | runs | examples/sized_numbers.fen crates/fennec/tests/llvm/numbers.rs::a_shift_drops_bits_past_a_sizes_top
+count-past-type-width-stops | runs | crates/fennec/tests/llvm/failures.rs::what_overflows_a_size_stops_the_program crates/fennec/tests/llvm/failures.rs::a_bad_shift_fails_as_pinned
+floats-give-same-bits-every | runs | docs/claims/floats-same-bits-everywhere.fen
+arithmetic-sqrt-exact-in-ieee | runs | docs/claims/floats-same-bits-everywhere.fen crates/oracle/tests/programs.rs::std_math_runs_from_its_own_source
+each-platform-own-c-library | explains | coverage-lane
+round-x-places-scales-power | runs | docs/claims/floats-same-bits-everywhere.fen crates/oracle/tests/programs.rs::rounding_scales_by_the_power_of_ten_nearest_it
+round-tie-goes-by-what-x-is | runs | docs/claims/round-goes-by-what-x-is.fen
+std-random-random-seed-draws | runs | examples/std_random.fen crates/oracle/tests/programs.rs::a_seeded_random_draws_the_compiled_numbers_and_entropy_seeds_one
+n-th-draw-n-th | runs | examples/std_random.fen
+randint-low-high-choice-take | runs | examples/std_random.fen docs/claims/randint-draws-again-below-the-bias.fen
+random-draw-top-53-bits | runs | examples/std_random.fen
+floats-one-total-order-nan | runs | crates/fennec/tests/llvm/numbers.rs::floats_compare_and_hash_as_decided
+hashing-sorting-all-follow | runs | crates/fennec/tests/llvm/numbers.rs::floats_compare_and_hash_as_decided crates/fennec/tests/llvm/numbers.rs::floats_in_cases_and_fields_compare_and_hash_as_floats_do
 not-built-yet-using-compiler | not built
-std-math-vec2-vec3-vec4 | none yet
-they-re-concrete-types-not | none yet
-number-written-out-goes-into | none yet
-each-matches-glam-own-type | none yet
-numbers-written-out-joined-arithmetic | none yet
-sum-mixes-float-with-whole | none yet
+std-math-vec2-vec3-vec4 | runs | examples/game_math_f32.fen crates/fennec/tests/game_math.rs::std_maths_f32_types_give_what_glams_give crates/fennec/tests/game_math.rs::std_math_gives_what_glam_gives
+they-re-concrete-types-not | explains | coverage-lane
+number-written-out-goes-into | runs | crates/fennec/tests/llvm/numbers.rs::a_float_written_out_takes_f32_by_an_operator_min_max_and_a_case
+each-matches-glam-own-type | runs | crates/fennec/tests/game_math.rs::std_maths_f32_types_give_what_glams_give crates/fennec/tests/game_math.rs::std_math_gives_what_glam_gives
+numbers-written-out-joined-arithmetic | runs | crates/fennec/tests/llvm/numbers.rs::sums_of_literals_are_worked_out_in_the_size_they_go_into crates/check/tests/types.rs::sums_of_literals_take_the_size_they_go_into
+float-whole-number-written-out-dont-mix | refused | docs/claims/float-and-whole-number-refused.fen crates/check/tests/types.rs::sums_of_literals_take_the_size_they_go_into
 array-t-n-holds-exactly | none yet
 write-one-as-list-exactly | none yet
 indexes-loops-with-for-for | none yet

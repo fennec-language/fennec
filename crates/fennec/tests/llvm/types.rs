@@ -1347,6 +1347,34 @@ def main(stdout: Stdout):
     Ok(())
 }
 
+/// `array[T, N]()` fills an array of sized numbers with their zero, as it does for `int` and
+/// `float`: an `f32` Mat4 is `array[f32, 16]()`, and changing an item leaves the rest 0. The
+/// checker refused it, saying "an f32 has no zero to fill an array with".
+#[test]
+fn an_array_of_sized_numbers_is_filled_with_zeros() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let source = r"def identity() -> array[f32, 16]:
+    mut matrix = array[f32, 16]()
+    for at in range(4):
+        matrix[at * 5] = f32(1.0)
+    return matrix
+
+def main(stdout: Stdout):
+    matrix = identity()
+    stdout.print(matrix[0], matrix[1], matrix[5], matrix[14], matrix[15], len(matrix))
+    mut small = array[u8, 3]()
+    small[1] = u8(200)
+    stdout.print(small, array[i8, 2](), array[i16, 2](), array[u64, 2]())
+";
+    prints_in_both_builds(
+        "sized_array_zeros",
+        source,
+        "1.0 0.0 1.0 0.0 1.0 16\n[0, 200, 0] [0, 0] [0, 0] [0, 0]\n",
+    )
+}
+
 /// The same for every other way a walked item's parts are read: comprehensions and `sum` over a
 /// dict's keys, values and items, a `for` that takes each tuple apart, `enumerate`, `zip`, a
 /// generator that yields them, `parallel`, and a `Table`'s items and values. Before the fix a

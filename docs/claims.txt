@@ -21,7 +21,7 @@
 #
 # A new sentence takes an id the page doesn't have, from its first words, and a row here.
 
-at most | none yet | 686
+at most | none yet | 685
 
 page-source-truth-for-language | explains | coverage-lane
 if-decisions-md-disagrees-with | explains | coverage-lane
@@ -133,7 +133,7 @@ each-matches-glam-own-type | runs | crates/fennec/tests/game_math.rs::std_maths_
 numbers-written-out-joined-arithmetic | runs | crates/fennec/tests/llvm/numbers.rs::sums_of_literals_are_worked_out_in_the_size_they_go_into crates/check/tests/types.rs::sums_of_literals_take_the_size_they_go_into
 float-whole-number-written-out-dont-mix | refused | docs/claims/float-and-whole-number-refused.fen crates/check/tests/types.rs::sums_of_literals_take_the_size_they_go_into
 array-t-n-holds-exactly | none yet
-write-one-as-list-exactly | none yet
+write-one-as-list-exactly | runs | docs/claims/array-written-or-filled-with-zeros.fen
 indexes-loops-with-for-for | none yet
 plain-copies | none yet
 size-never-changes-doesnt-go | none yet

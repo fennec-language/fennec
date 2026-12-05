@@ -119,6 +119,43 @@ fn a_secret_isnt_shown_by_str_or_logged() {
     refused(program, "`str` of this would show a secret");
 }
 
+/// A function has no text, as the `Format` bound says, so printing one, putting it in an
+/// f-string, or `str()` or `repr()` of it is refused, and so is a union that might hold one.
+/// What it gives, called, shows, and so does the union once `is` says it isn't the function.
+#[test]
+fn a_function_isnt_shown_as_text() {
+    let program = "
+        def double(number: int) -> int:
+            return number * 2
+
+        def pick(flag: bool, add: (int) -> int) -> int | (int) -> int:
+            if flag:
+                return 3
+            return add
+
+        def main(stdout: Stdout):
+            add: (int) -> int = (number) => number + 1
+            stdout.print(add)
+            stdout.print(f'{double}')
+            stdout.print(str(add), repr(double))
+            got = pick(False, add)
+            stdout.print(got)
+            stdout.print(add(1), f'{double(2)}')
+            if got is int:
+                stdout.print(got)
+    ";
+    assert_eq!(
+        problems(program),
+        [
+            "printing this would show a function, which has no text @ add",
+            "this f-string would show a function, which has no text @ double",
+            "`str` of this would show a function, which has no text @ add",
+            "`repr` of this would show a function, which has no text @ double",
+            "printing this would show a function when `int | (int) -> int` holds one, and a function has no text @ got",
+        ]
+    );
+}
+
 /// `case` and the builtins' names are reserved: a local, a parameter or a constant can't take
 /// one (`docs/language.md`, names).
 #[test]

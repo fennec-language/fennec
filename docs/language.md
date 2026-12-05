@@ -927,9 +927,9 @@ with postgres.connect(net, entropy, "postgres://app@db.internal/shop?pool_size=2
   A crash ends only its own task. <!-- claim: crash-ends-only-own-task -->
   Its report goes to standard error as it happens: the first line is `error: a task crashed: ...`, and the last says where the task was launched, or that it was serving a connection, since the program goes on. <!-- claim: report-goes-standard-error-as -->
   The HTTP server answers that request with a 500. <!-- claim: http-server-answers-request-with -->
-- A task that fails or crashes closes its inbox at once, since nothing reads it after, so a send to it fails with `Closed`. <!-- claim: task-fails-crashes-closes-inbox -->
-  A task's inbox is its own: it closes when the task fails or crashes, whoever else holds it. <!-- claim: task-inbox-own-closes-when -->
-  It ends its block's waits as a closed channel does, once none of the block's other tasks is still at work: each has ended, or is asleep or waiting on a channel, and so are any tasks of its own. <!-- claim: ends-block-waits-as-closed -->
+- A task's inbox closes when the task ends, however it ends, since nothing reads it after, so a send to it fails with `Closed`. <!-- claim: task-fails-crashes-closes-inbox -->
+  The inbox is the task's own: it closes then, whoever else holds it. <!-- claim: task-inbox-own-closes-when -->
+  A task that fails or crashes ends its block's waits as a closed channel does, once none of the block's other tasks is still at work: each has ended, or is asleep or waiting on a channel, and so are any tasks of its own. <!-- claim: ends-block-waits-as-closed -->
   A task that's computing, or waiting on something outside the program, keeps them open: for as long as it works, or, launched with `stop_after`, for at most that long after the crash. <!-- claim: task-computing-waiting-something-outside -->
   A `receive` then gives `None` and a `send` fails with `Closed`, so the block reaches its end, and the failure or crash comes out there. <!-- claim: receive-then-gives-none-send -->
 - **A crash inside `lock x as ref s:` rolls back.** <!-- claim: crash-inside-lock-x-as -->
@@ -1544,13 +1544,15 @@ back = json.loads[World](text)?
 ```
 
 - JSON, TOML and `std.pack` save any type whose fields can all be saved, through one `serialize` and `deserialize`. <!-- claim: json-toml-std-pack-save -->
+  A tuple saves as an array of its items. <!-- claim: tuple-saves-as-array-items -->
+  Not built yet: a tuple of one item, or one holding a union, which are compile errors. <!-- claim: not-built-yet-tuple-one -->
 - TOML has no None, so a field that's `None` is written by leaving its key out, which `toml.loads` reads back as `None`; a `None` in a list, a dict's value or a tuple is a compile error. <!-- claim: toml-no-none-field-none -->
   An enum's case is written as its name, or as a table of its fields under its name, as JSON writes it. <!-- claim: enum-case-written-as-name -->
 - An `f32` is saved as the `f32` it is: JSON writes its own shortest text and reads text straight to the nearest `f32`, rounded once, and `std.pack` writes its 4 bytes. <!-- claim: f32-saved-as-f32-json -->
   Each `f32` NaN packs as the one quiet NaN, as a float's does. <!-- claim: each-f32-nan-packs-as -->
   A `float` field loads an `f32` saved before, exactly, and an `f32` field doesn't load a `float`, which it would round. <!-- claim: float-field-loads-f32-saved -->
   TOML reads its numbers as floats, so an `f32` there is its float rounded. <!-- claim: toml-reads-numbers-as-floats -->
-  The other sized numbers aren't saved yet. <!-- claim: other-sized-numbers-arent-saved -->
+  A sized integer saves as the number it is, as said with the sized numbers. <!-- claim: sized-integer-saves-as-number-2 -->
 - A generic function writes a `T: Serializable` and reads a `T: Deserializable`, as `def answer[T: Serializable](status: int, value: T) -> str: return json.dumps(value)`. <!-- claim: generic-function-writes-t-serializable -->
   Each call's own type is checked against the format where the call is: `answer(200, value=set[int]())` is refused there, as JSON can't hold a set, and so is a call that hands its own type parameter on to one. <!-- claim: each-call-own-type-checked -->
 - A `Table` saves as a list of its items in order, and an `Id` as where its item is in that list. <!-- claim: table-saves-as-list-items -->

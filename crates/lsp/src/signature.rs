@@ -293,6 +293,9 @@ fn method(known: &Known<'_>, at: u32, name: &str) -> Vec<Shape> {
     };
     match object(known, at) {
         Some(Object::Value(ty)) => owner(&ty).map(|owner| of(owner, true)).unwrap_or_default(),
+        Some(Object::Bounded(interfaces)) => {
+            interfaces.iter().flat_map(|interface| of(interface, true)).collect()
+        }
         Some(Object::Type(owner)) => {
             let mut shapes = of(owner, false);
             for (def, place) in known.types().filter(|(def, _)| def.name == owner) {

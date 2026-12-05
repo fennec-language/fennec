@@ -3081,6 +3081,64 @@ def main(stdout: Stdout, args: Args):
     return
 "#;
 
+/// A failed `assert` says each side as printing shows it: a type with its own `def str` writes its
+/// text, as `Duration` writes `300ms`, alone, in a list, in an optional and in a struct, and a
+/// program's own type does the same. Each side showed its fields, as `Duration(nanos=300000000)`.
+#[test]
+fn a_failed_assert_shows_each_side_as_printing_does() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let dir = folder("assert_shown")?;
+    let program = dir.join("assert_shown.fen");
+    std::fs::write(&program, ASSERT_SHOWN)?;
+    let tested = fennec(&["test", &program.to_string_lossy()], &dir)?;
+    std::fs::remove_dir_all(&dir)?;
+    let said =
+        format!("{}{}", String::from_utf8_lossy(&tested.stdout), String::from_utf8_lossy(&tested.stderr));
+    assert!(said.contains("0 passed, 5 failed"), "{said}");
+    for sides in [
+        "the left side is 300ms and the right side is 200ms",
+        "the left side is [300ms, 1s] and the right side is [200ms, 1s]",
+        "the left side is 300ms and the right side is None",
+        "the left side is Wait(after=300ms) and the right side is Wait(after=200ms)",
+        "the left side is 21C and the right side is 19C",
+    ] {
+        assert!(said.contains(sides), "{sides}\n{said}");
+    }
+    assert!(!said.contains("nanos"), "{said}");
+    Ok(())
+}
+
+const ASSERT_SHOWN: &str = r#"from std.time import Duration
+
+struct Wait:
+    after: Duration
+
+struct Celsius:
+    degrees: int
+
+    def str(self, ref out: StrWriter):
+        out.write(f"{self.degrees}C")
+
+test "a duration"():
+    waited = 300ms
+    assert waited == 200ms
+
+test "durations in a list"():
+    assert [300ms, 1s] == [200ms, 1s]
+
+test "an optional duration"():
+    maybe: Duration? = 300ms
+    assert maybe is None
+
+test "a duration in a struct"():
+    assert Wait(after=300ms) == Wait(after=200ms)
+
+test "a type of the program's own"():
+    assert Celsius(degrees=21) == Celsius(degrees=19)
+"#;
+
 /// What the next test builds: failed asserts and a failing `main`, each holding a secret. The
 /// text is put together on a line of its own, since a diagnostic shows the line it points at.
 const SECRET_SHOWN: &str = r#"from std.crypto import Secret

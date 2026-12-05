@@ -606,6 +606,16 @@ fn str_method(text: &str, name: &str, args: &[Value], named: &[(String, Value)],
         ("strip", 0) => Value::Str(Text::from(text.trim().to_owned())),
         ("lstrip", 0) => Value::Str(Text::from(text.trim_start().to_owned())),
         ("rstrip", 0) => Value::Str(Text::from(text.trim_end().to_owned())),
+        ("strip" | "lstrip" | "rstrip", 1) => {
+            let chars = string(args.first())?;
+            let taken = |c: char| chars.contains(c);
+            let kept = match name {
+                "lstrip" => text.trim_start_matches(taken),
+                "rstrip" => text.trim_end_matches(taken),
+                _ => text.trim_matches(taken),
+            };
+            Value::Str(Text::from(kept.to_owned()))
+        }
         ("split", 0) => {
             Value::List(text.split_whitespace().map(|part| Value::Str(Text::from(part.to_owned()))).collect())
         }

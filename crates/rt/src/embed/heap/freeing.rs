@@ -1135,6 +1135,10 @@ mod tests {
     /// One size freed over and over, which nothing asks for again, takes only its share, leaving room
     /// for the others: a string of each length is mostly made fresh, not reused.
     #[test]
+    #[cfg_attr(
+        feature = "sanitize",
+        ignore = "under `sanitize` every freed block is given back, for the sanitizer to watch, so none is kept to reuse"
+    )]
     fn no_one_size_takes_all_a_heap_keeps_for_reuse() {
         start(Tables::default(), crate::Inputs::default());
         free_many(400_000, 7);
@@ -1158,6 +1162,10 @@ mod tests {
     /// finds nothing has taken them since the last, while a size freed and made in turns keeps
     /// what it reuses, and its list gives back the room it no longer needs.
     #[test]
+    #[cfg_attr(
+        feature = "sanitize",
+        ignore = "under `sanitize` every freed block is given back, for the sanitizer to watch, so none is kept to reuse"
+    )]
     fn what_a_heap_keeps_and_never_reuses_goes_back_to_the_allocator() {
         start(Tables::default(), crate::Inputs::default());
         let kept =
@@ -1206,6 +1214,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        feature = "sanitize",
+        ignore = "under `sanitize` every freed block is given back, for the sanitizer to watch, so none is kept to reuse"
+    )]
     fn what_a_heap_keeps_for_reuse_stays_under_its_limit_however_much_is_freed() {
         start(Tables::default(), crate::Inputs::default());
         // Blocks of four words fill their size's share exactly, and all of it gets used.
@@ -1253,6 +1265,10 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(
+        feature = "sanitize",
+        ignore = "under `sanitize` every freed block is given back, for the sanitizer to watch, so none is kept to reuse"
+    )]
     fn a_reused_block_is_zeroed_past_what_is_written_and_all_of_it_when_that_is_past_its_end() {
         let mut heap = Heap::default();
         for _ in 0..3 {

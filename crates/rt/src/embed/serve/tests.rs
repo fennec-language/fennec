@@ -1423,7 +1423,7 @@ fn a_write_starts_the_count_again_with_the_next_message_read_ahead() {
         assert!(started.elapsed() < Duration::from_secs(60), "what the client sent never came");
         std::thread::yield_now();
     }
-    assert_eq!(conn.read_line_crlf(wait, true), Ok(Some(b"a longer first line".to_vec())));
+    assert_eq!(conn.read_line_within(wait, true, 1024), Ok(Some(b"a longer first line".to_vec())));
     assert_eq!(*super::locked(&conn.ahead), b"ne");
     assert_eq!(conn.arrived.load(Ordering::Relaxed), 23);
     let wrote = std::time::Instant::now();

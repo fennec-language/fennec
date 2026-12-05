@@ -2394,22 +2394,31 @@ def main(net: Net, stdout: Stdout):
             .spawn()?,
     );
     let port: u16 = server.first_line()?.trim().parse().map_err(|_| std::io::ErrorKind::InvalidData)?;
-    // What the server answers one request with, after the head, or nothing when it closes first.
+    // What the server answers one request with: its status, then its body.
     let ask = |path: &str| -> std::io::Result<String> {
         let mut stream = std::net::TcpStream::connect(("127.0.0.1", port))?;
         stream.set_read_timeout(Some(crate::executables::WALL_DEADLINE))?;
         stream.write_all(format!("GET {path} HTTP/1.1\r\nConnection: close\r\n\r\n").as_bytes())?;
         let mut heard = String::new();
         let _ = stream.read_to_string(&mut heard);
-        Ok(heard.split("\r\n\r\n").nth(1).unwrap_or_default().to_owned())
+        let status = heard.split(' ').nth(1).unwrap_or_default();
+        Ok(format!("{status} {}", heard.split("\r\n\r\n").nth(1).unwrap_or_default()))
     };
     let answers: Vec<String> =
         ["/a", "/crash", "/b", "/crash", "/c"].into_iter().map(ask).collect::<std::io::Result<_>>()?;
     drop(server);
     std::fs::remove_dir_all(&dir)?;
+    // A crashed handler is answered with a 500, and what its lock changed is put back.
+    let crashed = "500 the server couldn't answer this request";
     assert_eq!(
         answers,
-        ["-9 /a [\"/a\"]", "", "-8 /b [\"/a\", \"/b\"]", "", "-7 /c [\"/a\", \"/b\", \"/c\"]"]
+        [
+            "200 -9 /a [\"/a\"]",
+            crashed,
+            "200 -8 /b [\"/a\", \"/b\"]",
+            crashed,
+            "200 -7 /c [\"/a\", \"/b\", \"/c\"]"
+        ]
     );
     Ok(())
 }

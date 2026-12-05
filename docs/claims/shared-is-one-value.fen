@@ -1,0 +1,14 @@
+# A `shared` value is one value, read and written through every name for it: what's put in
+# through one name is read through the other.
+def fill(items: shared list[int]):
+    lock items as ref inner:
+        inner.append(3)
+
+def main(stdout: Stdout):
+    shared numbers = [1, 2]
+    fill(numbers)
+    other = numbers
+    lock other as ref inner:
+        inner.append(4)
+    lock numbers as current:
+        stdout.print(current)

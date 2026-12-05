@@ -268,6 +268,37 @@ fn a_sized_integer_is_saved_and_toml_refuses_a_u64() {
     );
 }
 
+/// A tuple saves as an array of its items, but one of one item, or one holding a union, can't be
+/// saved yet: JSON and TOML refuse it, as `std.pack` does, alone, in a field or a list, and for a
+/// load. A tuple of plain items saves, and so does a union in a struct's field, as the help says.
+#[test]
+fn a_tuple_of_one_item_or_holding_a_union_isnt_saved_yet() {
+    let program = "
+        one = (1,)
+        a = json.dumps(one)
+        b = json.dumps(Box(one=one))
+        c = toml.dumps(Pair(both=(1, pick(True))))
+        d = json.dumps([(1, pick(False))])
+        e = json.loads[(int,)]('[1]')
+        f = json.dumps((1, 'two'))
+        g = json.dumps(Kept(first=1, second=pick(True)))
+    ";
+    let declarations = "from std import json, toml\n\nstruct Box:\n    one: (int,)\n\n\
+                        struct Pair:\n    both: (int, int | str)\n\nstruct Kept:\n    first: int\n    \
+                        second: int | str\n\ndef pick(flag: bool) -> int | str:\n    if flag:\n        \
+                        return 1\n    return 'a'\n";
+    assert_eq!(
+        with_imports(declarations, program),
+        [
+            "JSON can't hold a tuple of one item @ json.dumps(one)",
+            "JSON can't hold `Box.one`, which is a tuple of one item @ json.dumps(Box(one=one))",
+            "TOML can't hold `Pair.both`, which is a tuple holding a union @ toml.dumps(Pair(both=(1, pick(True))))",
+            "JSON can't hold a tuple holding a union @ json.dumps([(1, pick(False))])",
+            "JSON can't hold a tuple of one item @ (int,)",
+        ]
+    );
+}
+
 /// An optional of an optional, which forms through generics, can't be saved: `null` can't tell
 /// `None` from an optional holding `None`. That's so as a value and as a field.
 #[test]
@@ -721,6 +752,29 @@ fn a_channel_opens_through_its_generic_source() {
     );
     assert_eq!(made.len(), 1, "{made:?}");
     assert!(made[0].contains("`_channel`"), "{made:?}");
+}
+
+/// A channel of functions is written in as a channel of anything else is: its type in brackets is
+/// spelled as brackets read one, `->[int, int]` for `(int) -> int`. It couldn't be, and checking
+/// went round writing in nothing until it gave up, saying the program kept changing.
+#[test]
+fn a_channel_of_functions_is_written_in() {
+    let source = "from std.concurrent import Closed, channel\n\n\
+        def main(stdout: Stdout) fails Closed:\n    with channel[(int) -> int](size=1) as jobs:\n        \
+        add: (int) -> int = (number) => number + 1\n        jobs.send(add)?\n        got = jobs.receive()\n        \
+        if got is not None:\n            stdout.print(got(1))\n";
+    let mut module = fennec_syntax::parse(source).unwrap();
+    fennec_check::check_and_resolve(&mut module).unwrap();
+    assert_eq!(fennec_check::check(&module).err(), None);
+    let mut made = Vec::new();
+    fennec_syntax::visit::exprs_mut(&mut module, &mut |expr| {
+        if let fennec_syntax::ExprKind::Name(name) = &expr.kind
+            && name.contains("channel_")
+        {
+            made.push(name.clone());
+        }
+    });
+    assert!(made.iter().any(|name| name.ends_with("channel_new")), "{made:?}");
 }
 
 /// A channel to `.Every` has no one next message to take, since each listener has a place of its

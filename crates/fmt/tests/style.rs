@@ -236,6 +236,25 @@ fn breaking_starts_from_the_outside() {
     );
 }
 
+/// A `with` of three launches alike, too long for a line: each launch breaks, not only the second,
+/// which crossed the width, so the three still read alike. A part calling something else keeps
+/// to its line where it fits, as `open` does.
+#[test]
+fn parts_of_a_line_written_alike_break_alike() {
+    check(
+        "def f():\n    with launch(() => work(1, jobs.inbox(), results.sender())?)?, launch(() => work(2, jobs.inbox(), results.sender())?)?, launch(() => work(3, jobs.inbox(), results.sender())?)?:\n        pass\n",
+        "def f():\n    with launch(\n        () => work(1, jobs.inbox(), results.sender())?,\n    )?, launch(\n        () => work(2, jobs.inbox(), results.sender())?,\n    )?, launch(\n        () => work(3, jobs.inbox(), results.sender())?,\n    )?:\n        pass\n",
+    );
+    check(
+        "def f():\n    with launch((inbox) => squares(inbox, answers.sender())?)? as left, launch((inbox) => squares(inbox, answers.sender())?)? as right:\n        pass\n",
+        "def f():\n    with launch(\n        (inbox) => squares(inbox, answers.sender())?,\n    )? as left, launch(\n        (inbox) => squares(inbox, answers.sender())?,\n    )? as right:\n        pass\n",
+    );
+    check(
+        "def f():\n    with open(path)? as file, launch((inbox) => squares(inbox, answers.sender(), file, more_arguments_here)?)? as left:\n        pass\n",
+        "def f():\n    with open(path)? as file, launch(\n        (inbox) => squares(inbox, answers.sender(), file, more_arguments_here)?,\n    )? as left:\n        pass\n",
+    );
+}
+
 #[test]
 fn long_signatures_break_their_parameters() {
     check(

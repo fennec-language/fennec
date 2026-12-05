@@ -107,10 +107,47 @@ fn mut_index_problem(type_name: &str, method: &FnDef) -> Option<Diagnostic> {
     returns_in(&method.body, &mut returned);
     let ends_in_return = matches!(method.body.last().map(|stmt| &stmt.kind), Some(StmtKind::Return(Some(_))));
     let not_a_place = returned.iter().find(|value| !is_place_in_self(value)).map(|value| value.span);
-    let at = not_a_place.or((!ends_in_return).then_some(method.span))?;
-    let message = format!("`{type_name}`'s `ref` form of `def []` gives back a place in `self`");
-    let help = "end it with `return` and a field or item of `self`, like `return self._items[i]`";
-    Some(Diagnostic::new(message, at).with_help(help))
+    if let Some(at) = not_a_place.or((!ends_in_return).then_some(method.span)) {
+        let message = format!("`{type_name}`'s `ref` form of `def []` gives back a place in `self`");
+        let help = "end it with `return` and a field or item of `self`, like `return self._items[i]`";
+        return Some(Diagnostic::new(message, at).with_help(help));
+    }
+    // A change through it changes the place it names, worked out where the change is made: so it
+    // runs nothing else, only `assert`s that read, and the place, worked out as it's named.
+    let (last, before) = method.body.split_last()?;
+    let doing = before
+        .iter()
+        .find(|stmt| !matches!(&stmt.kind, StmtKind::Assert(cond) if only_reads(cond)))
+        .map(|stmt| stmt.span)
+        .or(match &last.kind {
+            StmtKind::Return(Some(place)) if !only_reads(place) => Some(place.span),
+            _ => None,
+        })?;
+    let message = format!(
+        "`{type_name}`'s `ref` form of `def []` only names a place: `assert`s, then `return` the place"
+    );
+    let help = "work the position out in the `return` itself, as `return self._items[i % len(self._items)]`";
+    Some(Diagnostic::new(message, doing).with_help(help))
+}
+
+/// Whether working out an expression only reads: names, numbers, fields, items, arithmetic and
+/// comparisons, and `len(x)`.
+fn only_reads(expr: &Expr) -> bool {
+    match &expr.kind {
+        ExprKind::Name(_) | ExprKind::Int(_) => true,
+        ExprKind::Attr { object, .. } => only_reads(object),
+        ExprKind::Index { object, index } => only_reads(object) && only_reads(index),
+        ExprKind::Binary { lhs, rhs, .. } => only_reads(lhs) && only_reads(rhs),
+        ExprKind::Unary { expr, .. } => only_reads(expr),
+        ExprKind::Call { callee, args } => match &callee.kind {
+            ExprKind::Name(name) if name == "len" => {
+                matches!(args.as_slice(), [arg] if arg.name.is_none() && only_reads(&arg.value))
+            }
+            ExprKind::Attr { object, name, .. } if name == "len" => args.is_empty() && only_reads(object),
+            _ => false,
+        },
+        _ => false,
+    }
 }
 
 /// What's wrong with a type's `def is_live`, if anything: it says whether a position holds an item.

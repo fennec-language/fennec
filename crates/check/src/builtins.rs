@@ -734,6 +734,13 @@ impl FnCx<'_> {
         }
         let named = named_arguments(ty, name);
         let plain = self.builtin_args(name, args, named, (&method.params, &method.receives), span);
+        // `items.sort()` compares the items with `<`, as `sorted(items)` does, unless `key=` says
+        // what to compare.
+        if let (Type::List(item), "sort") = (ty, name)
+            && !args.iter().any(|arg| arg.name.as_deref() == Some("key"))
+        {
+            self.needs_order(name, item, Some(object), span);
+        }
         self.no_secret_printed(ty, name, &plain);
         if *ty == Type::named("Process") && name == "run" {
             self.process_run_given(&plain, span);
@@ -816,12 +823,15 @@ impl FnCx<'_> {
         let mut start = None;
         let mut position = 0;
         for arg in args {
+            let reported = self.reported;
             let ty = self.arg_as(arg, receives, cased_param(arg, params, &mut position));
             match arg.name.as_deref() {
                 Some("key") if !named.contains(&"key") => {
                     let message = format!("`{name}` doesn't take `key`");
                     self.error(Diagnostic::new(message, span).with_help("take `key=` off"));
                 }
+                // A key refused already, as one that changes a name around it, is said once.
+                Some("key") if self.reported == reported => self.key_needs_order(name, &ty, arg.value.span),
                 Some("key") => {}
                 Some("start") if named.contains(&"start") => start = Some((ty, arg.value.span)),
                 Some("timeout") if named.contains(&"timeout") => {
@@ -994,8 +1004,19 @@ impl FnCx<'_> {
         }
         let result = self.builtin_result(name, &plain, span);
         let keyed = args.iter().any(|arg| arg.name.as_deref() == Some("key"));
+        // One argument holds the items: `max(scores)` or `sorted(scores)`, not `max(a, b)`.
+        let holder = match plain.as_slice() {
+            [_] => args.iter().find(|arg| arg.name.is_none()).map(|arg| &arg.value),
+            _ => None,
+        };
         if matches!(name, "min" | "max") && !keyed {
-            self.needs_order(name, &result, span);
+            self.needs_order(name, &result, holder, span);
+        }
+        if name == "sorted"
+            && !keyed
+            && let Type::List(item) = self.checker.settled(&result)
+        {
+            self.needs_order(name, &item, holder, span);
         }
         result
     }
@@ -1057,14 +1078,70 @@ impl FnCx<'_> {
         }
     }
 
-    /// `min` and `max` compare the items with `<`, so the items need an order.
-    fn needs_order(&mut self, name: &str, item: &Type, span: Span) {
+    /// `min`, `max`, `sorted` and a list's `sort` compare the items with `<`, so the items need an
+    /// order. `holder` is what holds them, when one argument or the list does, for the help.
+    ///
+    /// An item that might be None has none, but what it holds might: the help leaves the Nones out.
+    fn needs_order(&mut self, name: &str, item: &Type, holder: Option<&Expr>, span: Span) {
         let item = self.checker.settled(item);
+        if let Type::Optional(inner) = &item
+            && self.fits_bound(inner, "Ordered").is_ok()
+        {
+            let message = format!("`{name}` compares its items with `<`, but an item might be None");
+            let help = match holder {
+                Some(holder) => {
+                    let place = crate::loops::place_text(holder);
+                    format!("leave the Nones out first, as `[item for item in {place} if item is not None]`")
+                }
+                None => "check with `if x is None:` first, or give a default with `else`".to_owned(),
+            };
+            self.error(Diagnostic::new(message, span).with_help(help));
+            return;
+        }
+        let item = match item {
+            Type::Optional(inner) => *inner,
+            item => item,
+        };
         if item.is_known()
             && let Err((why, fix)) = self.fits_bound(&item, "Ordered")
         {
             let message = format!("`{name}` compares its items with `<`, but {why}");
             self.error(Diagnostic::new(message, span).with_help(fix));
+        }
+    }
+
+    /// `key=` says what `min`, `max`, `sorted` and a list's `sort` compare with `<`, so what it
+    /// gives needs an order, as the items do without one, and there has to be something it gives.
+    /// `at` is the key. A key that can fail is refused for that, and said once.
+    fn key_needs_order(&mut self, name: &str, key: &Type, at: Span) {
+        let Type::Arrow(_, gives) = self.checker.settled(key) else { return };
+        let gives = self.checker.settled(&gives);
+        if matches!(gives, Type::Result(..)) {
+            return;
+        }
+        if gives == Type::Unit {
+            let message = format!("`{name}` compares what `key=` gives with `<`, but it gives nothing");
+            let help = "give back what to compare, as `key=item => item.name`";
+            self.error(Diagnostic::new(message, at).with_help(help));
+            return;
+        }
+        if let Type::Optional(inner) = &gives
+            && self.fits_bound(inner, "Ordered").is_ok()
+        {
+            let message = format!("`{name}` compares what `key=` gives with `<`, but it might be None");
+            let help = "give the key a default with `else`, so it's never None";
+            self.error(Diagnostic::new(message, at).with_help(help));
+            return;
+        }
+        let gives = match gives {
+            Type::Optional(inner) => *inner,
+            gives => gives,
+        };
+        if gives.is_known()
+            && let Err((why, fix)) = self.fits_bound(&gives, "Ordered")
+        {
+            let message = format!("`{name}` compares what `key=` gives with `<`, but {why}");
+            self.error(Diagnostic::new(message, at).with_help(fix));
         }
     }
 

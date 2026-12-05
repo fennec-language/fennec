@@ -1,0 +1,4 @@
+def main(stdout: Stdout):
+    mut found: list[int?] = [3, None, 1]
+    found.sort()
+    stdout.print(found)

@@ -17,16 +17,29 @@ pub(crate) fn check_dict_keys(cx: &mut FnCx<'_>, exprs: &BTreeMap<(u32, u32), Ty
         let mut keys = Vec::new();
         keys_in(ty, &mut keys);
         for key in keys {
-            if let Some(problem) = key_problem(cx, &key, &mut Vec::new())
+            // A capability isn't a value to find again; a struct holding one keys as it does today.
+            let problem = if crate::shared::is_capability_type(&key) {
+                Some((
+                    "a capability is how a program reaches outside itself, not a value".to_owned(),
+                    CAPABILITY_KEY,
+                ))
+            } else {
+                key_problem(cx, &key, &mut Vec::new())
+                    .map(|problem| (problem, "key it by one of its fields instead"))
+            };
+            if let Some((problem, help)) = problem
                 && seen.insert(key.to_string())
             {
                 let message = format!("`{key}` can't be a dict key or set item, because {problem}");
                 let span = Span { start: *start, end: *end };
-                cx.error(Diagnostic::new(message, span).with_help("key it by one of its fields instead"));
+                cx.error(Diagnostic::new(message, span).with_help(help));
             }
         }
     }
 }
+
+/// What to key by in place of a capability.
+const CAPABILITY_KEY: &str = "key it by a value, as a name or a number, and keep the capability beside it";
 
 /// The key types of the dicts and sets in a type.
 fn keys_in(ty: &Type, keys: &mut Vec<Type>) {

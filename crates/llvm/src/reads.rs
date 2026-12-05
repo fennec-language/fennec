@@ -45,6 +45,8 @@ pub(crate) enum What {
     Layout,
     /// Whether a task can call itself again (see `ticks::recurring`).
     Recurs,
+    /// The types that write their own text with a `def str`.
+    OwnTexts,
 }
 
 /// One read: of what, and by which name. A name that isn't there is a read too, of nothing.
@@ -55,6 +57,7 @@ pub(crate) type Read<'p> = (What, Cow<'p, str>);
 pub(crate) struct Reads<'w, 'p> {
     whole: &'w Whole<'p>,
     native: &'w BTreeSet<u32>,
+    own_texts: &'w BTreeSet<u32>,
     waiting: &'w BTreeSet<String>,
     waiting_closures: bool,
     /// Whether reads are noted: only when the build keeps what each unit read.
@@ -65,11 +68,12 @@ pub(crate) struct Reads<'w, 'p> {
 impl<'w, 'p> Reads<'w, 'p> {
     pub(crate) fn new(
         whole: &'w Whole<'p>,
-        native: &'w BTreeSet<u32>,
+        (native, own_texts): (&'w BTreeSet<u32>, &'w BTreeSet<u32>),
         (waiting, waiting_closures): (&'w BTreeSet<String>, bool),
         noting: bool,
     ) -> Self {
-        Reads { whole, native, waiting, waiting_closures, noting, noted: RefCell::new(BTreeSet::new()) }
+        let noted = RefCell::new(BTreeSet::new());
+        Reads { whole, native, own_texts, waiting, waiting_closures, noting, noted }
     }
 
     /// Whether reads are noted, and units keep what they share.
@@ -195,6 +199,13 @@ impl<'w, 'p> Reads<'w, 'p> {
         self.native
     }
 
+    /// The layouts of the types that write their own text with a `def str`, which the runtime
+    /// writes a value through as it goes through a block holding one.
+    pub(crate) fn own_texts(&self) -> &'w BTreeSet<u32> {
+        self.note(What::OwnTexts, Cow::Borrowed(""));
+        self.own_texts
+    }
+
     /// What each function may give another owner, or replace, under each parameter, read
     /// through these notes.
     pub(crate) fn settles(&'w self) -> Noted<'w, 'p> {
@@ -275,6 +286,14 @@ impl Reads<'_, '_> {
                     .map(|id| layouts.get(*id).map(|layout| layout.name.as_str()))
                     .collect();
                 Some(key_of("native", &names))
+            }
+            What::OwnTexts => {
+                let names: Vec<Option<&str>> = self
+                    .own_texts
+                    .iter()
+                    .map(|id| layouts.get(*id).map(|layout| layout.name.as_str()))
+                    .collect();
+                Some(key_of("own texts", &names))
             }
             What::WaitingClosures => Some(key_of("waiting closures", &self.waiting_closures)),
             What::Abandons => Some(key_of("abandons", &whole.abandons)),

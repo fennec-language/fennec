@@ -4,4 +4,4 @@ error: tabs aren't allowed
 2 | 	stdout.print("tabbed")
   | ^
   |
-  = help: indent with 4 spaces
+  = help: indent with 4 spaces: `fennec fix` makes each leading tab four

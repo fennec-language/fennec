@@ -61,6 +61,39 @@ enum Quoted {
     Template,
 }
 
+/// Where each line of `source` starts with tabs, how many, and how many spaces they become: four
+/// each, or none on a line with nothing else on it. Only when every line indents with tabs alone:
+/// one indented with spaces, or both, says the file has its own alignment, which four spaces a
+/// tab could break. None too in a file with a `"""` string, whose lines are text, and when no
+/// line starts with a tab.
+fn leading_tabs(source: &str) -> Option<Vec<(usize, usize, usize)>> {
+    if source.contains("\"\"\"") {
+        return None;
+    }
+    let mut found = Vec::new();
+    let mut at = 0;
+    for line in source.split_inclusive('\n') {
+        let written = line.trim_end_matches(['\n', '\r']);
+        let leading = written.len() - written.trim_start_matches([' ', '\t']).len();
+        let spaces = written.get(..leading).unwrap_or("");
+        if !spaces.contains('\t') {
+            if leading > 0 && leading < written.len() {
+                // Indented with spaces: a tab beside it could be any width.
+                return None;
+            }
+        } else if leading == written.len() {
+            // A line of nothing but space has none to keep.
+            found.push((at, leading, 0));
+        } else if spaces.contains(' ') {
+            return None;
+        } else {
+            found.push((at, leading, leading * 4));
+        }
+        at += line.len();
+    }
+    found.iter().any(|&(_, _, spaces)| spaces > 0).then_some(found)
+}
+
 struct Lexer<'a> {
     source: &'a str,
     /// The byte where the lexer is, always at a character's start or the end. It's read by
@@ -139,9 +172,18 @@ impl Lexer<'_> {
         }
     }
 
+    /// A tab, refused. Where the file indents with tabs alone, its fix makes each leading tab four
+    /// spaces, which `fennec fix` makes: a tab is the first thing someone from Go types, and the
+    /// formatter can't set indentation in a file that doesn't parse.
     fn tab_error(&self, start: usize) -> Diagnostic {
-        Diagnostic::new("tabs aren't allowed", Span::new(start, start + 1).shifted(self.base))
-            .with_help("indent with 4 spaces")
+        let error = Diagnostic::new("tabs aren't allowed", Span::new(start, start + 1).shifted(self.base));
+        let Some(tabs) = leading_tabs(self.source) else { return error.with_help("indent with 4 spaces") };
+        tabs.into_iter().fold(
+            error.with_help("indent with 4 spaces: `fennec fix` makes each leading tab four"),
+            |error, (at, tabs, spaces)| {
+                error.with_fix(Span::new(at, at + tabs).shifted(self.base), " ".repeat(spaces))
+            },
+        )
     }
 
     fn skip_comment(&mut self) {

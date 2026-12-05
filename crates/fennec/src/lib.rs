@@ -94,12 +94,15 @@ fn builds_checking() {
     );
 }
 
-/// Each command, with its lines of the usage: what `fennec <command> --help` prints, and, in this
-/// order, what `fennec --help` does. Its options, those that take a value after them, and whether
+/// Each command: its line in `fennec --help`, and its lines of the usage, which
+/// `fennec <command> --help` prints. Its options, those that take a value after them, and whether
 /// what follows its path is the program's own, so a mistyped option is named rather than read as
 /// a file.
 struct Command {
     name: &'static str,
+    /// Its one line in `fennec --help`: how it's written after `fennec`, and what it does, said
+    /// plainly. Its options and the rest are in `lines`.
+    short: (&'static str, &'static str),
     lines: &'static str,
     options: &'static [&'static str],
     valued: &'static [&'static str],
@@ -110,6 +113,7 @@ struct Command {
 const COMMANDS: &[Command] = &[
     Command {
         name: "run",
+        short: ("run [path]", "run a program, after the tests a change affects"),
         lines: "  fennec run [path] [args]  run the tests a change affects, then a kit's main or a single .fen file's,
       built through LLVM a function at a time
   fennec run --no-test [path] [args]  run it without running the tests first
@@ -122,6 +126,7 @@ const COMMANDS: &[Command] = &[
     },
     Command {
         name: "build",
+        short: ("build [path]", "compile a program you can hand to someone"),
         lines: "  fennec build [--release [--symbols]] [--cpu baseline] [path] [-o out]  compile it to a native program through LLVM;
                                      --release optimizes the whole program as one, and leaves out its symbols;
                                      --symbols keeps them, for a profiler or a debugger to name its functions;
@@ -132,6 +137,7 @@ const COMMANDS: &[Command] = &[
     },
     Command {
         name: "test",
+        short: ("test [path]", "run the tests"),
         lines: "  fennec test [path]        run a kit's tests, or a single file's, skipping unchanged ones that passed
   fennec test --all [path]  run every test
   fennec test --real [path]  run every test with real capabilities rather than fakes
@@ -142,6 +148,7 @@ const COMMANDS: &[Command] = &[
     },
     Command {
         name: "bench",
+        short: ("bench [path]", "time the `bench` blocks, against the last run"),
         lines: "  fennec bench [path]       run its `bench` blocks: instructions and times, against the last run",
         options: &[],
         valued: &[],
@@ -149,6 +156,7 @@ const COMMANDS: &[Command] = &[
     },
     Command {
         name: "new",
+        short: ("new <name>", "start a kit in a new folder"),
         lines: "  fennec new <name>         start a kit in a new folder",
         options: &[],
         valued: &[],
@@ -156,6 +164,7 @@ const COMMANDS: &[Command] = &[
     },
     Command {
         name: "update",
+        short: ("update", "pin the kit's dependencies, and say what changed"),
         lines: "  fennec update             pin the kit's dependencies from git to the commits kit.toml names,
                             fetching the ones not fetched yet, narrow in kit.lock what each
                             dependency is handed, which a build stops at more of, and say what changed
@@ -168,6 +177,7 @@ const COMMANDS: &[Command] = &[
     },
     Command {
         name: "fetch",
+        short: ("fetch", "download the dependencies kit.lock pins"),
         lines: "  fennec fetch              fetch the kits kit.lock pins that this machine hasn't got, or that
                             changed since; no other command reaches the network",
         options: &[],
@@ -176,6 +186,7 @@ const COMMANDS: &[Command] = &[
     },
     Command {
         name: "init",
+        short: ("init", "set up this folder as a kit, with guidance for agents in AGENTS.md"),
         lines: "  fennec init               set up this folder: a kit if it's new, and Fennec's guidance in AGENTS.md",
         options: &[],
         valued: &[],
@@ -183,6 +194,7 @@ const COMMANDS: &[Command] = &[
     },
     Command {
         name: "fmt",
+        short: ("fmt [path...]", "format the code"),
         lines: "  fennec fmt [path...]      format files in place: a kit, a folder or a .fen file
   fennec fmt --check        show the first change in each file that isn't formatted, and fail if any isn't or doesn't parse",
         options: &["--check"],
@@ -191,6 +203,7 @@ const COMMANDS: &[Command] = &[
     },
     Command {
         name: "check",
+        short: ("check [path]", "find the mistakes, without running anything"),
         lines: "  fennec check [path]       what the type checker finds, without running anything",
         options: &["--json"],
         valued: &[],
@@ -198,6 +211,7 @@ const COMMANDS: &[Command] = &[
     },
     Command {
         name: "lint",
+        short: ("lint [path]", "check's findings, and the linter's"),
         lines: "  fennec lint [path]        what check refuses and the linter finds, counting what may allocate or copy;
                             --hints shows each; add --json to check or lint for JSON on standard output",
         options: &["--json", "--hints"],
@@ -206,6 +220,7 @@ const COMMANDS: &[Command] = &[
     },
     Command {
         name: "fix",
+        short: ("fix [path]", "make the fixes check and lint suggest"),
         lines: "  fennec fix [path]         make the fixes the type checker and linter suggest, in a kit or a .fen file
   fennec fix --migrate [path]  move it to the forms of 2026-11-11 instead: `except`, `lend x except:`,
       a `return` on each `def`'s value, and `len(x)`; `--std` does the standard library's code",
@@ -215,6 +230,7 @@ const COMMANDS: &[Command] = &[
     },
     Command {
         name: "lsp",
+        short: ("lsp", "the language server, which an editor starts"),
         lines: "  fennec lsp                the language server, for editors, over standard input and output",
         options: &[],
         valued: &[],
@@ -222,6 +238,7 @@ const COMMANDS: &[Command] = &[
     },
     Command {
         name: "notices",
+        short: ("notices <program>", "the third-party notices in a program `fennec build` made"),
         lines: "  fennec notices <program>  the third-party notices a program built by `fennec build` holds",
         options: &[],
         valued: &[],
@@ -229,6 +246,7 @@ const COMMANDS: &[Command] = &[
     },
     Command {
         name: "replay",
+        short: ("replay <recording>", "run again what `fennec run --record` recorded"),
         lines: "  fennec replay <recording>  run again what `fennec run --record <recording>` recorded, with the inputs it took",
         options: &[],
         valued: &[],
@@ -236,6 +254,7 @@ const COMMANDS: &[Command] = &[
     },
     Command {
         name: "daemon",
+        short: ("daemon <action>", "the build daemon's `status`, or `stop` it"),
         lines: "  fennec daemon <action>    the build daemon: `status` or `stop`; commands start it",
         options: &[],
         valued: &[],
@@ -243,6 +262,7 @@ const COMMANDS: &[Command] = &[
     },
     Command {
         name: "cache",
+        short: ("cache clean", "trim the cache now, as commands do hourly"),
         lines: "  fennec cache clean        keep the cache under its cap now; commands do it by themselves hourly",
         options: &["--quiet"],
         valued: &[],
@@ -253,16 +273,37 @@ const COMMANDS: &[Command] = &[
 /// What `path` means, under the usage of a command that takes one.
 const PATH_NOTE: &str = "  path is a .fen file, or a kit's folder; it defaults to the current folder";
 
-/// The whole usage, as `fennec --help` prints it.
+/// The commands a newcomer uses in their first hour, in the order `fennec --help` shows them, before
+/// the rest.
+const START_HERE: [&str; 7] = ["new", "run", "test", "check", "fix", "fmt", "build"];
+
+/// The order `fennec --help` shows the rest in. A command in neither list comes last, so none is
+/// left out.
+const MORE: [&str; 10] =
+    ["lint", "bench", "init", "update", "fetch", "replay", "notices", "lsp", "daemon", "cache"];
+
+/// The whole usage, as `fennec --help` prints it: the first hour's commands, then the rest, each
+/// in a plain line. `fennec <command> --help` has its options.
 fn usage_text() -> String {
-    let mut text = String::from("usage:\n");
-    for command in COMMANDS {
-        text.push_str(command.lines);
-        text.push('\n');
+    let first = START_HERE.iter().filter_map(|name| command_named(name));
+    let unlisted = COMMANDS
+        .iter()
+        .filter(|command| !START_HERE.contains(&command.name) && !MORE.contains(&command.name));
+    let rest = MORE.iter().filter_map(|name| command_named(name)).chain(unlisted);
+    let width = COMMANDS.iter().map(|command| command.short.0.len()).max().unwrap_or(0);
+    let line = |form: &str, said: &str| format!("  fennec {form:width$}  {said}\n");
+    let mut text = String::from("usage: fennec <command> ...\n\nStart here:\n");
+    for command in first {
+        text.push_str(&line(command.short.0, command.short.1));
     }
-    text.push_str("  fennec --version          show the version\n\n");
+    text.push_str("\nMore:\n");
+    for command in rest {
+        text.push_str(&line(command.short.0, command.short.1));
+    }
+    text.push_str(&line("--version", "show the version"));
+    text.push('\n');
     text.push_str(PATH_NOTE);
-    text.push_str("\n\n");
+    text.push_str("\n  `fennec <command> --help` says more of one command, with its options\n\n");
     text.push_str(LAUNCHER_USAGE);
     text
 }
@@ -273,7 +314,7 @@ const VERSION_USAGE: &str = "usage:\n  fennec --version          show the versio
 /// The launcher's own commands and options, which come before a command: Fennec as it's installed
 /// is the launcher, which hands every other command to the toolchain a kit pins, so `fennec --help`
 /// lists them too. `fennec-setup` does them (crates/launcher/src/bin/fennec-setup/main.rs).
-const LAUNCHER_USAGE: &str = "the launcher, which runs each kit with the version of Fennec its kit.toml pins:
+const LAUNCHER_USAGE: &str = "The launcher, which runs each kit with the version of Fennec its kit.toml pins:
   fennec +<version> <command>...  run a command with that version of Fennec, this once
   fennec --version <version> <command>...  run it with that version, for a script outside a kit;
                             `fennec --version` alone shows the version

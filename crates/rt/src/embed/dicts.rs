@@ -2056,18 +2056,19 @@ pub extern "C" fn set_clear(set: i64) -> i64 {
     })
 }
 
-/// Fails with the language's message for a key a dict doesn't have: reading it, or, for
-/// `augmented`, changing it with `+=` and the like.
-pub extern "C" fn missing(dict: i64, key: i64, augmented: i8, start: i64, end: i64) {
-    missing_words(dict, &[key.cast_unsigned()], Key::HandedOver, augmented, (start, end));
+/// Fails with the language's message for a key a dict doesn't have, read or changed with `+=` and
+/// the like: compiled code reads the value for a change as it reads one to use, so `_augmented`,
+/// which says it's for a change, is passed as 0, and the help says both.
+pub extern "C" fn missing(dict: i64, key: i64, _augmented: i8, start: i64, end: i64) {
+    missing_words(dict, &[key.cast_unsigned()], Key::HandedOver, (start, end));
 }
 
 /// `missing` for a dict of string keys held as headers, the key given as its header's words.
-pub extern "C" fn missing_header(dict: i64, a: u64, b: u64, c: u64, augmented: i8, start: i64, end: i64) {
-    missing_words(dict, &[a, b, c], Key::Lent, augmented, (start, end));
+pub extern "C" fn missing_header(dict: i64, a: u64, b: u64, c: u64, _augmented: i8, start: i64, end: i64) {
+    missing_words(dict, &[a, b, c], Key::Lent, (start, end));
 }
 
-fn missing_words(dict: i64, key: &[u64], whose: Key, augmented: i8, (start, end): (i64, i64)) {
+fn missing_words(dict: i64, key: &[u64], whose: Key, (start, end): (i64, i64)) {
     attempt(|state: &mut State| -> Result<(), Diagnostic> {
         let at = u64::try_from(dict).unwrap_or(0);
         let key_word =
@@ -2079,11 +2080,8 @@ fn missing_words(dict: i64, key: &[u64], whose: Key, augmented: i8, (start, end)
         });
         let_go_of_key(state, at, key, whose);
         let failure = Diagnostic::new(message, span(start, end));
-        Err(if augmented == 0 {
-            failure.with_help("use `.get(key)`, which gives None instead")
-        } else {
-            failure
-        })
+        Err(failure
+            .with_help("use `d.get(key)`, which gives None instead, or, to count, a `Counter`'s `add(key)`"))
     });
 }
 

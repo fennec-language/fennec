@@ -194,6 +194,9 @@ pub(in crate::embed) struct Launcher {
     /// that task keeps what's under it: the bounds under it count from the oldest, so a later
     /// crash doesn't start them again.
     crashes: Mutex<Vec<(usize, Instant)>>,
+    /// For tests: how many waits it's woken.
+    #[cfg(test)]
+    woke: AtomicU64,
 }
 
 /// What `quiet` and the deadline of a wait are worked out at: the time, taken once, and when the
@@ -498,6 +501,8 @@ impl Launcher {
             waking
         };
         let waking: Vec<(u64, Waking)> = waking;
+        #[cfg(test)]
+        self.woke.fetch_add(u64::try_from(waking.len()).unwrap_or(u64::MAX), Ordering::Relaxed);
         for (_, wake) in waking {
             wake();
         }
@@ -598,6 +603,12 @@ impl Launcher {
                 .unwrap_or_else(PoisonError::into_inner)
                 .retain(|(said, _)| *said != number);
         });
+    }
+
+    /// How many waits it's woken: for tests.
+    #[cfg(test)]
+    pub(in crate::embed) fn waits_woken(&self) -> u64 {
+        self.woke.load(Ordering::Relaxed)
     }
 
     /// A task it launched crashed or failed, as `ended` says of a task under it: for tests.

@@ -312,7 +312,7 @@ task-failure-comes-out-where | none yet
 crash-ends-only-own-task | none yet
 report-goes-standard-error-as | none yet
 http-server-answers-request-with | none yet
-task-fails-crashes-closes-inbox | runs | crates/fennec/tests/parallel.rs::a_crash_ends_only_its_own_task_and_its_block_hears_the_rest
+task-fails-crashes-closes-inbox | runs | crates/fennec/tests/parallel.rs::a_crash_ends_only_its_own_task_and_its_block_hears_the_rest crates/fennec/tests/parallel.rs::a_task_s_inbox_closes_when_it_returns
 task-inbox-own-closes-when | none yet
 ends-block-waits-as-closed | runs | crates/fennec/tests/parallel.rs::a_crash_ends_only_its_own_task_and_its_block_hears_the_rest
 task-computing-waiting-something-outside | runs | crates/fennec/tests/parallel.rs::a_crash_ends_only_its_own_task_and_its_block_hears_the_rest crates/fennec/tests/parallel.rs::a_task_with_stop_after_keeps_a_crashed_block_s_waits_open_for_at_most_that_long
@@ -552,13 +552,15 @@ fields-take-their-defaults | none yet
 field-with-no-default-set | none yet
 kit-can-add-field-with | none yet
 json-toml-std-pack-save | none yet
+tuple-saves-as-array-items | runs | crates/fennec/tests/llvm/saving.rs::tuples_save_and_load_natively
+not-built-yet-tuple-one | refused | crates/check/tests/library.rs::a_tuple_of_one_item_or_holding_a_union_isnt_saved_yet
 toml-no-none-field-none | none yet
 enum-case-written-as-name | none yet
 f32-saved-as-f32-json | none yet
 each-f32-nan-packs-as | none yet
 float-field-loads-f32-saved | none yet
 toml-reads-numbers-as-floats | none yet
-other-sized-numbers-arent-saved | none yet
+sized-integer-saves-as-number-2 | runs | examples/json_sized_ints.fen
 generic-function-writes-t-serializable | none yet
 each-call-own-type-checked | none yet
 table-saves-as-list-items | none yet

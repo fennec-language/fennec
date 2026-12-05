@@ -257,6 +257,7 @@ impl FnCx<'_> {
                 self.holds(format, item, (span, field, loading), seen)
             }
             Type::Dict(key, value) => self.holds_map(format, ty, (key, value), (span, field, loading), seen),
+            Type::Tuple(items) if let Some(refused) = tuple_not_saved(format, field, items, span) => Err(refused),
             Type::Tuple(items) | Type::Union(items) => {
                 items.iter().try_for_each(|item| self.holds(format, item, (span, field, loading), seen))
             }
@@ -366,13 +367,29 @@ fn toml_u64(field: Option<&str>, span: Span) -> Diagnostic {
     )
 }
 
-/// That a format can't hold `what`, naming the field it's in, if there is one.
+/// A tuple is an array of its items, but one of one item, or one holding a union, has no way to
+/// be written natively yet, as `std.pack` says too.
+fn tuple_not_saved(format: &str, field: Option<&str>, items: &[Type], span: Span) -> Option<Diagnostic> {
+    let (what, help) = if items.len() == 1 {
+        ("a tuple of one item", "a tuple of one item can't be saved yet: save the item itself")
+    } else if items.iter().any(crate::saving::holds_union) {
+        (
+            "a tuple holding a union",
+            "a tuple holding a union can't be saved yet: save it in a struct's field instead",
+        )
+    } else {
+        return None;
+    };
+    Some(Diagnostic::new(cant_hold(format, field, what), span).with_help(help))
+}
+
 /// How `json.loads` or `toml.loads` is written.
 fn loads_signature(name: &str) -> String {
     let options = if name == "json.loads" { ", names=..., extra=..." } else { "" };
     format!("{name}[T](str{options})")
 }
 
+/// That a format can't hold `what`, naming the field it's in, if there is one.
 fn cant_hold(format: &str, field: Option<&str>, what: &str) -> String {
     match field {
         Some(field) => format!("{format} can't hold `{field}`, which is {what}"),

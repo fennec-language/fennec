@@ -559,7 +559,7 @@ f32-saved-as-f32-json | none yet
 each-f32-nan-packs-as | none yet
 float-field-loads-f32-saved | none yet
 toml-reads-numbers-as-floats | none yet
-sized-integer-saves-as-number-2 | explains | checker-lane
+sized-integer-saves-as-number-2 | runs | examples/json_sized_ints.fen
 generic-function-writes-t-serializable | none yet
 each-call-own-type-checked | none yet
 table-saves-as-list-items | none yet

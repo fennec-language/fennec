@@ -170,6 +170,11 @@ impl Lowering<'_> {
             Type::Arrow(wanted, _) if matches!(&from, Type::Arrow(held, _) if held.len() == wanted.len()) => {
                 self.fitted_closure(value, &from, to, span)
             }
+            // An iterator where one of wider items goes, as an `Iterator[int]` where
+            // `Iterator[int?]` goes: a generator giving each of its items made to fit there.
+            Type::Iterator(..) if matches!(&from, Type::Iterator(..)) => {
+                self.fitted_generator(value, (&from, to), true, span)
+            }
             _ => Err(format!("it gives {from} where {to} goes")),
         }
     }
@@ -369,7 +374,12 @@ impl Lowering<'_> {
     }
 
     /// A value of type `from` read as `read`, the narrower type a check has shown it has.
-    fn narrowed_as(&mut self, value: Operand, (from, read): (&Type, Type), span: Span) -> Lowered<Operand> {
+    pub(super) fn narrowed_as(
+        &mut self,
+        value: Operand,
+        (from, read): (&Type, Type),
+        span: Span,
+    ) -> Lowered<Operand> {
         match (from, read) {
             // A local given a function by name holds it as a closure. An optional a check has
             // shown holds nothing is read as itself, not as the word `None`: given where a `T??`
@@ -415,6 +425,11 @@ impl Lowering<'_> {
             // `(5, Parcel(...))` and kept where `(int, Parcel?)` goes too: each item read as it is.
             (Type::Tuple(held), Type::Tuple(wanted)) if held.len() == wanted.len() => {
                 self.tuple_narrowed(&value, (held, &wanted), span)
+            }
+            // An iterator the checker has shown gives narrower items, as a name declared
+            // `Iterator[int?]` and given an `Iterator[int]`: each item read as it is.
+            (Type::Iterator(..), read @ Type::Iterator(..)) => {
+                self.fitted_generator(value, (from, &read), false, span)
             }
             // An optional a check has shown holds something, read as something narrower than what it
             // holds, as a `(Circle | Square)?` after `is not None` and then `is Square`: read out of the

@@ -26,7 +26,7 @@ pub enum Type {
     Str,
     /// `LiteralStr`: a `str` written in the source as a literal, or literals joined with `+`,
     /// never one made while the program runs. It goes anywhere a `str` does, but a `str` never
-    /// goes where it's asked for. Only the checker has it: what's given to the engines writes
+    /// goes where it's asked for. Only the checker has it: what's given to lowering writes
     /// it as `str`.
     LiteralStr,
     /// Binary data: a run of bytes, each an int from 0 to 255.
@@ -323,7 +323,7 @@ impl Type {
     }
 
     /// The same type with each `LiteralStr` in it a `str`: what a value is once it's used for
-    /// anything but going where a `LiteralStr` is asked for, and what the engines are given.
+    /// anything but going where a `LiteralStr` is asked for, and what lowering is given.
     #[must_use]
     pub fn without_literal(&self) -> Type {
         self.map(&mut |part| matches!(part, Type::LiteralStr).then_some(Type::Str))
@@ -427,7 +427,7 @@ impl Type {
 
     /// The name of the struct, enum, error or capability this is a value of.
     /// The name a type's methods are kept under: a struct's or enum's own name, or a built-in
-    /// type's, as `float` for the methods the standard library and the engines give it.
+    /// type's, as `float` for the methods the standard library and the runtime give it.
     #[must_use]
     pub fn method_owner(&self) -> Option<&str> {
         match self {
@@ -729,9 +729,57 @@ pub(crate) fn article(name: &str) -> String {
             format!("an {name}")
         };
     }
-    if name.starts_with(['a', 'e', 'i', 'o', 'u', 'A', 'E', 'I', 'O', 'U']) {
-        format!("an {name}")
-    } else {
-        format!("a {name}")
+    if starts_with_a_vowel_sound(name) { format!("an {name}") } else { format!("a {name}") }
+}
+
+/// Whether a name is said starting with a vowel, which takes "an": by its first letter, but for
+/// the cheap common cases where the sound differs. `Unit`, `Union`, `User` and `Url` start with
+/// "you", and `One` with "w", so they take "a"; `Hour` starts with a vowel, so it takes "an".
+fn starts_with_a_vowel_sound(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    // "uni" says "you" before most letters, as `Unit`, `Union` and `Unique`, but not in `un-`
+    // words that begin "unin" and "unim".
+    let you = lower.starts_with("uni") && !lower.starts_with("unin") && !lower.starts_with("unim");
+    let says_you = you
+        || ["use", "usa", "usu", "uti", "uri", "url", "utf", "uuid", "eu"]
+            .iter()
+            .any(|start| lower.starts_with(start));
+    if says_you || lower.starts_with("one") || lower.starts_with("once") {
+        return false;
+    }
+    if ["hour", "honest", "honor", "honour", "heir"].iter().any(|start| lower.starts_with(start)) {
+        return true;
+    }
+    lower.starts_with(['a', 'e', 'i', 'o', 'u'])
+}
+
+#[cfg(test)]
+mod said_with {
+    use super::article;
+
+    /// The article goes by how a name is said, where that's cheap to tell: "you" and "w" sounds
+    /// take "a", and a silent h takes "an".
+    #[test]
+    fn a_name_takes_the_article_it_is_said_with() {
+        let cases = [
+            ("Unit", "a Unit"),
+            ("Union", "a Union"),
+            ("User", "a User"),
+            ("Url", "a Url"),
+            ("Uuid", "a Uuid"),
+            ("OneShot", "a OneShot"),
+            ("Euro", "a Euro"),
+            ("Hour", "an Hour"),
+            ("Unknown", "an Unknown"),
+            ("Uninitialized", "an Uninitialized"),
+            ("Owl", "an Owl"),
+            ("int", "an int"),
+            ("list[int]", "a list[int]"),
+            ("u8", "a u8"),
+            ("i32", "an i32"),
+        ];
+        for (name, said) in cases {
+            assert_eq!(article(name), said);
+        }
     }
 }

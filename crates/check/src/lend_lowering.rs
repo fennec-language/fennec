@@ -1,5 +1,5 @@
 //! Writes each `with` over a source in as the source's own body, once a program checks, so
-//! every engine runs it with nothing new. `with transaction()? as tx:` and its block become the
+//! the compiler builds it with nothing new. `with transaction()? as tx:` and its block become the
 //! source's statements, its parameters bound to the arguments and its names hidden, with the
 //! `lend` replaced by `tx = ...` and the caller's block:
 //!
@@ -869,6 +869,9 @@ impl Lowering<'_> {
         while at < body.len() {
             let Some(stmt) = body.get_mut(at) else { return };
             self.inner(stmt);
+            // A name made for what then can't be written in isn't a change: counted, it would
+            // have every round write in again, never done.
+            let made = self.made;
             let written = match &stmt.kind {
                 StmtKind::With { value, names, body: block, lock: false } => {
                     // `with src else fail E as x:`: every way the source fails does that instead.
@@ -906,13 +909,13 @@ impl Lowering<'_> {
                 }
                 _ => None,
             };
-            match written {
-                Some(written) => {
-                    let count = written.len();
-                    body.splice(at..=at, written);
-                    at += count;
-                }
-                None => at += 1,
+            if let Some(written) = written {
+                let count = written.len();
+                body.splice(at..=at, written);
+                at += count;
+            } else {
+                self.made = made;
+                at += 1;
             }
         }
     }
@@ -1245,7 +1248,8 @@ pub(crate) fn written_type(ty: &crate::types::Type) -> Option<(TypeExpr, Expr)> 
     let low = here(Span::default()).start;
     let span = Span { start: low, end: low + 1 };
     let written = ty.written(span)?;
-    let bracketed = written.as_expr(span)?;
+    // A function type is spelled as brackets read one, as `->[int, int]` for `(int) -> int`.
+    let bracketed = written.as_bracketed(span)?;
     Some((written, bracketed))
 }
 

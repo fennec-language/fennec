@@ -630,6 +630,9 @@ impl FnCx<'_> {
             self.pop();
         }
         let Some((first, rest)) = bound.split_first() else { return };
+        // After a mistake in what they bind, each name is still bound, as unknown, so a use of it
+        // says nothing more and never reads a name from outside the `case`.
+        let every: Vec<String> = bound.iter().flatten().map(|(name, _)| name.clone()).collect();
         for other in rest {
             let only_some = first
                 .iter()
@@ -647,6 +650,7 @@ impl FnCx<'_> {
                 self.error(Diagnostic::new(message, span).with_help(format!(
                     "bind `{name}` in every alternative, or write `_` in its place in all of them"
                 )));
+                self.declare_unknown(&every, span);
                 return;
             }
             for ((name, ty), (_, other_ty)) in first.iter().zip(other) {
@@ -655,12 +659,24 @@ impl FnCx<'_> {
                         format!("`{name}` is {} in one alternative and {} in another", a(ty), a(other_ty));
                     let help = "write the alternatives as cases of their own, each with its own body, as `case .Square(side):`";
                     self.error(Diagnostic::new(message, span).with_help(help));
+                    self.declare_unknown(&every, span);
                     return;
                 }
             }
         }
         for (name, ty) in first.clone() {
             self.declare(&name, ty, false, span);
+        }
+    }
+
+    /// Each of `names` bound once, as a type a mistake already said has left unknown.
+    fn declare_unknown(&mut self, names: &[String], span: Span) {
+        let mut done: Vec<&String> = Vec::new();
+        for name in names {
+            if !done.contains(&name) {
+                self.declare(name, Type::Unknown, false, span);
+                done.push(name);
+            }
         }
     }
 
@@ -750,7 +766,7 @@ impl FnCx<'_> {
         if !dotted && matches!(kind, Some(TypeKind::Struct | TypeKind::Error)) {
             return Some((name.to_owned(), None));
         }
-        match self.checker.program.enums_with_case(name).as_slice() {
+        match self.checker.program.enums_with_case(name, span).as_slice() {
             [owner] if dotted && *subject == Type::Unknown => Some((owner.clone(), Some(name.to_owned()))),
             _ => None,
         }

@@ -1,0 +1,21 @@
+# A `list`, `dict`, `set`, tuple or optional is copied where it goes, so a `list[int]` still goes
+# where a `list[int?]` does, and each of the others goes where one holding more does. A set is
+# in set-copied-where-it-goes.fen.
+def count(items: list[int?]) -> int:
+    return len(items)
+
+def keys(scores: dict[str, list[int?]]) -> int:
+    return len(scores)
+
+def first(pair: tuple[int?, str]) -> int?:
+    return pair[0]
+
+def given(found: list[int?]?) -> bool:
+    return found is not None
+
+def main(stdout: Stdout):
+    numbers = [1, 2]
+    scores = {"ana": [3]}
+    pair = (7, "x")
+    found: list[int]? = [8]
+    stdout.print(count(numbers), keys(scores), first(pair), given(found))

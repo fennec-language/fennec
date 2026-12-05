@@ -154,9 +154,9 @@ jobs:
         id: timing
         if: always()
         # An exact filter that a rename leaves matching nothing runs no test and passes, so it's
-        # held to the one test it names.
+        # held to the two tests it names: a big program of short lines, and one very long line.
         run: |
-          cargo test --release --locked -p fennec-fmt --test fmt -- --ignored --exact examples::formats_a_big_program_in_time_in_proportion | tee timing.txt
+          cargo test --release --locked -p fennec-fmt --test fmt -- --ignored --exact examples::formats_a_big_program_in_time_in_proportion examples::formats_a_long_list_in_time_in_proportion | tee timing.txt
           .github/scripts/floor.sh --tests proofs/timing timing.txt
       - name: Run every test
         id: tests
@@ -515,9 +515,10 @@ jobs:
           if-no-files-found: ignore
 
   # The runtime's tests under Miri, each on its own, split eight ways: see `miri.sh`, which says
-  # what Miri can't run and what checks it instead. Undefined behavior or a deadlock fails it, and
-  # the issue carries what Miri said and the seed to run it again with. Each night's seed differs,
-  # so threads take turns in another order.
+  # what Miri can't run and what checks it instead. Undefined behavior, a deadlock, or a test that
+  # failed fails it, and the issue carries what Miri said and the seed to run it again with. Each night's seed differs, so threads take turns in another order.
+  # When the tests didn't build, every shard fails the same way, so shard 1 alone files that, as
+  # what it is: on 12-04 each shard filed a build error as undefined behavior, eight times.
   miri:
     name: Runtime tests under Miri (shard ${{ matrix.shard }} of 8)
     runs-on: ubuntu-latest
@@ -568,8 +569,19 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           SHARD: ${{ matrix.shard }}
         run: |
+          if grep -q "didn't build for Miri" miri.txt; then
+            [ "$SHARD" = 1 ] || exit 0
+            title="Miri didn't build the runtime's tests in the nightly run"
+            found="The runtime's tests didn't build under Miri in the nightly run, so no shard ran any. Every shard failed the same way, and this one issue is for all of them."
+          elif grep -qE '^(UB|deadlock) ' miri.txt; then
+            title="Miri found undefined behavior in the nightly run"
+            found="Miri found undefined behavior or a deadlock in the runtime's tests, in shard $SHARD of the nightly run, with \`-Zmiri-seed=$MIRI_SEED\`."
+          else
+            title="A runtime test failed under Miri in the nightly run"
+            found="A runtime test failed under Miri, in shard $SHARD of the nightly run, with \`-Zmiri-seed=$MIRI_SEED\`. Make it pass, or ignore it there with its reason."
+          fi
           {
-            echo "Miri found undefined behavior or a deadlock in the runtime's tests, in shard $SHARD of the nightly run, with \`-Zmiri-seed=$MIRI_SEED\`."
+            echo "$found"
             echo
             echo '```'
             # `head` stopping early ends grep by SIGPIPE, which mustn't stop the issue being filed.
@@ -578,4 +590,4 @@ jobs:
             echo
             echo "To run one again: \`MIRI_SEED=$MIRI_SEED MIRI_ONLY='<its name>' .github/scripts/miri.sh report.md\`."
           } > issue.md
-          gh issue create --title "Miri found undefined behavior in the nightly run" --body-file issue.md --label "bug" --label "priority: now" --repo "$GITHUB_REPOSITORY"
+          gh issue create --title "$title" --body-file issue.md --label "bug" --label "priority: now" --repo "$GITHUB_REPOSITORY"

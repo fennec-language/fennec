@@ -271,7 +271,14 @@ pub struct Reuse<'r> {
     pub keep: Option<Vec<u8>>,
 }
 
-/// What can't be emitted yet says so, by function.
+/// The line under the functions a build can't make native code for yet: the checker passed the
+/// program, so what stops it is the compiler's limit, which the person running it can only report.
+pub const CANT_BUILD_YET_HELP: &str = "  = help: this is a limit of the compiler, not a mistake in the program: please report it with the program";
+
+/// How a refusal of something the checker passed ends, after what the function does.
+pub(crate) const CANT_BUILD_YET: &str = "which the compiler can't build yet";
+
+/// What can't be emitted yet says so, by function, with [`CANT_BUILD_YET_HELP`] under them.
 /// The layouts come back too: they number the blocks lists hold as they meet them, so the
 /// program's image has to be made from the same ones.
 pub fn emit(program: &Program) -> Result<(Vec<Unit>, Shared, Layouts), String> {
@@ -405,7 +412,7 @@ pub(crate) fn emit_keeping(
         crate::analysis::whole_kept(program)
     };
     // An analysis used again from the build before that isn't what analyzing it again gives is
-    // this backend's mistake: the build stops rather than use it (see `kept`).
+    // the compiler's mistake: the build stops rather than use it (see `kept`).
     if !differ.is_empty() {
         return Err(format!(
             "the analysis kept from the build before of {} isn't what analyzing it again gives, which is a bug in the backend",
@@ -432,7 +439,18 @@ pub(crate) fn emit_keeping(
     let waiting: BTreeSet<String> = waits.marked.into_keys().collect();
     // What units read of these is noted, so they're kept apart from what units write while
     // they're written, and put in `shared` after, for the entry.
-    let reads = Reads::new(&everything, &native, (&waiting, !waiting_closures.is_empty()), keeping);
+    // The types that write their own text: a value holding one is written by the runtime, which
+    // calls the program's `def str` for it.
+    let own_texts: BTreeSet<u32> = program
+        .own_texts
+        .iter()
+        .filter_map(|own| match Kind::of(&layouts, &own.ty).ok()? {
+            Kind::Struct(id) | Kind::Enum(id) | Kind::Boxed(id) => Some(id),
+            _ => None,
+        })
+        .collect();
+    let reads =
+        Reads::new(&everything, (&native, &own_texts), (&waiting, !waiting_closures.is_empty()), keeping);
     let build = build_key(&shared, (header, &attributes), (threads, &reads), &layouts);
     // Each unit's IR key, worked out once, where units are used again: what their reuse checks
     // compare, and, together, which builds check the index they bring up to date, as an edit
@@ -548,6 +566,7 @@ pub(crate) fn emit_keeping(
         }
     }
     if !refused.is_empty() {
+        refused.push(CANT_BUILD_YET_HELP.to_owned());
         return Err(refused.join("\n"));
     }
     if checking {
@@ -2022,7 +2041,7 @@ impl Emit<'_, '_, '_> {
                 Ok((at, false))
             }
             Kind::Boxed(id) => Ok((self.new_block(*id)?, true)),
-            other => Err(format!("it uses `None` as a {other:?}, which this backend doesn't take yet")),
+            other => Err(format!("it uses `None` as a {other}, which the compiler can't build yet")),
         }
     }
 
@@ -3098,12 +3117,12 @@ impl Emit<'_, '_, '_> {
                 self.lists_in_order(op, item, (&a, &b), span)?
             }
             Kind::Enum(id) if matches!(op, BinOp::Eq | BinOp::NotEq) => self.same_enums(op, id, (&a, &b))?,
-            Kind::Struct(id) => self.compare_structs(op, id, (&a, &b))?,
+            Kind::Struct(id) => self.compare_structs(op, id, (&a, &b), span)?,
             Kind::Boxed(id) if matches!(op, BinOp::Lt | BinOp::LtEq | BinOp::Gt | BinOp::GtEq) => {
-                self.compare_boxed(op, id, (&a, &b))?
+                self.compare_boxed(op, id, (&a, &b), span)?
             }
             other => {
-                return Err(format!("it uses an operator on {other:?}, which this backend doesn't take yet"));
+                return Err(format!("it uses an operator on {other}, which the compiler can't build yet"));
             }
         };
         self.assign(dest, &value)
@@ -3211,7 +3230,12 @@ impl Emit<'_, '_, '_> {
                 self.leave_if_failed();
                 temp
             }
-            other => return Err(format!("it uses {other:?} on ints, which this backend doesn't take yet")),
+            other => {
+                return Err(format!(
+                    "it uses `{}` on ints, which the compiler can't build yet",
+                    other.symbol()
+                ));
+            }
         })
     }
 
@@ -3424,7 +3448,12 @@ impl Emit<'_, '_, '_> {
                 self.line(&format!("{temp} = call double @fennec_float_power(double {a}, double {b})"));
                 return Ok(temp);
             }
-            other => return Err(format!("it uses {other:?} on floats, which this backend doesn't take yet")),
+            other => {
+                return Err(format!(
+                    "it uses `{}` on floats, which the compiler can't build yet",
+                    other.symbol()
+                ));
+            }
         };
         let temp = self.temp();
         self.line(&format!("{temp} = {word} double {a}, {b}"));
@@ -3859,9 +3888,8 @@ impl Emit<'_, '_, '_> {
             }
             buffer if buffer.starts_with("Buffer.") => self.buffer_builtin(dest, name, args, span),
             "str.len" | "str" | "repr" | "str.code" | "str.join" | "str.contains" | "str.upper"
-            | "str.lower" | "str.replace" | "str.find" | "str.split" | "str.split_at" => {
-                self.text_builtin(dest, name, args, span)
-            }
+            | "str.lower" | "str.replace" | "str.find" | "str.split" | "str.split_at" | "str.strip"
+            | "str.lstrip" | "str.rstrip" => self.text_builtin(dest, name, args, span),
             "float" => {
                 let (value, kind) = self.operand(first.ok_or("no argument")?)?;
                 let temp = self.temp();
@@ -3922,7 +3950,7 @@ impl Emit<'_, '_, '_> {
             },
             // In a test, the runtime hands a socket's method to the fake network it holds.
             other if crate::analysis::is_socket_method(other) => self.socket_call(dest, other, args, span),
-            other => Err(format!("it calls `{other}`, which this backend doesn't take yet")),
+            other => Err(format!("it calls `{other}`, which the compiler can't build yet")),
         }
     }
 
@@ -6372,12 +6400,29 @@ def main(stdout: Stdout):
         Ok(())
     }
 
+    /// What stops a build names each function the compiler can't build yet and what it does, with
+    /// the type as the program writes it rather than as Rust prints it, and a nearby form that
+    /// builds, then says once that it's the compiler's limit (#2820).
     #[test]
     fn what_it_cant_take_says_which_function() -> Result<(), String> {
-        // Sorting lists of lists isn't built natively yet.
+        // Sorting lists of lists isn't built natively yet; by a key giving an int, it is.
         let source = "def f() -> int:\n    xs = sorted([[2], [1]])\n    return len(xs)\n\ndef main(stdout: Stdout):\n    stdout.print(f())\n";
         let error = emit(&lowered(source)?).err().unwrap_or_default();
-        assert!(error.contains("`f`"), "{error}");
+        let lines: Vec<&str> = error.lines().collect();
+        assert_eq!(
+            lines.get(..2),
+            Some(
+                &[
+                    "`f`: it orders `list[int]` values, which the compiler can't build yet",
+                    "  = help: give it a key that gives a number, a `str`, a `bool` or a tuple of those, as `sorted(items, key=(item) => ...)`",
+                ][..]
+            ),
+            "{error}"
+        );
+        assert_eq!(lines.last().copied(), Some(CANT_BUILD_YET_HELP), "{error}");
+        assert_eq!(lines.iter().filter(|line| **line == CANT_BUILD_YET_HELP).count(), 1, "{error}");
+        let keyed = source.replace("sorted([[2], [1]])", "sorted([[2], [1]], key=(row) => row[0])");
+        emit(&lowered(&keyed)?)?;
         Ok(())
     }
 }

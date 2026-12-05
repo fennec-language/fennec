@@ -236,6 +236,25 @@ fn breaking_starts_from_the_outside() {
     );
 }
 
+/// A `with` of three launches alike, too long for a line: each launch breaks, not only the second,
+/// which crossed the width, so the three still read alike. A part calling something else keeps
+/// to its line where it fits, as `open` does.
+#[test]
+fn parts_of_a_line_written_alike_break_alike() {
+    check(
+        "def f():\n    with launch(() => work(1, jobs.inbox(), results.sender())?)?, launch(() => work(2, jobs.inbox(), results.sender())?)?, launch(() => work(3, jobs.inbox(), results.sender())?)?:\n        pass\n",
+        "def f():\n    with launch(\n        () => work(1, jobs.inbox(), results.sender())?,\n    )?, launch(\n        () => work(2, jobs.inbox(), results.sender())?,\n    )?, launch(\n        () => work(3, jobs.inbox(), results.sender())?,\n    )?:\n        pass\n",
+    );
+    check(
+        "def f():\n    with launch((inbox) => squares(inbox, answers.sender())?)? as left, launch((inbox) => squares(inbox, answers.sender())?)? as right:\n        pass\n",
+        "def f():\n    with launch(\n        (inbox) => squares(inbox, answers.sender())?,\n    )? as left, launch(\n        (inbox) => squares(inbox, answers.sender())?,\n    )? as right:\n        pass\n",
+    );
+    check(
+        "def f():\n    with open(path)? as file, launch((inbox) => squares(inbox, answers.sender(), file, more_arguments_here)?)? as left:\n        pass\n",
+        "def f():\n    with open(path)? as file, launch(\n        (inbox) => squares(inbox, answers.sender(), file, more_arguments_here)?,\n    )? as left:\n        pass\n",
+    );
+}
+
 #[test]
 fn long_signatures_break_their_parameters() {
     check(
@@ -383,5 +402,38 @@ fn lists_of_plain_literals_with_a_comment_of_their_own_go_one_a_line() {
     check(
         "def f():\n    return [  # numbers\n        1, 2]\n",
         "def f():\n    return [  # numbers\n        1,\n        2,\n    ]\n",
+    );
+}
+
+/// A line with a one-line `except` that doesn't fit moves the value after its `:` under it, as a
+/// body goes under `if`, and an empty bracket never breaks: it broke as `.Other(` with `): []`
+/// on the next line, the one place left to break a line with `except` on it (#3003). Both forms
+/// are one tree.
+#[test]
+fn a_long_except_moves_its_value_under_it_and_an_empty_bracket_never_breaks() {
+    check(
+        "def sources(fs: Fs, folder: str) -> list[str]:\n    found = fs.walk(folder) except .NotFound() | .PermissionDenied() | .AlreadyExists() | .Other(\n    ): []\n    return found\n",
+        "def sources(fs: Fs, folder: str) -> list[str]:\n    found = fs.walk(folder) except .NotFound() | .PermissionDenied() | .AlreadyExists() | .Other():\n        []\n    return found\n",
+    );
+    // A call broken before the `except` leaves it on a short line, where the value stays.
+    let broken = "def due(stdout: Stdout):\n    moment = Time.of(\n        year=2026,\n        month=11,\n        day=30,\n        hour=21,\n        minute=55,\n        second=56,\n        nanosecond=0,\n    ) except InvalidValue(): Time()\n    stdout.print(moment)\n";
+    check(broken, broken);
+    // One that fits stays on its line.
+    let fits = "def read(fs: Fs) -> str:\n    return fs.read_text(\"notes.txt\") except .NotFound(): \"\"\n";
+    check(fits, fits);
+}
+
+/// Only a declaration with a body gets a blank line each side at the top level. A typed constant
+/// has a `:` too, and was set apart from the constants around it, so a group of them couldn't be
+/// kept together (#3003).
+#[test]
+fn typed_constants_stay_with_the_constants_around_them() {
+    check(
+        "READY = True\nNAME = \"fennec\"\nTYPED: float = 1.5\nWORDS = [\"a\", \"b\"]\n\ndef main(stdout: Stdout):\n    stdout.print(NAME)\n",
+        "READY = True\nNAME = \"fennec\"\nTYPED: float = 1.5\nWORDS = [\"a\", \"b\"]\n\ndef main(stdout: Stdout):\n    stdout.print(NAME)\n",
+    );
+    check(
+        "LIMIT: int = 3\nexport struct Point:\n    x = 0\nSCALE: float = 2.0\n",
+        "LIMIT: int = 3\n\nexport struct Point:\n    x = 0\n\nSCALE: float = 2.0\n",
     );
 }

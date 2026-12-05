@@ -1,6 +1,6 @@
 name: Suite report
 
-# Every kernel built by `fennec build --llvm --release` beside its overflow-checked Rust twin:
+# Every kernel built by `fennec build --release` beside its overflow-checked Rust twin:
 # counted with Valgrind on Linux and timed on x86-64 Linux, Arm Linux and Arm macOS, best of ten
 # runs that take turns with the twin, with the median beside it, after each push to main and on
 # demand. Arm Linux keeps the OS of one and the architecture of the other, so a gap between
@@ -236,7 +236,7 @@ jobs:
                 "Each side runs ten times, taking turns, and its best and median runs are shown. "
                 "Noisy means a median run was more than 5% slower than the best. "
                 "D1 and LL misses are counts for each side, from cachegrind simulating fixed caches (32 KiB first level, 8 MiB last level, 64-byte lines). "
-                "Dev is `fennec build --llvm` without `--release`, cached a function at a time; each build's time is from an empty Fennec home. "
+                "Dev is `fennec build` without `--release`, cached a function at a time; each build's time is from an empty Fennec home. "
                 "The Go and Java columns are each twin's best time over LLVM's, the same way. "
                 "Whole run is each program from start to exit; Java's whole runs include the JVM starting and its JIT warming up. "
                 "Kernel time is what each program measured itself with a monotonic clock when run with --time, from the start of its work to its last line; "

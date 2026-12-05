@@ -184,7 +184,7 @@ const COMMANDS: &[Command] = &[
     Command {
         name: "fmt",
         lines: "  fennec fmt [path...]      format files in place: a kit, a folder or a .fen file
-  fennec fmt --check        show the first change in each file that isn't formatted, and fail if any isn't",
+  fennec fmt --check        show the first change in each file that isn't formatted, and fail if any isn't or doesn't parse",
         options: &["--check"],
         valued: &[],
         needs: None,
@@ -318,11 +318,6 @@ fn arguments() -> Option<Vec<String>> {
         args.remove(at);
         aot::SYMBOLS.store(true, std::sync::atomic::Ordering::Relaxed);
     }
-    // `build --llvm` is what asked for LLVM before every build went through it. It's still taken,
-    // as the benchmarks build the commit before this one with the same command.
-    if args.first().is_some_and(|arg| arg == "build") && args.get(1).is_some_and(|arg| arg == "--llvm") {
-        args.remove(1);
-    }
     Some(args)
 }
 
@@ -400,10 +395,8 @@ fn command() -> ExitCode {
         ["dev", "checks", path] => on_big_stack(fallbacks::checks, path),
         ["dev", "waits"] => on_big_stack(fallbacks::waits, "."),
         ["dev", "waits", path] => on_big_stack(fallbacks::waits, path),
-        ["dev", "fallbacks"] | ["dev", "fallbacks", "--llvm"] => on_big_stack(fallbacks::not_lowered, "."),
-        ["dev", "fallbacks", "--llvm", path] | ["dev", "fallbacks", path] => {
-            on_big_stack(fallbacks::not_lowered, path)
-        }
+        ["dev", "fallbacks"] => on_big_stack(fallbacks::not_lowered, "."),
+        ["dev", "fallbacks", path] => on_big_stack(fallbacks::not_lowered, path),
         ["dev", "copies"] => on_big_stack(copies::copies, "."),
         ["dev", "copies", "--run"] => on_big_stack(copies::copies_in_a_run, "."),
         ["dev", "copies", "--run", path] => on_big_stack(copies::copies_in_a_run, path),
@@ -678,7 +671,7 @@ fn record(log: &str, rest: &[&str], engine: run::Engine) -> ExitCode {
         }
         [] => (".".to_owned(), Vec::new()),
     };
-    // The first part names what ran it, which is always native code now.
+    // The first part names what ran it: native code, which `replay` checks for.
     let header =
         ["native".to_owned(), path.clone()].into_iter().chain(arguments.iter().cloned()).collect::<Vec<_>>();
     let log = std::path::PathBuf::from(log);
@@ -705,8 +698,11 @@ fn replay(log: &str) -> ExitCode {
         }
     };
     let mut parts = header.split('\0').map(str::to_owned);
-    if parts.next().as_deref() == Some("interp") {
-        eprintln!("error: {} was recorded with the interpreter, which Fennec no longer has", log.display());
+    if parts.next().as_deref() != Some("native") {
+        eprintln!(
+            "error: {} wasn't recorded by this version of Fennec, so it can't be replayed",
+            log.display()
+        );
         return ExitCode::FAILURE;
     }
     let path = parts.next().unwrap_or_else(|| ".".to_owned());

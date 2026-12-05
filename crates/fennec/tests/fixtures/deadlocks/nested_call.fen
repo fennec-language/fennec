@@ -12,8 +12,7 @@ def inner(pipe: Channel[int]) -> int:
     return sum(got)
 
 def outer(at: int, pipe: Channel[int]) -> int:
-    if at == 1:
-        return inner(pipe)
+    if at == 1: return inner(pipe)
     return at
 
 def all_parts(pipe: Channel[int]) -> int:

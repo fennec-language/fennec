@@ -84,7 +84,7 @@ fn a_for_mut_over_parallel_and_its_kin_run_as_parallel_calls_natively() -> std::
     let program = dir.join("ticks.fen");
     std::fs::write(&program, PROGRAM)?;
     let (source, executable) = (program.to_string_lossy().into_owned(), dir.join("ticks"));
-    let built = fennec(&["build", "--llvm", &source, "-o", &executable.to_string_lossy()], &dir)?;
+    let built = fennec(&["build", &source, "-o", &executable.to_string_lossy()], &dir)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let ran = Command::new(&executable).env("FENNEC_COUNTS", "1").output_within()?;
     let pinned_outcome = pinned_outcome(&dir, "ticks")?;
@@ -380,7 +380,7 @@ fn changed_apart(name: &str, source: &str, wanted: &str) -> std::io::Result<()> 
         let out = executable.to_string_lossy().into_owned();
         let release = if how == "release" { vec!["--release"] } else { Vec::new() };
         let args: Vec<&str> =
-            ["build", "--llvm"].into_iter().chain(release).chain([source.as_str(), "-o", &out]).collect();
+            ["build"].into_iter().chain(release).chain([source.as_str(), "-o", &out]).collect();
         let built = fennec(&args, &dir)?;
         assert!(built.status.success(), "{name} {how}: {}", String::from_utf8_lossy(&built.stderr));
         for (threads, stress) in [("1", false), ("4", false), ("4", true)] {
@@ -420,7 +420,7 @@ fn a_range_that_fails_stops_the_program_natively_as_pinned() -> std::io::Result<
     let program = dir.join("fails.fen");
     std::fs::write(&program, FAILING)?;
     let (source, executable) = (program.to_string_lossy().into_owned(), dir.join("fails"));
-    let built = fennec(&["build", "--llvm", &source, "-o", &executable.to_string_lossy()], &dir)?;
+    let built = fennec(&["build", &source, "-o", &executable.to_string_lossy()], &dir)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let ran = Command::new(&executable).output_within()?;
     let pinned_outcome = pinned_outcome(&dir, "fails")?;
@@ -451,7 +451,7 @@ fn items_put_back_unchanged_stay_whole() -> std::io::Result<()> {
     let pinned_outcome = pinned_outcome(&dir, "words")?;
     let executable = dir.join("words");
     let built = crate::executables::fennec_command()
-        .args(["build", "--llvm", &source, "-o"])
+        .args(["build", &source, "-o"])
         .arg(&executable)
         .env("FENNEC_HOME", &dir)
         .output_before(FENNEC_DEADLINE)?;
@@ -488,7 +488,7 @@ fn build_on_threads(dir: &Path, source: &str, name: &str) -> std::io::Result<std
     std::fs::write(&program, source)?;
     let executable = dir.join(name);
     let built = crate::executables::fennec_command()
-        .args(["build", "--llvm"])
+        .args(["build"])
         .arg(&program)
         .arg("-o")
         .arg(&executable)
@@ -1810,7 +1810,7 @@ macro_rules! workers_fixture {
 }
 
 /// The fixtures `a_crash_ends_only_its_own_task_and_its_block_hears_the_rest` runs.
-const CRASH_FIXTURES: [(&str, &str, &str); 15] = [
+const CRASH_FIXTURES: [(&str, &str, &str); 16] = [
     workers_fixture!("crash_loses_nothing_the_others_send"),
     workers_fixture!("crash_in_a_job_runner"),
     workers_fixture!("crash_then_requests_and_replies"),
@@ -1826,7 +1826,90 @@ const CRASH_FIXTURES: [(&str, &str, &str); 15] = [
     workers_fixture!("crash_beside_stuck_tasks_under_tasks"),
     workers_fixture!("crash_beside_a_sleeping_worker"),
     workers_fixture!("crash_beside_a_socket_read"),
+    workers_fixture!("crash_closes_its_inbox_beside_a_working_task"),
 ];
+
+/// The fixtures `a_task_with_stop_after_keeps_a_crashed_block_s_waits_open_for_at_most_that_long`
+/// runs.
+const BOUNDED_CRASH_FIXTURES: [(&str, &str, &str); 5] = [
+    workers_fixture!("crash_beside_a_bounded_socket_read"),
+    workers_fixture!("crash_beside_a_bounded_task_and_what_it_launched"),
+    workers_fixture!("crash_beside_a_server_and_three_batches"),
+    workers_fixture!("crash_heard_from_an_unbounded_worker_past_a_bound"),
+    workers_fixture!("crash_cuts_a_parallel_call_s_waits_at_a_bound"),
+];
+
+/// The fixtures `a_crashed_block_hears_a_bounded_task_until_its_bound_and_no_longer` runs: in each,
+/// something must happen before a bound, so the bound is a second, which a busy machine's late wake
+/// can't push it past. They take a few seconds each, so they're a test of their own.
+const SECOND_BOUNDED_CRASH_FIXTURES: [(&str, &str, &str); 3] = [
+    workers_fixture!("crash_beside_a_bounded_computing_task"),
+    workers_fixture!("crash_then_a_bounded_task_launched_after_it"),
+    workers_fixture!("crash_then_timed_receives_beside_a_bound"),
+];
+
+/// Builds each of `fixtures` in a folder named for `named`, and runs it at 1, 4 and 16 threads, each
+/// run giving what it's pinned to.
+fn each_runs_as_pinned(named: &str, fixtures: &[(&str, &str, &str)]) -> std::io::Result<()> {
+    let dir = fennec_temp::Temp::at(
+        std::env::temp_dir().join(format!("fennec-parallel-{named}-{}", std::process::id())),
+    );
+    std::fs::create_dir_all(&dir)?;
+    for (name, source, wanted) in fixtures {
+        let built = build_on_threads(&dir, source, name)?;
+        for threads in ["1", "4", "16"] {
+            let ran = Command::new(&built).env("FENNEC_THREADS", threads).output_within()?;
+            assert_eq!(
+                ran.status.code(),
+                Some(0),
+                "{name} on {threads} threads: {}",
+                String::from_utf8_lossy(&ran.stderr)
+            );
+            assert_eq!(String::from_utf8_lossy(&ran.stdout), *wanted, "{name} on {threads} threads");
+        }
+    }
+    std::fs::remove_dir_all(&dir)?;
+    Ok(())
+}
+
+/// A task launched with `stop_after` keeps a crashed block's waits open for at most that long after
+/// the crash: past it, a `receive` gives `None` though the task's still running, and the block ends
+/// with `Crashed`. Past its bound, nothing under it counts either. Nothing's stopped: a server
+/// launched first outlives three batches whose workers crash, and answers after them. A worker with
+/// no `stop_after` is heard for as long as it works, and the ranges of the launcher's `parallel`
+/// call are cut with it. Before, a task at work that never ended held the waits for good.
+#[test]
+fn a_task_with_stop_after_keeps_a_crashed_block_s_waits_open_for_at_most_that_long() -> std::io::Result<()> {
+    if !ready() || !threads_runtime_built() {
+        return Ok(());
+    }
+    each_runs_as_pinned("crash-bounded", &BOUNDED_CRASH_FIXTURES)
+}
+
+/// After a crash, a task with `stop_after` is heard until its bound and no longer: what a computing
+/// task sends before it comes through, a task launched after the crash is heard for its bound from
+/// its own launch, and a timed receive shorter than the bound times out by its own limit, while a
+/// longer one gives `None` at the bound.
+#[test]
+fn a_crashed_block_hears_a_bounded_task_until_its_bound_and_no_longer() -> std::io::Result<()> {
+    if !ready() || !threads_runtime_built() {
+        return Ok(());
+    }
+    each_runs_as_pinned("crash-bounded-second", &SECOND_BOUNDED_CRASH_FIXTURES)
+}
+
+/// A task that returns closes its inbox, as one that crashes or fails does: a send to it fails with
+/// `Closed` while a ticker beside it still runs. Before, the send waited for room for good.
+#[test]
+fn a_task_s_inbox_closes_when_it_returns() -> std::io::Result<()> {
+    if !ready() || !threads_runtime_built() {
+        return Ok(());
+    }
+    each_runs_as_pinned(
+        "inbox-on-return",
+        &[workers_fixture!("returned_task_closes_its_inbox_beside_a_ticker")],
+    )
+}
 
 /// A crash ends only its own task: the block that launched it goes on hearing from its other tasks,
 /// and its waits end as a closed channel's do once none of those is still at work, each having
@@ -1836,7 +1919,8 @@ const CRASH_FIXTURES: [(&str, &str, &str); 15] = [
 /// sent: all 60 answers of the seeded rounds at 1 thread; a pool's borrows failed with `Closed`, or
 /// with three workers borrowing, a keeper waited for good; tasks still sending on a channel of one
 /// ended in a deadlock report. A task computing, or reading a socket, is still at work, and keeps
-/// the waits going: a timed receive times out.
+/// the waits going: a timed receive times out. The crashed task's inbox closes at its crash, so a
+/// send to it fails with `Closed` at once, where it went on until another working task ended.
 #[test]
 fn a_crash_ends_only_its_own_task_and_its_block_hears_the_rest() -> std::io::Result<()> {
     if !ready() || !threads_runtime_built() {

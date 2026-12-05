@@ -278,11 +278,32 @@ impl Checker {
                 Type::result(self.join(v1, v2)?, self.join(e1, e2)?)
             }
             (Type::Tuple(a), Type::Tuple(b)) if a.len() == b.len() => Type::Tuple(self.join_each(a, b)?),
+            // Two functions that take and give back the same are one function type.
+            (Type::Function(first), Type::Function(second)) => self.functions_joined(first, second)?,
+            (Type::Arrow(params, returns), Type::Function(key))
+            | (Type::Function(key), Type::Arrow(params, returns))
+                if self.function_fits(params, returns, key) =>
+            {
+                Type::Arrow(params.clone(), returns.clone())
+            }
             (Type::Generic(n1, a), Type::Generic(n2, b)) if n1 == n2 && a.len() == b.len() => {
                 Type::Generic(n1.clone(), self.join_each(a, b)?)
             }
             _ => return self.error_union(&a, &b),
         })
+    }
+
+    /// The function type two functions both are, as `(int) -> int` for two `def f(x: int) -> int`:
+    /// `None` when they take or give back something else, or when one has type parameters or a
+    /// `ref` parameter, which no function type says.
+    fn functions_joined(&mut self, first: &str, second: &str) -> Option<Type> {
+        let signature = self.signature(first)?;
+        if !signature.generics.is_empty() || signature.params.iter().any(|param| param.is_mut) {
+            return None;
+        }
+        let params: Vec<Type> = signature.params.iter().map(|param| self.settled(&param.ty)).collect();
+        let returns = self.settled(&signature.returns);
+        self.function_fits(&params, &returns, second).then(|| Type::Arrow(params, Box::new(returns)))
     }
 
     fn join_each(&mut self, a: &[Type], b: &[Type]) -> Option<Vec<Type>> {

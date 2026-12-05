@@ -1282,7 +1282,7 @@ fn every_way_out_of_a_with_block_runs_its_cleanup() -> std::io::Result<()> {
     std::fs::write(&program, include_str!("../fixtures/with_every_way_out.fen"))?;
     let (program, output) = (program.to_string_lossy().into_owned(), dir.join("ways"));
     let output = output.to_string_lossy().into_owned();
-    for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
+    for how in [&[][..], &["--release"][..]] {
         let args: Vec<&str> = ["build"]
             .into_iter()
             .chain(how.iter().copied())
@@ -1340,7 +1340,7 @@ def main(stdout: Stdout):
     std::fs::write(&program, source)?;
     let (program, output) = (program.to_string_lossy().into_owned(), dir.join("crash_cleanups"));
     let output = output.to_string_lossy().into_owned();
-    for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
+    for how in [&[][..], &["--release"][..]] {
         let args: Vec<&str> = ["build"]
             .into_iter()
             .chain(how.iter().copied())
@@ -1399,7 +1399,7 @@ def main(stdout: Stdout):
     std::fs::write(&program, source)?;
     let (program, output) = (program.to_string_lossy().into_owned(), dir.join("counted"));
     let output = output.to_string_lossy().into_owned();
-    for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
+    for how in [&[][..], &["--release"][..]] {
         let args: Vec<&str> = ["build"]
             .into_iter()
             .chain(how.iter().copied())
@@ -1444,7 +1444,7 @@ fn a_crash_runs_a_cleanup_with_a_question_mark_until_one_fails() -> std::io::Res
         ("12", "cleanup 12\nkept 12\n", Some("Refused(code=12)")),
         ("25", "cleanup 25\n", Some("Refused(code=25)")),
     ];
-    for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
+    for how in [&[][..], &["--release"][..]] {
         let args: Vec<&str> = ["build"]
             .into_iter()
             .chain(how.iter().copied())
@@ -1492,7 +1492,7 @@ fn a_crash_s_cleanup_ends_where_an_else_as_block_or_a_question_mark_from_fails()
         ("4", "cleanup 4\nkept 4\nother\nended 4\n", None),
         ("7", "cleanup 7\n", None),
     ];
-    for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
+    for how in [&[][..], &["--release"][..]] {
         let args: Vec<&str> = ["build"]
             .into_iter()
             .chain(how.iter().copied())
@@ -1550,7 +1550,7 @@ fn a_crash_runs_a_cleanup_as_its_written_whatever_is_in_it() -> std::io::Result<
         ("4", "cleanup 4\nsum 12\ncleanup done 4\n", None, block_failed),
         ("5", "cleanup 5\n", Some("Shut(why=\"2 over 1\")"), "Shut(why=\"2 over 1\")"),
     ];
-    for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
+    for how in [&[][..], &["--release"][..]] {
         let args: Vec<&str> = ["build"]
             .into_iter()
             .chain(how.iter().copied())
@@ -1693,9 +1693,9 @@ def twice(first: Door | Gate, second: Door | Gate) -> with str:
 
 def nested() -> str:
     mut seen = ""
-    with twice(Gate(width=1), Door(name="front")) as got:
+    with twice(Gate(width=1), second=Door(name="front")) as got:
         seen = got
-    with twice(Door(name="back"), Gate(width=2)) as got:
+    with twice(Door(name="back"), second=Gate(width=2)) as got:
         seen = seen + " | " + got
     return seen
 
@@ -2468,7 +2468,7 @@ def main(stdout: Stdout):
     std::fs::write(&program, source)?;
     let (program, output) = (program.to_string_lossy().into_owned(), dir.join("failing"));
     let output = output.to_string_lossy().into_owned();
-    for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
+    for how in [&[][..], &["--release"][..]] {
         let args: Vec<&str> = ["build"]
             .into_iter()
             .chain(how.iter().copied())
@@ -2724,7 +2724,7 @@ fn a_runtime_built_another_way_from_the_same_source_builds_another_program() -> 
         std::fs::copy(runtime, &library)?;
         let output = dir.join(name);
         let built = Command::new(&fennec_here)
-            .args(["build", "--llvm", &program.to_string_lossy(), "-o", &output.to_string_lossy()])
+            .args(["build", &program.to_string_lossy(), "-o", &output.to_string_lossy()])
             .env("FENNEC_HOME", &dir)
             .env_remove("FENNEC_THREADS_RUNTIME")
             .output_before(FENNEC_DEADLINE)?;
@@ -2814,6 +2814,47 @@ def main(stdout: Stdout) fails Nope:
         stdout.print(store.run("ab")?)
 "#,
         "lite 3 pg 8\n1 2 3\n2\n4\n6\n",
+    )
+}
+
+/// A union's method called on what's neither a name nor a field, as `shapes[1].area()` or
+/// `pick(True).area()`, works it out once and runs the method of the member it holds. Native
+/// code refused it, as each member's branch read it again.
+#[test]
+fn a_unions_method_runs_on_a_union_read_from_a_list_or_a_call() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    prints_in_both_builds(
+        "union_method_read_once",
+        r"struct Circle:
+    radius: float
+
+    def area(self) -> float:
+        return 3.0 * self.radius * self.radius
+
+struct Square:
+    side: float
+
+    def area(self) -> float:
+        return self.side * self.side
+
+type Shape = Circle | Square
+
+def pick(round: bool) -> Shape:
+    if round:
+        return Circle(radius=1.0)
+    return Square(side=2.0)
+
+def main(stdout: Stdout):
+    shapes: list[Shape] = [Circle(radius=1.0), Square(side=2.0)]
+    stdout.print(shapes[1].area(), shapes[0].area(), pick(True).area(), pick(False).area())
+    mut total = 0.0
+    for at in range(2):
+        total += shapes[at].area()
+    stdout.print(total)
+",
+        "4.0 3.0 3.0 4.0\n7.0\n",
     )
 }
 

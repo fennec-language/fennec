@@ -43,7 +43,8 @@ const OUTSIDE: &str = "is made outside the block of the `with` that lends it";
 /// A `with` takes a source, which lends something for a block. Given a plain value, as
 /// `with total as ref running: running += 10`, its name would only be a copy, so a change through
 /// it would change nothing: that's a compile error that shows a plain change and `ref` (#2817). A
-/// source that can fail, `launch(...)` with no `?`, still lends through its result.
+/// source that can fail, `launch(...)` with no `?`, still lends through its result, but not in a
+/// function whose failure has nowhere to go.
 #[test]
 fn a_with_takes_only_a_source() {
     let program = "
@@ -76,10 +77,28 @@ fn a_with_takes_only_a_source() {
             "to change `total`, change it where it is, as `total += 1`, or give it another name for several changes with `ref running = total`"
         ]
     );
+    // A task can crash. In a function whose failure has nowhere to go, one that says no `fails`
+    // and isn't `main`, a `with launch(...)` with no `?` is refused where it's written: it stopped
+    // the compiler, saying the function's own signature was wrong (first-hour pass 3).
     let launched = "from std.concurrent import Crashed\n\ndef work() -> int:\n    return 1\n\n\
-                    def main() fails Crashed:\n    with launch(() => work()) as task:\n        \
-                    pass\n";
+                    def main() fails Crashed:\n    with launch(() => work()) as task:\n        pass\n";
     assert_eq!(problems(launched), Vec::<String>::new());
+    let helper = |fails: &str, written: &str| {
+        format!(
+            "from std.concurrent import Crashed\n\ndef work() -> int:\n    return 1\n\n\
+             def watched(){fails}:\n    with {written}:\n        pass\n\ndef main() fails Crashed:\n    watched(){}\n",
+            if fails.is_empty() { "" } else { "?" }
+        )
+    };
+    assert_eq!(
+        problems(&helper("", "launch(() => work())")),
+        ["a task can crash, and its failure passes up only with `?` @ launch(() => work())"]
+    );
+    assert_eq!(
+        crate::helps(&helper("", "launch(() => work())")),
+        ["add `?`, as `with launch(...)?:`, and say `fails Crashed` on `watched`"]
+    );
+    assert_eq!(problems(&helper(" fails Crashed", "launch(() => work())?")), Vec::<String>::new());
 }
 
 /// What's said names a type with the article it's said with: `Unit` starts with "you", so it's

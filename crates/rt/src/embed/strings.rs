@@ -867,6 +867,30 @@ pub extern "C" fn strip(address: i64, which: i64) -> i64 {
     })
 }
 
+/// `strip(chars)` (0), `lstrip(chars)` (1) or `rstrip(chars)` (2): the text with any of the
+/// characters in `chars` taken off its ends, as Python's. A string with nothing to take off is
+/// shared.
+pub extern "C" fn strip_chars(address: i64, chars: i64, which: i64) -> i64 {
+    super::made_with("fennec_str_strip_chars", |state| {
+        read_two(state, (address, chars), |state, whole, chars| {
+            let taken = |c: char| chars.contains(c);
+            let part = match which {
+                1 => whole.trim_start_matches(taken),
+                2 => whole.trim_end_matches(taken),
+                _ => whole.trim_matches(taken),
+            };
+            if part.len() == whole.len()
+                && let Ok(at) = u64::try_from(address)
+            {
+                retain(state, at);
+                return address;
+            }
+            text_address(state, part)
+        })
+        .unwrap_or(0)
+    })
+}
+
 /// Whether a byte is a whitespace character, as `char::is_whitespace` says of ASCII.
 fn is_ascii_space(byte: u8) -> bool {
     byte == b' ' || (0x09..=0x0d).contains(&byte)
@@ -1844,7 +1868,7 @@ mod split_tests {
             let empty = with(|state| heap::text_address(state, ""));
             assert_eq!(split(slash, empty, 0, 0), 0);
             let (_, failure, _) = finish();
-            assert!(failure.is_some_and(|failure| failure.message.contains("wrong arguments")));
+            assert!(failure.is_some_and(|failure| failure.message == "can't split by an empty string"));
         }
     }
 }

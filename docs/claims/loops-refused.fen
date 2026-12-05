@@ -1,0 +1,31 @@
+# What the loops refuse as they're read: `for i, ref x in enumerate(xs)` where `xs` has no
+# positions, a `for ref` straight over a dict or a set, `ref` over a generator, and `pair`, which
+# isn't there: `xs.swap(i, j)` is.
+def numbered(stdout: Stdout):
+    for at, ref word in enumerate(word for word in ["x", "y"]):
+        # error: `for ref` changes each item, so loop over something held in a mut name
+        stdout.print(at, word)
+
+def straight(ref stock: dict[str, int], ref seen: set[int]):
+    for ref count in stock:
+        # error: `for ref` can't go over a dict: its keys are what find its values
+        count += 1
+    for ref item in seen:
+        # error: `for ref` can't go over a set: its items are what it holds them by
+        item += 1
+
+def made(stdout: Stdout):
+    for ref n in (n for n in [1, 2]):
+        # error: `for ref` changes each item, so loop over something held in a mut name
+        stdout.print(n)
+
+def main(stdout: Stdout):
+    mut stock = {"bolt": 1}
+    mut seen = {1}
+    mut numbers = [1, 2, 3]
+    numbered(stdout)
+    straight(ref stock, ref seen)
+    made(stdout)
+    numbers.pair(0, 1)
+    # error: a list has no method `pair`
+    stdout.print(numbers)

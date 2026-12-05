@@ -23,9 +23,15 @@ def slow_screen(
         if score == last: return
 
 def main(stdout: Stdout) fails Closed | Crashed:
-    with channel[int](size=4, to=.Every) as scores, channel[bool](size=1) as listening, channel[
-        bool
-    ](size=1, to=.Every) as go:
+    with channel[int](
+        size=4,
+        to=.Every,
+    ) as scores, channel[bool](
+        size=1,
+    ) as listening, channel[bool](
+        size=1,
+        to=.Every,
+    ) as go:
         waiting = go.inbox()
         with launch(
             () => slow_screen(scores, listening.sender(), waiting, last=10, stdout=stdout)?,

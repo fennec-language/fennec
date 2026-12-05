@@ -22,8 +22,7 @@ def no_double_underscores(tokens: list[Token]) fails Diagnostic:
     for token in tokens:
         match token.tok:
             case .Name(name):
-                if is_python_dunder(name):
-                    fail python_dunder(name, token.span)
+                if is_python_dunder(name): fail python_dunder(name, token.span)
                 if "__" in name:
                     mut one = name
                     while "__" in one:
@@ -71,11 +70,9 @@ def python_decorator(name: str) -> str?:
 ## Whether `name` is one of Python's special names, as `__init__` or `__name__`: two underscores,
 ## a word, and two more.
 def is_python_dunder(name: str) -> bool:
-    if len(name) <= 4 or not name.startswith("__") or not name.endswith("__"):
-        return False
+    if len(name) <= 4 or not name.startswith("__") or not name.endswith("__"): return False
     for character in name[2:len(name) - 2]:
-        if character not in "abcdefghijklmnopqrstuvwxyz0123456789":
-            return False
+        if character not in "abcdefghijklmnopqrstuvwxyz0123456789": return False
     return True
 
 ## What a Python special name is written as in Fennec. There's no fix: `_init_`, the name with
@@ -109,8 +106,7 @@ def dunder_operator(word: str) -> str?:
     words = ["add", "sub", "mul", "truediv", "floordiv", "mod", "eq", "lt"]
     operators = ["+", "-", "*", "/", "//", "%", "==", "<"]
     for at, each in enumerate(words):
-        if each == word:
-            return operators[at]
+        if each == word: return operators[at]
     return None
 
 ## What's inside an f-string's or a template's braces, held to the same rule.
@@ -457,7 +453,11 @@ struct Parser:
             name = self.name("an annotation's name")?
             decorator = python_decorator(name)
             if decorator is not None:
-                fail Diagnostic(message=f"Fennec doesn't have `@{name}`", span=start.to(self.prev_span()), help=decorator)
+                fail Diagnostic(
+                    message=f"Fennec doesn't have `@{name}`",
+                    span=start.to(self.prev_span()),
+                    help=decorator,
+                )
             mut args = []
             if self.eat_punct("("):
                 args = self.call_args()?
@@ -720,7 +720,11 @@ struct Parser:
             match self.peek_at(1):
                 case .Name(name):
                     star = "**" if self.peek() == .Punct("**") else "*"
-                    fail python_star_param(star, name=name, span=start.to(self.tokens[self.pos + 1].span))
+                    fail python_star_param(
+                        star,
+                        name=name,
+                        span=start.to(self.tokens[self.pos + 1].span),
+                    )
                 case _:
                     pass
         is_mut = self.eat_ref("a parameter")

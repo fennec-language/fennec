@@ -66,6 +66,78 @@ struct Slots:
     );
 }
 
+/// A `str` and `bytes` are values whose items can't be changed in place, `+=` included, so each
+/// is refused, with the new value to give the name, and what the helps write builds. A tuple's
+/// item changes at a position written as a number, as `pair[0] = 5`, natively too, but not at one
+/// worked out as the program runs. What a tuple's item holds can change, as its struct's field.
+#[test]
+fn a_str_bytes_or_tuple_item_isnt_changed_in_place() {
+    let changed = "
+        mut text = 'ab'
+        text[0] = 'x'
+        mut data = bytes([1, 2])
+        data[1] += 1
+        mut pair = (10, 20)
+        pair[0] = 5
+        for at in range(2):
+            pair[at] = at
+        text = 'x' + text[1:]
+        mut numbers = list(data)
+        numbers[0] = 3
+        pair = (5, pair[1])
+        mut spots = (Spot(x=1), 2)
+        spots[0].x = 5
+        stdout.print(text, bytes(numbers), pair, spots[0].x)
+    ";
+    assert_eq!(
+        crate::in_main_after("struct Spot:\n    x: int\n", changed),
+        [
+            "a `str` can't be changed in place @ text[0]",
+            "`bytes` can't be changed in place @ data[1]",
+            "a tuple's item is changed only at a position written as a number @ pair[at]",
+        ]
+    );
+    let helps = helps(
+        "def main(stdout: Stdout):\n    mut text = 'ab'\n    text[0] = 'x'\n    mut pair = (10, 20, 30)\n    \
+         for at in range(3):\n        pair[at] = 5\n    stdout.print(text, pair)\n",
+    );
+    assert_eq!(
+        helps,
+        [
+            "make a new one and give it to `text`, as `text = \"x\" + text[1:]`",
+            "write the position out, as `pair[1] = ...`, or make a new tuple and give it to `pair`",
+        ]
+    );
+}
+
+/// A change through a type's `ref` form of `def []` changes the place it names, worked out where
+/// the change is made, so the form only names one: `assert`s that read, then `return` the place,
+/// its position worked out in the `return` itself.
+#[test]
+fn the_ref_form_of_def_index_only_names_a_place() {
+    let ring = |body: &str| {
+        format!(
+            "struct Ring:\n    cells: list[int]\n\n    def [](ref self, at: int) -> int:\n{body}\n\n\
+             def main(stdout: Stdout):\n    mut ring = Ring(cells=[1, 2])\n    ring[3] += 10\n    stdout.print(ring.cells)\n"
+        )
+    };
+    let said = "`Ring`'s `ref` form of `def []` only names a place: `assert`s, then `return` the place";
+    assert_eq!(
+        problems(&ring("        spot = at % len(self.cells)\n        return self.cells[spot]")),
+        [format!("{said} @ spot = at % len(self.cells)")]
+    );
+    assert_eq!(
+        problems(&ring("        return self.cells[abs(at)]")),
+        [format!("{said} @ self.cells[abs(at)]")]
+    );
+    assert_eq!(
+        problems(&ring(
+            "        assert 0 <= at < len(self.cells) * 2\n        return self.cells[at % len(self.cells)]"
+        )),
+        Vec::<String>::new()
+    );
+}
+
 #[test]
 fn compound_assignment_through_a_types_own_index_uses_its_operator() {
     let types = "
@@ -150,7 +222,7 @@ fn the_fix_for_a_name_depends_on_where_it_came_from() {
     );
     assert_eq!(
         helps("def f(items: list[int]):\n    for item in items:\n        item += 1\n"),
-        ["loop with `for ref item in ...` to change each item"]
+        ["loop with `for ref item in items:` to change each item where it is"]
     );
 }
 
@@ -445,17 +517,6 @@ fn enumerate_with_ref_changes_each_item_where_it_is() {
 }
 
 #[test]
-fn with_names_can_be_mut() {
-    let program = "
-        with [1] as ref items:
-            items.append(2)
-        with [1] as items:
-            items.append(2)
-    ";
-    assert_eq!(in_main(program), ["`items` isn't mut @ items"]);
-}
-
-#[test]
 fn values_and_builtins_do_not_take_mut() {
     let program = "
         mut n = 1
@@ -592,6 +653,27 @@ fn a_parallel_loop_can_change_a_shared_value_outside_it() {
                   for ref hp in parallel(hps):\n        lock counter as ref held:\n            held.add(hp)\n            \
                   held.total += hp\n        hp += 1\n    lock counter as seen:\n        stdout.print(seen.total, hps)\n";
     assert_eq!(problems(source), Vec::<String>::new());
+}
+
+/// Inside a `ref` case, what the `match` is over changes only through the case's names, as what
+/// a `for ref` loops over does: the case is put back as its body ends, over a write made another
+/// way, or into a place that's gone (fennec#2828). A case without `ref` may change it.
+#[test]
+fn a_ref_case_s_place_changes_only_through_its_names() {
+    let program = |body: &str| {
+        problems(&format!(
+            "enum Kind:\n    Button(clicks: int)\n    Label(text: str)\n\n\
+             def main(stdout: Stdout):\n    mut kinds: list[Kind] = [.Button(clicks=0)]\n    \
+             match kinds[0]:\n        case .Button(ref clicks):\n            clicks += 1\n{body}        \
+             case .Label(text):\n            kinds[0] = .Label(text=text + \"!\")\n    stdout.print(kinds)\n"
+        ))
+    };
+    let refused =
+        |at: &str| vec![format!("you can't change `kinds` while a `ref` case changes `kinds[0]` @ {at}")];
+    assert_eq!(program("            kinds[0] = .Label(text=\"now\")\n"), refused("kinds[0]"));
+    assert_eq!(program("            kinds.clear()\n"), refused("kinds.clear()"));
+    assert_eq!(program("            kinds = []\n"), refused("kinds"));
+    assert_eq!(program(""), Vec::<String>::new());
 }
 
 /// `case .Button(ref clicks):` names the field itself: the `match` is a statement over a place

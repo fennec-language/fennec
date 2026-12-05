@@ -1,7 +1,7 @@
 error: this is the result of something that can fail
  --> examples/errors/index_a_result.fen:9:18
   |
-9 |     stdout.print(first([1, 2])[0])
-  |                  ^^^^^^^^^^^^^^^^
+9 |     stdout.print(first([[1, 2]])[0])
+  |                  ^^^^^^^^^^^^^^^^^^
   |
-  = help: handle the failure where it's made: `x = f()?` passes it up, `x = f() except Missing(): 0` gives a value instead, and `x = f() except why:` handles it in a block
+  = help: handle the failure where it's made, on a line of its own: pass it up with `?`, or handle it with `except why:` and a block that uses `why`

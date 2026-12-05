@@ -107,6 +107,11 @@ const MOST_OUTPUT: usize = 64 << 20;
 /// The most items a list, string or other collection may hold.
 pub(crate) const MOST_ITEMS: usize = 20_000_000;
 
+/// The most bytes of text the oracle may hold at once, alive in its values: a gigabyte, a quarter
+/// of what `compare` lets a compiled program hold. A program that holds more, as one made to run
+/// out of memory does, is past the oracle's budget, rather than taking the machine's memory.
+const MOST_TEXT: usize = 1 << 30;
+
 /// How a statement or expression ended, other than with a value.
 #[derive(Debug)]
 pub(crate) enum Flow {
@@ -372,6 +377,10 @@ pub(crate) struct Interp {
     /// The failures `except name:` blocks running name, innermost last, with the frame each runs
     /// in: a new failure raised in one carries that one's words as a note.
     pub(crate) excepts: Vec<(usize, &'static str, Value)>,
+    /// Where the last `return` ran was written: its value, or the statement when it gives none.
+    /// An item lent to a `for ref` turn that a `return` leaves comes back there, so a `where` rule
+    /// it breaks is said there, as compiled code says it.
+    returned_at: Span,
     /// The local `Buffer` a `reserve(n)` was just called on, by its frame and name, and the room
     /// it promised: `n` more than it held. Any write anywhere forgets it, so it holds only until
     /// the buffer, or anything else, changes.
@@ -410,6 +419,7 @@ impl Interp {
             rounds_as: Vec::new(),
             handing: Vec::new(),
             excepts: Vec::new(),
+            returned_at: Span::default(),
             reserved: None,
         }
     }
@@ -466,6 +476,9 @@ impl Interp {
         if self.shared.steps.fetch_add(steps, Ordering::Relaxed) > self.shared.most_steps {
             return past_budget("ran too long");
         }
+        if crate::value::live_text() > MOST_TEXT {
+            return past_budget("held too much: more than a gigabyte of text");
+        }
         Ok(())
     }
 
@@ -514,15 +527,16 @@ impl Interp {
     }
 
     /// What letting go of a generator partway came to: a stop with compiled code's words where its
-    /// cleanup failed.
-    pub(crate) fn came_of_letting_go(&mut self, came: Option<stream::LetGo>, span: Span) -> Run<()> {
+    /// cleanup failed, naming where the generator function is written, as compiled code's free
+    /// does.
+    pub(crate) fn came_of_letting_go(&mut self, came: Option<stream::LetGo>) -> Run<()> {
         match came {
             None | Some(stream::LetGo::Ended) => Ok(()),
-            Some(stream::LetGo::Failed(error)) => {
+            Some(stream::LetGo::Failed(error, written_at)) => {
                 let shown = self.display(&error)?;
                 crash(
                     format!("a generator's cleanup failed as it was let go by its last owner: {shown}"),
-                    span,
+                    written_at,
                 )
             }
             Some(stream::LetGo::Refused(why)) => unsupported(why),
@@ -625,7 +639,7 @@ impl Interp {
             Some((_, Binding::Value(held))) => {
                 let before = std::mem::replace(held, value);
                 let came = stream::letting_go(|| drop(before));
-                self.came_of_letting_go(came, span)
+                self.came_of_letting_go(came)
             }
             Some((_, Binding::Ref(place))) => {
                 let place = place.clone();
@@ -921,12 +935,13 @@ impl Interp {
                 }
             }
             StmtKind::Return(value) => {
-                let value = match value {
-                    Some(value) => {
-                        let given = self.eval(value)?;
-                        self.returned(given, value.span)
-                    }
-                    None => Value::Unit,
+                let value = if let Some(value) = value {
+                    let given = self.eval(value)?;
+                    self.returned_at = value.span;
+                    self.returned(given, value.span)
+                } else {
+                    self.returned_at = stmt.span;
+                    Value::Unit
                 };
                 Err(Flow::Return(value))
             }
@@ -1282,8 +1297,9 @@ impl Interp {
             (Value::Instance(_), Some(ty)) if !keyed => self.own_positions(&place, ty, iter.span)?,
             (Value::List(items), _) if !keyed => (0..items.len()).map(|at| Value::Int(as_int(at))).collect(),
             (Value::Dict(pairs), _) if keyed => pairs.into_iter().map(|(key, _)| key).collect(),
-            // A `Table`'s items are reached by their `Id`s, in slot order.
-            (Value::Table(table), _) if !keyed => table.live().map(|(id, _)| Value::Id(id)).collect(),
+            // A `Table`'s items are reached by their `Id`s, in slot order, and `items()` gives
+            // each `Id` too.
+            (Value::Table(table), _) => table.live().map(|(id, _)| Value::Id(id)).collect(),
             (other, _) => return unsupported(format!("`for ref` over a {}", other.kind())),
         };
         let item_name = names.last().map_or("_", String::as_str);
@@ -1330,7 +1346,8 @@ impl Interp {
             let came_back =
                 matches!(ran, Ok(()) | Err(Flow::Continue | Flow::Break | Flow::Return(_) | Flow::Fail(..)));
             if own.is_none() && lent_here && came_back {
-                self.rules_along(&place.then(Step::At(position)), span)?;
+                let at = if matches!(ran, Err(Flow::Return(_))) { self.returned_at } else { span };
+                self.rules_along(&place.then(Step::At(position)), at)?;
             }
             match ran {
                 Ok(()) | Err(Flow::Continue) => {}

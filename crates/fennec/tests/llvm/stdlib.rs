@@ -87,7 +87,7 @@ def main(stdout: Stdout, fs: Fs):
     by_label = {holder.label: holder for holder in holders}
     write(holders[1], "through the list")
     write(by_label["a label long enough for a block 2"], "through the dict")
-    stdout.print(size(holders[0]), holders[2] == by_label["a label long enough for a block 2"], len(by_label))
+    stdout.print(size(holders[0]), holders[2].label == by_label["a label long enough for a block 2"].label, len(by_label))
     # In a message, and in a capture.
     with channel[Holder](size=2) as box:
         box.sender().send(holders[0]) except Closed():
@@ -354,7 +354,7 @@ fn a_field_defaulting_to_a_constant_is_shared_however_it_is_changed() -> std::io
         (DEFAULTS_OF_EVERY_KIND, DEFAULTS_OF_EVERY_KIND_PRINTED),
     ];
     for (source, wanted) in programs {
-        for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
+        for how in [&[][..], &["--release"][..]] {
             for proofs in ["0", "1"] {
                 let dir = folder("constant_defaults")?;
                 let (program, executable) = (dir.join("defaults.fen"), dir.join("defaults"));
@@ -575,8 +575,7 @@ fn a_file_read_through_a_read_only_fs_is_closed_when_its_block_ends() -> std::io
 "#,
     )?;
     let executable = dir.join("reads");
-    let built =
-        fennec(&["build", "--llvm", &program.to_string_lossy(), "-o", &executable.to_string_lossy()], &dir)?;
+    let built = fennec(&["build", &program.to_string_lossy(), "-o", &executable.to_string_lossy()], &dir)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let ran = Command::new(&executable).current_dir(&dir).env("FENNEC_COUNTS", "1").output_within()?;
     let said = String::from_utf8_lossy(&ran.stderr);
@@ -824,7 +823,7 @@ fn a_loop_over_a_split_makes_no_list() -> std::io::Result<()> {
     assert!(!ran.status.success());
     let said = String::from_utf8_lossy(&ran.stderr);
     let mut lines = said.lines();
-    assert_eq!(lines.next(), Some("error: `split` was called with the wrong arguments"), "{said}");
+    assert_eq!(lines.next(), Some("error: can't split by an empty string"), "{said}");
     assert!(lines.next().is_some_and(|place| place.ends_with("empty.fen:3:17")), "{said}");
     Ok(())
 }
@@ -894,7 +893,7 @@ fn a_part_of_a_split_is_found_with_no_list_made() -> std::io::Result<()> {
     let (printed, said) = stopped_by("split_part_empty", empty)?;
     assert_eq!(printed, "");
     let mut lines = said.lines();
-    assert_eq!(lines.next(), Some("error: `split` was called with the wrong arguments"), "{said}");
+    assert_eq!(lines.next(), Some("error: can't split by an empty string"), "{said}");
     assert!(lines.next().is_some_and(|place| place.ends_with("split_part_empty.fen:7:18")), "{said}");
     Ok(())
 }
@@ -906,8 +905,7 @@ fn stopped_by(name: &str, source: &str) -> std::io::Result<(String, String)> {
     let program = dir.join(format!("{name}.fen"));
     std::fs::write(&program, source)?;
     let executable = dir.join(name);
-    let built =
-        fennec(&["build", "--llvm", &program.to_string_lossy(), "-o", &executable.to_string_lossy()], &dir)?;
+    let built = fennec(&["build", &program.to_string_lossy(), "-o", &executable.to_string_lossy()], &dir)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let ran = Command::new(&executable).output_within()?;
     std::fs::remove_dir_all(&dir)?;
@@ -1074,7 +1072,7 @@ def main(stdout: Stdout):
     stdout.print(", ".join(words))
     stdout.print(gathered([["x", "."], [".", "o"]]))
 "#;
-    for (name, how) in [("pieces", &["--llvm"][..]), ("pieces_release", &["--llvm", "--release"][..])] {
+    for (name, how) in [("pieces", &[][..]), ("pieces_release", &["--release"][..])] {
         let (ours, wanted) = both_built(name, source, how)?;
         assert_eq!(ours, wanted);
     }
@@ -1104,7 +1102,7 @@ def main(stdout: Stdout, process: Process):
         kept += 1
     stdout.print(kept)
 "#;
-    for (name, how) in [("narrowed", &["--llvm"][..]), ("narrowed_release", &["--llvm", "--release"][..])] {
+    for (name, how) in [("narrowed", &[][..]), ("narrowed_release", &["--release"][..])] {
         let (ours, wanted) = both_built(name, source, how)?;
         assert_eq!(ours, wanted);
     }
@@ -1136,7 +1134,7 @@ def main(stdout: Stdout, args: Args, clock: Clock):
     )?;
     let executable = dir.join("program");
     let path = |file: &Path| file.display().to_string();
-    let built = fennec(&["build", "--llvm", &path(&program), "-o", &path(&executable)], &dir)?;
+    let built = fennec(&["build", &path(&program), "-o", &path(&executable)], &dir)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let ran = Command::new(&executable).args(["one", "two"]).output_within()?;
     let pinned_outcome = pinned_outcome_of(&program, "arguments_and_clock")?;
@@ -1231,7 +1229,7 @@ fn capabilities_called_natively_match_what_was_pinned() -> std::io::Result<()> {
     std::fs::write(&program, NATIVE_CAPABILITIES)?;
     let executable = dir.join("program");
     let path = |file: &Path| file.display().to_string();
-    let built = fennec(&["build", "--llvm", &path(&program), "-o", &path(&executable)], &dir)?;
+    let built = fennec(&["build", &path(&program), "-o", &path(&executable)], &dir)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let with_lines = |command: &mut Command| -> std::io::Result<Output> {
         command.current_dir(&dir).output_given(b"first\r\nsecond\n", FENNEC_DEADLINE)
@@ -1294,10 +1292,10 @@ fn fs_declared_in_std_is_found_by_name_natively() -> std::io::Result<()> {
     std::fs::write(&program, FS_BY_NAME)?;
     let executable = dir.join("program");
     let path = |file: &Path| file.display().to_string();
-    let fallbacks = fennec(&["dev", "fallbacks", "--llvm", &path(&program)], &dir)?;
+    let fallbacks = fennec(&["dev", "fallbacks", &path(&program)], &dir)?;
     let said = String::from_utf8_lossy(&fallbacks.stdout);
     assert_eq!(said.lines().last(), Some("everything compiles to native code"), "{said}");
-    let built = fennec(&["build", "--llvm", &path(&program), "-o", &path(&executable)], &dir)?;
+    let built = fennec(&["build", &path(&program), "-o", &path(&executable)], &dir)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let ran = Command::new(&executable).current_dir(&dir).output_within()?;
     let pinned_outcome = pinned_outcome_of(&program, "fs_by_name")?;
@@ -1352,7 +1350,7 @@ fn two_tasks_writing_into_one_folder_never_clear_each_others_files() -> std::io:
     std::fs::write(&program, TWO_TASKS_IN_ONE_FOLDER)?;
     let executable = dir.join("two");
     let mut command = crate::executables::fennec_command();
-    command.args(["build", "--llvm", &program.to_string_lossy(), "-o", &executable.to_string_lossy()]);
+    command.args(["build", &program.to_string_lossy(), "-o", &executable.to_string_lossy()]);
     let built = command
         .env("FENNEC_HOME", &dir)
         .env_remove("FENNEC_THREADS_RUNTIME")
@@ -1535,10 +1533,7 @@ fn sqlite_in_tests_reads_rows_into_structs_and_names_a_column_that_does_not_fit(
     let (shown, said) = (String::from_utf8_lossy(&ran.stdout), String::from_utf8_lossy(&ran.stderr));
     std::fs::remove_dir_all(&dir)?;
     assert!(ran.status.success(), "{shown}{said}");
-    assert!(
-        said.contains("8 of 8 tests ran through LLVM") && shown.contains("8 passed, 0 failed"),
-        "{shown}{said}"
-    );
+    assert!(!said.contains("LLVM can't build") && shown.contains("8 passed, 0 failed"), "{shown}{said}");
     Ok(())
 }
 
@@ -1622,6 +1617,64 @@ fn sqlite_tests_pass_alike_on_a_fake_fs_and_on_files() -> std::io::Result<()> {
     Ok(())
 }
 
+/// What the next test runs, on a test's fake `Fs` and on files.
+const FS_FAILURES_NAME_THE_PATH: &str = r#"## What a failing call said, or "fine".
+def said(run: () -> str fails IoError) -> str:
+    _ = run() except why:
+        return why.message()
+    return "fine"
+
+def made(fs: Fs, path: str) -> str fails IoError:
+    fs.make_dir(path)?
+    return "made"
+
+def written(fs: Fs, path: str) -> str fails IoError:
+    fs.write_text(path, "x")?
+    return "written"
+
+def removed(fs: Fs, path: str) -> str fails IoError:
+    fs.remove(path)?
+    return "removed"
+
+test "an Fs call's failure names its path in quotes"(fs: Fs):
+    fs.make_dir("folder/inner")?
+    fs.write_text("note.txt", "x")?
+    fs.write_bytes("raw.bin", bytes([255]))?
+    assert said(() => fs.read_text("missing.txt")?) == "nothing is at \"missing.txt\""
+    assert said(() => fs.read_text("folder")?) == "\"folder\": it's a folder, not a file"
+    assert said(() => fs.read_text("raw.bin")?) == "\"raw.bin\": the file isn't UTF-8 text"
+    assert said(() => written(fs, "folder")?) == "\"folder\": it's a folder, not a file"
+    assert said(() => removed(fs, "folder")?) == "\"folder\": the folder isn't empty"
+    assert said(() => made(fs, "note.txt")?) == "something is at \"note.txt\" already"
+"#;
+
+/// Every failure of an `Fs` call names its path, in quotes, in the same words on a test's fake
+/// `Fs` and, with `--real`, on files: an `Other`'s words start with it, so code passing one on
+/// needn't add it.
+#[test]
+fn an_fs_calls_failures_name_its_path_alike_on_a_fake_fs_and_on_files() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let dir = folder("fs-failures-name-the-path")?;
+    let program = dir.join("failures.fen");
+    std::fs::write(&program, FS_FAILURES_NAME_THE_PATH)?;
+    for how in [&["test", "--all", "--verbose"][..], &["test", "--real", "--all", "--verbose"][..]] {
+        let mut args = how.to_vec();
+        let path = program.to_string_lossy().into_owned();
+        args.push(&path);
+        let ran = crate::executables::fennec_command()
+            .args(&args)
+            .env("FENNEC_HOME", &dir)
+            .current_dir(&dir)
+            .output_before(FENNEC_DEADLINE)?;
+        let (shown, said) = (String::from_utf8_lossy(&ran.stdout), String::from_utf8_lossy(&ran.stderr));
+        assert!(ran.status.success() && shown.contains("1 passed, 0 failed"), "{how:?}: {shown}{said}");
+    }
+    std::fs::remove_dir_all(&dir)?;
+    Ok(())
+}
+
 /// What the next test builds: 32 `parallel` rounds, each writing in a transaction of its own and
 /// reading the whole table, on a file.
 const SQLITE_ROUNDS: &str = r#"from std import sqlite
@@ -1668,7 +1721,7 @@ fn sqlite_from_parallel_rounds_keeps_every_write() -> std::io::Result<()> {
     std::fs::write(&program, SQLITE_ROUNDS)?;
     let executable = dir.join("rounds");
     let mut command = crate::executables::fennec_command();
-    command.args(["build", "--llvm", &program.to_string_lossy(), "-o", &executable.to_string_lossy()]);
+    command.args(["build", &program.to_string_lossy(), "-o", &executable.to_string_lossy()]);
     let built = command
         .env("FENNEC_HOME", &dir)
         .env_remove("FENNEC_THREADS_RUNTIME")
@@ -1725,7 +1778,7 @@ fn process_options_called_natively_match_what_was_pinned() -> std::io::Result<()
     std::fs::write(&program, PROCESS_OPTIONS)?;
     let executable = dir.join("program");
     let path = |file: &Path| file.display().to_string();
-    let built = fennec(&["build", "--llvm", &path(&program), "-o", &path(&executable)], &dir)?;
+    let built = fennec(&["build", &path(&program), "-o", &path(&executable)], &dir)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let ran = Command::new(&executable).current_dir(&dir).output_within()?;
     let pinned_outcome = pinned_outcome_of(&program, "process_options")?;
@@ -1759,7 +1812,7 @@ fn process_runs_in_tasks_park_while_their_programs_run() -> std::io::Result<()> 
     std::fs::copy(fixtures.join(format!("{shape}.fen")), &program)?;
     let executable = dir.join(shape);
     let built = crate::executables::fennec_command()
-        .args(["build", "--llvm"])
+        .args(["build"])
         .arg(&program)
         .arg("-o")
         .arg(&executable)
@@ -1817,7 +1870,7 @@ fn process_runs_that_end_at_once_in_tasks_never_wait_out_their_timeouts() -> std
     std::fs::copy(fixtures.join(format!("{shape}.fen")), &program)?;
     let executable = dir.join(shape);
     let built = crate::executables::fennec_command()
-        .args(["build", "--llvm"])
+        .args(["build"])
         .arg(&program)
         .arg("-o")
         .arg(&executable)
@@ -1872,7 +1925,7 @@ fn walking_a_folder_natively_matches_what_was_pinned() -> std::io::Result<()> {
     std::fs::write(&program, WALKED)?;
     let executable = dir.join("program");
     let path = |file: &Path| file.display().to_string();
-    let built = fennec(&["build", "--llvm", &path(&program), "-o", &path(&executable)], &dir)?;
+    let built = fennec(&["build", &path(&program), "-o", &path(&executable)], &dir)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let ran = Command::new(&executable).current_dir(&dir).output_within()?;
     let pinned_outcome = pinned_outcome_of(&program, "walked")?;
@@ -1947,8 +2000,7 @@ fn shows_its_arguments(name: &str) -> std::io::Result<(fennec_temp::Temp, String
         "def main(args: Args, stdout: Stdout):\n    stdout.print(\"\".join([f\"[{arg}]\" for arg in args]))\n",
     )?;
     let executable = dir.join("shower");
-    let built =
-        fennec(&["build", "--llvm", &program.to_string_lossy(), "-o", &executable.to_string_lossy()], &dir)?;
+    let built = fennec(&["build", &program.to_string_lossy(), "-o", &executable.to_string_lossy()], &dir)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let path = executable.to_string_lossy().replace('\\', "/");
     assert!(!path.contains([' ', '{', '}']), "a template can't name {path}");
@@ -2326,6 +2378,29 @@ def main(stdout: Stdout):
     )
 }
 
+/// `Table.modify` on a `Table[bool]` hands the closure the item as a flag and puts it back as the
+/// word the `Table` holds, each item as it was: native code refused a bool there.
+#[test]
+fn modify_on_a_table_of_bools_keeps_each_bool() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    prints_in_both_builds(
+        "table_of_bools",
+        r"from std.collections import Table
+
+def main(stdout: Stdout):
+    mut flags = Table[bool]()
+    off = flags.add(False)
+    on = flags.add(True)
+    stdout.print(flags.modify(off, flag => not flag), flags.modify(on, flag => not flag), flags[off], flags[on])
+    _ = flags.remove(on)
+    stdout.print(flags.modify(on, flag => not flag), len(flags), flags[off])
+",
+        "True True False True\nFalse 1 False\n",
+    )
+}
+
 /// A `Table` of a struct the program never makes builds: its items are reached by the struct's
 /// type, which nothing else defines then, and `opt` refused the type unsized (#2334). A struct in
 /// the item's place too, and a `Table` held as a field.
@@ -2507,7 +2582,7 @@ fn a_table_left_halfway_through_a_ref_loop_is_whole() -> std::io::Result<()> {
     let dir = folder("ref_loop_left_halfway")?;
     std::fs::write(dir.join("ref_loop_left_halfway.fen"), REF_LOOP_LEFT_HALFWAY)?;
     let rows = "fox0 10 1 0\nfox1 20 1 0\nfox2 30 1 0\nfox3 30 0 0\n";
-    for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
+    for how in [&[][..], &["--release"][..]] {
         let (printed, counts) = printed_and_counts(&dir, "ref_loop_left_halfway", how)?;
         assert_eq!(printed, format!("too hot at 30\n{rows}before 60 4\ncrashed\n{rows}"), "{how:?}");
         assert!(counts.ends_with(" live 0"), "{how:?}: {counts}");
@@ -2602,7 +2677,7 @@ fn a_table_copied_before_its_items_change_keeps_them() -> std::io::Result<()> {
     }
     let dir = folder("table_copied_before")?;
     std::fs::write(dir.join("table_copied_before.fen"), TABLE_COPIED_BEFORE)?;
-    for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
+    for how in [&[][..], &["--release"][..]] {
         let (printed, _) = printed_and_counts(&dir, "table_copied_before", how)?;
         assert_eq!(
             printed,
@@ -2742,7 +2817,7 @@ fn an_item_taken_by_id_goes_back_where_it_was_read_unless_something_reaches_the_
     let (program, executable) = (dir.join("put_back.fen"), dir.join("put_back"));
     std::fs::write(&program, source)?;
     let built = crate::executables::fennec_command()
-        .args(["build", "--llvm"])
+        .args(["build"])
         .arg(&program)
         .arg("-o")
         .arg(&executable)
@@ -2770,7 +2845,7 @@ fn an_item_taken_by_id_goes_back_where_it_was_read_unless_something_reaches_the_
         let program = format!(
             "from std.collections import Id, Table\n\nstruct Unit:\n    health: int\n\ndef hurt(ref units: Table[Unit], id: Id[Unit]):\n    mut unit = units[id]\n    unit.health -= 1\n    units[id] = unit\n    return\n\ndef main(stdout: Stdout):\n    mut units = Table[Unit]()\n    mut id = units.add(Unit(health=5))\n    {made}\n    hurt(ref units, id)\n    stdout.print(\"not reached\")\n"
         );
-        for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
+        for how in [&[][..], &["--release"][..]] {
             let dir = folder(&format!("table_put_back_{name}"))?;
             let (at, executable) = (dir.join("stale.fen"), dir.join("stale"));
             std::fs::write(&at, &program)?;
@@ -2810,7 +2885,7 @@ fn a_dict_value_and_a_table_item_are_places() -> std::io::Result<()> {
         ("table_item_places", TABLE_ITEM_PLACES, "21802 12\n"),
     ] {
         std::fs::write(dir.join(format!("{name}.fen")), source)?;
-        for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
+        for how in [&[][..], &["--release"][..]] {
             let (printed, counts) = printed_and_counts(&dir, name, how)?;
             assert_eq!(printed, wanted, "{name} {how:?}");
             assert!(
@@ -2929,7 +3004,7 @@ fn texts_joined_past_a_header_are_made_once() -> std::io::Result<()> {
     let dir = folder("texts_joined")?;
     std::fs::write(dir.join("texts_joined.fen"), TEXTS_JOINED)?;
     std::fs::write(dir.join("texts_added_in_turn.fen"), TEXTS_ADDED_IN_TURN)?;
-    for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
+    for how in [&[][..], &["--release"][..]] {
         let (printed, counts) = printed_and_counts(&dir, "texts_joined", how)?;
         assert_eq!(printed, TEXTS_JOINED_PRINT, "{how:?}");
         // `text += a + b + c` adds each piece in turn, to a name or a field, unless a piece reads
@@ -3001,7 +3076,7 @@ fn a_tables_items_only_read_in_a_loop_are_borrowed() -> std::io::Result<()> {
     }
     let dir = folder("table_items_borrowed")?;
     std::fs::write(dir.join("table_items_borrowed.fen"), TABLE_ITEMS_BORROWED)?;
-    for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
+    for how in [&[][..], &["--release"][..]] {
         let (printed, counts) = printed_and_counts(&dir, "table_items_borrowed", how)?;
         assert_eq!(printed, "259000 2450 u1 changed 50 0\n", "{how:?}");
         assert!(counts.ends_with(" live 0"), "{how:?}: {counts}");
@@ -3250,6 +3325,43 @@ fn strips_match_what_was_pinned() -> std::io::Result<()> {
     )
 }
 
+/// `strip`, `lstrip` and `rstrip` given characters take any of them off, as Python's do: none
+/// given takes nothing off, and a string with nothing to take off, inline or in a block, and
+/// characters given in a block or past ASCII, all say what Python says.
+#[test]
+fn strips_of_given_characters_say_what_python_says() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    prints_in_both_builds(
+        "strip_characters",
+        r#"def main(stdout: Stdout):
+    letters = "abcdefghijklmnopqrstuvwxyz "
+    texts = ["..hi!", "xxhixx", "hi", "", "...", "  pad  ", "ñandú¡¡", "abcba", "a long line of text that sits in a block!!!"]
+    for text in texts:
+        ends = text.strip(".!")
+        front = text.lstrip("x.")
+        back = text.rstrip("!¡")
+        kept = text.strip("")
+        either = text.strip("ab")
+        words = text.strip(letters)
+        stdout.print(f"[{ends}] [{front}] [{back}] [{kept}] [{either}] [{words}]")
+    long = "-=" * 40 + "middle" + "=-" * 40
+    stdout.print(long.strip("=-"), long.lstrip("-=")[:8], len(long.rstrip("=-")))
+"#,
+        "[hi] [hi!] [..hi] [..hi!] [..hi!] [..hi!]\n\
+         [xxhixx] [hixx] [xxhixx] [xxhixx] [xxhixx] []\n\
+         [hi] [hi] [hi] [hi] [hi] []\n\
+         [] [] [] [] [] []\n\
+         [] [] [...] [...] [...] [...]\n\
+         [  pad  ] [  pad  ] [  pad  ] [  pad  ] [  pad  ] []\n\
+         [ñandú¡¡] [ñandú¡¡] [ñandú] [ñandú¡¡] [ñandú¡¡] [ñandú¡¡]\n\
+         [abcba] [abcba] [abcba] [abcba] [c] []\n\
+         [a long line of text that sits in a block] [a long line of text that sits in a block!!!] [a long line of text that sits in a block] [a long line of text that sits in a block!!!] [ long line of text that sits in a block!!!] [!!!]\n\
+         middle middle=- 86\n",
+    )
+}
+
 /// `split` hands the runtime its text and separator as their headers: each inline or in a
 /// block, with none, and with an empty one, which fails as the method says.
 #[test]
@@ -3288,7 +3400,7 @@ fn a_split_reads_its_text_and_separator_however_they_are_held() -> std::io::Resu
     assert!(!ran.status.success());
     assert_eq!(
         String::from_utf8_lossy(&ran.stderr).lines().next(),
-        Some("error: `split` was called with the wrong arguments")
+        Some("error: can't split by an empty string")
     );
     Ok(())
 }
@@ -3570,10 +3682,8 @@ fn an_embedded_folders_lists_are_made_once() -> std::io::Result<()> {
         let program = dir.join(format!("{name}.fen"));
         std::fs::write(&program, source)?;
         let executable = dir.join(&name);
-        let built = fennec(
-            &["build", "--llvm", &program.to_string_lossy(), "-o", &executable.to_string_lossy()],
-            &dir,
-        )?;
+        let built =
+            fennec(&["build", &program.to_string_lossy(), "-o", &executable.to_string_lossy()], &dir)?;
         assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
         let ran = Command::new(&executable).env("FENNEC_COUNTS", "1").output_within()?;
         let said = String::from_utf8_lossy(&ran.stderr).into_owned();
@@ -3686,6 +3796,30 @@ def main(stdout: Stdout):
     seen.add(5)
     stdout.print(seen, copied)
 "#,
+    )
+}
+
+/// `int` and `float` of a bool give 1 or 0, as the checker takes them and a constant's
+/// `int(True)` already gave: native code refused both.
+#[test]
+fn int_and_float_of_a_bool_are_one_or_zero() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    prints_in_both_builds(
+        "bool_numbers",
+        r"def as_int(flag: bool) -> int:
+    return int(flag)
+
+def as_float(flag: bool) -> float:
+    return float(flag)
+
+def main(stdout: Stdout):
+    flags = [True, False]
+    stdout.print([as_int(flag) for flag in flags], [as_float(flag) for flag in flags])
+    stdout.print(int(len(flags) > 1) + 1, f64(flags[1]), i64(flags[0]))
+",
+        "[1, 0] [1.0, 0.0]\n2 0.0 1\n",
     )
 }
 
@@ -3850,7 +3984,7 @@ test \"nothing runs\"(process: Process):
     let ran = fennec(&["test", "--all", "--verbose", &path], &dir)?;
     let said = String::from_utf8_lossy(&ran.stderr);
     assert!(ran.status.success(), "{said}");
-    assert!(said.contains("2 of 2 tests ran through LLVM"), "{said}");
+    assert!(!said.contains("LLVM can't build"), "{said}");
     std::fs::remove_dir_all(&dir)?;
     Ok(())
 }

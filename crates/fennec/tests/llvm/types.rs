@@ -6,9 +6,9 @@ use std::process::Command;
 use crate::executables::Within;
 
 use super::common::{
-    SHARED_LEAVES_TREE, both_built, count, counts_of, fennec, folder, outcome, printed_by,
-    prints_built_checking_proofs_too, prints_in_both_builds, prints_with_nothing_left, ready,
-    same_as_expected_in_both_builds, same_as_pinned,
+    SHARED_LEAVES_TREE, both_built, count, counts_of, cpu_with_the_sanitizers_cost, fennec, folder, outcome,
+    printed_by, prints_built_checking_proofs_too, prints_in_both_builds, prints_with_nothing_left_within,
+    ready, same_as_expected_in_both_builds, same_as_pinned,
 };
 
 /// A struct's field defaulting to an empty list, dict or set reads one made once, so a value
@@ -31,7 +31,7 @@ fn a_field_defaulting_to_an_empty_collection_makes_nothing_until_written() -> st
     std::fs::write(&program, include_str!("../fixtures/workers/empty_defaults_shared.fen"))?;
     let (program, executable) = (program.to_string_lossy().into_owned(), dir.join("empty_defaults_shared"));
     let output = executable.to_string_lossy().into_owned();
-    for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
+    for how in [&[][..], &["--release"][..]] {
         let args: Vec<&str> = ["build"]
             .into_iter()
             .chain(how.iter().copied())
@@ -189,10 +189,8 @@ fn a_shared_value_or_a_channels_end_given_a_wider_type_is_refused_before_the_ir(
     for (name, source) in programs {
         let program = dir.join(format!("{name}.fen"));
         std::fs::write(&program, source)?;
-        let built = fennec(
-            &["build", "--llvm", &program.to_string_lossy(), "-o", &dir.join(name).to_string_lossy()],
-            &dir,
-        )?;
+        let built =
+            fennec(&["build", &program.to_string_lossy(), "-o", &dir.join(name).to_string_lossy()], &dir)?;
         let said = String::from_utf8_lossy(&built.stderr).into_owned();
         assert!(!built.status.success(), "{name} built");
         assert!(
@@ -256,8 +254,8 @@ def main(stdout: Stdout) fails Closed | Crashed:
 const NESTED_OPTIONALS_PRINTS: &str =
     "None 7 99\nFalse True\nTrue\ngot 12 False\ngot None True\ngot 3 False\n";
 
-/// A local written as an optional of an optional keeps both levels when it's given an optional
-/// (#2465): `outer: int?? = inner`, with `inner` a `None` the checker can't see, holds a `None`
+/// A local holding an optional of an optional, a generic's `T?` of an `int?`, keeps both levels
+/// (#2465): `outer = kept(inner)`, with `inner` a `None` the checker can't see, holds a `None`
 /// inside, not `None` itself, and so does one given it again, as a parameter or field already did.
 #[test]
 fn a_local_optional_of_an_optional_keeps_a_none_it_was_given_inside() -> std::io::Result<()> {
@@ -267,13 +265,19 @@ fn a_local_optional_of_an_optional_keeps_a_none_it_was_given_inside() -> std::io
     prints_in_both_builds("nested_optional_locals", NESTED_OPTIONAL_LOCALS, NESTED_OPTIONAL_LOCALS_PRINTS)
 }
 
-const NESTED_OPTIONAL_LOCALS: &str = r#"def shown(stdout: Stdout, inner: int?, text: str?):
-    outer: int?? = inner
+const NESTED_OPTIONAL_LOCALS: &str = r#"def kept[T](value: T) -> T?:
+    return value
+
+def four() -> int?:
+    return 4
+
+def shown(stdout: Stdout, inner: int?, text: str?):
+    outer = kept(inner)
     stdout.print(outer is None, (outer else 5) is None)
-    mut again: int?? = 4
-    again = inner
+    mut again = kept(four())
+    again = kept(inner)
     stdout.print(again is None, (again else 5) is None)
-    words: str?? = text
+    words = kept(text)
     stdout.print(words is None, (words else "none") is None)
 
 def main(stdout: Stdout):
@@ -283,6 +287,55 @@ def main(stdout: Stdout):
 
 const NESTED_OPTIONAL_LOCALS_PRINTS: &str =
     "False True\nFalse True\nFalse True\nFalse False\nFalse False\nFalse False\n";
+
+/// An optional the checker has seen holds nothing is still an optional where a generic's `T?`
+/// makes an optional of it (#2830): `Kept[int?](item=known).item`, with `known` an `int?` given
+/// `None` just before, holds that `None` inside, not `None` itself, as one from a lookup always
+/// did. So do a parameter narrowed by `is None`, a field narrowed the same way, a `T` worked out
+/// from such a name, and a name holding the generic's `int??` given one. Only the word `None` is
+/// the outer `None`. Before, each of these was the outer `None`.
+#[test]
+fn a_none_the_checker_can_see_is_kept_inside_a_generics_optional() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    prints_in_both_builds("none_seen_inside", NONE_SEEN_INSIDE, NONE_SEEN_INSIDE_PRINTS)
+}
+
+const NONE_SEEN_INSIDE: &str = r#"struct Kept[T]:
+    item: T?
+
+struct Shelf:
+    item: int?
+
+def wrap[T](value: T) -> T?:
+    return value
+
+def narrowed(inner: int?) -> str:
+    if inner is None:
+        return f"{Kept[int?](item=inner).item is None} {wrap(inner) is None}"
+    return "held"
+
+def main(stdout: Stdout):
+    known: int? = None
+    ages = {"a": 1}
+    unknown = ages.get("zz")
+    stdout.print(Kept[int?](item=known).item is None, Kept[int?](item=unknown).item is None)
+    stdout.print(wrap(known) is None, wrap(unknown) is None, wrap(None) is None)
+    stdout.print(narrowed(None), narrowed(4))
+    shelf = Shelf(item=None)
+    if shelf.item is None:
+        stdout.print(Kept[int?](item=shelf.item).item is None)
+    mut item = Kept[int?](item=5).item
+    item = known
+    stdout.print(item is None, (item else 7) is None)
+    item = None
+    stdout.print(item is None)
+    stdout.print(Kept[int?](item=known) == Kept[int?](item=unknown), Kept[int?](item=known) == Kept[int?](item=None))
+"#;
+
+const NONE_SEEN_INSIDE_PRINTS: &str =
+    "False False\nFalse False True\nFalse False held\nFalse\nFalse True\nTrue\nTrue False\n";
 
 /// A function giving back something narrower fits where one giving the wider thing goes, as one
 /// giving an `Answer` where `(int) -> Answer?` goes, natively: an arrow written at the call, a
@@ -652,8 +705,7 @@ fn a_generic_enum_is_shown_without_its_type_arguments() -> std::io::Result<()> {
     let dir = folder("generic_enum_assert")?;
     let (program, executable) = (dir.join("generic_enum_assert.fen"), dir.join("generic_enum_assert"));
     std::fs::write(&program, GENERIC_ENUM_ASSERT)?;
-    let built =
-        fennec(&["build", "--llvm", &program.to_string_lossy(), "-o", &executable.to_string_lossy()], &dir)?;
+    let built = fennec(&["build", &program.to_string_lossy(), "-o", &executable.to_string_lossy()], &dir)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let (printed, said, code) = outcome(&Command::new(&executable).output_within()?);
     std::fs::remove_dir_all(&dir)?;
@@ -1033,7 +1085,7 @@ fn a_tuple_s_part_changes_in_place_as_a_field_does() -> std::io::Result<()> {
 
 /// A tuple indexed by a value, its items all one type or joining to one: ints, texts with one long
 /// enough to need a block of its own, from each end, and an int beside `None`. It checked and didn't
-/// build: "it indexes a Struct(72), which this backend doesn't take yet" (#2988). It prints what the
+/// build: the compiler couldn't index a tuple by a value (#2988). It prints what the
 /// reference evaluator prints, in a dev build, a release one and one checking proofs, with nothing
 /// left; and one past the end stops the program as a list's does, as the evaluator's does.
 #[test]
@@ -1051,7 +1103,7 @@ fn a_tuple_indexed_by_a_value_gives_the_item_there() -> std::io::Result<()> {
     std::fs::write(&program, format!("{TUPLE_INDEXED_BY_A_VALUE}    stdout.print(words[at + 3])\n"))?;
     let (program, output) = (program.to_string_lossy().into_owned(), dir.join("past"));
     let output = output.to_string_lossy().into_owned();
-    for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
+    for how in [&[][..], &["--release"][..]] {
         let args: Vec<&str> = ["build"]
             .into_iter()
             .chain(how.iter().copied())
@@ -1103,6 +1155,73 @@ fn a_collection_goes_where_one_of_wider_items_goes() -> std::io::Result<()> {
         include_str!("../fixtures/changed_after/widened_collections.out"),
     )?;
     assert!(counts_of(name, source)?.ends_with(" live 0"), "{name}");
+    Ok(())
+}
+
+/// A set given where a set of wider items goes, as a `set[int]` where `set[int | str]` goes: as an
+/// argument, a declared name and a return. It's remade, each item made to fit, in the order they
+/// went in, so changing the new one leaves the first as it was. It checked and didn't build: "it
+/// gives set[int] where set[int | str] goes" (#3111). Built checking proofs too, with nothing left.
+#[test]
+fn a_set_goes_where_a_set_of_wider_items_goes() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let source = r#"def members(seen: set[int | str]) -> int:
+    return len(seen)
+
+def widened(numbers: set[int]) -> set[int | str]:
+    return numbers
+
+def main(stdout: Stdout):
+    stdout.print(members({1, 2, 3}))
+    numbers = {3, 1, 2}
+    mut wide: set[int | str] = numbers
+    wide.add("four")
+    stdout.print(wide, numbers, 2 in wide, "2" in wide)
+    stdout.print(widened({5}))
+"#;
+    prints_built_checking_proofs_too(
+        "widened_set",
+        source,
+        "3\n{3, 1, 2, \"four\"} {3, 1, 2} True False\n{5}\n",
+    )?;
+    assert!(counts_of("widened_set", source)?.ends_with(" live 0"));
+    Ok(())
+}
+
+/// An array given where an array of wider items of its size goes, as an `array[int, 3]` where
+/// `array[int?, 3]` goes: as an argument and a declared name, and an array of strings where one
+/// of optional strings goes. It's remade, each item made to fit, so changing the new one leaves
+/// the first as it was. It checked and didn't build: "it gives array[int, 3] where
+/// array[int?, 3] goes". Built checking proofs too, with nothing left.
+#[test]
+fn an_array_goes_where_an_array_of_wider_items_goes() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let source = r#"def doubled(items: array[int?, 3]) -> list[int]:
+    return [(item else 0) * 2 for item in items]
+
+def main(stdout: Stdout):
+    mut trio = array[int, 3]()
+    trio[0] = 4
+    trio[2] = 6
+    stdout.print(doubled(trio))
+    mut maybe: array[int?, 3] = trio
+    maybe[1] = None
+    stdout.print(maybe[0], maybe[1], maybe[2], trio[1])
+    mut words = array[str, 2]()
+    words[1] = "a word long enough to be held in a block of its own"
+    shown: array[str?, 2] = words
+    stdout.print(shown[0] == "", shown[1], len(shown))
+"#;
+    prints_built_checking_proofs_too(
+        "widened_array",
+        source,
+        "[8, 0, 12]\n4 None 6 0\nTrue a word long enough to be held in a block of its own 2\n",
+    )?;
+    assert!(counts_of("widened_array", source)?.ends_with(" live 0"));
     Ok(())
 }
 
@@ -1295,7 +1414,7 @@ def main(stdout: Stdout):
     xs[at].a2[0] = 3
     stdout.print(shared.a2, xs[0].a2, xs[1].a2)
 ";
-    for (name, how) in [("kept", &["--llvm"][..]), ("kept_release", &["--llvm", "--release"][..])] {
+    for (name, how) in [("kept", &[][..]), ("kept_release", &["--release"][..])] {
         let (ours, wanted) = both_built(name, source, how)?;
         assert_eq!(ours, wanted);
         let (ours, wanted) = both_built(&format!("{name}_shifted"), shifted, how)?;
@@ -1322,7 +1441,9 @@ fn a_value_millions_deep_is_compared_written_and_sent() -> std::io::Result<()> {
                   in a task: True False 20888916 True True\n\
                   3000000 True False 64888916 True True 3000000\n\
                   in a task: True False 64888916 True True\n";
-    prints_with_nothing_left(&dir, &program, wanted, &["4"])
+    // On CI's runner, under the sanitizer, this program took 74 seconds of CPU time by itself,
+    // and past 120 among the other tests.
+    prints_with_nothing_left_within(&dir, &program, wanted, &["4"], cpu_with_the_sanitizers_cost())
 }
 
 /// A program holding enums with strings and lists in every way: each case's blocks are owned by
@@ -2004,7 +2125,7 @@ fn a_type_parameter_calls_its_types_function() -> std::io::Result<()> {
     let program = dir.join("made.fen");
     std::fs::write(&program, source)?;
     let (program, executable) = (program.to_string_lossy().into_owned(), dir.join("made"));
-    let built = fennec(&["build", "--llvm", &program, "-o", &executable.to_string_lossy()], &dir)?;
+    let built = fennec(&["build", &program, "-o", &executable.to_string_lossy()], &dir)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let ours = outcome(&Command::new(&executable).output_within()?);
     std::fs::remove_dir_all(&dir)?;

@@ -1,0 +1,31 @@
+# After a crash, the tasks still sending on a channel of one are all heard, and the block ends in
+# `Crashed`, not a deadlock.
+from std.concurrent import Channel, Closed, Crashed, Sender, channel
+
+def crasher(out: Sender[int]) fails Closed:
+    short = [1, 2]
+    out.send(short[5])?
+
+def sends_four(out: Sender[int]) fails Closed:
+    for n in range(4):
+        out.send(n)?
+
+def gather(results: Channel[int], ref got: int) fails Closed | Crashed:
+    with launch(
+        () => crasher(results.sender())?,
+    )? as broken, launch(
+        () => sends_four(results.sender())?,
+    )? as first, launch(
+        () => sends_four(results.sender())?,
+    )? as second:
+        for _ in range(9):
+            _ = results.receive() else break
+            got += 1
+
+def main(stdout: Stdout):
+    mut got = 0
+    with channel[int](size=1) as results:
+        gather(results, ref got) except why:
+            stdout.print(f"{got} of 8, then {why}")
+            return
+    stdout.print(got)

@@ -1,4 +1,4 @@
-//! Targets built natively. The `llvm` target: a generated program built by `fennec build --llvm`
+//! Targets built natively. The `llvm` target: a generated program built by `fennec build`
 //! must print the same and fail the same way built as a dev build and with `--release`, which
 //! optimizes the whole program as one, and must print what's pinned for its input, where there's an
 //! output pinned. Structs and enums are printed through what they give, and a program the backend
@@ -130,9 +130,14 @@ fn asked_to_build() -> Option<&'static str> {
     }
 }
 
-/// Whether a program can be built and run here, or why not.
+/// Whether a program can be built and run here, or why not. While coverage is measured, nothing's
+/// built here, and each time it's asked is counted: see `fennec_llvm::coverage_passes_over`.
+/// Where building is asked for, that's a failure.
 pub(crate) fn ready() -> Result<(), String> {
     static READY: OnceLock<Result<(), String>> = OnceLock::new();
+    if let Some(why) = fennec_llvm::coverage_passes_over() {
+        return Err(why);
+    }
     READY
         .get_or_init(|| {
             forget_ended();
@@ -145,7 +150,7 @@ pub(crate) fn ready() -> Result<(), String> {
         .clone()
 }
 
-/// What `fennec build --llvm` says when building went wrong, rather than the backend saying what
+/// What `fennec build` says when building went wrong, rather than the backend saying what
 /// it doesn't take yet. A runtime library that's missing, or from another build than the `fennec`
 /// building, is one, as a `fennec-std-tests` left from an earlier build finds it.
 pub(crate) const BROKEN: [&str; 6] =
@@ -184,7 +189,7 @@ pub(crate) fn build_with(
     std::fs::write(&program, source).map_err(|err| format!("{}: {err}", program.display()))?;
     let mut command = Command::new(fennec);
     command
-        .args(["build", "--llvm"])
+        .args(["build"])
         .args(release.then_some("--release"))
         .arg(&program)
         .arg("-o")
@@ -205,7 +210,7 @@ pub(crate) fn build_with(
     Err(format!("it didn't build with LLVM ({}):\n{said}", built.status))
 }
 
-/// A program built with `fennec build --llvm`, and `--release` when asked, then run: what it
+/// A program built with `fennec build`, and `--release` when asked, then run: what it
 /// printed, the line it said on standard error that says why it stopped, and whether it
 /// succeeded. A build that fails gives what `fennec` said, whatever the reason, for programs that
 /// should always build.
@@ -232,7 +237,7 @@ pub(crate) fn built_and_run_laid_out(
     std::fs::write(&program, source).map_err(|err| format!("{}: {err}", program.display()))?;
     let mut command = Command::new(fennec());
     command
-        .args(["build", "--llvm"])
+        .args(["build"])
         .args(release.then_some("--release"))
         .arg(&program)
         .arg("-o")
@@ -560,7 +565,7 @@ def main(fs: Fs, args: Args, stdout: Stdout) fails IoError:
 
 /// The programs the targets that read an input natively run it through, each reading the file
 /// it's given. A program here may fail, but never crash or get stuck.
-const READERS: [(&str, &str); 14] = [
+const READERS: [(&str, &str); 15] = [
     ("postgres", crate::postgres_rules::READER),
     ("http-client", crate::http_rules::CLIENT),
     ("http-client-scripts", crate::http_client_scripts::SCRIPTED_CLIENT),
@@ -575,6 +580,7 @@ const READERS: [(&str, &str); 14] = [
     ("numbers", crate::numbers_rules::READER),
     ("time", crate::time_rules::READER),
     ("base64", crate::base64_rules::READER),
+    ("replay-reader", crate::replay_reader::RECORDED),
 ];
 
 /// The Fennec program the target `name` reads its inputs through, if it has one.

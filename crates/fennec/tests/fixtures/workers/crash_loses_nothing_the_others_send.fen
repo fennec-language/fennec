@@ -1,0 +1,58 @@
+# A crash ends only its own task: in 20 rounds picked by a seed, one task crashes at once and three
+# work before they answer, the last then waiting for good. Every answer comes, then `None`.
+from std.concurrent import Channel, Closed, Crashed, Inbox, Sender, channel
+
+# Crashes at once, sending nothing.
+def crasher(out: Sender[int]) fails Closed:
+    short = [1, 2]
+    out.send(short[5])?
+    return
+
+# Works for a while, then sends what it came to.
+def steady(out: Sender[int], size: int) fails Closed:
+    out.send(sum(k * k % 7 for k in range(size)))?
+    return
+
+# Sends what it came to, then waits for more work, which never comes.
+def idle(inbox: Inbox[int], out: Sender[int], size: int) fails Closed:
+    out.send(sum(k * k % 7 for k in range(size)))?
+    for more in inbox:
+        out.send(more)?
+    return
+
+# One more receive than the three that answer: once they have, it ends with nothing.
+def gather(results: Channel[int], sizes: list[int], ref got: int) fails Closed | Crashed:
+    with launch(
+        () => crasher(results.sender())?,
+    )? as broken, launch(
+        () => steady(results.sender(), sizes[0])?,
+    )? as first, launch(
+        () => steady(results.sender(), sizes[1])?,
+    )? as second, launch(
+        (inbox) => idle(inbox, results.sender(), sizes[2])?,
+        inbox_size=1,
+    )? as waiting:
+        for _ in range(4):
+            _ = results.receive() else break
+            got += 1
+    return
+
+def lost_in_round(seed: int) -> int:
+    sizes = [
+        20_000 + seed % 60_000,
+        20_000 + seed // 60_000 % 60_000,
+        20_000 + seed // 3_600_000 % 60_000,
+    ]
+    mut got = 0
+    with channel[int](size=4) as results:
+        gather(results, sizes, ref got) except Crashed() | Closed():
+            return 3 - got
+    return 3 - got
+
+def main(stdout: Stdout):
+    mut seed = 2026
+    mut lost = 0
+    for _ in range(20):
+        seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648
+        lost += lost_in_round(seed)
+    stdout.print(f"lost {lost} of 60")

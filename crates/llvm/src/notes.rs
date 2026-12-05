@@ -48,7 +48,7 @@ impl Emit<'_, '_, '_> {
                 self.line(&format!("{list} = inttoptr i64 {got} to ptr"));
                 self.assign(dest.ok_or("notes no one keeps")?, &list)
             }
-            _ => Err(format!("it calls `{name}` in a way this backend doesn't take yet")),
+            _ => Err(format!("it calls `{name}` in a way the compiler can't build yet")),
         }
     }
 
@@ -162,7 +162,7 @@ impl Emit<'_, '_, '_> {
             .filter_map(|case| case.fields.first())
             .map(|field| Kind::from_ty(layouts, field.ty).map(|kind| (field.offset, kind)))
             .collect::<Option<_>>()
-            .ok_or("a union of errors holding something this backend doesn't take yet")?;
+            .ok_or("a union of errors holding something the compiler can't build yet")?;
         let found = self.place_for(&Kind::Int);
         let (tag, done) = (self.temp(), self.label("notes_found"));
         self.line(&format!("{tag} = load i64, ptr {base}"));

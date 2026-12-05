@@ -53,7 +53,7 @@ fn a_shared_value_isnt_shown_inside_a_lock_body() {
         "{ACCOUNT}struct Bank:\n    accounts: list[shared Account]\n\n\
          def main(stdout: Stdout):\n    shared account = Account()\n    bank = Bank(accounts=[account])\n    \
          lock account as ref held:\n        held.add(1)\n        stdout.print(account)\n        stdout.print(f\"{{bank}}\")\n        \
-         text = str(bank)\n        assert [account] != []\n        same = account == account\n        stdout.print(held.total, text, same)\n"
+         text = str(bank)\n        stdout.print(held.total, text)\n"
     );
     let shown = "would take the lock of the `shared` value in it while `held` is locked";
     assert_eq!(
@@ -62,8 +62,53 @@ fn a_shared_value_isnt_shown_inside_a_lock_body() {
             format!("printing this {shown} @ account"),
             format!("this f-string {shown} @ bank"),
             format!("`str` of this {shown} @ bank"),
-            format!("comparing this {shown} @ [account]"),
-            format!("comparing this {shown} @ account"),
+        ]
+    );
+}
+
+/// A `shared` value is never compared, nor anything holding one: `==`, `!=` and `in` on one,
+/// a list of them asked for `index`, `count` or `remove(item)`, and a generic's `T: Eq` given
+/// one. What it holds would be read under its lock, and the answer would be old by the time it's
+/// used. Each shows the lock it's compared inside, which is fine, as is showing one.
+#[test]
+fn a_shared_value_is_compared_only_inside_its_lock() {
+    let text = format!(
+        "{ACCOUNT}struct Bank:\n    main: shared Account\n\n\
+         def same[T: Eq](first: T, second: T) -> bool:\n    return first == second\n\n\
+         def main(stdout: Stdout):\n    shared ana = Account()\n    shared ben = Account()\n    \
+         mut accounts = [ana]\n    \
+         stdout.print(ana == ben, Bank(main=ana) != Bank(main=ben), ana in accounts)\n    \
+         stdout.print(accounts.index(ben), accounts.count(ben), same(ana, second=ben))\n    \
+         _ = accounts.remove(ben)\n    \
+         stdout.print(ana)\n    \
+         lock ana, ben as left, right:\n        stdout.print(left == right)\n"
+    );
+    let compared = "can't compare a `shared` value: what it holds is read under its lock, and the answer \
+                    would be old by the time it's used";
+    let eq = |method: &str, call: &str| {
+        format!("`{method}` needs `T` to fit `Eq`, but here `T` is `shared Account` @ {call}")
+    };
+    assert_eq!(
+        problems(&text),
+        [
+            format!("`==` {compared} @ ana"),
+            format!("`!=` {compared} @ Bank(main=ana)"),
+            format!("`in` {compared} @ ana in accounts"),
+            eq("index", "accounts.index(ben)"),
+            eq("count", "accounts.count(ben)"),
+            "`shared Account` isn't an `Eq`: a `shared` value can't be compared @ same(ana, second=ben)"
+                .to_owned(),
+            eq("remove", "accounts.remove(ben)"),
+        ]
+    );
+    let help = helps(&format!(
+        "{ACCOUNT}def main(stdout: Stdout):\n    shared ana = Account()\n    stdout.print(ana == ana)\n"
+    ));
+    assert_eq!(
+        help,
+        [
+            "compare where it's true, inside the lock: `lock ana, ben as left, right:` then `left == right`; to ask \
+          whether two are the same one, compare the keys or `Id`s they were found by"
         ]
     );
 }
@@ -180,8 +225,13 @@ fn a_lock_takes_only_shared_values_and_names_each_one() {
     );
     assert_eq!(
         problems(&lock("    lock a as ref x:\n        x = b\n")),
-        ["`x` names what this `lock` holds, so it can't name anything else @ x"]
+        ["`x` holds an Account, so it can't be given a shared Account @ x"]
     );
+    assert_eq!(problems(&lock("    lock a as ref x:\n        x = Account(total=2)\n")), Vec::<String>::new());
+    assert_eq!(problems(&lock("    lock a as x:\n        x = Account(total=2)\n")), ["`x` isn't `ref` @ x"]);
+    // A `shared int` changes only as a whole, so it's counted this way.
+    let counted = "def main(stdout: Stdout):\n    shared finished = 0\n    lock finished as ref count:\n        count += 1\n        count = count * 2\n    lock finished as seen:\n        stdout.print(seen)\n";
+    assert_eq!(problems(counted), Vec::<String>::new());
     assert_eq!(problems(&lock("    lock a, b as x:\n")), ["parse: this `lock` holds 2 values but names 1"]);
 }
 
@@ -836,6 +886,28 @@ fn a_with_source_lends_once_to_a_with_block() {
         ),
         ["a `?` that might not run isn't built yet in a source's block"]
     );
+}
+
+/// A source called outside a `with` is said to be once, with the `with` written out: its call as
+/// it's named, and the name a plain `=` was giving it. What it lends is taken to be there, so a
+/// method of that says nothing more, and one it hasn't got is said of the lent type, not of a
+/// `with`.
+#[test]
+fn a_source_called_outside_a_with_is_said_once_with_the_with_written_out() {
+    let source = "error Oops:\n    why: str\n\nstruct Conn:\n    open = True\n\n    \
+                  def write(self, text: str) -> int:\n        return len(text)\n\n\
+                  def connect(host: str) -> with Conn fails Oops:\n    lend Conn()\n\n";
+    let program = format!(
+        "{source}def main(stdout: Stdout) fails Oops:\n    conn = connect('here')?\n    stdout.print(conn.write('hi'))\n"
+    );
+    let said = "this lends a Conn for a block, so it's used in a `with` @ connect(\"here\")?";
+    assert_eq!(problems(&program), [said]);
+    assert_eq!(helps(&program), ["write `with connect(...)? as conn:`, and use `conn` inside the block"]);
+    let missing = program.replace("conn.write('hi')", "conn.frobnicate()");
+    assert_eq!(problems(&missing), [said, "`Conn` has no method `frobnicate` @ conn.frobnicate()"]);
+    // Not given a name, as an argument, it's shown under one to choose.
+    let passed = program.replace("conn = connect('here')?", "stdout.print(connect('here')?.open)");
+    assert_eq!(helps(&passed)[0], "write `with connect(...)? as name:`, and use `name` inside the block");
 }
 
 /// Every way through a source that doesn't fail reaches its `lend`, since its caller's block runs

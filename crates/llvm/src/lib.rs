@@ -88,19 +88,19 @@ use fennec_rt::embed::dicts::Word;
 
 pub use build::{
     Built, Holding, KnownUnder, Object, STOPPED, Tools, USED_AGAIN_OBJECT_GONE, audited, compile,
-    compile_again, compile_whole, has_object, hold_objects, holding, huge_functions, know_objects_from_bytes,
-    known_objects_to_bytes, objects_known, output_switches, sanitize_flag,
+    compile_again, compile_whole, coverage_passes_over, has_object, hold_objects, holding, huge_functions,
+    know_objects_from_bytes, known_objects_to_bytes, objects_known, output_switches, sanitize_flag,
 };
 pub use checks_left::{CheckKind, CheckLeft, checks_left};
 pub use copies_made::{CopyMade, Why as CopyWhy, changed_in_place, copies_made};
 pub use emit::{
-    Cpu, Reuse, Unit, check_proofs, emit, emit_for, emit_reusing, emit_traced, emit_tracing_costs,
-    plant_false_proof, strip_facts, trust_native_blocks,
+    CANT_BUILD_YET_HELP, Cpu, Reuse, Unit, check_proofs, emit, emit_for, emit_reusing, emit_traced,
+    emit_tracing_costs, plant_false_proof, strip_facts, trust_native_blocks,
 };
 pub use entry::{Image, entry, tests_entry};
 pub use failure_checks::unchecked_failures;
 pub use fennec_layout::Layouts;
-pub use parallel::{uses_launch, uses_parallel, uses_tls};
+pub use parallel::{uses_launch, uses_parallel, uses_serve, uses_tls};
 pub use waits::{Waits, Why, may_wait};
 
 /// What a build does with a check the compiler proved can't fail.

@@ -77,13 +77,27 @@ struct Job {
     output: String,
     release: bool,
     baseline: bool,
-    /// For an executable of a module's tests, as `fennec test` runs them, the functions it runs
+    /// Whether `--symbols` asked a release build to keep its symbols.
+    symbols: bool,
+    /// For an executable of a module's tests, as `fennec test` runs them, which it runs and how
     /// (see `aot::tests_executable`); for a program, nothing.
-    tests: Option<Vec<String>>,
+    tests: Option<TestsJob>,
 }
 
 #[cfg(unix)]
-fennec_syntax::codec_fields!(Job { output, release, baseline, tests });
+fennec_syntax::codec_fields!(Job { output, release, baseline, symbols, tests });
+
+/// The tests a child's job builds an executable of.
+#[cfg(unix)]
+struct TestsJob {
+    /// The functions it runs.
+    names: Vec<String>,
+    /// Whether they get the real capabilities, `fennec test --real`, rather than fakes.
+    real: bool,
+}
+
+#[cfg(unix)]
+fennec_syntax::codec_fields!(TestsJob { names, real });
 
 /// A program as a child needs it: what `aot::executable_checked` reads of a `fennec_kit::Program`.
 #[cfg(unix)]
@@ -254,7 +268,8 @@ mod unix {
 
     use super::{
         ANALYSES, BUILD, Built, END, JOB, Job, MAGIC, NoAnswer, OBJECTS, PROGRAM, RESULT, SIGNATURES,
-        STARTED, Sent, WRONG, bytes_of, checks_what_it_read, ran_bytes, read_ran, read_result, result_bytes,
+        STARTED, Sent, TestsJob, WRONG, bytes_of, checks_what_it_read, ran_bytes, read_ran, read_result,
+        result_bytes,
     };
 
     /// The last child's end, read on a thread of its own once it answers: it checks what it used
@@ -302,8 +317,13 @@ mod unix {
         release: bool,
         checked: Option<&fennec_check::Signatures>,
     ) -> Result<Result<Built, String>, NoAnswer> {
-        let job =
-            Job { output: output.to_string_lossy().into_owned(), release, baseline: baseline(), tests: None };
+        let job = Job {
+            output: output.to_string_lossy().into_owned(),
+            release,
+            baseline: baseline(),
+            symbols: crate::aot::SYMBOLS.load(std::sync::atomic::Ordering::Relaxed),
+            tests: None,
+        };
         in_child(&job, &Sent::of(program), checked, read_result)
     }
 
@@ -314,12 +334,14 @@ mod unix {
         module: &fennec_syntax::Module,
         tests: &[String],
         output: &Path,
+        real: bool,
     ) -> Result<Result<Vec<String>, String>, NoAnswer> {
         let job = Job {
             output: output.to_string_lossy().into_owned(),
             release: false,
             baseline: baseline(),
-            tests: Some(tests.to_vec()),
+            symbols: false,
+            tests: Some(TestsJob { names: tests.to_vec(), real }),
         };
         in_child(&job, &Sent::of_module(module), None, read_ran)
     }
@@ -654,11 +676,17 @@ mod unix {
             never_ends();
         }
         crate::aot::BASELINE.store(job.baseline, std::sync::atomic::Ordering::Relaxed);
+        crate::aot::SYMBOLS.store(job.symbols, std::sync::atomic::Ordering::Relaxed);
         let output = std::path::PathBuf::from(&job.output);
         let built = std::thread::Builder::new()
             .stack_size(crate::STACK_BYTES)
             .spawn(move || match &job.tests {
-                Some(tests) => ran_bytes(&crate::aot::tests_executable(&program.module, tests, &output)),
+                Some(tests) => ran_bytes(&crate::aot::tests_executable(
+                    &program.module,
+                    &tests.names,
+                    &output,
+                    tests.real,
+                )),
                 None => result_bytes(&crate::aot::executable_checked_here(
                     &program,
                     &output,
@@ -808,6 +836,7 @@ pub(crate) fn tests_built(
     _module: &fennec_syntax::Module,
     _tests: &[String],
     _output: &Path,
+    _real: bool,
 ) -> Result<Result<Vec<String>, String>, NoAnswer> {
     Err(NoAnswer("builds go to their own process only where there's a daemon".to_owned()))
 }

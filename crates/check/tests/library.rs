@@ -55,6 +55,63 @@ fn std_keeps_its_own_helpers_and_constants() {
 /// program's reach by its bare name: what std keeps to itself is said to be private, and what a
 /// module exports needs importing. Only what the language gives everywhere, like `failure_of`, is
 /// there without an import.
+/// A collection's own fields are private to `collections.fen`, so a program can't build one that
+/// breaks what its methods count on, as `Heap(items=[3, 1, 2])` did, whose `pop` gave 3, or a
+/// `Grid(width=3, height=3)` with no cells, nor change one under them. Each is built empty or by
+/// its named constructors.
+#[test]
+fn a_collection_is_built_only_whole() {
+    let imports = "from std.collections import Counter, Deque, Grid, Heap, PriorityQueue";
+    let broken = "
+        heap = Heap(items=[3, 1, 2])
+        grid = Grid(width=3, height=3)
+        deque = Deque(slots=[1], head=5, count=9)
+        counter = Counter(counts={'a': -1})
+        queue = PriorityQueue[str, int](pushed=-1)
+        forged = Heap(_items=[3, 1, 2])
+        stdout.print(len(heap), len(grid), len(deque), len(counter), len(queue), len(forged))
+    "
+    .replace('\'', "\"");
+    assert_eq!(
+        with_imports(imports, &broken),
+        [
+            "`Heap` has no field called `items` @ [3, 1, 2]",
+            "`Grid` has no field called `width` @ 3",
+            "`Grid` has no field called `height` @ 3",
+            "`Deque` has no field called `slots` @ [1]",
+            "`Deque` has no field called `head` @ 5",
+            "`Deque` has no field called `count` @ 9",
+            "`Counter` has no field called `counts` @ {\"a\": -1}",
+            "`PriorityQueue` has no field called `pushed` @ -1",
+            "`_items` is private to `Heap`'s file @ [3, 1, 2]",
+        ]
+    );
+    let reached = "
+        mut heap = Heap.of([3, 1, 2])
+        heap.items = [9]
+        stdout.print(heap.items, Grid.filled(width=2, height=2, value=0).width)
+        stdout.print(heap._items)
+    ";
+    assert_eq!(
+        with_imports(imports, reached),
+        [
+            "`Heap` has no field `items` @ heap.items",
+            "`Heap` has no field `items` @ heap.items",
+            "`Grid` has no field `width` @ Grid.filled(width=2, height=2, value=0).width",
+            "`_items` is private to `Heap`'s file @ heap._items",
+        ]
+    );
+    let whole = "
+        mut heap = Heap.of([3, 1, 2])
+        mut empty = Heap[int]()
+        empty.push(4)
+        grid = Grid.filled(width=3, height=2, value=0)
+        stdout.print(heap.pop(), empty.pop(), grid.width(), grid.height())
+        stdout.print(len(Deque.of([1])), len(Counter[str]()), len(PriorityQueue[str, int]()))
+    ";
+    assert_eq!(with_imports(imports, whole), Vec::<String>::new());
+}
+
 #[test]
 fn no_name_std_keeps_is_reached_from_a_program() {
     let mut names = std::collections::BTreeSet::new();
@@ -211,22 +268,52 @@ fn a_sized_integer_is_saved_and_toml_refuses_a_u64() {
     );
 }
 
-/// An optional of an optional can't be saved: `null` can't tell `None` from an optional holding
-/// `None`. That's so as a value and as a field.
+/// A tuple saves as an array of its items, but one of one item, or one holding a union, can't be
+/// saved yet: JSON and TOML refuse it, as `std.pack` does, alone, in a field or a list, and for a
+/// load. A tuple of plain items saves, and so does a union in a struct's field, as the help says.
+#[test]
+fn a_tuple_of_one_item_or_holding_a_union_isnt_saved_yet() {
+    let program = "
+        one = (1,)
+        a = json.dumps(one)
+        b = json.dumps(Box(one=one))
+        c = toml.dumps(Pair(both=(1, pick(True))))
+        d = json.dumps([(1, pick(False))])
+        e = json.loads[(int,)]('[1]')
+        f = json.dumps((1, 'two'))
+        g = json.dumps(Kept(first=1, second=pick(True)))
+    ";
+    let declarations = "from std import json, toml\n\nstruct Box:\n    one: (int,)\n\n\
+                        struct Pair:\n    both: (int, int | str)\n\nstruct Kept:\n    first: int\n    \
+                        second: int | str\n\ndef pick(flag: bool) -> int | str:\n    if flag:\n        \
+                        return 1\n    return 'a'\n";
+    assert_eq!(
+        with_imports(declarations, program),
+        [
+            "JSON can't hold a tuple of one item @ json.dumps(one)",
+            "JSON can't hold `Box.one`, which is a tuple of one item @ json.dumps(Box(one=one))",
+            "TOML can't hold `Pair.both`, which is a tuple holding a union @ toml.dumps(Pair(both=(1, pick(True))))",
+            "JSON can't hold a tuple holding a union @ json.dumps([(1, pick(False))])",
+            "JSON can't hold a tuple of one item @ (int,)",
+        ]
+    );
+}
+
+/// An optional of an optional, which forms through generics, can't be saved: `null` can't tell
+/// `None` from an optional holding `None`. That's so as a value and as a field.
 #[test]
 fn an_optional_of_an_optional_cant_be_saved() {
-    let declarations = "from std.json import dumps\n\nstruct Kept:\n    held: int??\n\n\
-                        def shown(value: int??) -> str:\n    return dumps(value)\n";
+    let declarations = "from std.json import dumps\n\nstruct Kept[T]:\n    held: T?\n";
     let program = "
-        inner: int? = None
-        a = dumps(Kept(held=inner))
-        b = shown(inner)
+        mut numbers: list[int?] = [1, None]
+        a = dumps(numbers.pop())
+        b = dumps(Kept[int?](held=numbers.pop()))
     ";
     assert_eq!(
         with_imports(declarations, program),
         [
-            "JSON can't hold an optional of an optional @ dumps(value)",
-            "JSON can't hold `Kept.held`, which is an optional of an optional @ dumps(Kept(held=inner))",
+            "JSON can't hold an optional of an optional @ dumps(numbers.pop())",
+            "JSON can't hold `Kept.held`, which is an optional of an optional @ dumps(Kept[int?](held=numbers.pop()))",
         ]
     );
 }
@@ -303,6 +390,62 @@ fn a_capability_is_never_saved_or_loaded() {
             "JSON can't hold a `Stdout` @ json.dumps(stdout)",
         ]
     );
+}
+
+/// What the runtime keeps open for this run, a file, a channel's end, a database, is never saved or
+/// loaded, nor anything holding one, through a field, a collection or a generic struct: std marks
+/// each such field `@handle`, and the checker carries it to whatever holds it. Before, loading a
+/// `File` from `{"_handle": 1}` checked, and only native code refused it, as not built yet.
+#[test]
+fn what_holds_a_handle_is_never_saved_or_loaded() {
+    let program = "
+        a = json.loads[File]('{}')
+        b = json.loads[Feed[int]]('{}')
+        c = toml.loads[Kept]('')
+        d = pack.loads[Pooled](bytes([]))
+    ";
+    let declarations = "from std import json, pack, toml\nfrom std.concurrent import Borrowed, Sender\n\
+                        from std.fs import File\nfrom std.sqlite import Database\n\n\
+                        struct Feed[T]:\n    out: Sender[T]\n\n\
+                        struct Kept:\n    open: list[Database]\n\n\
+                        struct Pooled:\n    lent: Borrowed[int]?\n\n\
+                        def shown(files: list[File]) -> str:\n    return json.dumps(files)\n";
+    let held = "kept open by the runtime for this run";
+    assert_eq!(
+        with_imports(declarations, program),
+        [
+            format!("JSON can't hold a `File`, {held} @ json.dumps(files)"),
+            format!("JSON can't hold a `File`, {held} @ File"),
+            format!("JSON can't hold `Feed.out`, which is a `Sender`, {held} @ Feed[int]"),
+            format!("TOML can't hold `Kept.open`, which is a `Database`, {held} @ Kept"),
+            format!(
+                "`Pooled` isn't a `Deserializable`: `Pooled.lent` is a `Borrowed`, {held}, which can't be saved @ \
+                 pack.loads[Pooled](bytes([]))"
+            ),
+        ]
+    );
+    // Std's own types that hold one, unmarked themselves, hold it in a private field with no
+    // default, which a load can't give a value: a pool its channel's end, Postgres's database its
+    // connection. So they're refused for that, before what the field holds is looked at.
+    let nested = "
+        a = json.loads[Pool[int]]('{}')
+        b = json.loads[PgDatabase]('{}')
+    ";
+    let imports =
+        "from std import json\nfrom std.concurrent import Pool\nfrom std.postgres import PgDatabase\n";
+    assert_eq!(
+        with_imports(imports, nested),
+        [
+            "JSON can't hold `Pool`, whose `_notes` is private, with no default for a load to give it @ Pool[int]",
+            "JSON can't hold `PgDatabase`, whose `_conn` is private, with no default for a load to give it @ \
+             PgDatabase",
+        ]
+    );
+    // A program's own field can't be marked: it's an annotation that doesn't exist there.
+    let marked = "struct Ticket:\n    @handle\n    _number: int\n";
+    let said = problems(marked);
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(said[0].starts_with("there's no annotation called `@handle`"), "{said:?}");
 }
 
 /// A database URL written in the source can't hold its password, which would be in a plain `str`
@@ -396,12 +539,14 @@ fn json_and_toml_are_called_the_right_way() {
         a = dumps(1)
         b = dumps({'a': 1}, indent=2)
         c = dumps({'a': 1})
+        d = dumps({'a': [None, 1]})
     ";
     assert_eq!(
         with_imports("from std.toml import dumps", program),
         [
             "a TOML document is a table, so `toml.dumps` needs a dict or a struct, not an int @ 1",
             "`toml.dumps` has no parameter called `indent` @ 2",
+            "TOML has no None, so it can write one only as a field's value @ dumps({\"a\": [None, 1]})",
         ]
     );
 }
@@ -609,6 +754,29 @@ fn a_channel_opens_through_its_generic_source() {
     assert!(made[0].contains("`_channel`"), "{made:?}");
 }
 
+/// A channel of functions is written in as a channel of anything else is: its type in brackets is
+/// spelled as brackets read one, `->[int, int]` for `(int) -> int`. It couldn't be, and checking
+/// went round writing in nothing until it gave up, saying the program kept changing.
+#[test]
+fn a_channel_of_functions_is_written_in() {
+    let source = "from std.concurrent import Closed, channel\n\n\
+        def main(stdout: Stdout) fails Closed:\n    with channel[(int) -> int](size=1) as jobs:\n        \
+        add: (int) -> int = (number) => number + 1\n        jobs.send(add)?\n        got = jobs.receive()\n        \
+        if got is not None:\n            stdout.print(got(1))\n";
+    let mut module = fennec_syntax::parse(source).unwrap();
+    fennec_check::check_and_resolve(&mut module).unwrap();
+    assert_eq!(fennec_check::check(&module).err(), None);
+    let mut made = Vec::new();
+    fennec_syntax::visit::exprs_mut(&mut module, &mut |expr| {
+        if let fennec_syntax::ExprKind::Name(name) = &expr.kind
+            && name.contains("channel_")
+        {
+            made.push(name.clone());
+        }
+    });
+    assert!(made.iter().any(|name| name.ends_with("channel_new")), "{made:?}");
+}
+
 /// A channel to `.Every` has no one next message to take, since each listener has a place of its
 /// own in what's kept, so `receive` and `receive_within` on the name it's lent as are refused where
 /// `to=.Every` is written out: in the block, in a function written inside it, and in an arrow.
@@ -720,14 +888,14 @@ fn with_launch_takes_an_arrow_its_inbox_and_its_own_options() {
     );
 }
 
-/// A channel's message may be optional: `receive()` gives a `T??`, so a `None` that was sent is
+/// A channel's message may be optional: `receive()` gives an optional of the message, so a `None` that was sent is
 /// kept apart from the channel closing, and a task's inbox may take one too.
 #[test]
 fn a_channel_message_may_be_optional() {
     let program = "from std.concurrent import Closed, Crashed, Inbox, channel\n\n\
                    def gather(inbox: Inbox[int?]):\n    for got in inbox:\n        _ = got\n\n\
                    def main() fails Crashed:\n    with channel[int?](size=4) as numbers:\n        \
-                   held: int?? = numbers.receive()\n        _ = held\n    \
+                   held = numbers.receive()\n        _ = held\n    \
                    with launch((inbox) => gather(inbox))? as to:\n        _ = to\n";
     assert_eq!(problems(program), Vec::<String>::new());
 }

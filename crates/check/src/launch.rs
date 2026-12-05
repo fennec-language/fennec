@@ -349,7 +349,16 @@ fn source_text(inbox: bool) -> String {
     let lines = [
         Some(format!("def launched__({params}) -> with {lends} fails {FAILS}:")),
         channel("    channel__made = intrinsics.channel_new(inbox_size)"),
-        Some("    started__made = intrinsics.launch(task__placeholder)".to_owned()),
+        Some("    mut nanos__made = -1".to_owned()),
+        // A negative one has already run out: -1 would be no limit at all.
+        Some("    if stop_after is not None: nanos__made = max(stop_after.nanos, 0)".to_owned()),
+        // With its inbox, which closes when the task crashes or fails, as nothing reads it then,
+        // and its `stop_after`, which also bounds how long it keeps the block's waits open after
+        // another of its tasks crashes.
+        Some(format!(
+            "    started__made = intrinsics.launch(task__placeholder, {}, nanos__made)",
+            if inbox { "channel__made" } else { "0" }
+        )),
         // Above the `lend`, since its `except:` is written in at each place the block can fail.
         Some("    mut cut__made = 0".to_owned()),
         Some(format!("    lend {lent} except:")),
@@ -370,9 +379,6 @@ fn source_text(inbox: bool) -> String {
         Some("            case _:".to_owned()),
         Some("                pass".to_owned()),
         channel("    intrinsics.channel_close(channel__made)"),
-        Some("    mut nanos__made = -1".to_owned()),
-        // A negative one has already run out: -1 would be no limit at all.
-        Some("    if stop_after is not None: nanos__made = max(stop_after.nanos, 0)".to_owned()),
         Some("    mut why__made = 0".to_owned()),
         Some(format!(
             "    failed__made = intrinsics.launch_end[{ENDED}](started__made, nanos__made, False, ref why__made)"

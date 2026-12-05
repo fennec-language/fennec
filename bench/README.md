@@ -1,6 +1,6 @@
 # Benchmarks
 
-Each kernel in `kernels/` is a Fennec program that stands for one way a language has to be fast. Every kernel has a target pinned in `targets/`, and the suite reports how fast Fennec runs it as a percentage of that target. Each kernel is built by `fennec build --llvm --release` and run as an executable, the way a program ships.
+Each kernel in `kernels/` is a Fennec program that stands for one way a language has to be fast. Every kernel has a target pinned in `targets/`, and the suite reports how fast Fennec runs it as a percentage of that target. Each kernel is built by `fennec build --release` and run as an executable, the way a program ships.
 
 ```bash
 cargo build --release -p fennec -p fennec-bench
@@ -49,13 +49,15 @@ A kernel's speed is its target's instructions divided by the instructions its wo
 
 Instructions aren't time, though. They can disagree by a lot, in either direction: on an Apple M3 under load, `sieve` was 57% by instructions and 93% by time. So the table shows both. The percentage by time compares with how long the twin took when it was pinned, so it's only as good as how alike the two machines are. The floor and the ratchet go by instructions, because they're stable.
 
-The table also counts the functions in each kernel that LLVM doesn't take yet, from `fennec dev fallbacks --llvm`, and the run warns about them. A kernel with any doesn't build, so the run fails on it too. `fallbacks.txt` holds those counts, which are all zero, and a test keeps them so. CI's "Every example and kernel built natively" job also builds every kernel natively and checks that it links and prints what it should.
+The table also counts the functions in each kernel that LLVM doesn't take yet, from `fennec dev fallbacks`, and the run warns about them. A kernel with any doesn't build, so the run fails on it too. `fallbacks.txt` holds those counts, which are all zero, and a test keeps them so. CI's "Every example and kernel built natively" job also builds every kernel natively and checks that it links and prints what it should.
 
 Each kernel also has to print exactly what its target expects, which the target file holds as a hash.
 
 `copies.txt` holds how many copies each kernel's run makes: values changed while something else still held them, so the change went to a copy. A test builds each kernel for release, runs it on one thread under `FENNEC_COUNTS` and keeps the counts exact. They don't move with the machine or its load, so a copy the code generator starts making fails there, however small its cost in time.
 
-Targets come from twins built with overflow checks on, because Fennec always checks and that's the work being compared. The run's last column shows the percentage against the same twins without those checks, from `targets/unchecked/`. It's for reference only: nothing is judged on it.
+Targets come from twins built with overflow checks on, because Fennec always checks and that's the work being compared. A column near the end shows the percentage against the same twins without those checks, from `targets/unchecked/`. It's for reference only: nothing is judged on it.
+
+Targets come from twins that allocate through mimalloc, as Fennec's programs do, so the two sides differ only in their own code (#2934). Each twin says so where a Rust program would, with `#[global_allocator]`. `bench/twin-alloc` builds mimalloc for them at the versions the runtime pins, and a test checks that every twin has the line. Until 2026-12-02 the twins used the system's allocator, and a kernel that allocates a lot looked far faster than it was: `binary_trees` read 489% on an M5, and with the same allocator on both sides it reads 162%. The last column keeps that comparison, from twins built with `--cfg system_allocator` and pinned in `targets/system/`. Like the unchecked one, it's for reference only.
 
 ## The floor and the ratchet
 
@@ -81,13 +83,13 @@ These hold on both sides, the kernel and its twin:
 
 ## LLVM against Rust, Go and Java
 
-`fennec-bench llvm-suite` builds every kernel with `fennec build --llvm --release` and runs it
+`fennec-bench llvm-suite` builds every kernel with `fennec build --release` and runs it
 beside its overflow-checked twin, counting instructions where it can and timing both: ten runs
 each, taking turns and swapping which goes first. Each number is the twin's count or time over
 LLVM's, so 100 matches Rust. Times are each side's best run, which filters out other work on a
 shared machine, with the median beside it. A kernel is marked noisy when a median run is more
 than 5% slower than the best, on either side. Each kernel is also built the dev way,
-`fennec build --llvm` without `--release`, cached a function at a time, and raced against the
+`fennec build` without `--release`, cached a function at a time, and raced against the
 twin too, so a slip in dev builds shows. Both builds are timed, each from an empty Fennec home
 so no cache helps. The Suite report workflow runs it on
 x86-64 Linux and Arm Linux, where Valgrind counts, and on Arm macOS, after every push to `main`
@@ -136,6 +138,7 @@ case and keeps the last of a repeated field; the corpus sends neither.
 
 - It's outside the locked suite, which counts instructions a thread at a time, and has no targets. Being slow never fails it: only printing something other than the twin does.
 - The twins are a small cargo project of their own in `bench/parallel/twin`, with rayon pinned in its lock file. rayon is there only to be measured against: Fennec's pool uses `rayon-core`, the same version the twin's rayon runs on.
+- They allocate through mimalloc, at the runtime's versions, as the suite's twins do.
 - It needs the runtime with threads next to `fennec`, as `libfennec_runtime_threads.a` and `.bc`. CI builds them in `suite.yml`, and each machine's table joins the suite's report.
 
 ## Real programs against Rust with crates
@@ -150,11 +153,12 @@ case and keeps the last of a repeated field; the corpus sends neither.
 
 - It's outside the locked suite, whose twins are one file each, and has no targets. Being slow never fails it: only printing something other than the twin does.
 - The twins are a small cargo project of their own in `bench/realworld/twin`, built with the same flags as the suite's, with their crates pinned in its lock file. serde is there only to be measured against, and nothing shipped depends on it.
+- They allocate through mimalloc, at the runtime's versions, as the suite's twins do.
 - Each machine's table joins the suite's report.
 
 ## Pinning targets
 
-The twins beside the kernels are idiomatic code for the same work, in Rust, fully optimized: `opt-level=3`, fat link-time optimization, one codegen unit, abort on panic and no debug assertions. The CPU level is fixed, so a target doesn't depend on which machine pinned it, and is `x86-64-v3` on x86-64 and the baseline on 64-bit Arm. Each targets file says which compiler pinned it. `regex`'s twin runs on `crates/re`, the engine behind `std.re`. `fennec-bench pin` builds them, checks that each prints what its kernel prints, and writes their instruction counts to `targets/<architecture>.txt`, keeping each kernel's `enforced` mark. The twin of `selfhost` is `fennec dev tree`, the Rust front end.
+The twins beside the kernels are idiomatic code for the same work, in Rust, fully optimized: `opt-level=3`, fat link-time optimization, one codegen unit, abort on panic and no debug assertions, allocating through mimalloc as Fennec does. The CPU level is fixed, so a target doesn't depend on which machine pinned it, and is `x86-64-v3` on x86-64 and the baseline on 64-bit Arm. Each targets file says which compiler pinned it. `regex`'s twin runs on `crates/re`, the engine behind `std.re`. `fennec-bench pin` builds them, checks that each prints what its kernel prints, and writes their instruction counts to `targets/<architecture>.txt`, keeping each kernel's `enforced` mark. The twin of `selfhost` is `fennec dev tree`, the Rust front end.
 
 Everyday runs don't build or run the twins. They only read the targets.
 

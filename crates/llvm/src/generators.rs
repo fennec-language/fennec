@@ -75,7 +75,7 @@ impl<'p> Emit<'_, '_, 'p> {
         let def = self.module.generator(generator).ok_or("no such generator")?;
         // A closure outside the runtime's table can't be in a block of its.
         if !self.module.reads.runtime_closures() && def.slots.iter().any(|ty| matches!(ty, Type::Arrow(..))) {
-            return Err("it keeps a closure in a generator, which this backend doesn't take yet".to_owned());
+            return Err("it keeps a closure in a generator, which the compiler can't build yet".to_owned());
         }
         let id = self.module.layouts.id(&def.name).ok_or("a generator with no layout")?;
         let resume = self.module.function_named(&def.resume)?;
@@ -146,9 +146,7 @@ impl<'p> Emit<'_, '_, 'p> {
                 value
             }
             other => {
-                return Err(format!(
-                    "a generator fails with a {other:?}, which this backend doesn't take yet"
-                ));
+                return Err(format!("a generator fails with a {other}, which the compiler can't build yet"));
             }
         };
         self.line(&format!("store ptr {block}, ptr {at}"));
@@ -186,7 +184,10 @@ impl<'p> Emit<'_, '_, 'p> {
             // `yield`, took the slot's owner too, and a struct's text yielded was freed under it.
             self.release_inline(&kind, &at);
             self.store_field(&kind, &value, &at, "");
-            self.retain_inline(&kind, &at);
+            // A value made for this already has its owner here (#2833).
+            if !fresh {
+                self.retain_inline(&kind, &at);
+            }
         }
         Ok(())
     }
@@ -289,13 +290,13 @@ impl<'p> Emit<'_, '_, 'p> {
         let (base, kind) = self.operand(result)?;
         let (number, fields) = self.case_of(&kind, "Err")?;
         let (_, offset, held) = fields.into_iter().find(|(name, ..)| name == "error").ok_or("no error")?;
-        let held = held.ok_or("an error this backend doesn't take yet")?;
+        let held = held.ok_or("an error the compiler can't build yet")?;
         if !matches!(
             held,
             Kind::Boxed(_) | Kind::Str | Kind::List(_) | Kind::Dict(..) | Kind::Struct(_) | Kind::Enum(_)
         ) {
             return Err(format!(
-                "it expects a result whose error is a {held:?}, which this backend doesn't take yet"
+                "it expects a result whose error is a {held}, which the compiler can't build yet"
             ));
         }
         let fields_at = self.fields_at(&base, &kind);

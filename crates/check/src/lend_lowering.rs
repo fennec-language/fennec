@@ -1,5 +1,5 @@
 //! Writes each `with` over a source in as the source's own body, once a program checks, so
-//! every engine runs it with nothing new. `with transaction()? as tx:` and its block become the
+//! the compiler builds it with nothing new. `with transaction()? as tx:` and its block become the
 //! source's statements, its parameters bound to the arguments and its names hidden, with the
 //! `lend` replaced by `tx = ...` and the caller's block:
 //!
@@ -132,9 +132,10 @@ pub(crate) fn lower(
     wrote
 }
 
-/// Writes each `with` that opens several handles, `with a()? as x, b()? as y:`, as one inside
-/// another, saying whether there were any. Then they finish innermost first, and when one fails
-/// to open, the ones opened before it run their `else:`, as their blocks failed.
+/// Writes each `with` that opens several handles, `with a()? as x, b()? as y:`, or `with a()?,
+/// b()?:` naming none, as one inside another, saying whether there were any. Then they finish
+/// innermost first, and when one fails to open, the ones opened before it run their `else:`, as
+/// their blocks failed.
 pub(crate) fn nest(module: &mut Module, opened_apart: &BTreeSet<(u32, u32)>) -> bool {
     if opened_apart.is_empty() {
         return false;
@@ -173,12 +174,13 @@ fn nest_in(body: &mut [Stmt], opened_apart: &BTreeSet<(u32, u32)>, nested: &mut 
             StmtKind::With { value, names, body, lock: false } => {
                 if opened_apart.contains(&(value.span.start, value.span.end))
                     && let ExprKind::Tuple(items) = &value.kind
-                    && items.len() == names.len()
+                    && (items.len() == names.len() || names.is_empty())
                     && let Some(first) = items.first().cloned()
                 {
                     let mut inner = std::mem::take(body);
-                    for (item, held) in items.iter().zip(names.iter()).skip(1).rev() {
-                        let names = vec![held.clone()];
+                    for (at, item) in items.iter().enumerate().skip(1).rev() {
+                        // Each its own name, or none, as `with launch(a)?, launch(b)?:` names none.
+                        let names = names.get(at).cloned().into_iter().collect();
                         let kind = StmtKind::With { value: item.clone(), names, body: inner, lock: false };
                         inner = vec![Stmt { kind, span: each.span }];
                     }
@@ -683,6 +685,27 @@ pub(crate) fn name(name: &str, span: Span) -> Expr {
     Expr { kind: ExprKind::Name(name.to_owned()), span: here(span) }
 }
 
+/// What a `fail` at `at`, in a block whose failure is held, holds instead: the failure, raised
+/// there, so it's reported there once it's failed again after the cleanup (#2720). One already
+/// held, or that a `?` passed up, keeps where it was raised.
+fn raised_at(failure: &Expr, at: Span) -> Expr {
+    if matches!(&failure.kind, ExprKind::Name(held) if held.contains("__")) {
+        return failure.clone();
+    }
+    let given = |name: Option<&str>, value: Expr| fennec_syntax::Arg {
+        name: name.map(str::to_owned),
+        is_mut: false,
+        value,
+    };
+    let args = vec![
+        given(None, failure.clone()),
+        given(Some("start"), int(i64::from(at.start), at)),
+        given(Some("end"), int(i64::from(at.end), at)),
+    ];
+    let callee = Box::new(name("intrinsics.raised", at));
+    Expr { kind: ExprKind::Call { callee, args }, span: here(at) }
+}
+
 pub(crate) fn assign(target: &str, value: Expr, declare_mut: bool, ty: Option<TypeExpr>) -> Stmt {
     let span = value.span;
     let kind = StmtKind::Assign { target: name(target, span), op: None, value, declare_mut, ty };
@@ -846,6 +869,9 @@ impl Lowering<'_> {
         while at < body.len() {
             let Some(stmt) = body.get_mut(at) else { return };
             self.inner(stmt);
+            // A name made for what then can't be written in isn't a change: counted, it would
+            // have every round write in again, never done.
+            let made = self.made;
             let written = match &stmt.kind {
                 StmtKind::With { value, names, body: block, lock: false } => {
                     // `with src else fail E as x:`: every way the source fails does that instead.
@@ -883,13 +909,13 @@ impl Lowering<'_> {
                 }
                 _ => None,
             };
-            match written {
-                Some(written) => {
-                    let count = written.len();
-                    body.splice(at..=at, written);
-                    at += count;
-                }
-                None => at += 1,
+            if let Some(written) = written {
+                let count = written.len();
+                body.splice(at..=at, written);
+                at += count;
+            } else {
+                self.made = made;
+                at += 1;
             }
         }
     }
@@ -1222,7 +1248,8 @@ pub(crate) fn written_type(ty: &crate::types::Type) -> Option<(TypeExpr, Expr)> 
     let low = here(Span::default()).start;
     let span = Span { start: low, end: low + 1 };
     let written = ty.written(span)?;
-    let bracketed = written.as_expr(span)?;
+    // A function type is spelled as brackets read one, as `->[int, int]` for `(int) -> int`.
+    let bracketed = written.as_bracketed(span)?;
     Some((written, bracketed))
 }
 
@@ -1639,6 +1666,7 @@ fn exits(body: &mut Vec<Stmt>, caller: &mut Caller<'_>, in_loop: bool) {
         // is the loop's, not the block's.
         let own_loop = in_loop || matches!(stmt.kind, StmtKind::While { .. } | StmtKind::For { .. });
         let unheld = fails_unheld(stmt);
+        let failing = stmt.span;
         for value in stmt_exprs(stmt) {
             outer_cases(value, &mut |cases| exits(cases, caller, own_loop));
         }
@@ -1657,7 +1685,7 @@ fn exits(body: &mut Vec<Stmt>, caller: &mut Caller<'_>, in_loop: bool) {
             StmtKind::Fail(failure) if let Some(failed) = caller.failed => {
                 caller.ways.failed = true;
                 caller.fails_made += 1;
-                Some(vec![assign(failed, failure.clone(), false, None), stmt_break(span)])
+                Some(vec![assign(failed, raised_at(failure, failing), false, None), stmt_break(span)])
             }
             StmtKind::Break if !in_loop => {
                 caller.ways.broke = true;
@@ -2307,10 +2335,11 @@ fn funnel_fails(body: &mut Vec<Stmt>, failed: &str, span: Span) -> usize {
         for value in stmt_exprs(each) {
             outer_cases(value, &mut |cases| made += funnel_fails(cases, failed, span));
         }
+        let failing = each.span;
         let replaced = match &mut each.kind {
             StmtKind::Fail(failure) => {
                 made += 1;
-                Some(vec![assign(failed, failure.clone(), false, None), stmt_break(span)])
+                Some(vec![assign(failed, raised_at(failure, failing), false, None), stmt_break(span)])
             }
             StmtKind::If { branches, otherwise } => {
                 for (_, branch) in branches {

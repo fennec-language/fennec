@@ -59,7 +59,7 @@ use fennec_syntax::{BinOp, Span, UnaryOp};
 
 pub use costs::{Cost, Finding, HotReach, Shared, costs, reached_from_hot};
 pub use guard::guard_shared;
-pub use lower::{MAIN_SHOWN, Options, lower, lower_some, lower_with};
+pub use lower::{MAIN_SHOWN, Options, SHARED_IN_STD, lower, lower_some, lower_with};
 pub use validate::validate;
 
 /// A program's functions: those lowered so far, and those that couldn't be yet.
@@ -71,8 +71,8 @@ pub struct Program {
     pub errors: Vec<StructDef>,
     /// Every generator that's passed around as a value.
     pub generators: Vec<GeneratorDef>,
-    /// The value of each constant that isn't a literal, as a function of no arguments. An
-    /// engine works each out once, before anything needs it.
+    /// The value of each constant that isn't a literal, as a function of no arguments. The
+    /// program works each out once, before anything needs it.
     pub constants: Vec<Function>,
     pub functions: Vec<Function>,
     pub not_lowered: Vec<NotLowered>,
@@ -373,7 +373,7 @@ pub enum InstKind {
         dest: LocalId,
         parts: Vec<FormatPart>,
     },
-    /// Something the engines provide, by name: a function like `sum`, or a method like
+    /// Something built in, by name: a function like `sum`, or a method like
     /// `list.append` or `Stdout.print` with its object first. `changes` says it changes the
     /// local its first argument names. A call with named arguments has their names on the
     /// end, in name order, like `sorted.key`, and they come last in that order.

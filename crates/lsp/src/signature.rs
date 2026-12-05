@@ -255,7 +255,33 @@ fn named(known: &Known<'_>, name: &str, path: &str) -> Vec<Shape> {
         }
     }
     shapes.truncate(1);
+    if shapes.is_empty() {
+        shapes = builtin(name);
+    }
     shapes
+}
+
+/// A builtin function's signatures, one for each way it's called, from the checker's table: none
+/// is declared in a file.
+fn builtin(name: &str) -> Vec<Shape> {
+    let Some(builtin) = fennec_check::builtin(name).filter(|builtin| builtin.offered) else {
+        return Vec::new();
+    };
+    let doc = Some(builtin.doc.to_owned());
+    builtin
+        .forms
+        .iter()
+        .map(|(params, gives)| {
+            let params = params
+                .iter()
+                .map(|written| {
+                    let name = written.split([':', '=']).next().unwrap_or(written).trim();
+                    (name.to_owned(), (*written).to_owned())
+                })
+                .collect();
+            Shape::new(name, params, &format!(" -> {gives}"), doc.clone())
+        })
+        .collect()
 }
 
 /// What a method called on the object ending at `at` can be.
@@ -358,14 +384,21 @@ fn active(text: &str, offset: usize, call: &Call, shape: &Shape) -> usize {
 }
 
 /// The signature help for byte `offset` of `text`, the open document `file` of `program`.
+/// Of a builtin's several ways to be called, as `range`'s, the first that takes as many
+/// arguments as the call has so far; the first, when none does.
+fn chosen(shapes: &[Shape], call: &Call) -> usize {
+    shapes.iter().position(|shape| shape.names.len() > call.commas).unwrap_or(0)
+}
+
 pub(crate) fn help(program: &Path, file: &Path, text: &str, offset: usize, overlay: Overlay) -> Json {
     let Some(call) = open_call(text, offset) else { return Json::Null };
     let shapes = shapes(program, file, text, (offset, &call), overlay);
-    let Some(first) = shapes.first() else { return Json::Null };
+    let chosen = chosen(&shapes, &call);
+    let Some(first) = shapes.get(chosen) else { return Json::Null };
     let parameter = active(text, offset, &call, first);
     Json::object([
         ("signatures", Json::Array(shapes.iter().map(Shape::protocol).collect())),
-        ("activeSignature", Json::number(0)),
+        ("activeSignature", Json::number(chosen)),
         ("activeParameter", Json::number(parameter)),
     ])
 }
@@ -386,9 +419,12 @@ pub(crate) fn unwritten(
     if !typed.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '_') {
         return Vec::new();
     }
-    let Some(shape) = shapes(program, file, text, (offset, &call), overlay).into_iter().next() else {
+    let mut shapes = shapes(program, file, text, (offset, &call), overlay);
+    let chosen = chosen(&shapes, &call);
+    if chosen >= shapes.len() {
         return Vec::new();
-    };
+    }
+    let shape = shapes.swap_remove(chosen);
     // The arguments before this one, each named or in its place, split at the call's own commas.
     let before = text.get(call.open + 1..call.argument).unwrap_or("");
     let (mut given, mut start, mut depth) = (Vec::new(), 0, 0_usize);

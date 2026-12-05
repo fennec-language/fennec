@@ -218,7 +218,7 @@ impl Lowering<'_> {
         Ok(read)
     }
 
-    /// An item of a value of type `ty`: by what the engines provide, or the type's own `[]`.
+    /// An item of a value of type `ty`: built in, or the type's own `[]`.
     pub(super) fn read_item(
         &mut self,
         ty: &Type,
@@ -646,13 +646,12 @@ impl Lowering<'_> {
     /// What an `assert` tests, and the two sides of a comparison.
     fn asserted(&mut self, cond: &Expr) -> Lowered<(Operand, Option<(Operand, Operand)>)> {
         let span = cond.span;
-        // A failed assert says what each side was, so a `Secret` in one has to stay hidden, and a
-        // `shared` value in one shows what it holds, as printing it does, not the cell it's in.
+        // A failed assert says what each side was, as printing shows it: a type with its own
+        // `def str` writes its text wherever it is in a side, as a `Duration` shows `300ms`, a
+        // `Secret` stays hidden, and a `shared` value shows what it holds, not the cell it's in.
         if let ExprKind::Binary { lhs, rhs, .. } = &cond.kind {
             for side in [lhs, rhs] {
-                if let Some(held) = self.type_at(side.span)
-                    && (self.holds_secret(&held, &mut Vec::new()) || self.holds_shared(&held))
-                {
+                if let Some(held) = self.type_at(side.span) {
                     self.own_texts_within(&held, &mut Vec::new(), side.span)?;
                 }
             }

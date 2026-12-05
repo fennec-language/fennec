@@ -13,7 +13,7 @@
 ## waits while it's empty. `send_within` and `receive_within` give up after a while, failing
 ## with `Timeout`. A channel closes when its `with` block ends: a send on it then fails with
 ## `Closed`, and a receive gives `None` once nothing's left in it.
-from std.intrinsics import channel_close, channel_free, channel_listen, channel_new, channel_new_every, channel_receive, channel_send, stop
+from std.intrinsics import channel_close, channel_free, channel_keep_listener, channel_listen, channel_new, channel_new_every, channel_receive, channel_send, stop
 from std.time import Duration
 
 ## A send on a channel that's closed.
@@ -194,6 +194,7 @@ export enum Behind:
 ## wash dry
 ## ```
 export struct Channel[T]:
+    @handle
     _channel: int
     ## Whether it's to `.Every` listener: its messages are listened to, never taken one at a time.
     _every = False
@@ -228,6 +229,25 @@ export struct Channel[T]:
     ## ```
     def send_within(self, message: T, wait: Duration) fails Closed | Timeout:
         sent(channel_send[T](self._channel, message, nanos_of(wait)), wait=wait)?
+
+    ## Closes it before its `with` block ends, as that end would: a send after it fails with
+    ## `Closed`, and receivers take what's left, then `None`, so a loop over it ends. Workers
+    ## reading one queue each stop once it's closed and drained, with no stop message for each.
+    ##
+    ## ```fennec
+    ## from std.concurrent import channel
+    ##
+    ## with channel[int](size=4) as numbers:
+    ##     numbers.send(1)?
+    ##     numbers.send(2)?
+    ##     numbers.close()
+    ##     stdout.print([number for number in numbers])
+    ## ```
+    ## ```output
+    ## [1, 2]
+    ## ```
+    def close(self):
+        channel_close(self._channel)
 
     ## The next message, waiting as long as the channel is empty, or `None` once it's closed and
     ## nothing's left in it. A channel to `.Every` has no one next message, so asking it for one
@@ -300,9 +320,9 @@ export struct Channel[T]:
     ## 1
     ## ```
     def iter(self) -> Iterator[T]:
-        listener = channel_listen(self._channel, False)
+        kept = kept_listener(channel_listen(self._channel, False))
         while True:
-            message = next_message[T](listener) else return
+            message = next_message[T](kept.listener) else return
             yield message
 
     ## As `iter`, saying what to do when this listener of a channel to `.Every` falls behind.
@@ -322,9 +342,9 @@ export struct Channel[T]:
     ## ```
     def listen(self, when_behind: Behind? = None) -> Iterator[T]:
         behind: Behind = when_behind else .Fail
-        listener = channel_listen(self._channel, behind == .DropOldest)
+        kept = kept_listener(channel_listen(self._channel, behind == .DropOldest))
         while True:
-            message = next_message[T](listener) else return
+            message = next_message[T](kept.listener) else return
             yield message
 
     ## The sending end, to hand to a task.
@@ -361,7 +381,8 @@ export struct Channel[T]:
     ## 1 2
     ## ```
     def inbox(self) -> Inbox[T]:
-        return Inbox[T](_channel=channel_listen(self._channel, False))
+        listener = channel_listen(self._channel, False)
+        return Inbox[T](_channel=listener, _kept=kept_listener(listener))
 
 ## The receiving end of a channel: a task's inbox, as `with launch` makes it.
 ##
@@ -379,7 +400,12 @@ export struct Channel[T]:
 ## 10
 ## ```
 export struct Inbox[T]:
+    @handle
     _channel: int
+    ## What stops its listener listening, of a channel to `.Every`, once the last copy of the
+    ## inbox goes, in whatever task. None for a task's own inbox, of a channel no one else
+    ## listens to, which `with launch(...)` makes.
+    _kept: HeldListener? = None
 
     ## The next message, waiting as long as there's none, or `None` once the channel is closed
     ## and nothing's left in it.
@@ -461,6 +487,7 @@ export struct Inbox[T]:
 ## 1 2 3
 ## ```
 export struct Sender[T]:
+    @handle
     _channel: int
 
     ## Sends `message`, waiting as long as the channel is full.
@@ -498,6 +525,27 @@ export struct Sender[T]:
     def send_within(self, message: T, wait: Duration) fails Closed | Timeout:
         sent(channel_send[T](self._channel, message, nanos_of(wait)), wait=wait)?
 
+    ## Closes the channel it sends on, as `Channel`'s `close()` does: how a producer says it's
+    ## done, so a loop over the other end ends once it's read what's left.
+    ##
+    ## ```fennec
+    ## from std.concurrent import Closed, Sender, channel
+    ##
+    ## def counts_to_three(to: Sender[int]) fails Closed:
+    ##     for number in range(3):
+    ##         to.send(number)?
+    ##     to.close()
+    ##
+    ## with channel[int](size=1) as numbers:
+    ##     with launch(() => counts_to_three(numbers.sender())?)?:
+    ##         stdout.print(sum(number for number in numbers))
+    ## ```
+    ## ```output
+    ## 3
+    ## ```
+    def close(self):
+        channel_close(self._channel)
+
 ## How long to wait, in nanoseconds, as the runtime takes it: -1 for as long as it takes. A
 ## negative `timeout` has already run out, so it doesn't wait at all.
 def nanos_of(timeout: Duration?) -> int:
@@ -513,6 +561,21 @@ def sent(answer: int, wait: Duration?) fails Closed | Timeout:
 ## What a send that waits as long as it takes answers: 0 sent, 1 closed.
 def sent_while_open(answer: int) fails Closed:
     if answer == 1: fail Closed()
+
+## A listener, of a channel to `.Every`, held so it stops listening when the last copy of it
+## goes: a loop's generator, however the loop ends, by `break`, `return`, a failure, a crash or a
+## stop of its task, or the last copy of an inbox, in whatever task. A channel that lives as long
+## as a server so keeps nothing for a loop or an inbox that's over (#2920). Declared `shared`, as
+## a program no longer can, until lowering takes a std struct holding a `shared` value with no
+## extra check round (#2991).
+shared HeldListener:
+    listener: int
+
+## `listener` held as a `HeldListener`.
+def kept_listener(listener: int) -> HeldListener:
+    kept = HeldListener(listener=listener)
+    channel_keep_listener(kept, listener)
+    return kept
 
 ## The next message on channel `channel`, waiting as long as it takes, or `None` once it's closed
 ## and empty.
@@ -873,6 +936,7 @@ export struct Borrowed[T]:
     value: T
     _back: Sender[Given[T]]
     _notes: Sender[PoolNote[T]]
+    @handle
     _keeper: int
 
     ## Hands the value back to its keeper, saying whether the block that had it succeeded: one

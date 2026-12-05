@@ -1,5 +1,6 @@
 //! Printing and f-strings.
 
+use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
 use fennec_ir::{FormatPart, LocalId, Operand};
@@ -140,7 +141,7 @@ impl Emit<'_, '_, '_> {
         if self.is_optional(kind) {
             let (number, fields) = self.case_of(kind, "Some")?;
             let (_, offset, held) = fields.first().cloned().ok_or("an optional with nothing in it")?;
-            let held = held.ok_or("an optional of something this backend doesn't take yet")?;
+            let held = held.ok_or("an optional of something the compiler can't build yet")?;
             let base = self.fields_at(value, kind);
             let (tag, some) = (self.temp(), self.temp());
             self.line(&format!("{tag} = load i64, ptr {base}"));
@@ -205,7 +206,8 @@ impl Emit<'_, '_, '_> {
                 self.release_quietly(&text);
                 self.leave_if_failed();
             }
-            Kind::List(_) | Kind::Boxed(_) | Kind::Bytes | Kind::Dict(..) => {
+            // A capability is a block the runtime shows as its type, as `<Stdout>`.
+            Kind::List(_) | Kind::Boxed(_) | Kind::Bytes | Kind::Dict(..) | Kind::Cap => {
                 self.declare("declare void @fennec_print_block(ptr) nounwind");
                 self.line(&format!("call void @fennec_print_block(ptr {value})"));
                 self.leave_if_failed();
@@ -221,7 +223,7 @@ impl Emit<'_, '_, '_> {
             // A name narrowed to `None`, like `x` after `x = None`, holds nothing but prints so.
             Kind::Unit => self.print_text("None"),
             other => {
-                return Err(format!("it prints a {other:?}, which this backend doesn't take yet"));
+                return Err(format!("it prints a {other}, which the compiler can't build yet"));
             }
         }
         Ok(())
@@ -255,10 +257,12 @@ impl Emit<'_, '_, '_> {
             }
             Kind::U64 | Kind::F32 => Ok(self.sized_text(value, kind)),
             // Holding strings or lists, or an enum's fields, it's written by the runtime, from a
-            // block made of it. So is an array, which is written as a list.
+            // block made of it. So is an array, which is written as a list, and a value that
+            // writes its own text or holds one that does, which the runtime writes through it.
             Kind::Struct(id) | Kind::Enum(id)
                 if self.holds_inline(kind)
                     || self.array_shape(kind).is_some()
+                    || self.holds_own_text(kind)
                     || self.module.layouts.get(*id).is_some_and(|layout| {
                         layout.cases.iter().flatten().any(|case| !case.fields.is_empty())
                     }) =>
@@ -311,7 +315,7 @@ impl Emit<'_, '_, '_> {
                 });
                 for (at, field) in shown.enumerate() {
                     let field_kind = Kind::from_ty(self.module.layouts, field.ty)
-                        .ok_or("a field this backend doesn't take yet")?;
+                        .ok_or("a field the compiler can't build yet")?;
                     let label = match (at, tuple) {
                         (0, true) => String::new(),
                         (_, true) => ", ".to_owned(),
@@ -352,9 +356,8 @@ impl Emit<'_, '_, '_> {
                 self.retain(&text);
                 Ok(text)
             }
-            other => {
-                Err(format!("it formats a {other:?} inside a struct, which this backend doesn't take yet"))
-            }
+            Kind::Cap => Ok(self.text_of_block(value)),
+            other => Err(format!("it formats a {other} inside a struct, which the compiler can't build yet")),
         }
     }
 
@@ -505,7 +508,7 @@ impl Emit<'_, '_, '_> {
         let joined = self.label("error_shown");
         for (number, case) in cases.iter().enumerate() {
             let field = case.fields.first().ok_or("a case of an error holds nothing")?;
-            let held = Kind::from_ty(layouts, field.ty).ok_or("a field this backend doesn't take yet")?;
+            let held = Kind::from_ty(layouts, field.ty).ok_or("a field the compiler can't build yet")?;
             let (same, this, next) = (self.temp(), self.label("error_is"), self.label("error_not"));
             self.line(&format!("{same} = icmp eq i64 {tag}, {number}"));
             self.line(&format!("br i1 {same}, label %{this}, label %{next}"));
@@ -515,6 +518,12 @@ impl Emit<'_, '_, '_> {
             // Printed as itself, a string member is its text, unquoted; anything else is written
             // as it's shown.
             let text = match (how, &held) {
+                // A generator member shows the type it's of, which names its case.
+                (_, Kind::Gen) => {
+                    let text = self.literal(&format!("<{}>", case.name));
+                    self.retain(&text);
+                    text
+                }
                 (Shown::Plain, Kind::Str) if self.headers() => self.owned_text_block(&inside),
                 (Shown::Plain, Kind::Str) => {
                     self.retain(&inside);
@@ -606,7 +615,7 @@ impl Emit<'_, '_, '_> {
         if self.is_optional(kind) {
             let (number, fields) = self.case_of(kind, "Some")?;
             let (_, offset, held) = fields.first().cloned().ok_or("an optional with nothing in it")?;
-            let held = held.ok_or("an optional of something this backend doesn't take yet")?;
+            let held = held.ok_or("an optional of something the compiler can't build yet")?;
             let base = self.fields_at(value, kind);
             let (tag, some, shown) = (self.temp(), self.temp(), self.temp_slot(&none));
             self.line(&format!("{tag} = load i64, ptr {base}"));
@@ -639,7 +648,9 @@ impl Emit<'_, '_, '_> {
                 }
                 Ok(text)
             }
-            Kind::List(_) | Kind::Boxed(_) | Kind::Bytes | Kind::Dict(..) => Ok(self.text_of_block(value)),
+            Kind::List(_) | Kind::Boxed(_) | Kind::Bytes | Kind::Dict(..) | Kind::Cap => {
+                Ok(self.text_of_block(value))
+            }
             _ => self.plain_text(value, kind),
         }
     }
@@ -656,6 +667,31 @@ impl Emit<'_, '_, '_> {
         text
     }
 
+    /// Whether a struct or an enum written in place writes its own text with a `def str`, or has a
+    /// field that does, however deep. Written field by field here, it would show that field's
+    /// fields, as a `Duration` showing `Duration(nanos=300000000)` for `300ms`.
+    fn holds_own_text(&self, kind: &Kind) -> bool {
+        let own = self.module.reads.own_texts();
+        !own.is_empty() && self.own_text_within(kind, own, &mut Vec::new())
+    }
+
+    fn own_text_within(&self, kind: &Kind, own: &BTreeSet<u32>, seen: &mut Vec<u32>) -> bool {
+        let (Kind::Struct(id) | Kind::Enum(id)) = kind else { return false };
+        if own.contains(id) {
+            return true;
+        }
+        if seen.contains(id) {
+            return false;
+        }
+        seen.push(*id);
+        let layouts = self.module.layouts;
+        let Some(layout) = layouts.get(*id) else { return false };
+        let cases = layout.cases.iter().flatten().flat_map(|case| &case.fields);
+        layout.fields.iter().chain(cases).any(|field| {
+            Kind::from_ty(layouts, field.ty).is_some_and(|held| self.own_text_within(&held, own, seen))
+        })
+    }
+
     /// A new string with the text of a list, a dict or a block of a struct, which the runtime
     /// writes from the block.
     fn text_of_block(&mut self, value: &str) -> String {
@@ -665,41 +701,112 @@ impl Emit<'_, '_, '_> {
         text
     }
 
+    /// A new string holding a value with no spec, as `print` writes it.
+    fn plain_piece(&mut self, value: &str, kind: &Kind) -> Result<String, String> {
+        // An optional held as an enum, as a `(Circle | str)?`, is what it holds, written as `print`
+        // writes it, a string with no quotes, or `None`. The runtime's text of its block put a
+        // string in quotes, as inside a list (#2833).
+        if self.is_optional(kind) {
+            let (number, fields) = self.case_of(kind, "Some")?;
+            let (_, offset, held) = fields.first().cloned().ok_or("an optional with nothing in it")?;
+            let held = held.ok_or("an optional of something the compiler can't build yet")?;
+            let base = self.fields_at(value, kind);
+            let (tag, none) = (self.temp(), self.temp());
+            self.line(&format!("{tag} = load i64, ptr {base}"));
+            self.line(&format!("{none} = icmp ne i64 {tag}, {number}"));
+            return self.piece_or_none(&none, |emit| {
+                let at = emit.offset(&base, offset);
+                let inner = if held.in_memory() { at } else { emit.load_field(&held, &at, "") };
+                emit.plain_piece(&inner, &held)
+            });
+        }
+        let temp = self.temp();
+        match kind {
+            Kind::Int => {
+                self.declare("declare ptr @fennec_int_text(i64) nounwind");
+                self.line(&format!("{temp} = call ptr @fennec_int_text(i64 {value})"));
+            }
+            Kind::Float => {
+                self.declare("declare ptr @fennec_float_text(double) nounwind");
+                self.line(&format!("{temp} = call ptr @fennec_float_text(double {value})"));
+            }
+            Kind::U64 | Kind::F32 => return Ok(self.sized_text(value, kind)),
+            Kind::Str if self.headers() => return Ok(self.owned_text_block(value)),
+            Kind::Str => {
+                self.retain(value);
+                return Ok(value.to_owned());
+            }
+            Kind::Bool | Kind::Struct(_) | Kind::Enum(_) => return self.plain_text(value, kind),
+            // A union of plain types is its value's text, written as `print` writes it.
+            Kind::Boxed(_) if self.is_union(kind) => return self.plain_text(value, kind),
+            Kind::List(_) | Kind::Boxed(_) | Kind::Bytes | Kind::Dict(..) | Kind::Cap => {
+                return Ok(self.text_of_block(value));
+            }
+            // A name narrowed to `None` is written so.
+            Kind::Unit => {
+                let none = self.literal("None");
+                self.retain(&none);
+                return Ok(none);
+            }
+            // An optional: `None` written so, and anything else as what it holds is written. Each
+            // checked and stopped the build: "it formats a MaybeText" (#2824).
+            Kind::MaybeText | Kind::Maybe(_) => {
+                let (none, held) = match kind {
+                    Kind::Maybe(held) => {
+                        let none = self.temp();
+                        self.line(&format!("{none} = icmp eq ptr {value}, null"));
+                        (none, (**held).clone())
+                    }
+                    _ => (self.header_is_none(value), Kind::Str),
+                };
+                return self.piece_or_none(&none, |emit| emit.plain_piece(value, &held));
+            }
+            other => return Err(format!("it formats a {other}, which the compiler can't build yet")),
+        }
+        Ok(temp)
+    }
+
+    /// A new string holding `None` when `none` is true, and otherwise what `held` writes, in the
+    /// block it's written in.
+    fn piece_or_none(
+        &mut self,
+        none: &str,
+        held: impl FnOnce(&mut Self) -> Result<String, String>,
+    ) -> Result<String, String> {
+        let slot = self.temp_slot("null");
+        let (missing, holds, joined) =
+            (self.label("shown_none"), self.label("shown"), self.label("shown_done"));
+        self.line(&format!("br i1 {none}, label %{missing}, label %{holds}"));
+        self.start_block(&missing);
+        let literal = self.literal("None");
+        self.retain(&literal);
+        self.line(&format!("store ptr {literal}, ptr {slot}"));
+        self.line(&format!("br label %{joined}"));
+        self.start_block(&holds);
+        let text = held(self)?;
+        self.line(&format!("store ptr {text}, ptr {slot}"));
+        self.line(&format!("br label %{joined}"));
+        self.start_block(&joined);
+        let shown = self.temp();
+        self.line(&format!("{shown} = load ptr, ptr {slot}"));
+        Ok(shown)
+    }
+
     /// A new string holding a value, by a spec if it has one.
     fn piece(&mut self, value: &Operand, spec: Option<&str>, span: Span) -> Result<String, String> {
+        // A generator shows the type it's of, as `print` writes it.
+        if let (Operand::Local(local), None) = (value, spec)
+            && *self.kind_of(*local)? == Kind::Gen
+        {
+            let ty = self.function.locals.get(local.0).map(|held| held.ty.to_string()).unwrap_or_default();
+            let text = self.literal(&format!("<{ty}>"));
+            self.retain(&text);
+            return Ok(text);
+        }
         let (value, kind) = self.operand(value)?;
         let temp = self.temp();
         let Some(spec) = spec else {
-            match kind {
-                Kind::Int => {
-                    self.declare("declare ptr @fennec_int_text(i64) nounwind");
-                    self.line(&format!("{temp} = call ptr @fennec_int_text(i64 {value})"));
-                }
-                Kind::Float => {
-                    self.declare("declare ptr @fennec_float_text(double) nounwind");
-                    self.line(&format!("{temp} = call ptr @fennec_float_text(double {value})"));
-                }
-                Kind::U64 | Kind::F32 => return Ok(self.sized_text(&value, &kind)),
-                Kind::Str if self.headers() => return Ok(self.owned_text_block(&value)),
-                Kind::Str => {
-                    self.retain(&value);
-                    return Ok(value);
-                }
-                Kind::Bool | Kind::Struct(_) | Kind::Enum(_) => return self.plain_text(&value, &kind),
-                // A union of plain types is its value's text, written as `print` writes it.
-                Kind::Boxed(_) if self.is_union(&kind) => return self.plain_text(&value, &kind),
-                Kind::List(_) | Kind::Boxed(_) | Kind::Bytes | Kind::Dict(..) => {
-                    return Ok(self.text_of_block(&value));
-                }
-                // A name narrowed to `None` is written so.
-                Kind::Unit => {
-                    let none = self.literal("None");
-                    self.retain(&none);
-                    return Ok(none);
-                }
-                other => return Err(format!("it formats a {other:?}, which this backend doesn't take yet")),
-            }
-            return Ok(temp);
+            return self.plain_piece(&value, &kind);
         };
         let spec = self.literal(spec);
         let (from, to) = self.place_in_source(span);
@@ -726,7 +833,7 @@ impl Emit<'_, '_, '_> {
                 self.leave_if_failed();
             }
             other => {
-                return Err(format!("it formats a {other:?} by a spec, which this backend doesn't take yet"));
+                return Err(format!("it formats a {other} by a spec, which the compiler can't build yet"));
             }
         }
         self.leave_if_failed();
@@ -1368,7 +1475,9 @@ impl Emit<'_, '_, '_> {
                 self.line(&format!("{flipped} = xor i1 {bit}, true"));
                 Ok(flipped)
             }
-            other => Err(format!("it uses {other:?} on strings, which this backend doesn't take yet")),
+            other => {
+                Err(format!("it uses `{}` on strings, which the compiler can't build yet", other.symbol()))
+            }
         }
     }
 
@@ -1691,7 +1800,7 @@ tagged:
                 self.declare("declare i64 @fennec_unit() nounwind");
                 self.line(&format!("{handle} = call i64 @fennec_unit()"));
             }
-            other => return Err(format!("it matches on a {other:?}, which this backend doesn't take yet")),
+            other => return Err(format!("it matches on a {other}, which the compiler can't build yet")),
         }
         self.declare("declare void @fennec_no_match(i64, i64, i64) #1");
         let (from, to) = self.place_in_source(span);
@@ -1852,6 +1961,24 @@ tagged:
                 self.line(&format!("{temp} = call ptr @fennec_str_join(ptr {separator}, ptr {list})"));
                 let temp = self.text_value(&temp);
                 self.assign(dest.ok_or("no result")?, &temp)
+            }
+            // `strip(chars)` and its sides, as `loop_builtin` takes the ones with no characters
+            // given: the runtime's own code, giving the text itself back when nothing comes off.
+            "str.strip" | "str.lstrip" | "str.rstrip" => {
+                let which = match name {
+                    "str.lstrip" => 1,
+                    "str.rstrip" => 2,
+                    _ => 0,
+                };
+                let text = self.block_operand(first.ok_or("no argument")?, made)?;
+                let chars = self.block_operand(args.get(1).ok_or("no characters")?, made)?;
+                self.declare("declare ptr @fennec_str_strip_chars(ptr, ptr, i64) nounwind");
+                let stripped = self.temp();
+                self.line(&format!(
+                    "{stripped} = call ptr @fennec_str_strip_chars(ptr {text}, ptr {chars}, i64 {which})"
+                ));
+                let stripped = self.text_value(&stripped);
+                self.assign(dest.ok_or("no result")?, &stripped)
             }
             // The runtime's own code: a new block owned once.
             "str.upper" | "str.lower" | "str.replace" => {
@@ -2035,7 +2162,7 @@ tagged:
                 self.leave_if_failed();
                 self.assign(dest.ok_or("no result")?, &parts)
             }
-            other => Err(format!("it calls `{other}`, which this backend doesn't take yet")),
+            other => Err(format!("it calls `{other}`, which the compiler can't build yet")),
         }
     }
 }

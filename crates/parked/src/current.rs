@@ -157,9 +157,17 @@ pub(crate) fn suspend(request: Request) -> Option<Wake> {
     Some(wake)
 }
 
-/// The address of a byte on the stack this runs on. Under the address sanitizer with
-/// `detect_stack_use_after_return`, a local can live on a fake stack on the heap instead, which
-/// fails the stack check, so the sanitizer runs turn that off.
+/// Where on the stack this runs: the real stack pointer, as the runtime's depth limits read it. Not
+/// a local's address: under the address sanitizer's `detect_stack_use_after_return`, a local whose
+/// address is taken lives on a stack the sanitizer keeps elsewhere, which failed the stack check.
+#[cfg(not(miri))]
+fn here() -> usize {
+    psm::stack_pointer().addr()
+}
+
+/// Where on the stack this runs, under Miri: a local's address. Miri runs no assembly, so psm
+/// leaves out its stack pointer there, and Miri has no sanitizer's stack to put a local on.
+#[cfg(miri)]
 #[inline(never)]
 fn here() -> usize {
     let marker = 0_u8;

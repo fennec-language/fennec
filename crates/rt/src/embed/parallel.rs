@@ -337,6 +337,8 @@ impl Run {
         if self.waiting {
             self.done.counts_joins(true, self.task.as_ref().map(crate::replay::Task::name));
             self.named = Some(super::deadlock::CallName::here());
+            // Its ranges are under its caller while they run, as tasks it launched are.
+            self.calling.waits();
         }
     }
 
@@ -1138,6 +1140,13 @@ pub extern "C" fn parallel_stream_waiting(list: i64, body: MapBody, env: i64, el
     parallel_stream(list, body, env, element)
 }
 
+/// The most workers the runtime makes, whatever `FENNEC_THREADS` asks for. Each is a thread and a
+/// poll of its own, and more than this many run no more of a program at once on any machine it
+/// runs on: 20,000 took a minute and over a gigabyte just to start, and then went past what the
+/// system lets a process have (runtime exhaustion audit, 2026-11-20). A recording that says its
+/// run had more is damaged, as the recorder writes the count it was held to.
+pub(crate) const MOST_WORKERS: usize = 256;
+
 #[cfg(not(any(test, feature = "threads")))]
 mod pool {
     //! Without threads, every range runs on the calling thread, one after another.
@@ -1196,6 +1205,9 @@ mod pool {
         pub(super) fn is_task_s(self) -> bool {
             false
         }
+
+        #[expect(clippy::unused_self, reason = "it stands in for the threads build's")]
+        pub(super) fn waits(&mut self) {}
     }
 
     pub(super) struct BeforeRange;

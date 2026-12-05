@@ -11,13 +11,35 @@ use crate::lists::FIELDS_OFFSET;
 /// Why `json.dumps`, `json.loads`, `toml.dumps` or `toml.loads`, `name`, of what has no `def
 /// serialize` or `def deserialize`, isn't built: std's readers and writers in Fennec can't take
 /// it, and native code has no other way to write or read it. `name` may have named arguments on
-/// its end, as in `json.dumps.indent`.
-pub(crate) fn not_saved_natively(name: &str) -> String {
+/// its end, as in `json.dumps.indent`. `saved` is the type it saves or loads, which the message
+/// names, so it says which call it is (#2824).
+pub(crate) fn not_saved_natively(name: &str, saved: Option<&fennec_check::Type>) -> String {
     let function = name.split('.').take(2).collect::<Vec<_>>().join(".");
-    format!("its `{function}` is of a type that can't be saved natively yet")
+    match saved {
+        Some(saved) => format!("its `{function}` of a {saved} can't be saved natively yet"),
+        None => format!("its `{function}` is of a type that can't be saved natively yet"),
+    }
 }
 
 impl Emit<'_, '_, '_> {
+    /// The type a saving call saves or loads: what `dumps` is given, or what `loads` gives back when
+    /// it reads one.
+    pub(crate) fn saved_type(
+        &self,
+        name: &str,
+        dest: Option<LocalId>,
+        args: &[fennec_ir::Operand],
+    ) -> Option<fennec_check::Type> {
+        if name.contains(".dumps") {
+            return args.first().and_then(|value| self.function.type_of(value));
+        }
+        let given = self.function.locals.get(dest?.0)?.ty.clone();
+        Some(match given {
+            fennec_check::Type::Result(read, _) => *read,
+            other => other,
+        })
+    }
+
     /// A result made here from a temporary holding `Ok` or `Err`, written into `dest`'s slot, or
     /// into a block given back for `dest` to take once the temporaries are let go of.
     pub(crate) fn result_from(
@@ -103,7 +125,7 @@ impl Emit<'_, '_, '_> {
                 return Ok((handle, Some(block)));
             }
             other => {
-                return Err(format!("it writes JSON of a {other:?}, which this backend doesn't take yet"));
+                return Err(format!("it writes JSON of a {other}, which the compiler can't build yet"));
             }
         }
         Ok((handle, None))
@@ -120,7 +142,7 @@ impl Emit<'_, '_, '_> {
         let (number, fields) = self.case_of(kind, case)?;
         self.line(&format!("store i64 {number}, ptr {base}"));
         let Some((_, offset, held)) = fields.first().cloned() else { return Ok(()) };
-        let held = held.ok_or("a result holding something this backend doesn't take yet")?;
+        let held = held.ok_or("a result holding something the compiler can't build yet")?;
         let at = self.offset(base, offset);
         self.native_at(handle, &held, &at, span)
     }
@@ -230,7 +252,7 @@ impl Emit<'_, '_, '_> {
                 return Ok(());
             }
             other => {
-                return Err(format!("it reads JSON into a {other:?}, which this backend doesn't take yet"));
+                return Err(format!("it reads JSON into a {other}, which the compiler can't build yet"));
             }
         }
         self.leave_if_failed();

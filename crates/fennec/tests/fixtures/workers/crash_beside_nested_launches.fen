@@ -1,0 +1,49 @@
+# Tasks waiting on tasks of their own, at a block's end or on a channel, are heard from after
+# another crashed.
+from std.concurrent import Channel, Closed, Crashed, Sender, channel
+
+def crasher():
+    short = [1, 2]
+    _ = short[5]
+
+def computes(size: int) -> int:
+    return sum(k * k % 7 for k in range(size))
+
+def busy(size: int):
+    _ = computes(size)
+
+def feeds(out: Sender[int], size: int) fails Closed:
+    out.send(computes(size))?
+
+# Waits at its own block's end while its task works, then sends.
+def ends_later(out: Sender[int]) fails Closed | Crashed:
+    with launch(() => busy(3_000_000))? as inner:
+        pass
+    out.send(1)?
+
+# Waits on a channel its own task sends on once it's worked, then sends.
+def relays(out: Sender[int]) fails Closed | Crashed:
+    with channel[int](size=1) as inner:
+        with launch(() => feeds(inner.sender(), 3_000_000)?)? as feeder:
+            _ = inner.receive()
+            out.send(2)?
+
+def gather(results: Channel[int], ref got: int) fails Closed | Crashed:
+    with launch(
+        () => crasher(),
+    )? as broken, launch(
+        () => ends_later(results.sender())?,
+    )? as first, launch(
+        () => relays(results.sender())?,
+    )? as second:
+        for _ in range(3):
+            heard = results.receive() else break
+            got += heard
+
+def main(stdout: Stdout):
+    mut got = 0
+    with channel[int](size=4) as results:
+        gather(results, ref got) except why:
+            stdout.print(f"{got}, then {why}")
+            return
+    stdout.print(got)

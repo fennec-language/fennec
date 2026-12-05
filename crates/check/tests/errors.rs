@@ -140,6 +140,27 @@ fn except_handles_a_failure_in_three_forms() {
     );
 }
 
+/// Leaving an `except why:` block without using `why`, on a call that fails with one error with no
+/// cases, is shown the form that leaves without it: the error named on the line, which checks.
+/// Before, the help said only to use it, and a newcomer put a parse error in a 404's body.
+#[test]
+fn leaving_without_the_failure_names_it_on_the_line() {
+    let declared = "error NotFound:\n    why: str\n\n\
+        def find(n: int) -> int fails NotFound:\n    if n == 1: fail NotFound(why=\"one\")\n    return n\n\n";
+    let program =
+        |handled: &str| format!("{declared}def f(n: int) -> str:\n    {handled}\n    return f\"{{x}}\"\n");
+    assert_eq!(
+        helps(&program("x = find(n) except why:\n        return \"not found\"")),
+        [
+            "pass it on with `fail why`, or show it with what the function was given; or, to leave without it, name it on the line: `except NotFound(): return ...`"
+        ]
+    );
+    assert_eq!(
+        problems(&program("x = find(n) except NotFound(): return \"not found\"")),
+        Vec::<String>::new()
+    );
+}
+
 /// What `except` names goes somewhere on every way out: read into an argument, an f-string, a
 /// field read or `fail why`. Looking at it with `match` or `is`, or throwing it away with `_ =`,
 /// drops it. A `case _:` under it uses it too, and nothing else may drop every failure.
@@ -204,8 +225,13 @@ fn except_drops_no_failure_without_a_word() {
         "{declared}def f(n: int) -> int:\n    x = maybe(n) except why:\n        return 1\n    return 0\n"
     ));
     assert!(optional.iter().any(|help| help.contains("takes `else`")), "{optional:?}");
+    // What can't fail is told only that, and what can, but isn't a call, where `except` goes.
+    assert_eq!(
+        body("x = n except why:\n        return len(why.notes())"),
+        ["this can't fail, so `except` has nothing to handle"]
+    );
     assert!(
-        body("x = n except why:\n        return len(why.notes())")
+        body("x = (load(n) if n > 0 else load(1)) except why:\n        return len(why.notes())")
             .contains(&"`except` goes right after the call it handles".to_owned())
     );
 }
@@ -421,6 +447,9 @@ fn a_function_passes_a_failure_up_only_with_a_question_mark() {
     assert_eq!(fixed.matches("risky(n)?").count(), 3, "{fixed}");
 }
 
+/// What can fail, given where a plain value goes, is said with where it goes. An `except` on the
+/// call it's given to handles only that call's own failure, which the help says: before, the
+/// headline said only "this is the result of something that can fail".
 #[test]
 fn passing_a_result_where_a_value_is_wanted_is_a_mistake() {
     let program = "
@@ -430,10 +459,23 @@ fn passing_a_result_where_a_value_is_wanted_is_a_mistake() {
         def main(stdout: Stdout):
             _ = double(risky(1))
             stdout.print(risky(1))
+            total = risky(double(risky(2))) except why:
+                stdout.print(f\"{why}\")
+                0
+            stdout.print(total)
     ";
+    let program = format!("{RISKY}\n{}", crate::dedent(program));
     assert_eq!(
-        problems(&format!("{RISKY}\n{}", crate::dedent(program))),
-        ["this is the result of something that can fail @ risky(1)"]
+        problems(&program),
+        [
+            "`n` should be an int, but this can fail, and nothing handles that here @ risky(1)",
+            "`n` should be an int, but this can fail, and nothing handles that here @ risky(2)",
+        ]
+    );
+    assert_eq!(
+        helps(&program),
+        ["write `?` after it to pass the failure up, from a function that says `fails`, or give it a line of its own with `except`: an `except` after the call it's given to handles only that call's own failure";
+            2]
     );
 }
 
@@ -684,6 +726,36 @@ fn only_the_error_fails_names_can_escape() {
     );
 }
 
+/// A `fails` that leaves out an error its body can fail with says how to add it, beside how to
+/// handle it: with the one error it names, with several, and with more than one left out.
+#[test]
+fn a_fails_that_leaves_an_error_out_says_how_to_add_it() {
+    let empty = "    if path == \"\":\n        fail Other(why=\"empty\")\n";
+    assert_eq!(
+        helps(&format!("{LOAD_ERROR}def load(path: str) -> int fails LoadError:\n{empty}    return 1\n")),
+        [
+            "handle `Other` where it happens, fail with a `LoadError` in its place, or add it: `fails LoadError | Other`"
+        ]
+    );
+    let parse = "error ParseError:\n    Bad(text: str)\n\ndef parse(text: str) -> int fails ParseError:\n    \
+                 fail .Bad(text)\n\n";
+    assert_eq!(
+        helps(&format!(
+            "{LOAD_ERROR}{parse}def load(path: str) -> int fails LoadError:\n{empty}    return parse(path)?\n"
+        )),
+        [
+            "handle `Other` or `ParseError` where it happens, fail with a `LoadError` in its place, or add them: `fails LoadError | Other | ParseError`"
+        ]
+    );
+    assert_eq!(
+        helps(&format!(
+            "{LOAD_ERROR}{parse}def load(path: str) -> int fails LoadError | ParseError:\n{empty}    \
+             return parse(path)?\n"
+        )),
+        ["handle `Other` where it happens, or add it: `fails LoadError | ParseError | Other`"]
+    );
+}
+
 #[test]
 fn a_result_passed_on_adds_its_errors_to_the_functions() {
     let program = "error Bad:\n    why: str\n\nerror Worse:\n    why: str\n\ndef inner(n: int) -> int:\n    \
@@ -833,13 +905,7 @@ fn else_as_is_for_what_can_fail_and_its_block_leaves() {
     let found = problems(
         "def main(stdout: Stdout):\n    held: int? = None\n    value = held except failure:\n        stdout.print(failure)\n        return\n    stdout.print(value)\n",
     );
-    assert_eq!(
-        found,
-        [
-            "`except` goes right after the call it handles @ held",
-            "this can't fail, so `except` has nothing to handle @ held"
-        ]
-    );
+    assert_eq!(found, ["this can't fail, so `except` has nothing to handle @ held"]);
     let ends_on_nothing = problems(
         "error Oops:\n    pass\n\ndef risky() -> int fails Oops:\n    fail Oops()\n\ndef main(stdout: Stdout):\n    value = risky() except failure:\n        stdout.print(failure)\n    stdout.print(value)\n",
     );
@@ -1134,4 +1200,47 @@ fn what_can_fail_is_never_a_plain_value() {
     let fixed = fennec_syntax::apply_fixes(&passing, 0, &diagnostics).unwrap();
     assert!(fixed.contains("    return str(half(n)?)\n"), "{fixed}");
     assert_eq!(crate::problems_as_written(&fixed), Vec::<String>::new());
+}
+
+/// A failure nothing handles has the fix that passes it up: `?` after it, and the `fails` its
+/// function then needs, in the one change, so making it gives a function that checks. `main`
+/// needs no `fails`. One whose `fails` names another error keeps it as written: widening it, or
+/// failing with its own error, is the writer's.
+#[test]
+fn a_failure_nothing_handles_is_given_the_fix_that_passes_it_up() {
+    let fixed = |source: &str| {
+        let module = fennec_syntax::parse(source).unwrap();
+        let diagnostics = fennec_check::check(&module).err().unwrap_or_default();
+        fennec_syntax::apply_fixes(source, 0, &diagnostics).unwrap_or_default()
+    };
+    assert_eq!(
+        fixed("def port(text: str) -> int:\n    return int.parse(text)\n"),
+        "def port(text: str) -> int fails InvalidValue:\n    return int.parse(text)?\n"
+    );
+    let closed = "error Closed:\n    why: str\n\ndef port(text: str) -> int fails Closed:\n    return int.parse(text)\n";
+    assert!(fixed(closed).contains("def port(text: str) -> int fails Closed:\n"), "{}", fixed(closed));
+    assert_eq!(
+        fixed("def main(stdout: Stdout):\n    stdout.print(int.parse(\"1\"))\n"),
+        "def main(stdout: Stdout):\n    stdout.print(int.parse(\"1\")?)\n"
+    );
+    // Not inside an arrow function: a `?` there makes the arrow one that fails, which what it's
+    // given to doesn't take.
+    let arrow = "def each_twice(names: list[str], count: (str) -> int) -> int:\n    return sum([count(name) * 2 for name in names])\n\ndef total(names: list[str]) -> int:\n    return each_twice(names, name => int.parse(name) + 1)\n";
+    let module = fennec_syntax::parse(arrow).unwrap();
+    let diagnostics = fennec_check::check(&module).err().unwrap_or_default();
+    assert!(diagnostics.iter().all(|diagnostic| diagnostic.fixes.is_empty()), "{diagnostics:?}");
+    // Not where another change meets it, the round it's made: `fennec fix` makes
+    // `return Err(...)` into `fail ...` and `-> Result[int, Bad]` into `-> int fails Bad`, and a
+    // `fails Bad` written here too came out twice.
+    let gone = "error Bad:\n    why: str\n\ndef lower(n: int) -> Result[int, Bad]:\n    if n < 1:\n        return Err(Bad(\"small\"))\n    return n - 1\n";
+    let module = fennec_syntax::parse(gone).unwrap();
+    let diagnostics = fennec_check::check(&module).err().unwrap_or_default();
+    let returned =
+        diagnostics.iter().find(|diagnostic| diagnostic.message.ends_with("doesn't say it `fails`"));
+    assert!(returned.is_some_and(|diagnostic| diagnostic.fixes.is_empty()), "{diagnostics:?}");
+    // A call whose value nothing uses keeps it unused.
+    assert_eq!(
+        fixed("def main(stdout: Stdout):\n    int.parse(\"1\")\n    stdout.print(1)\n"),
+        "def main(stdout: Stdout):\n    _ = int.parse(\"1\")?\n    stdout.print(1)\n"
+    );
 }

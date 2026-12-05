@@ -178,7 +178,7 @@ impl BufRead for StdinLines {
         if self.read >= self.line.len() {
             self.line.clear();
             self.read = 0;
-            std::io::stdin().lock().read_until(b'\n', &mut self.line)?;
+            crate::inputs::line_waiting_here(&mut self.line)?;
         }
         Ok(self.line.get(self.read..).unwrap_or_default())
     }
@@ -240,17 +240,19 @@ pub fn failed_for(text: i64) {
 }
 
 /// Starts a test: one that takes capabilities gets fakes in a world of its own, with nothing left
-/// by the one before.
+/// by the one before. With `fennec test --real` its world has the real ones, and keeps only what
+/// it prints, for its `captured()`.
 pub fn test_world(fakes: i64) {
     crate::stdlib::net::labels_start_over();
+    let capabilities = if real_tests() { TestCapabilities::Real } else { TestCapabilities::Fakes };
     with(|state: &mut State| {
-        state.world = (fakes != 0 && !real_tests())
-            .then(|| Box::new(TestWorld::new(TestCapabilities::Fakes)) as Box<dyn std::any::Any>);
+        state.world = (fakes != 0).then(|| Box::new(TestWorld::new(capabilities)) as Box<dyn std::any::Any>);
     });
 }
 
 /// Whether `fennec test --real` runs these tests, with the real capabilities rather than fakes:
-/// what they print then goes out as it is, and each test's line goes to standard error.
+/// what they print goes out as it is, as well as into what they've captured, and each test's line
+/// goes to standard error.
 fn real_tests() -> bool {
     static REAL: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *REAL.get_or_init(|| std::env::var_os("FENNEC_TESTS_REAL").is_some())
@@ -276,6 +278,21 @@ pub fn test_done(number: i64) {
     // The test's fakes go now rather than with the next test's, so the last test's go too, and
     // what they hold outside the program, like a test's databases, is cleaned up.
     let world = with(|state: &mut State| state.world.take());
+    // A test that failed when a task it started crashed says why the task did.
+    let crash = world
+        .as_ref()
+        .and_then(|world| world.downcast_ref::<TestWorld>())
+        .and_then(|world| world.capture().crash());
+    let failure = failure.map(|failure| match crash {
+        Some(crash) => {
+            let help = match &failure.help {
+                Some(help) => format!("{help}; a task it started crashed: {crash}"),
+                None => format!("a task it started crashed: {crash}"),
+            };
+            fennec_syntax::Diagnostic { help: Some(help), ..failure }
+        }
+        None => failure,
+    });
     drop(world);
     let trace = super::take_trace();
     let line = test_line(number, failure.as_ref().map(|failure| (failure, &trace)), &ran);
@@ -336,8 +353,7 @@ fn execute(entry: extern "C" fn(i64), bytes: &[u8]) -> (Vec<u8>, String) {
     heap::share_abandons();
     LITERALS.set(literals);
     SOURCES.set(Some(sources.clone()));
-    let here = 0_u8;
-    let limit = std::ptr::from_ref(&here).addr().saturating_sub(NATIVE_STACK_BYTES);
+    let limit = super::stack_here().saturating_sub(NATIVE_STACK_BYTES);
     // The runtime has as much again below native code's part: a read into a tree may use most.
     heap::reads_may_reach(limit.saturating_sub(NATIVE_STACK_BYTES / 4 * 3));
     entry(i64::try_from(limit).unwrap_or(0));
@@ -394,7 +410,32 @@ pub(crate) fn rendered_here(failure: &fennec_syntax::Diagnostic) -> Option<Strin
 
 fn rendered(sources: &Sources, failure: &fennec_syntax::Diagnostic) -> String {
     let trace = super::take_trace();
-    sources.render(failure) + &sources.render_trace(failure.span, &trace)
+    sources.render(failure) + &sources.render_trace(failure, &trace)
+}
+
+/// The line under a crashed task's report that says which task it was: where `launch` started
+/// it, or that a server started it for a connection.
+pub(in crate::embed) fn crashed_in(crashed: super::Crashed) -> String {
+    match crashed {
+        super::Crashed::Serving => "  = in a task serving a connection\n".to_owned(),
+        #[cfg(any(test, feature = "threads"))]
+        super::Crashed::Launched(site) => launched_at(site),
+    }
+}
+
+/// `crashed_in` for a task `launch` started at `site`.
+#[cfg(any(test, feature = "threads"))]
+fn launched_at(site: fennec_syntax::Span) -> String {
+    let place = SOURCES.with_borrow(|sources| {
+        let sources = sources.as_ref()?;
+        Some(sources.locate(site).map(|(path, line, column, _)| format!("at {path}:{line}:{column}")))
+    });
+    match place {
+        Some(Some(place)) => format!("  = in a task launched {place}\n"),
+        Some(None) => "  = in a task launched in the standard library\n".to_owned(),
+        // A thread without the program's source, as in a test.
+        None => "  = in a launched task\n".to_owned(),
+    }
 }
 
 /// Native code built to trace what it costs is about to do what's at this place in the source.

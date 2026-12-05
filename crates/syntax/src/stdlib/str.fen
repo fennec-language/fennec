@@ -1,5 +1,6 @@
 ## `str`'s methods written in Fennec. The rest are machine operations the compiler gives.
 from std.intrinsics import stop, text_part, text_size
+from std.unicode import category
 
 extend str:
     ## `"ab" * 3` is `"ababab"`: the text repeated. Repeating it fewer than once gives "".
@@ -55,6 +56,58 @@ extend str:
     ## ```
     def isdigit(self) -> bool:
         return len(self) > 0 and all(c >= "0" and c <= "9" for c in self)
+
+    ## Whether the text is one or more letters, of any language: characters Unicode says are
+    ## letters, as Python says. A digit, a space or a mark isn't one.
+    ##
+    ## ```fennec
+    ## assert "Zoë".isalpha()
+    ## assert not "R2D2".isalpha() and not "".isalpha()
+    ## ```
+    def isalpha(self) -> bool:
+        return len(self) > 0 and all(letter(character) for character in self)
+
+    ## Whether the text is one or more letters and numbers, of any language, as Python says:
+    ## `"R2D2"` is, `"R2-D2"` isn't.
+    ##
+    ## ```fennec
+    ## assert "R2D2".isalnum()
+    ## assert not "R2-D2".isalnum() and not "".isalnum()
+    ## ```
+    def isalnum(self) -> bool:
+        return len(self) > 0 and all(letter(character) or number(character) for character in self)
+
+    ## Whether the text is one or more spaces, tabs, line breaks or other characters Python says
+    ## are white space.
+    ##
+    ## ```fennec
+    ## assert " \t\n".isspace()
+    ## assert not " x ".isspace() and not "".isspace()
+    ## ```
+    def isspace(self) -> bool:
+        return len(self) > 0 and all(spacing(character.code()) for character in self)
+
+    ## Whether the text has a letter with a lower case, and every such letter is upper case, as
+    ## Python says: `"HP 100"` is, `"Hp"` and `"100"` aren't. A letter counts when `lower()`
+    ## changes it.
+    ##
+    ## ```fennec
+    ## assert "HP 100".isupper()
+    ## assert not "Hp".isupper() and not "100".isupper()
+    ## ```
+    def isupper(self) -> bool:
+        return self == self.upper() and self != self.lower()
+
+    ## Whether the text has a letter with an upper case, and every such letter is lower case, as
+    ## Python says: `"level 3"` is, `"Level"` and `"3"` aren't. A letter counts when `upper()`
+    ## changes it.
+    ##
+    ## ```fennec
+    ## assert "level 3".islower()
+    ## assert not "Level".islower() and not "3".islower()
+    ## ```
+    def islower(self) -> bool:
+        return self == self.lower() and self != self.upper()
 
     ## The text's lines, without their endings, `\n` or `\r\n`. A last line ending adds no
     ## empty line after it.
@@ -159,11 +212,13 @@ extend str:
             found += 1
             rest = rest[at + len(part):]
 
-    ## Where the last `part` in the text starts, or `None` if it isn't there.
+    ## Where the last `part` in the text starts, or `None` if it isn't there. An empty `part` is
+    ## found at the end, as Python finds it.
     ##
     ## ```fennec
     ## assert "a/b/c".rfind("/") == 3
     ## assert "abc".rfind("/") is None
+    ## assert "abc".rfind("") == 3
     ## ```
     def rfind(self, part: str) -> int?:
         mut found: int? = None
@@ -268,6 +323,28 @@ export struct StrWriter:
     def text(self) -> str:
         return "".join(self._parts)
 
+## Whether `character` is a letter: in one of Unicode's letter categories, `Lu`, `Ll`, `Lt`,
+## `Lm` or `Lo`, as Python's `isalpha` takes them.
+def letter(character: str) -> bool:
+    if character.code() < 128:
+        return (character >= "a" and character <= "z") or (character >= "A" and character <= "Z")
+    return category(character).startswith("L")
+
+## Whether `character` is a number: in one of Unicode's number categories, `Nd`, `Nl` or `No`,
+## as `"7"`, `"Ⅻ"` and `"½"` are.
+def number(character: str) -> bool:
+    if character.code() < 128: return character >= "0" and character <= "9"
+    return category(character).startswith("N")
+
+## Whether the character `code` is one Python's `isspace` takes: a space separator, a line or
+## paragraph separator, or one of the control characters tab to carriage return, 28 to 31 and
+## next line, 133.
+def spacing(code: int) -> bool:
+    if code < 128: return code == 32 or (code >= 9 and code <= 13) or (code >= 28 and code <= 31)
+    if code < 8192: return code == 133 or code == 160 or code == 5760
+    if code <= 8202: return True
+    return code == 8232 or code == 8233 or code == 8239 or code == 8287 or code == 12288
+
 ## `count` characters of `fill` repeated, cut to that many when `fill` is longer than one. An
 ## empty `fill` can't make any width, so it's a bug in the program, as Python says too.
 def padding(fill: str, count: int) -> str:
@@ -320,21 +397,41 @@ extend str:
     @intrinsic
     def lower(self) -> str
 
-    ## The text without the whitespace at either end.
+    ## The text without the whitespace at either end. With `chars` given by position, as
+    ## `"..hi!".strip(".!")`, it's without any of those characters at either end instead, as Python
+    ## does.
+    ##
+    ## ```fennec
+    ## assert "  hi \n".strip() == "hi"
+    ## assert "..hi!".strip(".!") == "hi"
+    ## ```
     @intrinsic
-    def strip(self) -> str
+    def strip(self, chars: str) -> str
 
-    ## The text without the whitespace at its start.
+    ## The text without the whitespace at its start, or with `chars` given, without any of those
+    ## characters at its start.
+    ##
+    ## ```fennec
+    ## assert "  hi ".lstrip() == "hi "
+    ## assert "007".lstrip("0") == "7"
+    ## ```
     @intrinsic
-    def lstrip(self) -> str
+    def lstrip(self, chars: str) -> str
 
-    ## The text without the whitespace at its end.
+    ## The text without the whitespace at its end, or with `chars` given, without any of those
+    ## characters at its end.
+    ##
+    ## ```fennec
+    ## assert "  hi ".rstrip() == "  hi"
+    ## assert "3.500".rstrip("0") == "3.5"
+    ## ```
     @intrinsic
-    def rstrip(self) -> str
+    def rstrip(self, chars: str) -> str
 
     ## The parts of the text between each `separator`, as many as there are separators and one
     ## more: `"a,b".split(",")`. `separator` is given by position, and with none, as `s.split()`,
-    ## it splits on runs of whitespace and drops what's empty, as Python does.
+    ## it splits on runs of whitespace and drops what's empty, as Python does. An empty
+    ## `separator` stops the program, saying it can't split by an empty string.
     @intrinsic
     def split(self, separator: str) -> list[str]
 

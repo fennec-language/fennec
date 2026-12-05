@@ -1,0 +1,22 @@
+# A name declared as the whole type goes where `ref` takes it, however it's narrowed where it's
+# passed.
+struct Crate:
+    side: int
+
+struct Heap:
+    count: int
+
+def fill(ref items: list[int?]):
+    items.append(None)
+
+def flatten(ref shape: Crate | Heap):
+    if shape is Crate:
+        shape = Heap(count=shape.side)
+
+def main(stdout: Stdout):
+    mut numbers: list[int?] = [1, 2]
+    fill(ref numbers)
+    mut shape: Crate | Heap = Crate(side=2)
+    if shape is Crate:
+        flatten(ref shape)
+    stdout.print(numbers, shape)

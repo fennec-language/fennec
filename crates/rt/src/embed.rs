@@ -51,7 +51,7 @@ pub mod notes;
 pub mod numbers;
 pub mod objects;
 pub mod parallel;
-pub(crate) use parallel::{stress_asked, workers_wanted};
+pub(crate) use parallel::{MOST_WORKERS, stress_asked, workers_wanted};
 mod plans;
 pub mod regex;
 pub mod report;
@@ -113,7 +113,7 @@ pub mod serve {
                     break;
                 }
                 3 => break,
-                _ => super::report_failure(),
+                _ => super::report_failure(super::Crashed::Serving),
             }
         }
         if let Some(listening) = draining {
@@ -135,8 +135,16 @@ pub mod serve {
     pub type TaskBody = extern "C" fn(env: i64, thread: i64) -> i64;
 
     /// `with launch(...)` needs tasks, so threads.
-    pub extern "C" fn launch(_body: TaskBody, _env: i64) -> i64 {
-        super::fail_with(Diagnostic::new("`launch` needs a program built with threads", Span::default()));
+    pub extern "C" fn launch(
+        _body: TaskBody,
+        _env: i64,
+        start: i64,
+        end: i64,
+        _inbox: i64,
+        _stop_after: i64,
+    ) -> i64 {
+        let site = Span { start: u32::try_from(start).unwrap_or(0), end: u32::try_from(end).unwrap_or(0) };
+        super::fail_with(Diagnostic::new("`launch` needs a program built with threads", site));
         0
     }
 
@@ -354,6 +362,25 @@ thread_local! {
     /// `parallel` range's output is kept to come out whole, but tasks talk to each other, and what
     /// one printed before it told another comes first.
     static TASK_WRITES: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Where this thread's stack is now, which every limit on how deep calls go is worked out from and
+/// checked against: its real stack pointer, as compiled code reads its own with
+/// `llvm.frameaddress`. Not a local's address: under `AddressSanitizer` a local whose address is
+/// taken lives on a stack the sanitizer keeps elsewhere, so a limit from it was off the real stack
+/// and a runaway recursion ran past it into the guard page.
+#[cfg(not(miri))]
+pub(crate) fn stack_here() -> usize {
+    psm::stack_pointer().addr()
+}
+
+/// Where this thread's stack is now, under Miri: a local's address. Miri runs no assembly, so psm
+/// leaves out its stack pointer there, and Miri has no sanitizer's stack to put a local on.
+#[cfg(miri)]
+#[inline(never)]
+pub(crate) fn stack_here() -> usize {
+    let marker = 0_u8;
+    std::hint::black_box(&raw const marker).addr()
 }
 
 /// Whether a task launched from here writes as it goes: as what launches it does, whether that's a
@@ -986,8 +1013,6 @@ fn state_is_borrowed() -> bool {
     STATE.with(|state| state.try_borrow_mut().is_err())
 }
 
-/// Says what this thread's runtime holds as a failure and forgets it, as a server does for a
-/// connection's task that failed, which ends only that task.
 /// Forgets this thread's failure, for a task whose failure is no one's to report.
 #[cfg(any(test, feature = "threads"))]
 fn clear_failure() {
@@ -995,16 +1020,38 @@ fn clear_failure() {
     set_failed(0);
 }
 
-fn report_failure() {
+/// A task that crashed without ending the program, for its report to say which (#3001).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::embed) enum Crashed {
+    /// One `launch` started, at this place in the source.
+    #[cfg(any(test, feature = "threads"))]
+    Launched(Span),
+    /// One a server started to serve a connection.
+    Serving,
+}
+
+/// Says what this thread's runtime holds as a failure and forgets it, for a task that crashed,
+/// which ends only that task: a server's for a connection, or one `launch` started. Its first line
+/// says a task crashed, and its last which, as a failure that ends the program reads the same
+/// otherwise, and the program goes on.
+fn report_failure(crashed: Crashed) {
     let failure = with(|state| state.failure.take());
     set_failed(0);
     // A replay that couldn't follow its recording says where it first couldn't, once, as it ends:
     // a task's failure after that comes of it, as another task's patience running out with its own.
     let followed = crate::replay::divergence().is_none();
-    if let Some(failure) = failure.filter(|_| followed) {
+    if let Some(mut failure) = failure.filter(|_| followed) {
         write_kept_output();
-        // Where it happened, as `main`'s failure and a range's say it (#2045).
-        let said = aot::rendered_here(&failure).unwrap_or_else(|| format!("error: {}\n", failure.message));
+        // A test's task: its test's failure says why, as no one reads where this report goes.
+        if let Some(capture) = capture_given() {
+            let help = failure.help.as_deref().map_or_else(String::new, |help| format!("; {help}"));
+            capture.crashed(&format!("{}{help}", failure.message));
+        }
+        failure.message = format!("a task crashed: {}", failure.message);
+        // Where it happened, as `main`'s failure and a range's say it (#2045), then which task.
+        let mut said =
+            aot::rendered_here(&failure).unwrap_or_else(|| format!("error: {}\n", failure.message));
+        said.push_str(&aot::crashed_in(crashed));
         // In the order its recording said it, in a replay, among other tasks' reports (#2706).
         // Through standard error's writer, so a stuck standard output doesn't hold it, and
         // after what the task printed where the two go to the same place.
@@ -1444,11 +1491,34 @@ thread_local! {
 }
 
 /// The capture what's started from here prints into: the test's own on the thread running it, or
-/// the one this task or range was given. `None` outside a test, and in `fennec test --real`.
+/// the one this task or range was given. `None` outside a test.
 pub(in crate::embed) fn capture_here() -> Option<std::sync::Arc<crate::fakes::Capture>> {
-    CAPTURE.with_borrow(Option::clone).or_else(|| {
-        with(|state| state.world().filter(|world| !world.real()).map(crate::fakes::TestWorld::capture))
-    })
+    CAPTURE
+        .with_borrow(Option::clone)
+        .or_else(|| with(|state| state.world().map(crate::fakes::TestWorld::capture)))
+}
+
+/// Why a task or range a test started can't use `capability`: the test's fakes are on its own
+/// thread, so on this one the call would reach the real disk, clock or network, which a test
+/// mustn't. `None` for printing, outside a test's task, and in `fennec test --real`, whose tasks
+/// use the real ones as the test does.
+pub(in crate::embed) fn refused_in_a_tests_task(capability: Capability, at: Span) -> Option<Diagnostic> {
+    if matches!(capability, Capability::Stdout | Capability::Stderr) {
+        return None;
+    }
+    let capture = capture_given()?;
+    if capture.is_real() || with(|state| state.world().is_some()) {
+        return None;
+    }
+    Some(
+        Diagnostic::new(
+            format!(
+                "a test's tasks can't use `{capability:?}` yet: the test's fakes don't reach them, so it would be the real one"
+            ),
+            at,
+        )
+        .with_help("give the task what it needs over a channel, or run the test with `fennec test --real`"),
+    )
 }
 
 /// Makes `capture` the one what runs here prints into, giving back the one before.
@@ -1504,12 +1574,14 @@ fn capture_given() -> Option<std::sync::Arc<crate::fakes::Capture>> {
     CAPTURE.with_borrow(Option::clone)
 }
 
-/// Writes what `parallel`'s ranges printed on workers, on this thread.
+/// Writes what `parallel`'s ranges printed on workers, on this thread. In a test, the ranges kept
+/// it in the test's capture as they printed it, so it goes straight out, and only in `fennec test
+/// --real`: a test with fakes hands over nothing.
 fn print_handed_over(printed: &[u8]) {
     if printed.is_empty() {
         return;
     }
-    printing(|state: &mut State| io::write(state, &String::from_utf8_lossy(printed)));
+    printing(|state: &mut State| io::write_out(state, &String::from_utf8_lossy(printed)));
 }
 
 /// `attempt`, for a print: once the runtime's state is free again, what printed waits if its
@@ -1536,10 +1608,17 @@ pub mod io {
             }
         } else if let Some(capture) = super::capture_given() {
             // A task or range a test started, on a thread of its own: what it prints is the test's,
-            // each line whole.
+            // each line whole, and in `fennec test --real` it goes out too.
             super::capture_lines(&capture, text);
-            return Ok(());
+            if !capture.is_real() {
+                return Ok(());
+            }
         }
+        write_out(state, text)
+    }
+
+    /// Writes `text` to standard output, as a program's output, held and going out in pieces.
+    pub(super) fn write_out(state: &mut State, text: &str) -> Result<(), Diagnostic> {
         state
             .output
             .write_all(text.as_bytes())

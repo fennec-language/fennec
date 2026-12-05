@@ -1,52 +1,35 @@
 {
-  "source": "the scoreboard of the eight real programs, measured by instructions on an Apple M5, main at 6d1cd147a",
-  "date": "2026-11-18",
+  "source": "the scoreboard of the eight real programs, measured by instructions on an Apple M5, each against a Rust twin that allocates through mimalloc, as Fennec's programs do",
+  "date": "2026-12-02",
   "note": "Rust's instruction count over Fennec's: 100% is level, and higher means Fennec ran fewer instructions. Every program prints the same output as its Rust twin.",
+  "suite": {
+    "instructions": 110.0,
+    "kernels": 35,
+    "low": 55,
+    "high": 212,
+    "note": "Fennec's startup left out, each kernel taken from three runs against its twin's count, the twins on mimalloc"
+  },
   "programs": [
     {
       "name": "pathfind",
-      "instructions": 139.6,
+      "instructions": 144.1,
       "ci_clock": {
         "linux_arm": 129.9,
         "linux_x86": 105.3
       }
     },
     {
-      "name": "grep_tool",
-      "instructions": 137.4,
-      "ci_clock": {
-        "linux_arm": 88.2,
-        "linux_x86": 80.4
-      }
-    },
-    {
       "name": "log_crunch",
-      "instructions": 116.0,
+      "instructions": 100.6,
       "ci_clock": {
         "linux_arm": 102.2,
         "linux_x86": 95.2
       }
     },
     {
-      "name": "data_pipeline",
-      "instructions": 112.2,
-      "ci_clock": {
-        "linux_arm": 101.2,
-        "linux_x86": 88.1
-      }
-    },
-    {
-      "name": "api_handler",
-      "instructions": 95.1,
-      "ci_clock": {
-        "linux_arm": 84.5,
-        "linux_x86": 79.4
-      }
-    },
-    {
       "name": "game_tick",
       "detail": "1 thread",
-      "instructions": 90.5,
+      "instructions": 100.3,
       "ci_clock": {
         "linux_arm": 107.3,
         "linux_x86": 91.8
@@ -54,19 +37,43 @@
     },
     {
       "name": "physics",
-      "instructions": 82.6,
+      "instructions": 91.0,
       "ci_clock": {
         "linux_arm": 91.1,
         "linux_x86": 94.2
       }
     },
     {
+      "name": "api_handler",
+      "instructions": 84.3,
+      "ci_clock": {
+        "linux_arm": 84.5,
+        "linux_x86": 79.4
+      }
+    },
+    {
       "name": "chat_server",
       "detail": "1 thread",
-      "instructions": 77.2,
+      "instructions": 83.4,
       "ci_clock": {
         "linux_arm": 161.3,
         "linux_x86": 130.3
+      }
+    },
+    {
+      "name": "data_pipeline",
+      "instructions": 82.8,
+      "ci_clock": {
+        "linux_arm": 101.2,
+        "linux_x86": 88.1
+      }
+    },
+    {
+      "name": "grep_tool",
+      "instructions": 76.0,
+      "ci_clock": {
+        "linux_arm": 88.2,
+        "linux_x86": 80.4
       }
     }
   ],
@@ -78,6 +85,7 @@
     },
     "api_handler_linux": 79,
     "note": "CI's Suite report by clock, each program's best of ten runs beside its Rust twin, as the median of the last 10 runs on main, on Arm Linux (Neoverse N2) and x86-64 Linux (AMD EPYC and Intel Xeon, which CI picks run by run).",
-    "date": "2026-11-30"
+    "date": "2026-11-30",
+    "basis": "against Rust twins on the system's allocator, from before the twins moved to mimalloc on 2026-12-02"
   }
 }

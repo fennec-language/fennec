@@ -18,10 +18,10 @@ from std.intrinsics import id_at, id_key, id_of_key, id_tag, table_of_slots, tab
 ## a c
 ## ```
 export struct Deque[T]:
-    ## The items sit in a ring that starts at `head`. Slots outside it hold stale items.
-    slots = list[T]()
-    head = 0
-    count = 0
+    ## The items sit in a ring that starts at `_head`. Slots outside it hold stale items.
+    _slots = list[T]()
+    _head = 0
+    _count = 0
 
     ## A deque holding `items`, first to last.
     ##
@@ -35,7 +35,7 @@ export struct Deque[T]:
     ## 1 3 3
     ## ```
     def of(items: list[T]) -> Deque[T]:
-        return Deque(slots=items, count=len(items))
+        return Deque(_slots=items, _count=len(items))
 
     ## How many items it holds.
     ##
@@ -50,7 +50,7 @@ export struct Deque[T]:
     ## 2
     ## ```
     def len(self) -> int:
-        return self.count
+        return self._count
 
     ## The item at a position, counting from the front, which `for ref` changes where it is.
     ##
@@ -68,8 +68,8 @@ export struct Deque[T]:
     ## Deque([10, 20, 30])
     ## ```
     def [](ref self, at: int) -> T:
-        assert 0 <= at and at < self.count
-        return self.slots[(self.head + at) % len(self.slots)]
+        assert 0 <= at < self._count
+        return self._slots[(self._head + at) % len(self._slots)]
 
     ## Prints its items: `Deque([1, 2])`.
     ##
@@ -104,8 +104,8 @@ export struct Deque[T]:
     ## ```
     def append(ref self, item: T):
         self._make_room(item)
-        self.slots[(self.head + self.count) % len(self.slots)] = item
-        self.count += 1
+        self._slots[(self._head + self._count) % len(self._slots)] = item
+        self._count += 1
 
     ## Adds an item at the front.
     ##
@@ -121,9 +121,9 @@ export struct Deque[T]:
     ## ```
     def appendleft(ref self, item: T):
         self._make_room(item)
-        self.head = (self.head - 1) % len(self.slots)
-        self.slots[self.head] = item
-        self.count += 1
+        self._head = (self._head - 1) % len(self._slots)
+        self._slots[self._head] = item
+        self._count += 1
 
     ## Removes the item at the back and gives it back, or None when the deque is empty.
     ##
@@ -137,9 +137,9 @@ export struct Deque[T]:
     ## 2 1 None
     ## ```
     def pop(ref self) -> T?:
-        if self.count == 0: return None
-        self.count -= 1
-        return self.slots[(self.head + self.count) % len(self.slots)]
+        if self._count == 0: return None
+        self._count -= 1
+        return self._slots[(self._head + self._count) % len(self._slots)]
 
     ## Removes the item at the front and gives it back, or None when the deque is empty.
     ##
@@ -153,10 +153,10 @@ export struct Deque[T]:
     ## 1 2 None
     ## ```
     def popleft(ref self) -> T?:
-        if self.count == 0: return None
-        item = self.slots[self.head]
-        self.head = (self.head + 1) % len(self.slots)
-        self.count -= 1
+        if self._count == 0: return None
+        item = self._slots[self._head]
+        self._head = (self._head + 1) % len(self._slots)
+        self._count -= 1
         return item
 
     ## The item at the front, or None when the deque is empty.
@@ -173,8 +173,8 @@ export struct Deque[T]:
     ## None
     ## ```
     def first(self) -> T?:
-        if self.count == 0: return None
-        return self.slots[self.head]
+        if self._count == 0: return None
+        return self._slots[self._head]
 
     ## The item at the back, or None when the deque is empty.
     ##
@@ -190,8 +190,8 @@ export struct Deque[T]:
     ## None
     ## ```
     def last(self) -> T?:
-        if self.count == 0: return None
-        return self.slots[(self.head + self.count - 1) % len(self.slots)]
+        if self._count == 0: return None
+        return self._slots[(self._head + self._count - 1) % len(self._slots)]
 
     ## Takes out every item.
     ##
@@ -206,9 +206,9 @@ export struct Deque[T]:
     ## 0 Deque([])
     ## ```
     def clear(ref self):
-        self.slots = []
-        self.head = 0
-        self.count = 0
+        self._slots = []
+        self._head = 0
+        self._count = 0
 
     ## The items, front to back.
     ##
@@ -223,7 +223,7 @@ export struct Deque[T]:
     ## [1, 2, 3]
     ## ```
     def items(self) -> list[T]:
-        return [self.slots[(self.head + at) % len(self.slots)] for at in range(self.count)]
+        return [self._slots[(self._head + at) % len(self._slots)] for at in range(self._count)]
 
     ## The items, front to back, as `for item in deque` walks them.
     ##
@@ -242,18 +242,18 @@ export struct Deque[T]:
     ## [2, 4, 6]
     ## ```
     def iter(self) -> Iterator[T]:
-        for at in range(self.count):
-            yield self.slots[(self.head + at) % len(self.slots)]
+        for at in range(self._count):
+            yield self._slots[(self._head + at) % len(self._slots)]
 
     ## Makes room for one more item, doubling the slots when they're full. `filler` fills
     ## the new slots.
     def _make_room(ref self, filler: T):
-        if self.count < len(self.slots): return
+        if self._count < len(self._slots): return
         mut slots = self.items()
         for _ in range(len(slots) + 1):
             slots.append(filler)
-        self.slots = slots
-        self.head = 0
+        self._slots = slots
+        self._head = 0
 
 ## Deques of items that can be compared are equal when they hold equal items in the same
 ## order, whatever room each has spare.
@@ -270,8 +270,8 @@ extend Deque[T: Eq]:
     ## True False
     ## ```
     def in(self, item: T) -> bool:
-        for at in range(self.count):
-            if self.slots[(self.head + at) % len(self.slots)] == item: return True
+        for at in range(self._count):
+            if self._slots[(self._head + at) % len(self._slots)] == item: return True
         return False
 
     ## Whether both hold equal items in the same order.
@@ -310,7 +310,7 @@ extend Deque[T: Eq]:
 ## 1 3 5 None
 ## ```
 export struct Heap[T: Ordered]:
-    items = list[T]()
+    _items = list[T]()
 
     ## A heap holding `items`.
     ##
@@ -324,7 +324,7 @@ export struct Heap[T: Ordered]:
     ## apple fig pear
     ## ```
     def of(items: list[T]) -> Heap[T]:
-        mut heap = Heap(items=items)
+        mut heap = Heap(_items=items)
         for at in range(len(items) // 2 - 1, -1, -1):
             heap._sift_down(at)
         return heap
@@ -342,7 +342,7 @@ export struct Heap[T: Ordered]:
     ## 2
     ## ```
     def len(self) -> int:
-        return len(self.items)
+        return len(self._items)
 
     ## Adds `item`. Bigger parents move down into the hole it leaves, and it's written once,
     ## where it stops.
@@ -367,14 +367,14 @@ export struct Heap[T: Ordered]:
     ## assert names == ["backup", "report"]
     ## ```
     def push(ref self, item: T):
-        self.items.append(item)
-        mut at = len(self.items) - 1
+        self._items.append(item)
+        mut at = len(self._items) - 1
         while at > 0:
             parent = (at - 1) // 2
-            if not item < self.items[parent]: break
-            self.items[at] = self.items[parent]
+            if not item < self._items[parent]: break
+            self._items[at] = self._items[parent]
             at = parent
-        self.items[at] = item
+        self._items[at] = item
 
     ## Removes the smallest item and gives it back, or None when the heap is empty.
     ##
@@ -388,30 +388,30 @@ export struct Heap[T: Ordered]:
     ## (1, "a") (1, "z") (2, "b") None
     ## ```
     def pop(ref self) -> T?:
-        last = self.items.pop() else return None
-        end = len(self.items)
+        last = self._items.pop() else return None
+        end = len(self._items)
         if end == 0: return last
-        smallest = self.items[0]
+        smallest = self._items[0]
         # The hole the smallest leaves goes down to a leaf, the smaller child moving up into it
         # each time: one comparison a level, where sifting `last` down from the top takes two.
         # `last` came from the bottom, so it seldom goes far back up from there.
         mut at = 0
         mut child = 1
         while child + 1 < end:
-            if self.items[child + 1] < self.items[child]:
+            if self._items[child + 1] < self._items[child]:
                 child += 1
-            self.items[at] = self.items[child]
+            self._items[at] = self._items[child]
             at = child
             child = 2 * at + 1
         if child == end - 1:
-            self.items[at] = self.items[child]
+            self._items[at] = self._items[child]
             at = child
         while at > 0:
             parent = (at - 1) // 2
-            if not last < self.items[parent]: break
-            self.items[at] = self.items[parent]
+            if not last < self._items[parent]: break
+            self._items[at] = self._items[parent]
             at = parent
-        self.items[at] = last
+        self._items[at] = last
         return smallest
 
     ## The smallest item, or None when the heap is empty.
@@ -426,8 +426,8 @@ export struct Heap[T: Ordered]:
     ## 1 3
     ## ```
     def peek(self) -> T?:
-        if len(self.items) == 0: return None
-        return self.items[0]
+        if len(self._items) == 0: return None
+        return self._items[0]
 
     ## Takes out every item.
     ##
@@ -442,25 +442,25 @@ export struct Heap[T: Ordered]:
     ## 0 None
     ## ```
     def clear(ref self):
-        self.items = []
+        self._items = []
 
     ## Moves the item at `start` down until it's no bigger than the items below it.
     def _sift_down(ref self, start: int):
         mut at = start
         while True:
             left = 2 * at + 1
-            if left >= len(self.items): break
+            if left >= len(self._items): break
             mut child = left
-            if left + 1 < len(self.items) and self.items[left + 1] < self.items[left]:
+            if left + 1 < len(self._items) and self._items[left + 1] < self._items[left]:
                 child = left + 1
-            if not self.items[child] < self.items[at]: break
+            if not self._items[child] < self._items[at]: break
             self._swap(at, child)
             at = child
 
     def _swap(ref self, a: int, b: int):
-        item = self.items[a]
-        self.items[a] = self.items[b]
-        self.items[b] = item
+        item = self._items[a]
+        self._items[a] = self._items[b]
+        self._items[b] = item
 
 ## A queue where items come out lowest priority first, and items with the same priority
 ## come out in the order they went in. For highest first, negate the priorities.
@@ -479,10 +479,10 @@ export struct Heap[T: Ordered]:
 ## ```
 export struct PriorityQueue[T, P: Ordered]:
     ## Each item's priority and the order it was pushed in, smallest first. Items wait in
-    ## `waiting` by that order, so they needn't have an order themselves.
-    heap: Heap[(P, int)] = Heap()
-    waiting = dict[int, T]()
-    pushed = 0
+    ## `_waiting` by that order, so they needn't have an order themselves.
+    _heap: Heap[(P, int)] = Heap()
+    _waiting = dict[int, T]()
+    _pushed = 0
 
     ## How many items are waiting.
     ##
@@ -498,7 +498,7 @@ export struct PriorityQueue[T, P: Ordered]:
     ## 2
     ## ```
     def len(self) -> int:
-        return len(self.heap)
+        return len(self._heap)
 
     ## Adds `item` with its `priority`.
     ##
@@ -514,9 +514,9 @@ export struct PriorityQueue[T, P: Ordered]:
     ## (0, 1)
     ## ```
     def push(ref self, item: T, priority: P):
-        self.heap.push((priority, self.pushed))
-        self.waiting[self.pushed] = item
-        self.pushed += 1
+        self._heap.push((priority, self._pushed))
+        self._waiting[self._pushed] = item
+        self._pushed += 1
 
     ## Removes the item with the lowest priority and gives it back, or None when the queue
     ## is empty.
@@ -533,10 +533,10 @@ export struct PriorityQueue[T, P: Ordered]:
     ## high low None
     ## ```
     def pop(ref self) -> T?:
-        entry = self.heap.pop()
+        entry = self._heap.pop()
         if entry is None: return None
         priority, order = entry
-        return self.waiting.pop(order)
+        return self._waiting.pop(order)
 
     ## The item with the lowest priority, or None when the queue is empty.
     ##
@@ -552,10 +552,10 @@ export struct PriorityQueue[T, P: Ordered]:
     ## fast 2
     ## ```
     def peek(self) -> T?:
-        entry = self.heap.peek()
+        entry = self._heap.peek()
         if entry is None: return None
         priority, order = entry
-        return self.waiting[order]
+        return self._waiting[order]
 
 ## Counts how many times each item appears. Items keep the order they were first counted in.
 ##
@@ -571,7 +571,7 @@ export struct PriorityQueue[T, P: Ordered]:
 ## [("the", 2), ("cat", 1)]
 ## ```
 export struct Counter[T: Hashable]:
-    counts = dict[T, int]()
+    _counts = dict[T, int]()
 
     ## A counter of `items`.
     ##
@@ -601,7 +601,7 @@ export struct Counter[T: Hashable]:
     ## 2
     ## ```
     def len(self) -> int:
-        return len(self.counts)
+        return len(self._counts)
 
     ## Prints its items: `Counter({"x": 2})`.
     ##
@@ -615,10 +615,10 @@ export struct Counter[T: Hashable]:
     ## ```
     def str(self, ref out: StrWriter):
         out.write("Counter(")
-        out.value(self.counts)
+        out.value(self._counts)
         out.write(")")
 
-    ## Counts one more `item`.
+    ## Counts one more `item`, or `count` more.
     ##
     ## ```fennec
     ## from std.collections import Counter
@@ -626,14 +626,14 @@ export struct Counter[T: Hashable]:
     ## mut seen = Counter[int]()
     ## seen.add(7)
     ## seen.add(7)
-    ## seen.add(9)
+    ## seen.add(9, count=3)
     ## stdout.print(seen)
     ## ```
     ## ```output
-    ## Counter({7: 2, 9: 1})
+    ## Counter({7: 2, 9: 3})
     ## ```
-    def add(ref self, item: T):
-        self.counts[item] = (self.counts.get(item) else 0) + 1
+    def add(ref self, item: T, count = 1):
+        self._counts[item] = (self._counts.get(item) else 0) + count
 
     ## Counts each of `items`.
     ##
@@ -663,7 +663,7 @@ export struct Counter[T: Hashable]:
     ## 2 0
     ## ```
     def [](self, item: T) -> int:
-        return self.counts.get(item) else 0
+        return self._counts.get(item) else 0
 
     ## `item in counter`: whether `item` was counted at all.
     ##
@@ -677,7 +677,7 @@ export struct Counter[T: Hashable]:
     ## True False
     ## ```
     def in(self, item: T) -> bool:
-        return item in self.counts
+        return item in self._counts
 
     ## Sets how many times `item` was counted.
     ##
@@ -693,7 +693,7 @@ export struct Counter[T: Hashable]:
     ## 41
     ## ```
     def []=(ref self, item: T, count: int):
-        self.counts[item] = count
+        self._counts[item] = count
 
     ## How many items were counted in all.
     ##
@@ -707,7 +707,7 @@ export struct Counter[T: Hashable]:
     ## 3
     ## ```
     def total(self) -> int:
-        return sum(self.counts.values())
+        return sum(self._counts.values())
 
     ## The `n` most common items and their counts, most common first. Ties keep the order
     ## the items were first counted in. A negative `n` counts from the end, as a slice does, so
@@ -725,8 +725,8 @@ export struct Counter[T: Hashable]:
     ## [("red", 3)]
     ## ```
     def most_common(self, n: int) -> list[(T, int)]:
-        pairs = self.counts.items()
-        counts = self.counts.values()
+        pairs = self._counts.items()
+        counts = self._counts.values()
         ranked = sorted(range(len(pairs)), key=at => -counts[at])
         return [pairs[at] for at in ranked[:n]]
 
@@ -742,7 +742,7 @@ export struct Counter[T: Hashable]:
     ## [("b", 2), ("a", 1)]
     ## ```
     def items(self) -> list[(T, int)]:
-        return self.counts.items()
+        return self._counts.items()
 
     ## The items, in the order they were first counted.
     ##
@@ -758,7 +758,7 @@ export struct Counter[T: Hashable]:
     ## a 1
     ## ```
     def iter(self) -> Iterator[T]:
-        for item in self.counts:
+        for item in self._counts:
             yield item
 
 ## Many small lists stored as one: every item in a single list, and a table of where each
@@ -2306,8 +2306,8 @@ export struct SortedSet[T: Ordered]:
 ## [(1, 0), (0, 1)]
 ## ```
 export struct Grid[T]:
-    width: int
-    height: int
+    _width: int
+    _height: int
     _cells = list[T]()
 
     ## A grid with every cell set to `value`.
@@ -2316,7 +2316,7 @@ export struct Grid[T]:
     ## from std.collections import Grid
     ##
     ## sea = Grid.filled(3, height=2, value="~")
-    ## stdout.print(sea.width, sea.height)
+    ## stdout.print(sea.width(), sea.height())
     ## stdout.print(sea)
     ## ```
     ## ```output
@@ -2325,7 +2325,7 @@ export struct Grid[T]:
     ## ```
     def filled(width: int, height: int, value: T) -> Grid[T]:
         assert width >= 0 and height >= 0
-        return Grid(width=width, height=height, _cells=[value for _ in range(width * height)])
+        return Grid(_width=width, _height=height, _cells=[value for _ in range(width * height)])
 
     ## A grid of `rows`, which all have to be the same length.
     ##
@@ -2333,7 +2333,7 @@ export struct Grid[T]:
     ## from std.collections import Grid
     ##
     ## board = Grid.of([[1, 2, 3], [4, 5, 6]])
-    ## stdout.print(board.width, board.height, board[(2, 1)])
+    ## stdout.print(board.width(), board.height(), board[(2, 1)])
     ## ```
     ## ```output
     ## 3 2 6
@@ -2344,7 +2344,29 @@ export struct Grid[T]:
         for row in rows:
             assert len(row) == width
             cells.extend(row)
-        return Grid(width=width, height=len(rows), _cells=cells)
+        return Grid(_width=width, _height=len(rows), _cells=cells)
+
+    ## How many cells across it is.
+    ##
+    ## ```fennec
+    ## from std.collections import Grid
+    ##
+    ## board = Grid.filled(width=3, height=2, value=0)
+    ## assert board.width() == 3
+    ## ```
+    def width(self) -> int:
+        return self._width
+
+    ## How many cells down it is.
+    ##
+    ## ```fennec
+    ## from std.collections import Grid
+    ##
+    ## board = Grid.of([[1, 2], [3, 4], [5, 6]])
+    ## assert board.height() == 3
+    ## ```
+    def height(self) -> int:
+        return self._height
 
     ## How many cells it has.
     ##
@@ -2357,7 +2379,7 @@ export struct Grid[T]:
     ## 12
     ## ```
     def len(self) -> int:
-        return self.width * self.height
+        return self._width * self._height
 
     ## The cell at a place counted row by row, which is how `for ref` changes each cell where it
     ## is. A program reads a cell by its column and row, as `board[(x, y)]`.
@@ -2404,7 +2426,7 @@ export struct Grid[T]:
     ## ```
     def contains(self, at: (int, int)) -> bool:
         x, y = at
-        return 0 <= x and x < self.width and 0 <= y and y < self.height
+        return 0 <= x < self._width and 0 <= y < self._height
 
     ## The cell at column `x` and row `y`.
     ##
@@ -2526,7 +2548,7 @@ export struct Grid[T]:
     ## [(0, 0), (1, 0), (0, 1), (1, 1)]
     ## ```
     def positions(self) -> list[(int, int)]:
-        return [(at % self.width, at // self.width) for at in range(len(self))]
+        return [(at % self._width, at // self._width) for at in range(len(self))]
 
     ## The cells of row `y`, from the left.
     ##
@@ -2540,8 +2562,8 @@ export struct Grid[T]:
     ## [3, 4]
     ## ```
     def row(self, y: int) -> list[T]:
-        assert 0 <= y and y < self.height
-        return self._cells[y * self.width:(y + 1) * self.width]
+        assert 0 <= y < self._height
+        return self._cells[y * self._width:(y + 1) * self._width]
 
     ## The cells of column `x`, from the top.
     ##
@@ -2555,8 +2577,8 @@ export struct Grid[T]:
     ## [2, 4]
     ## ```
     def column(self, x: int) -> list[T]:
-        assert 0 <= x and x < self.width
-        return [self._cells[y * self.width + x] for y in range(self.height)]
+        assert 0 <= x < self._width
+        return [self._cells[y * self._width + x] for y in range(self._height)]
 
     ## The rows, from the top.
     ##
@@ -2570,7 +2592,7 @@ export struct Grid[T]:
     ## [[7, 7], [7, 7]]
     ## ```
     def rows(self) -> list[list[T]]:
-        return [self.row(y) for y in range(self.height)]
+        return [self.row(y) for y in range(self._height)]
 
     ## Every cell, row by row from the top left.
     ##
@@ -2590,7 +2612,7 @@ export struct Grid[T]:
     def _spot(self, at: (int, int)) -> int:
         assert self.contains(at)
         x, y = at
-        return y * self.width + x
+        return y * self._width + x
 
 ## A node `shortest_path` has reached, and what it cost to: the cheapest comes out of its heap
 ## first.
@@ -3126,7 +3148,7 @@ extend Grid[T: Deserializable]:
     ##     board = json.loads[Grid[int]](text) except why:
     ##         stdout.print(why)
     ##         continue
-    ##     stdout.print(board.width, board[(0, 1)])
+    ##     stdout.print(board.width(), board[(0, 1)])
     ## ```
     ## ```output
     ## 2 3

@@ -329,7 +329,7 @@ impl<'p> Check<'p> {
         }
     }
 
-    /// F-strings and what the engines provide.
+    /// F-strings and builtins.
     fn engine_inst(&mut self, inst: &InstKind) {
         match inst {
             InstKind::Format { dest, parts } => {
@@ -597,7 +597,7 @@ impl<'p> Check<'p> {
     }
 }
 
-/// Whether `<` and so on on a type are the engines' own, not a method.
+/// Whether `<` and so on on a type are built in, not a method.
 pub(crate) fn plainly_ordered(ty: &Type) -> bool {
     match ty {
         Type::Int | Type::Float | Type::Sized(_) | Type::Bool | Type::Str | Type::Bytes => true,

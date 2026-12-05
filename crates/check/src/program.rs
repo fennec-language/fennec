@@ -498,11 +498,15 @@ impl Program {
         self.types.contains_key(name) || matches!(name, "Id" | "Table" | "SoaList" | "Buffer")
     }
 
-    /// The enums that have a case with this name, in name order.
-    pub(crate) fn enums_with_case(&self, case: &str) -> Vec<String> {
+    /// The enums that have a case with this name, in name order, that code at `span` can name: a
+    /// std module's own enum, as `std.postgres`'s `PgMessage`, only in std's own code. A program's
+    /// `.Failed` was said to be `Outcome.Failed` or `PgMessage.Failed`, of an enum it can't import.
+    pub(crate) fn enums_with_case(&self, case: &str, span: Span) -> Vec<String> {
+        let in_std = crate::place(&self.files, span.copied_from(&self.copied)) == crate::Place::Std;
         self.types
             .values()
             .filter(|info| info.kind == TypeKind::Enum && info.def.cases.iter().any(|c| c.name == case))
+            .filter(|info| in_std || !(info.prelude && fennec_syntax::std_private_type(&info.def.name)))
             .map(|info| info.def.name.clone())
             .collect()
     }

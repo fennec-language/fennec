@@ -2,11 +2,12 @@ source 1a7251a00a25e2cf58aa755e623a10e5922df42ea146cb4e4bee88d2a7426da6
 code 1
 stdout 7
 before
-stderr 156
+stderr 160
 error: division by zero
  --> <dir>/zero.fen:2:12
   |
 2 |     return 10 // n
   |            ^^^^^^^
+  |
   = in `f`
   = called from `main` at <dir>/zero.fen:6:18

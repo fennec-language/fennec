@@ -1,7 +1,8 @@
 ## `std.net`: the network, through the `Net` capability, which `main` names like `Fs`. Every
 ## call waits until it's done, with no `async`: a server gives each connection its own
 ## `parallel` task. `net.connect(host, port)` gives a `Connection` and `net.listen(port)` a
-## `Server`, and `server.serve(respond)` answers HTTP with a function. Connecting gives up after
+## `Server`, on `127.0.0.1` unless `host="0.0.0.0"` opens it to the network, and
+## `server.serve(respond)` answers HTTP with a function. Connecting gives up after
 ## 30 seconds unless `timeout=` says otherwise.
 ##
 ## `Connection`, `Server` and `UdpSocket` are `shared`: a second name for one is the same socket.
@@ -108,6 +109,7 @@ export struct Certificate:
 ## cut into each other. To send many tasks' messages down one connection, as a chat hub fans out
 ## to its members, give the connection one writer task and have the others send it what to write.
 export shared Connection:
+    @handle
     _handle: int
     ## Which of the program's connections it is, counted from 1 as they're made: what it prints as.
     _label: int
@@ -190,9 +192,12 @@ export struct Packet:
 ## `send_to(data, address)` sends `bytes` or a `str` to an address like `"127.0.0.1:9001"`; and
 ## `close()`.
 export shared UdpSocket:
+    @handle
     _handle: int
     ## Which of the program's UDP sockets it is, counted from 1: what it prints as.
     _label: int
+    ## The address it's bound to, like `127.0.0.1`, or `0.0.0.0` for every address.
+    host: str
     ## The port it listens on: the one asked for, or the one the system picked for port 0.
     port: int
 
@@ -203,8 +208,8 @@ export shared UdpSocket:
     ## Each packet as it arrives, until the socket is closed or fails.
     def iter(self) -> Iterator[Packet]:
         while True:
-            packet = self.receive() except .NotFound() | .Refused() | .TimedOut(
-            ) | .Closed | .Denied() | .Tls() | .Status() | .Other(): None
+            packet = self.receive() except .NotFound() | .Refused() | .TimedOut() | .Closed | .Denied() | .Tls() | .Status() | .Other():
+                None
             if packet is None: return
             yield packet
 
@@ -212,6 +217,7 @@ export shared UdpSocket:
 ## `post` and `request`, and a test's `script` and `requests`. Only `main` and tests are given
 ## one: it can't be made.
 export struct Net:
+    @handle
     _given: int
 
     ## A connection to `host` on `port`, lent for a `with` block and closed when it ends:
@@ -231,33 +237,199 @@ export struct Net:
         conn.close()
 
     ## A server listening on `port`, or on a port the system picks for 0, lent for a `with` block
-    ## and closed when it ends. It listens on every IPv4 address the machine has, not only
-    ## `localhost`, so other machines on its network can reach it. With `tls=`, each connection is TLS, shown by that certificate.
+    ## and closed when it ends. It listens on this machine only, `127.0.0.1`, unless `host=` says
+    ## otherwise: `host="0.0.0.0"` opens it to every address the machine has, which a server in a
+    ## container, or behind a load balancer on another machine, needs. `host` is an IPv4 address,
+    ## never a name: `"localhost"`, a name, fails with `NetError.Other` saying what to write, as
+    ## an IPv6 address does for now. With `tls=`, each connection is TLS, shown by that certificate.
     ## Connections wait for the server to take them in a queue as long as the system allows:
     ## 4,096 by default on Linux, where connections past it wait, and may time out, until there's
     ## room, but 128 on macOS, where they're reset. `sudo sysctl kern.ipc.somaxconn=4096` raises
     ## the Mac's.
-    def listen(self, port: int, tls: Certificate? = None) -> with Server fails NetError:
-        server = listened(self, port=port, tls=tls)?
+    def listen(
+        self,
+        port: int,
+        tls: Certificate? = None,
+        host = "127.0.0.1",
+    ) -> with Server fails NetError:
+        server = listened(self, port=port, host=host, tls=tls)?
         lend server except:
             server.close()
         server.close()
 
     ## A UDP socket on `port`, or on a port the system picks for 0, lent for a `with` block and
-    ## closed when it ends. Like `listen`, it takes packets sent to any IPv4 address the machine
-    ## has.
-    def udp(self, port = 0) -> with UdpSocket fails NetError:
-        socket = self._udp(port=port)?
+    ## closed when it ends. One on port 0 is a client, so it's bound to every address, `0.0.0.0`,
+    ## and talks to the network as any outgoing socket does. One on a port named is a server, so
+    ## it's bound to `127.0.0.1`, and hears only programs on this machine, as `net.listen` does.
+    ## `host=` says which address either way: `host="0.0.0.0"` opens a server to the network. A
+    ## socket on `127.0.0.1` that sends elsewhere fails, saying to open it with `host="0.0.0.0"`.
+    def udp(self, port = 0, host: str? = None) -> with UdpSocket fails NetError:
+        bound = host else ("0.0.0.0" if port == 0 else "127.0.0.1")
+        socket = self._udp(port, bound)?
         lend socket except:
             socket.close()
         socket.close()
 
+    ## What a server answers to a `GET` of `url`, a 404 as much as a 200: `ok()` says which.
+    ## `params=` is added to the URL's query, each name and value encoded, and `headers=` is sent
+    ## with it. A redirect is followed, up to 10, but never from `https` to plain `http`. It gives
+    ## up after `timeout`, and fails with `NetError.Other` once the body passes `most_body` bytes,
+    ## 64 MiB unless given. A request sends `body=`, `bytes` or a `str` as its UTF-8 bytes, or
+    ## `json=`, a value as JSON, with `content-type: application/json` unless `headers=` says
+    ## otherwise, not both. A test's `Net` never touches the network: it answers what `script`
+    ## set for the request, and fails with `NetError.Other` for one it didn't.
+    ##
+    ## ```fennec
+    ## from std.net import Response
+    ##
+    ## net.script(
+    ##     "GET https://api.example.com/weather?city=Oslo",
+    ##     Response(status=200, body="sunny".encode()),
+    ## )
+    ## answer = net.get("https://api.example.com/weather", params={"city": "Oslo"})?
+    ## assert answer.ok() and answer.text() == "sunny"
+    ## ```
+    @intrinsic
+    def get(
+        self,
+        url: str,
+        params = dict[str, str](),
+        headers = dict[str, str](),
+        body = "",
+        json: Serializable? = None,
+        timeout = 30s,
+        most_body = 67108864,
+    ) -> Response fails NetError
+
+    ## What a server answers to a `POST` of `url`, taking what `get` takes: most often `json=`, a
+    ## value sent as JSON, or `body=`.
+    ##
+    ## ```fennec
+    ## from std.net import Response
+    ##
+    ## struct Reminder:
+    ##     text: str
+    ##
+    ## net.script("POST https://api.example.com/reminders", Response(status=201))
+    ## answer = net.post("https://api.example.com/reminders", json=Reminder(text="milk"))?
+    ## assert answer.status == 201
+    ## assert net.requests() == ["POST https://api.example.com/reminders"]
+    ## ```
+    @intrinsic
+    def post(
+        self,
+        url: str,
+        params = dict[str, str](),
+        headers = dict[str, str](),
+        body = "",
+        json: Serializable? = None,
+        timeout = 30s,
+        most_body = 67108864,
+    ) -> Response fails NetError
+
+    ## What a server answers to `method`, in any case, of `url`, taking what `get` takes: for
+    ## `PUT`, `PATCH`, `DELETE` and the rest.
+    ##
+    ## ```fennec
+    ## from std.net import Response
+    ##
+    ## net.script("DELETE https://api.example.com/notes/3", Response(status=204))
+    ## answer = net.request("delete", "https://api.example.com/notes/3")?
+    ## assert answer.status == 204
+    ## ```
+    @intrinsic
+    def request(
+        self,
+        method: str,
+        url: str,
+        params = dict[str, str](),
+        headers = dict[str, str](),
+        body = "",
+        json: Serializable? = None,
+        timeout = 30s,
+        most_body = 67108864,
+    ) -> Response fails NetError
+
+    ## In a test, what a request is answered with: `request` is its method and its whole URL, as
+    ## `"GET https://api.example.com/weather?city=Oslo"`, query included. Scripting it again
+    ## changes the answer. Only a test's own body can call it, on the `Net` it was given.
+    ##
+    ## ```fennec
+    ## from std.net import Response
+    ##
+    ## net.script("GET https://example.com/", Response(status=503))
+    ## assert net.get("https://example.com/")?.status == 503
+    ## ```
+    @intrinsic
+    def script(self, request: str, response: Response)
+
+    ## In a test, each request sent so far, in order, as `script` names one: its method and its
+    ## whole URL. Only a test's own body can call it, on the `Net` it was given.
+    ##
+    ## ```fennec
+    ## from std.net import Response
+    ##
+    ## net.script("GET https://example.com/a?n=1", Response(status=200))
+    ## _ = net.get("https://example.com/a", params={"n": "1"})?
+    ## assert net.requests() == ["GET https://example.com/a?n=1"]
+    ## ```
+    @intrinsic
+    def requests(self) -> list[str]
+
+    ## A `Net` that only connects out: given to code that should never listen. What it's refused
+    ## fails with `NetError.Denied`, saying why.
+    ##
+    ## ```fennec
+    ## from std.net import NetError
+    ##
+    ## def listens(net: Net) -> bool fails NetError:
+    ##     with net.listen(0)? as server:
+    ##         return server.port > 0
+    ##     return False
+    ##
+    ## assert listens(net.client()) fails NetError.Denied()
+    ## ```
+    @intrinsic
+    def client(self) -> Net
+
+    ## A `Net` that only listens: given to a server that should never call out. What it's refused
+    ## fails with `NetError.Denied`, saying why.
+    ##
+    ## ```fennec
+    ## from std.net import NetError
+    ##
+    ## assert net.server().get("https://example.com/") fails NetError.Denied()
+    ## ```
+    @intrinsic
+    def server(self) -> Net
+
+    ## A `Net` that only connects out, to the hosts named alone, its requests' redirects included:
+    ## `net.hosts(["api.example.com", "*.cdn.example.com", "10.0.0.5:5432"])`. A name matches in
+    ## any case, `*.` covers the names under a domain but not the domain itself, and `:port` holds
+    ## it to one port. What it's refused fails with `NetError.Denied`, saying why. Narrowing again
+    ## only takes more away.
+    ##
+    ## ```fennec
+    ## from std.net import NetError, Response
+    ##
+    ## api = net.hosts(["api.example.com"])
+    ## net.script("GET https://api.example.com/", Response(status=200))
+    ## assert api.get("https://api.example.com/")?.ok()
+    ## assert api.get("https://elsewhere.example.com/") fails NetError.Denied()
+    ## ```
+    @intrinsic
+    def hosts(self, names: list[str]) -> Net
+
 ## A TCP port being listened on. Looping over it gives each connection as it arrives, and
 ## `accept()` waits for the next one.
 export shared Server:
+    @handle
     _handle: int
     ## Which of the program's servers it is, counted from 1: what it prints as.
     _label: int
+    ## The address it listens on, like `127.0.0.1`, or `0.0.0.0` for every address: what a
+    ## startup line prints, as `f"serving on http://{server.host}:{server.port}"`.
+    host: str
     ## The port it listens on: the one asked for, or the one the system picked for port 0.
     port: int
 
@@ -279,8 +451,8 @@ export shared Server:
     ## passed over, as `accept` passes it over, so a stranger can't end the loop.
     def iter(self) -> Iterator[Connection]:
         while True:
-            conn = accepted(self, timeout=None) except .NotFound() | .Refused() | .TimedOut(
-            ) | .Closed | .Denied() | .Tls() | .Status() | .Other(): return
+            conn = accepted(self, timeout=None) except .NotFound() | .Refused() | .TimedOut() | .Closed | .Denied() | .Tls() | .Status() | .Other():
+                return
             yield conn
             conn.close()
 
@@ -299,8 +471,10 @@ export shared Server:
     ## connection's closed: a client sending a byte at a time can't hold it open for longer. Each
     ## answer has to be taken whole within `timeout` too, so a client that never reads can't hold
     ## the connection, or the answer's memory, for longer. So a server taking big uploads, or
-    ## sending big answers, over slow links gives a longer `timeout`. A request that's too big, or isn't HTTP, is answered with the 4xx status that
-    ## says so, without calling `respond`. Given `until=signals`, it stops when the program's asked
+    ## sending big answers, over slow links gives a longer `timeout`. A request that's too big, or
+    ## isn't HTTP, is answered with the 4xx status that says so, without calling `respond`. It
+    ## answers wherever the server listens: on `127.0.0.1` unless `net.listen` was given `host=`.
+    ## Given `until=signals`, it stops when the program's asked
     ## to, as `stop_on` says: requests being answered are finished, within `grace`, and then it
     ## returns. `respond` may fail: the request it failed on is answered 500, saying
     ## only that the server couldn't answer it, and the connection and the server carry on. The
@@ -643,15 +817,11 @@ def answer_all[E: Worded](
     while True:
         match next_request(connection, timeout)?:
             case .Got(request, keep):
-                # A server draining answers this request, then closes.
+                answer = answered(respond, request, log)
+                # A server draining answers this request, then closes. It's asked once the handler
+                # is done, so the answer in flight when the drain starts says it closes.
                 still = keep and not connection.draining()
-                write_response(
-                    connection,
-                    answered(respond, request, log),
-                    still,
-                    request.method == "HEAD",
-                    timeout,
-                )?
+                write_response(connection, answer, still, request.method == "HEAD", timeout)?
                 if not still:
                     connection.close()
                     return
@@ -728,6 +898,151 @@ def read_pieces(
         left -= piece
     return .All
 
+## A request's body, framed by its `content-length`, `written`, or by its `transfer-encoding`,
+## `coding`, as a request of HTTP `version` may frame it. Both, or a coding that isn't plainly
+## `chunked`, is where two servers in a row disagree on where the body ends: one goes by the
+## length and one by the chunks, and a request hides in what's left. HTTP/1.0 has no
+## transfer-encoding, so one there is framing gone wrong (RFC 9112, 6.1).
+def framed_body(
+    connection: Connection,
+    version: str,
+    written: str?,
+    coding: str?,
+    timeout: Duration,
+) -> BodyRead fails NetError:
+    if coding is None:
+        if written is None: return .Read(body=bytes([]))
+        return read_body(connection, written, timeout)?
+    if written is not None:
+        return .Refused(status=400, reason="there's both a transfer-encoding and a content-length")
+    if version != "HTTP/1.1":
+        return .Refused(status=400, reason="an HTTP/1.0 request has no transfer-encoding")
+    match coded(coding):
+        case .Chunked:
+            pass
+        case .Unknown:
+            return .Refused(status=501, reason="the only transfer-encoding taken is `chunked`")
+        case .Unframed:
+            return .Refused(status=400, reason="a request's transfer-encoding ends with `chunked`")
+    read = read_chunked(connection, timeout) except error:
+        match error:
+            case .Other(reason=reason):
+                if reason == BARE_LINE_FEED:
+                    return .Refused(status=400, reason="a line ended without a carriage return")
+            case _:
+                pass
+        fail error
+    return read
+
+## How a request's body is framed by its `transfer-encoding`: in chunks, by a coding as well that
+## the server doesn't undo, or with no end it could find, as when `chunked` isn't last.
+enum Coding:
+    Chunked
+    Unknown
+    Unframed
+
+## What `transfer-encoding: {coding}` frames a body as. Only `chunked` alone, in any case, is
+## read. One that ends in `chunked` after other codings is one the server doesn't undo, a 501,
+## and any other leaves where the body ends unknown, a 400 (RFC 9112, 6.1 and 6.3).
+def coded(coding: str) -> Coding:
+    codings = [part.strip().lower() for part in coding.split(",")]
+    if codings == ["chunked"]: return .Chunked
+    # `chunked` given twice is framing gone wrong, not a coding to undo.
+    if codings[-1] == "chunked" and "chunked" not in codings[:-1]: return .Unknown
+    return .Unframed
+
+## The most bytes a chunk's size line may be, its extensions included, and the most the lines
+## framing a chunked body may be in all: its size lines and its trailers.
+MOST_CHUNK_LINE = 1024
+MOST_CHUNK_FRAMING = 1_048_576
+
+## What a chunked body that ends before its last chunk is refused with.
+CHUNKS_ENDED = "the body ended before its last chunk"
+
+## A chunked request body, under a sized body's limits: at most `MOST_BODY` in all, its room among
+## every server's bodies taken as its bytes come, past which it's refused, and the whole request
+## within `timeout`. Each chunk's extensions, and the trailers after the last, are read and passed
+## over. A size that isn't hexadecimal, data that doesn't end where its size says, or framing past
+## `MOST_CHUNK_LINE` or `MOST_CHUNK_FRAMING`, is refused.
+def read_chunked(connection: Connection, timeout: Duration) -> BodyRead fails NetError:
+    mut body = bytes([])
+    mut framing = 0
+    while True:
+        line = connection.read_line(timeout=timeout, crlf=True)? else return .Refused(
+            status=400,
+            reason=CHUNKS_ENDED,
+        )
+        framing += text_size(line) + 2
+        if text_size(line) > MOST_CHUNK_LINE or framing > MOST_CHUNK_FRAMING:
+            return .Refused(
+                status=400,
+                reason="a chunk's size line is too long, or there are too many",
+            )
+        # A control character in an extension could be read another way by a proxy in front.
+        if has_control(line, True):
+            return .Refused(status=400, reason="a chunk's size line holds a control character")
+        size = chunk_size(line) else return .Refused(
+            status=400,
+            reason="a chunk's size isn't hexadecimal",
+        )
+        if size == 0: break
+        if len(body) + size > MOST_BODY: return .Refused(status=413, reason="the body is too big")
+        # Its room's taken as its bytes come, as a body by its length takes it.
+        pieces = read_pieces(connection, ref body, size, timeout)?
+        match pieces:
+            case .All:
+                pass
+            case .NoRoom:
+                return .Refused(status=503, reason=NO_ROOM_FOR_BODY)
+            case .Ended:
+                return .Refused(status=400, reason=CHUNKS_ENDED)
+        after = connection.read_line(timeout=timeout, crlf=True)? else return .Refused(
+            status=400,
+            reason=CHUNKS_ENDED,
+        )
+        if after != "":
+            return .Refused(status=400, reason="a chunk's data doesn't end where its size says")
+    while True:
+        line = connection.read_line(timeout=timeout, crlf=True)? else return .Refused(
+            status=400,
+            reason="the trailers didn't end",
+        )
+        if line == "": return .Read(body=body)
+        framing += text_size(line) + 2
+        if framing > MOST_CHUNK_FRAMING:
+            return .Refused(status=431, reason="the trailers are too big")
+        if header_colon(line).colon < 0: return .Refused(status=400, reason=header_fault(line))
+
+## The size a chunk's line says, in hexadecimal before any `;` that starts its extensions, with
+## spaces or tabs allowed only before that `;`. `None` when it isn't one: no digits, a sign, or
+## anything else. A size past `MOST_BODY` is given as one past it, so it can't grow without end.
+def chunk_size(line: str) -> int?:
+    mut size = 0
+    mut digits = 0
+    for at in range(text_size(line)):
+        code = text_byte(line, at)
+        if code == 59 or code == 32 or code == 9:
+            return size if digits > 0 and extensions_start(line, at) else None
+        digit = hex_digit(code) else return None
+        digits += 1
+        size = min(size * 16 + digit, MOST_BODY + 1)
+    return size if digits > 0 else None
+
+## Whether only spaces and tabs come before a `;` from `at` in `line`.
+def extensions_start(line: str, at: int) -> bool:
+    for place in range(at, text_size(line)):
+        code = text_byte(line, place)
+        if code == 59: return True
+        if code != 32 and code != 9: return False
+    return False
+
+## The value of one hexadecimal digit's byte, or `None` for any other byte.
+def hex_digit(code: int) -> int?:
+    if 48 <= code <= 57: return code - 48
+    if 97 <= code <= 102: return code - 87
+    if 65 <= code <= 70: return code - 55
+    return None
+
 ## The runtime's words for a line ended by a bare line feed, which it won't read.
 BARE_LINE_FEED = "a line ended without a carriage return"
 
@@ -740,8 +1055,10 @@ LONG_REQUEST_LINE = "the request line is too long"
 ## would read where a request ends differently. A request line longer than a whole head gets
 ## a 414, and a head too big in all a 431, before either is taken apart.
 def next_request(connection: Connection, timeout: Duration) -> RequestRead fails NetError:
-    # The whole request, its head and body, has to come within `timeout`, not each read of it, so
-    # a client sending a byte at a time can't hold the connection for longer than that.
+    # The whole request, its head and body, has to come within `timeout` of its first byte, not
+    # each read of it, so a client sending a byte at a time can't hold the connection for longer
+    # than that. The wait for it is a read of its own, so a client that keeps a connection open
+    # between requests doesn't have that taken from its next one.
     connection._reads_within(timeout)
     head = read_head(
         connection,
@@ -821,22 +1138,18 @@ def read_request(
             case _:
                 pass
         headers[name] = value
-    if coding is not None:
-        # Both, or a coding that isn't plainly `chunked`, is where two servers in a row disagree on
-        # where the body ends: one goes by the length and one by the chunks, and a request hides
-        # in what's left.
-        if sent_length is not None:
-            return .Bad(status=400, reason="there's both a transfer-encoding and a content-length")
-        if coding.lower() != "chunked":
-            return .Bad(status=400, reason="the only transfer-encoding taken is `chunked`")
-        return .Bad(status=501, reason="chunked bodies aren't taken yet")
     mut body = bytes([])
-    if sent_length is not None:
-        match read_body(connection, sent_length, timeout)?:
-            case .Read(read):
-                body = read
-            case .Refused(status, reason):
-                return .Bad(status=status, reason=reason)
+    match framed_body(
+        connection,
+        start_line.version,
+        written=sent_length,
+        coding=coding,
+        timeout=timeout,
+    )?:
+        case .Read(read):
+            body = read
+        case .Refused(status, reason):
+            return .Bad(status=status, reason=reason)
     if host is not None:
         headers["host"] = host
     keep = asked != "close" if start_line.version == "HTTP/1.1" else asked == "keep-alive"
@@ -1159,7 +1472,7 @@ def accepted(server: Server, timeout: Duration?) -> Connection fails NetError:
     if timeout is None: return server._accept()?
     return server._accept(timeout=timeout)?
 
-## A server listening on `port`, with TLS when there's a certificate.
-def listened(net: Net, port: int, tls: Certificate?) -> Server fails NetError:
-    if tls is None: return net._listen(port)?
-    return net._listen(port, tls=tls)?
+## A server listening on `port` at `host`, with TLS when there's a certificate.
+def listened(net: Net, port: int, host: str, tls: Certificate?) -> Server fails NetError:
+    if tls is None: return net._listen(port, host)?
+    return net._listen(port, host, tls=tls)?

@@ -164,6 +164,7 @@ impl FnCx<'_> {
             _ => {
                 self.mut_place(target, "this can't be assigned to");
                 self.own_indexes_can_write(target);
+                self.items_held_fixed(target);
                 let current = self.place_type(target);
                 self.record(target.span, &current);
                 // An item of a `list[LiteralStr]` takes only text written in the source, as the
@@ -290,13 +291,15 @@ impl FnCx<'_> {
     /// `(int) -> str?` goes, is made to give back what that says, so the name holds that type:
     /// what it holds can't be read back as the narrower function. An optional of an optional,
     /// `int??`, given an `int?` that might be `None` holds an `int??` (#2465): read as the `int?`
-    /// it was given, the `None` inside would be the `None` of the name itself. A collection holds
+    /// it was given, the `None` inside would be the `None` of the name itself. So does one given
+    /// a `None`, which may be an `int?` a check has shown holds nothing: the `None` inside, not
+    /// the word `None` (#2830). A collection holds
     /// the items its declared type says, as `list[list[int]?]` given a comprehension making
     /// `list[list[int]]`: narrower items would refuse the `None` it can still be given.
     fn held_as(&mut self, declared: &Type, ty: Type) -> Type {
         if let Type::Optional(inner) = self.checker.settled(declared)
             && self.checker.settled(&inner).maybe_none()
-            && matches!(self.checker.settled(&ty), Type::Optional(_))
+            && matches!(self.checker.settled(&ty), Type::Optional(_) | Type::None)
         {
             return declared.clone();
         }
@@ -327,7 +330,14 @@ impl FnCx<'_> {
         if self.changes_constant(name, span) {
             return;
         }
-        if !declare_mut && self.origin(name) == Some(Origin::Locked) {
+        // A lock's own handle, as a lowered `lock` names one, can't name anything else. A name a
+        // written `lock ... as ref` gives takes `=` and `+=` as a `ref` parameter does, changing
+        // what the lock holds, so a `shared int` can be counted; one locked to read isn't `ref`.
+        let handle = self.lookup(name).is_some_and(|(held, _)| {
+            let held = self.checker.settled(&held);
+            self.checker.program.takes_lock(&held)
+        });
+        if !declare_mut && handle && self.origin(name) == Some(Origin::Locked) {
             self.error(
                 Diagnostic::new(
                     format!("`{name}` names what this `lock` holds, so it can't name anything else"),
@@ -398,6 +408,38 @@ impl FnCx<'_> {
             );
             self.error(Diagnostic::new(message, place.span).with_help(help));
         }
+    }
+
+    /// A `str` and `bytes` are values whose items can't be changed in place, as `text[0] = "x"`:
+    /// what's said shows the new value to give the name instead. A tuple's item changes at a
+    /// position written as a number, and what an item holds can change, as `pair[0].x = 5`.
+    fn items_held_fixed(&mut self, place: &Expr) {
+        let ExprKind::Index { object, index } = &place.kind else { return };
+        let ty = self.peek_type(object);
+        let holder = crate::loops::place_text(object);
+        let (message, help) = match self.checker.settled(&ty) {
+            Type::Str | Type::LiteralStr => (
+                "a `str` can't be changed in place".to_owned(),
+                format!("make a new one and give it to `{holder}`, as `{holder} = \"x\" + {holder}[1:]`"),
+            ),
+            Type::Bytes => (
+                "`bytes` can't be changed in place".to_owned(),
+                format!(
+                    "change a list of its numbers, `numbers = list({holder})`, and make `bytes(numbers)` of it"
+                ),
+            ),
+            // A tuple's item changes in place at a position written as a number, as `pair[1] = 5`,
+            // where its type is known: only one worked out as the program runs is refused.
+            Type::Tuple(_) if matches!(index.kind, ExprKind::Int(_)) => return,
+            Type::Tuple(_) => (
+                "a tuple's item is changed only at a position written as a number".to_owned(),
+                format!(
+                    "write the position out, as `{holder}[1] = ...`, or make a new tuple and give it to `{holder}`"
+                ),
+            ),
+            _ => return,
+        };
+        self.error(Diagnostic::new(message, place.span).with_help(help));
     }
 
     /// Whether `object[...] = value` calls the object's own `def []=`.

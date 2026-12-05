@@ -123,8 +123,9 @@ def factorial(n: int) -> int:
 ```
 
 - `return` can leave early too. A function with no `->` returns nothing. If you leave a return type out, the error's fix writes in the one the compiler inferred.
+- The rest is Python's: `if`, `elif` and `else`, `while`, `for` over anything that iterates, `break` and `continue`.
 - Short functions are passed with an arrow: `enemies.sort(key=enemy => enemy.health)`. An arrow is one expression, and anything longer is a nested `def`.
-- Functions used as values never change anything around them. A nested function that needs to change something takes a `ref` parameter.
+- A function used as a value can't change a name around it, so a nested function that needs to change something takes a `ref` parameter. What it can change is a `shared` value it holds, inside [`lock`](#shared-and-lock): that's how a server's handler keeps a store every request reaches.
 
 <!-- runs as:
 def main(stdout: Stdout):
@@ -161,6 +162,21 @@ def parse_save(data: str) -> list[str]:
 
 Calling `print`, or using `stdout` in a function that wasn't given it, is an error that says how to pass it in. `Stdout`, `Stderr`, `Stdin`, `Args`, `Env`, `Fs`, `Clock`, `Entropy`, `Process`, `Signals` and `Net` work today: all eleven. `clock.now()` reads a monotonic clock, for measuring, and `clock.time()` reads the wall clock as a `Time` in UTC.
 
+Random numbers come from `std.random`'s `Random`, a plain value with a seed. The same seed gives the same numbers on every machine, for tests and replays, and `entropy.seed()` gives one that differs each run:
+
+```fennec
+from std.random import Random
+
+def main(entropy: Entropy, stdout: Stdout):
+    # the same numbers every run
+    mut fixed = Random(seed=42)
+    # different numbers each run
+    mut dice = Random(seed=entropy.seed())
+    stdout.print(fixed.randint(1, high=6), dice.choice(["heads", "tails"]))
+```
+
+`Random` has `randint`, `random` for a float from 0.0 up to 1.0, `uniform`, `choice` and `shuffle`. It's for games and simulations: a secret comes from `entropy.bytes(n)`.
+
 ## Named arguments
 
 A parameter with a default is passed by name only, and a literal default gives it its type. Defaults are plain values worked out at compile time, so Python's shared-mutable-default surprise can't happen.
@@ -175,7 +191,7 @@ def main(stdout: Stdout):
 
 - A literal default is an `int`, `float`, `str` or `bool`, or an enum case. Writing `limit: int = 8` is an error whose fix drops the `: int`. The type is written when the default is `None`, as in `target: Unit? = None`.
 - An empty collection's default is its constructor: `items = list[str]()`. Inside a function body, `items = []` is fine.
-- Positional calls that are easy to get backwards are compile errors: a bare `True` or `False`, neighboring arguments of the same type, which could be swapped and still compile, and three or more unless no two neighbors could be swapped. The error says which one to name. The first argument and `self` are exempt.
+- Positional calls that are easy to get backwards are compile errors: a bare `True` or `False`, and neighboring arguments of the same type, which could be swapped and still compile. The error says which one to name. The first argument and `self` are exempt, and so are arguments each written as their parameter's name, as `spawn(count, seed)`.
 
 ```fennec
 struct Account:
@@ -200,7 +216,7 @@ def main(stdout: Stdout):
 | `str` | `"fennec"`, `f"{count} foxes"`, `r"\d+"` |
 | `bytes` | `bytes([137, 80])`, `"hi".encode()` |
 | `list`, `dict`, `set` | `[1, 2]`, `{"hp": 10}`, `{1, 2}` |
-| `tuple` | `(3, 4)` |
+| `tuple` | `(3, "fox")`, whose type is `(int, str)`, as in `list[(str, int)]` |
 | `array[T, N]` | `array[float, 16]()`, held inline |
 | Durations | `30s`, `200ms`, `1h30min` |
 
@@ -591,7 +607,7 @@ def main(stdout: Stdout):
 
 A failure is handled at the call. `?` passes it up, and `except` handles it: one case on the line, `except why:` with a block, or `case` arms under `except why:`, with `case _:` for the rest. `why` must be used on every way out, by reading it or by `fail why`. There's no `Ok`, `Err` or `Result` to store and forget: writing one is a compile error that says what to write instead. `else` is only for a missing value.
 
-An `except why:` block after `x =` can also give `x` a value as its last line, rather than leaving.
+An `except why:` block after `x =` can also give `x` a value as its last line, rather than leaving. After a call that gives nothing back, as `save(fs, path) except why:`, there's no value to stand in for, so the block may just end, and what follows it runs.
 
 - The value after `except` is only worked out if it's needed. Failing is a plain return, with no stack unwinding.
 - `fails A | B` combines failures from different places, and `?` passes any of them up as it is. A function type can say it too: `(str) -> int fails ParseError | RangeError`.
@@ -627,6 +643,34 @@ def main(stdout: Stdout):
 - `d.get(key)` returns an optional, and a fallback reads the way it does anywhere else: `d.get(key) else 0`.
 - A struct works as a dict key with nothing to write. It hashes all its fields.
 - A loop can change items, but not how many there are. Adding and removing happen outside it.
+
+A dict's values change where they are with `for key, ref value in d.items():`, and what to take out is gathered first:
+
+```fennec
+from std.collections import Counter
+
+struct Monster:
+    health: int
+
+def main(stdout: Stdout):
+    mut monsters = {1: Monster(health=3), 2: Monster(health=1)}
+    for key, ref monster in monsters.items():
+        monster.health -= 1
+    beaten = [key for key, monster in monsters.items() if monster.health == 0]
+    for key in beaten:
+        monsters.discard(key)
+    stdout.print(monsters)
+
+    mut words = Counter[str]()
+    for word in "the fox and the den".split():
+        words.add(word)
+    # the two most common, as (word, count) tuples
+    top: list[(str, int)] = words.most_common(2)
+    stdout.print(top, words["fox"])
+```
+
+- `d.pop(key)` takes a key out and gives back its value, and stops the program when it isn't there, as `d[key]` does. `d.remove(key)` gives an optional instead, and `d.discard(key)` takes it out if it's there.
+- `Counter` counts with `add`, or `add(item, count=3)` for more than one, gives a count with `counter[item]`, 0 for one never seen, and lists the most common first with `most_common(n)`, keeping ties in the order they were first counted.
 
 ```fennec
 from std.collections import SortedMap
@@ -805,7 +849,6 @@ def best_of(scores: shared Scores, name: str) -> int:
     # many tasks can read it at once
     lock scores as current:
         return current.best.get(name) else 0
-    return 0
 
 def main(stdout: Stdout):
     shared scores = Scores()
@@ -898,8 +941,9 @@ def main(stdout: Stdout):
 ```
 
 - A parameter typed `Inbox[T]` makes `launch` create the channel: the task gets the receiving end and you get the sending end. The enum is the protocol, so you can only send real cases and the task must handle each one.
-- The `?` on the `with launch` line covers the task: its own failures, and `Crashed` if it crashes, come out where the block ends. A crash ends only its own task.
+- The `?` on the `with launch` line covers the task: its own failures, and `Crashed` if it crashes, come out where the block ends. A crash ends only its own task, and closes its inbox, so a send to it fails with `Closed`. The block goes on receiving from its other tasks until none is still at work, and then its waits end as a closed channel's do, so the crash comes out at the block's end. A task that's computing, or waiting on something outside the program, keeps them open, for at most its `stop_after` if it has one.
 - Channels are always bounded, and `send` waits when one is full. `send_within(message, d)` and `receive_within(d)` wait at most `d`, then fail with `Timeout`. A channel of your own is `with channel[Job](size=64) as jobs:`, from `std.concurrent`, a plain function as Python's `open()` is. `to=.Every` gives every listener every message.
+- `receive()` gives the next message, or `None` once the channel is closed and empty, and a `for` over a channel ends there. A channel closes when its `with` block ends, and a task's inbox when the task ends or its `with launch` block does. `close()` on a channel or a `Sender` closes it sooner, as a producer that's done does, and the loops reading it end once they've taken what's left. Several tasks go in one `with`, as `with launch(...)? as left, launch(...)? as right:`, each with its own inbox.
 - A pool, like a database's connections, has each connection lent to one block at a time by its keeper task, so nothing can leak or be used twice. `postgres.connect` lends one, and `std.concurrent` has `pool[T]` for your own.
 
 Not in the language at all: `del`, destructors, moves, lifetimes, `unsafe` and global state.
@@ -1061,7 +1105,7 @@ test "clamping never goes below zero" for n: int:
 
 The second test is a property test: Fennec makes up inputs and shrinks a failure to the smallest example. `fennec run` runs the tests a change affects before it runs your program, and `fennec test` skips the ones whose code hasn't changed.
 
-A test names the capabilities it needs, like `main`, and gets fakes: an in-memory `Fs`, a fixed `Clock`, captured `Stdout`, and a `Net` that never touches the network and gives only the answers the test sets with `net.script`. A server is tested by calling the function that answers its requests.
+A test names the capabilities it needs, like `main`, and gets fakes: an in-memory `Fs`, a fixed `Clock`, a `Stdout` and a `Stderr` that keep what's written, for `stdout.captured()` and `stderr.captured()`, and a `Net` that never touches the network and gives only the answers the test sets with `net.script`. A server is tested by calling the function that answers its requests.
 
 ```fennec
 def save_score(fs: Fs, stdout: Stdout, score: int) fails IoError:

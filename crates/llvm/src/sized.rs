@@ -218,7 +218,7 @@ impl Emit<'_, '_, '_> {
             }
             other => {
                 return Err(format!(
-                    "it uses `{}` on u64s, which this backend doesn't take yet",
+                    "it uses `{}` on u64s, which the compiler can't build yet",
                     other.symbol()
                 ));
             }

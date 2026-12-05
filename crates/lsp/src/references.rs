@@ -134,3 +134,34 @@ pub(crate) fn own(analysis: &Analysis, found: &Target) -> bool {
     let all = declarations(found, module, &analysis.sources, analysis.checked.as_ref());
     !all.is_empty() && all.iter().all(|declaration| !declaration.library && !declaration.name_at.in_prelude())
 }
+
+/// Where `new_name` names something already, which renaming `found` to it would merge with: in
+/// `found`'s own function, for a local, and anywhere in the program for anything else. Said as
+/// `path:line`. A local renamed to another `mut` local's name checked, as one local (#3002).
+pub(crate) fn taken(analysis: &Analysis, found: &Target, new_name: &str) -> Option<String> {
+    let module = analysis.module.as_ref()?;
+    for (path, text) in analysis.sources.files() {
+        for offset in words(text, new_name) {
+            let Some(at) = analysis.span_at(path, offset) else { continue };
+            let Some(here) = target(module, &analysis.sources, at) else { continue };
+            let clashes = match (found, &here) {
+                (Target::Local { function, .. }, Target::Local { function: other, .. }) => function == other,
+                (Target::Local { .. }, _) => false,
+                _ => true,
+            };
+            if clashes && !declared(analysis, &here).is_empty() {
+                let line = text.get(..offset).map_or(0, |before| before.matches('\n').count()) + 1;
+                return Some(format!("{path}:{line}"));
+            }
+        }
+    }
+    None
+}
+
+/// How many enums declare the case `found` is, when it's one written with a leading dot.
+pub(crate) fn enums_with_case(analysis: &Analysis, found: &Target) -> usize {
+    match found {
+        Target::Case(_) => declared(analysis, found).len(),
+        _ => 0,
+    }
+}

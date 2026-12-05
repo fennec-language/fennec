@@ -1,9 +1,11 @@
 # fennec-oracle
 
-A reference evaluator for Fennec, used as a test oracle. It runs a Fennec program a second,
-independent way: it walks the program's syntax tree with plain Rust values, and never touches the
-compiler's IR, LLVM or the runtime. When it and the compiled program print different things or
-end differently, one of them has a bug.
+A reference evaluator for Fennec, used as a test oracle. It runs a Fennec program a second way:
+it walks the program's syntax tree with plain Rust values, and never touches the compiler's IR,
+LLVM or the runtime. When it and the compiled program print different things or end differently,
+one of them has a bug. It isn't independent of the compiler in everything: it takes the parser,
+the checker's types and the standard library's Fennec source from it, below, and a bug in one of
+those is the same on both sides, so no comparison shows it.
 
 ## A test oracle only
 
@@ -14,12 +16,22 @@ program. Fennec has no interpreter, on purpose. A test in this crate fails if an
 ## What it shares with the compiler
 
 Of Fennec's crates, it depends only on `fennec-syntax` and `fennec-check`, and besides them only
-on `libm` and `rusqlite`, below. It uses the compiler's parser to read a
-program and its checker to accept it and to type its expressions, where the source alone can't
-say what a value is, as for a leading-dot case like `.Circle`. So a bug in the parser or the
-checker can hide from it: both sides would see the same wrong tree. Everything after the checker,
-how values are held, copied, compared and printed, is modeled here on its own, from
-`docs/language.md` and the examples.
+on `libm` and `rusqlite`, below. It takes three things from the compiler:
+
+- **The parser** (`fennec-syntax`). It reads each program into the compiler's syntax tree, so a bug
+  in the parser gives both sides the same wrong tree.
+- **The checker's types** (`fennec-check`). The checker accepts the program, and the oracle runs
+  only a program it accepts. It also gives an expression's type where the source alone can't say
+  what a value is, as for a leading-dot case like `.Circle`. So a program the checker accepts that
+  it should refuse, or an expression it types wrongly, is the same on both sides.
+- **The standard library's Fennec source.** Most of std, and the core's functions written in
+  Fennec, are run from their own source, as the compiler builds them, below. Only what the runtime
+  writes in Rust beneath them is modeled here, so a mistake in a module's Fennec is the same on
+  both sides.
+
+Everything else, how values are held, copied, compared and printed, the core's operations and
+what the runtime writes in Rust, is modeled here on its own, from `docs/language.md`,
+`docs/pack.md` and the examples.
 
 Where a standard library module is written in Fennec, the oracle can run its own source, as
 `fennec-syntax` gives it to the compiler, and model only the functions the runtime writes in Rust
@@ -266,7 +278,9 @@ tables, SQLite's random and time functions, and a database through a narrowed `F
   and once for a call that takes it as `ref`, even one that changes it twice. A key that isn't an
   int goes to the plain form, so a type can have both, as `Grid` does. A failure partway through
   such a change writes the part back too, with what changed before it, since only
-  `lock ... as ref` rolls back. A `with` source given a `ref` through `[]=` is refused.
+  `lock ... as ref` rolls back. The `where` rules on a part, changed or lent by `ref` to a call,
+  are checked before it's written back, while it's still held. A broken one stops the program
+  with the part not written back. A `with` source given a `ref` through `[]=` is refused.
 - `value? from Context(...)` passes a failure up as the context, made only then. Native code
   keeps what caused it with it, but nothing reads that yet.
 - An `array[T, N]` is held as the list it prints as, and `array[T, N]()` is `N` of `T`'s zero, as
@@ -287,6 +301,15 @@ tables, SQLite's random and time functions, and a database through a narrowed `F
 - Anything it doesn't model it refuses, as `unsupported: <feature>`, rather than guess. A run has a
   budget of steps, items and nesting, and one that goes past it is unsupported too, as `ran too
   long`.
+
+## The language page's claims
+
+Every sentence of `docs/language.md` is a claim, with an id, and `docs/claims.txt` says what
+shows each (#2885). A claim shown by `runs` names programs held to an output written from the
+sentence, never pinned from a run: as compiled in `crates/fennec/tests/cli.rs`, and here in
+`tests/claims.rs`. So a bug the compiler and the oracle share shows too, and a claim program the
+oracle doesn't model fails here rather than going unseen. Green says nothing is uncovered, not
+that everything is shown: whether a program shows its sentence is a person's reading.
 
 ## Using it
 

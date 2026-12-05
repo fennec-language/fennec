@@ -40,6 +40,72 @@ fn with_store(body: &str) -> Vec<String> {
 /// Where its block is.
 const OUTSIDE: &str = "is made outside the block of the `with` that lends it";
 
+/// A `with` takes a source, which lends something for a block. Given a plain value, as
+/// `with total as ref running: running += 10`, its name would only be a copy, so a change through
+/// it would change nothing: that's a compile error that shows a plain change and `ref` (#2817). A
+/// source that can fail, `launch(...)` with no `?`, still lends through its result.
+#[test]
+fn a_with_takes_only_a_source() {
+    let program = "
+        struct Tally:
+            count = 0
+
+        def main(stdout: Stdout):
+            mut total = 5
+            with total as ref running:
+                running += 10
+            tally = Tally()
+            with tally as held:
+                stdout.print(held.count)
+            with [1, 2] as items:
+                stdout.print(items)
+            stdout.print(total)
+    ";
+    let refused = |what: &str, at: &str| {
+        format!("a `with` takes a source, which lends something for a block, but this is {what} @ {at}")
+    };
+    assert_eq!(
+        problems(program),
+        [refused("an int", "total"), refused("a Tally", "tally"), refused("a list[int]", "[1, 2]")]
+    );
+    assert_eq!(
+        crate::helps(
+            "def main(stdout: Stdout):\n    mut total = 5\n    with total as ref running:\n        running += 10\n    stdout.print(total)\n"
+        ),
+        [
+            "to change `total`, change it where it is, as `total += 1`, or give it another name for several changes with `ref running = total`"
+        ]
+    );
+    let launched = "from std.concurrent import Crashed\n\ndef work() -> int:\n    return 1\n\n\
+                    def main() fails Crashed:\n    with launch(() => work()) as task:\n        \
+                    pass\n";
+    assert_eq!(problems(launched), Vec::<String>::new());
+}
+
+/// What's said names a type with the article it's said with: `Unit` starts with "you", so it's
+/// "a Unit", where its first letter alone gave "an Unit".
+#[test]
+fn a_type_is_named_with_the_article_it_is_said_with() {
+    let program = "
+        struct Unit:
+            health = 10
+
+        struct Owl:
+            age = 1
+
+        def main(stdout: Stdout):
+            mut units = [Unit()]
+            with units[0] as ref target:
+                target.health -= 1
+            with Owl() as owl:
+                stdout.print(owl.age)
+    ";
+    let refused = |what: &str, at: &str| {
+        format!("a `with` takes a source, which lends something for a block, but this is {what} @ {at}")
+    };
+    assert_eq!(problems(program), [refused("a Unit", "units[0]"), refused("an Owl", "Owl()")]);
+}
+
 #[test]
 fn what_a_with_lends_cant_be_given_back_or_yielded() {
     let gives = "this gives back `tx`, which its `with` lends only for its block";

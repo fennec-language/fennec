@@ -1239,6 +1239,7 @@ impl Emit<'_, '_, '_> {
         op: BinOp,
         id: u32,
         (a, b): (&str, &str),
+        span: Span,
     ) -> Result<String, String> {
         if self.layout_of(id)?.cases.is_some() {
             return Err("it orders an enum, which the compiler can't build yet".to_owned());
@@ -1252,7 +1253,7 @@ impl Emit<'_, '_, '_> {
             self.line(&format!("{differ} = xor i1 {same}, true"));
             return Ok(differ);
         }
-        let ordering = self.struct_order(id, (a, b))?;
+        let ordering = self.struct_order(id, (a, b), span)?;
         let cc = match op {
             BinOp::Lt => "slt",
             BinOp::LtEq => "sle",
@@ -1371,19 +1372,19 @@ impl Emit<'_, '_, '_> {
         result
     }
 
-    /// -1, 0 or 1, by the first field that differs.
-    fn struct_order(&mut self, id: u32, (a, b): (&str, &str)) -> Result<String, String> {
+    /// -1, 0 or 1, by the first field that differs. A list field orders as `<` orders lists.
+    fn struct_order(&mut self, id: u32, (a, b): (&str, &str), span: Span) -> Result<String, String> {
         let mut ordering = "0".to_owned();
         for (offset, kind) in self.struct_fields(id)? {
             let (x_at, y_at) = (self.offset(a, offset), self.offset(b, offset));
             let this = if let Kind::Struct(inner) = &kind {
-                self.struct_order(*inner, (&x_at, &y_at))?
+                self.struct_order(*inner, (&x_at, &y_at), span)?
             } else if let Kind::Boxed(inner) = &kind {
                 let (x, y) = (self.temp(), self.temp());
                 self.line(&format!("{x} = load ptr, ptr {x_at}"));
                 self.line(&format!("{y} = load ptr, ptr {y_at}"));
                 let (x_fields, y_fields) = (self.offset(&x, FIELDS_OFFSET), self.offset(&y, FIELDS_OFFSET));
-                self.struct_order(*inner, (&x_fields, &y_fields))?
+                self.struct_order(*inner, (&x_fields, &y_fields), span)?
             } else {
                 {
                     let (x, y) = (self.load_field(&kind, &x_at, ""), self.load_field(&kind, &y_at, ""));
@@ -1414,6 +1415,12 @@ impl Emit<'_, '_, '_> {
                             self.line(&format!("{less} = icmp slt i64 {order}, 0"));
                             self.line(&format!("{more} = icmp sgt i64 {order}, 0"));
                         }
+                        Kind::List(item) => {
+                            let before = self.lists_in_order(BinOp::Lt, *item, (&x, &y), span)?;
+                            let after = self.lists_in_order(BinOp::Gt, *item, (&x, &y), span)?;
+                            self.line(&format!("{less} = or i1 {before}, false"));
+                            self.line(&format!("{more} = or i1 {after}, false"));
+                        }
                         other => {
                             return Err(format!(
                                 "it orders a struct holding a {other}, which the compiler can't build yet"
@@ -1441,9 +1448,10 @@ impl Emit<'_, '_, '_> {
         op: BinOp,
         id: u32,
         (a, b): (&str, &str),
+        span: Span,
     ) -> Result<String, String> {
         let (a_fields, b_fields) = (self.offset(a, FIELDS_OFFSET), self.offset(b, FIELDS_OFFSET));
-        self.compare_structs(op, id, (&a_fields, &b_fields))
+        self.compare_structs(op, id, (&a_fields, &b_fields), span)
     }
 
     /// `==` on two enums in place: their words, one by one, or their cases' fields if they hold

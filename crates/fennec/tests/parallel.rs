@@ -1898,6 +1898,19 @@ fn a_crashed_block_hears_a_bounded_task_until_its_bound_and_no_longer() -> std::
     each_runs_as_pinned("crash-bounded-second", &SECOND_BOUNDED_CRASH_FIXTURES)
 }
 
+/// A task that returns closes its inbox, as one that crashes or fails does: a send to it fails with
+/// `Closed` while a ticker beside it still runs. Before, the send waited for room for good.
+#[test]
+fn a_task_s_inbox_closes_when_it_returns() -> std::io::Result<()> {
+    if !ready() || !threads_runtime_built() {
+        return Ok(());
+    }
+    each_runs_as_pinned(
+        "inbox-on-return",
+        &[workers_fixture!("returned_task_closes_its_inbox_beside_a_ticker")],
+    )
+}
+
 /// A crash ends only its own task: the block that launched it goes on hearing from its other tasks,
 /// and its waits end as a closed channel's do once none of those is still at work, each having
 /// ended, or asleep or waiting on a channel, and so any tasks of their own. `docs/language.md` says

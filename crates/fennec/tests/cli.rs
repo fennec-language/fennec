@@ -2404,6 +2404,447 @@ fn not_held<'a>(sample: &[&'a str], program: &[&str]) -> Option<&'a str> {
     None
 }
 
+/// Every sentence on the language page is a claim, and `docs/claims.txt` says what shows each
+/// (#2885). A sentence is on a line of its own, ending with its id, ` <!-- claim: id -->`, hidden
+/// where the page is read; a table is one claim, its id on a line of its own above it. The table
+/// has a row for each id, in the page's order, and no row for an id the page doesn't have, so a
+/// sentence can't come in, or go, without a line there. Each row's evidence is real: the
+/// programs, examples, tests and benches it names are there, a `not built` sentence says so, and
+/// `none yet` stays within the table's own limit. Green says nothing is uncovered, not that each
+/// program shows its sentence: that's a person's reading.
+#[test]
+fn every_sentence_on_the_language_page_is_a_claim_its_table_backs() {
+    let root = repo();
+    let page = std::fs::read_to_string(root.join("docs/language.md")).unwrap();
+    let claims = claims_on_the_page(&page).unwrap_or_else(|why| panic!("{why}"));
+    let table = std::fs::read_to_string(root.join("docs/claims.txt")).unwrap();
+    let (rows, limits) = claim_rows(&table).unwrap_or_else(|why| panic!("{why}"));
+    assert!(claims.len() >= 800, "found only {} claims on the language page", claims.len());
+
+    let mut seen = std::collections::HashSet::new();
+    for (id, at, _) in &claims {
+        assert!(
+            seen.insert(id.as_str()),
+            "the claim `{id}` at line {at} of the language page has an id used before it"
+        );
+    }
+    for (place, ((id, at, sentence), row)) in claims.iter().zip(&rows).enumerate() {
+        assert!(
+            row.id == *id,
+            "docs/claims.txt's row {} is for `{}`, but the language page's claim {} is `{id}`, at line {at}: \
+             the table has a row for each claim, in the page's order",
+            place + 1,
+            row.id,
+            place + 1
+        );
+        if let Err(why) = evidence_holds(&root, row, sentence) {
+            panic!("docs/claims.txt's row for `{id}` (the language page's line {at}): {why}");
+        }
+    }
+    if let Some(row) = rows.get(claims.len()) {
+        panic!(
+            "docs/claims.txt has a row for `{}`, which isn't a claim on the language page: take it off",
+            row.id
+        );
+    }
+    if let Some((id, at, _)) = claims.get(rows.len()) {
+        panic!("the language page's claim `{id}`, at line {at}, has no row in docs/claims.txt");
+    }
+
+    let counted = |kind: &str| rows.iter().filter(|row| row.kind == kind).count();
+    for (bound, kind, limit) in limits {
+        let count = counted(&kind);
+        match bound.as_str() {
+            "at most" => assert!(
+                count <= limit,
+                "docs/claims.txt has {count} claims marked `{kind}`, past its limit of {limit}: show them"
+            ),
+            _ => assert!(
+                count >= limit,
+                "docs/claims.txt has {count} claims marked `{kind}`, below its floor of {limit}"
+            ),
+        }
+    }
+
+    // Every program in docs/claims/ is evidence for some claim, and its files go together.
+    let named: std::collections::HashSet<&str> =
+        rows.iter().flat_map(|row| row.what.iter().map(String::as_str)).collect();
+    for entry in std::fs::read_dir(root.join("docs/claims")).unwrap() {
+        let path = entry.unwrap().path();
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        let program = path.with_extension("fen");
+        match path.extension().and_then(|ext| ext.to_str()) {
+            Some("fen") => assert!(
+                named.contains(format!("docs/claims/{name}").as_str()),
+                "docs/claims/{name} isn't named by any row of docs/claims.txt"
+            ),
+            Some("out" | "err") => {
+                assert!(program.is_file(), "docs/claims/{name} has no program beside it");
+            }
+            _ => panic!("docs/claims/{name} is neither a program, its `.out` nor its `.err`"),
+        }
+    }
+}
+
+/// Each program in `docs/claims/` does what its sentence says, as the compiled program: one with
+/// `# error:` lines fails `fennec check` with exactly those errors, and one without is as
+/// `fennec fmt` writes it, passes `fennec lint`, runs, and prints exactly its `.out`, written from
+/// the sentence and never pinned from a run. One with an `.err` stops with exit code 1, saying
+/// each of its lines on standard error. One `.github/known-failures.txt` names still doesn't, until
+/// it's taken off there.
+/// `crates/oracle/tests/claims.rs` holds the oracle to the same files.
+#[test]
+fn every_claim_program_does_what_its_sentence_says() {
+    if !crate::llvm::ready() {
+        return;
+    }
+    let root = repo();
+    let known = std::fs::read_to_string(root.join(".github/known-failures.txt")).unwrap();
+    let dir = scratch("claims").unwrap();
+    let mut programs: Vec<PathBuf> = std::fs::read_dir(root.join("docs/claims"))
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.extension().is_some_and(|ext| ext == "fen"))
+        .collect();
+    programs.sort();
+    assert!(!programs.is_empty(), "docs/claims holds no programs");
+    for path in programs {
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        let listed =
+            known.lines().any(|line| line.split(" | ").next() == Some(&*format!("docs/claims/{name}")));
+        match (claim_program_holds(&dir, &path, &name), listed) {
+            (Ok(()), true) => {
+                panic!(
+                    "docs/claims/{name} does what its sentence says now: take it off .github/known-failures.txt"
+                )
+            }
+            (Err(why), false) => panic!("docs/claims/{name}: {why}"),
+            (Ok(()), false) | (Err(_), true) => {}
+        }
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// Whether one claim program does what its sentence says, as compiled, in `dir`.
+fn claim_program_holds(dir: &Path, path: &Path, name: &str) -> Result<(), String> {
+    let read =
+        |path: &Path| std::fs::read_to_string(path).map_err(|why| format!("{}: {why}", path.display()));
+    let fennec = |args: &[&str]| fennec_in(dir, args, "").map_err(|why| format!("fennec {args:?}: {why}"));
+    let source = read(path)?;
+    std::fs::write(dir.join(name), &source).map_err(|why| why.to_string())?;
+    let errors: Vec<&str> =
+        source.lines().filter_map(|line| line.trim().strip_prefix("# error:")).map(str::trim).collect();
+    if !errors.is_empty() {
+        let output = fennec(&["check", name])?;
+        let said = text(&output.stderr);
+        let count = said.lines().filter(|line| line.starts_with("error")).count();
+        if output.status.success()
+            || count != errors.len()
+            || !errors.iter().all(|error| said.contains(error))
+        {
+            return Err(format!("it should fail `fennec check` with {errors:?}, and says:\n{said}"));
+        }
+        return Ok(());
+    }
+    let formatted = fennec(&["fmt", "--check", name])?;
+    if !formatted.status.success() {
+        return Err(format!("it isn't as `fennec fmt` writes it:\n{}", text(&formatted.stdout)));
+    }
+    let linted = fennec(&["lint", name])?;
+    if !linted.status.success() {
+        return Err(format!("it doesn't pass `fennec lint`:\n{}", text(&linted.stderr)));
+    }
+    let output = fennec(&["run", name])?;
+    let said = text(&output.stderr);
+    let printed = text(&output.stdout);
+    let expected = read(&path.with_extension("out"))?;
+    if printed != expected {
+        return Err(format!("it printed:\n{printed}\nand its .out says:\n{expected}\nIt said:\n{said}"));
+    }
+    match read(&path.with_extension("err")) {
+        Ok(stops) => {
+            if output.status.code() != Some(1) {
+                return Err(format!(
+                    "it should stop with exit code 1, and ended with {:?}:\n{said}",
+                    output.status
+                ));
+            }
+            match stops.lines().find(|line| !line.trim().is_empty() && !said.contains(line)) {
+                Some(line) => Err(format!("it should say `{line}` as it stops, and said:\n{said}")),
+                None => Ok(()),
+            }
+        }
+        Err(_) if output.status.success() => Ok(()),
+        Err(_) => Err(format!("it failed:\n{said}")),
+    }
+}
+
+/// What `docs/claims.txt` says shows one claim: `id | kind | what`, `what` being the files or
+/// tests that show it, split by spaces, or for `explains`, who read it.
+struct ClaimRow {
+    id: String,
+    kind: String,
+    what: Vec<String>,
+}
+
+/// The claims on the language page, in order: each one's id, line and sentence. A line of prose
+/// that isn't one sentence ending with its id is said, with an id it could take.
+fn claims_on_the_page(page: &str) -> Result<Vec<(String, usize, String)>, String> {
+    let mut claims = Vec::new();
+    let mut fenced = false;
+    let mut hidden = false;
+    let mut in_table = false;
+    let mut table_claim: Option<(String, usize)> = None;
+    for (at, line) in page.lines().enumerate() {
+        let shown = at + 1;
+        let trimmed = line.trim();
+        if trimmed.starts_with("```") {
+            fenced = !fenced;
+            continue;
+        }
+        if fenced {
+            continue;
+        }
+        if hidden {
+            hidden = !trimmed.contains("-->");
+            continue;
+        }
+        if trimmed.starts_with('|') {
+            if !in_table {
+                let Some((id, at)) = table_claim.take() else {
+                    return Err(format!(
+                        "the table at line {shown} of the language page has no claim id: put `<!-- claim: id -->` on a line of its own above it"
+                    ));
+                };
+                claims.push((id, at, trimmed.to_owned()));
+                in_table = true;
+            }
+            continue;
+        }
+        in_table = false;
+        if trimmed.is_empty() {
+            continue;
+        }
+        if let Some((id, at)) = table_claim.take() {
+            return Err(format!(
+                "the claim `{id}` on a line of its own, at line {at} of the language page, isn't above a table"
+            ));
+        }
+        if let Some(id) = trimmed.strip_prefix("<!-- claim: ").and_then(|rest| rest.strip_suffix(" -->")) {
+            table_claim = Some((id.to_owned(), shown));
+            continue;
+        }
+        if trimmed.starts_with("<!--") {
+            hidden = !trimmed.contains("-->");
+            continue;
+        }
+        if trimmed.starts_with('#') {
+            continue;
+        }
+        let (id, sentence) = claim_on_line(trimmed, shown)?;
+        claims.push((id.to_owned(), shown, sentence.to_owned()));
+    }
+    if let Some((id, at)) = table_claim {
+        return Err(format!(
+            "the claim `{id}` on a line of its own, at line {at} of the language page, isn't above a table"
+        ));
+    }
+    Ok(claims)
+}
+
+/// A line of prose's claim id and its sentence, the line being one sentence ending with its id.
+fn claim_on_line(line: &str, shown: usize) -> Result<(&str, &str), String> {
+    let said = line.strip_prefix("- ").unwrap_or(line);
+    let Some((sentence, id)) = said.strip_suffix(" -->").and_then(|rest| rest.rsplit_once(" <!-- claim: "))
+    else {
+        return Err(format!(
+            "line {shown} of the language page has no claim id: end it with ` <!-- claim: {} -->`, \
+             and give docs/claims.txt a row for it, saying what shows it",
+            an_id_for(said)
+        ));
+    };
+    if id.is_empty() || !id.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-') {
+        return Err(format!(
+            "the claim id `{id}` at line {shown} of the language page isn't lowercase words and hyphens"
+        ));
+    }
+    let parts = sentences(sentence);
+    if parts.len() != 1 {
+        return Err(format!(
+            "line {shown} of the language page holds {} sentences: give each a line and an id of its own",
+            parts.len()
+        ));
+    }
+    Ok((id, sentence))
+}
+
+/// The sentences in a line of prose. One ends at a `.`, `!` or `?` outside backticks, with any
+/// closing `*`, `_`, `)` or `"` after it, before a space or the line's end.
+fn sentences(prose: &str) -> Vec<&str> {
+    let mut found = Vec::new();
+    let mut start = 0;
+    let mut code = false;
+    let bytes = prose.as_bytes();
+    for (at, byte) in bytes.iter().enumerate() {
+        match byte {
+            b'`' => code = !code,
+            b'.' | b'!' | b'?' if !code => {
+                let mut end = at + 1;
+                while bytes.get(end).is_some_and(|next| b"*_)\"".contains(next)) {
+                    end += 1;
+                }
+                if bytes.get(end).is_none_or(|next| *next == b' ') {
+                    found.push(prose.get(start..end).unwrap_or_default().trim());
+                    start = end;
+                }
+            }
+            _ => {}
+        }
+    }
+    let rest = prose.get(start..).unwrap_or_default().trim();
+    if !rest.is_empty() {
+        found.push(rest);
+    }
+    found
+}
+
+/// An id a sentence could take: its first five words, leaving out the small ones outside code.
+fn an_id_for(sentence: &str) -> String {
+    let small =
+        ["a", "an", "the", "it", "its", "is", "are", "to", "of", "and", "or", "that", "this", "s", "t"];
+    let mut words = Vec::new();
+    for (place, part) in sentence.split('`').enumerate() {
+        let code = place % 2 == 1;
+        for word in part.split(|c: char| !c.is_ascii_alphanumeric()).filter(|word| !word.is_empty()) {
+            let word = word.to_ascii_lowercase();
+            if code || !small.contains(&word.as_str()) {
+                words.push(word);
+            }
+        }
+    }
+    words.truncate(5);
+    words.join("-")
+}
+
+/// A limit of `docs/claims.txt`'s: `at most` or `at least`, the kind, and the count.
+type ClaimLimit = (String, String, usize);
+
+/// The rows of `docs/claims.txt` and its limits, `at most | kind | count` and
+/// `at least | kind | count`.
+fn claim_rows(table: &str) -> Result<(Vec<ClaimRow>, Vec<ClaimLimit>), String> {
+    let kinds = ["runs", "refused", "outside", "cost", "explains", "not built", "none yet"];
+    let mut rows = Vec::new();
+    let mut limits = Vec::new();
+    for (at, line) in table.lines().enumerate() {
+        let shown = at + 1;
+        if line.trim().is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let fields: Vec<&str> = line.split(" | ").map(str::trim).collect();
+        let (first, kind, what) = match fields.as_slice() {
+            [first, kind] => (*first, *kind, ""),
+            [first, kind, what] => (*first, *kind, *what),
+            _ => {
+                return Err(format!(
+                    "docs/claims.txt's line {shown} isn't `id | kind` or `id | kind | what`: {line}"
+                ));
+            }
+        };
+        if !kinds.contains(&kind) {
+            return Err(format!(
+                "docs/claims.txt's line {shown} has the kind `{kind}`, which is none of {kinds:?}"
+            ));
+        }
+        if first == "at most" || first == "at least" {
+            let count =
+                what.parse().map_err(|_| format!("docs/claims.txt's line {shown} gives no count: {line}"))?;
+            limits.push((first.to_owned(), kind.to_owned(), count));
+            continue;
+        }
+        rows.push(ClaimRow {
+            id: first.to_owned(),
+            kind: kind.to_owned(),
+            what: what.split_whitespace().map(str::to_owned).collect(),
+        });
+    }
+    Ok((rows, limits))
+}
+
+/// Whether what a row names shows its claim as its kind says, as far as a machine can tell: each
+/// file is there, each test is a function in its file, and an example is one the oracle runs.
+fn evidence_holds(root: &Path, row: &ClaimRow, sentence: &str) -> Result<(), String> {
+    let files_only = |what: &[String]| -> Result<(), String> {
+        for named in what {
+            match named.split_once("::") {
+                Some((file, test)) => {
+                    let source =
+                        std::fs::read_to_string(root.join(file)).map_err(|_| format!("there's no {file}"))?;
+                    if !source.contains(&format!("fn {test}(")) {
+                        return Err(format!("{file} has no test `{test}`"));
+                    }
+                }
+                None if root.join(named).exists() => {}
+                None => return Err(format!("there's no {named}")),
+            }
+        }
+        Ok(())
+    };
+    let refuses = |named: &str| {
+        std::fs::read_to_string(root.join(named)).is_ok_and(|source| source.contains("# error:"))
+    };
+    match row.kind.as_str() {
+        "none yet" | "not built" if !row.what.is_empty() => {
+            Err(format!("a `{}` row names nothing", row.kind))
+        }
+        "not built" if !sentence.contains("Not built yet") => {
+            Err("it's marked `not built`, and its sentence doesn't say **Not built yet**".to_owned())
+        }
+        "explains" if row.what.is_empty() => {
+            Err("an `explains` row names who read the sentence and found nothing to show".to_owned())
+        }
+        "none yet" | "not built" | "explains" => Ok(()),
+        _ if row.what.is_empty() => Err(format!("a `{}` row names what shows it", row.kind)),
+        "runs" => {
+            let runs = std::fs::read_to_string(root.join("crates/oracle/runs.txt"))
+                .map_err(|why| format!("crates/oracle/runs.txt: {why}"))?;
+            for named in &row.what {
+                if let Some(example) = named.strip_prefix("examples/") {
+                    if !runs.lines().any(|line| line.trim() == example) {
+                        return Err(format!(
+                            "{named} isn't in crates/oracle/runs.txt, so the oracle isn't held to it"
+                        ));
+                    }
+                } else if named.starts_with("docs/claims/") {
+                    // A refused program, showing the other side of the sentence, may be named beside
+                    // one that runs.
+                    if !refuses(named) && !root.join(named).with_extension("out").is_file() {
+                        return Err(format!("{named} has no `.out` beside it"));
+                    }
+                } else if !named.contains("/tests/") || !named.contains("::") {
+                    return Err(format!(
+                        "{named} is neither a program in docs/claims/, an example nor a test"
+                    ));
+                }
+            }
+            if row.what.iter().all(|named| refuses(named)) {
+                return Err("a `runs` row names a program that runs".to_owned());
+            }
+            files_only(&row.what)
+        }
+        "refused" => {
+            // A refused program's twin, one that checks, may be named beside it.
+            if !row.what.iter().any(|named| refuses(named) || named.contains("::")) {
+                return Err(
+                    "a `refused` row names a program with `# error:` lines, or a test of the refusal"
+                        .to_owned(),
+                );
+            }
+            files_only(&row.what)
+        }
+        _ => files_only(&row.what),
+    }
+}
+
 /// The guide says every sample compiles and passes its tests on main. Each whole program is
 /// checked as it's shown. One whose fence names a file, as ```` ```fennec src/store.fen ````, is
 /// that file of Hoard, the kit the guide builds: they're put together, in order, as the kit, which

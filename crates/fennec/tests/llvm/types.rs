@@ -116,6 +116,74 @@ def main(stdout: Stdout):
     stdout.print(counts)
 "#;
 
+/// A field of a union the checker narrowed with `is` to one member changes where the union is
+/// held: a union given by `ref`, the item of a `for ref` over a list of them, an optional union
+/// narrowed with `is not None` and then `is`, and an item of a list in the member. A union holding
+/// another member, and an optional holding `None`, stay as they were. Each checked and didn't
+/// build: "it changes `.radius` of something else".
+#[test]
+fn a_narrowed_unions_field_changes_where_the_union_is_held() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    prints_in_both_builds(
+        "narrowed_union_field_changed",
+        NARROWED_UNION_FIELD_CHANGED,
+        "Square(side=1.0)\nCircle(radius=3.0)\n[Circle(radius=10.0), Square(side=2.0), Circle(radius=30.0)]\n\
+         Circle(radius=4.75)\nNone\nBox(items=[7, 2, 3, 4])\n",
+    )?;
+    let counts = counts_of("narrowed_union_field_changed_counts", NARROWED_UNION_FIELD_CHANGED)?;
+    assert!(counts.ends_with(" live 0"), "{counts}");
+    Ok(())
+}
+
+const NARROWED_UNION_FIELD_CHANGED: &str = r"struct Circle:
+    radius: float
+
+struct Square:
+    side: float
+
+struct Box:
+    items: list[int]
+
+type Shape = Circle | Square
+
+def grow(ref shape: Shape):
+    if shape is Circle:
+        shape.radius += 1.0
+
+def shrink(ref maybe: Shape?):
+    if maybe is not None:
+        if maybe is Circle:
+            maybe.radius -= 0.25
+
+def main(stdout: Stdout):
+    mut shape: Shape = Square(side=1.0)
+    grow(ref shape)
+    stdout.print(shape)
+    mut round: Shape = Circle(radius=2.0)
+    grow(ref round)
+    stdout.print(round)
+    mut shapes: list[Shape] = [Circle(radius=1.0), Square(side=2.0), Circle(radius=3.0)]
+    for ref each in shapes:
+        if each is Circle:
+            each.radius *= 10.0
+    stdout.print(shapes)
+    mut maybe: Shape? = Circle(radius=5.0)
+    shrink(ref maybe)
+    stdout.print(maybe)
+    mut none: Shape? = None
+    shrink(ref none)
+    stdout.print(none)
+    mut held: Box | Circle = Box(items=[1, 2, 3])
+    if len(shapes) > 5:
+        held = Circle(radius=1.0)
+    if held is Box:
+        held.items[0] = 7
+        held.items.append(4)
+    stdout.print(held)
+";
+
 /// A field path checked for `None` stays checked while what changes leaves it as it was (#2267): a
 /// change inside it, and one to a field beside it, nested a struct down, and in a `for ref` item,
 /// where `None` is passed over. The oracle runs it the same.

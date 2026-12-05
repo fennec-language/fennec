@@ -58,6 +58,9 @@ pub(crate) fn str_method(text: &str, method: &str, args: &[Value], span: Span) -
         ("strip", []) => Value::str(text.trim()),
         ("lstrip", []) => Value::str(text.trim_start()),
         ("rstrip", []) => Value::str(text.trim_end()),
+        ("strip", [Value::Str(chars)]) => Value::str(text.trim_matches(|c| chars.contains(c))),
+        ("lstrip", [Value::Str(chars)]) => Value::str(text.trim_start_matches(|c| chars.contains(c))),
+        ("rstrip", [Value::Str(chars)]) => Value::str(text.trim_end_matches(|c| chars.contains(c))),
         ("split", []) => words(text.split_whitespace().collect()),
         ("split", [Value::Str(sep)]) if sep.is_empty() => {
             return Err(Diagnostic::new("can't split by an empty string", span));

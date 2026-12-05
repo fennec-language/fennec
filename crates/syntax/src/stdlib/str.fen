@@ -212,11 +212,13 @@ extend str:
             found += 1
             rest = rest[at + len(part):]
 
-    ## Where the last `part` in the text starts, or `None` if it isn't there.
+    ## Where the last `part` in the text starts, or `None` if it isn't there. An empty `part` is
+    ## found at the end, as Python finds it.
     ##
     ## ```fennec
     ## assert "a/b/c".rfind("/") == 3
     ## assert "abc".rfind("/") is None
+    ## assert "abc".rfind("") == 3
     ## ```
     def rfind(self, part: str) -> int?:
         mut found: int? = None
@@ -395,17 +397,36 @@ extend str:
     @intrinsic
     def lower(self) -> str
 
-    ## The text without the whitespace at either end.
+    ## The text without the whitespace at either end. With `chars` given by position, as
+    ## `"..hi!".strip(".!")`, it's without any of those characters at either end instead, as Python
+    ## does.
+    ##
+    ## ```fennec
+    ## assert "  hi \n".strip() == "hi"
+    ## assert "..hi!".strip(".!") == "hi"
+    ## ```
     @intrinsic
-    def strip(self) -> str
+    def strip(self, chars: str) -> str
 
-    ## The text without the whitespace at its start.
+    ## The text without the whitespace at its start, or with `chars` given, without any of those
+    ## characters at its start.
+    ##
+    ## ```fennec
+    ## assert "  hi ".lstrip() == "hi "
+    ## assert "007".lstrip("0") == "7"
+    ## ```
     @intrinsic
-    def lstrip(self) -> str
+    def lstrip(self, chars: str) -> str
 
-    ## The text without the whitespace at its end.
+    ## The text without the whitespace at its end, or with `chars` given, without any of those
+    ## characters at its end.
+    ##
+    ## ```fennec
+    ## assert "  hi ".rstrip() == "  hi"
+    ## assert "3.500".rstrip("0") == "3.5"
+    ## ```
     @intrinsic
-    def rstrip(self) -> str
+    def rstrip(self, chars: str) -> str
 
     ## The parts of the text between each `separator`, as many as there are separators and one
     ## more: `"a,b".split(",")`. `separator` is given by position, and with none, as `s.split()`,

@@ -670,7 +670,7 @@ def main(stdout: Stdout):
 ```
 
 - `d.pop(key)` takes a key out and gives back its value, and stops the program when it isn't there, as `d[key]` does. `d.remove(key)` gives an optional instead, and `d.discard(key)` takes it out if it's there.
-- `Counter` counts with `add`, gives a count with `counter[item]`, 0 for one never seen, and lists the most common first with `most_common(n)`.
+- `Counter` counts with `add`, or `add(item, count=3)` for more than one, gives a count with `counter[item]`, 0 for one never seen, and lists the most common first with `most_common(n)`, keeping ties in the order they were first counted.
 
 ```fennec
 from std.collections import SortedMap

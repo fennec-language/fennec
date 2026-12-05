@@ -618,7 +618,7 @@ export struct Counter[T: Hashable]:
         out.value(self._counts)
         out.write(")")
 
-    ## Counts one more `item`.
+    ## Counts one more `item`, or `count` more.
     ##
     ## ```fennec
     ## from std.collections import Counter
@@ -626,14 +626,14 @@ export struct Counter[T: Hashable]:
     ## mut seen = Counter[int]()
     ## seen.add(7)
     ## seen.add(7)
-    ## seen.add(9)
+    ## seen.add(9, count=3)
     ## stdout.print(seen)
     ## ```
     ## ```output
-    ## Counter({7: 2, 9: 1})
+    ## Counter({7: 2, 9: 3})
     ## ```
-    def add(ref self, item: T):
-        self._counts[item] = (self._counts.get(item) else 0) + 1
+    def add(ref self, item: T, count = 1):
+        self._counts[item] = (self._counts.get(item) else 0) + count
 
     ## Counts each of `items`.
     ##

@@ -7055,6 +7055,39 @@ fn a_shared_value_is_never_compared() {
     assert!(why.contains("`==` can't compare a `shared` value"), "{why}");
 }
 
+/// `==` on a capability is a compile error, so the oracle meets one only inside what holds it. Two
+/// capabilities are equal, so a struct or tuple holding one compares, and is a set's item, by what
+/// else it holds. One is never equal to None, or to a value of another type in a union. It's what
+/// the compiled program prints.
+#[test]
+fn a_capability_compares_only_inside_what_holds_it() {
+    prints(
+        "
+        struct App:
+            out: Stdout
+            name: str
+
+        struct Spare:
+            out: Stdout?
+
+        struct Choice:
+            held: Stdout | int
+
+        def main(stdout: Stdout):
+            first = App(out=stdout, name='a')
+            stdout.print(first == App(out=stdout, name='a'), first == App(out=stdout, name='b'))
+            stdout.print((1, stdout) == (1, stdout), len({first, App(out=stdout, name='a')}))
+            stdout.print(Spare(out=stdout) == Spare(out=None), Spare(out=None) == Spare(out=None))
+            stdout.print(Choice(held=stdout) == Choice(held=1), Choice(held=1) == Choice(held=1))
+        ",
+        "True False\nTrue 1\nFalse True\nFalse True\n",
+    );
+    let source = "def main(stdout: Stdout):\n    stdout.print(stdout == stdout)\n";
+    let outcome = run_source_in(source, "test.fen", Workdir::current());
+    let Ended::Invalid(why) = &outcome.ended else { panic!("it ran: {:?}", outcome.ended) };
+    assert!(why.contains("can't compare a capability"), "{why}");
+}
+
 /// `parallel` gives its results in the list's order, a sum of ints adds up exactly, each `for ref`
 /// round changes its own item, the failure passed up is the first round's that fails, by
 /// position, and a stream's item fails only once it's read.

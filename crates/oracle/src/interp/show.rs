@@ -491,7 +491,9 @@ fn held_now(cell: &Cell) -> Option<Value> {
 pub(crate) fn plain_equal(left: &Value, right: &Value) -> Run<bool> {
     let _deeper = super::deeper()?;
     Ok(match (left, right) {
-        (Value::Unit, Value::Unit) | (Value::None, Value::None) => true,
+        // `==` on a capability is refused before a program runs, so two meet only in what holds
+        // them, which compares by what else it holds, as compiled code does. One isn't None.
+        (Value::Unit, Value::Unit) | (Value::None, Value::None) | (Value::Cap(_), Value::Cap(_)) => true,
         (Value::Some(a), Value::Some(b)) => plain_equal(a, b)?,
         (Value::Bool(a), Value::Bool(b)) => a == b,
         (Value::Int(a), Value::Int(b)) => a == b,
@@ -561,9 +563,8 @@ pub(crate) fn plain_equal(left: &Value, right: &Value) -> Run<bool> {
         (Value::Func(a), Value::Func(b)) if matches!((&**a, &**b), (Func::Named(_), Func::Named(_))) => {
             matches!((&**a, &**b), (Func::Named(x), Func::Named(y)) if x == y)
         }
-        (Value::Func(_) | Value::Stream(_) | Value::Cap(_), _)
-        | (_, Value::Func(_) | Value::Stream(_) | Value::Cap(_)) => {
-            return unsupported("comparing functions, generators or capabilities");
+        (Value::Func(_) | Value::Stream(_), _) | (_, Value::Func(_) | Value::Stream(_)) => {
+            return unsupported("comparing functions or generators");
         }
         (Value::Unknown(why), _) | (_, Value::Unknown(why)) => return unsupported(why.clone()),
         (Value::Room(_), _) | (_, Value::Room(_)) => return unsupported(ROOM_UNPROMISED),

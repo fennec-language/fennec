@@ -1917,6 +1917,10 @@ Inside a `lock`, a print that finds a megabyte waiting holds its thread, and the
 Nothing printed is dropped: a program that ends, fails, or is asked to stop writes everything waiting before its last line or its error, so one whose output is never read can't end. <!-- claim: nothing-printed-dropped-program-ends -->
 A program with no tasks writes as it prints, with nothing else to hold up. <!-- claim: program-with-no-tasks-writes -->
 
+A capability isn't a value: it's how a program reaches outside itself. <!-- claim: capability-isnt-value-reaches-outside -->
+So `==`, `!=` and `in` on one are compile errors, and so are one given where `T: Eq` goes and one as a set item or dict key. <!-- claim: so-compared-or-key-compile-errors -->
+Asking whether one that might be None is, `out is None`, is fine, and a struct or tuple holding one compares and keys by what else it holds. <!-- claim: asking-whether-one-might-be -->
+
 ## A whole program
 
 A chat server: rooms that every connection shares, a database transaction for each message, and an autosave task. <!-- claim: chat-server-rooms-every-connection -->

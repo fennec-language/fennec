@@ -542,6 +542,7 @@ version = "0.0.1"
 name = "fennec-reference"
 version = "0.0.1"
 dependencies = [
+ "fennec-check",
  "fennec-temp",
 ]
 

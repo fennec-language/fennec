@@ -280,6 +280,13 @@ impl Interp {
                 let ty = self.enum_named_at(case, &[expr.span, callee.span])?;
                 Target::Construct { ty, case: Some(case.clone()) }
             }
+            // `made[0](...)`: an item of what a name holds, called, where brackets after a function
+            // would give it type arguments.
+            ExprKind::Index { object, .. } if matches!(&object.kind, ExprKind::Name(name) if self.is_bound(name)) =>
+            {
+                let value = self.eval(callee)?;
+                self.func_target(value)?
+            }
             ExprKind::Index { object, index } => match self.bracketed_target(expr, (object, index), args)? {
                 Some(target) => target,
                 None => return Ok((Target::Given(Value::None), Vec::new())),

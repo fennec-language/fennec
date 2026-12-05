@@ -1,0 +1,8 @@
+# A `set` is copied where it goes, as a `list` is, so a `set[int]` goes where a `set[int | str]`
+# does.
+def members(seen: set[int | str]) -> int:
+    return len(seen)
+
+def main(stdout: Stdout):
+    seen = {4, 5, 6}
+    stdout.print(members(seen))

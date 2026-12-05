@@ -1,0 +1,15 @@
+# A whole struct lent by `ref` is still a struct, and its rules run on each write, as anywhere:
+# the program stops at the write inside the call.
+struct Stats:
+    level: int where level >= 1
+
+def drained(ref stats: Stats, by: int):
+    stats.level -= by
+    stats.level += by
+
+def main(stdout: Stdout):
+    mut stats = Stats(level=3)
+    drained(ref stats, by=1)
+    stdout.print(stats)
+    drained(ref stats, by=5)
+    stdout.print(stats)

@@ -25,7 +25,9 @@ def computes(clock: Clock, stop: shared Stop, out: Sender[int]) fails Closed:
 def waited(clock: Clock, stop: shared Stop, stdout: Stdout) fails Closed | Crashed:
     with channel[int](size=4) as results:
         started = clock.now()
-        with launch(() => crasher())? as broken, launch(
+        with launch(
+            () => crasher(),
+        )? as broken, launch(
             () => computes(clock, stop, results.sender())?,
             stop_after=1s,
         )? as computing:

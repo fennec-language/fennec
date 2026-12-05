@@ -1,0 +1,34 @@
+# What the loops refuse once a program's types check: changing `stock` itself in a
+# `for ... in stock.items()` body, a generator passed to a call like `sum` changing a name around
+# it, and two `ref`s into one list, as `f(ref xs[i], ref xs[j])` and `f(ref xs[0], ref xs[2])`.
+def grown(ref stock: dict[str, int]):
+    for name, ref count in stock.items():
+        count += 1
+        stock[name + "s"] = 1
+        # error: you can't change `stock` while looping over it
+
+def bumped(ref count: int) -> int:
+    count += 1
+    return count
+
+def counted(numbers: list[int]) -> int:
+    mut seen = 0
+    total = sum(bumped(ref seen) + n for n in numbers)
+    # error: this generator changes `seen`, a name around it
+    return total + seen
+
+def both(ref first: int, ref second: int):
+    first += second
+
+def twice(ref numbers: list[int], i: int, j: int):
+    both(ref numbers[i], ref numbers[j])
+    # error: `ref numbers[i]` and `ref numbers[j]` overlap
+    both(ref numbers[0], ref numbers[2])
+    # error: `ref numbers[0]` and `ref numbers[2]` overlap
+
+def main(stdout: Stdout):
+    mut stock = {"bolt": 1}
+    mut numbers = [1, 2, 3]
+    grown(ref stock)
+    twice(ref numbers, i=0, j=1)
+    stdout.print(counted(numbers))

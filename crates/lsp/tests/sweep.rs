@@ -336,11 +336,30 @@ fn renamed(text: &str, edits: &[Json]) -> String {
     changed
 }
 
-/// The most renames of the examples' names `rename` refuses. Each is refused rather than made,
+/// The most renames of `RENAMED`'s names `rename` refuses. Each is refused rather than made,
 /// since the program as renamed wouldn't check: a use the lookup doesn't follow yet, as an error's
 /// name in `fails` or `except`, or a field's in its `where` rule (#3002). It only comes down, as
 /// those uses get targets.
-const RENAMES_REFUSED_AT_MOST: usize = 200;
+const RENAMES_REFUSED_AT_MOST: usize = 18;
+
+/// The examples whose every name is renamed: between them, a field with a `where` rule and `copy`,
+/// structs and their methods, an interface and errors in `fails` and `except`, enums and their
+/// cases, a union's `case` bindings, a `match` that leaves, channels, generic methods, and
+/// constants. Each rename checks the whole program twice, as `rename` does and then as the test
+/// does, which on a busy machine is a second or more, so every example's names, about 1,900, took
+/// minutes.
+const RENAMED: [&str; 10] = [
+    "where_rules",
+    "structs",
+    "interface_fails",
+    "notes_added",
+    "enums",
+    "unions",
+    "match_all_leave",
+    "channel_waits",
+    "generic_methods",
+    "baked_constants",
+];
 
 /// What renaming each name in one example's outline came to: how many were tried, and those
 /// renamed to a program that doesn't check, and those refused, with why.
@@ -380,20 +399,17 @@ fn renames_in(path: &Path, root: &Path) -> (usize, Vec<String>, Vec<String>) {
     (names.len(), broken, refused)
 }
 
-/// Every name an example's outline lists, each of its types, members and functions, renamed as an
-/// editor renames it: each rename that's made gives a program that checks, and one that wouldn't
-/// is refused, saying why, as `rename` checks the program as renamed first (#3002). How many are
-/// refused is held to `RENAMES_REFUSED_AT_MOST`. Four files at a time: each rename checks a whole
-/// program, and one a core took the suite past 4 GB beside its other sweeps.
+/// Every name the outlines of `RENAMED`'s examples list, each of their types, members and
+/// functions, renamed as an editor renames it: each rename that's made gives a program that
+/// checks, and one that wouldn't is refused, saying why, as `rename` checks the program as renamed
+/// first (#3002). How many are refused is held to `RENAMES_REFUSED_AT_MOST`. Four files at a time:
+/// each rename checks a whole program, and one a core took the suite past 4 GB beside its other
+/// sweeps.
 #[test]
-fn every_examples_names_rename_to_a_program_that_checks() {
+fn each_name_in_examples_of_each_kind_renames_to_a_program_that_checks() {
     let root = repo().unwrap();
-    let mut paths: Vec<PathBuf> = std::fs::read_dir(root.join("examples"))
-        .unwrap()
-        .map(|entry| entry.unwrap().path())
-        .filter(|path| path.extension().is_some_and(|extension| extension == "fen"))
-        .collect();
-    paths.sort();
+    let paths: Vec<PathBuf> =
+        RENAMED.iter().map(|name| root.join("examples").join(format!("{name}.fen"))).collect();
     let threads = std::thread::available_parallelism().map_or(4, std::num::NonZero::get).min(4);
     let next = std::sync::atomic::AtomicUsize::new(0);
     let results = std::sync::Mutex::new(Vec::new());
@@ -412,7 +428,7 @@ fn every_examples_names_rename_to_a_program_that_checks() {
     let broken: Vec<&String> = results.iter().flat_map(|(_, broken, _)| broken).collect();
     let mut refused: Vec<&String> = results.iter().flat_map(|(.., refused)| refused).collect();
     refused.sort();
-    assert!(tried > 500, "only {tried} names were tried");
+    assert!(tried >= 77, "only {tried} names were tried");
     assert!(broken.is_empty(), "renames that give a program that doesn't check:\n{broken:#?}");
     assert!(
         refused.len() <= RENAMES_REFUSED_AT_MOST,

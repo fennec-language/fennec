@@ -3,6 +3,10 @@
 //! methods and fields of what it exports. So the pages say what the doc comments say, and
 //! `std_docs.rs` already holds each comment's examples to what they state.
 //!
+//! The builtins, the functions every program has with no import, as `len` and `parallel`, have
+//! no Fennec source. Their page is written from the checker's table of them, which an editor's
+//! hover, signature help and completion read too.
+//!
 //! A name a module gives that the compiler gives, as `json.loads`, has no Fennec declaration to
 //! read, so its page lists it by name and points at the language page.
 
@@ -302,11 +306,20 @@ fn write_shown(page: &mut String, item: &Shown, level: &str) {
 }
 
 fn header(title: &str, description: &str) -> String {
+    header_from(
+        title,
+        description,
+        "the standard library's own source, its `##` comments and what each module exports. Change the source",
+    )
+}
+
+/// A page's front matter, and a note saying what it's written from, `from`, which ends with
+/// what to change instead of the page.
+fn header_from(title: &str, description: &str, from: &str) -> String {
     let description = description.replace('`', "").replace('"', "'");
     format!(
         "---\nlayout: ../../layouts/Doc.astro\ntitle: {title}\ndescription: \"{description}\"\n---\n\n\
-         > Written by `fennec dev reference` from the standard library's own source, its `##` comments and \
-         what each module exports. Change the source, not this page.\n"
+         > Written by `fennec dev reference` from {from}, not this page.\n"
     )
 }
 
@@ -365,12 +378,39 @@ fn built_in_markdown(root: &Path) -> Result<String, String> {
     Ok(page)
 }
 
+/// The builtins' page: each builtin a program writes, with each way it's called and what it
+/// does, in the table's order. `Ok`, `Err` and `replace`, which no program writes, aren't on it.
+fn builtins_markdown() -> String {
+    let mut page = header_from(
+        "Builtins",
+        "The functions every Fennec program has with no import, as len, sorted and parallel.",
+        "the checker's table of builtins, in `crates/check/src/builtins.rs`, which an editor's hover \
+         and completion read too. Change the table",
+    );
+    page.push_str(
+        "\n# Builtins\n\nThe functions every program has, with no import. [The built-in types](/std/built-in/) \
+         have the methods of `str`, `list`, `dict` and the rest.\n",
+    );
+    for builtin in fennec_check::builtins().iter().filter(|builtin| builtin.offered) {
+        let forms: Vec<String> = builtin.signatures().collect();
+        let _ = writeln!(
+            page,
+            "\n## `{}`\n\n```fennec\n{}\n```\n\n{}",
+            builtin.name,
+            forms.join("\n"),
+            builtin.doc
+        );
+    }
+    page
+}
+
 fn index_markdown(modules: &[Page]) -> String {
     let mut page =
         header("Standard library API", "Every module of Fennec's standard library, and what it gives.");
     page.push_str(
         "\n# Standard library API\n\nEvery module, written from its source. [The library page](/library/) says what each is \
-         for, and [the built-in types](/std/built-in/) have the methods of `str`, `list`, `dict` and the rest.\n\n\
+         for, [the built-in types](/std/built-in/) have the methods of `str`, `list`, `dict` and the rest, and \
+         [the builtins](/std/builtins/) are the functions every program has, as `len` and `sorted`.\n\n\
          | Module | What it's for |\n| --- | --- |\n",
     );
     for module in modules {
@@ -395,6 +435,7 @@ pub(crate) fn pages(root: &Path) -> Result<Vec<(String, String)>, String> {
     let mut written: Vec<(String, String)> =
         modules.iter().map(|module| (format!("{}.md", module.name), module_markdown(module))).collect();
     written.push(("built-in.md".to_owned(), built_in_markdown(root)?));
+    written.push(("builtins.md".to_owned(), builtins_markdown()));
     written.push(("index.md".to_owned(), index_markdown(&modules)));
     Ok(written)
 }
@@ -414,7 +455,7 @@ pub(crate) fn write(root: &Path) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{add_extended, kept_inside, shown};
+    use super::{add_extended, builtins_markdown, kept_inside, shown};
 
     const SOURCE: &str = "## A die.
 export struct Die:
@@ -513,6 +554,31 @@ extend Clock:
             ]
         );
         assert_eq!(found.get(1).unwrap().doc, ["The clock, given to `main`."]);
+    }
+
+    #[test]
+    fn the_builtins_page_shows_each_builtin_a_program_writes_from_the_checkers_table() {
+        let page = builtins_markdown();
+        let offered: Vec<_> = fennec_check::builtins().iter().filter(|builtin| builtin.offered).collect();
+        assert!(offered.iter().any(|builtin| builtin.name == "parallel"));
+        for builtin in offered {
+            let forms: Vec<String> = builtin.signatures().collect();
+            let entry = format!(
+                "\n## `{}`\n\n```fennec\n{}\n```\n\n{}\n",
+                builtin.name,
+                forms.join("\n"),
+                builtin.doc
+            );
+            assert!(page.contains(&entry), "{} isn't shown as\n{entry}", builtin.name);
+        }
+        // A builtin with more than one form shows each, one to a line.
+        assert!(
+            page.contains("```fennec\nround(x: float) -> int\nround(x: float, places: int) -> float\n```")
+        );
+        // What no program writes isn't offered.
+        for hidden in ["Ok", "Err", "replace"] {
+            assert!(!page.contains(&format!("## `{hidden}`")), "{hidden}");
+        }
     }
 
     #[test]

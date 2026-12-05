@@ -457,6 +457,7 @@ def main(stdout: Stdout, fs: Fs, args: Args):
 - `for ref x in parallel(xs):` changes each item where it is. A body changes only its own item.
 - `sum(f(x) for x in parallel(xs))` adds up in a fixed order, so a float total is the same on every run.
 - A failure in one round passes up out of the loop once the other rounds stop, as `?` does anywhere.
+- A crash in a round is a crash of the code that made the call, as if the round had run there, so in `main` it ends the program.
 
 ## Servers
 
@@ -627,7 +628,7 @@ def main(stdout: Stdout) fails Crashed | Closed | Timeout:
     stdout.print("after")
 ```
 
-When the block ends, the task's inbox closes, the task sums what it was sent and prints `10`, and only then does `after` print. `stop_after=1s` is how long the block's end waits for the task: past it, every wait the task is in is cut short and the task ends quietly. Without it, the block waits as long as the task runs, so a task that never returns, like a server, holds the block for good. After another of the block's tasks crashes, it's also how long the block goes on listening for this one. Give it to a task that never returns by itself, and leave it off a worker whose results you want in full. Channels are always bounded, so `send` waits when the task falls behind.
+When the block ends, the task's inbox closes, the task sums what it was sent and prints `10`, and only then does `after` print. `stop_after=1s` is how long the block's end waits for the task: past it, every wait the task is in is cut short and the task ends quietly. Without it, the block waits as long as the task runs, so a task that never returns, like a server, holds the block for good. A task that never waits is never stopped, even with `stop_after`, so a loop that only works, or watches `clock.now()`, holds the block too: sleep or receive somewhere in the loop. After another of the block's tasks crashes, it's also how long the block goes on listening for this one. Give it to a task that never returns by itself, and leave it off a worker whose results you want in full. Channels are always bounded, so `send` waits when the task falls behind.
 
 Several tasks go in one `with`, and each takes work from its own inbox. Their answers come back on a channel of your own, made with `channel` from `std.concurrent`:
 

@@ -422,6 +422,7 @@ arrow-can-fail-refused-where | none yet
 one-builtin-keeps-as-value | none yet
 means-same-everywhere-parallel-included | none yet
 let-one-piece-fail-alone | none yet
+crash-in-round-is-callers | runs | crates/fennec/tests/llvm/failures.rs::a_crash_in_a_parallel_range_says_the_calls_it_left_there
 break-stops-new-rounds-from | none yet
 return-in-round-written-as | none yet
 parallel-body-server-round-with | none yet

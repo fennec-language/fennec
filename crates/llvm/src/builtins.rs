@@ -626,7 +626,7 @@ impl Emit<'_, '_, '_> {
     ) -> Result<(String, Kind), String> {
         let (closure, kind) = self.operand(key)?;
         let Kind::Closure(_, returns) = kind else { return Err("a key that isn't a closure".to_owned()) };
-        if !matches!(*returns, Kind::Struct(_) | Kind::Boxed(_)) {
+        if !matches!(*returns, Kind::Struct(_) | Kind::Boxed(_) | Kind::List(_)) {
             Self::sort_kind(&returns)?;
         }
         let key_item = match *returns {
@@ -637,6 +637,16 @@ impl Emit<'_, '_, '_> {
             Kind::F32 => ListItem::F32,
             Kind::Struct(id) => ListItem::Struct(id),
             Kind::Boxed(id) => ListItem::Boxed(id),
+            // A list held in a list is named by the type of list it is.
+            Kind::List(_) => {
+                let Some(Type::Arrow(_, gives)) = self.function.type_of(key) else {
+                    return Err("a key that isn't a function".to_owned());
+                };
+                let Kind::List(item) = Kind::of(self.module.layouts, &Type::List(gives))? else {
+                    return Err("keys that aren't a list".to_owned());
+                };
+                item
+            }
             _ => ListItem::Str,
         };
         let length = self.list_length(list);

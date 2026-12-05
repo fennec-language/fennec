@@ -444,6 +444,39 @@ def main(stdout: Stdout):
     stdout.print(sorted(list[list[int]]()))
 "#;
 
+/// A key giving a list orders by it natively, as `<` orders lists: `sorted` either way, `sort`
+/// in place, `max` and `min`, and a key giving a tuple that holds one, with nothing left.
+#[test]
+fn a_key_giving_a_list_orders_by_it() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    prints_in_both_builds(
+        "keys_giving_lists",
+        KEYS_GIVING_LISTS,
+        "[\"ab\", \"abc\", \"b\", \"bca\"] [\"bca\", \"b\", \"abc\", \"ab\"]\n\
+         bca ab\n\
+         [\"a\", \"z\", \"zz\"]\n\
+         [\"b\", \"ab\", \"abc\", \"bca\"]\n",
+    )?;
+    let counts = counts_of("keys_giving_lists_counts", KEYS_GIVING_LISTS)?;
+    assert!(counts.ends_with(" live 0"), "{counts}");
+    Ok(())
+}
+
+const KEYS_GIVING_LISTS: &str = r#"def spelled(word: str) -> list[str]:
+    return list(word)
+
+def main(stdout: Stdout):
+    words = ["bca", "ab", "b", "abc"]
+    stdout.print(sorted(words, key=spelled), sorted(words, key=spelled, reverse=True))
+    stdout.print(max(words, key=spelled), min(words, key=spelled))
+    mut kept = ["zz", "z", "a"]
+    kept.sort(key=spelled)
+    stdout.print(kept)
+    stdout.print(sorted(words, key=(word) => (len(word), (word[0], spelled(word)))))
+"#;
+
 /// `sorted` of a type with its own `<` sorts by it: stable, so items `<` says are
 /// neither before nor after keep their order, and the standard library's `Uuid` too.
 #[test]

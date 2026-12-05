@@ -1,0 +1,840 @@
+# What shows each claim of docs/language.md (#2885). Every sentence of the page's prose is a
+# claim, on a line of its own ending with its id, `<!-- claim: id -->`, and a table is one, its
+# id on a line of its own above it. Each has a row here, in the page's order: `id | kind | what`.
+# `crates/fennec/tests/cli.rs` holds the page and this table together.
+#
+# The kinds, and what each names:
+# - runs: programs held to an output written from the sentence, never pinned from a run, both
+#   as compiled and in the oracle: a program in docs/claims/ with its `.out`, and its `.err` if it
+#   stops; an example the oracle runs, in crates/oracle/runs.txt; or a test, as `file::name`.
+# - refused: a program in docs/claims/ the checker refuses, with its `# error:` lines, and its
+#   twin that checks; or a test of the refusal.
+# - outside: a test against the real system or a hostile peer, which a recording can't show.
+# - cost: a count, or a bench with a bound.
+# - explains: a sentence with nothing of its own to show, and who read it and found so.
+# - not built: a sentence that says **Not built yet**.
+# - none yet: nothing shows it yet. There are at most as many as the limit below, which only
+#   comes down.
+#
+# Green says nothing is uncovered, not that everything is shown: whether a program shows its
+# sentence is a person's reading.
+#
+# A new sentence takes an id the page doesn't have, from its first words, and a row here.
+
+at most | none yet | 721
+
+page-source-truth-for-language | explains | coverage-lane
+if-decisions-md-disagrees-with | explains | coverage-lane
+everything-here-built-unless-says | explains | coverage-lane
+fennec-reads-glance-builds-almost | none yet
+everything-plain-value-default-compiler | runs | docs/claims/four-rules.fen docs/claims/copies.fen
+name-holds-own-value | runs | docs/claims/four-rules.fen
+mut-lets-name-change | refused | docs/claims/name-without-mut-refused.fen docs/claims/four-rules.fen
+change-something-in-list-write | runs | docs/claims/four-rules.fen
+ref-lets-loop-function-local | runs | docs/claims/four-rules.fen
+what-passed-with-ref-hold | refused | docs/claims/ref-takes-the-whole-type-refused.fen docs/claims/ref-takes-the-whole-type.fen
+name-declared-as-whole-type | runs | docs/claims/ref-takes-the-whole-type.fen
+compile-error-says-what-could | refused | docs/claims/ref-takes-the-whole-type-refused.fen
+generic-type-arguments-same-both | refused | docs/claims/generic-arguments-the-same-refused.fen docs/claims/shared-is-one-value.fen
+shared-value-channel-end-one | runs | docs/claims/shared-is-one-value.fen
+holds-for-struct-own-type | refused | docs/claims/generic-arguments-the-same-refused.fen
+list-dict-set-tuple-optional | runs | docs/claims/copies-go-where-optionals-go.fen docs/claims/set-copied-where-it-goes.fen
+compile-error-says-make-both | refused | docs/claims/generic-arguments-the-same-refused.fen
+local-ref-target-units-target | runs | docs/claims/local-ref.fen
+lasts-until-last-use-inside | runs | docs/claims/local-ref.fen
+while-alive-nothing-else-may | refused | docs/claims/local-ref-refused.fen docs/claims/local-ref.fen
+index-worked-out-once-ref | runs | docs/claims/local-ref.fen
+checked-compile-time-costs-nothing | none yet
+there-no-scoped-with-units | refused | docs/claims/no-scoped-with-ref-refused.fen
+one-function-may-return-ref | runs | examples/own_positions.fen
+there-no-classes-no-handle | refused | docs/claims/no-classes-refused.fen docs/claims/no-handle-keyword-refused.fen
+nearly-everything-you-write-struct | refused | docs/claims/shared-isnt-declared-refused.fen docs/claims/declaring.fen
+dict-str-int-error-too | refused | docs/claims/optional-in-dict-or-set-refused.fen
+same-goes-for-optional-keys | refused | docs/claims/optional-in-dict-or-set-refused.fen
+match-takes-every-value-what | refused | docs/claims/match-takes-every-value-refused.fen docs/claims/match-takes-every-value.fen
+case-with-if-might-not | refused | docs/claims/match-takes-every-value-refused.fen docs/claims/match-takes-every-value.fen
+generator-used-once | refused | docs/claims/generator-used-once-refused.fen
+passing-function-loops-over-one | refused | docs/claims/generator-used-once-refused.fen
+second-use-compiler-cant-see | runs | docs/claims/generator-used-again-in-a-loop.fen
+generator-can-fail-got-with | runs | docs/claims/generator-that-can-fail.fen
+there-can-named-built-another | runs | docs/claims/generator-that-can-fail.fen
+anywhere-else-compile-error-since | refused | docs/claims/generator-that-can-fail-refused.fen
+docs-generators-md-lists-each | explains | coverage-lane
+generator-function-cant-take-ref | refused | docs/claims/generator-takes-no-ref-refused.fen
+generator-runs-little-time-after | explains | coverage-lane
+take-copy-give-back-list | explains | coverage-lane
+one-silent-mistake-remains-changing | runs | docs/claims/silent-mistake.fen
+rule-gets-added-for-only | explains | coverage-lane
+enumerate-takes-anything-you-can | runs | docs/claims/loops.fen
+for-i-ref-x-in | refused | docs/claims/loops-refused.fen docs/claims/loops.fen
+for-unit-id-ref-unit | runs | docs/claims/loops.fen
+body-cant-change-units-itself | refused | docs/claims/loops-changes-refused.fen
+for-ref-straight-over-dict | refused | docs/claims/loops-refused.fen
+for-ref-body-may-read | runs | docs/claims/loops.fen
+not-built-yet-for-your | not built
+for-ref-over-parallel-xs | runs | docs/claims/parallel-reads-what-it-loops-over.fen
+ref-over-generator-compile-error | refused | docs/claims/loops-refused.fen
+case-button-ref-clicks-changes | runs | docs/claims/match-case-ref.fen
+case-put-back-however-body | runs | docs/claims/match-case-ref.fen
+inside-case-what-match-over | refused | docs/claims/match-case-ref-refused.fen
+items-for-keyed-things-dict | runs | docs/claims/loops.fen
+not-built-yet-for-your-2 | not built
+looping-over-dict-gives-keys | runs | docs/claims/loops.fen
+generator-passed-call-like-sum | refused | docs/claims/loops-changes-refused.fen
+use-loop-for | explains | coverage-lane
+f-ref-xs-i-ref | refused | docs/claims/loops-changes-refused.fen
+xs-swap-i-j-swaps | runs | docs/claims/loops.fen docs/claims/loops-refused.fen
+copy-x-field-makes-changed | runs | docs/claims/copies.fen docs/claims/copy-runs-where-rules.fen
+plain-covers-everything-else-compiler | runs | docs/claims/copies.fen
+plain-parameter-cant-change-passing | refused | docs/claims/plain-parameter-refused.fen
+nested-def-like-arrow-function | runs | docs/claims/nested-def.fen
+change-name-reads-after-in | refused | docs/claims/nested-def-refused.fen
+one-written-in-loop-written | runs | docs/claims/nested-def.fen
+where-rule-belongs-struct-runs | runs | docs/claims/where-on-every-write.fen docs/claims/where-set-breaks.fen docs/claims/where-plus-breaks.fen docs/claims/where-method-breaks.fen docs/claims/where-make-breaks.fen docs/claims/copy-runs-where-rules.fen
+field-lent-alone-ref-call | runs | docs/claims/where-field-lent-alone.fen
+value-breaks-rule-in-between | runs | docs/claims/where-field-lent-alone.fen
+whole-struct-lent-ref-still | runs | docs/claims/where-whole-struct-lent.fen
+there-ten-i8-i16-i32 | none yet
+int-i64-float-f64 | none yet
+there-no-128-bit-type | none yet
+literal-with-nothing-go-int | none yet
+mixing-types-like-i32-i64 | none yet
+widening-written-too-as-i64 | none yet
+gives-float-between-integers-any | none yet
+arithmetic-checked-against-each-size | none yet
+u64-unsigned-all-64-bits | none yet
+sum-sized-numbers-gives-one | none yet
+u8-from-x-u8-parse | none yet
+every-integer-size-wrapping-add | none yet
+examples-sized-numbers-fen-shows | none yet
+not-built-yet-u64-literal | not built
+sized-integer-saves-as-number | none yet
+u64-saves-as-whole-number | none yet
+every-sized-type-checks-overflow | none yet
+wrapping-saturating-methods-for-when | none yet
+bit-work-not-arithmetic-drops | none yet
+count-past-type-width-stops | none yet
+floats-give-same-bits-every | none yet
+arithmetic-sqrt-exact-in-ieee | none yet
+each-platform-own-c-library | none yet
+round-x-places-scales-power | none yet
+std-random-random-seed-draws | none yet
+n-th-draw-n-th | none yet
+randint-low-high-choice-take | none yet
+random-draw-top-53-bits | none yet
+floats-one-total-order-nan | none yet
+hashing-sorting-all-follow | none yet
+not-built-yet-using-compiler | not built
+std-math-vec2-vec3-vec4 | none yet
+they-re-concrete-types-not | none yet
+number-written-out-goes-into | none yet
+each-matches-glam-own-type | none yet
+numbers-written-out-joined-arithmetic | none yet
+sum-mixes-float-with-whole | none yet
+array-t-n-holds-exactly | none yet
+write-one-as-list-exactly | none yet
+indexes-loops-with-for-for | none yet
+plain-copies | none yet
+size-never-changes-doesnt-go | none yet
+wrong-count-position-known-outside | none yet
+buffer-t-growable-run-slots | none yet
+room-capacity-always-least-what | none yet
+how-much-room-beyond-how | none yet
+units-update-unit-id-value | none yet
+tables-for-large-flat-data | none yet
+id-index-tag-add-took | none yet
+id-made-before-copy-table | none yet
+each-add-gives-id-tag | none yet
+program-never-sees-tag-id | none yet
+id-local-process-table | none yet
+name-something-across-servers-send | none yet
+id-from-another-table-finds | none yet
+four-questions-each-with-own | none yet
+question-words-can-change-mut | none yet
+every-borrow-lives-in-block | none yet
+typical-game-uses-none-beyond | none yet
+shared-t-type-goes-in | none yet
+works-any-type | none yet
+not-built-yet-shared-value | not built
+compile-error-says-write-type | none yet
+generic-struct-may-still-hold | none yet
+shared-value-made-in-function | none yet
+there-no-top-level-shared | none yet
+making-one-from-plain-value | none yet
+plain-value-never-becomes-shared | none yet
+reached-only-inside-lock-x | none yet
+s-takes-whole-new-value | none yet
+any-way-out-block-releases | none yet
+leaving-with-return-break-continue | none yet
+no-waiting-inside-lock-no | none yet
+printing-local-files-fine | none yet
+wait-first-then-lock | none yet
+compile-error-traced-across-whole | none yet
+call-through-function-value-followed | none yet
+deadlocks-cant-compile | none yet
+no-lock-taken-inside-another | none yet
+two-values-compiler-cant-tell | none yet
+naming-same-value-twice-in | none yet
+lock-inside-another-lock-compile | none yet
+rounds-parallel-loop-take-lock | none yet
+list-each-round-appends-comes | none yet
+there-no-shared-name-declaration | none yet
+interfaces-function-values-traced-across | none yet
+error-names-implementation-takes-lock | none yet
+shared-value-holds-plain-values | none yet
+never-holds-one-own-type | none yet
+cant-store-function-captures-shared | none yet
+shown-as-what-holds-read | none yet
+shared-value-never-compared-nor | refused | crates/check/tests/shared.rs::a_shared_value_is_compared_only_inside_its_lock crates/fennec/tests/llvm/locks.rs::shared_values_inside_other_values_cant_be_compared
+what-holds-would-read-under | explains | coverage-lane
+compare-where-true-inside-lock | runs | docs/claims/compare-inside-the-lock.fen
+ask-whether-two-same-one | explains | coverage-lane
+inside-lock-body-nothing-shows | none yet
+use-name-lock-gives-after | none yet
+memory-freed-when-last-holder | none yet
+end-with-block-where-what | none yet
+failure-while-finishing-with-statement | none yet
+examples-sources-fen-writes-sources | none yet
+fs-create-path-durable-false | none yet
+in-task-file-disk-waits | none yet
+sqlite-transactions-sources-too-in | none yet
+with-lends-you-something-for | none yet
+only-way-hold-file-socket | none yet
+what-lends-cant-escape-block | none yet
+each-compile-error | none yet
+second-name-for-inside-block | none yet
+holds-for-struct-enum-value | none yet
+number-text-bytes-lends-collection | none yet
+channel-end-channel-sender-inbox | none yet
+struct-holding-something-borrowed-borrowed | none yet
+several-handles-in-one-with | none yet
+if-one-fails-open-ones | none yet
+with-conn-split-as-reader | none yet
+several-names-split-what-source | none yet
+not-built-yet-conn-split | not built
+with-never-locks | none yet
+writing-your-own-takes-with | none yet
+setup-goes-above-cleanup-below | none yet
+file-stream-fails-with-ioerror | none yet
+case-holds-facts-handler-would | none yet
+message-makes-sentence-as-nothing | none yet
+other-from-call-path-starts | none yet
+file-own-methods-as-file | none yet
+holds-real-file-system-test | none yet
+fs-read-text-if-present | none yet
+fs-create-syncs-file-disk | none yet
+fs-write-text-fs-write | none yet
+durable-false-skips-both-syncs | none yet
+device-pipe-written-where | none yet
+file-in-folder-program-cant | none yet
+run-killed-partway-leaves-file | none yet
+closing-writer-flushes-failed-flush | none yet
+std-io-writer-write-write | none yet
+files-both-connection-both-through | none yet
+json-csv-pack-dump-value | none yet
+stderr-writer-as-standard-output | none yet
+standard-input-reader-through-stdin | none yet
+code-after-lend-runs-when | none yet
+failure-becomes-with-statement-failure | none yet
+return-break-continue-in-caller | none yet
+lend-x-except-runs-when | none yet
+one-bare-except-since-cleanup | none yet
+also-one-except-runs-for | none yet
+with-several-handles-every-one | none yet
+cleanup-fails-added-block-failure | none yet
+crash-crash-waits-while-cleanups | none yet
+crash-cleanup-runs-as-written | none yet
+for-failed-block-cleanup-x | none yet
+deeper-in-line-with-inside | none yet
+there-nothing-for-caller-finish | none yet
+interface-can-source-as-def | none yet
+generic-function-using-def-saved | none yet
+method-cant-call-one-as | none yet
+source-cant-lend-while-holds | none yet
+opening-file-inside-lock-fine | none yet
+for-conn-in-parallel-server | none yet
+plain-loop-not-for-ref | none yet
+generator-cant-lend-items-there | none yet
+tasks-started-inside-with-may | none yet
+from-many-tasks-once-only | none yet
+launch-runs-function-alongside-you | none yet
+only-ever-written-as-with | none yet
+arrow-call-you-d-write | none yet
+launch-own-options-stop-after | none yet
+parameter-typed-inbox-t-makes | none yet
+enum-protocol-you-can-only | none yet
+task-with-no-messages-takes | none yet
+line-covers-task-with-launch | none yet
+inbox-size-16-unless-given | none yet
+task-runs-runtime-threads-with | none yet
+channels-always-bounded-send-waits | none yet
+both-ends-plain-values-there | none yet
+send-message-fails-with-closed | none yet
+receive-gives-t-next-message | none yet
+receive-within-d-gives-t | none yet
+holds-for-channel-inbox-sender | none yet
+channel-closes-when-with-block | none yet
+workers-reading-one-queue-end | none yet
+channel-you-set-up-yourself | none yet
+std-concurrent-channel-t-ends | none yet
+each-message-copied-across-as | none yet
+channel-message-may-optional-as | none yet
+receive-then-gives-int-none | none yet
+optional-inside-tuple-struct-enum | none yet
+channel-delivers-each-message-one | none yet
+to-every-gives-every-listener | none yet
+with-every-send-never-waits | none yet
+listener-asks-with-for-hit | none yet
+hits-inbox-listener-own-too | none yet
+plain-hits-receive-receive-within | none yet
+loop-over-take-inbox | none yet
+there-no-separate-events-type | none yet
+program-stops-with-report-when | none yet
+covers-channel-sends-receives-blocks | none yet
+wait-with-time-limit-anything | none yet
+waits-through-parallel-call-caught | none yet
+run-recorded-stopped-same-way | none yet
+listener-wait-channel-every-one | none yet
+postgres-connect-always-lends-pool | none yet
+pool-size-10-wait-30s | none yet
+with-db-transaction-as-tx | none yet
+when-every-connection-in-use | none yet
+each-connection-lives-inside-one | none yet
+block-uses-connection-itself-nothing | none yet
+block-fails-crashes-connection-reset | none yet
+pools-written-in-plain-fennec | none yet
+when-with-launch-block-ends | none yet
+if-still-running-after-stop | none yet
+wait-cut-short-stop-ends | none yet
+block-failed-cuts-them-short | none yet
+task-failure-comes-out-where | none yet
+crash-ends-only-own-task | none yet
+report-goes-standard-error-as | none yet
+http-server-answers-request-with | none yet
+task-fails-crashes-closes-inbox | runs | crates/fennec/tests/parallel.rs::a_crash_ends_only_its_own_task_and_its_block_hears_the_rest
+task-inbox-own-closes-when | none yet
+ends-block-waits-as-closed | runs | crates/fennec/tests/parallel.rs::a_crash_ends_only_its_own_task_and_its_block_hears_the_rest
+task-computing-waiting-something-outside | runs | crates/fennec/tests/parallel.rs::a_crash_ends_only_its_own_task_and_its_block_hears_the_rest crates/fennec/tests/parallel.rs::a_task_with_stop_after_keeps_a_crashed_block_s_waits_open_for_at_most_that_long
+receive-then-gives-none-send | none yet
+crash-inside-lock-x-as | none yet
+runtime-puts-back-every-value | none yet
+fail-leaving-lock-as-ref | none yet
+covers-one-lock-statement-all | none yet
+keep-change-still-fail-decide | none yet
+there-nothing-write-no-new | none yet
+nothing-else-rolls-back-outside | none yet
+compiler-saves-old-value-before | none yet
+values-taken-out-freed-when | none yet
+sending-closed-channel-fails-cleanly | none yet
+not-in-language-del-destructors | none yet
+left-for-when-real-programs | none yet
+union-mixes-types-already-exist | none yet
+each-value-held-in-place | none yet
+if-x-is-circle-narrows | none yet
+after-if-x-is-circle | none yet
+method-every-member-union-too | none yet
+with-source-every-member-union | none yet
+called-field-holding-union-which | none yet
+none-never-member-str-none | none yet
+optional-optional-t-forms-only | none yet
+writing-one-hand-anywhere-type | none yet
+failures-stay-separate-function-can | none yet
+function-can-fail-says-fails | none yet
+one-leaves-out-compile-error | none yet
+main-may-leave-out-since | none yet
+failure-always-error-type-fail | none yet
+handled-call-under-failures | none yet
+parameter-with-default-passed-name | none yet
+empty-collection-default-constructor-items | none yet
+some-positional-arguments-compile-error | none yet
+first-argument-self-exempt-parameters | none yet
+binary-operators | none yet
+each-assigning-form-which-applies | none yet
+type-may-define-each-operator | none yet
+types-must-match-exactly-with | none yet
+now-now-compile-error | none yet
+for-operators-only | none yet
+named-function-still-one-meaning | none yet
+user-type-gets-exactly-as | none yet
+units-measure-use-with-no | none yet
+there-three-outcomes | none yet
+missing-value-t-handled-with | none yet
+failure-fails-e-passed-up | none yet
+bug-stops-program | none yet
+outcome-you-write-python-missing | none yet
+failing-call-handled-call | none yet
+there-no-ok-err-result | none yet
+except-covers-only-call-follows | none yet
+one-case-line-except-invalidvalue | none yet
+must-cover-everything-call-fails | none yet
+when-leaves-case-out-compile | none yet
+any-failure-x-f-except | none yet
+block-gives-x-value-leaves | none yet
+f-except-why-block-neednt | none yet
+why-used-every-way-out | none yet
+used-when-read-into-something | none yet
+being-subject-match-is-doesnt | none yet
+fail-new-error-inside-block | none yet
+arms-name-every-case-neednt | none yet
+name-after-except-lowercase | none yet
+except-timeout-reads-as-python | none yet
+second-except-line-under-first | none yet
+several-cases-case-arms-directly | none yet
+arms-cover-every-case | none yet
+arm-wider-than-named-case | none yet
+in-later-arm-why-holds | none yet
+error-with-cases-left-out | none yet
+case-other-refused-there-since | none yet
+except-block-all-arms-all | none yet
+error-with-cases-type-wide | none yet
+except-ioerror-would-drop-every | none yet
+error-with-no-cases-as | none yet
+nothing-dropped-without-word | none yet
+there-no-bare-except-after | none yet
+f-call-can-fail-compile | none yet
+else-means-otherwise-if-else | none yet
+after-else-comes-value-statement | none yet
+else-call-can-fail-else | none yet
+t-fails-e-except-takes | none yet
+else-for-call-own-result | none yet
+else-inside-handler-value-as | none yet
+call-can-fail-gets-own | none yet
+whole-right-side-bare-call | none yet
+anywhere-else-as-argument-operand | none yet
+with-for-line-takes-only | none yet
+handle-failed-open-commit-in | none yet
+f-expect-reason-crashes-purpose | none yet
+not-way-handle-failure-says | none yet
+reason-say-something-expect-compile | none yet
+try-isnt-keyword | none yet
+reserved-only-try-can-compile | none yet
+t-fails-e-made-only | none yet
+what-can-fail-never-plain | none yet
+expect-reason-assert-fails-read | none yet
+there-no-exit | none yet
+fail-out-main-prints-failure | none yet
+main-may-also-return-int | none yet
+nothing-else-can-end-process | none yet
+failure-passes-up-only-with | none yet
+arrow-function-held-too-failure | none yet
+arrow-can-fail-refused-where | none yet
+one-builtin-keeps-as-value | none yet
+means-same-everywhere-parallel-included | none yet
+let-one-piece-fail-alone | none yet
+break-stops-new-rounds-from | none yet
+return-in-round-written-as | none yet
+parallel-body-server-round-with | none yet
+each-connection-server-lends-closes | none yet
+server-serve-handler-turns-handler | none yet
+failure-with-request-method-path | none yet
+router-get-notes-id-show | none yet
+path-written-out-starts-names | none yet
+handler-takes-request-then-each | none yet
+arrow-parameters-str | none yet
+parameter-doesnt-read-as-type | none yet
+handler-cant-fail-handles-failures | none yet
+two-routes-one-router-in | none yet
+each-written-in-as-router | none yet
+server-serve-takes-one-handler | none yet
+ignoring-returned-value-error-with | none yet
+case-required-when-type-known | none yet
+when-union-types-share-case | none yet
+help-shows-each-type-form | none yet
+not-built-yet-fix-itself | not built
+error-carries-notes-list-str | none yet
+lend-x-except-cleanup-fails | none yet
+every-error-words-failure-message | none yet
+error-writes-them-with-def | none yet
+one-doesnt-gives-failure-as | none yet
+they-re-made-when-they | none yet
+field-named-message-ordinary-field | none yet
+every-error-every-fails-a | none yet
+every-error-in-std-writes | none yet
+printing-failure-prints-words-stdout | none yet
+inside-another-value-as-list | none yet
+when-main-fails-prints-words | none yet
+points-where-failure-started-fail | none yet
+error-words-come-only-from | none yet
+def-str-error-compile-error | none yet
+why-message-error-with-no | none yet
+new-failure-raised-inside-except | none yet
+failure-new-unless-made-already | none yet
+fail-wrapped-fail-wrapped-with | none yet
+fail-why-fail-why-with | none yet
+fail-failure-made-already-isnt | none yet
+why-with-note-text-gives | none yet
+add-note-changes-failure-held | none yet
+fails-a-b-combines-failures | none yet
+function-cant-fail-goes-where | none yet
+generic-e-then-nothing-call | none yet
+inside-generic-except-call-through | none yet
+goes-only-where-copied-what | none yet
+test-checks-failure-with-assert | none yet
+right-side-case-pattern-what | none yet
+failed-one-says-what-really | none yet
+failed-with-oops-line-4 | none yet
+only-for-assert-fails-in | none yet
+failure-of-load-text-gives | none yet
+only-for-tests-anywhere-else | none yet
+one-line-x-if-condition | none yet
+fennec-fix-writes-parentheses-way | none yet
+taking-from-empty-collection-gives | none yet
+pop-at-stops-program-position | none yet
+dict-pop-key-stops-program | none yet
+list-set-remove-item-give | none yet
+discard-x-takes-out-if | none yet
+items-get-at-gives-t | none yet
+items-insert-at-x-counts | none yet
+if-x-is-not-none | none yet
+path-stays-checked-until-something | none yet
+change-inside-as-holder-cell | none yet
+reading-as-checked-after-might | none yet
+lock-yield-task-cant-change | none yet
+std-errors-cases-wherever-callers | none yet
+ioerror-notfound-permissiondenied-alreadyexists-other | none yet
+when-std-finds-itself-comparing | none yet
+text-read-as-number-with | none yet
+f32-parse-reads-text-straight | none yet
+conversion-t-x-never-fails | none yet
+conversion-doesnt-fit-still-bug | none yet
+f32-x-finite-float-past | none yet
+arithmetic-f32-goes-past-largest | none yet
+std-math-nan-one-nan | none yet
+float-parse-reads-nan-inf | none yet
+fennec-fix-makes-fix-for | none yet
+every-def-gives-back-value | none yet
+bare-value-end-def-compile | none yet
+return-match-x-gives-match | none yet
+block-after-x-as-x | none yet
+return-in-leaves-function-compiles | none yet
+write-block-value-as-last | none yet
+fennec-fix-never-adds-return | none yet
+len-builtin-like-sum-sorted | none yet
+len-x-calls-type-def | none yet
+x-len-x-abs-value | none yet
+value-shown-name-type-written | none yet
+abs-builtin-same-way-abs | none yet
+not-built-yet-abs-x | not built
+these-names-reserved-naming-local | none yet
+whole-list-builtin-added-later | none yet
+error-says-name-take-instead | none yet
+parameter-cant-take-one-either | none yet
+fields-methods-may-as-they | none yet
+builtin-isnt-reserved-like-round | none yet
+standard-library-own-helpers-constants | none yet
+name-with-two-underscores-in | none yet
+text-in-string-text | none yet
+program-type-method-function-written | none yet
+case-reserved-too-since-starts | none yet
+there-no-cap-how-many | none yet
+export-marks-what-other-kits | none yet
+without-name-private-kit-inside | none yet
+there-no-pub-name-kit | none yet
+name-field-method-type-private | none yet
+code-written-in-file-reads | none yet
+code-in-any-other-file | none yet
+tests-get-no-special-access | none yet
+what-language-writes-for-type | none yet
+type-with-field-no-default | none yet
+everything-exported-doc-comment-above | none yet
+top-level-name-never-starts | none yet
+compile-error-fennec-fix-renames | none yet
+standard-library-follows-same-rule | none yet
+other-kits-match-exported-type | none yet
+matching-another-kit-type-position | none yet
+kit-own-code-can-still | none yet
+fields-with-defaults-come-after | none yet
+field-without-one-after-field | none yet
+default-builds-own-type-as | none yet
+from-outside-type-file-automatic | none yet
+fields-take-their-defaults | none yet
+field-with-no-default-set | none yet
+kit-can-add-field-with | none yet
+json-toml-std-pack-save | none yet
+tuple-saves-as-array-items | runs | crates/fennec/tests/llvm/saving.rs::tuples_save_and_load_natively
+not-built-yet-tuple-one | refused | crates/check/tests/library.rs::a_tuple_of_one_item_or_holding_a_union_isnt_saved_yet
+toml-no-none-field-none | none yet
+enum-case-written-as-name | none yet
+f32-saved-as-f32-json | none yet
+each-f32-nan-packs-as | none yet
+float-field-loads-f32-saved | none yet
+toml-reads-numbers-as-floats | none yet
+sized-integer-saves-as-number-2 | explains | checker-lane
+generic-function-writes-t-serializable | none yet
+each-call-own-type-checked | none yet
+table-saves-as-list-items | none yet
+loading-makes-new-table-every | none yet
+id-in-table-saved-with | none yet
+saved-slot-for-slot-as | none yet
+id-saves-as-slot-only | none yet
+one-whose-item-gone-saves | none yet
+load-refuses-id-whose-generation | none yet
+union-saves-tagged-with-member | none yet
+json-null-value-field-left | none yet
+default-fills-only-field-left | none yet
+field-isnt-optional-fails-null | none yet
+optional-field-holds-none-for | none yet
+field-left-out-takes-default | none yet
+sql-null-reads-same-way | none yet
+t-optional-holding-optional-cant | none yet
+json-no-nan-infinity-json | none yet
+bug-in-program-as-nan | none yet
+skip-serialize-name-uid-field | none yet
+kit-may-define-annotations-own | none yet
+generic-function-for-f-in | none yet
+not-built-yet-annotations-kit | not built
+function-takes-only-hot-routes | none yet
+secret-str-from-std-crypto | none yet
+can-loaded-as-what-holds | none yet
+printing-one-f-string-str | none yet
+printed-through-generic-function-t | none yet
+two-secrets-compares-them-in | none yet
+secret-of-text-makes-one | none yet
+server-certificate-from-std-net | none yet
+loading-safe-untrusted-input | none yet
+load-always-makes-fresh-values | none yet
+nothing-runtime-keeps-open-for | none yet
+each-holds-handle-runtime-gave | none yet
+compile-error-as-in-json | none yet
+std-tests-fail-when-new | none yet
+every-id-resolves-within-own | none yet
+where-rules-run-again-load | none yet
+unknown-fields-refused-unless-extra | none yet
+toml-always-refuses-them | none yet
+not-built-yet-extra-for | not built
+std-pack-loads-data-from | none yet
+cases-union-members-found-name | none yet
+each-value-from-dumps-carries | none yet
+pack-packer-writes-many-values | none yet
+fennec-update-locks-kit-layouts | none yet
+docs-pack-md-pins-format | none yet
+json-toml-refuse-what-they | none yet
+key-given-twice-fails-naming | none yet
+std-pack-refuses-too | none yet
+untrusted-input-depth-size-limits | none yet
+each-reader-fuzzed-against-own | none yet
+limits | none yet
+std-pack-lists-dicts-structs | none yet
+pack-limits-given-loads-changes | none yet
+json-toml-nest-most-500 | none yet
+they-dont-limit-text-size | none yet
+http-server-reads-most-8 | none yet
+chunked-body-size-lines-most | none yet
+transfer-encoding-beside-content-length | none yet
+past-them-answers-414-for | none yet
+each-request-come-whole-within | none yet
+between-requests-connection-waits-up | none yet
+all-program-servers-together-hold | none yet
+room-taken-for-what-client | none yet
+answers-waiting-for-room-write | none yet
+connection-waits-client-when-waiting | none yet
+server-keeps-eighth-files-process | none yet
+limit-read-as-server-starts | none yet
+program-servers-hold-most-16 | none yet
+once-program-served-connections-reach | none yet
+connection-waited-longest-client-with | none yet
+within-each-connections-from-address | none yet
+ipv6-address-counts-first-64 | none yet
+connection-ended-closed-as-if | none yet
+with-none-those-every-connection | none yet
+server-runs-out-files-take | none yet
+worker-taking-connections-ends-own | none yet
+for-server-keeps-one-file | none yet
+linux-new-connection-waits-takes | none yet
+spare-kept-again-once-connection | none yet
+windows-no-such-limit-for | none yet
+request-target-path-for-options | none yet
+http-client-reads-most-102 | none yet
+past-them-request-fails | none yet
+redirect-from-https-plain-http | none yet
+redirect-location-read-as-url | none yet
+caller-host-header-stands-in | none yet
+status-read-only-from-line | none yet
+time-parse-reads-years-from | none yet
+int-parse-float-parse-sized | none yet
+failure-quotes-text-past-40 | none yet
+string-written-in-one-line | none yet
+f-t-r-go-before | none yet
+between-newlines-kept | none yet
+newline-right-after-opening-dropped | none yet
+when-closing-line-own-spaces | none yet
+newline-before-closing-line-kept | none yet
+line-with-fewer-spaces-than | none yet
+line-nothing-but-spaces-may | none yet
+text-right-after-opening-isnt | none yet
+when-closing-comes-after-text | none yet
+escapes-work-as-in-string | none yet
+writes-quote-three-in-row | none yet
+cant-end-line | none yet
+never-closed-compile-error-naming | none yet
+fennec-fmt-keeps-what-between | none yet
+std-sqlite-takes-them-db | none yet
+in-test-each-path-real | none yet
+sqlite-database-reaches-only-own | none yet
+takes-only-what-ordinary-queries | none yet
+anything-else-fails-with-sqlerror | none yet
+sqlite-defensive-mode-with-schema | none yet
+plain-vacuum-still-works | none yet
+std-postgres-speaks-postgres-protocol | none yet
+with-postgres-connect-net-entropy | none yet
+with-db-transaction-as-tx-2 | none yet
+their-defaults-under-pools-either | none yet
+url-with-password-in-secret | none yet
+plain-str-url-with-password | none yet
+failure-shows-url-with-password | none yet
+connections-tls-unless-tls-false | none yet
+not-built-yet-tls-picked | not built
+t-makes-std-template-as | none yet
+holds-literal-pieces-values-separately | none yet
+template-t-strings-one-more | none yet
+html-render-t-gives-html | none yet
+between-tags-in-quoted-attribute | none yet
+where-escaping-isnt-enough-inside | none yet
+value-in-link-attribute-like | none yet
+html-goes-into-another-as | none yet
+html-never-loaded-from-saved | none yet
+process-run-t-git-log | none yet
+value-stays-part-one-argument | none yet
+value-starts-argument-with-fails | none yet
+value-later-in-argument-like | none yet
+process-run-git-log-takes | none yet
+program-process-run-starts-stopped | none yet
+each-fails-with-processerror-case | none yet
+waited-off-task-worker-program | none yet
+unix-runs-in-process-group | none yet
+net-listen-port-binds-127 | none yet
+server-in-container-behind-proxy | none yet
+net-udp-port-9001-udp | none yet
+udp-socket-127-0-0 | none yet
+host-ipv4-address-never-name | none yet
+name-fails-with-neterror-other | none yet
+server-host-udp-socket-host | none yet
+not-built-yet-ipv6-as | not built
+net-get-net-post-net | none yet
+length-past-refused-before-any | none yet
+compress-gunzip-unzlib-inflate-fail | none yet
+process-only-git-lets-process | none yet
+guard-against-mistakes-not-against | none yet
+fs-read-only-gives-fs | none yet
+with-only-either-way-round | none yet
+windows-fs-narrowed-with-only | none yet
+net-client-gives-net-only | none yet
+host-matched-name-as-written | none yet
+request-redirects-held-list-too | none yet
+udp-socket-which-could-send | none yet
+what-refused-fails-with-neterror | none yet
+narrowing-again-any-these-only | none yet
+hosts-holds-where-kit-may | none yet
+isnt-guard-against-listed-name | none yet
+str-never-template-db-query | none yet
+there-no-per-library-string | none yet
+literalstr-string-came-from-source | none yet
+only-string-literal-literals-joined | none yet
+goes-anywhere-str-goes-but | none yet
+template-text-pieces-literalstr-building | none yet
+list-literalstr-takes-only-such | none yet
+template-pieces-fixed-once-made | none yet
+for-strings-only | none yet
+c-called-only-through-standard | none yet
+program-sees-safe-api-like | none yet
+not-built-yet-first-party | not built
+fennec-no-sandbox-for-untrusted | none yet
+capabilities-limit-what-any-dependency | none yet
+den-scans-lints-reports-each | none yet
+no-program-loads-runs-code | none yet
+what-each-dependency-holds-worked | none yet
+follows-every-capability-program-code | none yet
+check-run-build-test-stops | none yet
+plain-fennec-update-lists-same | none yet
+no-tool-accepts-one-during | none yet
+kit-grants-belong-source-dependency | none yet
+handing-kit-less-never-stops | none yet
+kit-toml-no-gets-refuses | none yet
+see-guide-dependencies | none yet
+capability-one-eleven-stdout-stderr | none yet
+secret-isnt-carries-no-authority | none yet
+kit-receives-what-handed-functions | none yet
+receives-what-written-into-value | none yet
+what-kit-code-gives-back | none yet
+plain-value-given-back-copy | none yet
+through-generic-function-value-what | none yet
+generic-type-methods-followed-for | none yet
+function-handed-over-holds-what | none yet
+kit-function-used-as-value | none yet
+iterator-handed-over-function-too | none yet
+failure-from-one-several-holds | none yet
+what-handed-program-own-code | none yet
+not-built-yet-narrowing-capability | not built
+program-own-main-grant-what | none yet
+fennec-fix-never-adds-main | none yet
+kit-program-src-main-fen | none yet
+kit-lock-records-what-each | none yet
+bare-name-program-in-entries | none yet
+program-only-main-forever-no | none yet
+settings-plain-values-in-config | none yet
+not-built-yet-entries-kit | not built
+see-guide-several-programs-in | none yet
+function-reaches-outside-itself-only | none yet
+error-message-teach-since-first | none yet
+what-stdout-print-prints-goes | none yet
+pipe-file-goes-out-in | none yet
+1st-2nd-4th-8th-since | none yet
+program-killed-partway-loses-only | none yet
+one-case-left-lines-printed | none yet
+recording-replay-write-only-waits | none yet
+program-with-tasks-hands-what | none yet
+standard-error-one-too-where | none yet
+reader-slow-as-busy-disk | none yet
+once-megabyte-waiting-whatever-prints | none yet
+inside-lock-print-finds-megabyte | none yet
+nothing-printed-dropped-program-ends | none yet
+program-with-no-tasks-writes | none yet
+chat-server-rooms-every-connection | none yet
+rooms-made-in-main-passed | none yet
+nothing-waits-inside-lock-recent | none yet
+failure-in-one-connection-handled | none yet
+without-except-why-would-pass | none yet
+when-main-block-ends-autosave | none yet
+there-no-lifetime-move-destructor | none yet
+fennec-run-runs-tests-change | none yet
+where-llvm-cant-build-something | none yet
+fennec-no-interpreter-no-jit | none yet
+native-program-small-fennec-build | none yet
+launcher-runs-toolchain-kit-asks | none yet
+fetches-one-only-when-missing | none yet
+not-built-yet-release-keys | not built
+release-archives-same-bytes-however | none yet
+ci-builds-each-platform-twice | none yet
+fennec-build-makes-native-program | none yet
+embed-file-path-gives-file | none yet
+both-views-into-program-read | none yet
+missing-path-anything-above-folder | none yet
+hidden-files-left-out-nothing | none yet
+embed-folder-gives-std-type | none yet
+not-built-yet-holding-them | not built
+today-each-file-bytes-copied | none yet
+embed-folder-two-lists-made | none yet
+program-nests-most-1-000 | none yet
+past-fennec-refuses-file-with | none yet
+real-code-nests-few-dozen | none yet
+every-check-stays-unless-compiler | none yet
+proven-check-removed-in-every | none yet
+x-0-0-stops-program | none yet
+compiler-removes-check-where-proves | none yet
+broken-where-rule-stops-program | none yet
+hot-allows-leftover-overflow-check | none yet
+allows-leftover-float-divide-check | none yet
+speed-never-comes-from-dropping | none yet
+there-no-fast-math-either | none yet
+everyday-builds-stay-fast-release | none yet
+sum-over-floats-dot-std | none yet
+holds-for-sum-over-list | none yet
+std-math-sums-four-as | none yet
+math-fma-a-b-c | none yet
+not-built-yet-math-fma | not built
+float-sum-over-parallel-may | none yet
+each-form-gives-same-bits | none yet
+hot-turns-hidden-copy-into | none yet
+anything-may-allocate-copy-in | none yet
+overflow-check-compiler-cant-prove | none yet
+nothing-right-now | none yet

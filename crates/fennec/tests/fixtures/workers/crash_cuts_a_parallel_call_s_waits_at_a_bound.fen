@@ -1,0 +1,30 @@
+# After a crash, the ranges of the launcher's own `parallel` call, each waiting on a channel, are
+# cut once a task's `stop_after` is up, as the launcher's own wait is.
+from std.concurrent import Closed, Crashed, channel
+from std.net import NetError
+
+def crasher():
+    short = [1, 2]
+    _ = short[5]
+
+# Waits on a socket nothing writes to: waiting on the world outside, it's still at work.
+def reads(net: Net, port: int) fails NetError:
+    with net.connect("127.0.0.1", port)? as conn:
+        _ = conn.read(1)?
+
+def waited(net: Net, clock: Clock, stdout: Stdout) fails Closed | Crashed | NetError:
+    with net.listen(0)? as server, channel[int](size=4) as results:
+        port = server.port
+        started = clock.now()
+        with launch(() => crasher())? as broken, launch(
+            () => reads(net, port)?,
+            stop_after=200ms,
+        )? as reader:
+            heard = [results.receive() for _ in parallel(range(3))]
+            took = clock.now() - started
+            stdout.print("heard", heard)
+            stdout.print("after the bound:", took.nanos >= 200_000_000)
+
+def main(net: Net, clock: Clock, stdout: Stdout):
+    waited(net, clock, stdout) except why:
+        stdout.print(f"then {why}")

@@ -471,9 +471,10 @@ export shared Server:
     ## connection's closed: a client sending a byte at a time can't hold it open for longer. Each
     ## answer has to be taken whole within `timeout` too, so a client that never reads can't hold
     ## the connection, or the answer's memory, for longer. So a server taking big uploads, or
-    ## It answers wherever the server listens: on `127.0.0.1` unless `net.listen` was given `host=`.
-    ## sending big answers, over slow links gives a longer `timeout`. A request that's too big, or isn't HTTP, is answered with the 4xx status that
-    ## says so, without calling `respond`. Given `until=signals`, it stops when the program's asked
+    ## sending big answers, over slow links gives a longer `timeout`. A request that's too big, or
+    ## isn't HTTP, is answered with the 4xx status that says so, without calling `respond`. It
+    ## answers wherever the server listens: on `127.0.0.1` unless `net.listen` was given `host=`.
+    ## Given `until=signals`, it stops when the program's asked
     ## to, as `stop_on` says: requests being answered are finished, within `grace`, and then it
     ## returns. `respond` may fail: the request it failed on is answered 500, saying
     ## only that the server couldn't answer it, and the connection and the server carry on. The

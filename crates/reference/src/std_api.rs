@@ -62,7 +62,7 @@ fn doc_text(line: &str) -> String {
 fn declaration(line: &str) -> Option<(&str, &str)> {
     let mut words = line.split_whitespace();
     let first = words.next()?;
-    let keywords = ["def", "struct", "enum", "error", "interface", "type", "extend"];
+    let keywords = ["def", "struct", "enum", "error", "shared", "interface", "type", "extend"];
     let (keyword, rest) = if keywords.contains(&first) { (first, words.next()?) } else { ("", first) };
     let name_end = rest.find(|c: char| !(c.is_alphanumeric() || c == '_')).unwrap_or(rest.len());
     let name = rest.get(..name_end)?;
@@ -111,7 +111,12 @@ fn members(lines: &[&str], at: usize) -> Vec<Shown> {
             continue;
         }
         if let Some(method) = inner.strip_prefix("def ") {
-            let name = method.split(['(', '[']).next().unwrap_or(method).trim();
+            // An index method is named by its brackets, `[]` or `[]=`, up to its parameters.
+            let name = if method.starts_with('[') {
+                method.split('(').next().unwrap_or(method).trim()
+            } else {
+                method.split(['(', '[']).next().unwrap_or(method).trim()
+            };
             if name.starts_with('_') {
                 continue;
             }
@@ -163,6 +168,29 @@ fn shown(source: &str, extends: bool) -> Vec<Shown> {
         });
     }
     found
+}
+
+/// What a module's `extend` blocks add to `shown`, what it exports. A type it exports gets their
+/// methods among its own. A type it extends without exporting, as `std.time` gives `Clock` its
+/// methods, is shown by itself, with the comment above its first block and the methods of all.
+fn add_extended(source: &str, shown: &mut Vec<Shown>) {
+    let lines: Vec<&str> = source.lines().collect();
+    for (index, line) in lines.iter().enumerate() {
+        let Some(("extend", name)) = declaration(line).filter(|_| line.starts_with("extend ")) else {
+            continue;
+        };
+        let methods = members(&lines, index);
+        if let Some(item) = shown.iter_mut().find(|item| item.name == name) {
+            item.members.extend(methods);
+        } else {
+            shown.push(Shown {
+                name: name.to_owned(),
+                declared: format!("extend {name}"),
+                doc: doc_above(&lines, index),
+                members: methods,
+            });
+        }
+    }
 }
 
 /// Whether `name` is one of a module's own names: one starting with `_`, or one its Fennec
@@ -227,7 +255,8 @@ fn module_page(root: &Path, name: &str) -> Result<Page, String> {
     } else {
         Vec::new()
     };
-    let shown = shown(&source, false);
+    let mut shown = shown(&source, false);
+    add_extended(&source, &mut shown);
     let given = names
         .into_iter()
         .filter(|given| !kept_inside(&source, given) && !shown.iter().any(|item| item.name == *given))
@@ -385,7 +414,7 @@ pub(crate) fn write(root: &Path) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{kept_inside, shown};
+    use super::{add_extended, kept_inside, shown};
 
     const SOURCE: &str = "## A die.
 export struct Die:
@@ -436,6 +465,54 @@ export def roll_all(
             found.get(1).unwrap().members.iter().map(|case| case.declared.as_str()).collect();
         assert_eq!(cases, ["Lost", "Cracked(at: int)"]);
         assert_eq!(found.get(2).unwrap().declared, "def roll_all(dice: list[Die]) -> list[int]");
+    }
+
+    /// A `shared` type is shown by its name, not as `shared` (net's `Connection` was). A type the
+    /// module extends without exporting is shown with its methods, as `std.time`'s `Clock` is, and
+    /// an exported type's `extend` blocks add their methods to its own. An index method is named
+    /// `[]`, where it had no name.
+    #[test]
+    fn shared_types_and_extended_ones_are_shown_with_their_methods() {
+        let source = "## A connection.
+export shared Conn:
+    _handle: int
+
+    ## Closes it.
+    def close(self)
+
+    ## The byte at `at`.
+    def [](self, at: int) -> int
+
+## The clock, given to `main`.
+extend Clock:
+    ## The moment now.
+    @intrinsic
+    def now(self) -> Instant
+
+extend Conn:
+    ## Whether it's open.
+    def open(self) -> bool
+
+extend Clock:
+    def sleep(self, duration: Duration)
+";
+        let mut found = shown(source, false);
+        add_extended(source, &mut found);
+        let shown: Vec<(&str, &str, Vec<&str>)> = found
+            .iter()
+            .map(|item| {
+                let methods = item.members.iter().map(|member| member.name.as_str()).collect();
+                (item.name.as_str(), item.declared.as_str(), methods)
+            })
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                ("Conn", "shared Conn", vec!["close", "[]", "open"]),
+                ("Clock", "extend Clock", vec!["now", "sleep"]),
+            ]
+        );
+        assert_eq!(found.get(1).unwrap().doc, ["The clock, given to `main`."]);
     }
 
     #[test]

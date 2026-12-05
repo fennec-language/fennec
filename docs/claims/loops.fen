@@ -1,0 +1,45 @@
+# The loops: `enumerate` over anything you can loop over, `for i, ref x in enumerate(xs)` over a
+# list, `for key, ref value in .items()` over a `Table` and a dict, a `for ref` body reading what
+# it loops over and seeing the item as it is now, a dict looped over giving its keys, with
+# `keys()`, `values()` and `items()`, and `xs.swap(i, j)`, counting from the end when negative.
+from std.collections import Table
+
+struct Unit:
+    health: int
+
+def main(stdout: Stdout):
+    words = {"b": 2, "a": 1}
+    for at, word in enumerate(word for word in ["x", "y"]):
+        stdout.print(at, word)
+    mut scores = [10, 20, 30]
+    for at, ref score in enumerate(scores):
+        score += at
+    stdout.print(scores)
+
+    mut units = Table[Unit]()
+    first = units.add(Unit(health=1))
+    _ = units.add(Unit(health=2))
+    for unit_id, ref unit in units.items():
+        if unit_id == first:
+            unit.health += 100
+    stdout.print(units[first].health)
+    mut stock = {"bolt": 1, "nut": 2}
+    for name, ref count in stock.items():
+        count += len(name)
+    stdout.print(stock)
+
+    mut levels = [1, 2, 3]
+    for ref level in levels:
+        level += levels[0]
+    stdout.print(levels)
+    for ref unit in units:
+        unit.health += units[first].health
+    stdout.print(units[first].health)
+
+    for key in words:
+        stdout.print(key, words[key])
+    stdout.print(list(words.keys()), list(words.values()), list(words.items()))
+
+    mut order = [1, 2, 3, 4]
+    order.swap(0, -1)
+    stdout.print(order)

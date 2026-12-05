@@ -476,7 +476,9 @@ fn id_map_method(item: &Type, name: &str) -> Option<Method> {
 fn str_method(name: &str) -> Option<Method> {
     let text = Type::Str;
     Some(match name {
-        "upper" | "lower" | "strip" | "lstrip" | "rstrip" => reads(&[], Type::Str),
+        "upper" | "lower" => reads(&[], Type::Str),
+        // White space, or any of the characters given, as Python's.
+        "strip" | "lstrip" | "rstrip" => reads(std::slice::from_ref(&text), Type::Str).optional(1),
         "split" => reads(&[text], Type::list(Type::Str)).optional(1),
         "replace" => reads(&[text.clone(), text], Type::Str),
         "find" => reads(&[text], Type::optional(Type::Int)),
@@ -1476,7 +1478,7 @@ mod declared {
     /// A declaration can't say an argument is given by position and can be left out: one with a
     /// default is passed by name. So each such method declares one form, and its doc the other,
     /// until the checker reads its signatures from the declarations (#2214).
-    const AS_CALLED: [(&str, &str, &str); 4] = [
+    const AS_CALLED: [(&str, &str, &str); 7] = [
         (
             "list",
             "pop",
@@ -1486,6 +1488,21 @@ mod declared {
             "str",
             "split",
             "`separator` is given by position and can be left out: the declaration says it's given, and its doc what's done without it",
+        ),
+        (
+            "str",
+            "strip",
+            "`chars` is given by position and can be left out: the declaration says it's given, and its doc what's done without it",
+        ),
+        (
+            "str",
+            "lstrip",
+            "`chars` is given by position and can be left out: the declaration says it's given, and its doc what's done without it",
+        ),
+        (
+            "str",
+            "rstrip",
+            "`chars` is given by position and can be left out: the declaration says it's given, and its doc what's done without it",
         ),
         (
             "bytes",

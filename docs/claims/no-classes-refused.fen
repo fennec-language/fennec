@@ -1,0 +1,7 @@
+# There are no classes.
+class Unit:
+    name: str
+# error: Fennec doesn't have `class`
+
+def main(stdout: Stdout):
+    stdout.print("done")

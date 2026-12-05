@@ -60,4 +60,4 @@ New dependencies need a reason, and new versions must be at least 7 days old.
 
 ## Language design
 
-Design discussion happens in issues. [`docs/language.md`](docs/language.md) is the language as designed, and says what isn't built yet; [`docs/decisions.md`](docs/decisions.md) keeps the reasons behind each decision. A change to the language changes `language.md` in the same pull request.
+Design discussion happens in issues. [`docs/language.md`](docs/language.md) is the language as designed, and says what isn't built yet; [`docs/decisions.md`](docs/decisions.md) keeps the reasons behind each decision. A change to the language changes `language.md` in the same pull request. Each sentence there is a claim, on a line of its own ending with its id, and [`docs/claims.txt`](docs/claims.txt) says what shows it: a new sentence takes an id and a row there.

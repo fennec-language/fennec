@@ -591,10 +591,14 @@ fn run_for_real_from(work: &std::path::Path, from: usize, tests: usize) -> (Stri
     loop {
         match lines.recv_timeout(until.saturating_duration_since(std::time::Instant::now())) {
             Ok(line) => {
-                if let Some((number, ..)) = read_line(&line) {
-                    running = number + 1;
-                    until = std::time::Instant::now() + limit;
-                }
+                // What a test wrote to standard error, and a task's crash report, go out as they
+                // would in a run: only the lines saying how each test went are this command's.
+                let Some((number, ..)) = read_line(&line) else {
+                    eprintln!("{line}");
+                    continue;
+                };
+                running = number + 1;
+                until = std::time::Instant::now() + limit;
                 said.push_str(&line);
                 said.push('\n');
             }
@@ -881,18 +885,25 @@ fn rerun_crashed(work: &std::path::Path, taken: &[&TestDef], seen: &[bool], resu
 }
 
 /// Runs test `number` of a tests executable alone, giving what it wrote, and how it ended, in words,
-/// with the first thing it said on standard error.
+/// with what it said first on standard error: its first line, and the lines after it up to where
+/// it points at the source, as a deadlock's report says each task's wait on one of its own.
 fn run_alone(work: &std::path::Path, number: usize) -> (String, String) {
     let mut command = test_command(work);
     command.arg(number.to_string());
     match stoppable_output(command) {
         Ok(output) => {
             let said = String::from_utf8_lossy(&output.stderr);
-            let first = said.lines().next().unwrap_or_default();
+            let mut lines = said.lines();
+            let first = lines.next().unwrap_or_default();
+            let more: Vec<&str> = lines
+                .take_while(|line| line.starts_with("  ") && !line.trim_start().starts_with('|'))
+                .collect();
             let ended = if first.is_empty() {
                 output.status.to_string()
-            } else {
+            } else if more.is_empty() {
                 format!("{}: {first}", output.status)
+            } else {
+                format!("{}: {first}\n{}", output.status, more.join("\n"))
             };
             (String::from_utf8_lossy(&output.stdout).into_owned(), ended)
         }

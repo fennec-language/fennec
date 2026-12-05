@@ -1,0 +1,22 @@
+# The ten sized types, each at an end, with `int` as `i64` and `float` as `f64`.
+def main(stdout: Stdout) fails InvalidValue:
+    tiny: i8 = -128
+    short: i16 = -32768
+    middle: i32 = -2147483648
+    long: i64 = -9_223_372_036_854_775_807
+    byte: u8 = 255
+    word: u16 = 65535
+    wide: u32 = 4294967295
+    # a `u64` past the largest `int` is read from text, since a literal of one isn't built yet
+    huge = u64.parse("18446744073709551615")?
+    single: f32 = 0.1
+    precise: f64 = 0.1
+    stdout.print(tiny, short, middle, long, byte, word, wide, huge, single, precise)
+    # an `int` is an `i64` and a `float` an `f64`, so each goes where the other does as it is
+    count: int = long
+    ratio: float = precise
+    stdout.print(count, ratio, huge // 2 + 1)
+    # an `f32` is rounded to 32 bits after each step, and prints as the shortest text that reads
+    # back as the same `f32`
+    big: f32 = 16777216.0
+    stdout.print(single + 0.2, precise + 0.2, big + 1.0)

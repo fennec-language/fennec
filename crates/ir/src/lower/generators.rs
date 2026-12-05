@@ -504,6 +504,59 @@ impl<'a> Lowering<'a> {
         Ok(Operand::Local(dest))
     }
 
+    /// An iterator as one of other items: of wider ones where one of those goes, as an
+    /// `Iterator[int]` where `Iterator[int?]` goes, or of narrower ones where the checker has
+    /// shown that's what it gives, as a name declared `Iterator[int?]` and given an
+    /// `Iterator[int]`. It's a generator going through the iterator as it's asked, giving each
+    /// item made to fit or read as the narrower type. It fails with what the one it goes through
+    /// fails with, as a generator expression does.
+    pub(super) fn fitted_generator(
+        &mut self,
+        value: Operand,
+        (from, to): (&Type, &Type),
+        widened: bool,
+        span: Span,
+    ) -> Lowered<Operand> {
+        const SOURCE: &str = "\0source";
+        let (Type::Iterator(held, _), Type::Iterator(wanted, failure)) = (from, to) else {
+            return Err(format!("it gives {from} where {to} goes"));
+        };
+        let returns = failure
+            .as_deref()
+            .map_or(Type::Unit, |error| Type::Result(Box::new(Type::Unit), Box::new(error.clone())));
+        // Numbered among this function's, as its fitted closures are, so text added above it
+        // renames nothing.
+        let prefix = format!("{}.{}#", self.name, if widened { "widened" } else { "narrowed" });
+        let number = self.lifted.iter().filter(|function| function.name.starts_with(&prefix)).count();
+        let key = format!("{prefix}{number}");
+        let instance =
+            FunctionInstance { base: self.base.clone(), name: key.clone(), subst: self.subst.clone() };
+        let mut lifted = Lowering::new(&instance, self.context, self.body, returns);
+        lifted.begin_generator((**wanted).clone());
+        let source = lifted.declare(SOURCE, from.clone());
+        let each = "\0each".to_owned();
+        let names = [each.clone()];
+        let (held, wanted) = ((**held).clone(), (**wanted).clone());
+        let through = (Operand::Local(source), held.clone());
+        lifted.through_generator(&names, through, (None, None), (span, span), |inner| {
+            let item = Operand::Local(inner.lookup(&each).ok_or("a fitted iterator lost its item")?);
+            let fitted = if held == wanted {
+                item
+            } else if widened {
+                inner.coerce(item, &wanted, span)?
+            } else {
+                inner.narrowed_as(item, (&held, wanted), span)?
+            };
+            inner.yield_operand(fitted);
+            Ok(())
+        })?;
+        lifted.end_function(span)?;
+        self.lifted.extend(lifted.finish_generator(&[source], to, span)?);
+        let dest = self.temporary(to.clone());
+        self.emit(InstKind::Call { dest: Some(dest), function: key, args: vec![value] }, span);
+        Ok(Operand::Local(dest))
+    }
+
     /// `enumerate(items)` of a generator, as a generator.
     pub(super) fn enumerated_generator(&mut self, expr: &Expr, items: &Expr) -> Lowered<Operand> {
         const SOURCE: &str = "\0source";

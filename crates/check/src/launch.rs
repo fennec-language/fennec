@@ -195,12 +195,22 @@ impl FnCx<'_> {
         for arg in args {
             match arg.name.as_deref() {
                 None if task.is_none() => task = Some(&arg.value),
-                Some("stop_after") => {
-                    self.expr_as(&arg.value, &Type::named("Duration"));
-                }
-                Some("inbox_size") => {
-                    self.expr_as(&arg.value, &Type::Int);
-                    sized = Some(arg.value.span);
+                // Each is said where it's given, as `clock.sleep(0.1)` says its argument: once the
+                // source is written in, a float there was the compiler's mistake to report.
+                Some(option @ ("stop_after" | "inbox_size")) => {
+                    let wanted = if option == "stop_after" { Type::named("Duration") } else { Type::Int };
+                    let given = self.expr_as(&arg.value, &wanted);
+                    if !self.checker.fits(&wanted, &given) {
+                        self.error(crate::messages::mismatch(
+                            &format!("`{option}`"),
+                            &wanted,
+                            &given,
+                            arg.value.span,
+                        ));
+                    }
+                    if option == "inbox_size" {
+                        sized = Some(arg.value.span);
+                    }
                 }
                 _ => {
                     self.expr(&arg.value);

@@ -2129,9 +2129,9 @@ mod tests {
     static HANDSHAKES_FAILED: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
     static FAILED_WHEN_ANSWERED: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(-1);
 
-    /// Does a server's half of the handshake on the connection at `from`, as `server.accept()` does
-    /// in a task, and answers the client if the handshake's done. A blocking thread still does
-    /// its own work for the one it answers.
+    /// Does a server's half of the handshake on the connection at `from`, as `server.accept()` and
+    /// the connection's first read do in a task, and answers the client if the handshake's done. A
+    /// blocking thread still does its own work for the one it answers.
     extern "C" fn shakes_hands_and_answers(_env: i64, from: i64, _to: i64, _thread: i64) -> i64 {
         let taken = usize::try_from(from).ok().and_then(|at| TAKEN.lock().unwrap().get_mut(at)?.take());
         let (Some(stream), Some(tls)) = (taken, SERVER_TLS.get()) else { return 0 };
@@ -2156,10 +2156,10 @@ mod tests {
     }
 
     /// Two hundred clients connect to a server with TLS and never start their handshake, as a
-    /// stranger can. Each of the server's handshakes, done by a task as `server.accept()` does it,
-    /// parks on its socket and holds no thread: a client that does shake hands is answered while
-    /// all two hundred are still waiting, and blocking threads do work for it meanwhile, its
-    /// handshake's arithmetic among it.
+    /// stranger can. Each of the server's handshakes, done by a task as `server.accept()` and its
+    /// first read do it, parks on its socket and holds no thread: a client that does shake hands is
+    /// answered while all two hundred are still waiting, and blocking threads do work for it
+    /// meanwhile, its handshake's arithmetic among it.
     ///
     /// Each handshake once ran whole on one of the few blocking threads, for up to ten seconds, so
     /// as many slow clients as there were threads held them all, and the client that shook hands,

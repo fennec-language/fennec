@@ -107,10 +107,10 @@ thread_local! {
     /// server's drain wakes the reads, to end them. The park takes it (`parking`), as it takes
     /// `PARKING`.
     static PARKS_IDLE: Cell<Option<(Idle, Option<std::net::IpAddr>)>> = const { Cell::new(None) };
-    /// Whether the write about to park holds room for its answer past `MOST_ANSWERS_HELD`, among
-    /// every server's: its worker then ends the write that's waited longest
-    /// (`Io::end_longest_writer`). The park takes it, as it takes `PARKS_IDLE`.
-    static ANSWERS_OVER: Cell<bool> = const { Cell::new(false) };
+    /// How many bytes past `MOST_ANSWERS_HELD` every server's answers hold, as the write about to
+    /// park holds room for its own: its worker then ends the writes that have waited longest until
+    /// they cover it (`Io::end_writers`). The park takes it, as it takes `PARKS_IDLE`.
+    static ANSWERS_OVER: Cell<usize> = const { Cell::new(0) };
     /// The tokens of idle connections ended to make room for one waiting to be accepted, when the
     /// process ran out of files: each one's read ends, as at the end of what was sent, and each
     /// one's write fails as closed.
@@ -229,14 +229,14 @@ impl Answer {
         Answer { size, held: false }
     }
 
-    /// Holds its room, however much is left, as its bytes are held already, and says whether the
-    /// answers held are past `MOST_ANSWERS_HELD`.
-    fn hold(&mut self) -> bool {
+    /// Holds its room, however much is left, as its bytes are held already, and says by how many
+    /// bytes the answers held are past `MOST_ANSWERS_HELD`.
+    fn hold(&mut self) -> usize {
         if !self.held {
             self.held = true;
             ANSWERS_HELD.fetch_add(self.size, Ordering::SeqCst);
         }
-        ANSWERS_HELD.load(Ordering::SeqCst) > MOST_ANSWERS_HELD
+        ANSWERS_HELD.load(Ordering::SeqCst).saturating_sub(MOST_ANSWERS_HELD)
     }
 }
 
@@ -745,6 +745,12 @@ impl Conn {
         let until = Until::after(Some(LINGER));
         let mut sink = [0_u8; READ_BYTES];
         loop {
+            // Its time's looked at every turn, as `net.rs`'s linger does: looked at only when a
+            // read would block, a client whose bytes kept coming kept it reading (reviewer round 3,
+            // 2026-12-04).
+            if until.deadline.is_some_and(|deadline| deadline <= Instant::now()) {
+                return;
+            }
             let read = locked(&self.stream).read(&mut sink);
             match read {
                 Ok(0) => return,
@@ -756,7 +762,13 @@ impl Conn {
                         (Some(quiet), Some(all)) if all < quiet => until,
                         _ => quiet,
                     };
-                    if self.wait(Interest::READABLE, soonest, "read").is_err() {
+                    // Its client is what it waits on, as a read waiting for a next request does,
+                    // so a server out of files ends it to make room, as it ends one of those. It
+                    // held its place for its second of quiet, or two of a trickle, before.
+                    PARKS_IDLE.set(Some((Idle::Reading, self.peer)));
+                    let waited = self.wait(Interest::READABLE, soonest, "read");
+                    PARKS_IDLE.set(None);
+                    if self.ended_idle() || waited.is_err() {
                         return;
                     }
                 }
@@ -865,12 +877,16 @@ impl Conn {
     /// memory for their whole timeout (#2999).
     fn wait_for_room(&self, until: Until, answer: &mut Answer) -> Result<(), Failure> {
         ANSWERS_OVER.set(answer.hold());
-        PARKS_IDLE.set(Some((Idle::Writing, self.peer)));
+        PARKS_IDLE.set(Some((Idle::Writing(answer.size), self.peer)));
         let waited = self.wait(Interest::WRITABLE, until, "write");
         // A wait that blocked its thread, rather than parking, didn't take them.
         PARKS_IDLE.set(None);
-        ANSWERS_OVER.set(false);
+        ANSWERS_OVER.set(0);
         if self.ended_idle() {
+            // Ended both ways, so the round reads the end, as for a read ended so. A write that
+            // isn't its round's failed, and its round went on reading, with the room it was ended
+            // for counted as made (reviewer round 3, 2026-12-04).
+            self.end();
             return Err(Failure::Closed);
         }
         waited
@@ -960,7 +976,7 @@ impl Conn {
     /// the copy's token (`ENDED_ON_A_COPY`).
     fn park_on_its_copy(&self, interest: Interest, until: Until) -> Waited {
         let token = next_token();
-        let copy = || {
+        let copied = {
             let stream = locked(&self.stream);
             #[cfg(unix)]
             let copied =
@@ -969,9 +985,28 @@ impl Conn {
             let copied = std::os::windows::io::AsSocket::as_socket(&*stream)
                 .try_clone_to_owned()
                 .map(std::net::TcpStream::from);
+            #[cfg(test)]
+            let copied =
+                if COPIES_FAIL.get() { Err(std::io::Error::other("no copy, for a test")) } else { copied };
             copied.ok().map(|copy| Box::new(TcpStream::from_std(copy)) as PollCopy)
         };
-        let parked = park_on_a_copy(token, copy, interest, until.deadline);
+        let Some(copied) = copied else {
+            // A wait on its client with no file for a copy is ended, as running out of files ends
+            // one. Looking again every moment, as a wait does whose poll can't take it, a write
+            // with no time limit did so for good (reviewer round 3, 2026-12-04).
+            if PARKS_IDLE.get().is_some() {
+                ENDED_ON_A_COPY.set(true);
+                return Waited::Ready;
+            }
+            return match parked_a_moment(token, until.deadline) {
+                Parked::Ready => Waited::Ready,
+                Parked::TimedOut => Waited::TimedOut,
+                Parked::Cancelled => Waited::Cancelled,
+            };
+        };
+        COPIES_HELD.fetch_add(1, Ordering::Relaxed);
+        let parked = park_on_a_copy(token, || Some(copied), interest, until.deadline);
+        COPIES_HELD.fetch_sub(1, Ordering::Relaxed);
         ENDED_ON_A_COPY.set(ENDED_IDLE.with_borrow_mut(|ended| ended.remove(&token.0)));
         match parked {
             Parked::Ready => Waited::Ready,
@@ -1080,6 +1115,11 @@ static NEXT_SERVER: AtomicU64 = AtomicU64::new(0);
 
 /// How many served connections are open now, in every server.
 static OPEN: AtomicUsize = AtomicUsize::new(0);
+
+/// How many copies of served connections' sockets waits hold now (`Conn::park_on_its_copy`): each
+/// is a file, as a connection is, so the room for files counts them with `OPEN`. Uncounted, writer
+/// tasks whose clients didn't read took the files kept for handlers (reviewer round 3, 2026-12-04).
+static COPIES_HELD: AtomicUsize = AtomicUsize::new(0);
 
 /// How many served connections are open now from each address, in every server, counted by
 /// `share_of`: an address holding more than its share of the room has its own ended before
@@ -1838,7 +1878,7 @@ impl Io {
             deadline: None,
             stuck: None,
             idle: None,
-            answers_over: false,
+            answers_over: 0,
         });
         let idle = idle.map(|(idle, peer)| {
             self.idle_parks += 1;
@@ -1852,10 +1892,11 @@ impl Io {
         if let Some(was) = self.waiting.insert(token, (task, interest, deadline, stuck, idle)) {
             self.stuck_waits -= usize::from(was.3.is_some());
         }
-        if answers_over && !self.end_longest_writer(token) {
-            self.end_elsewhere(|io| {
-                io.end_longest_writer(usize::MAX);
-            });
+        if answers_over > 0 {
+            let left = self.end_writers(token, answers_over);
+            if left > 0 {
+                self.end_writers_elsewhere(left, self.pool.threads().saturating_sub(1));
+            }
         }
     }
 
@@ -2012,7 +2053,7 @@ impl Io {
                 .filter_map(|(token, (task, .., idle))| match idle {
                     Some((order, Idle::Reading, _)) => Some((*order, *token, *task)),
                     // A message arriving is partway through too.
-                    Some((_, Idle::Writing | Idle::Arriving(..), _)) | None => None,
+                    Some((_, Idle::Writing(_) | Idle::Arriving(..), _)) | None => None,
                 })
                 .collect();
             // In the order they parked, not the map's.
@@ -2102,21 +2143,50 @@ impl Io {
         true
     }
 
-    /// Ends the write here that's waited longest for room, but the one parked on `but`, as every
-    /// server's answers waiting on their clients hold more than `MOST_ANSWERS_HELD`: its write fails
-    /// as closed, and its answer's let go of. Gives whether there was one.
-    fn end_longest_writer(&mut self, but: usize) -> bool {
-        let longest = self
+    /// Ends the writes here that have waited longest for room, but the one parked on `but`, until
+    /// what they held covers `over`, the bytes every server's answers waiting on their clients
+    /// hold past `MOST_ANSWERS_HELD`: each write fails as closed, and its answer's let go of. Gives
+    /// what's still over, for other workers' writes to cover. It ended one write for each that
+    /// went over, whatever their sizes: big answers parking each ended a small one, and the answers
+    /// held passed the bound many times over (reviewer round 3, 2026-12-04).
+    fn end_writers(&mut self, but: usize, mut over: usize) -> usize {
+        let mut writers: Vec<(u64, usize, usize)> = self
             .waiting
             .iter()
             .filter_map(|(token, (.., idle))| match idle {
-                Some((order, Idle::Writing, _)) if *token != but => Some((*order, *token)),
+                Some((order, Idle::Writing(size), _)) if *token != but => Some((*order, *token, *size)),
                 _ => None,
             })
-            .min();
-        let Some((_, token)) = longest else { return false };
-        self.end_held(token);
-        true
+            .collect();
+        writers.sort_unstable();
+        for (_, token, size) in writers {
+            if over == 0 {
+                break;
+            }
+            self.end_held(token);
+            over = over.saturating_sub(size);
+        }
+        over
+    }
+
+    /// Hands `over` to the next worker after this one, which ends its writes that have waited
+    /// longest until they cover it, and hands what's left on in turn, to `others` workers in all,
+    /// as a connection is handed on to be taken in place (`take_in_place`). It asked one other
+    /// worker before, and nothing was ended if that one had no writes waiting.
+    fn end_writers_elsewhere(&self, over: usize, others: usize) {
+        if others == 0 {
+            return;
+        }
+        let next = (self.at + 1) % self.pool.threads().max(1);
+        self.pool.run_on(
+            next,
+            Box::new(move |io: &mut Io| {
+                let left = io.end_writers(usize::MAX, over);
+                if left > 0 {
+                    io.end_writers_elsewhere(left, others - 1);
+                }
+            }),
+        );
     }
 
     /// Ends the connection whose wait on its client is on `token`: woken, its read ends as at the
@@ -2226,7 +2296,8 @@ impl Io {
             // idle clients took every file a handler would open. With nothing here to end it's
             // taken anyway, and a handler's open can then fail for want of a file; past
             // `MOST_CONNECTIONS` it's refused instead, closed at once (#2999).
-            if room.is_some_and(|most| OPEN.load(Ordering::Relaxed) >= most) && !self.end_longest_idle() {
+            let files = OPEN.load(Ordering::Relaxed) + COPIES_HELD.load(Ordering::Relaxed);
+            if room.is_some_and(|most| files >= most) && !self.end_longest_idle() {
                 // At the ceiling, another worker may hold one to end: it goes to each in turn,
                 // which ends one of its own and takes it in that one's place, and it's refused,
                 // closed at once, only once none has one.
@@ -2300,8 +2371,9 @@ type Waiting = (
 enum Idle {
     /// A read with nothing of a next message in hand.
     Reading,
-    /// A write waiting for room, which the client makes by reading.
-    Writing,
+    /// A write waiting for room, which the client makes by reading, with the bytes of the answer it
+    /// holds room for.
+    Writing(usize),
     /// A read partway through a message, which began to arrive then, with how many bytes of it
     /// have arrived.
     Arriving(Instant, usize),
@@ -2339,7 +2411,7 @@ fn to_end(
     held.filter_map(|(token, order, idle, peer)| {
         let within = !peer.is_some_and(&over_share);
         let held = match idle {
-            Idle::Reading | Idle::Writing => Held::Waiting(within, order),
+            Idle::Reading | Idle::Writing(_) => Held::Waiting(within, order),
             Idle::Arriving(began, arrived) if now.saturating_duration_since(began) >= SLOW_MESSAGE => {
                 Held::Arriving(within, arrived, began)
             }
@@ -2607,6 +2679,13 @@ pub(crate) fn park_on_a_copy(
 
 #[cfg(test)]
 thread_local! {
+    /// For tests: whether a wait on this thread finds no file for a copy of its socket, as when the
+    /// process is out of files.
+    pub(super) static COPIES_FAIL: Cell<bool> = const { Cell::new(false) };
+}
+
+#[cfg(test)]
+thread_local! {
     /// For tests: how many waits on this thread couldn't be registered, and parked a moment at a
     /// time. A wait that looks again on a timer gets there in the end whatever's wrong with the
     /// poll, so a test of waits that should be woken checks that none of them came this way.
@@ -2658,15 +2737,16 @@ struct Parking {
     /// Whether it's a connection's wait on its client, which, and the client's address
     /// (`PARKS_IDLE`).
     idle: Option<(Idle, Option<std::net::IpAddr>)>,
-    /// Whether it is a write holding room for its answer past every server's (`ANSWERS_OVER`).
-    answers_over: bool,
+    /// How many bytes past `MOST_ANSWERS_HELD` every server's answers hold, for a write holding
+    /// room for its own (`ANSWERS_OVER`).
+    answers_over: usize,
 }
 
 /// Says what the wait this task is about to park in waits for, when it gives up, and, for a stuck
 /// one, its note: what every park does just before it parks.
 fn parking(interest: Interest, deadline: Option<Instant>, stuck: Option<super::deadlock::Note>) {
     let idle = PARKS_IDLE.replace(None);
-    let answers_over = ANSWERS_OVER.replace(false);
+    let answers_over = ANSWERS_OVER.replace(0);
     PARKING.set(Some(Parking { interest, deadline, stuck, idle, answers_over }));
 }
 

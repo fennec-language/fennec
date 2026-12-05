@@ -3117,9 +3117,9 @@ impl Emit<'_, '_, '_> {
                 self.lists_in_order(op, item, (&a, &b), span)?
             }
             Kind::Enum(id) if matches!(op, BinOp::Eq | BinOp::NotEq) => self.same_enums(op, id, (&a, &b))?,
-            Kind::Struct(id) => self.compare_structs(op, id, (&a, &b))?,
+            Kind::Struct(id) => self.compare_structs(op, id, (&a, &b), span)?,
             Kind::Boxed(id) if matches!(op, BinOp::Lt | BinOp::LtEq | BinOp::Gt | BinOp::GtEq) => {
-                self.compare_boxed(op, id, (&a, &b))?
+                self.compare_boxed(op, id, (&a, &b), span)?
             }
             other => {
                 return Err(format!("it uses an operator on {other}, which the compiler can't build yet"));

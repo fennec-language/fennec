@@ -1544,13 +1544,15 @@ back = json.loads[World](text)?
 ```
 
 - JSON, TOML and `std.pack` save any type whose fields can all be saved, through one `serialize` and `deserialize`. <!-- claim: json-toml-std-pack-save -->
+  A tuple saves as an array of its items. <!-- claim: tuple-saves-as-array-items -->
+  Not built yet: a tuple of one item, or one holding a union, which are compile errors. <!-- claim: not-built-yet-tuple-one -->
 - TOML has no None, so a field that's `None` is written by leaving its key out, which `toml.loads` reads back as `None`; a `None` in a list, a dict's value or a tuple is a compile error. <!-- claim: toml-no-none-field-none -->
   An enum's case is written as its name, or as a table of its fields under its name, as JSON writes it. <!-- claim: enum-case-written-as-name -->
 - An `f32` is saved as the `f32` it is: JSON writes its own shortest text and reads text straight to the nearest `f32`, rounded once, and `std.pack` writes its 4 bytes. <!-- claim: f32-saved-as-f32-json -->
   Each `f32` NaN packs as the one quiet NaN, as a float's does. <!-- claim: each-f32-nan-packs-as -->
   A `float` field loads an `f32` saved before, exactly, and an `f32` field doesn't load a `float`, which it would round. <!-- claim: float-field-loads-f32-saved -->
   TOML reads its numbers as floats, so an `f32` there is its float rounded. <!-- claim: toml-reads-numbers-as-floats -->
-  The other sized numbers aren't saved yet. <!-- claim: other-sized-numbers-arent-saved -->
+  A sized integer saves as the number it is, as said with the sized numbers. <!-- claim: sized-integer-saves-as-number-2 -->
 - A generic function writes a `T: Serializable` and reads a `T: Deserializable`, as `def answer[T: Serializable](status: int, value: T) -> str: return json.dumps(value)`. <!-- claim: generic-function-writes-t-serializable -->
   Each call's own type is checked against the format where the call is: `answer(200, value=set[int]())` is refused there, as JSON can't hold a set, and so is a call that hands its own type parameter on to one. <!-- claim: each-call-own-type-checked -->
 - A `Table` saves as a list of its items in order, and an `Id` as where its item is in that list. <!-- claim: table-saves-as-list-items -->

@@ -234,16 +234,26 @@ fn replaceable(target: &Path) -> bool {
 /// `fs.write_text` and `fs.write_bytes`: the whole file is written beside the old one, put on the
 /// disk, and takes the old one's place at once, as `fs.create`'s does, so neither a reader nor a
 /// crash ever finds half of it. A device or a pipe, which has no place to take, is written where it
-/// is. A file in a folder the program can't add a file to fails with `PermissionDenied`, even
-/// where the file itself could be written: written where it is, a full disk would leave half of it.
+/// is, and a folder fails as one. A file in a folder the program can't add a file to fails with
+/// `PermissionDenied`, even where the file itself could be written: written where it is, a full
+/// disk would leave half of it.
 fn write_whole(path: &str, data: &[u8], durable: bool) -> std::io::Result<()> {
     let target = through_links(Path::new(path))?;
     if !replaceable(&target) {
+        if target.is_dir() {
+            return Err(folder_written());
+        }
         return faults::write_all(&mut std::fs::File::create(&target)?, data);
     }
     left::clear(folder_of(&target));
     let (file, temporary) = new_beside(&target)?;
     put_whole(file, &Written::Path { temporary, target }, data, durable)
+}
+
+/// A folder written as a file, said as one on every system: Unix says it's a folder, where Windows
+/// says it isn't allowed, which would read as a folder the program may not write in.
+fn folder_written() -> std::io::Error {
+    std::io::ErrorKind::IsADirectory.into()
 }
 
 /// What `write_text` and `write_bytes` are given: the path, what's written, and whether to wait
@@ -1286,6 +1296,9 @@ fn write_whole_beneath(
 ) -> std::io::Result<()> {
     let place = written_at(folder, at)?;
     if !place.replaceable() {
+        if place.found.as_ref().is_some_and(cap_std::fs::Metadata::is_dir) {
+            return Err(folder_written());
+        }
         return faults::write_all(&mut place.here.create(&place.name)?, data);
     }
     left::clear_beneath(&place.here, root.join(folder_of(&place.target)));
@@ -1799,6 +1812,24 @@ mod tests {
             assert_eq!((fail.case, fail.reason.as_str()), (case, reason));
         }
         assert_eq!(Fail::from("words".to_owned()).case, "Other");
+    }
+
+    /// A folder written as a file is said as one on every system, as a test's fake `Fs` says it,
+    /// though Windows says it isn't allowed: `PermissionDenied` would read as a folder the program
+    /// may not write in.
+    #[test]
+    fn a_folder_written_as_a_file_is_said_as_one() -> std::io::Result<()> {
+        let temp = fennec_temp::Temp::folder("folder-written")?;
+        let folder = Value::str(&temp.path().to_string_lossy());
+        for (method, data) in
+            [("write_text", Value::str("x")), ("write_bytes", Value::Bytes(Rc::from(&b"x"[..])))]
+        {
+            let reason =
+                Value::str(&format!("\"{}\": it's a folder, not a file", temp.path().to_string_lossy()));
+            let said = format!("Err(IoError.Other(reason={}))", crate::format::repr(&reason));
+            assert_eq!(shown(method, &[folder.clone(), data]), said, "{method}");
+        }
+        Ok(())
     }
 
     /// The names in `folder`, in order.

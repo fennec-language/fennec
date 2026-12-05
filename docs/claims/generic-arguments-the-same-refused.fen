@@ -1,0 +1,21 @@
+# A generic type's arguments are the same on both sides wherever one goes: a `shared list[int]`
+# can't go where a `shared list[int?]` does, nor a struct's own type arguments, a `Pool[int]`
+# where a `Pool[int?]` goes.
+struct Pool[T]:
+    items: list[T]
+
+def fill(items: shared list[int?]):
+    lock items as ref inner:
+        inner.append(None)
+
+def size(pool: shared Pool[int?]) -> int:
+    lock pool as current:
+        return len(current.items)
+
+def main(stdout: Stdout):
+    shared numbers = [1, 2]
+    fill(numbers)
+    # error: `items` should be a shared list[int?], but this is a shared list[int]
+    shared pool = Pool[int](items=[1])
+    stdout.print(size(pool))
+    # error: `pool` should be a shared Pool[int?], but this is a shared Pool[int]

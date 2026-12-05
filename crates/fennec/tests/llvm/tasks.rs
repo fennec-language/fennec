@@ -2169,6 +2169,78 @@ fn what_main_printed_comes_out_before_a_block_end_waits_for_its_task() -> std::i
     std::fs::remove_dir_all(&dir)
 }
 
+/// A stop cuts a task's read of standard input short, as `docs/language.md` says it cuts every
+/// wait the task is in. The read waited on a blocking thread, which a stop couldn't cut, so the
+/// stopped task's block waited until input came or ended (reviewer round 3, 2026-12-04). The task
+/// reads a line in a block whose end gives it 200 ms, with standard input held open and silent:
+/// the block ends at its stop. Built for a heap audit and run under it, on 1, 4 and 16 threads: it
+/// ends with nothing live and nothing said.
+#[cfg(unix)]
+#[test]
+fn a_stop_cuts_a_tasks_read_of_standard_input_short() -> std::io::Result<()> {
+    use std::io::Read as _;
+    if !ready() || !crate::executables::audited_runtimes_built() {
+        return Ok(());
+    }
+    let dir = folder("stdin-read-cut-short")?;
+    let program = dir.join("listens.fen");
+    std::fs::write(&program, include_str!("../fixtures/stdin_read_cut_short_by_a_stop.fen"))?;
+    let executable = dir.join("listens");
+    let built = crate::executables::fennec_command()
+        .args(["build"])
+        .arg(&program)
+        .arg("-o")
+        .arg(&executable)
+        .env("FENNEC_HOME", &dir)
+        .env("FENNEC_AUDIT", "1")
+        .env("FENNEC_NO_DAEMON", "1")
+        .env_remove("FENNEC_THREADS_RUNTIME")
+        .output_before(FENNEC_DEADLINE)?;
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+    for threads in ["1", "4", "16"] {
+        let mut command = Command::new(&executable);
+        command
+            .env("FENNEC_AUDIT", "1")
+            .env("FENNEC_COUNTS", "1")
+            .env("FENNEC_THREADS", threads)
+            .env_remove("FENNEC_AUDIT_SELFTEST")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped());
+        let mut listening = Running(command.spawn()?);
+        // Held open and silent until the program ends, or for 20 seconds, when it's closed so a
+        // program still waiting for input ends rather than hanging the test.
+        let silent = listening.0.stdin.take().ok_or(std::io::ErrorKind::BrokenPipe)?;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        let mut silent = Some(silent);
+        let ended = loop {
+            if let Some(status) = listening.0.try_wait()? {
+                break status;
+            }
+            if std::time::Instant::now() >= deadline {
+                silent = None;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        };
+        drop(silent);
+        let (mut printed, mut said) = (String::new(), String::new());
+        if let Some(mut out) = listening.0.stdout.take() {
+            out.read_to_string(&mut printed)?;
+        }
+        if let Some(mut errors) = listening.0.stderr.take() {
+            errors.read_to_string(&mut said)?;
+        }
+        assert_eq!(ended.code(), Some(0), "on {threads} threads: {printed}{said}");
+        assert_eq!(
+            printed, "in the block\nthe block ended within two seconds: True\n",
+            "on {threads} threads"
+        );
+        assert!(said.contains(" live 0"), "on {threads} threads: {said}");
+        assert!(!said.contains("heap audit"), "on {threads} threads: {said}");
+    }
+    std::fs::remove_dir_all(&dir)
+}
+
 /// A channel to `.Every` gives every listener every message. One that falls behind fails loudly
 /// unless it asked for `.DropOldest`, when it goes on from the oldest message kept.
 #[test]

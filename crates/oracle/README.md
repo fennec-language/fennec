@@ -302,6 +302,15 @@ tables, SQLite's random and time functions, and a database through a narrowed `F
   budget of steps, items and nesting, and one that goes past it is unsupported too, as `ran too
   long`.
 
+## The language page's claims
+
+Every sentence of `docs/language.md` is a claim, with an id, and `docs/claims.txt` says what
+shows each (#2885). A claim shown by `runs` names programs held to an output written from the
+sentence, never pinned from a run: as compiled in `crates/fennec/tests/cli.rs`, and here in
+`tests/claims.rs`. So a bug the compiler and the oracle share shows too, and a claim program the
+oracle doesn't model fails here rather than going unseen. Green says nothing is uncovered, not
+that everything is shown: whether a program shows its sentence is a person's reading.
+
 ## Using it
 
 ```text

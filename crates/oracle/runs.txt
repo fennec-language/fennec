@@ -137,6 +137,7 @@ projects/embedded_folder
 projects/notes_api
 projects/packages
 projects/shadowing
+ref_places.fen
 robot.fen
 secrets.fen
 self_in_a_type.fen

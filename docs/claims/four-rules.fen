@@ -1,0 +1,23 @@
+# A name holds its own value, `mut` lets a name change, a change to something in a list is
+# written to it there, and `ref` lets a loop, a function or a local name change yours.
+struct Unit:
+    name: str
+    health: int
+
+def heal_all(ref units: list[Unit]):
+    for ref unit in units:
+        unit.health += 10
+
+def main(stdout: Stdout):
+    mut units = [Unit(name="Ana", health=50), Unit(name="Bo", health=70)]
+    target = units[1]
+    mut copied = units
+    copied[0].health = 1
+    units[0].health -= 10
+    heal_all(ref units)
+    ref first = units[0]
+    first.health += 5
+    mut count = 1
+    count += 1
+    stdout.print(units)
+    stdout.print(target.health, copied[0].health, count)

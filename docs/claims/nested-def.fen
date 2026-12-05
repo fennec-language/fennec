@@ -1,0 +1,19 @@
+# A nested `def` holds its own copy of each name around it that it reads, as the name is where the
+# function is written. One written in a loop is written again on each turn, with what the names
+# hold then, and one handed on holds what it read.
+def adder(step: int) -> (int) -> int:
+    def added(number: int) -> int:
+        return number + step
+    return added
+
+def main(stdout: Stdout):
+    base = 10
+    def shown(number: int) -> int:
+        return number + base
+    mut made = list[(int) -> int]()
+    for turn in [1, 2]:
+        def scaled(number: int) -> int:
+            return number * turn
+        made.append(scaled)
+    add_five = adder(5)
+    stdout.print(shown(1), made[0](10), made[1](10), add_five(1))

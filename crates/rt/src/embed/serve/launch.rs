@@ -64,8 +64,8 @@ struct Launched {
     replay: Option<Arc<str>>,
     /// Where in the source it was launched, which its crash names (#3001).
     site: Span,
-    /// Its inbox's channel, or 0: nothing reads it once the task has crashed or failed, so it's
-    /// closed then, and a send to it fails with `Closed` at once rather than waiting for room.
+    /// Its inbox's channel, or 0: nothing reads it once the task has ended, however it ended, so
+    /// it's closed then, and a send to it fails with `Closed` at once rather than waiting for room.
     inbox: i64,
 }
 
@@ -271,9 +271,10 @@ fn run(launched: &Launched, body: TaskBody, copy: Option<(u64, Box<crate::embed:
         _ => CRASHED,
     };
     let how = if how == CRASHED { crashed(launched) } else { how };
-    // Nothing reads its inbox now: the tasks it launched ended before it. A send to it fails with
-    // `Closed` from here, before its launcher hears of the end below, rather than wait for room.
-    if (how == CRASHED || how == FAILED) && launched.inbox != 0 {
+    // Nothing reads its inbox now, however it ended: the tasks it launched ended before it. A send
+    // to it fails with `Closed` from here, before its launcher hears of the end below, rather than
+    // wait for room.
+    if launched.inbox != 0 {
         super::super::channels::channel_close(launched.inbox);
     }
     // Its launcher may be waiting on it, in a channel, inside the block that launched it. Once one

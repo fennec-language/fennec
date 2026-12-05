@@ -927,9 +927,9 @@ with postgres.connect(net, entropy, "postgres://app@db.internal/shop?pool_size=2
   A crash ends only its own task. <!-- claim: crash-ends-only-own-task -->
   Its report goes to standard error as it happens: the first line is `error: a task crashed: ...`, and the last says where the task was launched, or that it was serving a connection, since the program goes on. <!-- claim: report-goes-standard-error-as -->
   The HTTP server answers that request with a 500. <!-- claim: http-server-answers-request-with -->
-- A task that fails or crashes closes its inbox at once, since nothing reads it after, so a send to it fails with `Closed`. <!-- claim: task-fails-crashes-closes-inbox -->
-  A task's inbox is its own: it closes when the task fails or crashes, whoever else holds it. <!-- claim: task-inbox-own-closes-when -->
-  It ends its block's waits as a closed channel does, once none of the block's other tasks is still at work: each has ended, or is asleep or waiting on a channel, and so are any tasks of its own. <!-- claim: ends-block-waits-as-closed -->
+- A task's inbox closes when the task ends, however it ends, since nothing reads it after, so a send to it fails with `Closed`. <!-- claim: task-fails-crashes-closes-inbox -->
+  The inbox is the task's own: it closes then, whoever else holds it. <!-- claim: task-inbox-own-closes-when -->
+  A task that fails or crashes ends its block's waits as a closed channel does, once none of the block's other tasks is still at work: each has ended, or is asleep or waiting on a channel, and so are any tasks of its own. <!-- claim: ends-block-waits-as-closed -->
   A task that's computing, or waiting on something outside the program, keeps them open: for as long as it works, or, launched with `stop_after`, for at most that long after the crash. <!-- claim: task-computing-waiting-something-outside -->
   A `receive` then gives `None` and a `send` fails with `Closed`, so the block reaches its end, and the failure or crash comes out there. <!-- claim: receive-then-gives-none-send -->
 - **A crash inside `lock x as ref s:` rolls back.** <!-- claim: crash-inside-lock-x-as -->

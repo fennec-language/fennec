@@ -311,7 +311,7 @@ task-failure-comes-out-where | none yet
 crash-ends-only-own-task | none yet
 report-goes-standard-error-as | none yet
 http-server-answers-request-with | none yet
-task-fails-crashes-closes-inbox | runs | crates/fennec/tests/parallel.rs::a_crash_ends_only_its_own_task_and_its_block_hears_the_rest
+task-fails-crashes-closes-inbox | runs | crates/fennec/tests/parallel.rs::a_crash_ends_only_its_own_task_and_its_block_hears_the_rest crates/fennec/tests/parallel.rs::a_task_s_inbox_closes_when_it_returns
 task-inbox-own-closes-when | none yet
 ends-block-waits-as-closed | runs | crates/fennec/tests/parallel.rs::a_crash_ends_only_its_own_task_and_its_block_hears_the_rest
 task-computing-waiting-something-outside | runs | crates/fennec/tests/parallel.rs::a_crash_ends_only_its_own_task_and_its_block_hears_the_rest crates/fennec/tests/parallel.rs::a_task_with_stop_after_keeps_a_crashed_block_s_waits_open_for_at_most_that_long

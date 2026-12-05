@@ -1363,6 +1363,35 @@ def main(stdout: Stdout):
     )
 }
 
+/// A tuple read as the narrower tuple the checker knows it holds, as a name declared
+/// `(int, Shape)` and given `(5, Circle(...))`, read as `(int, Circle)`: each item that's a union
+/// read as the member it holds, in a tuple inside one too. It checked and didn't build: "it reads
+/// Circle | Square as Circle".
+#[test]
+fn a_tuple_is_read_as_the_narrower_tuple_it_holds() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    prints_in_both_builds(
+        "tuples_narrowed",
+        r#"struct Circle:
+    radius: float
+
+struct Square:
+    side: float
+
+type Shape = Circle | Square
+
+def main(stdout: Stdout):
+    pair: (int, Shape) = (5, Circle(radius=1.0))
+    stdout.print(pair, pair[1].radius)
+    nested: (int, (str, Shape)) = (1, ("a", Square(side=2.0)))
+    stdout.print(nested, nested[1][1].side)
+"#,
+        "(5, Circle(radius=1.0)) 1.0\n(1, (\"a\", Square(side=2.0))) 2.0\n",
+    )
+}
+
 /// `items()` and `values()` gone through in order, with slots empty, at the start and the end,
 /// and everything an item can be, which the loop walks with no list made.
 const WALKING_A_MAP: &str = r#"from std.collections import Table

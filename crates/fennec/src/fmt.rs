@@ -32,17 +32,25 @@ pub(crate) fn fmt(args: &[&str]) -> ExitCode {
         println!("no .fen files to format in {}", paths.join(", "));
         return ExitCode::SUCCESS;
     }
-    let mut unformatted = 0;
+    let (mut unformatted, mut skipped) = (0, 0);
     let mut failed = false;
     for file in &files {
         match format_file(file, check) {
-            Ok(changed) => unformatted += usize::from(changed),
+            Ok(Done::Kept) => {}
+            Ok(Done::Changed) => unformatted += 1,
+            Ok(Done::Skipped) => skipped += 1,
             Err(()) => failed = true,
         }
     }
     // One line when all is well, so a run that changed nothing doesn't look like one that didn't run.
+    // A file that doesn't parse is counted apart: it was neither formatted nor found formatted.
     let files_said = if files.len() == 1 { "1 file".to_owned() } else { format!("{} files", files.len()) };
-    if !failed && !check {
+    let formatted = files.len() - skipped;
+    if !failed && skipped > 0 && !check {
+        println!("{files_said}: {formatted} formatted, {unformatted} changed, {skipped} skipped");
+    } else if !failed && skipped > 0 {
+        println!("{files_said}: {} formatted, {skipped} skipped", formatted - unformatted);
+    } else if !failed && !check {
         println!("{files_said} formatted, {unformatted} changed");
     } else if !failed && unformatted == 0 {
         println!("{files_said}, all formatted");
@@ -52,7 +60,23 @@ pub(crate) fn fmt(args: &[&str]) -> ExitCode {
         eprintln!("{unformatted} {files} formatted; run `fennec fmt` to format {them}");
         failed = true;
     }
+    // `--check` can't vouch for a file it couldn't read as code.
+    if check && skipped > 0 {
+        let files = if skipped == 1 { "file doesn't" } else { "files don't" };
+        eprintln!("{skipped} {files} parse, so formatting can't be checked; `fennec check` says why");
+        failed = true;
+    }
     if failed { ExitCode::FAILURE } else { ExitCode::SUCCESS }
+}
+
+/// What became of one file.
+enum Done {
+    /// It was formatted already.
+    Kept,
+    /// It wasn't: it's rewritten, or with `--check`, listed.
+    Changed,
+    /// It doesn't parse, so it's left as it is.
+    Skipped,
 }
 
 /// The kit `dir` is in: the nearest folder at or above it with a `kit.toml`, reached only through
@@ -90,9 +114,9 @@ pub(crate) fn collect(path: &Path, named: bool, files: &mut Vec<PathBuf>) -> std
     Ok(())
 }
 
-/// Formats one file. Returns whether it wasn't formatted already; with `check`, it's only
+/// Formats one file, saying what became of it; with `check`, one that isn't formatted is only
 /// listed, not rewritten. A file with a syntax error is skipped with a note.
-fn format_file(path: &Path, check: bool) -> Result<bool, ()> {
+fn format_file(path: &Path, check: bool) -> Result<Done, ()> {
     let shown = path.strip_prefix(".").unwrap_or(path).display();
     let source = std::fs::read_to_string(path)
         .map_err(|err| eprintln!("error: couldn't read {shown}: {}", fennec_kit::io_said(&err)))?;
@@ -100,8 +124,11 @@ fn format_file(path: &Path, check: bool) -> Result<bool, ()> {
         Ok(formatted) => formatted,
         Err(fennec_fmt::Error::Syntax(diagnostic)) => {
             let (line, column) = position(&source, diagnostic.span.start);
-            eprintln!("skipped {shown}: it doesn't parse ({line}:{column}: {})", diagnostic.message);
-            return Ok(false);
+            eprintln!(
+                "skipped {shown}: it doesn't parse ({line}:{column}: {}); `fennec check` says more",
+                diagnostic.message
+            );
+            return Ok(Done::Skipped);
         }
         Err(fennec_fmt::Error::WouldChange(what)) => {
             eprintln!("error: formatting {shown} would change its {what}, so it was left alone");
@@ -110,16 +137,32 @@ fn format_file(path: &Path, check: bool) -> Result<bool, ()> {
         }
     };
     if formatted == source {
-        return Ok(false);
+        return Ok(Done::Kept);
     }
     if check {
         println!("{shown}");
         print!("{}", first_change(&source, &formatted));
     } else {
-        std::fs::write(path, formatted).map_err(|err| eprintln!("error: couldn't write {shown}: {err}"))?;
+        write_over(path, &formatted).map_err(|err| eprintln!("error: couldn't write {shown}: {err}"))?;
         println!("formatted {shown}");
     }
-    Ok(true)
+    Ok(Done::Changed)
+}
+
+/// Writes `text` over the file at `path`: written beside it first, then renamed into its place,
+/// as std's `fs.write_text` does, so a full disk or a kill partway leaves the file as it was, never
+/// cut short. It keeps the file's permissions. What's beside it starts with `.`, which no walk of
+/// a folder formats.
+fn write_over(path: &Path, text: &str) -> std::io::Result<()> {
+    let name = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+    let beside = path.with_file_name(format!(".{name}.fmt-{}", std::process::id()));
+    let written = std::fs::write(&beside, text)
+        .and_then(|()| std::fs::set_permissions(&beside, std::fs::metadata(path)?.permissions()))
+        .and_then(|()| std::fs::rename(&beside, path));
+    if written.is_err() {
+        let _ = std::fs::remove_file(&beside);
+    }
+    written
 }
 
 /// The most lines of each side of a change `--check` shows, so a file that's one change from top

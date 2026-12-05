@@ -6,4 +6,3 @@
 #
 # A test is named as `cargo test` names it; a program, as the examples step does, by its
 # path. Whoever fixes one takes its line out in the same change. Empty when main is green.
-docs/claims/set-copied-where-it-goes.fen | #3111

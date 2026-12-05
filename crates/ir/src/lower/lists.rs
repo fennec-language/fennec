@@ -408,11 +408,6 @@ impl Lowering<'_> {
         self.holds(held, seen, &|_, ty| ty.to_string().starts_with("Secret["))
     }
 
-    /// Whether a value of this type is a `shared` value or has one in it.
-    pub(super) fn holds_shared(&self, held: &Type) -> bool {
-        self.holds(held, &mut Vec::new(), &|lowering, ty| lowering.context.is_handle(ty))
-    }
-
     /// Whether a value of this type is one `wanted` picks, or has one in it, however deep. `seen`
     /// are the types looked at.
     fn holds(&self, held: &Type, seen: &mut Vec<Type>, wanted: &dyn Fn(&Self, &Type) -> bool) -> bool {

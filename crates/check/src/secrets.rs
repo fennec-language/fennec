@@ -25,7 +25,30 @@ impl FnCx<'_> {
             return;
         }
         self.not_a_secret(ty, how, at);
+        self.no_function_shown(ty, how, at);
         let _ = self.shown_in_lock(ty, how, at);
+    }
+
+    /// A function has no text, as the `Format` bound says, so one isn't shown: alone, as an
+    /// optional, or as what a union might hold.
+    pub(crate) fn no_function_shown(&mut self, ty: &Type, how: &str, at: Span) {
+        let ty = self.checker.settled(ty);
+        let function = |ty: &Type| matches!(ty, Type::Function(_) | Type::Arrow(..));
+        let (message, help) = match &ty {
+            Type::Optional(inner) if function(&self.checker.settled(inner)) => (
+                format!("{how} would show a function, which has no text"),
+                "check it isn't None, call it, and show what it gives",
+            ),
+            Type::Union(members) if members.iter().any(function) => (
+                format!("{how} would show a function when `{ty}` holds one, and a function has no text"),
+                "check what it holds with `is` first, and show it only when it isn't the function",
+            ),
+            ty if function(ty) => {
+                (format!("{how} would show a function, which has no text"), "call it, and show what it gives")
+            }
+            _ => return,
+        };
+        self.error(Diagnostic::new(message, at).with_help(help));
     }
 
     pub(crate) fn not_a_secret(&mut self, ty: &Type, how: &str, at: Span) {

@@ -2817,6 +2817,47 @@ def main(stdout: Stdout) fails Nope:
     )
 }
 
+/// A union's method called on what's neither a name nor a field, as `shapes[1].area()` or
+/// `pick(True).area()`, works it out once and runs the method of the member it holds. Native
+/// code refused it, as each member's branch read it again.
+#[test]
+fn a_unions_method_runs_on_a_union_read_from_a_list_or_a_call() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    prints_in_both_builds(
+        "union_method_read_once",
+        r"struct Circle:
+    radius: float
+
+    def area(self) -> float:
+        return 3.0 * self.radius * self.radius
+
+struct Square:
+    side: float
+
+    def area(self) -> float:
+        return self.side * self.side
+
+type Shape = Circle | Square
+
+def pick(round: bool) -> Shape:
+    if round:
+        return Circle(radius=1.0)
+    return Square(side=2.0)
+
+def main(stdout: Stdout):
+    shapes: list[Shape] = [Circle(radius=1.0), Square(side=2.0)]
+    stdout.print(shapes[1].area(), shapes[0].area(), pick(True).area(), pick(False).area())
+    mut total = 0.0
+    for at in range(2):
+        total += shapes[at].area()
+    stdout.print(total)
+",
+        "4.0 3.0 3.0 4.0\n7.0\n",
+    )
+}
+
 /// A `with` source called on a name holding a union runs the source of the member it holds,
 /// natively: on two members and on three, twice in one function, and on a name given a union
 /// from a field.

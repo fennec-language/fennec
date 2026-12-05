@@ -3325,6 +3325,43 @@ fn strips_match_what_was_pinned() -> std::io::Result<()> {
     )
 }
 
+/// `strip`, `lstrip` and `rstrip` given characters take any of them off, as Python's do: none
+/// given takes nothing off, and a string with nothing to take off, inline or in a block, and
+/// characters given in a block or past ASCII, all say what Python says.
+#[test]
+fn strips_of_given_characters_say_what_python_says() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    prints_in_both_builds(
+        "strip_characters",
+        r#"def main(stdout: Stdout):
+    letters = "abcdefghijklmnopqrstuvwxyz "
+    texts = ["..hi!", "xxhixx", "hi", "", "...", "  pad  ", "ñandú¡¡", "abcba", "a long line of text that sits in a block!!!"]
+    for text in texts:
+        ends = text.strip(".!")
+        front = text.lstrip("x.")
+        back = text.rstrip("!¡")
+        kept = text.strip("")
+        either = text.strip("ab")
+        words = text.strip(letters)
+        stdout.print(f"[{ends}] [{front}] [{back}] [{kept}] [{either}] [{words}]")
+    long = "-=" * 40 + "middle" + "=-" * 40
+    stdout.print(long.strip("=-"), long.lstrip("-=")[:8], len(long.rstrip("=-")))
+"#,
+        "[hi] [hi!] [..hi] [..hi!] [..hi!] [..hi!]\n\
+         [xxhixx] [hixx] [xxhixx] [xxhixx] [xxhixx] []\n\
+         [hi] [hi] [hi] [hi] [hi] []\n\
+         [] [] [] [] [] []\n\
+         [] [] [...] [...] [...] [...]\n\
+         [  pad  ] [  pad  ] [  pad  ] [  pad  ] [  pad  ] []\n\
+         [ñandú¡¡] [ñandú¡¡] [ñandú] [ñandú¡¡] [ñandú¡¡] [ñandú¡¡]\n\
+         [abcba] [abcba] [abcba] [abcba] [c] []\n\
+         [a long line of text that sits in a block] [a long line of text that sits in a block!!!] [a long line of text that sits in a block] [a long line of text that sits in a block!!!] [ long line of text that sits in a block!!!] [!!!]\n\
+         middle middle=- 86\n",
+    )
+}
+
 /// `split` hands the runtime its text and separator as their headers: each inline or in a
 /// block, with none, and with an empty one, which fails as the method says.
 #[test]

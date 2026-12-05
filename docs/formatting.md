@@ -103,6 +103,7 @@ check fails, the file is left alone and the command reports a bug.
 - With no paths, it formats the whole kit around the current folder: the nearest folder at or
   above it with a `kit.toml`. Outside a kit, it formats the current folder.
 - `fennec fmt --check [paths]` lists the files that aren't formatted and fails if there are
-  any. CI runs `fennec fmt --check examples crates/syntax/src/stdlib`.
+  any. CI runs it on every `.fen` file in the repository, the test fixtures included, but
+  those `.github/fmt-unchecked.txt` lists with why: the ones that don't parse on purpose.
 - A file that doesn't parse is skipped with a note, and doesn't fail the command: the compiler
   reports syntax errors.

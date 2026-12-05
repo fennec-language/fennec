@@ -888,6 +888,28 @@ fn a_with_source_lends_once_to_a_with_block() {
     );
 }
 
+/// A source called outside a `with` is said to be once, with the `with` written out: its call as
+/// it's named, and the name a plain `=` was giving it. What it lends is taken to be there, so a
+/// method of that says nothing more, and one it hasn't got is said of the lent type, not of a
+/// `with`.
+#[test]
+fn a_source_called_outside_a_with_is_said_once_with_the_with_written_out() {
+    let source = "error Oops:\n    why: str\n\nstruct Conn:\n    open = True\n\n    \
+                  def write(self, text: str) -> int:\n        return len(text)\n\n\
+                  def connect(host: str) -> with Conn fails Oops:\n    lend Conn()\n\n";
+    let program = format!(
+        "{source}def main(stdout: Stdout) fails Oops:\n    conn = connect('here')?\n    stdout.print(conn.write('hi'))\n"
+    );
+    let said = "this lends a Conn for a block, so it's used in a `with` @ connect(\"here\")?";
+    assert_eq!(problems(&program), [said]);
+    assert_eq!(helps(&program), ["write `with connect(...)? as conn:`, and use `conn` inside the block"]);
+    let missing = program.replace("conn.write('hi')", "conn.frobnicate()");
+    assert_eq!(problems(&missing), [said, "`Conn` has no method `frobnicate` @ conn.frobnicate()"]);
+    // Not given a name, as an argument, it's shown under one to choose.
+    let passed = program.replace("conn = connect('here')?", "stdout.print(connect('here')?.open)");
+    assert_eq!(helps(&passed)[0], "write `with connect(...)? as name:`, and use `name` inside the block");
+}
+
 /// Every way through a source that doesn't fail reaches its `lend`, since its caller's block runs
 /// there: a source that could finish without lending would skip the block with nothing said, as
 /// `maybe` once did with `flag` false, printing what came after its caller's `with`. A way that

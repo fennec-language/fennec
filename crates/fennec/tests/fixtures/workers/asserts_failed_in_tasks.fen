@@ -11,13 +11,11 @@ error Missing:
     what: str
 
 def found(name: str) -> str fails Missing:
-    if name == "":
-        fail Missing(what="a name long enough for a block of its own")
+    if name == "": fail Missing(what="a name long enough for a block of its own")
     return name
 
 def looked(at: int) -> str?:
-    if at > 4:
-        return None
+    if at > 4: return None
     return f"looked at {at}, a text long enough for a block of its own"
 
 def compared(which: int, shelf: shared Shelf):

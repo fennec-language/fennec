@@ -89,9 +89,9 @@ fn a_ref_reaches_its_place_though_a_loop_names_something_the_same() {
 }
 
 /// A nested `def` copies the names it reads when it's written, as an arrow function does, so it
-/// runs after its call is over, kept past its loop's turn, calling itself, and in a method with
-/// `self` and a type parameter (Fable's oracle audit, finding 7). A change to a name it reads
-/// after it's written is refused in check, since #2877.
+/// runs after its call is over, kept past its loop's turn, held in a list and called from there,
+/// calling itself, and in a method with `self` and a type parameter (Fable's oracle audit,
+/// finding 7). A change to a name it reads after it's written is refused in check, since #2877.
 #[test]
 fn a_nested_def_reads_the_names_around_it_as_they_were_when_written() {
     prints(
@@ -124,9 +124,15 @@ fn a_nested_def_reads_the_names_around_it_as_they_were_when_written() {
                     return n + turn * 10
                 last = shown
             stdout.print(last(1))
+            mut made = list[(int) -> int]()
+            for turn in [1, 2]:
+                def scaled(n: int) -> int:
+                    return n * turn
+                made.append(scaled)
+            stdout.print(made[0](10), made[1](10))
             stdout.print(countdown(3), Box[str](item='x').doubled())
         ",
-        "7\n21\n[3, 2, 1, 0] [\"x\", \"x\"]\n",
+        "7\n21\n10 20\n[3, 2, 1, 0] [\"x\", \"x\"]\n",
     );
 }
 
@@ -3265,6 +3271,9 @@ fn a_table_gives_each_item_an_id_that_finds_it_or_nothing() {
             units[unit_id].health += 5
             for ref unit in units:
                 unit.health *= 2
+            for found, ref unit in units.items():
+                if found == unit_id:
+                    unit.health += 1
             stdout.print(units, units.update(unit_id, Unit(health=9)), units[unit_id].health)
             _ = units.remove(unit_id)
             stdout.print(units[unit_id])
@@ -3273,7 +3282,7 @@ fn a_table_gives_each_item_an_id_that_finds_it_or_nothing() {
         printed,
         "Table([\"d\", \"b\", \"e\"]) 3 Id(0) Id(2) False False None\n\
          False [(Id(0), \"d\"), (Id(1), \"b\"), (Id(2), \"e\")]\n\
-         Table([Unit(health=12)]) True 9\n"
+         Table([Unit(health=13)]) True 9\n"
     );
     let Ended::Stopped(said) = ended else { panic!("it ended {ended:?}") };
     assert!(

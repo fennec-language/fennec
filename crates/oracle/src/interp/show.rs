@@ -7,7 +7,7 @@ use std::fmt::Write as _;
 use super::calls::{ArgVal, Receiver};
 use super::{Binding, Interp, Place, Run, unsupported};
 use crate::text;
-use crate::value::{Cell, Func, Held, Instance, Value};
+use crate::value::{Cap, Cell, Func, Held, Instance, Reach, Value};
 
 /// Why a `Buffer`'s room, beyond what's promised of it, is refused.
 pub(crate) const ROOM_UNPROMISED: &str = "a Buffer's exact room, which `docs/language.md` promises only to be at least what it holds, and n more right after `reserve(n)`";
@@ -491,9 +491,10 @@ fn held_now(cell: &Cell) -> Option<Value> {
 pub(crate) fn plain_equal(left: &Value, right: &Value) -> Run<bool> {
     let _deeper = super::deeper()?;
     Ok(match (left, right) {
+        (Value::Unit, Value::Unit) | (Value::None, Value::None) => true,
         // `==` on a capability is refused before a program runs, so two meet only in what holds
-        // them, which compares by what else it holds, as compiled code does. One isn't None.
-        (Value::Unit, Value::Unit) | (Value::None, Value::None) | (Value::Cap(_), Value::Cap(_)) => true,
+        // them. One isn't None.
+        (Value::Cap(a), Value::Cap(b)) => capabilities_equal(a, b)?,
         (Value::Some(a), Value::Some(b)) => plain_equal(a, b)?,
         (Value::Bool(a), Value::Bool(b)) => a == b,
         (Value::Int(a), Value::Int(b)) => a == b,
@@ -573,4 +574,28 @@ pub(crate) fn plain_equal(left: &Value, right: &Value) -> Run<bool> {
         }
         _ => false,
     })
+}
+
+/// Two capabilities met inside what holds them. Compiled code compares their kind, as a union's
+/// tag, and then which one each is. There's one of each kind with nothing in it, as `Stdout` or
+/// `Clock`, and one whole `Fs`, so those compare by kind, and a whole `Fs` is never a narrowed
+/// one. Each `Fs` that `only` or `read_only` gives is one of its own, which the oracle can't tell
+/// from another reaching the same, so two of those aren't guessed at, nor are the arguments, the
+/// network or a serializer.
+fn capabilities_equal(left: &Cap, right: &Cap) -> Run<bool> {
+    let whole = |reach: &Reach| reach.folders.is_none() && !reach.read_only;
+    match (left, right) {
+        (Cap::Fs(a), Cap::Fs(b)) if whole(a) || whole(b) => Ok(whole(a) && whole(b)),
+        (Cap::Fs(_), Cap::Fs(_)) => {
+            unsupported("comparing two narrowed `Fs`s, which compiled code tells apart by which one each is")
+        }
+        (Cap::Stdout, Cap::Stdout)
+        | (Cap::Stdin, Cap::Stdin)
+        | (Cap::Stderr, Cap::Stderr)
+        | (Cap::Signals, Cap::Signals)
+        | (Cap::Clock, Cap::Clock)
+        | (Cap::Entropy, Cap::Entropy) => Ok(true),
+        _ if std::mem::discriminant(left) != std::mem::discriminant(right) => Ok(false),
+        _ => unsupported("comparing the arguments, the network or a serializer"),
+    }
 }

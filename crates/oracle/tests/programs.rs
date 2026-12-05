@@ -7055,10 +7055,12 @@ fn a_shared_value_is_never_compared() {
     assert!(why.contains("`==` can't compare a `shared` value"), "{why}");
 }
 
-/// `==` on a capability is a compile error, so the oracle meets one only inside what holds it. Two
-/// capabilities are equal, so a struct or tuple holding one compares, and is a set's item, by what
-/// else it holds. One is never equal to None, or to a value of another type in a union. It's what
-/// the compiled program prints.
+/// `==` on a capability is a compile error, so the oracle meets one only inside what holds it.
+/// Compiled code compares two by kind and then by which one each is. There's one `Stdout`, so a
+/// struct or tuple holding it compares, and is a set's item, by what else it holds. `Stdout` isn't
+/// `Stderr`, and the whole `Fs` isn't one `read_only` gives. One is never equal to None, or to a
+/// value of another type in a union. Two narrowed `Fs`s, each one of its own, aren't guessed at.
+/// It's what the compiled program prints.
 #[test]
 fn a_capability_compares_only_inside_what_holds_it() {
     prints(
@@ -7073,15 +7075,32 @@ fn a_capability_compares_only_inside_what_holds_it() {
         struct Choice:
             held: Stdout | int
 
-        def main(stdout: Stdout):
+        struct Either:
+            held: Stdout | Stderr
+
+        struct Box:
+            fs: Fs
+
+        def main(stdout: Stdout, stderr: Stderr, fs: Fs):
             first = App(out=stdout, name='a')
             stdout.print(first == App(out=stdout, name='a'), first == App(out=stdout, name='b'))
             stdout.print((1, stdout) == (1, stdout), len({first, App(out=stdout, name='a')}))
             stdout.print(Spare(out=stdout) == Spare(out=None), Spare(out=None) == Spare(out=None))
             stdout.print(Choice(held=stdout) == Choice(held=1), Choice(held=1) == Choice(held=1))
+            stdout.print(Either(held=stdout) == Either(held=stderr), Either(held=stderr) == Either(held=stderr))
+            stdout.print(Box(fs=fs) == Box(fs=fs.read_only()), Box(fs=fs) == Box(fs=fs))
         ",
-        "True False\nTrue 1\nFalse True\nFalse True\n",
+        "True False\nTrue 1\nFalse True\nFalse True\nFalse True\nFalse True\n",
     );
+    let (_, ended) = ran("
+        struct Box:
+            fs: Fs
+
+        def main(stdout: Stdout, fs: Fs):
+            here = fs.read_only()
+            stdout.print(Box(fs=here) == Box(fs=here))
+        ");
+    assert!(matches!(&ended, Ended::Unsupported(why) if why.contains("two narrowed `Fs`s")), "{ended:?}");
     let source = "def main(stdout: Stdout):\n    stdout.print(stdout == stdout)\n";
     let outcome = run_source_in(source, "test.fen", Workdir::current());
     let Ended::Invalid(why) = &outcome.ended else { panic!("it ran: {:?}", outcome.ended) };

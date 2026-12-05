@@ -258,6 +258,24 @@ impl FnCx<'_> {
         );
         let ty = self.expr(value);
         self.lent_not_given(value, &ty, "yields");
+        // A function that yields gives back its items one at a time, so it says so, once.
+        let declared = match self.declared.clone().map(|declared| self.checker.settled(&declared)) {
+            Some(Type::Result(value, _)) => Some(*value),
+            declared => declared,
+        };
+        if self.yields.is_empty()
+            && let Some(other) = declared
+            && !matches!(other, Type::Iterator(..) | Type::List(_) | Type::Unknown)
+        {
+            let item = self.checker.settled(&ty);
+            let message = format!(
+                "`{}` yields, so it gives back an `Iterator[{item}]`, not {}",
+                self.name,
+                crate::types::a(&other)
+            );
+            let help = format!("write `-> Iterator[{item}]`, or `return` a value in place of `yield`");
+            self.error(Diagnostic::new(message, span).with_help(help));
+        }
         // `-> Iterator[T]` says what each item it yields is.
         if let Some(Type::Iterator(item, _) | Type::List(item)) = self.declared.clone()
             && !self.checker.fits(&item, &ty)
@@ -740,11 +758,46 @@ impl FnCx<'_> {
         if discarded {
             self.discarded.insert((value.span.start, value.span.end));
         }
+        let reported = self.reported;
         self.assign(target, op, value, declare_mut, ty);
         if discarded {
             self.discarded.remove(&(value.span.start, value.span.end));
         }
+        // What the assignment refused already, as a type written for the name, is said once.
+        if op.is_none() && !discarded && self.reported == reported {
+            self.kept_as_a_value(target, value);
+        }
         self.keep_function_value(target, value);
+    }
+
+    /// `name = value` where what's given has no value to hold: what a call that gives back
+    /// nothing gives, or a function with type parameters or a `ref` parameter, which native code
+    /// holds no one function for. Called where it's needed, each is fine.
+    fn kept_as_a_value(&mut self, target: &Expr, value: &Expr) {
+        let ExprKind::Name(name) = &target.kind else { return };
+        let Some(given) = self.recorded(value.span).map(|ty| self.checker.settled(&ty)) else { return };
+        if given == Type::Unit && matches!(value.kind, ExprKind::Call { .. } | ExprKind::Try { .. }) {
+            let message = format!("`{name}` would hold nothing: what it calls gives back nothing");
+            let help = format!("call it on a line of its own, without `{name} =`");
+            self.error(Diagnostic::new(message, value.span).with_help(help));
+            // Said once: what reads the name after this says nothing more.
+            if let Some(binding) = self.binding_mut(name) {
+                (binding.ty, binding.declared) = (Type::Unknown, Type::Unknown);
+            }
+            return;
+        }
+        let (Type::Function(key), ExprKind::Name(function)) = (&given, &value.kind) else { return };
+        let Some(signature) = self.checker.signature(key) else { return };
+        let why = if !signature.generics.is_empty() {
+            "has type parameters".to_owned()
+        } else if let Some(param) = signature.params.iter().find(|param| param.is_mut) {
+            format!("takes `ref {}`", param.name)
+        } else {
+            return;
+        };
+        let message = format!("`{function}` {why}, so it can't be held as a value");
+        let help = format!("call `{function}` by its name where it's needed, as `{function}(...)`");
+        self.error(Diagnostic::new(message, value.span).with_help(help));
     }
 
     /// A function defined inside this one. It can read the names around it, but not change them.

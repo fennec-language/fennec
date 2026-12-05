@@ -18,6 +18,12 @@ impl FnCx<'_> {
     /// A value shown as text: printed, in an f-string or by `str`. It can't be a secret, and
     /// inside a lock body it can't hold a `shared` value.
     pub(crate) fn shown(&mut self, ty: &Type, how: &str, at: Span) {
+        if self.checker.settled(ty) == Type::Unit {
+            let message = format!("{how} would show nothing: what it calls gives back nothing");
+            let help = "call it on a line of its own, and show something that has a value";
+            self.error(Diagnostic::new(message, at).with_help(help));
+            return;
+        }
         self.not_a_secret(ty, how, at);
         self.no_function_shown(ty, how, at);
         let _ = self.shown_in_lock(ty, how, at);

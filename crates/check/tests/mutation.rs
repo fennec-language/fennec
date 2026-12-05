@@ -66,6 +66,78 @@ struct Slots:
     );
 }
 
+/// A `str` and `bytes` are values whose items can't be changed in place, `+=` included, so each
+/// is refused, with the new value to give the name, and what the helps write builds. A tuple's
+/// item changes at a position written as a number, as `pair[0] = 5`, natively too, but not at one
+/// worked out as the program runs. What a tuple's item holds can change, as its struct's field.
+#[test]
+fn a_str_bytes_or_tuple_item_isnt_changed_in_place() {
+    let changed = "
+        mut text = 'ab'
+        text[0] = 'x'
+        mut data = bytes([1, 2])
+        data[1] += 1
+        mut pair = (10, 20)
+        pair[0] = 5
+        for at in range(2):
+            pair[at] = at
+        text = 'x' + text[1:]
+        mut numbers = list(data)
+        numbers[0] = 3
+        pair = (5, pair[1])
+        mut spots = (Spot(x=1), 2)
+        spots[0].x = 5
+        stdout.print(text, bytes(numbers), pair, spots[0].x)
+    ";
+    assert_eq!(
+        crate::in_main_after("struct Spot:\n    x: int\n", changed),
+        [
+            "a `str` can't be changed in place @ text[0]",
+            "`bytes` can't be changed in place @ data[1]",
+            "a tuple's item is changed only at a position written as a number @ pair[at]",
+        ]
+    );
+    let helps = helps(
+        "def main(stdout: Stdout):\n    mut text = 'ab'\n    text[0] = 'x'\n    mut pair = (10, 20, 30)\n    \
+         for at in range(3):\n        pair[at] = 5\n    stdout.print(text, pair)\n",
+    );
+    assert_eq!(
+        helps,
+        [
+            "make a new one and give it to `text`, as `text = \"x\" + text[1:]`",
+            "write the position out, as `pair[1] = ...`, or make a new tuple and give it to `pair`",
+        ]
+    );
+}
+
+/// A change through a type's `ref` form of `def []` changes the place it names, worked out where
+/// the change is made, so the form only names one: `assert`s that read, then `return` the place,
+/// its position worked out in the `return` itself.
+#[test]
+fn the_ref_form_of_def_index_only_names_a_place() {
+    let ring = |body: &str| {
+        format!(
+            "struct Ring:\n    cells: list[int]\n\n    def [](ref self, at: int) -> int:\n{body}\n\n\
+             def main(stdout: Stdout):\n    mut ring = Ring(cells=[1, 2])\n    ring[3] += 10\n    stdout.print(ring.cells)\n"
+        )
+    };
+    let said = "`Ring`'s `ref` form of `def []` only names a place: `assert`s, then `return` the place";
+    assert_eq!(
+        problems(&ring("        spot = at % len(self.cells)\n        return self.cells[spot]")),
+        [format!("{said} @ spot = at % len(self.cells)")]
+    );
+    assert_eq!(
+        problems(&ring("        return self.cells[abs(at)]")),
+        [format!("{said} @ self.cells[abs(at)]")]
+    );
+    assert_eq!(
+        problems(&ring(
+            "        assert 0 <= at < len(self.cells) * 2\n        return self.cells[at % len(self.cells)]"
+        )),
+        Vec::<String>::new()
+    );
+}
+
 #[test]
 fn compound_assignment_through_a_types_own_index_uses_its_operator() {
     let types = "

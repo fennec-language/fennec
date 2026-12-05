@@ -3,6 +3,8 @@
 # tracks is held to `fennec fmt --check`. Each listed file must be one git tracks that still
 # doesn't parse or isn't formatted, or the check fails, so no file stays listed past its reason.
 crates/fennec/tests/fixtures/old_failure_forms.fen	# the failure forms Fennec dropped, each refused with its fix by syntax_errors.rs and cli.rs: "a `with` source's cleanup is written `lend x except:`"
+docs/claims/no-classes-refused.fen	# the language page's claim that there are no classes, shown by the syntax error "Fennec doesn't have `class`" its `# error:` line names
+docs/claims/no-handle-keyword-refused.fen	# the language page's claim that there's no `handle` keyword, shown by the syntax error "expected the end of the line, found `Connection`" its `# error:` line names
 examples/errors/assert_message.fen	# an example of the syntax error "an `assert` takes no message after a `,`", pinned in its .err
 examples/errors/assign_to_tuple_with_op.fen	# an example of the syntax error "this can't be assigned to", pinned in its .err
 examples/errors/async_def.fen	# an example of the syntax error "Fennec doesn't have `async`", pinned in its .err

@@ -82,8 +82,35 @@ fn a_with_takes_only_a_source() {
     assert_eq!(problems(launched), Vec::<String>::new());
 }
 
+/// A task gives back no result, and a launch's `as` names the sending end of its inbox, so where
+/// the task takes no inbox the name holds nothing. A problem where it's read says why, where it
+/// said only "this is nothing" to someone who took `answer` for the task's `6 * 7`.
+#[test]
+fn a_launch_with_no_inbox_names_nothing_and_says_why_where_that_is_read() {
+    let program = "
+        from std.concurrent import Crashed
+
+        def guess() -> int fails Crashed:
+            with launch(() => 6 * 7)? as answer:
+                return answer
+            return 0
+
+        def main(stdout: Stdout) fails Crashed:
+            with launch(() => 6 * 7)? as answer:
+                stdout.print(answer)
+            stdout.print(guess()?)
+    ";
+    assert_eq!(
+        problems(program),
+        ["`guess` returns an int, but this is nothing @ answer", "printing this would show nothing @ answer"]
+    );
+    let why = "`answer` holds nothing: a task gives back no result, and `as` names the sending end of its inbox, which this task doesn't take. To get a value back, send it on a channel, as `with channel[int](size=1) as results:`";
+    assert_eq!(crate::helps(program), [why, why]);
+}
+
 /// What's said names a type with the article it's said with: `Unit` starts with "you", so it's
-/// "a Unit", where its first letter alone gave "an Unit".
+/// "a Unit", where its first letter alone gave "an Unit". An interface a type parameter is held
+/// to is named the same way, so `Usable` is "a `Usable`".
 #[test]
 fn a_type_is_named_with_the_article_it_is_said_with() {
     let program = "
@@ -104,6 +131,17 @@ fn a_type_is_named_with_the_article_it_is_said_with() {
         format!("a `with` takes a source, which lends something for a block, but this is {what} @ {at}")
     };
     assert_eq!(problems(program), [refused("a Unit", "units[0]"), refused("an Owl", "Owl()")]);
+    let bound = "
+        interface Usable:
+            def used(self) -> int
+
+        def run[T: Usable](item: T) -> int:
+            return item.used()
+
+        def main(stdout: Stdout):
+            stdout.print(run(1))
+    ";
+    assert_eq!(problems(bound), ["an int isn't a `Usable`: it has no `used(self) -> int` @ run(1)"]);
 }
 
 #[test]

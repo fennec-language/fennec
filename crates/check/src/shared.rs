@@ -535,7 +535,9 @@ impl FnCx<'_> {
             self.declare_with_name((held, item), ty, origin, body);
             self.note_to_every(&held.name, item);
         }
+        let nothing = self.lent_nothing(value, names);
         let flow = self.stmts(body, used);
+        self.say_why_nothing(nothing);
         self.pop();
         self.lock = outer;
         self.locked_types = outer_types;

@@ -1332,10 +1332,11 @@ fn listed(capabilities: &[&'static str]) -> String {
     joined(&each)
 }
 
-/// A name in backticks, after "a" or "an" as it's said: "an `Fs`", "a `File`", "an `Env`".
+/// A name in backticks, after "a" or "an" as it's said: "an `Fs`", "a `File`", "an `Env`", "a
+/// `Unit`".
 fn with_article(name: &str) -> String {
-    let said_with_a_vowel =
-        name.starts_with("Fs") || name.starts_with(['A', 'E', 'I', 'O', 'U', 'a', 'e', 'i', 'o', 'u']);
+    // `Fs` is said letter by letter, "eff-ess".
+    let said_with_a_vowel = name.starts_with("Fs") || crate::types::starts_with_a_vowel_sound(name);
     format!("{} `{name}`", if said_with_a_vowel { "an" } else { "a" })
 }
 
@@ -1344,5 +1345,26 @@ fn joined(items: &[String]) -> String {
         [] => String::new(),
         [one] => one.clone(),
         [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    }
+}
+
+#[cfg(test)]
+mod said_with {
+    use super::with_article;
+
+    /// A capability or type in a kit's message takes the article it's said with: `Fs` is said
+    /// letter by letter, and `Unit` starts with "you".
+    #[test]
+    fn a_name_in_backticks_takes_the_article_it_is_said_with() {
+        let cases = [
+            ("Fs", "an `Fs`"),
+            ("Env", "an `Env`"),
+            ("File", "a `File`"),
+            ("Unit", "a `Unit`"),
+            ("Owl", "an `Owl`"),
+        ];
+        for (name, said) in cases {
+            assert_eq!(with_article(name), said);
+        }
     }
 }

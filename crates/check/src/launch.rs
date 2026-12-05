@@ -8,7 +8,7 @@
 
 use std::sync::Arc;
 
-use fennec_syntax::{Arg, Diagnostic, Expr, ExprKind, Item, Span};
+use fennec_syntax::{Arg, Diagnostic, Expr, ExprKind, Item, Span, WithName};
 
 use crate::function::FnCx;
 use crate::infer::Hole;
@@ -236,6 +236,53 @@ impl FnCx<'_> {
             _ => None,
         }
     }
+
+    /// `with launch(...) as name:` where the task takes no inbox, so `name` holds nothing. It's
+    /// noted for the block, with how many problems were said before it and why it holds nothing,
+    /// for `say_why_nothing` when the block's checked.
+    pub(crate) fn lent_nothing(&mut self, value: &Expr, names: &[WithName]) -> Option<LentNothing> {
+        let call = match &value.kind {
+            ExprKind::Try { value, .. } => value,
+            _ => value,
+        };
+        let [held] = names else { return None };
+        let launch = self.checker.launches.get(&(call.span.start, call.span.end))?;
+        if launch.message.is_some() {
+            return None;
+        }
+        let gives = self.checker.settled(&launch.value);
+        let example =
+            if gives.is_known() && gives != Type::Unit { gives.to_string() } else { "int".to_owned() };
+        let name = held.name.clone();
+        let why = format!(
+            "`{name}` holds nothing: a task gives back no result, and `as` names the sending end of its inbox, which this task doesn't take. To get a value back, send it on a channel, as `with channel[{example}](size=1) as results:`"
+        );
+        self.lending_nothing.push(name.clone());
+        Some(LentNothing { name, said_before: self.checker.diagnostics.len(), why })
+    }
+
+    /// Each problem a block said at a read of the name `lent_nothing` noted for it says why that
+    /// name holds nothing, where it said only that it's nothing.
+    pub(crate) fn say_why_nothing(&mut self, noted: Option<LentNothing>) {
+        let Some(LentNothing { name, said_before, why }) = noted else { return };
+        self.lending_nothing.pop();
+        let (reads, others): (Vec<_>, Vec<_>) =
+            std::mem::take(&mut self.reads_of_nothing).into_iter().partition(|(read, _)| *read == name);
+        self.reads_of_nothing = others;
+        for diagnostic in self.checker.diagnostics.iter_mut().skip(said_before) {
+            if reads.iter().any(|(_, at)| *at == diagnostic.span) {
+                diagnostic.help = Some(why.clone());
+            }
+        }
+    }
+}
+
+/// The name a `with launch(...) as name:` gives where the task takes no inbox, how many problems
+/// were said before its block, and why it holds nothing.
+pub(crate) struct LentNothing {
+    name: String,
+    said_before: usize,
+    why: String,
 }
 
 /// A task's errors and `Crashed`, which every task can end with.

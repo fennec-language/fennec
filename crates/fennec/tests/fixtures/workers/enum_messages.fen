@@ -138,7 +138,10 @@ def sent(stdout: Stdout) fails Closed | Crashed:
         text += " (changed by the sender)"
     with launch((inbox) => numbered(inbox, stdout))? as sends:
         for seq in range(3):
-            event = Event.Say(user=seq, text=text) if seq % 2 == 0 else Event.Join(user=seq, room=seq * 10)
+            event = Event.Say(user=seq, text=text) if seq % 2 == 0 else Event.Join(
+                user=seq,
+                room=seq * 10,
+            )
             sends.send(Said(seq=seq, event=event))?
             text += f" {seq}"
         sends.send(Said(seq=9, event=.Quiet()))?

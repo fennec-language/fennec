@@ -10,8 +10,7 @@ def part(at: int, pipe: Channel[int]) -> int fails Boom:
     if at == 0:
         got = pipe.receive() else -1
         return got
-    if at == 1:
-        fail Boom(at=at)
+    if at == 1: fail Boom(at=at)
     return at
 
 def all_parts(pipe: Channel[int]) -> int fails Boom:

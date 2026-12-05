@@ -27,6 +27,30 @@ def byte_offsets(chars: list[str]) -> list[int]:
         offsets.append(at)
     return offsets
 
+## Whether `source` indents with tabs alone, so `fennec fix` can make each leading tab four
+## spaces. A line indented with spaces, or both, says the file has its own alignment, and a
+## `"""` string's lines are text. Mirrors `leading_tabs` in the Rust lexer, which also makes the
+## fixes: a diagnostic here has none, so only its help follows.
+def tabs_fixable(source: str) -> bool:
+    if "\"\"\"" in source: return False
+    mut found = False
+    for line in source.split("\n"):
+        mut written = line
+        while written.endswith("\r"):
+            written = written.removesuffix("\r")
+        characters = list(written)
+        mut leading = 0
+        while leading < len(characters) and characters[leading] in " \t":
+            leading += 1
+        indent = "".join(characters[:leading])
+        if "\t" not in indent:
+            # Indented with spaces: a tab beside it could be any width.
+            if leading > 0 and leading < len(characters): return False
+        elif leading < len(characters):
+            if " " in indent: return False
+            found = True
+    return found
+
 ## Source text to tokens. Indentation becomes `Indent` and `Dedent` tokens, as in Python,
 ## and line breaks inside brackets are ignored. `base` is added to every span, for code
 ## lexed out of an f-string.
@@ -110,7 +134,10 @@ struct Lexer:
 
     def tab_error(self, start: int) -> Diagnostic:
         span = Span(start=self.offset(start), end=self.offset(start) + 1)
-        return Diagnostic(message="tabs aren't allowed", span=span, help="indent with 4 spaces")
+        mut help = "indent with 4 spaces"
+        if tabs_fixable("".join(self.chars)):
+            help = "indent with 4 spaces: `fennec fix` makes each leading tab four"
+        return Diagnostic(message="tabs aren't allowed", span=span, help=help)
 
     def skip_comment(ref self):
         while self.peek(0) != "" and self.peek(0) != "\n":

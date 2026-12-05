@@ -16,7 +16,10 @@ def ticker(inbox: Inbox[int]):
 
 def sent(stdout: Stdout) fails Crashed:
     mut sent = 0
-    with launch((inbox) => reader(inbox), inbox_size=1)? as to_reader, launch(
+    with launch(
+        (inbox) => reader(inbox),
+        inbox_size=1,
+    )? as to_reader, launch(
         (inbox) => ticker(inbox),
     )? as ticks:
         for n in range(1000):

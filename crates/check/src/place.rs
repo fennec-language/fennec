@@ -164,6 +164,7 @@ impl FnCx<'_> {
             _ => {
                 self.mut_place(target, "this can't be assigned to");
                 self.own_indexes_can_write(target);
+                self.items_held_fixed(target);
                 let current = self.place_type(target);
                 self.record(target.span, &current);
                 // An item of a `list[LiteralStr]` takes only text written in the source, as the
@@ -407,6 +408,38 @@ impl FnCx<'_> {
             );
             self.error(Diagnostic::new(message, place.span).with_help(help));
         }
+    }
+
+    /// A `str` and `bytes` are values whose items can't be changed in place, as `text[0] = "x"`:
+    /// what's said shows the new value to give the name instead. A tuple's item changes at a
+    /// position written as a number, and what an item holds can change, as `pair[0].x = 5`.
+    fn items_held_fixed(&mut self, place: &Expr) {
+        let ExprKind::Index { object, index } = &place.kind else { return };
+        let ty = self.peek_type(object);
+        let holder = crate::loops::place_text(object);
+        let (message, help) = match self.checker.settled(&ty) {
+            Type::Str | Type::LiteralStr => (
+                "a `str` can't be changed in place".to_owned(),
+                format!("make a new one and give it to `{holder}`, as `{holder} = \"x\" + {holder}[1:]`"),
+            ),
+            Type::Bytes => (
+                "`bytes` can't be changed in place".to_owned(),
+                format!(
+                    "change a list of its numbers, `numbers = list({holder})`, and make `bytes(numbers)` of it"
+                ),
+            ),
+            // A tuple's item changes in place at a position written as a number, as `pair[1] = 5`,
+            // where its type is known: only one worked out as the program runs is refused.
+            Type::Tuple(_) if matches!(index.kind, ExprKind::Int(_)) => return,
+            Type::Tuple(_) => (
+                "a tuple's item is changed only at a position written as a number".to_owned(),
+                format!(
+                    "write the position out, as `{holder}[1] = ...`, or make a new tuple and give it to `{holder}`"
+                ),
+            ),
+            _ => return,
+        };
+        self.error(Diagnostic::new(message, place.span).with_help(help));
     }
 
     /// Whether `object[...] = value` calls the object's own `def []=`.

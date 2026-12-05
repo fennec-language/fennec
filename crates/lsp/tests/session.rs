@@ -71,6 +71,20 @@ impl Editor {
         response.and_then(|response| response.get("result")).cloned().unwrap_or(Json::string("no result"))
     }
 
+    /// Why a request was refused: its error's message, or nothing when it wasn't.
+    fn refusal(&mut self, method: &str, params: Json) -> String {
+        self.requests += 1;
+        let message = Json::object([
+            ("jsonrpc", Json::string("2.0")),
+            ("id", Json::number(self.requests)),
+            ("method", Json::string(method)),
+            ("params", params),
+        ]);
+        let answers = self.session.handle(&message);
+        let answer = answers.iter().find(|answer| answer.get("id") == Some(&Json::number(self.requests)));
+        answer.and_then(|answer| answer.at(&["error", "message"])?.as_str()).unwrap_or("").to_owned()
+    }
+
     /// Sends a notification, and gives back the diagnostics published, by file name.
     fn notify(&mut self, method: &str, params: Json) -> Vec<(String, Vec<Json>)> {
         let message = Json::object([
@@ -904,6 +918,32 @@ fn a_rename_changes_every_use_and_refuses_what_it_cant_do_safely() {
     editor.change("src/main.fen", &MAIN.replace("damage, SIZE", "damage + True, SIZE"));
     let params = params_at(&editor, "src/main.fen", MAIN, "hit(", vec![("newName", Json::string("strike"))]);
     assert_eq!(editor.request("textDocument/rename", params), Json::string("no result"), "with mistakes");
+}
+
+/// A rename never leaves a program that doesn't check, nor merges what it renames with something
+/// else (#3002). It's checked as renamed first, so a use the lookup misses, as the name in a
+/// field's `where` rule, is said rather than left with the old name. A new name something in the
+/// way already has is refused, and so is a case more than one enum has, which renamed by its
+/// leading dot would be renamed in every enum.
+#[test]
+fn a_rename_that_would_break_the_program_or_merge_names_is_refused() {
+    let mut editor = Editor::new("rename-safe").unwrap();
+    let rename = |editor: &mut Editor, text: &str, needle: &str, name: &str| {
+        editor.change("src/main.fen", text);
+        let params = params_at(editor, "src/main.fen", text, needle, vec![("newName", Json::string(name))]);
+        editor.refusal("textDocument/rename", params)
+    };
+    editor.open("src/main.fen", MAIN);
+    let ruled = "struct Player:\n    level: int where level >= 1\n\ndef main(stdout: Stdout):\n    player = Player(level=2)\n    stdout.print(player.level)\n";
+    let refused = rename(&mut editor, ruled, "level)", "rank");
+    assert!(refused.starts_with("renamed, the program would have a mistake at "), "{refused}");
+    let two = "def main(stdout: Stdout):\n    mut total = 1\n    mut count = 2\n    total += count\n    stdout.print(total, count)\n";
+    let refused = rename(&mut editor, two, "count = 2", "total");
+    assert!(refused.starts_with("`total` names something already, at "), "{refused}");
+    assert_eq!(rename(&mut editor, two, "count = 2", "extra"), "", "a name nothing has");
+    let shared = "enum Shape:\n    Point\n    Line\n\nenum Mark:\n    Point\n    Cross\n\ndef main(stdout: Stdout):\n    shape: Shape = .Point\n    stdout.print(shape)\n";
+    let refused = rename(&mut editor, shared, "Point\n    stdout", "Dot");
+    assert!(refused.starts_with("more than one enum has a case called `Point`"), "{refused}");
 }
 
 #[test]

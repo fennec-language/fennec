@@ -1447,9 +1447,30 @@ fn a_write_nobody_reads_times_out() {
     drop(client);
 }
 
+/// A client that never reads, with a receive buffer of a fixed size, set before it connects. On
+/// Windows a connection's receive buffer otherwise grows as what's sent comes in, read or not, so a
+/// write waiting on a client that never reads gets room again later. It writes more and parks
+/// again, behind the writes that parked after it, and the write that's waited longest is another's.
+fn client_that_never_reads(address: SocketAddr) -> std::net::TcpStream {
+    let socket =
+        socket2::Socket::new(socket2::Domain::for_address(address), socket2::Type::STREAM, None).unwrap();
+    socket.set_recv_buffer_size(64 << 10).unwrap();
+    socket.connect(&address.into()).unwrap();
+    socket.into()
+}
+
+/// How many bytes each client's kernel holds for it, unread: as far as its answer has come.
+fn held_for_each(clients: &[std::net::TcpStream]) -> Vec<usize> {
+    let mut seen = vec![0_u8; 16 << 20];
+    clients
+        .iter()
+        .map(|client| client.set_nonblocking(true).map_or(0, |()| client.peek(&mut seen).unwrap_or(0)))
+        .collect()
+}
+
 /// Answers waiting on clients that don't read hold no more than `MOST_ANSWERS_HELD` together: past
 /// it, the write that's waited longest is ended, as closed, long before its timeout, and the rest
-/// wait on (#2999).
+/// wait on (#2999). The clients' receive buffers are fixed, so a write that's parked stays parked.
 #[test]
 fn answers_waiting_on_clients_that_dont_read_past_their_room_end_the_longest_waiting() {
     const ANSWER: usize = 64 << 20;
@@ -1473,7 +1494,7 @@ fn answers_waiting_on_clients_that_dont_read_past_their_room_end_the_longest_wai
             let (writing, ended) = in_clients;
             let mut streams = Vec::new();
             for client in 0..clients {
-                let mut stream = std::net::TcpStream::connect(address).unwrap();
+                let mut stream = client_that_never_reads(address);
                 stream.write_all(format!("{client}\n").as_bytes()).unwrap();
                 streams.push(stream);
                 // Each starts writing, and waits on its client, before the next asks.
@@ -1491,14 +1512,22 @@ fn answers_waiting_on_clients_that_dont_read_past_their_room_end_the_longest_wai
             // Nothing else ends while the rest are within the room.
             std::thread::sleep(Duration::from_millis(500));
             let ended_then = super::locked(&ended).clone();
+            let held = held_for_each(&streams);
             drop(streams);
             if workers == 1 {
-                assert_eq!(ended_then, [(0, "Err(Closed)".to_owned())]);
+                assert_eq!(
+                    ended_then,
+                    [(0, "Err(Closed)".to_owned())],
+                    "bytes held for each client: {held:?}"
+                );
             } else {
                 // The longest waiting on the last one's worker, which is one of the others.
                 let one_earlier = matches!(ended_then.as_slice(),
                     [(client, wrote)] if *client + 1 < clients && wrote == "Err(Closed)");
-                assert!(one_earlier, "on {workers} workers: {ended_then:?}");
+                assert!(
+                    one_earlier,
+                    "on {workers} workers: {ended_then:?}, bytes held for each client: {held:?}"
+                );
             }
         });
         assert_eq!(super::ANSWERS_HELD.load(Ordering::SeqCst), 0, "on {workers} workers");

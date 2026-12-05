@@ -886,6 +886,20 @@ fn with_launch_takes_an_arrow_its_inbox_and_its_own_options() {
         program("    with launch((inbox) => work(inbox), size=4)?:\n        pass\n"),
         ["`launch` takes the task, then `stop_after=` and `inbox_size=` @ 4"]
     );
+    // Each option is held to its type where it's given, as `clock.sleep(0.1)` is: a float there
+    // was said as the compiler's own mistake, once the source was written in.
+    assert_eq!(
+        program("    with launch(() => plain(), stop_after=0.05)?:\n        pass\n"),
+        ["`stop_after` should be a Duration, but this is a float @ 0.05"]
+    );
+    assert_eq!(
+        program("    with launch((inbox) => work(inbox), inbox_size=4.5)?:\n        pass\n"),
+        ["`inbox_size` should be an int, but this is a float @ 4.5"]
+    );
+    assert_eq!(
+        program("    with launch((inbox) => work(inbox), stop_after=50ms, inbox_size=4)?:\n        pass\n"),
+        Vec::<String>::new()
+    );
 }
 
 /// A channel's message may be optional: `receive()` gives an optional of the message, so a `None` that was sent is

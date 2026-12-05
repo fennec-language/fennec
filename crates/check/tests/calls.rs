@@ -361,6 +361,25 @@ fn builtins_take_the_right_arguments() {
     );
 }
 
+/// Python's `enumerate(items, start=1)` is told to count from 1 with `at + 1`, and Python's and
+/// Rust's names for `str`'s letter checks are told Fennec's (the first-hour newcomer pass).
+#[test]
+fn pythons_and_rusts_spellings_are_told_fennecs() {
+    let program = "def main(stdout: Stdout):\n    for at, word in enumerate(['a'], start=1):\n        stdout.print(at, word)\n    word = 'Ab1'\n    stdout.print(word.is_alphanumeric(), word.is_alpha(), word.is_whitespace(), word.is_uppercase(), word.is_lowercase(), word.isnumeric())\n";
+    assert_eq!(
+        helps(program),
+        [
+            "take `start=` off: `enumerate` counts from 0, so write `at + 1` where you'd count from 1",
+            "use `isalnum()`",
+            "use `isalpha()`",
+            "use `isspace()`",
+            "use `isupper()`",
+            "use `islower()`",
+            "use `isdigit()`, which takes the digits 0 to 9",
+        ]
+    );
+}
+
 /// `copy` with fields changes fields that exist, to values of their types. `replace` was its old
 /// name, which `fennec fix` moves to `copy`.
 #[test]

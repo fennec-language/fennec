@@ -1038,6 +1038,58 @@ fn help_asked_for_shows_usage_and_succeeds() {
     }
 }
 
+/// `fennec --help` starts with the commands of a newcomer's first hour, then the rest, each in one
+/// plain line, and leaves each command's options to its own `--help` (fennec#2803): it was every
+/// command's every option, with `fennec run --record`'s three lines among the first.
+#[test]
+fn the_whole_usage_starts_with_the_first_hours_commands_one_line_each() {
+    let said = text(&fennec(&["--help"], "").unwrap().stdout);
+    let (commands, launcher) = said.split_once("\nThe launcher").unwrap();
+    let section =
+        |title: &str| commands.split_once(title).unwrap().1.split_once("\n\n").unwrap().0.to_owned();
+    let (start, more) = (section("Start here:\n"), section("More:\n"));
+    let named = |lines: &str| -> Vec<String> {
+        lines.lines().map(|line| line.split_whitespace().nth(1).unwrap_or("").to_owned()).collect()
+    };
+    assert_eq!(named(&start), ["new", "run", "test", "check", "fix", "fmt", "build"], "{said}");
+    assert_eq!(
+        named(&more),
+        [
+            "lint",
+            "bench",
+            "init",
+            "update",
+            "fetch",
+            "replay",
+            "notices",
+            "lsp",
+            "daemon",
+            "cache",
+            "--version"
+        ],
+        "{said}"
+    );
+    for line in start.lines().chain(more.lines()) {
+        assert!(line.starts_with("  fennec ") && line.len() <= 100, "not one plain line: {line}");
+    }
+    for option in [
+        "--no-test",
+        "--release",
+        "--all",
+        "--real",
+        "--verbose",
+        "--accept",
+        "--migrate",
+        "--hints",
+        "--json",
+    ] {
+        assert!(!commands.contains(option), "{option} is in the whole usage:\n{commands}");
+    }
+    assert!(commands.contains("`fennec <command> --help` says more of one command"), "{commands}");
+    assert!(text(&fennec(&["run", "--help"], "").unwrap().stdout).contains("fennec run --record"));
+    assert!(launcher.contains("fennec self update"), "{launcher}");
+}
+
 /// `fennec help version` is how `version` is used, as `fennec help test` is how `test` is: it
 /// said "`version` isn't a command: did you mean `version`?" (fennec#2821). `fennec help help` is
 /// the whole usage, and a command there isn't is never offered as its own nearest.
@@ -2532,17 +2584,23 @@ fn claim_program_holds(dir: &Path, path: &Path, name: &str) -> Result<(), String
     let fennec = |args: &[&str]| fennec_in(dir, args, "").map_err(|why| format!("fennec {args:?}: {why}"));
     let source = read(path)?;
     std::fs::write(dir.join(name), &source).map_err(|why| why.to_string())?;
-    let errors: Vec<&str> =
-        source.lines().filter_map(|line| line.trim().strip_prefix("# error:")).map(str::trim).collect();
+    let marked = |mark: &str| -> Vec<&str> {
+        source.lines().filter_map(|line| line.trim().strip_prefix(mark)).map(str::trim).collect()
+    };
+    let errors = marked("# error:");
     if !errors.is_empty() {
+        // A `# help:` line is said too, where the sentence says what the error tells you to do.
+        let helps = marked("# help:");
         let output = fennec(&["check", name])?;
         let said = text(&output.stderr);
         let count = said.lines().filter(|line| line.starts_with("error")).count();
         if output.status.success()
             || count != errors.len()
-            || !errors.iter().all(|error| said.contains(error))
+            || !errors.iter().chain(&helps).all(|error| said.contains(error))
         {
-            return Err(format!("it should fail `fennec check` with {errors:?}, and says:\n{said}"));
+            return Err(format!(
+                "it should fail `fennec check` with {errors:?} and {helps:?}, and says:\n{said}"
+            ));
         }
         return Ok(());
     }

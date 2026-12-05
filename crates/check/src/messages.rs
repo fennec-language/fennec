@@ -253,6 +253,14 @@ pub(crate) fn no_method(ty: &Type, method: &str, span: Span) -> Diagnostic {
         "length" | "size" | "count" => diagnostic.with_help("use `len(x)`"),
         "push" | "add" => diagnostic.with_help("use `append`"),
         "trim" => diagnostic.with_help("use `strip()`"),
+        "is_alpha" | "is_alphabetic" | "is_letter" | "isletter" if is_text(ty) => diagnostic.with_help("use `isalpha()`"),
+        "is_alnum" | "is_alphanumeric" | "isalphanumeric" if is_text(ty) => diagnostic.with_help("use `isalnum()`"),
+        "is_space" | "is_whitespace" | "iswhitespace" if is_text(ty) => diagnostic.with_help("use `isspace()`"),
+        "is_upper" | "is_uppercase" | "isuppercase" if is_text(ty) => diagnostic.with_help("use `isupper()`"),
+        "is_lower" | "is_lowercase" | "islowercase" if is_text(ty) => diagnostic.with_help("use `islower()`"),
+        "is_digit" | "is_numeric" | "isnumeric" | "isdecimal" if is_text(ty) => {
+            diagnostic.with_help("use `isdigit()`, which takes the digits 0 to 9")
+        }
         "toUpperCase" | "to_uppercase" => diagnostic.with_help("use `upper()`"),
         "toLowerCase" | "to_lowercase" => diagnostic.with_help("use `lower()`"),
         "print" if *ty == Type::named("Stderr") => diagnostic.with_help(
@@ -265,6 +273,11 @@ pub(crate) fn no_method(ty: &Type, method: &str, span: Span) -> Diagnostic {
         "splitlines" if matches!(ty, Type::Str | Type::LiteralStr) => diagnostic.with_help("use `lines()`"),
         _ => diagnostic,
     }
+}
+
+/// Whether a method is called on text, a `str` or one written in the source.
+fn is_text(ty: &Type) -> bool {
+    matches!(ty, Type::Str | Type::LiteralStr)
 }
 
 /// What a problem `no_method` made says is missing: who it's missing from, as it says it, and the
@@ -449,6 +462,55 @@ pub(crate) fn describe(ty: &Type) -> String {
     }
 }
 
+/// What to write for a format that pads to a width, as Python's `{n:>6}`, `{n:<6}`, `{n:^6}` or
+/// `{n:02}`, which Fennec has no format for: the text padded with `rjust`, `ljust`, `center` or
+/// `zfill`, as `str(value).rjust(6)`, or `f"{value:.2f}".rjust(8)` with the rest of the format.
+/// `None` for a format with no width.
+fn padded(spec: &str) -> Option<String> {
+    let aligned = |c: char| matches!(c, '<' | '>' | '^');
+    let mut chars = spec.chars();
+    // An alignment, after a character to pad with when there is one.
+    let (fill, align, rest) = match (chars.next(), chars.next()) {
+        (Some(fill), Some(align)) if aligned(align) => (Some(fill), Some(align), chars.as_str()),
+        (Some(align), _) if aligned(align) => (None, Some(align), spec.get(1..)?),
+        _ => (None, None, spec),
+    };
+    let zeros = align.is_none() && rest.starts_with('0');
+    let digits = rest.find(|c: char| !c.is_ascii_digit()).unwrap_or(rest.len());
+    let (width, after) = rest.split_at(digits);
+    let width: usize = width.parse().ok().filter(|width| *width > 0)?;
+    // What follows the width is kept only when it's a format Fennec has, as `.2f`: one that isn't,
+    // as `x`, is told the formats there are.
+    if !known_format(after) {
+        return None;
+    }
+    let method = match (align, zeros) {
+        (Some('<'), _) => "ljust",
+        (Some('^'), _) => "center",
+        (_, true) => "zfill",
+        _ => "rjust",
+    };
+    let text = if after.is_empty() { "str(value)".to_owned() } else { format!("f\"{{value:{after}}}\"") };
+    let fill = fill.filter(|fill| *fill != ' ').map_or_else(String::new, |fill| format!(", fill=\"{fill}\""));
+    Some(format!("a format has no width: pad the text instead, as `{text}.{method}({width}{fill})`"))
+}
+
+/// Whether `spec` is a format Fennec has, or none: an optional `,`, then `.N`, then `f` or `d`.
+fn known_format(spec: &str) -> bool {
+    let rest = spec.strip_prefix(',').unwrap_or(spec);
+    let rest = match rest.strip_prefix('.') {
+        Some(places) => {
+            let digits = places.find(|c: char| !c.is_ascii_digit()).unwrap_or(places.len());
+            if digits == 0 {
+                return false;
+            }
+            places.get(digits..).unwrap_or_default()
+        }
+        None => rest,
+    };
+    matches!(rest, "" | "f" | "d")
+}
+
 /// An f-string format spec that doesn't fit its value, or `None` when it fits.
 /// A spec is an optional `,` for thousands separators, an optional `.N` for decimal places,
 /// and an optional `f` or `d`; only a number takes one.
@@ -469,7 +531,8 @@ pub(crate) fn bad_spec(spec: &str, ty: &Type, span: Span) -> Option<Diagnostic> 
         None => (false, rest),
     };
     if !matches!(kind, "" | "d" | "f") {
-        return Some(Diagnostic::new(format!("Fennec has no format `{spec}`"), span).with_help(FORMS));
+        let help = padded(spec).unwrap_or_else(|| FORMS.to_owned());
+        return Some(Diagnostic::new(format!("Fennec has no format `{spec}`"), span).with_help(help));
     }
     // A sized integer formats as an int does, and an `f32` as a float.
     let number = match ty {

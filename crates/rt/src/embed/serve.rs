@@ -115,6 +115,9 @@ thread_local! {
     /// process ran out of files: each one's read ends, as at the end of what was sent, and each
     /// one's write fails as closed.
     static ENDED_IDLE: RefCell<HashSet<usize>> = RefCell::new(HashSet::new());
+    /// Whether the wait that just ended on this worker, parked on a copy of its connection's socket,
+    /// was one of those ended: under the copy's token, not the connection's (`Conn::ended_idle`).
+    static ENDED_ON_A_COPY: Cell<bool> = const { Cell::new(false) };
     /// When the task running on this worker was last resumed.
     static SLICE: Cell<Option<Instant>> = const { Cell::new(None) };
     /// The task this worker is running, for a server it starts to know where it was started.
@@ -279,11 +282,11 @@ pub struct Conn {
     /// through part of it for a newline looks again from the start once another has taken some.
     taken: AtomicU64,
     /// The registry of the worker whose poll it's registered with, when it is. Only a task on that
-    /// worker parks on it: a wait on another thread blocks it, moving the socket off that poll and
-    /// back as a second wait there does.
+    /// worker parks on it: a task on another worker parks on a copy of it (`park_on_its_copy`), and
+    /// a wait outside any task blocks its thread, moving the socket off that poll and back.
     home: Option<Arc<Registry>>,
-    /// Whether a task is parked on it. The poll knows one task for each socket, so a second waits
-    /// blocking its thread.
+    /// Whether a task is parked on it. The poll knows one task for each socket, so a second, as a
+    /// task writing to it while its round waits to read, parks on a copy of it.
     parked: AtomicBool,
     /// Held by a wait that blocks its thread while it has the socket off its worker's poll, so two
     /// such waits, on two threads, take turns at it.
@@ -319,7 +322,20 @@ pub struct Conn {
     /// Its share of the room every server's request bodies have, for the body it's reading or
     /// answering: given back as its next request starts, as it ends, or as it goes.
     pub(super) body_held: crate::stdlib::net::BodyHeld,
+    /// Whether `serve` read a request's head on it and nothing's been written since, and whether
+    /// that request was a `HEAD`: `OWED`, `OWED_TO_HEAD`, or 0. A round that crashes then answers
+    /// it as `serve` answers a failed request, rather than closing it with no answer.
+    owed: AtomicU8,
 }
+
+/// `Conn::owed` when a request's head was read and nothing's been written since.
+const OWED: u8 = 1;
+/// `Conn::owed` when that request was a `HEAD`, which is answered with no body.
+const OWED_TO_HEAD: u8 = 2;
+
+/// What `serve` answers a request it couldn't answer with, saying nothing of why: std.net's
+/// `COULDNT_ANSWER`, which `serve` answers a failed request with.
+const COULDNT_ANSWER: &str = "the server couldn't answer this request";
 
 /// One of a connection's parts, locked for one step. Nothing panics while one is held, so a
 /// poisoned lock's part is as good as any.
@@ -367,7 +383,42 @@ impl Conn {
             label: 0,
             reads_by: Mutex::new(Reads::AsGiven),
             body_held: crate::stdlib::net::BodyHeld::default(),
+            owed: AtomicU8::new(0),
         }
+    }
+
+    /// Notes that `serve` read a request's head on it, `HEAD` or another, and owes it an answer.
+    pub(super) fn owes_an_answer(&self, head_only: bool) {
+        self.owed.store(if head_only { OWED_TO_HEAD } else { OWED }, Ordering::Relaxed);
+    }
+
+    /// What its round's end, `result`, does with it: a round that crashed answers the request it
+    /// owes, as `answer_a_crash` says, and then it lingers. A crash is anything but a round's end,
+    /// failure or `break`, as the worker reads it.
+    pub(super) fn round_ended(&self, result: i64) {
+        if !matches!(result, 0 | ROUND_FAILED | ROUND_BROKE) {
+            self.answer_a_crash();
+        }
+        self.linger();
+    }
+
+    /// Answers the request it owes an answer, if it owes one, as its round has crashed: with the
+    /// 500 `serve` answers a failed request with, saying only that the server couldn't answer it,
+    /// and that the connection closes, as it then does. `docs/language.md` says a crash is
+    /// answered so: before, the client got no answer at all, which a client or a proxy takes for
+    /// a broken connection, and may send again (reviewer round 3, 2026-12-04). It has a second to
+    /// go, as the connection's linger does: its client may not be reading.
+    fn answer_a_crash(&self) {
+        let owed = self.owed.swap(0, Ordering::Relaxed);
+        if owed == 0 {
+            return;
+        }
+        let head = format!(
+            "HTTP/1.1 500 Internal Server Error\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+            COULDNT_ANSWER.len()
+        );
+        let answer = if owed == OWED_TO_HEAD { head } else { head + COULDNT_ANSWER };
+        let _ = self.write_within(answer.as_bytes(), Some(Duration::from_secs(1)));
     }
 
     /// Whether this thread is the worker whose poll it's registered with, where a task waiting on it
@@ -437,6 +488,11 @@ impl Conn {
     /// Whether it was ended to make room for another connection, as it waited for a next message or
     /// for room to write. Nearly always none has been, which is looked at first.
     fn ended_idle(&self) -> bool {
+        // A wait on a copy of it was ended under the copy's token, which the wait looked for.
+        if ENDED_ON_A_COPY.take() {
+            self.made_room.store(true, Ordering::Relaxed);
+            return true;
+        }
         let ended = !ENDED_IDLE.with_borrow(HashSet::is_empty)
             && self.is_home()
             && ENDED_IDLE.with_borrow_mut(|ended| ended.remove(&self.token.0));
@@ -772,6 +828,7 @@ impl Conn {
         crate::stdlib::net::wrote_to_a_connection();
         let until = Until::after(timeout);
         self.read_since_write.store(false, Ordering::Relaxed);
+        self.owed.store(0, Ordering::Relaxed);
         // The next message is counted from here. Bytes of it read ahead with the last one's don't
         // start it, so a wait for its rest would otherwise be ranked by the last one's count, and
         // as arriving since the last one began.
@@ -852,8 +909,16 @@ impl Conn {
         if until.deadline.is_some_and(|deadline| deadline <= Instant::now()) {
             return Err(Failure::TimedOut(until.timeout.unwrap_or_default()));
         }
+        // A task told to stop before it came here is cut short here, as at every other park: the
+        // stop's wake has come and gone, so parked, it waited for its client, and its block with
+        // it, for as long as the client stayed silent (reviewer round 3, 2026-12-04). A round is
+        // never stopped this way, and a cleanup in its grace isn't either.
+        if cut_short() {
+            return Err(Failure::Cancelled);
+        }
         // What a task has printed comes out before it waits, however long that is.
         super::write_kept_output();
+        ENDED_ON_A_COPY.set(false);
         let waited =
             if self.is_home() && !super::state_is_borrowed() && !self.parked.swap(true, Ordering::Acquire) {
                 parking(interest, until.deadline, None);
@@ -874,6 +939,8 @@ impl Conn {
                     Some(Wake::Ready(_)) => Waited::Ready,
                     None => self.block(interest, until, call)?,
                 }
+            } else if can_park() {
+                self.park_on_its_copy(interest, until)
             } else {
                 self.block(interest, until, call)?
             };
@@ -881,6 +948,35 @@ impl Conn {
             Waited::Ready => Ok(()),
             Waited::TimedOut => Err(Failure::TimedOut(until.timeout.unwrap_or_default())),
             Waited::Cancelled => Err(Failure::Cancelled),
+        }
+    }
+
+    /// Parks this task on a copy of the socket, in its own worker's poll, under a token of its own:
+    /// for a task that can park, when another task is parked on the socket itself, or this one is
+    /// on another worker. A task that writes a connection's answers while its round waits to read,
+    /// as a chat's writer task does, blocked its worker's thread here, and every task there with it,
+    /// for as long as its client didn't read: as many such clients as workers froze the server.
+    /// Its client holding it up, it's ended to make room as a wait on the socket itself is, under
+    /// the copy's token (`ENDED_ON_A_COPY`).
+    fn park_on_its_copy(&self, interest: Interest, until: Until) -> Waited {
+        let token = next_token();
+        let copy = || {
+            let stream = locked(&self.stream);
+            #[cfg(unix)]
+            let copied =
+                std::os::fd::AsFd::as_fd(&*stream).try_clone_to_owned().map(std::net::TcpStream::from);
+            #[cfg(windows)]
+            let copied = std::os::windows::io::AsSocket::as_socket(&*stream)
+                .try_clone_to_owned()
+                .map(std::net::TcpStream::from);
+            copied.ok().map(|copy| Box::new(TcpStream::from_std(copy)) as PollCopy)
+        };
+        let parked = park_on_a_copy(token, copy, interest, until.deadline);
+        ENDED_ON_A_COPY.set(ENDED_IDLE.with_borrow_mut(|ended| ended.remove(&token.0)));
+        match parked {
+            Parked::Ready => Waited::Ready,
+            Parked::TimedOut => Waited::TimedOut,
+            Parked::Cancelled => Waited::Cancelled,
         }
     }
 
@@ -2795,8 +2891,18 @@ fn off_thread_on<R: Send + 'static>(
         if let Some(done) = result.lock().unwrap_or_else(PoisonError::into_inner).take() {
             break done;
         }
-        // Cancelled before it finished: the work runs to its end, and this waits for it.
-        let _ = yield_task_always();
+        // Woken before the work's done, by a stop: the work runs to its end, and this waits for its
+        // wake, parked again on the same token. It looped through yields before, a stopped task
+        // spending its worker's time for as long as the work took (reviewer round 3, 2026-12-04).
+        // A round cancelled can't park again, so it yields until the work's done.
+        if fennec_parked::is_cancelled() {
+            let _ = yield_task_always();
+            continue;
+        }
+        parking(Interest::READABLE, None, None);
+        if fennec_parked::park(u64::try_from(token.0).unwrap_or(0)).is_none() {
+            let _ = yield_task_always();
+        }
     };
     back_from_blocking(failing);
     done

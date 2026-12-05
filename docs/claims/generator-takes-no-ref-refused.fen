@@ -1,0 +1,18 @@
+# A generator function can't take a `ref` parameter, `ref self` included: it's a compile error.
+struct Counter:
+    count: int
+
+    def ticks(ref self) -> Iterator[int]:
+        # error: a generator can't take `ref self`: it runs after its call has given it back
+        for n in range(self.count):
+            yield n
+
+def doubled(ref numbers: list[int]) -> Iterator[int]:
+    # error: a generator can't take `ref numbers`: it runs after its call has given it back
+    for n in numbers:
+        yield n * 2
+
+def main(stdout: Stdout):
+    mut numbers = [1, 2]
+    mut counter = Counter(count=2)
+    stdout.print(sum(doubled(ref numbers)), sum(counter.ticks()))

@@ -68,14 +68,22 @@ def main(stdout: Stdout):
         if holder == Holder(mark=Marker()):
             counted += 1
     stdout.print(counted, holders[1], len(holders))
-    mut nested = [Nested(first=made(at), holder=Holder(mark=Marker()), last=trailing(at)) for at in range(3)]
+    mut nested = [
+        Nested(first=made(at), holder=Holder(mark=Marker()), last=trailing(at)) for at in range(3)
+    ]
     nested[1].first.n += 100
     nested[2].last.name = "renamed, long enough to need a block of its own"
     copied = nested
     nested[0].last.n = -1
     stdout.print(nested[1].first.n, nested[2].last.name, nested[0].last.n, copied[0].last.n)
     stdout.print(nested[0] == copied[0], nested[1] == copied[1], len(nested))
-    mut ending = [Ending(n=at, name=f"ending {at}, a name long enough for a block", mark=Marker()) for at in range(3)]
+    mut ending = [
+        Ending(
+            n=at,
+            name=f"ending {at}, a name long enough for a block",
+            mark=Marker(),
+        ) for at in range(3)
+    ]
     ending[1].n += 10
     stdout.print(ending[1].n, ending[2].name, ending[0])
     mut by_name = dict[str, Pair]()
@@ -90,18 +98,52 @@ def main(stdout: Stdout):
     stdout.print(endings[1].n, endings[1].name, endings)
     five = [Marker() for at in range(5)]
     three = [Marker() for at in range(3)]
-    stdout.print(len(five + three), len(five[1:4]), len(five[3:]), len(five[4:1]), five[:2], Marker() in five[2:])
-    stdout.print(five == three, five == five[:], three != five[:3], len(holders + holders), Holder(mark=Marker()) in holders[3:])
+    stdout.print(
+        len(five + three),
+        len(five[1:4]),
+        len(five[3:]),
+        len(five[4:1]),
+        five[:2],
+        Marker() in five[2:],
+    )
+    stdout.print(
+        five == three,
+        five == five[:],
+        three != five[:3],
+        len(holders + holders),
+        Holder(mark=Marker()) in holders[3:],
+    )
     mut grown = five
     grown.append(Marker())
     grown.extend(three[1:])
     grown.insert(2, Marker())
     stdout.print(len(five), len(grown), len(sorted(grown, key=mark => 0)), five == grown[:5])
     mut removing = [Marker(), Marker()]
-    stdout.print(removing.remove(Marker()) is not None, len(removing), five.count(Marker()), five.index(Marker()) else -1, Marker() in list[Marker]())
+    stdout.print(
+        removing.remove(Marker()) is not None,
+        len(removing),
+        five.count(Marker()),
+        five.index(Marker()) else -1,
+        Marker() in list[Marker](),
+    )
     boths = [Both(mark=Marker(), flag=Flag()) for at in range(4)]
     wraps = [Wrap(item=Marker()) for at in range(4)]
     tuples = [(Marker(), Flag()) for at in range(3)]
-    stdout.print(len(boths + boths), len(boths[1:3]), Both(mark=Marker(), flag=Flag()) in boths, boths == boths[:2])
-    stdout.print(len(wraps + wraps), len(wraps[1:3]), Wrap(item=Marker()) in wraps, wraps == wraps[:2])
-    stdout.print(len(tuples + tuples), tuples[1:], (Marker(), Flag()) in tuples, tuples == tuples[:2])
+    stdout.print(
+        len(boths + boths),
+        len(boths[1:3]),
+        Both(mark=Marker(), flag=Flag()) in boths,
+        boths == boths[:2],
+    )
+    stdout.print(
+        len(wraps + wraps),
+        len(wraps[1:3]),
+        Wrap(item=Marker()) in wraps,
+        wraps == wraps[:2],
+    )
+    stdout.print(
+        len(tuples + tuples),
+        tuples[1:],
+        (Marker(), Flag()) in tuples,
+        tuples == tuples[:2],
+    )

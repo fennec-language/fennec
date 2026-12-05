@@ -33,12 +33,19 @@ impl FnCx<'_> {
         };
         let ty = self.checker.settled(&ty);
         let ty = if literal { ty } else { ty.without_literal() };
-        if crate::lend::lent(&ty).is_some()
-            && matches!(expr.kind, ExprKind::Call { .. } | ExprKind::Try { .. })
-            && !self.with_values.contains(&(expr.span.start, expr.span.end))
-        {
-            self.source_outside_with(expr, &ty);
-        }
+        // A source called outside a `with` is said to be once, and what it lends is taken to be
+        // what's there, so `conn.write(...)` after `conn = net.connect(...)?` says nothing more.
+        let ty = match crate::lend::lent(&ty) {
+            Some(lent)
+                if matches!(expr.kind, ExprKind::Call { .. } | ExprKind::Try { .. })
+                    && !self.with_values.contains(&(expr.span.start, expr.span.end)) =>
+            {
+                let lent = lent.clone();
+                self.source_outside_with(expr, &ty);
+                lent
+            }
+            _ => ty,
+        };
         self.record(expr.span, &ty);
         ty
     }
@@ -210,13 +217,27 @@ impl FnCx<'_> {
         }
         let mut kinds: Vec<String> = Vec::new();
         for ty in types {
-            let kind = a(&self.checker.settled(ty));
+            // A function is said as its type, `(int) -> int`, so two that don't mix read apart.
+            let ty = match self.checker.settled(ty) {
+                Type::Function(key) => {
+                    self.checker.signature(&key).map_or(Type::Function(key), |signature| {
+                        let params = signature.params.iter().map(|param| param.ty.clone()).collect();
+                        Type::Arrow(params, Box::new(signature.returns))
+                    })
+                }
+                other => other,
+            };
+            let kind = a(&ty);
             if !kinds.contains(&kind) {
                 kinds.push(kind);
             }
         }
+        let functions =
+            types.iter().all(|ty| matches!(self.checker.settled(ty), Type::Function(_) | Type::Arrow(..)));
         let help = if kinds.iter().all(|kind| kind == "an int" || kind == "a float") {
             "ints and floats don't mix: write whole floats with a decimal point, like `10.0`, or convert with float(...)"
+        } else if functions {
+            "functions held together take and give back the same, with no type parameters or `ref` parameter: wrap one that doesn't in an arrow that does, and calls it"
         } else {
             "a value has one type: convert one side, as `str(count)` or `int.parse(text)?`, or make an enum with a case for each"
         };

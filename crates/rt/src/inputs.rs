@@ -1,7 +1,8 @@
 //! What a program is handed from outside: its command-line arguments, which `main` receives
 //! as `args: Args`, and its standard input, as `stdin: Stdin`.
 
-use std::io::BufRead;
+use std::io::{BufRead, BufReader};
+use std::sync::{Mutex, PoisonError};
 
 use fennec_syntax::{Diagnostic, Span};
 
@@ -31,14 +32,88 @@ impl Default for Inputs {
     }
 }
 
+/// The process's standard input, which every read of it reads through, rather than through
+/// `std::io::stdin()`'s own buffer: what's in hand here can be looked at without a read that could
+/// wait, so a task waits for more parked, where a stop cuts its wait short. Its reads ask for
+/// more than `stdin()`'s own buffer holds, so they go past that buffer, which stays empty.
+static INPUT: Mutex<Option<BufReader<std::io::Stdin>>> = Mutex::new(None);
+
+/// How much a read of standard input asks for: more than `std::io::stdin()`'s own buffer, 8 KiB.
+const INPUT_ROOM: usize = 64 * 1024;
+
+/// Does `work` with the process's standard input, as `INPUT` holds it.
+fn with_input<R>(work: impl FnOnce(&mut BufReader<std::io::Stdin>) -> R) -> R {
+    let mut input = INPUT.lock().unwrap_or_else(PoisonError::into_inner);
+    work(input.get_or_insert_with(|| BufReader::with_capacity(INPUT_ROOM, std::io::stdin())))
+}
+
+/// Reads standard input up to and with the next line's end, or to the end, into `line`, waiting
+/// for as long as that takes, where this is: for `stdin.lines()`.
+pub(crate) fn line_waiting_here(line: &mut Vec<u8>) -> std::io::Result<usize> {
+    with_input(|input| input.read_until(b'\n', line))
+}
+
+/// Takes what standard input has in hand, as much of it as `take` says it wants, appending it to
+/// `into`; then waits for more, and reads in what's come. Gives back once `take` says it's done,
+/// or at the end of the input.
+fn read_in(into: &mut Vec<u8>, take: impl Fn(&[u8]) -> (usize, bool)) -> std::io::Result<()> {
+    loop {
+        let done = with_input(|input| {
+            let held = input.buffer();
+            let (count, done) = take(held);
+            into.extend_from_slice(held.get(..count).unwrap_or_default());
+            input.consume(count);
+            done
+        });
+        if done {
+            return Ok(());
+        }
+        wait_for_input()?;
+        let came = crate::stdlib::fs::blocking(|| with_input(|input| input.fill_buf().map(<[u8]>::len)))?;
+        if came == 0 {
+            return Ok(());
+        }
+    }
+}
+
+/// Waits until standard input has something to read, or has ended. In a task that can park, it
+/// parks on a copy of it in its worker's poll, so a stop cuts the wait short, as
+/// `docs/language.md` says a stop cuts a stdin read: it waited on a blocking thread, which a stop
+/// can't cut, so a stopped task's block waited until there was input (reviewer round 3,
+/// 2026-12-04). Anywhere else, the read that follows waits.
+#[cfg_attr(
+    not(all(unix, any(test, feature = "threads"))),
+    expect(
+        clippy::unnecessary_wraps,
+        reason = "only a task waits here, on the runtime with threads, on Unix"
+    )
+)]
+fn wait_for_input() -> std::io::Result<()> {
+    #[cfg(all(unix, any(test, feature = "threads")))]
+    if crate::embed::serve::can_park() {
+        use std::os::fd::{AsFd, AsRawFd};
+        // A copy, so that two tasks' waits for input are two in the poll.
+        let copy = std::io::stdin().as_fd().try_clone_to_owned()?;
+        let token = crate::embed::serve::next_token();
+        let parked = crate::embed::serve::park_on_fd(token, copy.as_raw_fd(), mio::Interest::READABLE, None);
+        if parked == crate::embed::serve::Parked::Cancelled {
+            return Err(std::io::Error::other("it was stopped"));
+        }
+    }
+    Ok(())
+}
+
 /// `stdin.read_line()`: the next line of standard input without its ending, `None` at the end,
 /// or an `IoError`. It reads through the process's one buffer, as `lines()` does, so nothing read
-/// ahead is lost between them, and in a task it waits on a blocking thread.
+/// ahead is lost between them. In a task, it waits for input parked, and reads on a blocking
+/// thread.
 pub(crate) fn read_line() -> Value {
-    let read = crate::stdlib::fs::blocking(|| {
-        let mut line = Vec::new();
-        std::io::stdin().lock().read_until(b'\n', &mut line).map(|_| line)
-    });
+    let mut line = Vec::new();
+    let read = read_in(&mut line, |held| match held.iter().position(|byte| *byte == b'\n') {
+        Some(at) => (at + 1, true),
+        None => (held.len(), false),
+    })
+    .map(|()| line);
     match read {
         Ok(line) if line.is_empty() => Value::Ok(std::rc::Rc::new(Value::None)),
         Ok(mut line) => {
@@ -55,17 +130,14 @@ pub(crate) fn read_line() -> Value {
 }
 
 /// `stdin.read_chunk(size)`: up to `size` bytes of standard input, empty at the end, or an
-/// `IoError`, through the same buffer as `read_line`.
+/// `IoError`, through the same buffer as `read_line`: what's in hand, or else what comes next.
 pub(crate) fn read_chunk(size: usize) -> Value {
-    let read = crate::stdlib::fs::blocking(move || {
-        // A read gives what's there, up to `size`, so it needn't make room for more than one
-        // read takes in, however big `size` is.
-        let mut chunk = vec![0; size.min(64 * 1024)];
-        std::io::Read::read(&mut std::io::stdin().lock(), &mut chunk).map(|count| {
-            chunk.truncate(count);
-            chunk
-        })
-    });
+    let mut chunk = Vec::new();
+    let read = read_in(&mut chunk, |held| {
+        let count = held.len().min(size);
+        (count, count > 0 || size == 0)
+    })
+    .map(|()| chunk);
     match read {
         Ok(chunk) => Value::Ok(std::rc::Rc::new(Value::Bytes(std::rc::Rc::from(chunk)))),
         Err(error) => crate::stdlib::fs::io_error(&format!("couldn't read input: {error}")),

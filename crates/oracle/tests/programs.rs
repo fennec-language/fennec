@@ -89,9 +89,9 @@ fn a_ref_reaches_its_place_though_a_loop_names_something_the_same() {
 }
 
 /// A nested `def` copies the names it reads when it's written, as an arrow function does, so it
-/// runs after its call is over, kept past its loop's turn, calling itself, and in a method with
-/// `self` and a type parameter (Fable's oracle audit, finding 7). A change to a name it reads
-/// after it's written is refused in check, since #2877.
+/// runs after its call is over, kept past its loop's turn, held in a list and called from there,
+/// calling itself, and in a method with `self` and a type parameter (Fable's oracle audit,
+/// finding 7). A change to a name it reads after it's written is refused in check, since #2877.
 #[test]
 fn a_nested_def_reads_the_names_around_it_as_they_were_when_written() {
     prints(
@@ -124,9 +124,15 @@ fn a_nested_def_reads_the_names_around_it_as_they_were_when_written() {
                     return n + turn * 10
                 last = shown
             stdout.print(last(1))
+            mut made = list[(int) -> int]()
+            for turn in [1, 2]:
+                def scaled(n: int) -> int:
+                    return n * turn
+                made.append(scaled)
+            stdout.print(made[0](10), made[1](10))
             stdout.print(countdown(3), Box[str](item='x').doubled())
         ",
-        "7\n21\n[3, 2, 1, 0] [\"x\", \"x\"]\n",
+        "7\n21\n10 20\n[3, 2, 1, 0] [\"x\", \"x\"]\n",
     );
 }
 
@@ -3265,6 +3271,9 @@ fn a_table_gives_each_item_an_id_that_finds_it_or_nothing() {
             units[unit_id].health += 5
             for ref unit in units:
                 unit.health *= 2
+            for found, ref unit in units.items():
+                if found == unit_id:
+                    unit.health += 1
             stdout.print(units, units.update(unit_id, Unit(health=9)), units[unit_id].health)
             _ = units.remove(unit_id)
             stdout.print(units[unit_id])
@@ -3273,7 +3282,7 @@ fn a_table_gives_each_item_an_id_that_finds_it_or_nothing() {
         printed,
         "Table([\"d\", \"b\", \"e\"]) 3 Id(0) Id(2) False False None\n\
          False [(Id(0), \"d\"), (Id(1), \"b\"), (Id(2), \"e\")]\n\
-         Table([Unit(health=12)]) True 9\n"
+         Table([Unit(health=13)]) True 9\n"
     );
     let Ended::Stopped(said) = ended else { panic!("it ended {ended:?}") };
     assert!(
@@ -3858,6 +3867,112 @@ fn a_types_own_index_reads_writes_back_and_gives_positions() {
          [7, 102, 31] 3\n",
     );
 }
+
+/// A field of a part read through a type's plain `def []` and lent by `ref` to a call comes back
+/// at the call's end, is checked against its struct's `where` rule, and is written back through
+/// `def []=`, nested too, in a program with `where` rules anywhere. The oracle used to look for
+/// the part after writing it back, and refused such a program, "a place whose name is gone": the
+/// night of 2026-12-04's random program 155 for seed 47264438176 (#3087). A part kept within its
+/// rule is written back; one that breaks it stops the program at the call. What each prints is
+/// what the compiled program printed.
+#[test]
+fn a_part_lent_through_a_types_own_index_is_checked_and_written_back() {
+    prints(
+        PART_LENT_THROUGH_AN_INDEX,
+        "[Part(name=\"bolt\", x=11), Part(name=\"nut\", x=3)] 1\n\
+         [Gauge(name=\"a\", level=5), Gauge(name=\"b\", level=10)] 2\n\
+         [Gauge(name=\"a\", level=7), Gauge(name=\"b\", level=10)] 3\n",
+    );
+    let (printed, ended) = ran(PART_BROKEN_THROUGH_AN_INDEX);
+    assert_eq!(printed, "[Gauge(name=\"a\", level=15)] 1\n");
+    let broken = "this breaks the `where` rule on `Gauge.level`\n  --> test.fen:23:5\n";
+    assert!(matches!(&ended, Ended::Stopped(said) if said.contains(broken)), "{ended:?}");
+}
+
+const PART_LENT_THROUGH_AN_INDEX: &str = r#"struct Part:
+    name: str
+    x = 0
+
+struct Shelf:
+    parts: list[Part]
+    writes = 0
+
+    def [](self, at: int) -> Part:
+        return self.parts[at]
+
+    def []=(ref self, at: int, part: Part):
+        self.parts[at] = part
+        self.writes += 1
+
+struct Gauge:
+    name: str
+    level = 0 where level <= 20
+
+struct Rack:
+    gauges: list[Gauge]
+    writes = 0
+
+    def [](self, at: int) -> Gauge:
+        return self.gauges[at]
+
+    def []=(ref self, at: int, gauge: Gauge):
+        self.gauges[at] = gauge
+        self.writes += 1
+
+struct Room:
+    rack: Rack
+
+    def [](self, name: str) -> Rack:
+        return self.rack
+
+    def []=(ref self, name: str, rack: Rack):
+        self.rack = rack
+
+def bumped(ref value: int, by: int):
+    value += by
+
+def dipped(ref value: int, by: int):
+    value += by
+    value -= by
+
+def main(stdout: Stdout):
+    mut shelf = Shelf(parts=[Part(name="bolt", x=2), Part(name="nut", x=3)])
+    bumped(ref shelf[0].x, by=9)
+    stdout.print(shelf.parts, shelf.writes)
+    mut rack = Rack(gauges=[Gauge(name="a", level=5), Gauge(name="b")])
+    dipped(ref rack[0].level, by=30)
+    bumped(ref rack[1].level, by=10)
+    stdout.print(rack.gauges, rack.writes)
+    mut room = Room(rack=rack)
+    bumped(ref room["back"][0].level, by=2)
+    stdout.print(room.rack.gauges, room.rack.writes)
+"#;
+
+const PART_BROKEN_THROUGH_AN_INDEX: &str = r#"struct Gauge:
+    name: str
+    level = 0 where level <= 20
+
+struct Rack:
+    gauges: list[Gauge]
+    writes = 0
+
+    def [](self, at: int) -> Gauge:
+        return self.gauges[at]
+
+    def []=(ref self, at: int, gauge: Gauge):
+        self.gauges[at] = gauge
+        self.writes += 1
+
+def bumped(ref value: int, by: int):
+    value += by
+
+def main(stdout: Stdout):
+    mut rack = Rack(gauges=[Gauge(name="a", level=5)])
+    bumped(ref rack[0].level, by=10)
+    stdout.print(rack.gauges, rack.writes)
+    bumped(ref rack[0].level, by=30)
+    stdout.print(rack.gauges, rack.writes)
+"#;
 
 /// Through a type's own `def []`, every built-in method that changes its value is written back
 /// through `def []=`, as compiled code does: a list's `sort`, with a key too, and `remove_where`,
@@ -6273,13 +6388,13 @@ fn the_file_system_fails_with_the_case_and_the_words_the_runtime_gives() {
         "
         ),
         "IoError.NotFound(path=\"missing.txt\")\n\
-         IoError.Other(reason=\"it's a folder, not a file\")\n\
-         IoError.Other(reason=\"it's a folder, not a file\")\n\
+         IoError.Other(reason=\"\\\"folder\\\": it's a folder, not a file\")\n\
+         IoError.Other(reason=\"\\\"folder\\\": it's a folder, not a file\")\n\
          IoError.NotFound(path=\"missing\")\n\
-         IoError.Other(reason=\"the folder isn't empty\")\n\
+         IoError.Other(reason=\"\\\"folder\\\": the folder isn't empty\")\n\
          IoError.AlreadyExists(path=\"note.txt\")\n\
          IoError.Other(reason=\"this file was opened to read, not to write\")\n\
-         IoError.Other(reason=\"`a\\\\0b` can't be a path: it holds a NUL\")\n",
+         IoError.Other(reason=\"\\\"a\\\\0b\\\" can't be a path: it holds a NUL\")\n",
     );
 }
 
@@ -6297,7 +6412,9 @@ fn a_path_through_a_file_fails_as_not_a_folder() {
             stdout.print(why(() => fs.list_dir('note.txt')?))
         "
         ),
-        &"IoError.Other(reason=\"part of the path is a file, not a folder\")\n".repeat(3),
+        "IoError.Other(reason=\"\\\"note.txt/x\\\": part of the path is a file, not a folder\")\n\
+         IoError.Other(reason=\"\\\"note.txt/x\\\": part of the path is a file, not a folder\")\n\
+         IoError.Other(reason=\"\\\"note.txt\\\": part of the path is a file, not a folder\")\n",
     );
 }
 
@@ -6329,12 +6446,12 @@ fn a_narrowed_fs_reaches_only_its_folder_and_a_read_only_one_changes_nothing() {
             stdout.print(why(() => saves.read_text('saves/a\\x00b')?))
         ",
         "{} True\n\
-         `secret.txt`: it's outside what this Fs can reach\n\
-         `saves/../secret.txt`: it's outside what this Fs can reach\n\
-         `other`: it's outside what this Fs can reach\n\
-         nothing is at `missing/x`\n\
-         {} `saves/new.txt`: this Fs only reads, so it can't change it\n\
-         `saves/a\\0b` can't be a path: it holds a NUL\n",
+         \"secret.txt\": it's outside what this Fs can reach\n\
+         \"saves/../secret.txt\": it's outside what this Fs can reach\n\
+         \"other\": it's outside what this Fs can reach\n\
+         nothing is at \"missing/x\"\n\
+         {} \"saves/new.txt\": this Fs only reads, so it can't change it\n\
+         \"saves/a\\0b\" can't be a path: it holds a NUL\n",
     );
 }
 
@@ -6568,7 +6685,7 @@ fn a_program_makes_an_io_error_of_its_own() {
                 stdout.print(repr(why), why.message())
                 ''
         ",
-        "IoError.Other(reason=\"missing.txt is missing: nothing is at `missing.txt`\") missing.txt is missing: nothing is at `missing.txt`\n",
+        "IoError.Other(reason=\"missing.txt is missing: nothing is at \\\"missing.txt\\\"\") missing.txt is missing: nothing is at \"missing.txt\"\n",
     );
 }
 

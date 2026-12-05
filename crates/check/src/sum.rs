@@ -89,7 +89,7 @@ impl FnCx<'_> {
             return;
         }
         // A list of floats adds in `math.fixed_sum`'s order, written in Fennec, as a sum one item
-        // at a time does in every engine.
+        // at a time does when built.
         if item == Type::Float
             && !call.over_parallel
             && matches!(self.checker.settled(&call.items_in), Type::List(held) if *held == Type::Float)

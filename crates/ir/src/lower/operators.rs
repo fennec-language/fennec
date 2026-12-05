@@ -1,4 +1,4 @@
-//! Operators: those the engines provide, and a type's own, which are calls to its methods.
+//! Operators: the built-in ones, and a type's own, which are calls to its methods.
 
 use fennec_check::Type;
 use fennec_syntax::{BinOp, Span, UnaryOp};
@@ -371,7 +371,7 @@ impl Lowering<'_> {
         Ok(same)
     }
 
-    /// `<`, `>`, `<=` or `>=` on two tuples, one of whose items has no order the engines provide,
+    /// `<`, `>`, `<=` or `>=` on two tuples, one of whose items has no built-in order,
     /// as a struct with its own `<`. Each is `<` with its sides swapped or its answer turned
     /// over, as a type's own `>`, `<=` and `>=` are: `a > b` is `b < a`, and `a <= b` is
     /// `not b < a`.
@@ -531,7 +531,7 @@ impl Lowering<'_> {
         Ok(Some(Operand::Local(flipped)))
     }
 
-    /// Whether the engines provide an operator on these values.
+    /// Whether an operator on these values is built in.
     pub(super) fn check_operands(&self, op: BinOp, lhs: &Operand, rhs: &Operand) -> Lowered<()> {
         let (mut left, mut right) = (type_in(&self.locals, lhs), type_in(&self.locals, rhs));
         // A number written out beside a sized one is of its size, as the checker found.

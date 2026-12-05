@@ -26,6 +26,8 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicU8;
 use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU64, Ordering};
 use std::sync::{Mutex, PoisonError};
+#[cfg(any(test, feature = "threads"))]
+use std::time::{Duration, Instant};
 
 #[cfg(any(test, feature = "threads"))]
 use super::table::Table;
@@ -155,8 +157,14 @@ impl Waiting {
 ///
 /// It's asked at each wait, never kept: what was cut short once may be woken again by the launcher
 /// itself. A task that's computing, or waiting on something outside the program, keeps the waits
-/// going. Where everything in the program is stuck, so the deadlock check would report, a crash
-/// still unsaid cuts its launcher's waits instead (`backstop`), once for each crash.
+/// going: for as long as it works, or, launched with `stop_after`, for at most that long after the
+/// crash, or after its launch if that came later. Past that it's not looked at, nor is anything
+/// under it, and nothing's stopped: every stop still comes from a block's end. The launcher's waits
+/// last no longer than the soonest such bound to come, then look again. Where everything in the
+/// program is stuck, so the deadlock check would report, a crash still unsaid cuts its launcher's
+/// waits instead (`backstop`), once for each crash. A wait with a bound to come is a timed one,
+/// which the check doesn't count as stuck, so the backstop then comes once the last bound under
+/// that launcher has passed: later, by at most the longest `stop_after`, never not at all.
 ///
 /// What it waits in may be a `parallel` call, whose ranges wait on other threads: they're its
 /// code, so their waits are cut short the same way, each one said here by its number.
@@ -180,6 +188,22 @@ pub(in crate::embed) struct Launcher {
     /// Whether the deadlock check has cut its waits short for a crash still unsaid (`backstop`).
     backstopped: AtomicBool,
     waking: Mutex<Vec<(u64, Waking)>>,
+    /// For a task launched with `stop_after`: when it was launched, and that bound.
+    bound: Option<(Instant, Duration)>,
+    /// When each of its tasks that crashed or failed, with its block yet to say so, did, by where
+    /// that task keeps what's under it: the bounds under it count from the oldest, so a later
+    /// crash doesn't start them again.
+    crashes: Mutex<Vec<(usize, Instant)>>,
+}
+
+/// What `quiet` and the deadline of a wait are worked out at: the time, taken once, and when the
+/// oldest crash still unsaid happened, or `None` in a replay, where no bound is ever up, as a
+/// replay takes no time and its recording says where each wait was cut.
+#[cfg(any(test, feature = "threads"))]
+#[derive(Clone, Copy)]
+struct Bounds {
+    now: Instant,
+    since: Option<Instant>,
 }
 
 /// What a wait is marked with, for the launcher above to find: for a channel's, the number the
@@ -242,10 +266,19 @@ impl Launcher {
         LAUNCHER.with_borrow_mut(|launcher| Arc::clone(launcher.get_or_insert_with(Arc::default)))
     }
 
-    /// A task launched from what's running here, or a range of a call it made when `range`: it's
-    /// under that, until it ends (`ended`).
-    pub(in crate::embed) fn under(above: &Arc<Launcher>, range: bool) -> Arc<Launcher> {
-        let made = Arc::new(Launcher { above: Some(Arc::downgrade(above)), range, ..Launcher::default() });
+    /// A task launched from what's running here, with its `stop_after` if it has one, or a range
+    /// of a call it made when `range`: it's under that, until it ends (`ended`).
+    pub(in crate::embed) fn under(
+        above: &Arc<Launcher>,
+        range: bool,
+        stop_after: Option<Duration>,
+    ) -> Arc<Launcher> {
+        let made = Arc::new(Launcher {
+            above: Some(Arc::downgrade(above)),
+            range,
+            bound: stop_after.map(|stop_after| (Instant::now(), stop_after)),
+            ..Launcher::default()
+        });
         above.under.lock().unwrap_or_else(PoisonError::into_inner).push(Arc::clone(&made));
         above.running.fetch_add(1, Ordering::SeqCst);
         made
@@ -255,6 +288,11 @@ impl Launcher {
     /// and each launcher above that with a crash pending, looks again.
     pub(in crate::embed) fn ended(self: &Arc<Launcher>, crashed: bool) {
         let Some(above) = self.above.as_ref().and_then(std::sync::Weak::upgrade) else { return };
+        // When it crashed, kept before the count says so, so a wait that finds the count finds it.
+        if crashed {
+            let at = (Arc::as_ptr(self).addr(), Instant::now());
+            above.crashes.lock().unwrap_or_else(PoisonError::into_inner).push(at);
+        }
         if crashed && above.crashed.fetch_add(1, Ordering::SeqCst) == 0 {
             CRASHES_PENDING.lock().unwrap_or_else(PoisonError::into_inner).push(Arc::downgrade(&above));
         }
@@ -266,10 +304,18 @@ impl Launcher {
     /// Whether the waits here are cut short: a task this thread or task launched, or that the
     /// caller of the call it's a range of launched, has crashed or failed, unreported, and nothing
     /// under that code can change what it waits on. Asked with no channel's queue held, as it looks
-    /// at the queues of what's under it.
-    pub(in crate::embed) fn cut_short_here() -> bool {
-        let cut_short = |launcher: &Option<Arc<Launcher>>| launcher.as_ref().is_some_and(|it| it.cut_short());
-        LAUNCHER.with_borrow(cut_short) || CALLER_S_LAUNCHER.with_borrow(cut_short)
+    /// at the queues of what's under it. When they're not, also gives back the soonest bound to
+    /// come under those launchers, from a `stop_after` (see `next_bound`): the wait looks again
+    /// then, as what's past it no longer counts.
+    pub(in crate::embed) fn cut_short_here() -> (bool, Option<Instant>) {
+        let now = Instant::now();
+        let (mut cut, mut next) = (false, None);
+        Launcher::each_here(|launcher| {
+            let (here, bound) = launcher.cut_short_at(now);
+            cut |= here;
+            next = next.into_iter().chain(bound).min();
+        });
+        (cut, next.filter(|_| !cut))
     }
 
     /// Does `each` with this thread's or task's own, and with its call's caller's when it's a range
@@ -282,7 +328,52 @@ impl Launcher {
     /// Whether its waits are cut short: one of its tasks crashed or failed, unreported, and nothing
     /// under it can change what it waits on. Looks at the queues of what's under it.
     pub(in crate::embed) fn cut_short(&self) -> bool {
-        self.crashed.load(Ordering::SeqCst) > 0 && (self.backstopped.load(Ordering::SeqCst) || self.quiet())
+        self.cut_short_at(Instant::now()).0
+    }
+
+    /// `cut_short`, at `now`, taken once for both of `quiet`'s looks and the bound it gives back
+    /// when they're not cut: a bound that passed between two times would make the looks differ,
+    /// or be left out of the deadline, and the wait would then wait with none, for good.
+    fn cut_short_at(&self, now: Instant) -> (bool, Option<Instant>) {
+        if self.crashed.load(Ordering::SeqCst) == 0 {
+            return (false, None);
+        }
+        if self.backstopped.load(Ordering::SeqCst) {
+            return (true, None);
+        }
+        let since = if super::super::replay::replaying() {
+            None
+        } else {
+            let crashes = self.crashes.lock().unwrap_or_else(PoisonError::into_inner);
+            crashes.iter().map(|(_, at)| *at).min()
+        };
+        let at = Bounds { now, since };
+        if self.quiet(at) { (true, None) } else { (false, self.next_bound(at)) }
+    }
+
+    /// When its `stop_after` is up, counted from the crash at `since`, or from its launch if that
+    /// came later: `None` for a task without one, or one whose end the clock can't hold.
+    fn bound_ends(&self, since: Instant) -> Option<Instant> {
+        let (launched, stop_after) = self.bound?;
+        since.max(launched).checked_add(stop_after)
+    }
+
+    /// Whether its `stop_after` is up, at `at`, so it no longer keeps the waits above it open.
+    fn bound_up(&self, at: Bounds) -> bool {
+        at.since.and_then(|since| self.bound_ends(since)).is_some_and(|ends| ends <= at.now)
+    }
+
+    /// The soonest bound still to come under it at `at`, of everything under it, at work or not:
+    /// one asleep now may be reading a socket by the time something else ends. One whose bound is
+    /// up has nothing under it that counts, so nothing to look again for.
+    fn next_bound(&self, at: Bounds) -> Option<Instant> {
+        let since = at.since?;
+        let under = self.under.lock().unwrap_or_else(PoisonError::into_inner).clone();
+        under
+            .iter()
+            .filter(|under| !under.bound_up(at))
+            .flat_map(|under| under.bound_ends(since).into_iter().chain(under.next_bound(at)))
+            .min()
     }
 
     /// Marks it as waiting in `mark`, or at work for 0, counting the change.
@@ -324,26 +415,27 @@ impl Launcher {
     /// range's changes counted before its wait's looked at. One look goes through them one at a
     /// time, so a task found waiting may be woken by one looked at after it, which then waits too.
     /// The second look finds that one woken, or its count moved, and nothing's cut: what moved
-    /// tells the launcher again as it next waits or ends.
-    fn quiet(&self) -> bool {
+    /// tells the launcher again as it next waits or ends. Both looks are at the time in `at`.
+    fn quiet(&self, at: Bounds) -> bool {
         let (mut first, mut second) = (Vec::new(), Vec::new());
-        self.quiet_counting(&mut first) && self.quiet_counting(&mut second) && first == second
+        self.quiet_counting(at, &mut first) && self.quiet_counting(at, &mut second) && first == second
     }
 
-    /// One look of `quiet`'s, noting each task's or range's changes, as it found them, in `seen`.
-    fn quiet_counting(&self, seen: &mut Vec<(usize, u64)>) -> bool {
+    /// One look of `quiet`'s, noting each task's or range's changes, as it found them, in `seen`. A
+    /// task whose `stop_after` is up at `at` is passed over, with everything under it.
+    fn quiet_counting(&self, at: Bounds, seen: &mut Vec<(usize, u64)>) -> bool {
         let under = self.under.lock().unwrap_or_else(PoisonError::into_inner).clone();
-        under.iter().all(|under| {
+        under.iter().filter(|under| !under.bound_up(at)).all(|under| {
             seen.push((Arc::as_ptr(under).addr(), under.changes.load(Ordering::SeqCst)));
-            under.stuck(seen)
+            under.stuck(at, seen)
         })
     }
 
     /// Whether it can't change what's above it: it waits on a channel that's still empty or still
     /// full, or sleeps, or waits at a block's end, with nothing under it able to change that, and
     /// no crash of its own pending, which would cut its wait short once that's so.
-    fn stuck(&self, seen: &mut Vec<(usize, u64)>) -> bool {
-        self.crashed.load(Ordering::SeqCst) == 0 && self.holds() && self.quiet_counting(seen)
+    fn stuck(&self, at: Bounds, seen: &mut Vec<(usize, u64)>) -> bool {
+        self.crashed.load(Ordering::SeqCst) == 0 && self.holds() && self.quiet_counting(at, seen)
     }
 
     /// Whether the channel wait marked on it still finds nothing to do, looked at with the channel's
@@ -516,7 +608,10 @@ impl Launcher {
     }
 
     /// The block that launched a task that crashed or failed has ended, saying so.
-    pub(in crate::embed) fn crash_said(&self) {
+    /// `of` is where the task that crashed kept what was under it, which its crash is kept by.
+    pub(in crate::embed) fn crash_said(&self, of: &Launcher) {
+        let of = std::ptr::from_ref(of).addr();
+        self.crashes.lock().unwrap_or_else(PoisonError::into_inner).retain(|(crashed, _)| *crashed != of);
         let _ = self.crashed.try_update(Ordering::SeqCst, Ordering::SeqCst, |count| count.checked_sub(1));
         self.backstopped.store(false, Ordering::SeqCst);
     }
@@ -686,7 +781,7 @@ pub(super) fn range_off_its_caller_starts(calling: &Calling) -> BeforeRange {
         }),
         caller_s_launcher: CALLER_S_LAUNCHER.replace(calling.launcher.clone()),
         member: calling.launcher.as_ref().filter(|_| calling.waits).map(|caller| {
-            let range = Launcher::under(caller, true);
+            let range = Launcher::under(caller, true, None);
             (Arc::clone(&range), MEMBER.replace(Some(range)))
         }),
     }

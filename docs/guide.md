@@ -627,7 +627,7 @@ def main(stdout: Stdout) fails Crashed | Closed | Timeout:
     stdout.print("after")
 ```
 
-When the block ends, the task's inbox closes, the task sums what it was sent and prints `10`, and only then does `after` print. `stop_after=1s` is how long the block's end waits for the task: past it, every wait the task is in is cut short and the task ends quietly. Without it, the block waits as long as the task runs, so a task that never returns, like a server, holds the block for good. Channels are always bounded, so `send` waits when the task falls behind.
+When the block ends, the task's inbox closes, the task sums what it was sent and prints `10`, and only then does `after` print. `stop_after=1s` is how long the block's end waits for the task: past it, every wait the task is in is cut short and the task ends quietly. Without it, the block waits as long as the task runs, so a task that never returns, like a server, holds the block for good. After another of the block's tasks crashes, it's also how long the block goes on listening for this one. Give it to a task that never returns by itself, and leave it off a worker whose results you want in full. Channels are always bounded, so `send` waits when the task falls behind.
 
 Several tasks go in one `with`, and each takes work from its own inbox. Their answers come back on a channel of your own, made with `channel` from `std.concurrent`:
 
@@ -655,7 +655,7 @@ def main(stdout: Stdout) fails Crashed | Closed:
         stdout.print(total)
 ```
 
-- A channel closes when its `with` block ends, and there's no `close()`. A task's inbox closes when its `with launch` block ends, so a `for` over it ends there, and that's how the workers above stop. A task looping over a channel made outside its block would wait for good, so give each task its own inbox, or send it a message that means stop.
+- A channel closes when its `with` block ends, or before, with `close()` on the channel or a `Sender`: a send after it fails with `Closed`, and receivers take what's left, then `None`. A task's inbox closes when its `with launch` block ends, so a `for` over it ends there, and that's how the workers above stop. A task looping over a channel made outside its block waits until the channel closes, so give each task its own inbox, or `close()` the channel once the last message is sent: every worker reading it stops when it's drained.
 - `receive()` gives the next message, or `None` once the channel is closed and empty, as `job = jobs.receive() else break`. `send_within(message, d)` and `receive_within(d)` give up after `d` with `Timeout`.
 - `answers.sender()` and `answers.inbox()` hand one end of a channel to a task, typed `Sender[T]` and `Inbox[T]`.
 - A task's inbox holds 16 messages unless `inbox_size=` says otherwise, as `launch(..., inbox_size=256)`.
@@ -768,7 +768,9 @@ test "a hash names its content" for text: str:
     assert name_of(text.encode()) == name_of(text.encode())
 ```
 
-`fennec test --real` gives tests the real disk and network instead.
+The fixed `Clock` stands still but for the test's own sleeps, which move it on at once, so a test never waits. The fakes are the test's own. A task or `parallel` range it starts can print, and what it prints is the test's, but it can't use the test's `Fs`, `Clock`, `Net` or any other capability yet: it fails, saying so. Give such a task what it needs over a channel, or test it with `--real`.
+
+`fennec test --real` gives tests the real disk, clock and network instead. What they print goes out as a run's does, and `stdout.captured()` and `stderr.captured()` still hold it, a task's lines among it.
 
 ## Commands
 

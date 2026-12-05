@@ -178,7 +178,7 @@ impl BufRead for StdinLines {
         if self.read >= self.line.len() {
             self.line.clear();
             self.read = 0;
-            std::io::stdin().lock().read_until(b'\n', &mut self.line)?;
+            crate::inputs::line_waiting_here(&mut self.line)?;
         }
         Ok(self.line.get(self.read..).unwrap_or_default())
     }
@@ -240,17 +240,19 @@ pub fn failed_for(text: i64) {
 }
 
 /// Starts a test: one that takes capabilities gets fakes in a world of its own, with nothing left
-/// by the one before.
+/// by the one before. With `fennec test --real` its world has the real ones, and keeps only what
+/// it prints, for its `captured()`.
 pub fn test_world(fakes: i64) {
     crate::stdlib::net::labels_start_over();
+    let capabilities = if real_tests() { TestCapabilities::Real } else { TestCapabilities::Fakes };
     with(|state: &mut State| {
-        state.world = (fakes != 0 && !real_tests())
-            .then(|| Box::new(TestWorld::new(TestCapabilities::Fakes)) as Box<dyn std::any::Any>);
+        state.world = (fakes != 0).then(|| Box::new(TestWorld::new(capabilities)) as Box<dyn std::any::Any>);
     });
 }
 
 /// Whether `fennec test --real` runs these tests, with the real capabilities rather than fakes:
-/// what they print then goes out as it is, and each test's line goes to standard error.
+/// what they print goes out as it is, as well as into what they've captured, and each test's line
+/// goes to standard error.
 fn real_tests() -> bool {
     static REAL: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *REAL.get_or_init(|| std::env::var_os("FENNEC_TESTS_REAL").is_some())
@@ -276,6 +278,21 @@ pub fn test_done(number: i64) {
     // The test's fakes go now rather than with the next test's, so the last test's go too, and
     // what they hold outside the program, like a test's databases, is cleaned up.
     let world = with(|state: &mut State| state.world.take());
+    // A test that failed when a task it started crashed says why the task did.
+    let crash = world
+        .as_ref()
+        .and_then(|world| world.downcast_ref::<TestWorld>())
+        .and_then(|world| world.capture().crash());
+    let failure = failure.map(|failure| match crash {
+        Some(crash) => {
+            let help = match &failure.help {
+                Some(help) => format!("{help}; a task it started crashed: {crash}"),
+                None => format!("a task it started crashed: {crash}"),
+            };
+            fennec_syntax::Diagnostic { help: Some(help), ..failure }
+        }
+        None => failure,
+    });
     drop(world);
     let trace = super::take_trace();
     let line = test_line(number, failure.as_ref().map(|failure| (failure, &trace)), &ran);

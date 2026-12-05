@@ -459,6 +459,82 @@ def main(stdout: Stdout):
     stdout.print(queue.pop(), queue.pop(), queue.pop(), queue.pop())
 "#;
 
+/// `max` and `min` of lists, several given and a list of them, order them as `<` does: by their
+/// first items that differ, then their lengths, and a list of lists the same way. Each checked,
+/// and stopped the build: "it calls `max` on a List(Int), which the compiler can't build yet".
+#[test]
+fn max_and_min_order_lists_as_less_than_does() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let (name, source) = (
+        "max_min_of_lists",
+        r#"def main(stdout: Stdout):
+    stdout.print(max([1, 2], [1, 3]), min([1, 2], [1, 2, 0]))
+    rows = [[3, 1], [3], [2, 9, 9], [3, 1, 0]]
+    stdout.print(max(rows), min(rows))
+    nested = [[[1], [2]], [[1], [1, 5]]]
+    stdout.print(max(nested), min(nested))
+    words = [["b"], ["a", "a title long enough to need a block of its own"]]
+    stdout.print(max(words), min(words)[0])
+"#,
+    );
+    let wanted = "[1, 3] [1, 2]\n[3, 1, 0] [2, 9, 9]\n[[1], [2]] [[1], [1, 5]]\n[\"b\"] a\n";
+    prints_in_both_builds(name, source, wanted)?;
+    assert!(counts_of(name, source)?.ends_with(" live 0"), "{name}");
+    Ok(())
+}
+
+/// `max` and `min` of bytes, several given and a list of them, order them as `<` does, byte by
+/// byte and then by length. Each checked, and stopped the build: "it calls `max` on a Bytes,
+/// which the compiler can't build yet".
+#[test]
+fn max_and_min_order_bytes_as_less_than_does() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let (name, source) = (
+        "max_min_of_bytes",
+        r#"def main(stdout: Stdout):
+    stdout.print(max("ab".encode(), "cd".encode()), min("ab".encode(), "a".encode()))
+    parts = ["z".encode(), "ab".encode(), "b".encode()]
+    stdout.print(max(parts), min(parts))
+"#,
+    );
+    let wanted = "bytes([99, 100]) bytes([97])\nbytes([122]) bytes([97, 98])\n";
+    prints_in_both_builds(name, source, wanted)?;
+    assert!(counts_of(name, source)?.ends_with(" live 0"), "{name}");
+    Ok(())
+}
+
+/// Tuples holding lists order item by item, each list as `<` orders lists: `<`, `>`, `<=` and
+/// `>=`, `max` and `min` of several given and of a list of them, and a tuple inside one. Each
+/// checked, and stopped the build: "it orders a struct holding a List(Int), which the compiler
+/// can't build yet".
+#[test]
+fn tuples_holding_lists_order_by_them() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let (name, source) = (
+        "tuples_holding_lists_ordered",
+        r#"def main(stdout: Stdout):
+    first = ([1, 2], 5)
+    second = ([1, 3], 0)
+    stdout.print(first < second, first > second, first <= first, second >= first)
+    stdout.print(max(first, second), min([first, second]))
+    pairs = [("x", [2.5]), ("x", [1.0, 3.0])]
+    stdout.print(max(pairs), min(pairs))
+    deep = ((1, ["b"]), (1, ["a", "c"]))
+    stdout.print(deep[0] > deep[1])
+"#,
+    );
+    let wanted = "True False True True\n([1, 3], 0) ([1, 2], 5)\n(\"x\", [2.5]) (\"x\", [1.0, 3.0])\nTrue\n";
+    prints_in_both_builds(name, source, wanted)?;
+    assert!(counts_of(name, source)?.ends_with(" live 0"), "{name}");
+    Ok(())
+}
+
 /// Shifts, `~`, sorting a list where it is, a `match` on a bool and `random_choice`.
 #[test]
 fn bits_sorts_and_choices_match_what_was_pinned() -> std::io::Result<()> {
@@ -1284,6 +1360,35 @@ def main(stdout: Stdout):
 "#,
         "{\"a\": [(1, Parcel(name=\"x\")), (2, None)]} [(3, Parcel(name=\"y\"))] (4, Parcel(name=\"z\"))\n\
          [[(\"a\", 1)], [(\"b\", None)]] {\"n\": [1]} (5, Parcel(name=\"w\")) (5, Parcel(name=\"w\"))\n",
+    )
+}
+
+/// A tuple read as the narrower tuple the checker knows it holds, as a name declared
+/// `(int, Shape)` and given `(5, Circle(...))`, read as `(int, Circle)`: each item that's a union
+/// read as the member it holds, in a tuple inside one too. It checked and didn't build: "it reads
+/// Circle | Square as Circle".
+#[test]
+fn a_tuple_is_read_as_the_narrower_tuple_it_holds() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    prints_in_both_builds(
+        "tuples_narrowed",
+        r#"struct Circle:
+    radius: float
+
+struct Square:
+    side: float
+
+type Shape = Circle | Square
+
+def main(stdout: Stdout):
+    pair: (int, Shape) = (5, Circle(radius=1.0))
+    stdout.print(pair, pair[1].radius)
+    nested: (int, (str, Shape)) = (1, ("a", Square(side=2.0)))
+    stdout.print(nested, nested[1][1].side)
+"#,
+        "(5, Circle(radius=1.0)) 1.0\n(1, (\"a\", Square(side=2.0))) 2.0\n",
     )
 }
 

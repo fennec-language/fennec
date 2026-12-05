@@ -421,7 +421,11 @@ impl Lowering<'_> {
                 }
                 return Ok(dest);
             }
+            if let Some(folded) = self.folded_in_place(&name, &values, keep.as_ref(), span)? {
+                return Ok(Some(folded));
+            }
             self.arrays_as_lists(&name, &mut values, span)?;
+            self.walked_as_lists(&name, &mut values, span);
             // A new array is given its size, which a backend keeping it as a list needs.
             if name == "array.new"
                 && let Some(Type::Array(_, size)) = &keep

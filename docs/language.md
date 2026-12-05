@@ -467,6 +467,7 @@ identity: array[float, 4] = [1.0, 0.0, 0.0, 1.0]
 ```
 
 `array[T, N]` holds exactly `N` items where the array is, with no block of its own. <!-- claim: array-t-n-holds-exactly -->
+A big one, past about 64 KiB, is kept in a block of its own instead, so it can't overflow the stack, and nothing else about it changes. <!-- claim: big-one-past-about-64-kib -->
 Write one as a list of exactly `N` items where an array goes, or as `array[T, N]()`, which fills it with the item's zero: `0`, `0.0`, `False`, `""`, `None`, or a struct made from its defaults. <!-- claim: write-one-as-list-exactly -->
 It indexes, loops with `for` and `for ref`, and has `len`, `in` and `==`. <!-- claim: indexes-loops-with-for-for -->
 A plain `=` copies it. <!-- claim: plain-copies -->

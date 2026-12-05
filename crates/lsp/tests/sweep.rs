@@ -342,10 +342,6 @@ fn renamed(text: &str, edits: &[Json]) -> String {
 /// those uses get targets.
 const RENAMES_REFUSED_AT_MOST: usize = 18;
 
-/// The most of every example's names `rename` refuses, in the nightly's sweep of them all, as
-/// `RENAMES_REFUSED_AT_MOST` is for the gate's.
-const EVERY_RENAME_REFUSED_AT_MOST: usize = 200;
-
 /// The examples whose every name is renamed: between them, a field with a `where` rule and `copy`,
 /// structs and their methods, an interface and errors in `fails` and `except`, enums and their
 /// cases, a union's `case` bindings, a `match` that leaves, channels, generic methods, and
@@ -436,21 +432,17 @@ fn fen_files(folder: &str) -> std::io::Result<Vec<PathBuf>> {
 }
 
 /// Every name in the outlines of `paths` renamed, as an editor renames it: each rename that's made
-/// gives a program that checks, at least `least` are tried, and at most `refused_at_most` are
-/// refused, saying why, as `rename` checks the program as renamed first (#3002).
-fn renames_check(root: &Path, paths: &[PathBuf], least: usize, refused_at_most: usize) {
+/// gives a program that checks, and at least `least` are tried. Gives how many were tried, and
+/// those refused, each saying why, as `rename` checks the program as renamed first (#3002).
+fn renames_check(root: &Path, paths: &[PathBuf], least: usize) -> (usize, Vec<String>) {
     let results = four_at_a_time(paths, |path| renames_in(path, root));
     let tried: usize = results.iter().map(|(tried, ..)| tried).sum();
     let broken: Vec<&String> = results.iter().flat_map(|(_, broken, _)| broken).collect();
-    let mut refused: Vec<&String> = results.iter().flat_map(|(.., refused)| refused).collect();
-    refused.sort();
     assert!(tried >= least, "only {tried} names were tried");
     assert!(broken.is_empty(), "renames that give a program that doesn't check:\n{broken:#?}");
-    assert!(
-        refused.len() <= refused_at_most,
-        "{} of {tried} renames were refused, more than {refused_at_most}:\n{refused:#?}",
-        refused.len()
-    );
+    let mut refused: Vec<String> = results.iter().flat_map(|(.., refused)| refused).cloned().collect();
+    refused.sort();
+    (tried, refused)
 }
 
 /// Every name the outlines of `RENAMED`'s examples list, each of their types, members and
@@ -460,17 +452,31 @@ fn each_name_in_examples_of_each_kind_renames_to_a_program_that_checks() {
     let root = repo().unwrap();
     let paths: Vec<PathBuf> =
         RENAMED.iter().map(|name| root.join("examples").join(format!("{name}.fen"))).collect();
-    renames_check(&root, &paths, 77, RENAMES_REFUSED_AT_MOST);
+    let (tried, refused) = renames_check(&root, &paths, 77);
+    assert!(
+        refused.len() <= RENAMES_REFUSED_AT_MOST,
+        "{} of {tried} renames were refused, more than {RENAMES_REFUSED_AT_MOST}:\n{refused:#?}",
+        refused.len()
+    );
 }
 
-/// Every name in every example's outline renamed, as the gate's sweep renames `RENAMED`'s, with
-/// `EVERY_RENAME_REFUSED_AT_MOST` refused at most. The nightly runs it (`proofs.yml`), since about
-/// 1,900 renames, each checking a whole program twice, take minutes, and a test the gate runs
-/// takes less than one.
+/// Every name in every example's outline renamed, as the gate's sweep renames `RENAMED`'s. The
+/// nightly runs it (`proofs.yml`), since about 1,900 renames, each checking a whole program twice,
+/// take minutes, and a test the gate runs takes less than one. A broken rename fails it. A refused
+/// one is the editor keeping a program whole, and a new example can bring one, so they're printed
+/// rather than held to a ceiling: a line `renames: T tried, R refused`, then each as `refused: `.
+/// `.github/scripts/renames-refused.sh` holds them to the night before's.
 #[test]
 #[ignore = "every example's names, which take minutes: the nightly runs it"]
 fn every_examples_names_rename_to_a_program_that_checks() {
-    renames_check(&repo().unwrap(), &fen_files("examples").unwrap(), 1500, EVERY_RENAME_REFUSED_AT_MOST);
+    let root = repo().unwrap();
+    let (tried, refused) = renames_check(&root, &fen_files("examples").unwrap(), 1500);
+    println!("renames: {tried} tried, {} refused", refused.len());
+    // Each on a line, without where the checkout is, so one night's reads as the next's.
+    let checkout = format!("{}/", root.display());
+    for why in &refused {
+        println!("refused: {}", why.replace(&checkout, "").replace('\n', " "));
+    }
 }
 
 /// Whether `fennec check` refuses a lone file, as it does: the checker, then the calls whose

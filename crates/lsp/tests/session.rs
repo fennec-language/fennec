@@ -1110,6 +1110,53 @@ fn signature_help_shows_what_a_call_takes_and_marks_the_argument() {
     assert_eq!(editor.at("textDocument/signatureHelp", "src/main.fen", &typing, "damage =", 0), Json::Null);
 }
 
+/// Inside a call, completion offers the parameters no argument gives yet first, as `name=`, since
+/// many calls are refused until their arguments are named; signature help reads a call with type
+/// arguments, as `json.loads[Save](`, and a std module's function, as `math.sqrt(` (#3002). It
+/// offered only the names in scope there, and showed nothing for either call.
+#[test]
+fn a_calls_unwritten_parameters_are_offered_and_its_signature_shown() {
+    let mut editor = Editor::new("named-arguments").unwrap();
+    let typing = MAIN.replace("hit(fighter, 3)", "hit(fighter, p");
+    editor.open("src/main.fen", &typing);
+    let offered =
+        labels(&editor.at("textDocument/completion", "src/main.fen", &typing, "hit(fighter, p", 14));
+    assert_eq!(offered.first().map(String::as_str), Some("power="), "{offered:?}");
+    assert!(!offered.iter().any(|label| label == "fighter="), "given in its place: {offered:?}");
+    let named = MAIN.replace("hit(fighter, 3)", "hit(power=2, ");
+    editor.change("src/main.fen", &named);
+    let offered = labels(&editor.at("textDocument/completion", "src/main.fen", &named, "hit(power=2, ", 13));
+    assert_eq!(offered.first().map(String::as_str), Some("fighter="), "{offered:?}");
+    assert!(!offered.iter().any(|label| label == "power="), "named already: {offered:?}");
+    let typed = MAIN
+        .replace("    damage = hit(fighter, 3)\n", "    root = math.sqrt(\n    damage = hit(fighter, 3)\n")
+        .replace(
+            "from combat import Fighter, hit\n",
+            "from combat import Fighter, hit\nfrom std import math\n",
+        );
+    editor.change("src/main.fen", &typed);
+    let help = editor.at("textDocument/signatureHelp", "src/main.fen", &typed, "math.sqrt(", 10);
+    assert!(signatures(&help).0.first().is_some_and(|label| label.starts_with("sqrt(")), "{help:?}");
+    let loads = MAIN
+        .replace(
+            "    damage = hit(fighter, 3)\n",
+            "    saved = json.loads[Fighter](\n    damage = hit(fighter, 3)\n",
+        )
+        .replace(
+            "from combat import Fighter, hit\n",
+            "from combat import Fighter, hit\nfrom std import json\n",
+        );
+    editor.change("src/main.fen", &loads);
+    let help = editor.at("textDocument/signatureHelp", "src/main.fen", &loads, "loads[Fighter](", 15);
+    assert!(signatures(&help).0.first().is_some_and(|label| label.starts_with("loads(")), "{help:?}");
+    // Its doc, above an `@intrinsic`, comes with it.
+    let doc = help
+        .get("signatures")
+        .and_then(Json::as_array)
+        .and_then(|all| all.first()?.at(&["documentation", "value"]).cloned());
+    assert!(doc.is_some(), "{help:?}");
+}
+
 /// A builtin function, which no file declares, is described from the checker's table (#3002):
 /// its hover is each way it's called and what it does, signature help shows those ways and marks
 /// the one that takes as many arguments as are written, and completion offers each, `len` among

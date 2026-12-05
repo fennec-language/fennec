@@ -554,6 +554,17 @@ impl Session {
         let items =
             quick.unwrap_or_else(|| completion::complete(&program, &file, &text, offset, self.overlay()));
         let (items, more) = completion::without_hooks(items, &text, offset);
+        // Inside a call, the names of the parameters no argument gives yet come first, as `name=`.
+        let unwritten = signature::unwritten(&program, &file, &text, offset, self.overlay());
+        let named = unwritten.iter().enumerate().map(|(at, name)| {
+            Json::object([
+                ("label", Json::string(format!("{name}=").as_str())),
+                ("kind", Json::number(5)),
+                ("sortText", Json::string(format!("!{at:04}").as_str())),
+                ("detail", Json::string("argument")),
+            ])
+        });
+        let items: Vec<Json> = named.chain(items).collect();
         Json::object([("isIncomplete", Json::Bool(more)), ("items", Json::Array(items))])
     }
 

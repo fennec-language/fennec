@@ -1,0 +1,7 @@
+error: `sorted` compares its items with `<`, but `Color` can't be ordered
+ --> examples/errors/sorted_needs_order.fen:6:18
+  |
+6 |     stdout.print(sorted([Color.Blue, Color.Red], reverse=True))
+  |                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  |
+  = help: define `def <(self, other: ...)` for `Color`

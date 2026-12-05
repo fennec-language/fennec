@@ -939,6 +939,48 @@ fn own_text_inside_other_values_is_written_by_native_code() -> std::io::Result<(
     Ok(())
 }
 
+/// A capability shows as its type, `<Stdout>`, and a generator as its own, `<Iterator[int]>`:
+/// printed, in an f-string, and as a union's member, an optional's or a field. Native code refused
+/// each but a generator printed alone.
+#[test]
+fn a_capability_and_a_generator_show_as_their_types() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    prints_in_both_builds(
+        "shown_types",
+        r#"def count() -> Iterator[int]:
+    yield 1
+
+struct Holder:
+    out: Stdout
+    size: int
+
+def pick(flag: bool, stdout: Stdout) -> int | Stdout:
+    if flag:
+        return 3
+    return stdout
+
+def maybe(flag: bool, stdout: Stdout) -> Stdout?:
+    if flag:
+        return stdout
+    return None
+
+def either(flag: bool) -> int | Iterator[int]:
+    if flag:
+        return 2
+    return count()
+
+def main(stdout: Stdout):
+    stdout.print(stdout, f"{stdout}", f"{count()}")
+    stdout.print(pick(False, stdout), pick(True, stdout), maybe(True, stdout), maybe(False, stdout))
+    stdout.print(either(False), f"{either(False)}", either(True), f"{pick(False, stdout)}")
+    stdout.print(Holder(out=stdout, size=2), [pick(False, stdout)])
+"#,
+        "<Stdout> <Stdout> <Iterator[int]>\n<Stdout> 3 <Stdout> None\n<Iterator[int]> <Iterator[int]> 2 <Stdout>\nHolder(out=<Stdout>, size=2) [<Stdout>]\n",
+    )
+}
+
 /// A value whose field writes its own text prints the same alone as inside a union or a list:
 /// the channel's `Timeout`, whose `Duration` has its own `def str`, didn't build printed alone.
 #[test]
@@ -997,6 +1039,48 @@ def main(stdout: Stdout):
     }
     std::fs::remove_dir_all(&dir)?;
     Ok(())
+}
+
+/// A value written in place, with no string or list in it, that writes its own text or has a
+/// field that does, shows that text printed alone, in a tuple, in an f-string, through `repr` and
+/// as an optional's value, as it does inside a list. Native code wrote it field by field, so a
+/// `Duration` in a struct showed as `Duration(nanos=300000000)` and not `300ms`.
+#[test]
+fn a_value_in_place_whose_field_writes_its_own_text_shows_that_text() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    prints_in_both_builds(
+        "own_text_in_place",
+        r#"from std.time import Duration
+
+struct Wait:
+    after: Duration
+    tries = 1
+
+struct Pair:
+    x = 0
+    y = 0
+
+    def str(self, ref out: StrWriter):
+        out.write(f"{self.x}/{self.y}")
+
+struct Segment:
+    start: Pair
+    end: Pair
+
+def main(stdout: Stdout):
+    waited = Wait(after=300ms)
+    stdout.print(waited)
+    stdout.print((300ms, 1), (Pair(x=1), 2))
+    stdout.print(f"{waited} {Segment(start=Pair(x=1), end=Pair(y=2))}")
+    stdout.print(repr(waited), [waited])
+    maybe: Wait? = waited
+    stdout.print(maybe)
+"#,
+        "Wait(after=300ms, tries=1)\n(300ms, 1) (1/0, 2)\nWait(after=300ms, tries=1) Segment(start=1/0, end=0/2)\n\
+         Wait(after=300ms, tries=1) [Wait(after=300ms, tries=1)]\nWait(after=300ms, tries=1)\n",
+    )
 }
 
 /// Every shape of value printing reads from its block, nested, with text that needs quoting.

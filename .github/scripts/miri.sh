@@ -9,8 +9,11 @@
 # Each test runs on its own, since Miri stops a whole test binary at the first thing it can't do,
 # like calling into C. So each one gets an outcome: passed, undefined behavior, deadlock, can't
 # run under Miri (and why), slower than its limit, or failed. With a shard, like `3/8`, it runs
-# every eighth test from the third. It writes what didn't pass to the report and exits 1 only for
-# undefined behavior or a deadlock: the rest is Miri's limits, not our bugs.
+# every eighth test from the third. It writes what didn't pass to the report and exits 1 for
+# undefined behavior, a deadlock, or a test that failed: a test Miri lists and doesn't check is a
+# silent skip. A test that can't pass under Miri is ignored there with its reason,
+# `#[cfg_attr(miri, ignore = "...")]`. A test too slow to run to its end, and what Miri can't run
+# at all, a call into C or the system it doesn't have, are reported and don't fail it yet (#3105).
 #
 # What Miri can't run, and what checks it instead:
 # - `fennec-parked`, whose one `unsafe` follows a task's yielder pointer. corosensei, which it's
@@ -29,8 +32,9 @@
 # A test that spends its CPU time is slow: it runs again, once, with four times as much
 # (MIRI_SLOW_SECONDS), so one near the limit, or one run again under Tree Borrows, which takes
 # about twice as long (see below), still runs to its end. One that passes then counts as passed,
-# and is named in the report. One still over is slow: it didn't run to its end, so it counts as not
-# run, never as passed or failed.
+# and is named in the report. One still over is slow: it didn't run to its end, so nothing of it
+# was checked. It's reported, and doesn't fail the shard until the slow ones are made smaller under
+# `cfg(miri)` (#3105).
 #
 # MIRI_TOOLCHAIN names the nightly (the sanitizers' unless set), MIRI_SECONDS the CPU time each
 # test gets (240 unless set), MIRI_SLOW_SECONDS what a slow one gets the second time (four times
@@ -64,7 +68,11 @@ trap 'rm -rf "$work"' EXIT
 # Tree Borrows, and counts as passed only if that run is clean. Its report names #545 and says it
 # was run again. Any other undefined behavior, or that one beside another, is still a failure, and
 # so is the run again if it finds any.
-flags="-Zmiri-disable-isolation -Zmiri-ignore-leaks"
+#
+# Miri says a machine has one core unless told, so the pool started one worker and ran a loop's
+# ranges where it was called: the tests of ranges on workers failed, and the pool's cross-thread
+# code went unchecked. It's told four, as CI's runners have.
+flags="-Zmiri-disable-isolation -Zmiri-ignore-leaks -Zmiri-num-cpus=4"
 [ -n "${MIRI_SEED:-}" ] && flags="$flags -Zmiri-seed=$MIRI_SEED"
 tree_flags="$flags -Zmiri-tree-borrows"
 export MIRIFLAGS="$flags"
@@ -202,6 +210,10 @@ judge() {
       echo "::error::$name: $reason"
       # The whole of what Miri said, with where it happened, for a repro.
       sed -E -n '/Undefined Behavior|deadlock/,/^error: aborting/p' "$log" | head -80
+      ;;
+    failed)
+      bad=$((bad + 1))
+      echo "::error::$name failed under Miri: $reason"
       ;;
   esac
   echo "$outcome $name"

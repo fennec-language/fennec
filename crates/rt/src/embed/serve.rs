@@ -322,7 +322,20 @@ pub struct Conn {
     /// Its share of the room every server's request bodies have, for the body it's reading or
     /// answering: given back as its next request starts, as it ends, or as it goes.
     pub(super) body_held: crate::stdlib::net::BodyHeld,
+    /// Whether `serve` read a request's head on it and nothing's been written since, and whether
+    /// that request was a `HEAD`: `OWED`, `OWED_TO_HEAD`, or 0. A round that crashes then answers
+    /// it as `serve` answers a failed request, rather than closing it with no answer.
+    owed: AtomicU8,
 }
+
+/// `Conn::owed` when a request's head was read and nothing's been written since.
+const OWED: u8 = 1;
+/// `Conn::owed` when that request was a `HEAD`, which is answered with no body.
+const OWED_TO_HEAD: u8 = 2;
+
+/// What `serve` answers a request it couldn't answer with, saying nothing of why: std.net's
+/// `COULDNT_ANSWER`, which `serve` answers a failed request with.
+const COULDNT_ANSWER: &str = "the server couldn't answer this request";
 
 /// One of a connection's parts, locked for one step. Nothing panics while one is held, so a
 /// poisoned lock's part is as good as any.
@@ -370,7 +383,42 @@ impl Conn {
             label: 0,
             reads_by: Mutex::new(Reads::AsGiven),
             body_held: crate::stdlib::net::BodyHeld::default(),
+            owed: AtomicU8::new(0),
         }
+    }
+
+    /// Notes that `serve` read a request's head on it, `HEAD` or another, and owes it an answer.
+    pub(super) fn owes_an_answer(&self, head_only: bool) {
+        self.owed.store(if head_only { OWED_TO_HEAD } else { OWED }, Ordering::Relaxed);
+    }
+
+    /// What its round's end, `result`, does with it: a round that crashed answers the request it
+    /// owes, as `answer_a_crash` says, and then it lingers. A crash is anything but a round's end,
+    /// failure or `break`, as the worker reads it.
+    pub(super) fn round_ended(&self, result: i64) {
+        if !matches!(result, 0 | ROUND_FAILED | ROUND_BROKE) {
+            self.answer_a_crash();
+        }
+        self.linger();
+    }
+
+    /// Answers the request it owes an answer, if it owes one, as its round has crashed: with the
+    /// 500 `serve` answers a failed request with, saying only that the server couldn't answer it,
+    /// and that the connection closes, as it then does. `docs/language.md` says a crash is
+    /// answered so: before, the client got no answer at all, which a client or a proxy takes for
+    /// a broken connection, and may send again (reviewer round 3, 2026-12-04). It has a second to
+    /// go, as the connection's linger does: its client may not be reading.
+    fn answer_a_crash(&self) {
+        let owed = self.owed.swap(0, Ordering::Relaxed);
+        if owed == 0 {
+            return;
+        }
+        let head = format!(
+            "HTTP/1.1 500 Internal Server Error\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+            COULDNT_ANSWER.len()
+        );
+        let answer = if owed == OWED_TO_HEAD { head } else { head + COULDNT_ANSWER };
+        let _ = self.write_within(answer.as_bytes(), Some(Duration::from_secs(1)));
     }
 
     /// Whether this thread is the worker whose poll it's registered with, where a task waiting on it
@@ -792,6 +840,7 @@ impl Conn {
         crate::stdlib::net::wrote_to_a_connection();
         let until = Until::after(timeout);
         self.read_since_write.store(false, Ordering::Relaxed);
+        self.owed.store(0, Ordering::Relaxed);
         // The next message is counted from here. Bytes of it read ahead with the last one's don't
         // start it, so a wait for its rest would otherwise be ranked by the last one's count, and
         // as arriving since the last one began.
@@ -875,6 +924,13 @@ impl Conn {
         // A wait woken early, to find the socket still not ready, gives up once its time's up.
         if until.deadline.is_some_and(|deadline| deadline <= Instant::now()) {
             return Err(Failure::TimedOut(until.timeout.unwrap_or_default()));
+        }
+        // A task told to stop before it came here is cut short here, as at every other park: the
+        // stop's wake has come and gone, so parked, it waited for its client, and its block with
+        // it, for as long as the client stayed silent (reviewer round 3, 2026-12-04). A round is
+        // never stopped this way, and a cleanup in its grace isn't either.
+        if cut_short() {
+            return Err(Failure::Cancelled);
         }
         // What a task has printed comes out before it waits, however long that is.
         super::write_kept_output();
@@ -2915,8 +2971,18 @@ fn off_thread_on<R: Send + 'static>(
         if let Some(done) = result.lock().unwrap_or_else(PoisonError::into_inner).take() {
             break done;
         }
-        // Cancelled before it finished: the work runs to its end, and this waits for it.
-        let _ = yield_task_always();
+        // Woken before the work's done, by a stop: the work runs to its end, and this waits for its
+        // wake, parked again on the same token. It looped through yields before, a stopped task
+        // spending its worker's time for as long as the work took (reviewer round 3, 2026-12-04).
+        // A round cancelled can't park again, so it yields until the work's done.
+        if fennec_parked::is_cancelled() {
+            let _ = yield_task_always();
+            continue;
+        }
+        parking(Interest::READABLE, None, None);
+        if fennec_parked::park(u64::try_from(token.0).unwrap_or(0)).is_none() {
+            let _ = yield_task_always();
+        }
     };
     back_from_blocking(failing);
     done

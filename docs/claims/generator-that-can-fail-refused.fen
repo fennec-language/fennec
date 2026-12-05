@@ -1,0 +1,24 @@
+# Anywhere but the function that got it, a generator that can fail is a compile error, since a
+# written `Iterator[T]` can't fail, and `list(...)` keeps its items to use anywhere.
+error TooBig:
+    Reached(n: int)
+
+def checked(limit: int) -> Iterator[int] fails TooBig:
+    for n in range(5):
+        if n >= limit: fail .Reached(n=n)
+        yield n
+
+def total(numbers: Iterator[int]) -> int:
+    return sum(numbers)
+
+def handed(limit: int) -> int fails TooBig:
+    return total(checked(limit)?)
+    # error: `numbers` should be an Iterator[int], but this is an Iterator[int] that fails with TooBig
+
+def kept(limit: int) -> list[int] fails TooBig:
+    return list(checked(limit)?)
+
+def main(stdout: Stdout) fails TooBig:
+    first = handed(5)?
+    second = kept(5)?
+    stdout.print(first, second)

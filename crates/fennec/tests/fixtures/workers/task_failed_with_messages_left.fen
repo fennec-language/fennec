@@ -9,8 +9,7 @@ error Refused:
 def guarding(inbox: Inbox[int], stdout: Stdout) fails Refused:
     for number in inbox:
         stdout.print("task", number)
-        if number == 7:
-            fail Refused(code=number)
+        if number == 7: fail Refused(code=number)
 
 def guard_all(items: list[int], stdout: Stdout) fails Closed | Crashed | Refused:
     with launch((inbox) => guarding(inbox, stdout)?)? as sends:

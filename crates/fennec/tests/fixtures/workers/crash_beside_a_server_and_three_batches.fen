@@ -1,0 +1,41 @@
+# A server launched first with `stop_after`, and three batches inside its block, each with a
+# worker that crashes: each batch's wait ends once the server's bound is up, the batch says
+# `Crashed`, and the server, never stopped, still answers after the third.
+from std.concurrent import Closed, Crashed, channel
+from std.net import NetError, Server
+
+def crasher():
+    short = [1, 2]
+    _ = short[5]
+
+# Says hello to each connection, for good.
+def serves(server: Server) fails NetError:
+    while True:
+        with server.accept()? as conn:
+            conn.write("hello\n")?
+
+# A batch whose worker crashes: its wait ends at the server's bound, and it says `Crashed`.
+def batch(clock: Clock, stdout: Stdout, number: int) fails Closed | Crashed:
+    with channel[int](size=1) as results:
+        started = clock.now()
+        with launch(() => crasher())? as broken:
+            heard = results.receive()
+            took = clock.now() - started
+            stdout.print(
+                f"batch {number}: heard {heard is not None}, after the bound: {took.nanos >= 200_000_000}",
+            )
+
+def runs(net: Net, clock: Clock, stdout: Stdout) fails Closed | Crashed | NetError:
+    with net.listen(0)? as server:
+        port = server.port
+        with launch(() => serves(server)?, stop_after=200ms)? as serving:
+            for number in range(1, 4):
+                batch(clock, stdout, number) except why:
+                    stdout.print(f"batch {number}: then {why}")
+            with net.connect("127.0.0.1", port)? as conn:
+                answer = conn.read_line()? else "nothing"
+                stdout.print("the server answered", answer)
+
+def main(net: Net, clock: Clock, stdout: Stdout):
+    runs(net, clock, stdout) except why:
+        stdout.print(f"then {why}")

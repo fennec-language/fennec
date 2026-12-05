@@ -1,0 +1,17 @@
+# A local `ref` links a name to a place for several changes in a row. Its index is worked out
+# once, at the `ref`; reading the container while it's alive is fine and sees the change; and once
+# its last use is past, the container can change again.
+struct Unit:
+    name: str
+    health: int
+
+def main(stdout: Stdout):
+    mut units = [Unit(name="Ana", health=50), Unit(name="Bo", health=70)]
+    mut target_id = 1
+    ref target = units[target_id]
+    target_id = 0
+    target.health -= 10
+    stdout.print(units[1].health)
+    target.health -= 5
+    units.append(Unit(name="Cy", health=1))
+    stdout.print(units, target_id)

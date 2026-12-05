@@ -124,6 +124,7 @@ pub const NEVER_FAIL: &[&str] = &[
     "fennec_str_replace",
     "fennec_str_reversed",
     "fennec_str_strip",
+    "fennec_str_strip_chars",
     "fennec_str_join",
     "fennec_str_codes",
     "fennec_str_char_at",
@@ -346,7 +347,7 @@ export! {
     fennec_no_match(a0: i64, a1: i64, a2: i64) => eval::no_match(a0, a1, a2);
     fennec_lock_note(a0: u64) -> i64 => threads::lock_note(a0);
     fennec_lock_forget(a0: u64) => threads::lock_forget(a0);
-    fennec_launch(a0: serve::TaskBody, a1: i64, a2: i64, a3: i64, a4: i64) -> i64 => serve::launch(a0, a1, a2, a3, a4);
+    fennec_launch(a0: serve::TaskBody, a1: i64, a2: i64, a3: i64, a4: i64, a5: i64) -> i64 => serve::launch(a0, a1, a2, a3, a4, a5);
     fennec_channel_new(a0: i64) -> i64 => channels::channel_new(a0);
     fennec_channel_new_every(a0: i64) -> i64 => channels::channel_new_every(a0);
     fennec_channel_listen(a0: i64, a1: i64) -> i64 => channels::channel_listen(a0, a1);
@@ -482,6 +483,7 @@ export! {
     fennec_float_spec_text(a0: f64, a1: i64, a2: i64, a3: i64) -> i64 => strings::float_spec_text(a0, a1, a2, a3);
     fennec_int_spec_text(a0: i64, a1: i64, a2: i64, a3: i64) -> i64 => strings::int_spec_text(a0, a1, a2, a3);
     fennec_str_strip(a0: i64, a1: i64) -> i64 => strings::strip(a0, a1);
+    fennec_str_strip_chars(a0: i64, a1: i64, a2: i64) -> i64 => strings::strip_chars(a0, a1, a2);
     fennec_str_join(a0: i64, a1: i64) -> i64 => strings::join(a0, a1);
     fennec_notes_add(a0: i64, a1: i64) -> i64 => notes::add(a0, a1);
     fennec_notes_list(a0: i64) -> i64 => notes::list(a0);

@@ -2378,6 +2378,29 @@ def main(stdout: Stdout):
     )
 }
 
+/// `Table.modify` on a `Table[bool]` hands the closure the item as a flag and puts it back as the
+/// word the `Table` holds, each item as it was: native code refused a bool there.
+#[test]
+fn modify_on_a_table_of_bools_keeps_each_bool() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    prints_in_both_builds(
+        "table_of_bools",
+        r"from std.collections import Table
+
+def main(stdout: Stdout):
+    mut flags = Table[bool]()
+    off = flags.add(False)
+    on = flags.add(True)
+    stdout.print(flags.modify(off, flag => not flag), flags.modify(on, flag => not flag), flags[off], flags[on])
+    _ = flags.remove(on)
+    stdout.print(flags.modify(on, flag => not flag), len(flags), flags[off])
+",
+        "True True False True\nFalse 1 False\n",
+    )
+}
+
 /// A `Table` of a struct the program never makes builds: its items are reached by the struct's
 /// type, which nothing else defines then, and `opt` refused the type unsized (#2334). A struct in
 /// the item's place too, and a `Table` held as a field.
@@ -3302,6 +3325,43 @@ fn strips_match_what_was_pinned() -> std::io::Result<()> {
     )
 }
 
+/// `strip`, `lstrip` and `rstrip` given characters take any of them off, as Python's do: none
+/// given takes nothing off, and a string with nothing to take off, inline or in a block, and
+/// characters given in a block or past ASCII, all say what Python says.
+#[test]
+fn strips_of_given_characters_say_what_python_says() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    prints_in_both_builds(
+        "strip_characters",
+        r#"def main(stdout: Stdout):
+    letters = "abcdefghijklmnopqrstuvwxyz "
+    texts = ["..hi!", "xxhixx", "hi", "", "...", "  pad  ", "ñandú¡¡", "abcba", "a long line of text that sits in a block!!!"]
+    for text in texts:
+        ends = text.strip(".!")
+        front = text.lstrip("x.")
+        back = text.rstrip("!¡")
+        kept = text.strip("")
+        either = text.strip("ab")
+        words = text.strip(letters)
+        stdout.print(f"[{ends}] [{front}] [{back}] [{kept}] [{either}] [{words}]")
+    long = "-=" * 40 + "middle" + "=-" * 40
+    stdout.print(long.strip("=-"), long.lstrip("-=")[:8], len(long.rstrip("=-")))
+"#,
+        "[hi] [hi!] [..hi] [..hi!] [..hi!] [..hi!]\n\
+         [xxhixx] [hixx] [xxhixx] [xxhixx] [xxhixx] []\n\
+         [hi] [hi] [hi] [hi] [hi] []\n\
+         [] [] [] [] [] []\n\
+         [] [] [...] [...] [...] [...]\n\
+         [  pad  ] [  pad  ] [  pad  ] [  pad  ] [  pad  ] []\n\
+         [ñandú¡¡] [ñandú¡¡] [ñandú] [ñandú¡¡] [ñandú¡¡] [ñandú¡¡]\n\
+         [abcba] [abcba] [abcba] [abcba] [c] []\n\
+         [a long line of text that sits in a block] [a long line of text that sits in a block!!!] [a long line of text that sits in a block] [a long line of text that sits in a block!!!] [ long line of text that sits in a block!!!] [!!!]\n\
+         middle middle=- 86\n",
+    )
+}
+
 /// `split` hands the runtime its text and separator as their headers: each inline or in a
 /// block, with none, and with an empty one, which fails as the method says.
 #[test]
@@ -3736,6 +3796,30 @@ def main(stdout: Stdout):
     seen.add(5)
     stdout.print(seen, copied)
 "#,
+    )
+}
+
+/// `int` and `float` of a bool give 1 or 0, as the checker takes them and a constant's
+/// `int(True)` already gave: native code refused both.
+#[test]
+fn int_and_float_of_a_bool_are_one_or_zero() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    prints_in_both_builds(
+        "bool_numbers",
+        r"def as_int(flag: bool) -> int:
+    return int(flag)
+
+def as_float(flag: bool) -> float:
+    return float(flag)
+
+def main(stdout: Stdout):
+    flags = [True, False]
+    stdout.print([as_int(flag) for flag in flags], [as_float(flag) for flag in flags])
+    stdout.print(int(len(flags) > 1) + 1, f64(flags[1]), i64(flags[0]))
+",
+        "[1, 0] [1.0, 0.0]\n2 0.0 1\n",
     )
 }
 

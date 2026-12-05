@@ -99,11 +99,15 @@ check fails, the file is left alone and the command reports a bug.
 ## The command
 
 - `fennec fmt [paths]` rewrites files in place. A folder means every `.fen` file under it,
-  skipping hidden folders, `target` and `node_modules`.
+  skipping hidden folders, `target` and `node_modules`. Each file is written beside the one it
+  replaces and renamed into its place, so a full disk or a stop partway leaves it as it was.
 - With no paths, it formats the whole kit around the current folder: the nearest folder at or
   above it with a `kit.toml`. Outside a kit, it formats the current folder.
-- `fennec fmt --check [paths]` lists the files that aren't formatted and fails if there are
-  any. CI runs it on every `.fen` file in the repository, the test fixtures included, but
-  those `.github/fmt-unchecked.txt` lists with why: the ones that don't parse on purpose.
-- A file that doesn't parse is skipped with a note, and doesn't fail the command: the compiler
-  reports syntax errors.
+- `fennec fmt --check [paths]` shows the first change in each file that isn't formatted, and
+  fails if there are any. CI runs it on every `.fen` file in the repository, the test fixtures
+  included, but those `.github/fmt-unchecked.txt` lists with why: the ones that don't parse on
+  purpose.
+- A file that doesn't parse is skipped with a note, and counted apart in the last line, as
+  `3 files: 2 formatted, 0 changed, 1 skipped`. `fennec fmt` goes on, and `--check` fails, since
+  it can't vouch for a file it couldn't read as code. `fennec check` says what's wrong. A file
+  indented with tabs is one: `fennec fix` makes each leading tab four spaces.

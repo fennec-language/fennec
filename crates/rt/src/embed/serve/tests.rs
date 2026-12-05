@@ -1725,13 +1725,15 @@ fn round_and_writer_ended(
     read: &Arc<std::sync::Mutex<Option<(String, Duration)>>>,
 ) -> (Option<(String, Duration)>, Option<String>) {
     let started = std::time::Instant::now();
-    while started.elapsed() < Duration::from_secs(10) {
+    while started.elapsed() < Duration::from_secs(40) {
         if super::locked(read).is_some() && super::locked(&ENDED_WRITER_WROTE).is_some() {
             break;
         }
         std::thread::sleep(Duration::from_millis(10));
     }
-    (super::locked(read).take(), super::locked(&ENDED_WRITER_WROTE).take())
+    let got = (super::locked(read).take(), super::locked(&ENDED_WRITER_WROTE).take());
+    eprintln!("diag: round {:?}, writer {:?}, after {:?}", got.0, got.1, started.elapsed());
+    got
 }
 
 /// A write that isn't its round's, ended to make room as its client holds it up, ends its

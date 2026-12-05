@@ -1505,7 +1505,9 @@ mod tests {
         let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let tcp = std::net::TcpStream::connect(listener.local_addr().unwrap()).unwrap();
         let mut stream = super::Stream::Secure(Box::new(Trickle { tcp, left: answer, at: 0 }));
-        let timeout = Duration::from_secs(30);
+        // What's read is counted, not timed, so the deadline is only a guard. Under Miri, which
+        // runs these hundreds of times slower, a head a byte at a time took past 30 s.
+        let timeout = Duration::from_secs(if cfg!(miri) { 3_600 } else { 30 });
         let mut reader = super::Reader {
             stream: &mut stream,
             held: Vec::new(),
@@ -1524,18 +1526,21 @@ mod tests {
     }
 
     /// A head that comes a byte at a time is looked through once, not once for each byte that
-    /// came: the work is counted, so a slow machine can't make this pass or fail.
+    /// came: the work is counted, so a slow machine can't make this pass or fail. Under Miri, 20
+    /// headers: each read clears a 16 KB chunk to read into, so 999 headers a byte at a time were
+    /// a billion writes, past what Miri runs in its time.
     #[test]
     fn a_head_sent_a_byte_at_a_time_is_looked_at_once() {
+        let count = if cfg!(miri) { 20 } else { 999 };
         let mut answer = b"HTTP/1.1 200 OK\r\n".to_vec();
-        for n in 0..999 {
+        for n in 0..count {
             answer.extend_from_slice(format!("x-header-{n}: {}\r\n", "v".repeat(40)).as_bytes());
         }
         answer.extend_from_slice(b"\r\n");
         let size = answer.len();
         let (head, looked_at) = head_read_slowly(answer);
         let (status, headers) = head.ok().unwrap();
-        assert_eq!((status, headers.len()), (200, 999));
+        assert_eq!((status, headers.len()), (200, count));
         // Each byte once. Looking from the start of the line on each byte, as before, looked at
         // about 30 times as many.
         assert_eq!(looked_at, size);
@@ -1543,6 +1548,10 @@ mod tests {
 
     /// A head with more headers, or a longer line, than any real server sends is refused.
     #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "its inputs are the limits, 1,000 headers and a 100 KB line, which Miri didn't get through in 30 minutes, even in 4 KB pieces"
+    )]
     fn a_head_past_its_limits_is_refused() {
         let head_of = |count: usize, line: usize| {
             let mut answer = b"HTTP/1.1 200 OK\r\n".to_vec();
@@ -2045,6 +2054,10 @@ mod tests {
     /// `127.0.0.1` within a 1 second timeout. The address that answered is tried first the next
     /// time, so on Windows only the first connection pays `::1`'s short try.
     #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "it checks ten redirects fit in a 1 s timeout, a time Miri, hundreds of times slower, can't keep to"
+    )]
     fn a_chain_of_redirects_to_localhost_keeps_within_a_short_timeout() {
         let again = "HTTP/1.1 302 Found\r\nLocation: /again\r\nContent-Length: 0\r\n\r\n".to_owned();
         let mut answers = vec![again; 10];

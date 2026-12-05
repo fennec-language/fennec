@@ -337,6 +337,8 @@ fn a_name_defined_twice_is_refused_at_the_second() {
             "there's already a function called `twice` @ def twice(n: int) -> int",
             "there's already a type called `Point` @ enum Point",
             "there's already a constant called `LIMIT` @ LIMIT = 4",
+            // `twice(4)` calls the first `twice`, the one kept, which gives back nothing.
+            "printing this would show nothing: what it calls gives back nothing @ twice(4)",
             "there's already a function called `main` @ def main(stdout: Stdout)",
         ]
     );

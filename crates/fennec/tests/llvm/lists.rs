@@ -382,6 +382,101 @@ def main(stdout: Stdout):
     )
 }
 
+/// Lists, lists of lists, tuples holding tuples, and tuples holding lists sort natively as `<`
+/// orders them, by the first items that differ, then by length: a copy and in place, either way,
+/// with floats, bools, `u64`s and strings held in blocks inside, a sorted copy leaving the list
+/// it's from as it was, and nothing left.
+#[test]
+fn lists_and_tuples_holding_lists_or_tuples_sort_by_their_items() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    prints_in_both_builds(
+        "sorted_lists_and_tuples",
+        SORTED_LISTS_AND_TUPLES,
+        "[[], [1, 2], [1, 2, 3], [3], [3, 1]]\n\
+         [[3, 1], [3], [1, 2, 3], [1, 2], []]\n\
+         [[], [[\"a\"]], [[\"b\"]], [[\"b\"], [\"a\", \"c\"]]]\n\
+         [(1, (3, \"a\")), (2, (0, \"z\")), (2, (1, \"b\"))]\n\
+         [(1, []), (1, [\"c\"]), (2, [\"a\", \"z\"]), (2, [\"b\", \"a\"])] \
+         [(2, [\"b\", \"a\"]), (1, [\"c\"]), (2, [\"a\", \"z\"]), (1, [])]\n\
+         [(0.0, (2.0, 5)), (-0.0, (3.0, 0)), (1.5, (0.5, 1)), (1.5, (nan, 2))]\n\
+         [((False, \"z\"), [True, True]), ((True, \"a\"), []), ((True, \"a\"), [True]), ((True, \"b\"), [False])]\n\
+         [(3, (0, \"y\")), (3, (1, \"x\")), (9223372036854775817, (0, \"a\"))]\n\
+         [(0, (\"a string long enough for a block of its own!\", 3)), \
+         (1, (\"a string long enough for a block of its own\", 1)), \
+         (1, (\"a string long enough for a block of its own\", 2))]\n\
+         []\n",
+    )?;
+    let counts = counts_of("sorted_lists_and_tuples_counts", SORTED_LISTS_AND_TUPLES)?;
+    assert!(counts.ends_with(" live 0"), "{counts}");
+    Ok(())
+}
+
+const SORTED_LISTS_AND_TUPLES: &str = r#"from std.math import NAN
+
+def main(stdout: Stdout):
+    mut lists = [[3, 1], [1, 2, 3], [], [1, 2], [3]]
+    stdout.print(sorted(lists))
+    lists.sort(reverse=True)
+    stdout.print(lists)
+    stdout.print(sorted([[["b"], ["a", "c"]], [["a"]], [], [["b"]]]))
+    stdout.print(sorted([(2, (1, "b")), (1, (3, "a")), (2, (0, "z"))]))
+    pairs = [(2, ["b", "a"]), (1, ["c"]), (2, ["a", "z"]), (1, [])]
+    mut copied = pairs
+    copied.sort()
+    stdout.print(copied, pairs)
+    stdout.print(sorted([(1.5, (NAN, 2)), (1.5, (0.5, 1)), (-0.0, (3.0, 0)), (0.0, (2.0, 5))]))
+    stdout.print(
+        sorted([
+            ((True, "b"), [False]),
+            ((False, "z"), [True, True]),
+            ((True, "a"), [True]),
+            ((True, "a"), []),
+        ]),
+    )
+    top: u64 = 9223372036854775807
+    stdout.print(
+        sorted([(u64(3), (u64(1), "x")), (top + 10, (u64(0), "a")), (u64(3), (u64(0), "y"))]),
+    )
+    held = "a string long enough for a block of its own"
+    stdout.print(sorted([(1, (held, 2)), (1, (held, 1)), (0, (held + "!", 3))]))
+    stdout.print(sorted(list[list[int]]()))
+"#;
+
+/// A key giving a list orders by it natively, as `<` orders lists: `sorted` either way, `sort`
+/// in place, `max` and `min`, and a key giving a tuple that holds one, with nothing left.
+#[test]
+fn a_key_giving_a_list_orders_by_it() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    prints_in_both_builds(
+        "keys_giving_lists",
+        KEYS_GIVING_LISTS,
+        "[\"ab\", \"abc\", \"b\", \"bca\"] [\"bca\", \"b\", \"abc\", \"ab\"]\n\
+         bca ab\n\
+         [\"a\", \"z\", \"zz\"]\n\
+         [\"b\", \"ab\", \"abc\", \"bca\"]\n",
+    )?;
+    let counts = counts_of("keys_giving_lists_counts", KEYS_GIVING_LISTS)?;
+    assert!(counts.ends_with(" live 0"), "{counts}");
+    Ok(())
+}
+
+const KEYS_GIVING_LISTS: &str = r#"def spelled(word: str) -> list[str]:
+    return list(word)
+
+def main(stdout: Stdout):
+    words = ["bca", "ab", "b", "abc"]
+    stdout.print(sorted(words, key=spelled), sorted(words, key=spelled, reverse=True))
+    stdout.print(max(words, key=spelled), min(words, key=spelled))
+    mut kept = ["zz", "z", "a"]
+    kept.sort(key=spelled)
+    stdout.print(kept)
+    stdout.print(sorted(words, key=(word) => (len(word), (word[0], spelled(word)))))
+"#;
+
 /// `sorted` of a type with its own `<` sorts by it: stable, so items `<` says are
 /// neither before nor after keep their order, and the standard library's `Uuid` too.
 #[test]

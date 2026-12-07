@@ -1002,12 +1002,14 @@ impl Interp {
     }
 
     /// The zero an `array[T, N]()` fills its items with: `0`, `0.0`, `False`, `""`, `None`, an
-    /// array of zeros, or a struct made from its defaults, as `docs/language.md` says.
+    /// array of zeros, or a struct made from its defaults, as `docs/language.md` says. A sized
+    /// number's is its 0, or 0.0 for an `f32`.
     fn zero_of(&mut self, ty: &Type, span: Span) -> Run<Value> {
         Ok(match ty {
             Type::Int => Value::Int(0),
             Type::Float => Value::Float(0.0),
             Type::Sized(num) if num.is_float() => Value::F32(0.0),
+            Type::Sized(num) => Value::Sized(*num, 0),
             Type::Bool => Value::Bool(false),
             Type::Str | Type::LiteralStr => Value::Str(Text::from(String::new())),
             Type::Optional(_) => Value::None,

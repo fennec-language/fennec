@@ -348,10 +348,12 @@ impl Interp {
             },
             (Cap::Stderr, "flush") => Ok(Value::Unit),
             // The system's clocks, as `std.time`'s `Instant` and `Time`, each moved on by every
-            // `sleep` so far, which takes no time here. What they read can't be known, so a
+            // `sleep` that happened before, which takes no time here: what runs side by side
+            // sleeps at once, so a `parallel` call's rounds and a task's block move it on by the
+            // longest, as `actors.rs`'s clocks keep it. What they read can't be known, so a
             // program's output can't depend on more than their order.
             (Cap::Clock, "now" | "time") if args.is_empty() => {
-                let slept = self.shared.slept.load(std::sync::atomic::Ordering::Relaxed);
+                let slept = self.slept()?;
                 let (ty, read) = if name == "now" {
                     ("Instant", self.shared.started.elapsed().as_nanos())
                 } else {
@@ -367,7 +369,7 @@ impl Interp {
                         return unsupported("a Duration without its nanoseconds");
                     };
                     let nanos = u64::try_from(*nanos).unwrap_or(0);
-                    self.shared.slept.fetch_add(nanos, std::sync::atomic::Ordering::Relaxed);
+                    self.set_slept(self.slept()?.saturating_add(nanos))?;
                     Ok(Value::Unit)
                 }
                 _ => unsupported("`clock.sleep` of something other than a Duration"),

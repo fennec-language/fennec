@@ -153,7 +153,7 @@ impl Default for State {
     fn default() -> State {
         State {
             running: 0,
-            actors: vec![Actor::ready(Vec::new(), Vec::new())],
+            actors: vec![Actor::ready(Vec::new(), Clock::default())],
             channels: BTreeMap::new(),
             listeners: BTreeMap::new(),
             thread_of: BTreeMap::new(),
@@ -201,33 +201,53 @@ impl Actor {
     }
 }
 
-/// A vector clock: for each one that runs, by number, how many of its steps are known.
-type Clock = Vec<u64>;
+/// A vector clock: for each one that runs, by number, how many of its steps are known. With it,
+/// how far `sleep`s have moved the system's clock on, in nanoseconds, without waiting: an
+/// actor's own and those of whatever happened before what it does now, which is as long as the
+/// compiled program would have waited by then, since what runs side by side sleeps at once.
+#[derive(Clone, Default)]
+struct Clock {
+    steps: Vec<u64>,
+    slept: u64,
+}
 
 /// Counts a step of `actor`'s on its clock.
 fn tick(clock: &mut Clock, actor: usize) {
-    if clock.len() <= actor {
-        clock.resize(actor + 1, 0);
+    if clock.steps.len() <= actor {
+        clock.steps.resize(actor + 1, 0);
     }
-    if let Some(steps) = clock.get_mut(actor) {
+    if let Some(steps) = clock.steps.get_mut(actor) {
         *steps += 1;
     }
 }
 
-/// Takes in what `other` knew.
+/// Takes in what `other` knew: its steps, and the time it had slept, if that's further on.
 fn merge(clock: &mut Clock, other: &Clock) {
-    if clock.len() < other.len() {
-        clock.resize(other.len(), 0);
+    if clock.steps.len() < other.steps.len() {
+        clock.steps.resize(other.steps.len(), 0);
     }
-    for (mine, theirs) in clock.iter_mut().zip(other) {
+    for (mine, theirs) in clock.steps.iter_mut().zip(&other.steps) {
         *mine = (*mine).max(*theirs);
     }
+    clock.slept = clock.slept.max(other.slept);
 }
 
 /// Whether what's stamped `earlier` happened before what's stamped `later`, whatever order
 /// things ran in.
 fn happened_before(earlier: &Clock, later: &Clock) -> bool {
-    earlier.iter().enumerate().all(|(at, steps)| *steps <= later.get(at).copied().unwrap_or(0))
+    earlier.steps.iter().enumerate().all(|(at, steps)| *steps <= later.steps.get(at).copied().unwrap_or(0))
+}
+
+/// What a round that's one of its own took in, the thread running it took in too: the time slept
+/// before a message it received.
+fn thread_took_in(state: &mut State, round: usize, thread: usize) {
+    if round == thread {
+        return;
+    }
+    let slept = state.actors.get(round).map_or(0, |round| round.clock.slept);
+    if let Some(thread) = state.actors.get_mut(thread) {
+        thread.clock.slept = thread.clock.slept.max(slept);
+    }
 }
 
 /// A message sent: who sent it, what, and the sender's clock as it sent it, and for one sent to a
@@ -410,7 +430,7 @@ impl State {
             .values()
             .map(|chan| {
                 let every = chan.sent.get(chan.first..).unwrap_or_default();
-                let mut told = Clock::new();
+                let mut told = Clock::default();
                 for sent in chan.queue.iter().chain(&chan.waiting_sends).chain(every) {
                     merge(&mut told, &sent.clock);
                 }
@@ -439,7 +459,7 @@ impl State {
                 }
             }
         }
-        let mut known = Clock::new();
+        let mut known = Clock::default();
         for thread in &threads {
             if let Some(found) = self.actors.get(*thread) {
                 merge(&mut known, &found.clock);
@@ -672,6 +692,26 @@ impl Interp {
         lock_state(&self.shared)
     }
 
+    /// How far `sleep`s have moved the system's clock on for what this thread runs, without
+    /// waiting: its own, and those of whatever happened before what it does now.
+    pub(crate) fn slept(&self) -> Run<u64> {
+        self.slept_by(self.actor)
+    }
+
+    /// The same, for the thread `actor`, as it is now or as it ended.
+    pub(crate) fn slept_by(&self, actor: usize) -> Run<u64> {
+        Ok(self.sched_state()?.actors.get(actor).map_or(0, |actor| actor.clock.slept))
+    }
+
+    /// Moves this thread's clock to `slept`: on past a `sleep`, or back to where a `parallel`
+    /// call started for each of its rounds, which run at once.
+    pub(crate) fn set_slept(&self, slept: u64) -> Run<()> {
+        if let Some(actor) = self.sched_state()?.actors.get_mut(self.actor) {
+            actor.clock.slept = slept;
+        }
+        Ok(())
+    }
+
     /// Hands the rounds after the one running now, of each `parallel` call this thread runs
     /// whose rounds can be handed on and that `channel` is from outside of, to a thread of their
     /// own, as they run beside it in the compiled program: so whatever they'd send on a channel
@@ -685,8 +725,8 @@ impl Interp {
                 continue;
             }
             let Some(work) = handing.work.clone() else { continue };
-            let (from, count, mark, scope, level) =
-                (handing.round + 1, handing.count, handing.mark, handing.scope, handing.level);
+            let (from, count, mark, scope, level, slept) =
+                (handing.round + 1, handing.count, handing.mark, handing.scope, handing.level, handing.slept);
             let mut frames: Vec<super::Frame> =
                 self.frames.get(..handing.frames).unwrap_or_default().to_vec();
             if let Some(frame) = frames.get_mut(mark.0) {
@@ -718,7 +758,9 @@ impl Interp {
                 if state.actors.len() >= MOST_TASKS {
                     return super::past_budget("ran too long: too many tasks");
                 }
-                let clock = state.actors.get(caller).map(|actor| actor.clock.clone()).unwrap_or_default();
+                let mut clock = state.actors.get(caller).map(|actor| actor.clock.clone()).unwrap_or_default();
+                // They start when the call did, not when the round handing them on got to.
+                clock.slept = slept;
                 let cut_short =
                     state.actors.get(self.actor).map(|actor| actor.cut_short.clone()).unwrap_or_default();
                 let slot = state.actors.len();
@@ -1285,9 +1327,12 @@ impl Interp {
             let sender = {
                 let mut state = lock_state(&self.shared)?;
                 let sender = who(&mut self.rounds_as, me, &mut state)?;
+                // A round that's one of its own has slept as long as the thread running it has.
+                let slept = state.actors.get(me).map_or(0, |actor| actor.clock.slept);
                 let clock = match state.actors.get_mut(sender) {
                     Some(actor) => {
                         tick(&mut actor.clock, sender);
+                        actor.clock.slept = slept;
                         actor.clock.clone()
                     }
                     None => return unsupported("a task was lost"),
@@ -1364,7 +1409,9 @@ impl Interp {
         {
             return unsupported("a receive of no time, which finds a message or not by time");
         }
-        Ok(take_message(&mut state, receiver, number, &mut orders)?.unwrap_or((Value::None, 2)))
+        let taken = take_message(&mut state, receiver, number, &mut orders)?;
+        thread_took_in(&mut state, receiver, me);
+        Ok(taken.unwrap_or((Value::None, 2)))
     }
 
     /// `channel_receive`: the message, or `None`, and why: 0 a message, 1 closed and empty, 2
@@ -1407,6 +1454,7 @@ impl Interp {
                     .map_or_else(|_| unsupported("the tasks were lost"), Ok)?;
                 // What's there is taken first: a cut wait ends only with nothing left to take.
                 if let Some(taken) = take_message(&mut state, receiver, number, &mut orders)? {
+                    thread_took_in(&mut state, receiver, me);
                     return Ok(taken);
                 }
                 if cut_short(&mut state, me, receiver) {
@@ -1659,6 +1707,7 @@ fn rest_thread(shared: &Arc<super::Shared>, slot: usize, rest: Rest) {
         mark,
         scope: rest.scope,
         level,
+        slept: interp.slept().unwrap_or(0),
         handed: None,
     });
     let work = rest.work;

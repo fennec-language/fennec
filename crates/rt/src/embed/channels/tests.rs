@@ -518,6 +518,44 @@ fn a_parked_wait_cut_short_by_a_task_that_failed_takes_its_note_back() {
     finish();
 }
 
+/// After a crash, the ranges of a call waiting on channels beside a task still at work each tell
+/// their caller once, as they start waiting, and wait on when another's telling wakes them. Before,
+/// each one woken told again, waking the others, for as long as the task worked: thousands of wakes
+/// in this test's 300 ms, and half a core for 64 ranges.
+#[test]
+fn ranges_waiting_after_a_crash_beside_a_task_at_work_wake_each_other_only_as_they_start() {
+    use super::super::threads::{Calling, Launcher, range_off_its_caller_ends, range_off_its_caller_starts};
+    begin();
+    let caller = Launcher::here();
+    let at_work = Launcher::under(&caller, false, None);
+    let crashed = Launcher::under(&caller, false, None);
+    crashed.ended(true);
+    let mut calling = Calling::here();
+    calling.waits();
+    let ranges: Vec<_> = (0..3)
+        .map(|_| {
+            let calling = calling.clone();
+            std::thread::spawn(move || {
+                begin();
+                let range = range_off_its_caller_starts(&calling);
+                let channel = channel_new(1);
+                let got = receive(channel, 300 * MILLISECOND);
+                channel_free(channel);
+                range_off_its_caller_ends(range);
+                finish();
+                got
+            })
+        })
+        .collect();
+    let got: Vec<(i64, i64)> = ranges.into_iter().map(|range| range.join().unwrap()).collect();
+    let woken = caller.waits_woken();
+    caller.crash_said(&crashed);
+    at_work.ended(false);
+    assert_eq!(got, [(TIMED_OUT, 0); 3], "nothing came, and the task at work kept their waits going");
+    assert!(woken < 20, "{woken} wakes");
+    finish();
+}
+
 fn failure() -> Option<String> {
     with(|state| state.failure.take().map(|failure| failure.message))
 }

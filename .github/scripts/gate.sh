@@ -425,6 +425,7 @@ oracle_agrees() {
 # - No file git tracks points at how the work was organized, which a reader can't open
 #   (`process-words.sh`).
 # - The uses of `unsafe` are what `.github/unsafe-allowed.txt` lists.
+# - No list `.github/shrink-only.txt` names grew from main's, but where a commit names the issue.
 # - The ratchet of unchecked runtime calls, `crates/llvm/unchecked_runtime_calls.txt`, holds.
 # - The crates from outside Fennec the runtime names are what `.github/runtime-crates.txt` lists.
 # - Each benchmark kernel makes exactly the copies `bench/copies.txt` says.
@@ -477,6 +478,7 @@ quick() {
       failed=1
     fi
   done
+  .github/scripts/shrink-only.sh || { echo "shrink-only" >> "$names"; failed=1; }
   .github/scripts/runtime-crates.sh || { echo "runtime-crates" >> "$names"; failed=1; }
   .github/scripts/tsan-suppressions-check.sh || { echo "tsan-suppressions-check" >> "$names"; failed=1; }
   .github/scripts/test-known-failures.sh > /dev/null || { echo "test-known-failures" >> "$names"; failed=1; }
@@ -484,7 +486,7 @@ quick() {
   # With no git settings but git's own, as CI's runners have: this Mac's git names a new
   # repository's first branch `main`, which hid two tests that needed it, and CI found them.
   local script
-  for script in test-fetch test-open-pr test-landing test-sweep-worktrees test-flakes test-nightly-report test-mutants test-gate-lock test-runtimes-current; do
+  for script in test-fetch test-open-pr test-shrink-only test-landing test-sweep-worktrees test-flakes test-nightly-report test-mutants test-gate-lock test-runtimes-current; do
     if ! GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null ".github/scripts/$script.sh" > "$said" 2>&1; then
       cat "$said"
       echo "$script" >> "$names"

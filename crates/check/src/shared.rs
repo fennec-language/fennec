@@ -715,9 +715,10 @@ impl FnCx<'_> {
         false
     }
 
-    /// `==` and `!=` can't compare a capability, or a capability that might be None, but with
-    /// `None`: it's how a program reaches outside itself, not a value. A value holding one
-    /// compares as it does today. Said once, on the first side that's one; whether it was said.
+    /// `==` and `!=` can't compare a capability, or a value holding one, but a capability that
+    /// might be None with `None`, and a type with its own `def ==`, whose code decides: it's how a
+    /// program reaches outside itself, not a value. Said once, on the first side that's or holds
+    /// one; whether it was said.
     pub(crate) fn compares_capability(
         &mut self,
         op: fennec_syntax::BinOp,
@@ -729,8 +730,12 @@ impl FnCx<'_> {
         if left == Type::None || right == Type::None {
             return false;
         }
+        // A type's own `def ==` is its own code, which compares no capability: one there is refused.
+        if left.method_owner().is_some_and(|name| self.checker.program.method(name, "==").is_some()) {
+            return false;
+        }
         for (ty, at) in [(&left, spans.0), (&right, spans.1)] {
-            if is_capability_type(&ty.without_none()) {
+            if self.checker.holds_capability(ty, &mut Vec::new()) {
                 self.error(crate::messages::capability_compared(&format!("`{}`", op.symbol()), at));
                 return true;
             }

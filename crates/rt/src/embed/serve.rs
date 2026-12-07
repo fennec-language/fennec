@@ -33,7 +33,7 @@ use mio::net::{TcpListener, TcpStream};
 use mio::{Events, Interest, Poll, Registry, Token};
 
 use super::parallel::{Latch, Pool};
-use crate::stdlib::net::{LINGER, LINGER_QUIET, ServerSession, TlsServer};
+use crate::stdlib::net::{LINGER, LINGER_QUIET, ServerSession, TlsServer, Waking};
 
 /// A connection task's stack. Only the pages a task touches take memory.
 const STACK: usize = 1024 * 1024;
@@ -315,6 +315,14 @@ pub struct Conn {
     /// connection when the process ran out of files: it closes at once, as nothing's on the way to
     /// linger for, or its client isn't reading, and its file is wanted now.
     made_room: AtomicBool,
+    /// Whether it was ended both ways from here (`end`): it reads the end, its writes fail as
+    /// closed, and a wait on it ends at once, the same on every system.
+    ended: AtomicBool,
+    /// The waits on it now, each with a number of its own and what wakes it, for `end` to wake. A
+    /// worker's poll isn't told of a shutdown made from this side on every system: on Windows, a
+    /// round parked reading slept on after a task ended its connection, until its client sent
+    /// more or its time ran out.
+    waits: Mutex<Vec<(u64, Waking)>>,
     /// The label it prints as, given as its server took it.
     label: i64,
     /// How long its reads have, set by `reads_within`.
@@ -380,6 +388,8 @@ impl Conn {
             arrived: AtomicUsize::new(0),
             peer,
             made_room: AtomicBool::new(false),
+            ended: AtomicBool::new(false),
+            waits: Mutex::new(Vec::new()),
             label: 0,
             reads_by: Mutex::new(Reads::AsGiven),
             body_held: crate::stdlib::net::BodyHeld::default(),
@@ -536,6 +546,11 @@ impl Conn {
 
     /// Up to `count` more bytes onto `bytes`, through TLS if it has any.
     fn fill(&self, bytes: &mut Vec<u8>, count: usize) -> std::io::Result<usize> {
+        // Ended from here, it's at its end. Windows fails a read after a shutdown made from this
+        // side, where other systems read the end.
+        if self.ended.load(Ordering::SeqCst) {
+            return Ok(0);
+        }
         // The TLS session's lock first, as a write takes them.
         let mut tls = locked(&self.tls);
         let mut stream = locked(&self.stream);
@@ -735,6 +750,10 @@ impl Conn {
     pub fn linger(&self) {
         // Closed by its round, so its body's let go of before it waits out what's still coming.
         self.body_held.give_back();
+        // Ended both ways already, it has nothing to say or wait out.
+        if self.ended.load(Ordering::SeqCst) {
+            return;
+        }
         if self.made_room.load(Ordering::Relaxed) {
             // Its file is wanted at once, so it's said with what room the socket has now.
             self.say_closing_now();
@@ -822,8 +841,35 @@ impl Conn {
     pub fn end(&self) {
         // Said with what room the socket has now: it can't wait for more here, on another worker.
         self.say_closing_now();
-        let _ = locked(&self.stream).shutdown(std::net::Shutdown::Both);
+        self.ended.store(true, Ordering::SeqCst);
+        #[cfg(test)]
+        let unseen = SHUTDOWNS_UNSEEN.get();
+        #[cfg(not(test))]
+        let unseen = false;
+        if !unseen {
+            let _ = locked(&self.stream).shutdown(std::net::Shutdown::Both);
+        }
         self.body_held.give_back();
+        // Its waits look again, and find it ended: a worker's poll isn't told of the shutdown on
+        // every system. On Windows its round, parked reading, slept on until its client sent more
+        // or its time ran out, holding the file it was ended to give back.
+        let waits = std::mem::take(&mut *locked(&self.waits));
+        for (_, waking) in waits {
+            waking.wake();
+        }
+    }
+
+    /// Runs `wait`, noted among its waits with what wakes it (`waking`) for `end` to wake, or gives
+    /// `ended` without waiting when it's ended already. It's noted before it looks, and `end` marks
+    /// it ended before it wakes what's noted, so of the two, one sees the other.
+    fn noted<T>(&self, waking: Option<Waking>, ended: T, wait: impl FnOnce() -> T) -> T {
+        let number = NEXT_WAIT.fetch_add(1, Ordering::Relaxed);
+        if let Some(waking) = waking {
+            locked(&self.waits).push((number, waking));
+        }
+        let waited = if self.ended.load(Ordering::SeqCst) { ended } else { wait() };
+        locked(&self.waits).retain(|(noted, _)| *noted != number);
+        waited
     }
 
     /// The other side's address.
@@ -852,6 +898,11 @@ impl Conn {
             return self.write_securely(data, until, &mut answer);
         }
         while !data.is_empty() {
+            // Ended from here, it's closed: Windows fails such a write otherwise than other
+            // systems do.
+            if self.ended.load(Ordering::SeqCst) {
+                return Err(Failure::Closed);
+            }
             let wrote = locked(&self.stream).write(crate::stdlib::net::piece(data));
             match wrote {
                 Ok(0) => return Err(Failure::Closed),
@@ -896,6 +947,9 @@ impl Conn {
     /// Writes all of `data` through TLS, waiting whenever what it holds can't go yet.
     fn write_securely(&self, mut data: &[u8], until: Until, answer: &mut Answer) -> Result<(), Failure> {
         loop {
+            if self.ended.load(Ordering::SeqCst) {
+                return Err(Failure::Closed);
+            }
             let wrote = {
                 let mut tls = locked(&self.tls);
                 let Some(session) = tls.as_mut() else { return Err(Failure::Closed) };
@@ -938,8 +992,12 @@ impl Conn {
         ENDED_ON_A_COPY.set(false);
         let waited =
             if self.is_home() && !super::state_is_borrowed() && !self.parked.swap(true, Ordering::Acquire) {
-                parking(interest, until.deadline, None);
-                let woken = fennec_parked::park(u64::try_from(self.token.0).unwrap_or(0));
+                let token = self.token;
+                let woken =
+                    self.noted(ParkedTask::here(token).map(Waking::Task), Some(Wake::Ready(READY)), || {
+                        parking(interest, until.deadline, None);
+                        fennec_parked::park(u64::try_from(token.0).unwrap_or(0))
+                    });
                 self.parked.store(false, Ordering::Release);
                 match woken {
                     Some(Wake::Ready(TIMED_OUT)) => Waited::TimedOut,
@@ -999,14 +1057,18 @@ impl Conn {
                 ENDED_ON_A_COPY.set(true);
                 return Waited::Ready;
             }
-            return match parked_a_moment(token, until.deadline) {
+            let waking = ParkedTask::here(token).map(Waking::Task);
+            return match self.noted(waking, Parked::Ready, || parked_a_moment(token, until.deadline)) {
                 Parked::Ready => Waited::Ready,
                 Parked::TimedOut => Waited::TimedOut,
                 Parked::Cancelled => Waited::Cancelled,
             };
         };
         COPIES_HELD.fetch_add(1, Ordering::Relaxed);
-        let parked = park_on_a_copy(token, || Some(copied), interest, until.deadline);
+        let waking = ParkedTask::here(token).map(Waking::Task);
+        let parked = self.noted(waking, Parked::Ready, || {
+            park_on_a_copy(token, || Some(copied), interest, until.deadline)
+        });
         COPIES_HELD.fetch_sub(1, Ordering::Relaxed);
         ENDED_ON_A_COPY.set(ENDED_IDLE.with_borrow_mut(|ended| ended.remove(&token.0)));
         match parked {
@@ -1024,6 +1086,8 @@ impl Conn {
         warn_once(call);
         let mut poll = Poll::new().map_err(|error| Failure::of(&error))?;
         let token = Token(0);
+        // What `end` wakes it by: a waker that can't be made leaves it to its socket and its time.
+        let waker = mio::Waker::new(poll.registry(), Token(1)).ok().map(Arc::new);
         // One such wait at a time has the socket off its worker's poll, from whichever thread.
         let _turn = locked(&self.blocking);
         if let Some(home) = &self.home {
@@ -1032,7 +1096,9 @@ impl Conn {
         let registered = poll.registry().register(&mut *locked(&self.stream), token, interest);
         let polled = registered.and_then(|()| {
             let mut events = Events::with_capacity(1);
-            poll.poll(&mut events, timeout).map(|()| events.is_empty())
+            self.noted(waker.map(Waking::Thread), Ok(false), || {
+                poll.poll(&mut events, timeout).map(|()| events.is_empty())
+            })
         });
         let _ = poll.registry().deregister(&mut *locked(&self.stream));
         if let Some(home) = &self.home {
@@ -1121,6 +1187,9 @@ static OPEN: AtomicUsize = AtomicUsize::new(0);
 /// is a file, as a connection is, so the room for files counts them with `OPEN`. Uncounted, writer
 /// tasks whose clients didn't read took the files kept for handlers (found 2026-12-04).
 static COPIES_HELD: AtomicUsize = AtomicUsize::new(0);
+
+/// Numbers the waits on served connections, for each to take its note back by (`Conn::noted`).
+static NEXT_WAIT: AtomicU64 = AtomicU64::new(0);
 
 /// How many served connections are open now from each address, in every server, counted by
 /// `share_of`: an address holding more than its share of the room has its own ended before
@@ -2690,6 +2759,9 @@ thread_local! {
     /// For tests: whether a wait on this thread finds no file for a copy of its socket, as when the
     /// process is out of files.
     pub(super) static COPIES_FAIL: Cell<bool> = const { Cell::new(false) };
+    /// For tests: whether a connection ended on this thread (`Conn::end`) leaves out its shutdown,
+    /// as if the worker's poll weren't told of it, as on Windows.
+    pub(super) static SHUTDOWNS_UNSEEN: Cell<bool> = const { Cell::new(false) };
 }
 
 #[cfg(test)]

@@ -530,6 +530,48 @@ fn a_parameter_typed_by_an_interface_shows_the_interface() {
     assert_eq!(shown(&held), "```fennec\nheld: Shape\n```");
 }
 
+/// A value typed by an interface has the interface's methods, as a struct's value has the
+/// struct's: completion after its dot offers them, and hover, definition and signature help
+/// find them. That holds for a parameter written `shape: Shape` and for one of a type parameter
+/// bounded by it, `T: Shape` (#3002).
+#[test]
+fn a_value_typed_by_an_interface_has_the_interfaces_methods() {
+    let text = "interface Shape:\n    ## How much room it takes.\n    def area(self) -> float\n    def scaled(self, by: float) -> float\n\n\
+                struct Square:\n    side: float\n\n    def area(self) -> float:\n        return self.side * self.side\n\n    \
+                def scaled(self, by: float) -> float:\n        return self.area() * by\n\n\
+                def total(shape: Shape) -> float:\n    held = shape\n    return held.area() + shape.scaled(by=2.0)\n\n\
+                def first_area[T: Shape](shapes: list[T]) -> float:\n    first = shapes[0]\n    return first.area()\n\n\
+                def main(stdout: Stdout):\n    stdout.print(total(Square(side=1.0)), first_area([Square(side=2.0)]))\n";
+    let mut editor = Editor::new("interface_methods").unwrap();
+    editor.open("src/main.fen", text);
+    let shown = |hover: &Json| hover.at(&["contents", "value"]).and_then(Json::as_str).unwrap().to_owned();
+    let area = "```fennec\ndef area(self) -> float\n```\n\nHow much room it takes.";
+    for (needle, into) in [("held.area", 5), ("first.area", 6)] {
+        assert_eq!(
+            shown(&editor.at("textDocument/hover", "src/main.fen", text, needle, into)),
+            area,
+            "{needle}"
+        );
+        let found = editor.at("textDocument/definition", "src/main.fen", text, needle, into);
+        let found = found.as_array().unwrap();
+        assert_eq!((found.len(), line_of(&found[0])), (1, 2), "{needle} goes to the interface's line");
+    }
+
+    let typing = text.replace("    held = shape\n", "    held = shape\n    shown = held.\n");
+    editor.change("src/main.fen", &typing);
+    let offered = labels(&editor.at("textDocument/completion", "src/main.fen", &typing, "held.\n", 5));
+    assert_eq!(offered, ["area", "scaled"]);
+    let typing = text.replace("    first = shapes[0]\n", "    first = shapes[0]\n    shown = first.\n");
+    editor.change("src/main.fen", &typing);
+    let offered = labels(&editor.at("textDocument/completion", "src/main.fen", &typing, "first.\n", 6));
+    assert_eq!(offered, ["area", "scaled"]);
+
+    let typing = text.replace("shape.scaled(by=2.0)", "shape.scaled(");
+    editor.change("src/main.fen", &typing);
+    let help = editor.at("textDocument/signatureHelp", "src/main.fen", &typing, "scaled(\n", 7);
+    assert_eq!(signatures(&help), (vec!["scaled(by: float) -> float".to_owned()], Some(0.0)));
+}
+
 #[test]
 fn hovers_show_signatures_docs_and_what_names_hold() {
     let mut editor = Editor::new("hovers").unwrap();

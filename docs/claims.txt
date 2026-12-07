@@ -21,7 +21,7 @@
 #
 # A new sentence takes an id the page doesn't have, from its first words, and a row here.
 
-at most | none yet | 686
+at most | none yet | 677
 
 page-source-truth-for-language | explains | coverage-lane
 if-decisions-md-disagrees-with | explains | coverage-lane
@@ -132,15 +132,16 @@ number-written-out-goes-into | runs | crates/fennec/tests/llvm/numbers.rs::a_flo
 each-matches-glam-own-type | runs | crates/fennec/tests/game_math.rs::std_maths_f32_types_give_what_glams_give crates/fennec/tests/game_math.rs::std_math_gives_what_glam_gives
 numbers-written-out-joined-arithmetic | runs | crates/fennec/tests/llvm/numbers.rs::sums_of_literals_are_worked_out_in_the_size_they_go_into crates/check/tests/types.rs::sums_of_literals_take_the_size_they_go_into
 float-whole-number-written-out-dont-mix | refused | docs/claims/float-and-whole-number-refused.fen crates/check/tests/types.rs::sums_of_literals_take_the_size_they_go_into
-array-t-n-holds-exactly | none yet
+array-t-n-holds-exactly | cost | crates/fennec/tests/llvm/memory.rs::an_array_of_numbers_allocates_nothing examples/arrays.fen
+big-one-past-about-64-kib | cost | crates/fennec/tests/llvm/memory.rs::an_array_past_64_kib_is_one_block crates/fennec/tests/llvm/lists.rs::a_big_array_behaves_as_a_small_one
 write-one-as-list-exactly | none yet
-indexes-loops-with-for-for | none yet
-plain-copies | none yet
-size-never-changes-doesnt-go | none yet
-wrong-count-position-known-outside | none yet
-buffer-t-growable-run-slots | none yet
-room-capacity-always-least-what | none yet
-how-much-room-beyond-how | none yet
+indexes-loops-with-for-for | runs | docs/claims/array-reads-loops-and-copies.fen examples/arrays.fen crates/fennec/tests/llvm/refs.rs::an_arrays_ref_loop_changes_its_items_in_place
+plain-copies | runs | docs/claims/array-reads-loops-and-copies.fen examples/arrays.fen crates/fennec/tests/llvm/lists.rs::a_big_array_behaves_as_a_small_one
+size-never-changes-doesnt-go | refused | docs/claims/array-isnt-a-list-refused.fen docs/claims/array-reads-loops-and-copies.fen crates/check/tests/types.rs::a_fixed_size_array_refuses_a_wrong_size_or_position
+wrong-count-position-known-outside | refused | crates/check/tests/types.rs::a_fixed_size_array_refuses_a_wrong_size_or_position crates/fennec/tests/examples.rs::error_examples_the_checker_catches_fail_with_their_expected_message
+buffer-t-growable-run-slots | runs | examples/buffer.fen
+room-capacity-always-least-what | runs | examples/buffer.fen crates/fennec/tests/llvm/loops.rs::a_buffer_reserves_room_for_that_many_more crates/oracle/tests/programs.rs::a_buffers_room_is_known_only_as_far_as_its_promised
+how-much-room-beyond-how | explains | coverage-lane
 units-update-unit-id-value | none yet
 tables-for-large-flat-data | none yet
 id-index-tag-add-took | none yet
@@ -422,6 +423,7 @@ arrow-can-fail-refused-where | none yet
 one-builtin-keeps-as-value | none yet
 means-same-everywhere-parallel-included | none yet
 let-one-piece-fail-alone | none yet
+crash-in-round-is-callers | runs | crates/fennec/tests/llvm/failures.rs::a_crash_in_a_parallel_range_says_the_calls_it_left_there
 break-stops-new-rounds-from | none yet
 return-in-round-written-as | none yet
 parallel-body-server-round-with | none yet

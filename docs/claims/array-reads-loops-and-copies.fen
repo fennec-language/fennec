@@ -1,0 +1,26 @@
+# An array indexes, loops with `for` and `for ref`, and has `len`, `in` and `==`. A plain `=`
+# copies it, alone or in a struct, and `list(arr)` makes a list of it.
+struct Bag:
+    slots: array[int, 3]
+
+def main(stdout: Stdout):
+    mut counts: array[int, 3] = [1, 2, 3]
+    stdout.print(counts[0], counts[-1], len(counts), 2 in counts, 9 in counts)
+    for count in counts:
+        stdout.print(count, count * count)
+    for ref count in counts:
+        count *= 10
+    stdout.print(counts, counts == [10, 20, 30], counts == array[int, 3]())
+
+    kept = counts
+    counts[0] = 0
+    stdout.print(kept, counts, kept == counts)
+
+    first = Bag(slots=counts)
+    mut second = first
+    second.slots[1] = 7
+    stdout.print(first.slots, second.slots)
+
+    mut items = list(counts)
+    items.append(40)
+    stdout.print(items, len(items), counts)

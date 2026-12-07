@@ -9,7 +9,7 @@ use crate::executables::{FENNEC_DEADLINE, Running, Within, runtime_built};
 use super::common::{
     apart_from, counts_of, cpu_with_the_sanitizers_cost, fennec, folder, measured, outcome, peak_memory_of,
     printed_by, prints_in_both_builds, prints_with_nothing_left, ready, same_as_expected_in_both_builds,
-    same_as_pinned, same_with_and_without,
+    same_as_pinned, prints_holding_nothing,
 };
 
 /// The same in a program with tasks, where a lock's value is read through the lock's edge: 2,000
@@ -114,9 +114,8 @@ fn a_flat_message_crosses_a_channel_as_its_words() -> std::io::Result<()> {
     if !ready() || !crate::executables::threads_runtime_built() {
         return Ok(());
     }
-    same_with_and_without(
-        "FENNEC_BLOCK_MESSAGES",
-        "flat_messages",
+    prints_holding_nothing(
+                "flat_messages",
         include_str!("../fixtures/workers/flat_messages.fen"),
         include_str!("../fixtures/workers/flat_messages.out"),
     )
@@ -133,9 +132,8 @@ fn an_enum_in_a_message_crosses_whole_as_its_words_or_a_block() -> std::io::Resu
     if !ready() || !crate::executables::threads_runtime_built() {
         return Ok(());
     }
-    same_with_and_without(
-        "FENNEC_BLOCK_MESSAGES",
-        "enum_messages",
+    prints_holding_nothing(
+                "enum_messages",
         include_str!("../fixtures/workers/enum_messages.fen"),
         include_str!("../fixtures/workers/enum_messages.out"),
     )

@@ -7,11 +7,11 @@ use crate::executables::{FENNEC_DEADLINE, Within};
 use super::common::{
     both_built_unpinned, count, counts_of, fennec, folder, outcome, printed_and_counts, printed_by,
     prints_in_both_builds, ready, same_as_expected, same_as_expected_in_both_builds, same_as_pinned,
-    same_in_place_and_boxed, same_with_and_without,
+    prints_holding_nothing,
 };
 
-/// A dict of structs used every way a dict is prints the same with each value held in the dict's
-/// entry and, with `FENNEC_BOXED_DICT_VALUES=1`, as a block of its own, and ends with nothing held:
+/// A dict of structs used every way a dict is prints what it should with each value held in the
+/// dict's entry, and ends with nothing held:
 /// values of two plain words, of one word, owning a text, a list and a dict, and holding another
 /// struct, an optional and narrow numbers, under int, text and float keys. Each is set new and
 /// again, read, got, changed where it is, popped, walked, cleared, copied and compared; changed
@@ -22,9 +22,8 @@ fn a_dict_of_structs_is_the_same_with_values_in_its_entries() -> std::io::Result
     if !ready() {
         return Ok(());
     }
-    same_with_and_without(
-        "FENNEC_BOXED_DICT_VALUES",
-        "dict_values_in_entries",
+    prints_holding_nothing(
+                "dict_values_in_entries",
         include_str!("../fixtures/dict_values_in_entries.fen"),
         include_str!("../fixtures/dict_values_in_entries.out"),
     )
@@ -34,16 +33,15 @@ fn a_dict_of_structs_is_the_same_with_values_in_its_entries() -> std::io::Result
 /// key, in a list and in a set. A dict holds each in a block of its own with nothing past the
 /// header, and copied a word of it in, one past the block's end: a layout's size is a word at
 /// least, but there's nothing in place to copy (#2764). It prints what the reference evaluator
-/// prints, with dict values in entries and boxed, and ends with nothing held; CI's sanitizer job
+/// prints and ends with nothing held; CI's sanitizer job
 /// runs it against the instrumented runtime too.
 #[test]
 fn a_struct_with_no_words_is_copied_into_a_dict_as_nothing() -> std::io::Result<()> {
     if !ready() {
         return Ok(());
     }
-    same_with_and_without(
-        "FENNEC_BOXED_DICT_VALUES",
-        "wordless_structs",
+    prints_holding_nothing(
+                "wordless_structs",
         include_str!("../fixtures/wordless_structs.fen"),
         include_str!("../fixtures/wordless_structs.out"),
     )
@@ -53,34 +51,31 @@ fn a_struct_with_no_words_is_copied_into_a_dict_as_nothing() -> std::io::Result<
 /// nested inside a struct in a list, as a list's items and as a dict's values, each changed, copied,
 /// compared and printed. A field after one was read a word on from where the value has it, past the
 /// value's end, and the program printed what lay there or stopped (#2892, #2854). It prints what the
-/// reference evaluator prints, with dict values in entries and boxed, and ends with nothing held.
+/// reference evaluator prints and ends with nothing held.
 #[test]
 fn a_struct_with_no_fields_takes_no_room_in_place() -> std::io::Result<()> {
     if !ready() {
         return Ok(());
     }
-    same_with_and_without(
-        "FENNEC_BOXED_DICT_VALUES",
-        "wordless_in_place",
+    prints_holding_nothing(
+                "wordless_in_place",
         include_str!("../fixtures/wordless_in_place.fen"),
         include_str!("../fixtures/wordless_in_place.out"),
     )
 }
 
 /// A dict of strings holds each value as its header in the entry, as its keys are, so a value of
-/// 23 bytes or fewer needs no block: it prints the same as with `FENNEC_BOXED_DICT_VALUES=1`, where
-/// each is a block's address, and ends with nothing held. Short and long values under text, int
-/// and float keys are set new and again, grown past a header with `+=`, read, got, popped, walked,
-/// listed, copied and changed, compared, cleared, keyed by slices, changed through `ref self` and
-/// in a dict of dicts, and under a lock that fails, which undoes it.
+/// 23 bytes or fewer needs no block: it prints what it should and ends with nothing held. Short
+/// and long values under text, int and float keys are set new and again, grown past a header with
+/// `+=`, read, got, popped, walked, listed, copied and changed, compared, cleared, keyed by slices,
+/// changed through `ref self` and in a dict of dicts, and under a lock that fails, which undoes it.
 #[test]
 fn a_dict_of_strings_holds_its_values_as_headers_in_its_entries() -> std::io::Result<()> {
     if !ready() {
         return Ok(());
     }
-    same_with_and_without(
-        "FENNEC_BOXED_DICT_VALUES",
-        "dict_str_values_in_entries",
+    prints_holding_nothing(
+                "dict_str_values_in_entries",
         include_str!("../fixtures/dict_str_values_in_entries.fen"),
         include_str!("../fixtures/dict_str_values_in_entries.out"),
     )
@@ -89,14 +84,14 @@ fn a_dict_of_strings_holds_its_values_as_headers_in_its_entries() -> std::io::Re
 /// A dict whose values are generators or closures builds and lets each go (#2099). Their blocks went
 /// into the runtime's calls as addresses where a word goes, so `opt` refused the program, written
 /// out or one value at a time. Each is put in, replaced, got, popped, looped over or called, left
-/// unstarted or part done, and the dict cleared. It prints what the reference evaluator prints, in
-/// entries and boxed, with nothing left.
+/// unstarted or part done, and the dict cleared. It prints what the reference evaluator prints,
+/// with nothing left.
 #[test]
 fn a_dict_of_generators_or_closures_builds_and_lets_each_go() -> std::io::Result<()> {
     if !ready() {
         return Ok(());
     }
-    same_with_and_without("FENNEC_BOXED_DICT_VALUES", "dict_of_blocks", DICT_OF_BLOCKS, DICT_OF_BLOCKS_PRINTS)
+    prints_holding_nothing("dict_of_blocks", DICT_OF_BLOCKS, DICT_OF_BLOCKS_PRINTS)
 }
 
 const DICT_OF_BLOCKS: &str = r#"# A dict whose values are generators or closures: each is a block the dict owns. They're put in
@@ -176,16 +171,15 @@ again 12 1
 /// a tuple is held in an entry as a struct is, and a dict of tuples took the one-word way, which
 /// read a tuple's first word as a value's block and stopped the program with a segmentation fault.
 /// A dict of tuples held locally and handed to a function, a dict of structs, and a dict of ints,
-/// which keeps the way with no string made. It prints what the reference evaluator prints, in
-/// entries and boxed, with nothing left.
+/// which keeps the way with no string made. It prints what the reference evaluator prints,
+/// with nothing left.
 #[test]
 fn a_slice_key_into_a_dict_of_tuples_is_made_a_string_first() -> std::io::Result<()> {
     if !ready() {
         return Ok(());
     }
-    same_with_and_without(
-        "FENNEC_BOXED_DICT_VALUES",
-        "dict_slice_keys_in_entries",
+    prints_holding_nothing(
+                "dict_slice_keys_in_entries",
         include_str!("../fixtures/dict_slice_keys_in_entries.fen"),
         include_str!("../fixtures/dict_slice_keys_in_entries.out"),
     )
@@ -202,7 +196,7 @@ fn a_store_after_its_struct_is_replaced_goes_into_the_dict_there_now() -> std::i
     if !ready() {
         return Ok(());
     }
-    same_in_place_and_boxed(
+    prints_holding_nothing(
         "store_after_dict_replaced",
         include_str!("../fixtures/store_after_dict_replaced.fen"),
         include_str!("../fixtures/store_after_dict_replaced.out"),
@@ -253,58 +247,42 @@ def main(stdout: Stdout):
     stdout.print(len(bag.items), len(bag.marks), bag.items[-1])
 "#;
 
-/// A put after a lookup under a lock, of a number and of a string held in a block, takes and lets go
+/// A put after a lookup under a lock, of a number and of a list held in a block, takes and lets go
 /// of the same owners whether it's kept or a failure puts the old value back: twice the rounds hold
-/// no more at the end. With `FENNEC_BOXED_DICT_VALUES=1` the string's puts are made where the lookup
-/// found the key (`found_puts`), so the rolled-back ones are undone from what that path noted; held
-/// in the entry as its header, the string goes in through the runtime's store of an entry's words,
-/// which a failure undoes too.
+/// no more at the end. The list's puts are made where the lookup found the key (`found_puts`), so
+/// the rolled-back ones are undone from what that path noted.
 #[test]
 fn a_put_where_a_lookup_found_the_key_holds_nothing_more_kept_or_undone() -> std::io::Result<()> {
     if !ready() {
         return Ok(());
     }
-    let source = "error Boom:\n    step: int\n\nstruct Bins:\n    counts: dict[int, int]\n    names: dict[int, str]\n\ndef put(bins: shared Bins, key: int, name: str, failing: bool) fails Boom:\n    lock bins as ref held:\n        held.counts[key] = (held.counts.get(key) else 0) + 1\n        held.names[key] = held.names.get(key) else name\n        if failing:\n            fail Boom(step=key)\n\ndef main(stdout: Stdout, args: Args):\n    rounds = int.parse(args[0]) except InvalidValue(): 0\n    shared bins = Bins(counts={}, names={})\n    mut failed = 0\n    for step in range(rounds):\n        name = f\"name {step}, long enough to be held in a block of its own\"\n        _ = put(bins, key=step % 2, name=name, failing=step % 3 == 0) except Boom():\n            failed += 1\n    lock bins as held:\n        stdout.print(failed, held.counts[0], held.counts[1], held.names[0], held.names[1])\n";
-    for boxed in [true, false] {
-        let dir = folder("lock_found_counts")?;
-        let program = dir.join("found.fen");
-        std::fs::write(&program, source)?;
-        let executable = dir.join("found");
-        let mut command = crate::executables::fennec_command();
-        command.arg("build").arg(&program).arg("-o").arg(&executable).env("FENNEC_HOME", &dir);
-        command.env_remove("FENNEC_BOXED_DICT_VALUES");
-        if boxed {
-            command.env("FENNEC_BOXED_DICT_VALUES", "1");
-        }
-        let built = command.output_before(FENNEC_DEADLINE)?;
-        assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
-        let run = |rounds: &str| -> std::io::Result<(String, String)> {
-            let ran = Command::new(&executable).arg(rounds).env("FENNEC_COUNTS", "1").output_within()?;
-            let said = String::from_utf8_lossy(&ran.stderr).into_owned();
-            let counts = said.lines().find(|line| line.starts_with("copies ")).unwrap_or_default().to_owned();
-            Ok((String::from_utf8_lossy(&ran.stdout).into_owned(), counts))
-        };
-        let (fewer, more) = (run("60")?, run("120")?);
-        std::fs::remove_dir_all(&dir)?;
-        let names = "name 2, long enough to be held in a block of its own name 1, long enough to be held in a block of its own";
-        assert_eq!((fewer.0, more.0), (format!("20 20 20 {names}\n"), format!("40 40 40 {names}\n")));
-        let field = |counts: &str, name: &str| {
-            counts.split_whitespace().skip_while(|word| *word != name).nth(1).unwrap_or_default().to_owned()
-        };
-        // Boxed, the name's put of every round, rolled back or kept, but for the three whose key
-        // wasn't there yet: rounds 0, 1 and 2, as round 0's was put back. The count's put, a number
-        // into a dict with one owner, is written in place without the runtime once its key is there.
-        if boxed {
-            assert_eq!(field(&fewer.1, "found_puts"), "57", "{}", fewer.1);
-        }
-        assert_eq!(
-            field(&fewer.1, "live"),
-            field(&more.1, "live"),
-            "boxed {boxed}: {} / {}",
-            fewer.1,
-            more.1
-        );
-    }
+    let source = "error Boom:\n    step: int\n\nstruct Bins:\n    counts: dict[int, int]\n    names: dict[int, list[str]]\n\ndef put(bins: shared Bins, key: int, name: str, failing: bool) fails Boom:\n    lock bins as ref held:\n        held.counts[key] = (held.counts.get(key) else 0) + 1\n        held.names[key] = held.names.get(key) else [name]\n        if failing:\n            fail Boom(step=key)\n\ndef main(stdout: Stdout, args: Args):\n    rounds = int.parse(args[0]) except InvalidValue(): 0\n    shared bins = Bins(counts={}, names={})\n    mut failed = 0\n    for step in range(rounds):\n        name = f\"name {step}, long enough to be held in a block of its own\"\n        _ = put(bins, key=step % 2, name=name, failing=step % 3 == 0) except Boom():\n            failed += 1\n    lock bins as held:\n        stdout.print(failed, held.counts[0], held.counts[1], held.names[0][0], held.names[1][0])\n";
+    let dir = folder("lock_found_counts")?;
+    let program = dir.join("found.fen");
+    std::fs::write(&program, source)?;
+    let executable = dir.join("found");
+    let mut command = crate::executables::fennec_command();
+    command.arg("build").arg(&program).arg("-o").arg(&executable).env("FENNEC_HOME", &dir);
+    let built = command.output_before(FENNEC_DEADLINE)?;
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+    let run = |rounds: &str| -> std::io::Result<(String, String)> {
+        let ran = Command::new(&executable).arg(rounds).env("FENNEC_COUNTS", "1").output_within()?;
+        let said = String::from_utf8_lossy(&ran.stderr).into_owned();
+        let counts = said.lines().find(|line| line.starts_with("copies ")).unwrap_or_default().to_owned();
+        Ok((String::from_utf8_lossy(&ran.stdout).into_owned(), counts))
+    };
+    let (fewer, more) = (run("60")?, run("120")?);
+    std::fs::remove_dir_all(&dir)?;
+    let names = "name 2, long enough to be held in a block of its own name 1, long enough to be held in a block of its own";
+    assert_eq!((fewer.0, more.0), (format!("20 20 20 {names}\n"), format!("40 40 40 {names}\n")));
+    let field = |counts: &str, name: &str| {
+        counts.split_whitespace().skip_while(|word| *word != name).nth(1).unwrap_or_default().to_owned()
+    };
+    // The list's put of every round, rolled back or kept, but for the three whose key wasn't there
+    // yet: rounds 0, 1 and 2, as round 0's was put back. The count's put, a number into a dict with
+    // one owner, is written in place without the runtime once its key is there.
+    assert_eq!(field(&fewer.1, "found_puts"), "57", "{}", fewer.1);
+    assert_eq!(field(&fewer.1, "live"), field(&more.1, "live"), "{} / {}", fewer.1, more.1);
     Ok(())
 }
 
@@ -785,15 +763,14 @@ fn fast_text_hash(text: &str) -> u64 {
 /// and through the runtime when it must grow, when another owner holds it, and through `ref`:
 /// into dicts that hold their values in their entries, values holding blocks among them, and dicts
 /// of ints. Every key is found again, the order they went in is kept, a copy taken partway keeps
-/// only what it had, and nothing's left, in entries and boxed, in a dev build and with `--release`.
+/// only what it had, and nothing's left, in a dev build and with `--release`.
 #[test]
 fn int_keys_added_natively_are_found_in_order() -> std::io::Result<()> {
     if !ready() {
         return Ok(());
     }
-    same_with_and_without(
-        "FENNEC_BOXED_DICT_VALUES",
-        "dict_word_keys_added",
+    prints_holding_nothing(
+                "dict_word_keys_added",
         include_str!("../fixtures/dict_word_keys_added.fen"),
         include_str!("../fixtures/dict_word_keys_added.out"),
     )

@@ -5575,7 +5575,7 @@ impl CheckPack {
             self.held
                 .iter()
                 .find(|(ty, _)| ty == dict)
-                .map_or_else(fennec_layout::dict_values_in_place, |(_, held)| *held)
+                .is_none_or(|(_, held)| *held)
         };
         let mut differ: Vec<String> = self
             .checked
@@ -5647,7 +5647,7 @@ pub(crate) fn whole_keeping<'p>(
         let in_entries = |dict: &Type| {
             held.iter()
                 .find(|(ty, _)| *ty == dict)
-                .map_or_else(fennec_layout::dict_values_in_place, |(_, held)| *held)
+                .is_none_or(|(_, held)| *held)
         };
         let (analyses, (ir_keys, analysis_keys), differ) =
             analyzed(program, (&changes, &keeps), &params, &in_entries, keeping);

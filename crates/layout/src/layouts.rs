@@ -867,7 +867,7 @@ impl Layouts {
             return None;
         }
         match value {
-            Ty::Struct(_) if dict_values_in_place() && !has_no_words(written, &self.wordless) => {
+            Ty::Struct(_) if !has_no_words(written, &self.wordless) => {
                 self.dict_value_number(value).map(Word::InPlace)
             }
             Ty::Struct(id) => Some(Word::Plain(id)),
@@ -881,7 +881,7 @@ impl Layouts {
     /// How a dict holds a string value: as its header in the entry, as a key is, where strings
     /// are headers, so one of 23 bytes or fewer needs no block at all; or as its block's address.
     fn str_value_word(&self) -> Option<Word> {
-        if self.native_buffers && self.text_headers() && dict_values_in_place() {
+        if self.native_buffers && self.text_headers() {
             return self.dict_value_number(Ty::Str).map(Word::InPlace);
         }
         Some(Word::Str)
@@ -1134,15 +1134,6 @@ fn wordless(definitions: &[(String, Written)]) -> BTreeSet<String> {
         }
         found.extend(more);
     }
-}
-
-/// Whether a dict holds a struct that's held in place in its own entries, each entry as wide as
-/// its key and its value, as it does unless `FENNEC_BOXED_DICT_VALUES=1` has it hold the address
-/// of a block made for each value, as before. It changes what a build makes, so a build's cache
-/// key says it.
-#[must_use]
-pub fn dict_values_in_place() -> bool {
-    std::env::var("FENNEC_BOXED_DICT_VALUES").as_deref() != Ok("1")
 }
 
 /// Every field of a type, in every case of an enum.

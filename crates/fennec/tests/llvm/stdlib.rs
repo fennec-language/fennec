@@ -8,20 +8,20 @@ use crate::executables::{FENNEC_DEADLINE, Within};
 use super::common::{
     apart_from, both_built, count, counts_of, fennec, fennec_literal, folder, outcome, pinned_outcome_of,
     printed_and_counts, printed_by, prints_in_both_builds, prints_with_nothing_left, read_until_its_last_use,
-    ready, same_as_expected_in_both_builds, same_as_pinned, same_in_place_and_boxed,
+    ready, same_as_expected_in_both_builds, same_as_pinned, prints_holding_nothing,
 };
 
 /// The rest of the rows Fable's matrix was missing, for structs held in place: one holding a
 /// `shared` handle in a list, as a dict's value, in a message and in a capture, each copy writing
 /// the one list, which is freed once; one holding a capability, whole and narrowed with `only`;
-/// one holding an iterator; and a list of them sorted where it is by a key. It prints the same
-/// with every type boxed, and ends with nothing held.
+/// one holding an iterator; and a list of them sorted where it is by a key. It prints what it
+/// should and ends with nothing held.
 #[test]
-fn a_struct_in_place_holds_a_handle_a_capability_and_an_iterator_as_it_would_boxed() -> std::io::Result<()> {
+fn a_struct_in_place_holds_a_handle_a_capability_and_an_iterator() -> std::io::Result<()> {
     if !ready() || !crate::executables::threads_runtime_built() {
         return Ok(());
     }
-    same_in_place_and_boxed("rest_in_place", REST_IN_PLACE, REST_IN_PLACE_PRINTS)
+    prints_holding_nothing("rest_in_place", REST_IN_PLACE, REST_IN_PLACE_PRINTS)
 }
 
 const REST_IN_PLACE: &str = r#"# The rest of the rows Fable's matrix was missing, for structs now held in place: one holding a

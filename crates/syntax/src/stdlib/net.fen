@@ -101,8 +101,13 @@ export struct Certificate:
 
 ## One end of a TCP connection. Its methods: `read(n)` gives up to `n` bytes,
 ## or empty bytes once the other side is done; `read_line()` gives the next line without its
-## ending, or `None` at the end; `write(data)` sends `bytes` or a `str`; and `close()`. Reads
-## wait as long as it takes, unless given `timeout=`.
+## ending, or `None` at the end; `write(data)` sends `bytes` or a `str`; and `close()`.
+##
+## A connection a server took, which anyone who can reach the server can send to, waits at most
+## 5 minutes for each read, and fails `.TimedOut` after that, and a line on it holds at most 64 KiB,
+## its ending included. A client's connection waits as long as it takes and holds a line to
+## 1 MiB. `timeout=` on a read and `max_line=` on `read_line` say otherwise for either, as in
+## `conn.read_line(timeout=30s, max_line=1024)`.
 ##
 ## Tasks writing to one connection at once each have their `write` arrive whole only when it
 ## goes out in one piece, as a line does, with room in the socket's buffer: bigger writes can
@@ -122,10 +127,11 @@ export shared Connection:
         out.write(f"Connection(#{self._label})")
 
     ## Each line it's sent, until the other side is done. A failure of the connection fails the
-    ## loop, rather than looking like the end.
-    def lines(self) -> Iterator[str] fails NetError:
+    ## loop, rather than looking like the end. Each line waits as `read_line` does, or at most
+    ## `timeout` when it's given.
+    def lines(self, timeout: Duration? = None) -> Iterator[str] fails NetError:
         while True:
-            line = self.read_line()?
+            line = line_within(self, timeout)?
             if line is None: return
             yield line
 
@@ -960,28 +966,47 @@ def coded(coding: str) -> Coding:
 MOST_CHUNK_LINE = 1024
 MOST_CHUNK_FRAMING = 1_048_576
 
-## What a chunked body that ends before its last chunk is refused with.
+## What a chunked body that ends before its last chunk is refused with, and one whose size lines
+## are too long, whose data doesn't end where its size says, or whose trailers are too big.
 CHUNKS_ENDED = "the body ended before its last chunk"
+LONG_SIZE_LINE = "a chunk's size line is too long, or there are too many"
+DATA_NOT_ENDED = "a chunk's data doesn't end where its size says"
+BIG_TRAILERS = "the trailers are too big"
+
+## The runtime's words for a line longer than a read may hold, as `max_line=` has it.
+LINE_TOO_LONG = "a line was longer than "
+
+## Whether a read failed on a line longer than it may hold.
+def too_long(error: NetError) -> bool:
+    match error:
+        case .Other(reason=reason):
+            return reason.startswith(LINE_TOO_LONG)
+        case _:
+            return False
 
 ## A chunked request body, under a sized body's limits: at most `MOST_BODY` in all, its room among
 ## every server's bodies taken as its bytes come, past which it's refused, and the whole request
 ## within `timeout`. Each chunk's extensions, and the trailers after the last, are read and passed
 ## over. A size that isn't hexadecimal, data that doesn't end where its size says, or framing past
-## `MOST_CHUNK_LINE` or `MOST_CHUNK_FRAMING`, is refused.
+## `MOST_CHUNK_LINE` or `MOST_CHUNK_FRAMING`, is refused. Each line of the framing is held to its
+## most as it's read, so one with no end in sight is refused once it's past that, rather than held
+## to a connection's own most first.
 def read_chunked(connection: Connection, timeout: Duration) -> BodyRead fails NetError:
     mut body = bytes([])
     mut framing = 0
     while True:
-        line = connection.read_line(timeout=timeout, crlf=True)? else return .Refused(
-            status=400,
-            reason=CHUNKS_ENDED,
-        )
+        read = connection.read_line(
+            timeout=timeout,
+            crlf=True,
+            max_line=MOST_CHUNK_LINE + 2,
+        ) except error:
+            if too_long(error): return .Refused(status=400, reason=LONG_SIZE_LINE)
+            fail error
+        line = read else return .Refused(status=400, reason=CHUNKS_ENDED)
         framing += text_size(line) + 2
+        # A last line with no ending is given whole at the end, so it's held to the most here too.
         if text_size(line) > MOST_CHUNK_LINE or framing > MOST_CHUNK_FRAMING:
-            return .Refused(
-                status=400,
-                reason="a chunk's size line is too long, or there are too many",
-            )
+            return .Refused(status=400, reason=LONG_SIZE_LINE)
         # A control character in an extension could be read another way by a proxy in front.
         if has_control(line, True):
             return .Refused(status=400, reason="a chunk's size line holds a control character")
@@ -1000,21 +1025,22 @@ def read_chunked(connection: Connection, timeout: Duration) -> BodyRead fails Ne
                 return .Refused(status=503, reason=NO_ROOM_FOR_BODY)
             case .Ended:
                 return .Refused(status=400, reason=CHUNKS_ENDED)
-        after = connection.read_line(timeout=timeout, crlf=True)? else return .Refused(
-            status=400,
-            reason=CHUNKS_ENDED,
-        )
-        if after != "":
-            return .Refused(status=400, reason="a chunk's data doesn't end where its size says")
+        # The data's followed by its ending alone, so no more than that is read for it.
+        ending = connection.read_line(timeout=timeout, crlf=True, max_line=2) except error:
+            if too_long(error): return .Refused(status=400, reason=DATA_NOT_ENDED)
+            fail error
+        after = ending else return .Refused(status=400, reason=CHUNKS_ENDED)
+        if after != "": return .Refused(status=400, reason=DATA_NOT_ENDED)
     while True:
-        line = connection.read_line(timeout=timeout, crlf=True)? else return .Refused(
-            status=400,
-            reason="the trailers didn't end",
-        )
+        # A trailer's held to what's left of the framing's room.
+        left = MOST_CHUNK_FRAMING - framing + 2
+        read = connection.read_line(timeout=timeout, crlf=True, max_line=left) except error:
+            if too_long(error): return .Refused(status=431, reason=BIG_TRAILERS)
+            fail error
+        line = read else return .Refused(status=400, reason="the trailers didn't end")
         if line == "": return .Read(body=body)
         framing += text_size(line) + 2
-        if framing > MOST_CHUNK_FRAMING:
-            return .Refused(status=431, reason="the trailers are too big")
+        if framing > MOST_CHUNK_FRAMING: return .Refused(status=431, reason=BIG_TRAILERS)
         if header_colon(line).colon < 0: return .Refused(status=400, reason=header_fault(line))
 
 ## The size a chunk's line says, in hexadecimal before any `;` that starts its extensions, with
@@ -1475,6 +1501,11 @@ def status_line(status: int) -> str:
 def accepted(server: Server, timeout: Duration?) -> Connection fails NetError:
     if timeout is None: return server._accept()?
     return server._accept(timeout=timeout)?
+
+## A connection's next line, waiting up to `timeout` when there's one.
+def line_within(conn: Connection, timeout: Duration?) -> str? fails NetError:
+    if timeout is None: return conn.read_line()?
+    return conn.read_line(timeout=timeout)?
 
 ## A server listening on `port` at `host`, with TLS when there's a certificate.
 def listened(net: Net, port: int, host: str, tls: Certificate?) -> Server fails NetError:

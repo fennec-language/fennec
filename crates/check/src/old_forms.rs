@@ -404,7 +404,10 @@ fn methods_for_builtins(module: &Module, checked: &crate::Checked) -> Vec<Diagno
             // What the checker writes in for `len(x)` keeps the name's own span, before `x`.
             && callee.span.end > object.span.start
         {
-            calls.push((expr.span, (object.span.start, object.span.end), name.clone()));
+            // Where the object isn't in brackets, the method starts where it does, and the fix
+            // writes `len(` before it and `)` for the rest.
+            let plain = callee.span.start == object.span.start;
+            calls.push((expr.span, (object.span.start, object.span.end), name.clone(), plain));
         }
     });
     if calls.is_empty() {
@@ -420,10 +423,16 @@ fn methods_for_builtins(module: &Module, checked: &crate::Checked) -> Vec<Diagno
         .collect();
     calls
         .into_iter()
-        .filter(|(_, object, _)| values.contains(object))
-        .map(|(span, _, name)| {
-            Diagnostic::new(format!("`{name}` is a builtin, written `{name}(x)`, as in Python"), span)
-                .with_help(format!("write `{name}(x)` for `x.{name}()`"))
+        .filter(|(_, object, ..)| values.contains(object))
+        .map(|(span, (start, end), name, plain)| {
+            let said =
+                Diagnostic::new(format!("`{name}` is a builtin, written `{name}(x)`, as in Python"), span)
+                    .with_help(format!("write `{name}(x)` for `x.{name}()`"));
+            if !plain {
+                return said;
+            }
+            said.with_fix(Span { start, end: start }, format!("{name}("))
+                .with_fix(Span { start: end, end: span.end }, ")")
         })
         .collect()
 }

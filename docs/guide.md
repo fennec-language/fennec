@@ -457,6 +457,7 @@ def main(stdout: Stdout, fs: Fs, args: Args):
 - `for ref x in parallel(xs):` changes each item where it is. A body changes only its own item.
 - `sum(f(x) for x in parallel(xs))` adds up in a fixed order, so a float total is the same on every run.
 - A failure in one round passes up out of the loop once the other rounds stop, as `?` does anywhere.
+- A crash in a round is a crash of the code that made the call, as if the round had run there, so in `main` it ends the program.
 
 ## Servers
 
@@ -540,7 +541,7 @@ from std.net import Connection, NetError
 
 ## Sends back each line a client sends, until it hangs up.
 def echo(conn: Connection) fails NetError:
-    for line in conn.lines()?:
+    for line in conn.lines(timeout=30s)?:
         conn.write(f"{line}\n")?
 
 def main(net: Net, stdout: Stdout):
@@ -552,7 +553,7 @@ def main(net: Net, stdout: Stdout):
                 stdout.print(f"a connection ended early: {why}")
 ```
 
-A crash in one connection's task ends only that task, and the server keeps serving.
+A crash in one connection's task ends only that task, and the server keeps serving. A client quiet for 30 seconds fails its loop with `.TimedOut`. Without `timeout=`, each read on a server's connection waits at most 5 minutes, and a line holds at most 64 KiB unless `read_line`'s `max_line=` says otherwise.
 
 When a block fails, the lines after it don't run, and that's also true of a `with launch` block. So a round's cleanup, written after the block, is skipped exactly when a client hangs up mid-write. There's no `finally`. Put the cleanup in a `with` of your own: the lines after `lend` run when the caller's block ends well, and `lend x except:` runs when it fails:
 
@@ -574,7 +575,7 @@ def present(here: shared set[str], peer: str) -> with str:
 ## Sends back each line a client sends, with how many clients are here.
 def echo(conn: Connection, here: shared set[str]) fails NetError:
     with present(here, conn.peer) as peer:
-        for line in conn.lines()?:
+        for line in conn.lines(timeout=30s)?:
             mut count = 0
             lock here as peers:
                 count = len(peers)
@@ -627,7 +628,7 @@ def main(stdout: Stdout) fails Crashed | Closed | Timeout:
     stdout.print("after")
 ```
 
-When the block ends, the task's inbox closes, the task sums what it was sent and prints `10`, and only then does `after` print. `stop_after=1s` is how long the block's end waits for the task: past it, every wait the task is in is cut short and the task ends quietly. Without it, the block waits as long as the task runs, so a task that never returns, like a server, holds the block for good. After another of the block's tasks crashes, it's also how long the block goes on listening for this one. Give it to a task that never returns by itself, and leave it off a worker whose results you want in full. Channels are always bounded, so `send` waits when the task falls behind.
+When the block ends, the task's inbox closes, the task sums what it was sent and prints `10`, and only then does `after` print. `stop_after=1s` is how long the block's end waits for the task: past it, every wait the task is in is cut short and the task ends quietly. Without it, the block waits as long as the task runs, so a task that never returns, like a server, holds the block for good. A task that never waits is never stopped, even with `stop_after`, so a loop that only works, or watches `clock.now()`, holds the block too: sleep or receive somewhere in the loop. After another of the block's tasks crashes, it's also how long the block goes on listening for this one. Give it to a task that never returns by itself, and leave it off a worker whose results you want in full. Channels are always bounded, so `send` waits when the task falls behind.
 
 Several tasks go in one `with`, and each takes work from its own inbox. Their answers come back on a channel of your own, made with `channel` from `std.concurrent`:
 

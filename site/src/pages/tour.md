@@ -803,7 +803,7 @@ A server gives each connection its own task the same way, in a [`with`](#with-an
 from std.net import Connection, NetError
 
 def echo(conn: Connection) fails NetError:
-    for line in conn.lines()?:
+    for line in conn.lines(timeout=30s)?:
         conn.write(f"{line}\n")?
 
 def main(net: Net, stdout: Stdout):
@@ -814,6 +814,8 @@ def main(net: Net, stdout: Stdout):
                 continue
             stdout.print(f"{conn.peer} left")
 ```
+
+A client quiet for 30 seconds fails its loop with `.TimedOut`. Without `timeout=`, a server's connection gives up after 5 minutes, and a line on it holds at most 64 KiB, so a client can't hold a round open, or take its memory, for good.
 
 Each connection closes when its round ends, however it ends. A failure that passes up out of a round stops the server and cuts the others short, as `?` does in any loop, so handle it in the body, as `except` does here. `break` stops taking connections and lets the running rounds finish, and a crash ends only its own round.
 

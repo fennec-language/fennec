@@ -21,7 +21,7 @@
 #
 # A new sentence takes an id the page doesn't have, from its first words, and a row here.
 
-at most | none yet | 668
+at most | none yet | 666
 
 page-source-truth-for-language | explains | coverage-lane
 if-decisions-md-disagrees-with | explains | coverage-lane
@@ -134,7 +134,7 @@ numbers-written-out-joined-arithmetic | runs | crates/fennec/tests/llvm/numbers.
 float-whole-number-written-out-dont-mix | refused | docs/claims/float-and-whole-number-refused.fen crates/check/tests/types.rs::sums_of_literals_take_the_size_they_go_into
 array-t-n-holds-exactly | cost | crates/fennec/tests/llvm/memory.rs::an_array_of_numbers_allocates_nothing examples/arrays.fen
 big-one-past-about-64-kib | cost | crates/fennec/tests/llvm/memory.rs::an_array_past_64_kib_is_one_block crates/fennec/tests/llvm/lists.rs::a_big_array_behaves_as_a_small_one
-write-one-as-list-exactly | none yet
+write-one-as-list-exactly | runs | docs/claims/array-written-or-filled-with-zeros.fen
 indexes-loops-with-for-for | runs | docs/claims/array-reads-loops-and-copies.fen examples/arrays.fen crates/fennec/tests/llvm/refs.rs::an_arrays_ref_loop_changes_its_items_in_place
 plain-copies | runs | docs/claims/array-reads-loops-and-copies.fen examples/arrays.fen crates/fennec/tests/llvm/lists.rs::a_big_array_behaves_as_a_small_one
 size-never-changes-doesnt-go | refused | docs/claims/array-isnt-a-list-refused.fen docs/claims/array-reads-loops-and-copies.fen crates/check/tests/types.rs::a_fixed_size_array_refuses_a_wrong_size_or_position
@@ -423,6 +423,7 @@ arrow-can-fail-refused-where | none yet
 one-builtin-keeps-as-value | none yet
 means-same-everywhere-parallel-included | none yet
 let-one-piece-fail-alone | none yet
+crash-in-round-is-callers | runs | crates/fennec/tests/llvm/failures.rs::a_crash_in_a_parallel_range_says_the_calls_it_left_there
 break-stops-new-rounds-from | none yet
 return-in-round-written-as | none yet
 parallel-body-server-round-with | none yet
@@ -621,7 +622,7 @@ pack-limits-given-loads-changes | none yet
 json-toml-nest-most-500 | none yet
 they-dont-limit-text-size | none yet
 http-server-reads-most-8 | none yet
-chunked-body-size-lines-most | none yet
+chunked-body-size-lines-most | outside | crates/fennec/tests/llvm/servers.rs::a_chunked_bodys_framing_line_is_refused_once_its_past_its_most
 transfer-encoding-beside-content-length | none yet
 past-them-answers-414-for | none yet
 each-request-come-whole-within | none yet
@@ -652,6 +653,9 @@ redirect-from-https-plain-http | none yet
 redirect-location-read-as-url | none yet
 caller-host-header-stands-in | none yet
 status-read-only-from-line | none yet
+connection-server-took-from-net | outside | crates/fennec/tests/llvm/servers.rs::a_servers_connection_holds_a_line_to_64_kib_unless_told_otherwise crates/rt/src/stdlib/net.rs::a_servers_connection_waits_a_while_and_holds_a_shorter_line
+client-connection-from-net-connect | outside | crates/rt/src/stdlib/net.rs::a_servers_connection_waits_a_while_and_holds_a_shorter_line crates/rt/src/stdlib/net.rs::a_clients_line_read_refuses_long_lines_and_bare_line_feeds
+line-past-most-fails-with | outside | crates/fennec/tests/llvm/servers.rs::a_servers_connection_holds_a_line_to_64_kib_unless_told_otherwise crates/rt/src/stdlib/net.rs::a_servers_connection_waits_a_while_and_holds_a_shorter_line
 time-parse-reads-years-from | none yet
 int-parse-float-parse-sized | none yet
 failure-quotes-text-past-40 | none yet

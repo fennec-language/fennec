@@ -1,7 +1,9 @@
 # A u64 saves as the whole number it is, past the largest `int` too, through JSON and `std.pack`,
 # on its own, as a field and in a list, and loads back only when the number fits: a negative one,
 # or one past the largest u64, fails to load, naming the field, the number and what a u64 holds.
-# TOML's integers stop at the largest `int`, so TOML can't hold one.
+# One past the largest `int` that fits isn't blamed when another field fails to load, and an `int`
+# field says such a number is too big for it, and where. TOML's integers stop at the largest `int`,
+# so TOML can't hold one.
 from std import json, pack
 
 struct Counter:
@@ -9,6 +11,22 @@ struct Counter:
 
 struct Signed:
     total: int
+
+struct Named:
+    total: u64
+    name: str
+
+def named_load(text: str, stdout: Stdout):
+    read = json.loads[Named](text) except why:
+        stdout.print("refused", why)
+        return
+    stdout.print(read)
+
+def signed_load(text: str, stdout: Stdout):
+    read = json.loads[Signed](text) except why:
+        stdout.print("refused", why)
+        return
+    stdout.print(read)
 
 def json_load(text: str, stdout: Stdout):
     read = json.loads[Counter](text) except why:
@@ -56,3 +74,7 @@ def main(stdout: Stdout):
     json_load("{\"total\": \"7\"}", stdout)
     pack_load(pack.dumps(Signed(total=-1)), stdout)
     pack_load(pack.dumps(Signed(total=42)), stdout)
+    named_load("{\"total\": 9223372036854775808, \"name\": \"a\"}", stdout)
+    named_load("{\"total\": 9223372036854775808, \"name\": 5}", stdout)
+    named_load("{\"total\": 18446744073709551616, \"name\": 5}", stdout)
+    signed_load("{\"total\": 9223372036854775808}", stdout)

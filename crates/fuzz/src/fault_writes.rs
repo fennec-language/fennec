@@ -104,8 +104,9 @@ impl Fault {
         }
     }
 
-    /// The failure as a program prints it: an `IoError`'s words. A refusal says the path it
-    /// was at, when the work was done for a call on `fs` given one, and not for a file's own.
+    /// The failure as a program prints it: an `IoError`'s words. Every failure says the path it
+    /// was at, in quotes, when the work was done for a call on `fs` given one, and not for a
+    /// file's own, as the runtime's `at_path` puts it in (#3101).
     fn printed(self, at: Option<&str>) -> String {
         let said = match self {
             Fault::NoSpace => "the disk is full",
@@ -116,9 +117,9 @@ impl Fault {
             Fault::Io => "the system failed: other error",
             Fault::Kill => "",
         };
-        match (self, at) {
-            (Fault::Denied, Some(path)) => format!("`{path}`: {said}"),
-            _ => said.to_owned(),
+        match at {
+            Some(path) => format!("\"{path}\": {said}"),
+            None => said.to_owned(),
         }
     }
 }
@@ -720,7 +721,16 @@ fn canary() -> Result<(), String> {
                     .ok_or("LLVM doesn't take the canary")?;
                 let (folder, _) = fresh(&work)?;
                 let (printed, _, _) = ran(&executable, &work, &folder, &rule)?;
-                if printed != format!("failed {}\n", Fault::NoSpace.printed(None)) {
+                let wanted = format!("failed {}\n", Fault::NoSpace.printed(Some("f.txt")));
+                // It failed, so the rule was read, but not in the words the model has: those
+                // changed, and every input would fail on them.
+                if printed != wanted && printed.starts_with("failed ") {
+                    return Err(format!(
+                        "the runtime says a failure in other words than this target's model: it printed \
+                         {printed:?} where the model has {wanted:?}"
+                    ));
+                }
+                if printed != wanted {
                     return Err(format!(
                         "`{}` builds programs whose runtime doesn't read FENNEC_FAULTS: point FENNEC_FAULTED at a \
                          `fennec` beside a runtime built with the `faults` feature (it printed {printed:?})",
@@ -821,5 +831,32 @@ mod tests {
         assert_eq!(left.files[0].as_deref(), Some(b"one\ntwothree\n".as_slice()));
         assert!(left.printed.is_some_and(|printed| printed.starts_with("caught the disk is full")));
         assert_eq!(work.iter().filter(|(kind, _)| *kind == Work::Write).count(), 6);
+    }
+
+    /// A failure of a call on `fs` given a path says the path, in quotes, before its words, as
+    /// the runtime has said it since #3101, whatever the fault: the nightly of 2026-12-06 failed
+    /// every input on the model's old words, `the disk is full` alone.
+    #[test]
+    fn a_failure_at_a_path_says_the_path_in_quotes() {
+        let whole = |durable| Act::Whole { file: 1, text: "new".to_owned(), bytes: false, durable };
+        for (fault, words) in
+            [(Fault::NoSpace, "the disk is full"), (Fault::Denied, "the system won't allow it")]
+        {
+            let plan = Plan { acts: vec![whole(true)], choices: Vec::new() };
+            let rule = [Rule { work: Work::Create, n: 1, fault, bytes: 0 }];
+            let (left, _) = modelled(&plan, &rule);
+            assert_eq!(left.printed.as_deref(), Some(format!("failed \"g.txt\": {words}\ndone\n").as_str()));
+        }
+        // A block's own writes are the file's, which has no path to say.
+        let plan = Plan {
+            acts: vec![Act::Block {
+                file: 0,
+                durable: false,
+                pieces: vec![Piece::Line { text: "one".to_owned(), caught: false }],
+            }],
+            choices: Vec::new(),
+        };
+        let rule = [Rule { work: Work::Write, n: 1, fault: Fault::NoSpace, bytes: 0 }];
+        assert_eq!(modelled(&plan, &rule).0.printed.as_deref(), Some("failed the disk is full\ndone\n"));
     }
 }

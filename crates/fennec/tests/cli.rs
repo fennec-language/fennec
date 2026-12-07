@@ -233,6 +233,24 @@ fn run_hands_main_its_arguments_and_input() {
     assert_eq!(text(&output.stdout), "True\n");
 }
 
+/// What follows a program's path is the program's own, `--cpu` and `--symbols` too, which
+/// `fennec run` reads as its own only before the path.
+#[test]
+fn run_hands_main_the_build_options_written_after_its_path() {
+    let program = "examples/args_and_stdin.fen";
+    let output = fennec(&["run", program, "--cpu", "4", "--symbols"], "").unwrap();
+    assert!(output.status.success(), "{}", text(&output.stderr));
+    assert_eq!(
+        text(&output.stdout),
+        "3 arguments: --CPU 4 --SYMBOLS\nthe first is --cpu\n0 lines of input\n"
+    );
+    let output = fennec(&["run", "--cpu", "baseline", program, "fire"], "").unwrap();
+    assert!(output.status.success(), "{}", text(&output.stderr));
+    assert_eq!(text(&output.stdout), "1 arguments: FIRE\nthe first is fire\n0 lines of input\n");
+    let output = fennec(&["run", "--cpu", "4", program], "").unwrap();
+    assert_eq!(text(&output.stderr), "error: `--cpu` takes `baseline`, for older machines\n");
+}
+
 /// `stdin.read_line()` and `stdin.read_chunk(size)` read standard input a piece at a time, through
 /// the one buffer `lines()` reads too, so nothing's lost between them: a line without its ending,
 /// `\r\n` too, then bytes, then the lines left, and `None` and empty bytes at the end.

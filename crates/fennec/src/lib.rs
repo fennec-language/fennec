@@ -336,12 +336,16 @@ fn command_usage(command: &Command) -> String {
 /// The checker and the lowering recurse for each nested expression, so they get a generous stack.
 pub(crate) const STACK_BYTES: usize = 512 * 1024 * 1024;
 
-/// The command's arguments, with `--cpu baseline` taken out wherever it's put: it builds for the
-/// first processors of the architecture. And `--symbols`, which keeps a release build's symbols.
-/// Nothing when `--cpu` is given something else, or `--symbols` isn't for a release build.
+/// The command's arguments, with `--cpu baseline` taken out of the command's own words: it builds
+/// for the first processors of the architecture. And `--symbols`, which keeps a release build's
+/// symbols. Nothing when `--cpu` is given something else, or `--symbols` isn't for a release
+/// build. In `fennec run`, the words after the program's path are the program's, so either one
+/// written there is handed to the program, as `asked_or_misused` says.
 fn arguments() -> Option<Vec<String>> {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
-    if let Some(at) = args.iter().position(|arg| arg == "--cpu") {
+    let own =
+        |args: &[String], option: &str| args.get(..own_words(args))?.iter().position(|arg| arg == option);
+    if let Some(at) = own(&args, "--cpu") {
         if args.get(at + 1).map(String::as_str) != Some("baseline") {
             eprintln!("error: `--cpu` takes `baseline`, for older machines");
             return None;
@@ -349,7 +353,7 @@ fn arguments() -> Option<Vec<String>> {
         args.drain(at..at + 2);
         aot::BASELINE.store(true, std::sync::atomic::Ordering::Relaxed);
     }
-    if let Some(at) = args.iter().position(|arg| arg == "--symbols") {
+    if let Some(at) = own(&args, "--symbols") {
         if args.first().map(String::as_str) != Some("build") || !args.iter().any(|arg| arg == "--release") {
             eprintln!(
                 "error: `--symbols` keeps a release build's symbols, as `fennec build --release --symbols`: a dev build keeps them already"
@@ -360,6 +364,24 @@ fn arguments() -> Option<Vec<String>> {
         aot::SYMBOLS.store(true, std::sync::atomic::Ordering::Relaxed);
     }
     Some(args)
+}
+
+/// How many of the command's first words are the command's own: all of them, but in `fennec run`
+/// only those before the program's path, the first word after `run` that isn't an option or what
+/// `--record` or `--cpu` is given.
+fn own_words(args: &[String]) -> usize {
+    let Some(("run", rest)) = args.split_first().map(|(first, rest)| (first.as_str(), rest)) else {
+        return args.len();
+    };
+    let mut at = 0;
+    while let Some(word) = rest.get(at) {
+        match word.as_str() {
+            "--record" | "--cpu" => at += 2,
+            word if word.starts_with('-') && word != "-" => at += 1,
+            _ => return at + 1,
+        }
+    }
+    args.len()
 }
 
 /// Runs the `fennec` command on this process's arguments.

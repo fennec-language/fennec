@@ -203,16 +203,16 @@ impl Emit<'_, '_, '_> {
         timeout.map_or_else(|| Ok(NO_TIMEOUT.to_string()), |timeout| self.nanos_of(timeout))
     }
 
-    /// The block of a `str` or `bytes` a write sends, as a word, and the block made for it to let
-    /// go of after, when a string held as a header has none of its own.
+    /// The block of a `str` or `bytes` a write sends, as a word, and the block made for a string's
+    /// header to let go of after.
     fn data_block(&mut self, data: &Operand) -> Result<(String, Option<String>), String> {
         let (value, kind) = self.operand(data)?;
         let (block, made) = match kind {
-            Kind::Str if self.headers() => {
+            Kind::Str => {
                 let block = self.owned_text_block(&value);
                 (block.clone(), Some(block))
             }
-            Kind::Str | Kind::Bytes => (value, None),
+            Kind::Bytes => (value, None),
             other => return Err(format!("it writes a {other:?} to a connection")),
         };
         let word = self.temp();

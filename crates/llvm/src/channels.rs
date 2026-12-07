@@ -159,7 +159,7 @@ impl Emit<'_, '_, '_> {
         }
         let layouts = self.module.layouts;
         let item = match kind {
-            Kind::Str if self.headers() => ListItem::Str,
+            Kind::Str => ListItem::Str,
             Kind::Struct(id) | Kind::Enum(id) => ListItem::Struct(*id),
             _ => return None,
         };
@@ -263,7 +263,7 @@ impl Emit<'_, '_, '_> {
                 self.line(&format!("{word} = bitcast double {value} to i64"));
                 (word, "0", nothing)
             }
-            Kind::Str if self.headers() => {
+            Kind::Str => {
                 let (block, owned) = self.text_block(&value);
                 let word = self.temp();
                 self.line(&format!("{word} = ptrtoint ptr {block} to i64"));
@@ -280,7 +280,7 @@ impl Emit<'_, '_, '_> {
             }
             // A function is the address of its closure's block, which the runtime copies with what it
             // holds, as it does what a launched task captures.
-            Kind::List(_) | Kind::Str | Kind::Bytes | Kind::Boxed(_) | Kind::Dict(..) | Kind::Closure(..) => {
+            Kind::List(_) | Kind::Bytes | Kind::Boxed(_) | Kind::Dict(..) | Kind::Closure(..) => {
                 let word = self.temp();
                 self.line(&format!("{word} = ptrtoint ptr {value} to i64"));
                 (word, "1", nothing)
@@ -306,7 +306,7 @@ impl Emit<'_, '_, '_> {
                 self.line(&format!("{number} = bitcast i64 {word} to double"));
                 self.assign(dest, &number)
             }
-            Kind::Str if self.headers() => {
+            Kind::Str => {
                 let block = self.temp();
                 self.line(&format!("{block} = inttoptr i64 {word} to ptr"));
                 let header = self.text_from_block(&block);
@@ -320,7 +320,7 @@ impl Emit<'_, '_, '_> {
                 self.release_block(&block, &kind);
                 Ok(())
             }
-            Kind::List(_) | Kind::Str | Kind::Bytes | Kind::Boxed(_) | Kind::Dict(..) | Kind::Closure(..) => {
+            Kind::List(_) | Kind::Bytes | Kind::Boxed(_) | Kind::Dict(..) | Kind::Closure(..) => {
                 let block = self.temp();
                 self.line(&format!("{block} = inttoptr i64 {word} to ptr"));
                 self.assign(dest, &block)

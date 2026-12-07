@@ -29,13 +29,9 @@ impl Emit<'_, '_, '_> {
         temp
     }
 
-    /// A literal as a string value: its header when strings are held as headers, and its
-    /// block's address otherwise.
+    /// A literal as a string value: its header.
     pub(crate) fn literal_value(&mut self, text: &str) -> String {
-        if self.headers() {
-            return self.literal_header(text);
-        }
-        self.literal(text)
+        self.literal_header(text)
     }
 
     /// The address of a literal's block, filled in when the program starts.
@@ -366,7 +362,7 @@ impl Emit<'_, '_, '_> {
     /// program that launches others, which go on, and under a lock the block is in the lock's table.
     pub(crate) fn assert_said(&mut self, happened: &Operand, span: Span) -> Result<(), String> {
         let (value, kind) = self.operand(happened)?;
-        let made = kind == Kind::Str && self.headers();
+        let made = kind == Kind::Str;
         let happened = if made { self.owned_text_block(&value) } else { value };
         self.declare("declare void @fennec_assert_said(ptr, i64, i64) #1");
         let (from, to) = self.place_in_source(span);
@@ -426,7 +422,7 @@ impl Emit<'_, '_, '_> {
                 shown_local = Some(*local);
             }
             let (shown, kind) = self.operand(shown)?;
-            if kind == Kind::Str && self.headers() {
+            if kind == Kind::Str {
                 let (block, owned) = self.text_block(&shown);
                 let text = self.joined(&start, &block, false);
                 made_block = Some((block, owned));
@@ -524,11 +520,7 @@ impl Emit<'_, '_, '_> {
                     self.retain(&text);
                     text
                 }
-                (Shown::Plain, Kind::Str) if self.headers() => self.owned_text_block(&inside),
-                (Shown::Plain, Kind::Str) => {
-                    self.retain(&inside);
-                    inside
-                }
+                (Shown::Plain, Kind::Str) => self.owned_text_block(&inside),
                 _ => self.shown_text(&inside, &held)?,
             };
             self.line(&format!("store ptr {text}, ptr {shown}"));
@@ -637,7 +629,7 @@ impl Emit<'_, '_, '_> {
             Kind::Str | Kind::TextBlock => {
                 self.declare("declare ptr @fennec_str_repr(ptr) nounwind");
                 let text = self.temp();
-                if *kind == Kind::Str && self.headers() {
+                if *kind == Kind::Str {
                     // The header's block, lent, or one made for an inline header and let go of
                     // after: the call only reads it.
                     let (block, owned) = self.text_block(value);
@@ -731,11 +723,7 @@ impl Emit<'_, '_, '_> {
                 self.line(&format!("{temp} = call ptr @fennec_float_text(double {value})"));
             }
             Kind::U64 | Kind::F32 => return Ok(self.sized_text(value, kind)),
-            Kind::Str if self.headers() => return Ok(self.owned_text_block(value)),
-            Kind::Str => {
-                self.retain(value);
-                return Ok(value.to_owned());
-            }
+            Kind::Str => return Ok(self.owned_text_block(value)),
             Kind::Bool | Kind::Struct(_) | Kind::Enum(_) => return self.plain_text(value, kind),
             // A union of plain types is its value's text, written as `print` writes it.
             Kind::Boxed(_) if self.is_union(kind) => return self.plain_text(value, kind),
@@ -840,122 +828,11 @@ impl Emit<'_, '_, '_> {
         Ok(temp)
     }
 
-    /// An f-string: every piece worked out first, then one block with room for them all, the
-    /// pieces copied in.
-    pub(crate) fn format(&mut self, dest: LocalId, parts: &[FormatPart], span: Span) -> Result<(), String> {
-        if self.headers() {
-            return self.format_headers(dest, parts, span);
-        }
-        let mut pieces = Vec::with_capacity(parts.len());
-        for part in parts {
-            pieces.push(match part {
-                FormatPart::Text(text) => (self.literal(text), false),
-                FormatPart::Value { value, spec } => (self.piece(value, spec.as_deref(), span)?, true),
-            });
-        }
-        let value = match pieces.as_slice() {
-            [] => {
-                let empty = self.literal("");
-                self.retain(&empty);
-                empty
-            }
-            [(only, owned)] => {
-                if !owned {
-                    self.retain(only);
-                }
-                only.clone()
-            }
-            _ => {
-                let header = HEADER_ACCESS;
-                let mut bytes = "0".to_owned();
-                let mut chars = "0".to_owned();
-                let mut sizes = Vec::with_capacity(pieces.len());
-                for (piece, _) in &pieces {
-                    let (bytes_at, chars_at) = (
-                        self.offset(piece, TEXT_BYTES.unsigned_abs()),
-                        self.offset(piece, TEXT_CHARS.unsigned_abs()),
-                    );
-                    let (size, count, more_bytes, more_chars) =
-                        (self.temp(), self.temp(), self.temp(), self.temp());
-                    self.line(&format!("{size} = load i64, ptr {bytes_at}{header}"));
-                    self.line(&format!("{count} = load i64, ptr {chars_at}{header}"));
-                    self.line(&format!("{more_bytes} = add i64 {bytes}, {size}"));
-                    self.line(&format!("{more_chars} = add i64 {chars}, {count}"));
-                    sizes.push(size);
-                    bytes = more_bytes;
-                    chars = more_chars;
-                }
-                self.declare("declare ptr @fennec_str_with_room(i64) nounwind");
-                self.declare("declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)");
-                // With headers, one that fits is made inline, with no block.
-                let paths = self.headers().then(|| {
-                    let (inline, block, done) =
-                        (self.label("format_inline"), self.label("format_block"), self.label("format_done"));
-                    let fits = self.temp();
-                    self.line(&format!("{fits} = icmp ule i64 {bytes}, 23"));
-                    self.line(&format!("br i1 {fits}, label %{inline}, label %{block}"));
-                    self.start_block(&inline);
-                    let out = self.place_for_text();
-                    self.line(&format!("store {} zeroinitializer, ptr {out}", crate::headers::HEADER));
-                    self.copy_pieces(&out, &pieces, &sizes, true);
-                    let (tag, byte, tag_at, made) = (self.temp(), self.temp(), self.temp(), self.temp());
-                    self.line(&format!("{tag} = or i64 {bytes}, 128"));
-                    self.line(&format!("{byte} = trunc i64 {tag} to i8"));
-                    self.line(&format!("{tag_at} = getelementptr inbounds i8, ptr {out}, i64 23"));
-                    self.line(&format!("store i8 {byte}, ptr {tag_at}"));
-                    self.line(&format!("{made} = load {}, ptr {out}", crate::headers::HEADER));
-                    let inline_end = self.current.clone();
-                    self.line(&format!("br label %{done}"));
-                    self.start_block(&block);
-                    (made, inline_end, done)
-                });
-                let made = self.temp();
-                self.line(&format!("{made} = call ptr @fennec_str_with_room(i64 {bytes})"));
-                let start = self.offset(&made, TEXT.unsigned_abs());
-                self.copy_pieces(&start, &pieces, &sizes, false);
-                let (bytes_at, chars_at) = (
-                    self.offset(&made, TEXT_BYTES.unsigned_abs()),
-                    self.offset(&made, TEXT_CHARS.unsigned_abs()),
-                );
-                self.line(&format!("store i64 {bytes}, ptr {bytes_at}{header}"));
-                self.line(&format!("store i64 {chars}, ptr {chars_at}{header}"));
-                let value = match paths {
-                    Some((inline, inline_end, done)) => {
-                        // More than 23 bytes come here, so the header is the block's address and
-                        // length.
-                        let from_block = self.text_of_long_block(&made, &bytes);
-                        let block_end = self.current.clone();
-                        self.line(&format!("br label %{done}"));
-                        self.start_block(&done);
-                        let value = self.temp();
-                        self.line(&format!(
-                            "{value} = phi {} [ {inline}, %{inline_end} ], [ {from_block}, %{block_end} ]",
-                            crate::headers::HEADER
-                        ));
-                        value
-                    }
-                    None => made,
-                };
-                for (piece, owned) in &pieces {
-                    if *owned {
-                        self.release_quietly(piece);
-                    }
-                }
-                if self.headers() {
-                    return self.assign(dest, &value);
-                }
-                value
-            }
-        };
-        let value = self.text_value(&value);
-        self.assign(dest, &value)
-    }
-
-    /// An f-string where strings are headers, made in one go: each piece is read where it is,
+    /// An f-string, made in one go: each piece is read where it is,
     /// with no block made for it, the lengths are added up, and the text is written once, inline
     /// when it fits. A literal is constant bytes, a string its header's, and an int or a float
     /// a header of its own; only other values are written out as a string first.
-    fn format_headers(&mut self, dest: LocalId, parts: &[FormatPart], span: Span) -> Result<(), String> {
+    pub(crate) fn format(&mut self, dest: LocalId, parts: &[FormatPart], span: Span) -> Result<(), String> {
         // A string on its own is that string, with another owner.
         if let [FormatPart::Value { value, spec: None }] = parts
             && matches!(self.operand(value)?.1, Kind::Str)
@@ -1234,25 +1111,6 @@ impl Emit<'_, '_, '_> {
         }
     }
 
-    /// Copies an f-string's pieces' bytes one after another from `start`, each `small`, of 24
-    /// bytes at most, if they're going in a header.
-    fn copy_pieces(&mut self, start: &str, pieces: &[(String, bool)], sizes: &[String], small: bool) {
-        let mut at = "0".to_owned();
-        for ((piece, _), size) in pieces.iter().zip(sizes) {
-            let (to, from, after) = (self.temp(), self.offset(piece, TEXT.unsigned_abs()), self.temp());
-            self.line(&format!("{to} = getelementptr inbounds i8, ptr {start}, i64 {at}"));
-            if small {
-                self.small_copy(&to, &from, size);
-            } else {
-                self.line(&format!(
-                    "call void @llvm.memcpy.p0.p0.i64(ptr {to}, ptr {from}, i64 {size}, i1 false)"
-                ));
-            }
-            self.line(&format!("{after} = add i64 {at}, {size}"));
-            at = after;
-        }
-    }
-
     /// `strip` (0), `lstrip` (1) or `rstrip` (2) of a string. ASCII is looked at here: one with
     /// nothing to take off is shared, as is what's left when that's nothing or one byte, and the
     /// rest is copied once. Other text goes to the
@@ -1297,7 +1155,6 @@ impl Emit<'_, '_, '_> {
             // A string's header goes straight on, with no block made for it, and so does a
             // number's text, written as a header: its digits always fit in one.
             if let FormatPart::Value { value, spec: None } = part
-                && self.headers()
                 && matches!(self.operand_kind(value)?, Kind::Str | Kind::Int | Kind::Float)
             {
                 let (held, kind) = self.operand(value)?;
@@ -1335,9 +1192,7 @@ impl Emit<'_, '_, '_> {
             // A literal's length and characters are known here. One that fits inline goes on as
             // a header made of constants, which LLVM sees through; a longer one is its block,
             // its counts written in rather than read.
-            if let FormatPart::Text(literal) = part
-                && self.headers()
-            {
+            if let FormatPart::Text(literal) = part {
                 text = if literal.len() <= 23 {
                     let header = self.literal_header(literal);
                     self.append_header_known(&text, &header, literal.is_ascii())
@@ -1481,31 +1336,6 @@ impl Emit<'_, '_, '_> {
         }
     }
 
-    /// `==` with a literal of at most eight bytes: its length and its one word, zeros after
-    /// the bytes as in every string's block, are known here.
-    pub(crate) fn same_as_short(&mut self, op: BinOp, text: &str, literal: &str) -> String {
-        let mut bytes = [0_u8; 8];
-        for (slot, byte) in bytes.iter_mut().zip(literal.bytes()) {
-            *slot = byte;
-        }
-        let word = i64::from_le_bytes(bytes);
-        let (length_at, word_at) =
-            (self.offset(text, TEXT_BYTES.unsigned_abs()), self.offset(text, TEXT.unsigned_abs()));
-        let (length, held, same_length, same_word, same) =
-            (self.temp(), self.temp(), self.temp(), self.temp(), self.temp());
-        self.load_length(&length, &length_at);
-        self.line(&format!("{held} = load i64, ptr {word_at}"));
-        self.line(&format!("{same_length} = icmp eq i64 {length}, {}", literal.len()));
-        self.line(&format!("{same_word} = icmp eq i64 {held}, {word}"));
-        self.line(&format!("{same} = and i1 {same_length}, {same_word}"));
-        if op == BinOp::Eq {
-            return same;
-        }
-        let differs = self.temp();
-        self.line(&format!("{differs} = xor i1 {same}, true"));
-        differs
-    }
-
     /// `==` on two strings: the same block, different lengths and short ones decide it here.
     pub(crate) fn same_text(&mut self, op: BinOp, (a, b): (&str, &str)) -> String {
         self.declare("declare i8 @fennec_box_equal(ptr, ptr) nounwind");
@@ -1537,60 +1367,6 @@ impl Emit<'_, '_, '_> {
         let flipped = self.temp();
         self.line(&format!("{flipped} = xor i1 {bit}, true"));
         flipped
-    }
-
-    /// `text[index]`, which leaves the function if it's out of range.
-    pub(crate) fn string_index(
-        &mut self,
-        dest: LocalId,
-        text: &str,
-        index: &Operand,
-        span: Span,
-    ) -> Result<(), String> {
-        let (index, _) = self.operand(index)?;
-        // In an ASCII string a character's place is its byte's, so one inside it comes from the
-        // table, and only the rest go to the runtime, which counts characters from the start.
-        let (bytes_at, chars_at) = (self.offset(text, 16), self.offset(text, 24));
-        let (bytes, chars, ascii, inside, quick) =
-            (self.temp(), self.temp(), self.temp(), self.temp(), self.temp());
-        self.line(&format!("{bytes} = load i64, ptr {bytes_at}"));
-        self.line(&format!("{chars} = load i64, ptr {chars_at}"));
-        self.line(&format!("{ascii} = icmp eq i64 {bytes}, {chars}"));
-        self.line(&format!("{inside} = icmp ult i64 {index}, {bytes}"));
-        self.line(&format!("{quick} = and i1 {ascii}, {inside}"));
-        let (table_path, runtime_path, joined) =
-            (self.label("table"), self.label("count"), self.label("indexed"));
-        self.line(&format!("br i1 {quick}, label %{table_path}, label %{runtime_path}, !prof !8"));
-        self.start_block(&table_path);
-        self.declare("@fennec_ascii = external dso_local global ptr");
-        let start = self.offset(text, crate::emit::TEXT_START);
-        let (lead_at, lead, wide, table, slot, from_table) =
-            (self.temp(), self.temp(), self.temp(), self.temp(), self.temp(), self.temp());
-        self.line(&format!("{lead_at} = getelementptr inbounds i8, ptr {start}, i64 {index}"));
-        self.line(&format!("{lead} = load i8, ptr {lead_at}"));
-        self.line(&format!("{wide} = zext i8 {lead} to i64"));
-        self.line(&format!("{table} = load ptr, ptr @fennec_ascii, !invariant.load !1"));
-        self.line(&format!("{slot} = getelementptr inbounds i64, ptr {table}, i64 {wide}"));
-        self.line(&format!("{from_table} = load ptr, ptr {slot}"));
-        self.retain(&from_table);
-        let table_end = self.current.clone();
-        self.line(&format!("br label %{joined}"));
-        self.start_block(&runtime_path);
-        self.declare("declare ptr @fennec_str_index(ptr, i64, i64, i64) nounwind");
-        let (from, to) = self.place_in_source(span);
-        let counted = self.temp();
-        self.line(&format!(
-            "{counted} = call ptr @fennec_str_index(ptr {text}, i64 {index}, i64 {from}, i64 {to})"
-        ));
-        // An index past the end fails here: a block made for the text goes on the way out.
-        self.leave_if_failed();
-        let runtime_end = self.current.clone();
-        self.line(&format!("br label %{joined}"));
-        self.start_block(&joined);
-        let one = self.temp();
-        self.line(&format!("{one} = phi ptr [ {from_table}, %{table_end} ], [ {counted}, %{runtime_end} ]"));
-        let one = self.text_value(&one);
-        self.assign(dest, &one)
     }
 
     /// Leaves the function if the runtime has recorded a failure.
@@ -1715,14 +1491,14 @@ tagged:
     pub(crate) fn text_of_value(&mut self, dest: LocalId, value: &Operand, span: Span) -> Result<(), String> {
         let (held, kind) = self.operand(value)?;
         let temp = self.temp();
-        if self.headers() && kind == Kind::Int {
+        if kind == Kind::Int {
             let place = self.place_for_text();
             self.int_header_helper();
             self.line(&format!("call void @fen_int_header(ptr {place}, i64 {held})"));
             self.line(&format!("{temp} = load {}, ptr {place}", crate::headers::HEADER));
             return self.assign(dest, &temp);
         }
-        if self.headers() && matches!(kind, Kind::Float | Kind::U64 | Kind::F32) {
+        if matches!(kind, Kind::Float | Kind::U64 | Kind::F32) {
             let (call, ty) = match kind {
                 Kind::U64 => ("u64", "i64"),
                 Kind::F32 => ("f32", "double"),
@@ -1820,9 +1596,7 @@ tagged:
         args: &[Operand],
         span: Span,
     ) -> Result<(), String> {
-        if self.headers()
-            && let (Some(dest), Some(first)) = (dest, args.first())
-        {
+        if let (Some(dest), Some(first)) = (dest, args.first()) {
             match name {
                 "str.len" => {
                     let (text, _) = self.operand(first)?;
@@ -1850,9 +1624,6 @@ tagged:
     pub(crate) fn slice_range(&mut self, operand: &Operand) -> Result<Option<SliceRange>, String> {
         let Operand::Local(local) = operand else { return Ok(None) };
         let Some(range) = self.known.slice_ranges.get(&local.0).cloned() else { return Ok(None) };
-        if !self.headers() {
-            return Err("it reads a slice where it is, where strings aren't headers".to_owned());
-        }
         let [text, from, to] = self.slice_place(&range)?;
         let words = [0, 1, 2].map(|at| self.header_word(&text, at));
         Ok(Some(SliceRange { text, words, ends: [from, to] }))
@@ -1866,7 +1637,7 @@ tagged:
         made: &mut Vec<(String, String)>,
     ) -> Result<String, String> {
         let (value, kind) = self.operand(operand)?;
-        if kind != Kind::Str || !self.headers() {
+        if kind != Kind::Str {
             return Ok(value);
         }
         let (block, owned) = self.text_block(&value);
@@ -1932,15 +1703,14 @@ tagged:
             }
             "str.contains" => {
                 let (text, part) = (first.ok_or("no argument")?, args.get(1).ok_or("no argument")?);
-                let found = match (self.operand(text)?, self.operand(part)?) {
-                    ((text, Kind::Str), (part, Kind::Str)) if self.headers() => {
-                        self.headers_contain(&part, &text)
-                    }
-                    _ => {
-                        let text = self.block_operand(text, made)?;
-                        let part = self.block_operand(part, made)?;
-                        self.string_binary(BinOp::In, (&part, &text))?
-                    }
+                let found = if let ((text, Kind::Str), (part, Kind::Str)) =
+                    (self.operand(text)?, self.operand(part)?)
+                {
+                    self.headers_contain(&part, &text)
+                } else {
+                    let text = self.block_operand(text, made)?;
+                    let part = self.block_operand(part, made)?;
+                    self.string_binary(BinOp::In, (&part, &text))?
                 };
                 self.assign(dest.ok_or("no result")?, &found)
             }
@@ -2033,7 +1803,7 @@ tagged:
                     self.line(&format!(
                         "{at} = phi i64 [ {long_at}, %{long_end} ], [ {short_at}, %{short_end} ]"
                     ));
-                } else if self.headers() {
+                } else {
                     // Both go as their headers' words, so neither is made a block first.
                     let (text, _) = self.operand(first.ok_or("no argument")?)?;
                     let (part, _) = self.operand(args.get(1).ok_or("no argument")?)?;
@@ -2045,11 +1815,6 @@ tagged:
                     self.line(&format!(
                         "{at} = call i64 @fennec_str_find_header(i64 {t0}, i64 {t1}, i64 {t2}, i64 {p0}, i64 {p1}, i64 {p2})"
                     ));
-                } else {
-                    let text = self.block_operand(first.ok_or("no argument")?, made)?;
-                    let part = self.block_operand(args.get(1).ok_or("no argument")?, made)?;
-                    self.declare("declare i64 @fennec_str_find(ptr, ptr) nounwind");
-                    self.line(&format!("{at} = call i64 @fennec_str_find(ptr {text}, ptr {part})"));
                 }
                 // -1 when it isn't there, which is `None`.
                 let dest = dest.ok_or("no result")?;
@@ -2072,9 +1837,6 @@ tagged:
             // none: where the part a loop over a `split` takes next ends. Both go as their
             // headers' words, only read, so neither is made a block first.
             "str.split_at" => {
-                if !self.headers() {
-                    return Err("it loops over a split where strings aren't headers".to_owned());
-                }
                 let (text, _) = self.operand(first.ok_or("no argument")?)?;
                 let (separator, _) = self.operand(args.get(1).ok_or("no separator")?)?;
                 let (at, _) = self.operand(args.get(2).ok_or("no place")?)?;
@@ -2092,7 +1854,7 @@ tagged:
             // With no separator, on runs of spaces. An empty one fails. Headers go to the runtime
             // as their words, so neither is made a block first; three zeros, which no header is,
             // say there's no separator.
-            "str.split" if self.headers() => {
+            "str.split" => {
                 let range = self.slice_range(first.ok_or("no argument")?)?;
                 let [s0, s1, s2] = match args.get(1) {
                     Some(separator) => {
@@ -2144,21 +1906,6 @@ tagged:
                         "{parts} = call ptr @fennec_str_split_header(i64 {t0}, i64 {t1}, i64 {t2}, i64 {s0}, i64 {s1}, i64 {s2}, i64 {from}, i64 {to})"
                     ));
                 }
-                self.leave_if_failed();
-                self.assign(dest.ok_or("no result")?, &parts)
-            }
-            "str.split" => {
-                let text = self.block_operand(first.ok_or("no argument")?, made)?;
-                let separator = match args.get(1) {
-                    Some(separator) => self.block_operand(separator, made)?,
-                    None => "null".to_owned(),
-                };
-                self.declare("declare ptr @fennec_str_split(ptr, ptr, i64, i64) nounwind");
-                let (from, to) = self.place_in_source(span);
-                let parts = self.temp();
-                self.line(&format!(
-                    "{parts} = call ptr @fennec_str_split(ptr {text}, ptr {separator}, i64 {from}, i64 {to})"
-                ));
                 self.leave_if_failed();
                 self.assign(dest.ok_or("no result")?, &parts)
             }

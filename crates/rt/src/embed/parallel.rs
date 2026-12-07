@@ -25,9 +25,9 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 
-use fennec_syntax::Diagnostic;
+use fennec_syntax::{Diagnostic, Trace};
 
-use super::{State, attempt, with};
+use super::{State, with};
 
 /// A loop body over the positions `from..to`.
 pub type Body = extern "C" fn(env: i64, from: i64, to: i64, thread: i64) -> i64;
@@ -223,8 +223,8 @@ impl Skipped {
 
 /// How a range failed.
 enum Failure {
-    /// It crashed, with this.
-    Crash(Diagnostic),
+    /// It crashed, with this and its call chain in the range, which goes on in the caller's.
+    Crash(Diagnostic, Trace),
     /// It failed with a `fails` error, this value, which passes up out of the call.
     Value(u64),
 }
@@ -413,9 +413,11 @@ impl Run {
         }
         self.stop.fetch_min(from, Ordering::Relaxed);
         let value = if code == RANGE_FAILED { super::serve::take_failed_with() } else { None };
-        let found = match value {
-            Some(value) => Some(Failure::Value(value)),
-            None => with(|state| state.failure.take().map(Failure::Crash)),
+        let found = if let Some(value) = value {
+            Some(Failure::Value(value))
+        } else {
+            let (crash, trace) = super::take_failure();
+            crash.map(|crash| Failure::Crash(crash, trace))
         };
         super::set_failed(0);
         let Some(found) = found else { return };
@@ -423,7 +425,7 @@ impl Run {
         // wait on it for good: said here, on the thread whose runtime holds it.
         if self.waiting {
             let crash = match &found {
-                Failure::Crash(diagnostic) => Some(diagnostic.message.clone()),
+                Failure::Crash(diagnostic, _) => Some(diagnostic.message.clone()),
                 Failure::Value(_) => None,
             };
             self.done.range_failed(from, crash);
@@ -571,8 +573,9 @@ impl Run {
         }
         let failure = self.failure.into_inner().unwrap_or_else(PoisonError::into_inner);
         match failure {
-            Some((_, Failure::Crash(failure))) => {
-                attempt(|_: &mut State| -> Result<i64, Diagnostic> { Err(failure) }).max(1)
+            Some((_, Failure::Crash(failure, trace))) => {
+                super::fail_with_trace(failure, trace);
+                1
             }
             Some((_, Failure::Value(value))) => {
                 PASSED_UP.set(value);

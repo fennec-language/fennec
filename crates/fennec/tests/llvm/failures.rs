@@ -3450,6 +3450,51 @@ fn a_failure_says_its_call_chain() -> std::io::Result<()> {
     Ok(())
 }
 
+/// A crash in a range of a `parallel` call says the calls it left in the range, then the caller's:
+/// the function it crashed in, the one that called that, the function the call is written in, and
+/// `main`. A comprehension's and a `sum`'s, on one thread and on four, where most ranges run on
+/// other threads than their caller's. Each said only `main`'s call, with nothing between.
+#[test]
+fn a_crash_in_a_parallel_range_says_the_calls_it_left_there() -> std::io::Result<()> {
+    if !ready() || !crate::executables::threads_runtime_built() {
+        return Ok(());
+    }
+    let source = "PRIMES = [2, 3, 5, 7, 11, 13, 17, 19, 23, 29]\n\n\
+                  def prime(n: int) -> int:\n    return PRIMES[n]\n\n\
+                  def part(kind: str, n: int) -> int:\n    if kind == \"squares\":\n        return n * n\n    \
+                  return prime(n)\n\n\
+                  def gathered(n: int) -> list[int]:\n    \
+                  return [part(kind, n) for kind in parallel([\"squares\", \"prime\", \"squares\", \"prime\"])]\n\n\
+                  def summed(n: int) -> int:\n    \
+                  return sum(part(kind, n) for kind in parallel([\"squares\", \"prime\", \"squares\", \"prime\"]))\n\n\
+                  def main(stdout: Stdout):\n    stdout.print(CALLED(50))\n";
+    for (called, line) in [("gathered", "12:13"), ("summed", "15:16")] {
+        let name = format!("crash_in_a_range_{called}");
+        let dir = folder(&name)?;
+        let program = dir.join(format!("{name}.fen"));
+        std::fs::write(&program, source.replace("CALLED", called))?;
+        let (program, executable) = (program.to_string_lossy().into_owned(), dir.join(&name));
+        let output = executable.to_string_lossy().into_owned();
+        let built = fennec(&["build", program.as_str(), "-o", &output], &dir)?;
+        assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+        for threads in ["1", "4"] {
+            let ran = Command::new(&executable).env("FENNEC_THREADS", threads).output_within()?;
+            let (_, said, code) = apart_from(&dir, outcome(&ran));
+            assert_eq!(code, Some(1), "{called}, {threads} threads: {said}");
+            assert!(
+                said.ends_with(&format!(
+                    "  = in `prime`\n  = called from `part` at <dir>/{name}.fen:9:12\n  \
+                     = called from `{called}` at <dir>/{name}.fen:{line}\n  \
+                     = called from `main` at <dir>/{name}.fen:18:18\n"
+                )),
+                "{called}, {threads} threads: {said}"
+            );
+        }
+        std::fs::remove_dir_all(&dir)?;
+    }
+    Ok(())
+}
+
 /// An error's call chain is kept as it leaves each call and made into text only when it's shown,
 /// which changes nothing in what's said. A place left over and over by a recursion is said once;
 /// two functions failing through each other keep both ends of the chain with the calls between

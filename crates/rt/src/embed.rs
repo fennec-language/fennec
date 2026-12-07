@@ -965,6 +965,18 @@ pub fn fail_with(diagnostic: Diagnostic) {
     set_failed(1);
 }
 
+/// Records a failure that happened elsewhere, a range's on another thread, with the call chain
+/// it left there, which the calls it leaves here go on.
+pub(crate) fn fail_with_trace(diagnostic: Diagnostic, trace: Trace) {
+    with(|state| {
+        if state.failure.is_none() {
+            state.failure = Some(diagnostic);
+            state.trace = trace;
+        }
+    });
+    set_failed(1);
+}
+
 /// `fennec_trace_frame(start, end)`: a failure leaves the call at this span on its way out, which
 /// goes in its call chain. Native code only says so on that way out, so it costs nothing else.
 pub extern "C" fn trace_frame(start: i64, end: i64) {

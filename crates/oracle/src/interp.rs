@@ -195,10 +195,9 @@ pub(crate) struct Shared {
     /// How many rounds and tasks have started, so a generator made before the one running now is
     /// told apart from one made in it.
     pub(crate) rounds_started: AtomicU64,
-    /// When the run started, which a `Clock`'s `now` counts from, and how far its `sleep`s have
-    /// moved the clock on, in nanoseconds, without waiting.
+    /// When the run started, which a `Clock`'s `now` counts from, moved on by the `sleep`s each
+    /// actor's clock holds (`actors.rs`).
     pub(crate) started: std::time::Instant,
-    pub(crate) slept: AtomicU64,
     /// Who of `main` and the tasks it launched runs, and the channels they share.
     pub(crate) sched: actors::Sched,
     /// Whether standard error is left unwritten, as it is on every run but the first of a
@@ -232,7 +231,6 @@ impl Shared {
             scopes: Mutex::new(Vec::new()),
             rounds_started: AtomicU64::new(0),
             started: std::time::Instant::now(),
-            slept: AtomicU64::new(0),
             sched: actors::Sched::default(),
             quiet: std::sync::atomic::AtomicBool::new(false),
             args: Arc::clone(&workdir.args),

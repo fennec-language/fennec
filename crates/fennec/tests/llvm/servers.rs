@@ -2030,7 +2030,7 @@ def main(net: Net, stdout: Stdout):
 }
 
 /// Each line framing a chunked body is refused once it's past what it may hold, as it's read, not
-/// once its end comes (reviewer round 3, item 7): a size line past its 1,024 bytes, more than its
+/// once its end comes (found 2026-12-04): a size line past its 1,024 bytes, more than its
 /// ending after a chunk's data, and a trailer past what's left of the framing's 1 MiB. Each is sent
 /// with no end and answered at once, well within the request's 30 s. Before, a size line was read
 /// up to a mebibyte before its 1,024 were checked, so the first wasn't answered at all while its

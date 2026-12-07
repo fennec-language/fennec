@@ -945,6 +945,11 @@ impl<'p> Module<'_, 'p> {
         self.helpers.entry(name.to_owned()).or_insert(text);
     }
 
+    /// Whether a helper of this name is written already, for one that takes some writing.
+    pub(crate) fn has_helper(&self, name: &str) -> bool {
+        self.helpers.contains_key(name)
+    }
+
     pub(crate) fn function_named(&self, name: &str) -> Result<&'p Function, String> {
         self.reads.function(name).ok_or_else(|| format!("it uses `{name}`, which isn't lowered"))
     }
@@ -6405,15 +6410,16 @@ def main(stdout: Stdout):
     /// builds, then says once that it's the compiler's limit (#2820).
     #[test]
     fn what_it_cant_take_says_which_function() -> Result<(), String> {
-        // Sorting lists of lists isn't built natively yet; by a key giving an int, it is.
-        let source = "def f() -> int:\n    xs = sorted([[2], [1]])\n    return len(xs)\n\ndef main(stdout: Stdout):\n    stdout.print(f())\n";
+        // Sorting lists of a type with its own `<` isn't built natively yet, as that `<` can fail
+        // where the runtime's sort has nowhere to say so; by a key giving an int, it is.
+        let source = "struct Money:\n    cents: int\n\n    def <(self, other: Money) -> bool:\n        return self.cents < other.cents\n\ndef f() -> int:\n    xs = sorted([[Money(cents=2)], [Money(cents=1)]])\n    return len(xs)\n\ndef main(stdout: Stdout):\n    stdout.print(f())\n";
         let error = emit(&lowered(source)?).err().unwrap_or_default();
         let lines: Vec<&str> = error.lines().collect();
         assert_eq!(
             lines.get(..2),
             Some(
                 &[
-                    "`f`: it orders `list[int]` values, which the compiler can't build yet",
+                    "`f`: it orders `list[Money]` values, which the compiler can't build yet",
                     "  = help: give it a key that gives a number, a `str`, a `bool` or a tuple of those, as `sorted(items, key=(item) => ...)`",
                 ][..]
             ),
@@ -6421,7 +6427,10 @@ def main(stdout: Stdout):
         );
         assert_eq!(lines.last().copied(), Some(CANT_BUILD_YET_HELP), "{error}");
         assert_eq!(lines.iter().filter(|line| **line == CANT_BUILD_YET_HELP).count(), 1, "{error}");
-        let keyed = source.replace("sorted([[2], [1]])", "sorted([[2], [1]], key=(row) => row[0])");
+        let keyed = source.replace(
+            "sorted([[Money(cents=2)], [Money(cents=1)]])",
+            "sorted([[Money(cents=2)], [Money(cents=1)]], key=(row) => row[0].cents)",
+        );
         emit(&lowered(&keyed)?)?;
         Ok(())
     }

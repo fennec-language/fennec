@@ -1655,13 +1655,17 @@ mod tests {
     }
 
     fn get(url: String) -> Result<Answer, Failure> {
+        // These tests are of what comes back, not of a timeout, so it is only a guard. Under Miri,
+        // which runs them hundreds of times slower, eleven connections for ten redirects took past
+        // 5 s.
+        let timeout = Duration::from_secs(if cfg!(miri) { 3_600 } else { 5 });
         send(&Request {
             method: "GET".to_owned(),
             url,
             params: Vec::new(),
             headers: Vec::new(),
             body: Vec::new(),
-            timeout: Duration::from_secs(5),
+            timeout,
             most_body: super::MOST_BODY,
             hosts: None,
         })
@@ -1698,13 +1702,16 @@ mod tests {
             ("HTTP/1.1 200 OK\r\nContent-Length: 1099511627776\r\n\r\n", x),
         ] {
             let (port, done) = streaming_forever(head, piece);
+            // What fails is the body's length, not its time, so the timeout is only a guard. Under
+            // Miri, which runs this hundreds of times slower, a mebibyte read took past 30 s.
+            let timeout = Duration::from_secs(if cfg!(miri) { 3_600 } else { 30 });
             let failed = send(&Request {
                 method: "GET".to_owned(),
                 url: format!("http://127.0.0.1:{port}/"),
                 params: Vec::new(),
                 headers: Vec::new(),
                 body: Vec::new(),
-                timeout: Duration::from_secs(30),
+                timeout,
                 most_body: 1 << 20,
                 hosts: None,
             });
@@ -2074,6 +2081,10 @@ mod tests {
     /// only after about 2 seconds, which used to take all of a 1 second timeout before `127.0.0.1`
     /// was tried.
     #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "it checks a connection to `localhost` fits in a 1 s timeout, a time Miri, hundreds of times slower, can't keep to"
+    )]
     fn localhost_reaches_a_server_on_127_0_0_1_alone_within_a_short_timeout() {
         let (port, done) = serving(vec!["HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhello".to_owned()]);
         let answer = send(&Request {

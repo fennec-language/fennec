@@ -19,7 +19,12 @@ impl FnCx<'_> {
     /// inside a lock body it can't hold a `shared` value.
     pub(crate) fn shown(&mut self, ty: &Type, how: &str, at: Span) {
         if self.checker.settled(ty) == Type::Unit {
-            let message = format!("{how} would show nothing: what it calls gives back nothing");
+            // A launch's `as` name with no inbox calls nothing; its block's end says why it's nothing.
+            let message = if self.reads_of_nothing.iter().any(|(_, read)| *read == at) {
+                format!("{how} would show nothing")
+            } else {
+                format!("{how} would show nothing: what it calls gives back nothing")
+            };
             let help = "call it on a line of its own, and show something that has a value";
             self.error(Diagnostic::new(message, at).with_help(help));
             return;

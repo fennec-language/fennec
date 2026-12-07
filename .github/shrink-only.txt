@@ -1,0 +1,18 @@
+# The lists that may only shrink, which `.github/scripts/shrink-only.sh` holds in the gate: each is
+# what's left to fix, or known and put up with, so a line added is a step back. A pull request that
+# grows one names an issue for it, in a commit's message on its branch: a line `Grows <path>: #N`,
+# with what it adds and why. A list taken off here, while its file is still there, fails too.
+#
+# path<TAB>what's counted: `lines`, the lines that aren't blank or a comment, or `lines,sum`, those
+# and the sum of the number each ends with, so a count going up is growth too.
+.github/fmt-unchecked.txt	lines
+.github/scripts/oracle-differs.txt	lines
+.github/linkage-known.txt	lines
+.github/pipefail-known.txt	lines
+.github/unsafe-allowed.txt	lines,sum
+crates/check/tests/std_findings.txt	lines
+crates/fennec/tests/fixtures/std_without_examples.txt	lines
+crates/lint/tests/std_findings.txt	lines
+crates/llvm/unchecked_runtime_calls.txt	lines,sum
+crates/oracle/gaps.txt	lines
+bench/fallbacks.txt	lines,sum

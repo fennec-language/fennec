@@ -1502,10 +1502,17 @@ impl Io {
     }
 
     /// Runs what got no stack here and now, on the worker's own.
+    ///
+    /// It has no task's mark, so the list of what it made is the only way to find what it holds
+    /// at its end, and the list is kept whole while it runs, as under a range. A launched task run
+    /// here let its list go once the list grew long, and at its end found the rest by a mark it
+    /// didn't have: what it still held was never handed to its launcher.
     fn run_here(deferred: Deferred) {
         let Deferred { run, mut accounts, .. } = deferred;
         super::threads::swap_accounts(&mut accounts);
+        super::with(|state| state.heap.made_scope_starts());
         run();
+        super::with(|state| state.heap.made_scope_ends(false));
         super::threads::swap_accounts(&mut accounts);
     }
 

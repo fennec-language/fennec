@@ -447,6 +447,50 @@ fn a_function_passes_a_failure_up_only_with_a_question_mark() {
     assert_eq!(fixed.matches("risky(n)?").count(), 3, "{fixed}");
 }
 
+/// A last line that passes a failure up with no `?`, as `jobs.send(1)`, is said once, with the
+/// `fails` the signature needs where it says none. It isn't also said to give back "a result of
+/// nothing" whose return type has to be written, with a help repeating the `fails` the signature
+/// has: it's read with the `?` it's told to have. A last line in the `with` block a function
+/// ends with is the function's last, and is said the same, where it was said only as that.
+#[test]
+fn a_last_line_missing_its_question_mark_is_said_once() {
+    let unsaid = "
+        from std.concurrent import Sender
+
+        def send_one(jobs: Sender[int]):
+            jobs.send(1)
+    ";
+    assert_eq!(
+        crate::problems_as_written(unsaid),
+        [
+            "`send_one` can fail with Closed, so its signature says `fails Closed` @ def send_one(jobs: Sender[int])",
+            "this can fail, and a failure passes up only with `?` @ jobs.send(1)",
+        ]
+    );
+    let in_a_with = crate::dedent(
+        "
+        from std.concurrent import Closed, Crashed, Inbox
+
+        def work(inbox: Inbox[int]):
+            for job in inbox:
+                pass
+
+        def main() fails Crashed | Closed:
+            with launch((inbox) => work(inbox))? as jobs:
+                jobs.send(1)
+        ",
+    );
+    assert_eq!(
+        crate::problems_as_written(&in_a_with),
+        ["this can fail, and a failure passes up only with `?` @ jobs.send(1)"]
+    );
+    let module = fennec_syntax::parse(&in_a_with).unwrap();
+    let diagnostics = fennec_check::check(&module).err().unwrap_or_default();
+    let fixed = fennec_syntax::apply_fixes(&in_a_with, 0, &diagnostics).unwrap();
+    assert!(fixed.contains("jobs.send(1)?"), "{fixed}");
+    assert_eq!(crate::problems_as_written(&fixed), Vec::<String>::new());
+}
+
 /// What can fail, given where a plain value goes, is said with where it goes. An `except` on the
 /// call it's given to handles only that call's own failure, which the help says: before, the
 /// headline said only "this is the result of something that can fail".

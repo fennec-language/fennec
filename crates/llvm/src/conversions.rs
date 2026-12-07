@@ -1140,6 +1140,26 @@ impl Emit<'_, '_, '_> {
         (a, b): (&str, &str),
         span: Span,
     ) -> Result<String, String> {
+        let length_order = self.list_order(item, (a, b), span)?;
+        let cc = match op {
+            BinOp::Lt => "slt",
+            BinOp::LtEq => "sle",
+            BinOp::Gt => "sgt",
+            _ => "sge",
+        };
+        let result = self.temp();
+        self.line(&format!("{result} = icmp {cc} i64 {length_order}, 0"));
+        Ok(result)
+    }
+
+    /// How two lists order, as an int: below zero if the first comes first, above if the second
+    /// does, and zero if they're equal. The first items that differ decide, or else the lengths.
+    pub(crate) fn list_order(
+        &mut self,
+        item: ListItem,
+        (a, b): (&str, &str),
+        span: Span,
+    ) -> Result<String, String> {
         let held = self.item_kind(item)?;
         let (a_length, b_length) = (self.list_length(a), self.list_length(b));
         let (shorter, both) = (self.temp(), self.temp());
@@ -1164,20 +1184,12 @@ impl Emit<'_, '_, '_> {
         self.line(&format!("br label %{next}"));
         self.start_block(&next);
         self.loop_end(&end);
-        let (so_far, by_length, equal, length_order, result) =
-            (self.temp(), self.temp(), self.temp(), self.temp(), self.temp());
+        let (so_far, by_length, equal, length_order) = (self.temp(), self.temp(), self.temp(), self.temp());
         self.line(&format!("{so_far} = load i64, ptr {ordering}"));
         self.line(&format!("{by_length} = sub i64 {a_length}, {b_length}"));
         self.line(&format!("{equal} = icmp eq i64 {so_far}, 0"));
         self.line(&format!("{length_order} = select i1 {equal}, i64 {by_length}, i64 {so_far}"));
-        let cc = match op {
-            BinOp::Lt => "slt",
-            BinOp::LtEq => "sle",
-            BinOp::Gt => "sgt",
-            _ => "sge",
-        };
-        self.line(&format!("{result} = icmp {cc} i64 {length_order}, 0"));
-        Ok(result)
+        Ok(length_order)
     }
 
     /// `item in list`, by the runtime, which compares as `==` does.

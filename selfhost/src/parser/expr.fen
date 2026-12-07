@@ -280,7 +280,23 @@ extend Parser:
         else:
             return None
         body = self.expr()?
+        match self.peek():
+            case .Punct(punct) if changes_a_name(punct):
+                fail self.arrow_changes_a_name(body, punct)
+            case _:
+                pass
         return Expr(kind=.Lambda(params, body), span=start.to(body.span))
+
+    ## `() => count += 1`: an arrow's body is one value, so a `=` or `+=` after it isn't part of
+    ## it. Said as what it is, where it was "expected `)`, found `+=`".
+    def arrow_changes_a_name(self, body: Expr, punct: str) -> Diagnostic:
+        name = dotted(body)
+        changed = f"`{name}`" if name is not None else "a name"
+        return Diagnostic(
+            message=f"an arrow's body is one value, so it can't change {changed} with `{punct}`",
+            span=self.span(),
+            help="an arrow reads the names around it but doesn't change them: change it outside the arrow, or write a `def` for a body of statements",
+        )
 
     ## Looks ahead for `(a, b) =>`, returning the names and how many tokens they take. A
     ## trailing comma is fine, as it is in `def` parameters.
@@ -787,3 +803,21 @@ def python_unpacking(star: str, span: Span) -> Diagnostic:
         span=span,
         help="take the parts by place, as `first = items[0]` and `rest = items[1:]`, or pass the list itself",
     )
+
+## Whether `punct` gives a name a value, as `=` and `+=` do.
+def changes_a_name(punct: str) -> bool:
+    return (
+        punct in ["=", "+=", "-=", "*=", "/=", "&=", "|=", "^=", "<<=", ">>=", "//=", "%=", "**="]
+    )
+
+## `a.b.c` for a chain of names and attributes.
+def dotted(expr: Expr) -> str?:
+    match expr.kind:
+        case .Name(name):
+            return name
+        case .Attr(object, name, optional) if not optional:
+            inner = dotted(object)
+            if inner is None: return None
+            return f"{inner}.{name}"
+        case _:
+            return None

@@ -448,6 +448,9 @@ def unknown_type(name: str, span: Span) -> Diagnostic:
         help = "write `float`, or `f32` for 32 bits"
     elif name in ["usize", "isize", "long"]:
         help = "write `int`"
+    # `int` is 64 bits, the widest integer there is, so a wider one is written as `int` too.
+    elif name in ["i128", "u128"]:
+        help = "write `int`, which is 64 bits, the widest integer there is"
     elif name in ["string", "String"]:
         help = "write `str`"
     elif name in ["boolean", "Bool"]:

@@ -28,6 +28,9 @@ const MOST_HEAD_LINE: usize = 100 * 1024;
 /// one forever.
 pub(crate) const MOST_BODY: usize = 64 << 20;
 
+/// The most one read of a response takes in.
+const READ_BYTES: usize = 16 * 1024;
+
 /// What's asked for.
 pub(crate) struct Request {
     pub(crate) method: String,
@@ -613,7 +616,13 @@ impl Stream {
 /// What's read of an answer so far, and more when it's asked for.
 struct Reader<'s> {
     stream: &'s mut Stream,
+    /// What's been read, up to `filled`, and room past it that reads go straight into. The room
+    /// is zeroed once, as it's first made, and written over by each read after.
     held: Vec<u8>,
+    /// How much of `held` has been read into.
+    filled: usize,
+    /// How many bytes of room for reads have been zeroed, each once, however slowly an answer comes.
+    zeroed: usize,
     at: usize,
     deadline: Instant,
     timeout: Duration,
@@ -632,22 +641,31 @@ struct Reader<'s> {
 }
 
 impl Reader<'_> {
-    /// Reads more in. False once the other side is done.
+    /// Reads more in, straight into the room past what's held. False once the other side is done.
+    ///
+    /// Each read once went into a 16 KB chunk zeroed for it, then was copied in: a server sending
+    /// a byte at a time had 16 KB zeroed for each byte.
     fn more(&mut self) -> Result<bool, Failure> {
-        let mut chunk = [0; 16 * 1024];
-        let by = (self.deadline, self.timeout);
-        let read = self.stream.read_by(&mut chunk, by, &mut self.cut_off, self.parks)?;
         // What's been taken goes, once there's a good deal of it, so a long answer isn't all held.
-        if self.at > 1 << 16 && self.at * 2 > self.held.len() {
-            self.held.drain(..self.at);
+        if self.at > 1 << 16 && self.at * 2 > self.filled {
+            self.held.copy_within(self.at..self.filled, 0);
+            self.filled -= self.at;
             self.at = 0;
         }
-        self.held.extend_from_slice(chunk.get(..read).unwrap_or_default());
+        let wanted = self.filled + READ_BYTES;
+        if self.held.len() < wanted {
+            self.zeroed += wanted - self.held.len();
+            self.held.resize(wanted, 0);
+        }
+        let by = (self.deadline, self.timeout);
+        let room = self.held.get_mut(self.filled..wanted).unwrap_or_default();
+        let read = self.stream.read_by(room, by, &mut self.cut_off, self.parks)?;
+        self.filled += read;
         Ok(read > 0)
     }
 
     fn rest(&self) -> &[u8] {
-        self.held.get(self.at..).unwrap_or_default()
+        self.held.get(self.at..self.filled).unwrap_or_default()
     }
 
     /// The next line, without its ending. What's held is looked through from where the last look
@@ -716,7 +734,7 @@ impl Reader<'_> {
             return Err(Failure::Tls("the connection was cut off before the answer ended".to_owned()));
         }
         let taken = self.rest().to_vec();
-        self.at = self.held.len();
+        self.at = self.filled;
         Ok(taken)
     }
 
@@ -764,6 +782,8 @@ fn read_answer(
     let mut reader = Reader {
         stream,
         held: Vec::new(),
+        filled: 0,
+        zeroed: 0,
         at: 0,
         deadline,
         timeout,
@@ -1448,6 +1468,8 @@ mod tests {
         let mut reader = super::Reader {
             stream: &mut stream,
             held: Vec::new(),
+            filled: 0,
+            zeroed: 0,
             at: 0,
             deadline: std::time::Instant::now() + timeout,
             timeout,
@@ -1500,8 +1522,9 @@ mod tests {
     /// A response's status and headers, or why they couldn't be read.
     type Head = Result<(i64, Vec<(String, String)>), Failure>;
 
-    /// The head of `answer`, read a byte at a time, and how many bytes finding its lines looked at.
-    fn head_read_slowly(answer: Vec<u8>) -> (Head, usize) {
+    /// The head of `answer`, read a byte at a time, how many bytes finding its lines looked at, and
+    /// how many bytes of room for its reads were zeroed.
+    fn head_read_slowly(answer: Vec<u8>) -> (Head, usize, usize) {
         let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let tcp = std::net::TcpStream::connect(listener.local_addr().unwrap()).unwrap();
         let mut stream = super::Stream::Secure(Box::new(Trickle { tcp, left: answer, at: 0 }));
@@ -1511,6 +1534,8 @@ mod tests {
         let mut reader = super::Reader {
             stream: &mut stream,
             held: Vec::new(),
+            filled: 0,
+            zeroed: 0,
             at: 0,
             deadline: std::time::Instant::now() + timeout,
             timeout,
@@ -1522,28 +1547,48 @@ mod tests {
             parks: false,
         };
         let head = super::read_head(&mut reader);
-        (head, reader.looked_at)
+        (head, reader.looked_at, reader.zeroed)
     }
 
-    /// A head that comes a byte at a time is looked through once, not once for each byte that
-    /// came: the work is counted, so a slow machine can't make this pass or fail. Under Miri, 20
-    /// headers: each read clears a 16 KB chunk to read into, so 999 headers a byte at a time were
-    /// a billion writes, past what Miri runs in its time.
-    #[test]
-    fn a_head_sent_a_byte_at_a_time_is_looked_at_once() {
-        let count = if cfg!(miri) { 20 } else { 999 };
+    /// A head of `count` headers, each about 55 bytes.
+    fn head_of(count: usize) -> Vec<u8> {
         let mut answer = b"HTTP/1.1 200 OK\r\n".to_vec();
         for n in 0..count {
             answer.extend_from_slice(format!("x-header-{n}: {}\r\n", "v".repeat(40)).as_bytes());
         }
         answer.extend_from_slice(b"\r\n");
+        answer
+    }
+
+    /// A head that comes a byte at a time is looked through once, not once for each byte that
+    /// came: the work is counted, so a slow machine can't make this pass or fail. Under Miri, 20
+    /// headers: when each read cleared a 16 KB chunk to read into, 999 a byte at a time were a
+    /// billion writes, past what Miri runs in its time.
+    #[test]
+    fn a_head_sent_a_byte_at_a_time_is_looked_at_once() {
+        let count = if cfg!(miri) { 20 } else { 999 };
+        let answer = head_of(count);
         let size = answer.len();
-        let (head, looked_at) = head_read_slowly(answer);
+        let (head, looked_at, _) = head_read_slowly(answer);
         let (status, headers) = head.ok().unwrap();
         assert_eq!((status, headers.len()), (200, count));
         // Each byte once. Looking from the start of the line on each byte, as before, looked at
         // about 30 times as many.
         assert_eq!(looked_at, size);
+    }
+
+    /// A head that comes a byte at a time has room for its reads zeroed once, as it first needs
+    /// it: no more than the head and one read's room, however many reads it took. Each read once
+    /// went into a 16 KB chunk zeroed for it, so this head of about 55 KB, read in as many reads,
+    /// had about 900 MB zeroed.
+    #[test]
+    fn a_head_sent_a_byte_at_a_time_has_room_zeroed_for_it_once() {
+        let count = if cfg!(miri) { 20 } else { 999 };
+        let answer = head_of(count);
+        let size = answer.len();
+        let (head, _, zeroed) = head_read_slowly(answer);
+        assert_eq!(head.ok().map(|(status, headers)| (status, headers.len())), Some((200, count)));
+        assert!(zeroed <= size + super::READ_BYTES, "{zeroed} bytes zeroed for a head of {size}");
     }
 
     /// A head with more headers, or a longer line, than any real server sends is refused.

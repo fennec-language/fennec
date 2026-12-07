@@ -766,6 +766,19 @@ mod tests {
         Answer, MOST_CHUNK_FRAMING, MOST_HEADER_BYTES, Stop, Wanted, answer, answers_before_end, wanted,
     };
 
+    /// The client target's server takes a connection the client made, even once the client has
+    /// ended, and gives up once a client that never connected has ended, rather than waiting for
+    /// good.
+    #[test]
+    fn the_client_targets_server_waits_only_while_the_client_runs() {
+        let ran = std::sync::atomic::AtomicBool::new(true);
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        assert!(super::accepted_before(&listener, &ran).is_none());
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let _client = std::net::TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        assert!(super::accepted_before(&listener, &ran).is_some());
+    }
+
     /// Before the input's end, the server answers only what's whole: a request cut short anywhere
     /// is waited on, not refused, and a bare `\n` is refused at once, as it is with the end.
     #[test]
@@ -1079,6 +1092,31 @@ fn chunked(input: &[u8], mut at: usize) -> Result<Vec<u8>, Answer> {
 }
 
 /// The target: what the client reads from a server answering with the input.
+/// The connection a client makes to `listener`, or none once `ran` says the client has ended without
+/// making one. A plain `accept` waited for good after a client that never connected, and the input
+/// with it, using no CPU time.
+fn accepted_before(
+    listener: &std::net::TcpListener,
+    ran: &std::sync::atomic::AtomicBool,
+) -> Option<TcpStream> {
+    listener.set_nonblocking(true).ok()?;
+    loop {
+        match listener.accept() {
+            Ok((stream, _)) => {
+                stream.set_nonblocking(false).ok()?;
+                return Some(stream);
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
+                if ran.load(std::sync::atomic::Ordering::Acquire) {
+                    return None;
+                }
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            Err(_) => return None,
+        }
+    }
+}
+
 pub(crate) fn http_client(input: &[u8]) -> Result<(), String> {
     if crate::llvm::built_reader("http-client")?.is_none() {
         return Ok(());
@@ -1086,8 +1124,10 @@ pub(crate) fn http_client(input: &[u8]) -> Result<(), String> {
     let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).map_err(|err| err.to_string())?;
     let port = listener.local_addr().map_err(|err| err.to_string())?.port();
     let answer_with = input.to_vec();
+    let ran = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let client_ran = std::sync::Arc::clone(&ran);
     let serving = std::thread::spawn(move || {
-        let Ok((mut stream, _)) = listener.accept() else { return };
+        let Some(mut stream) = accepted_before(&listener, &client_ran) else { return };
         let _ = stream.set_read_timeout(Some(ANSWERED_WITHIN));
         // The request, up to the empty line that ends it.
         let mut asked = Vec::new();
@@ -1097,8 +1137,11 @@ pub(crate) fn http_client(input: &[u8]) -> Result<(), String> {
         }
         let _ = stream.write_all(&answer_with);
     });
-    let printed = crate::llvm::run_reader("http-client", &[std::ffi::OsStr::new(&port.to_string())])?;
+    let printed = crate::llvm::run_reader("http-client", &[std::ffi::OsStr::new(&port.to_string())]);
+    // A client that ended without connecting leaves the server nothing to wait for.
+    ran.store(true, std::sync::atomic::Ordering::Release);
     let _ = serving.join();
+    let printed = printed?;
     let Some(printed) = printed else { return Ok(()) };
     let printed = String::from_utf8_lossy(&printed).into_owned();
     let said = printed.trim_end();

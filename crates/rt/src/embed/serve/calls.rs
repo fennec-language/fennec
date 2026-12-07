@@ -481,11 +481,18 @@ pub(in crate::embed) fn served_call(
         ("read_line", []) => {
             on(&conn, |conn| conn.read_line(timeout)).map(|line| trimmed_line_value(line.as_deref()))
         }
-        ("read_line.crlf", [Value::Bool(crlf)]) => on(&conn, |conn| conn.read_line_crlf(timeout, *crlf))
-            .map(|line| trimmed_line_value(line.as_deref())),
+        (_, given) if let Some(options) = crate::stdlib::net::line_options(method, given, at) => {
+            let (crlf, most) = match options {
+                Ok((crlf, most)) => (crlf, most.unwrap_or(crate::stdlib::net::SERVED_LINE_BYTES)),
+                Err(wrong) => return Some(Err(wrong)),
+            };
+            on(&conn, |conn| conn.read_line_within(timeout, crlf, most))
+                .map(|line| trimmed_line_value(line.as_deref()))
+        }
         // A served connection's line has its ending taken off already.
         ("_read_head", given) if let Some(limits) = crate::stdlib::net::head::Limits::of(given) => {
             crate::stdlib::net::head::read_lines(limits, |most| {
+                let most = most.min(crate::stdlib::net::MOST_LINE_BYTES);
                 let line = on(&conn, |conn| conn.read_line_within(timeout, true, most))?;
                 Ok(line.map(|line| String::from_utf8_lossy(&line).into_owned()))
             })
@@ -578,6 +585,7 @@ pub(in crate::embed) fn served_head(
 ) -> Option<Result<crate::stdlib::net::head::Head, NetFailure>> {
     let conn = conn_of(handle)?;
     let head = crate::stdlib::net::head::read_head(limits, |most| {
+        let most = most.min(crate::stdlib::net::MOST_LINE_BYTES);
         let line = on(&conn, |conn| conn.read_line_within(timeout, true, most))?;
         Ok(line.map(|line| String::from_utf8_lossy(&line).into_owned()))
     });

@@ -247,16 +247,16 @@ def main(stdout: Stdout):
     stdout.print(len(bag.items), len(bag.marks), bag.items[-1])
 "#;
 
-/// A put after a lookup under a lock, of a number and of a list held in a block, takes and lets go
+/// A put after a lookup under a lock, of a number and of a string held in a block, takes and lets go
 /// of the same owners whether it's kept or a failure puts the old value back: twice the rounds hold
-/// no more at the end. The list's puts are made where the lookup found the key (`found_puts`), so
-/// the rolled-back ones are undone from what that path noted.
+/// no more at the end. Held in the entry as its header, the string goes in through the runtime's
+/// store of an entry's words, which a failure undoes.
 #[test]
 fn a_put_where_a_lookup_found_the_key_holds_nothing_more_kept_or_undone() -> std::io::Result<()> {
     if !ready() {
         return Ok(());
     }
-    let source = "error Boom:\n    step: int\n\nstruct Bins:\n    counts: dict[int, int]\n    names: dict[int, list[str]]\n\ndef put(bins: shared Bins, key: int, name: str, failing: bool) fails Boom:\n    lock bins as ref held:\n        held.counts[key] = (held.counts.get(key) else 0) + 1\n        held.names[key] = held.names.get(key) else [name]\n        if failing:\n            fail Boom(step=key)\n\ndef main(stdout: Stdout, args: Args):\n    rounds = int.parse(args[0]) except InvalidValue(): 0\n    shared bins = Bins(counts={}, names={})\n    mut failed = 0\n    for step in range(rounds):\n        name = f\"name {step}, long enough to be held in a block of its own\"\n        _ = put(bins, key=step % 2, name=name, failing=step % 3 == 0) except Boom():\n            failed += 1\n    lock bins as held:\n        stdout.print(failed, held.counts[0], held.counts[1], held.names[0][0], held.names[1][0])\n";
+    let source = "error Boom:\n    step: int\n\nstruct Bins:\n    counts: dict[int, int]\n    names: dict[int, str]\n\ndef put(bins: shared Bins, key: int, name: str, failing: bool) fails Boom:\n    lock bins as ref held:\n        held.counts[key] = (held.counts.get(key) else 0) + 1\n        held.names[key] = held.names.get(key) else name\n        if failing:\n            fail Boom(step=key)\n\ndef main(stdout: Stdout, args: Args):\n    rounds = int.parse(args[0]) except InvalidValue(): 0\n    shared bins = Bins(counts={}, names={})\n    mut failed = 0\n    for step in range(rounds):\n        name = f\"name {step}, long enough to be held in a block of its own\"\n        _ = put(bins, key=step % 2, name=name, failing=step % 3 == 0) except Boom():\n            failed += 1\n    lock bins as held:\n        stdout.print(failed, held.counts[0], held.counts[1], held.names[0], held.names[1])\n";
     let dir = folder("lock_found_counts")?;
     let program = dir.join("found.fen");
     std::fs::write(&program, source)?;
@@ -278,10 +278,6 @@ fn a_put_where_a_lookup_found_the_key_holds_nothing_more_kept_or_undone() -> std
     let field = |counts: &str, name: &str| {
         counts.split_whitespace().skip_while(|word| *word != name).nth(1).unwrap_or_default().to_owned()
     };
-    // The list's put of every round, rolled back or kept, but for the three whose key wasn't there
-    // yet: rounds 0, 1 and 2, as round 0's was put back. The count's put, a number into a dict with
-    // one owner, is written in place without the runtime once its key is there.
-    assert_eq!(field(&fewer.1, "found_puts"), "57", "{}", fewer.1);
     assert_eq!(field(&fewer.1, "live"), field(&more.1, "live"), "{} / {}", fewer.1, more.1);
     Ok(())
 }

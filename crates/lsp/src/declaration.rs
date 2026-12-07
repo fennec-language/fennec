@@ -30,7 +30,8 @@ pub(crate) fn declarations(
     sources: &Sources,
     checked: Option<&Checked>,
 ) -> Vec<Declaration> {
-    let own = Found { module, sources, library: None }.find(target, checked);
+    let program = module;
+    let own = Found { module, program, sources, library: None }.find(target, checked);
     if !own.is_empty() || matches!(target, Target::Local { .. } | Target::Module(_)) {
         return own;
     }
@@ -50,7 +51,7 @@ pub(crate) fn declarations(
         .modules
         .iter()
         .flat_map(|(name, module)| {
-            let found = Found { module, sources: &library.sources, library: Some(name) };
+            let found = Found { module, program, sources: &library.sources, library: Some(name) };
             match (target, module_named) {
                 (Target::Member { name: member, .. }, Some(named)) if named == *name => {
                     found.functions(member).collect()
@@ -85,12 +86,11 @@ impl Found<'_> {
             Target::TypeMember { owner, name } => found.of_type(owner, name, MemberKind::All),
             Target::Module(module) => found.module_file(module).into_iter().collect(),
             Target::Param { function, name } => found.param(function, name).into_iter().collect(),
-            Target::MethodParam { object, method, name, function } => {
-                let owner = checked
-                    .and_then(|checked| checked.types.body(function)?.expr(*object))
-                    .and_then(type_name);
-                owner.and_then(|owner| found.param(&format!("{owner}.{method}"), name)).into_iter().collect()
-            }
+            Target::MethodParam { object, method, name, function } => found
+                .owners(*object, function, checked)
+                .iter()
+                .filter_map(|owner| found.param(&format!("{owner}.{method}"), name))
+                .collect(),
             Target::CaseField { case, name } => found
                 .types()
                 .flat_map(|def| &def.cases)
@@ -100,17 +100,34 @@ impl Found<'_> {
                 .map(|field| found.declared(field.span, name))
                 .collect(),
             Target::Member { object, name, function } => {
-                let owner = checked
-                    .and_then(|checked| checked.types.body(function)?.expr(*object))
-                    .and_then(type_name);
-                if let Some(owner) = owner {
-                    return found.of_type(&owner, name, MemberKind::Values);
+                let owners = found.owners(*object, function, checked);
+                if !owners.is_empty() {
+                    return owners
+                        .iter()
+                        .flat_map(|owner| found.of_type(owner, name, MemberKind::Values))
+                        .collect();
                 }
                 let mut all: Vec<Declaration> =
                     found.types().flat_map(|def| found.members(def, name, MemberKind::Values)).collect();
-                all.extend(found.extensions().filter_map(|(_, methods)| found.method(methods, name)));
+                all.extend(found.method_lists().filter_map(|(_, methods)| found.method(methods, name)));
                 all
             }
+        }
+    }
+
+    /// The types the members of the object at `object` in the function with key `function` are
+    /// found under: its type's, or for a type parameter, each interface that bounds it. None
+    /// when its type isn't known.
+    fn owners(&self, object: Span, function: &str, checked: Option<&Checked>) -> Vec<String> {
+        let Some(mut ty) = checked.and_then(|checked| checked.types.body(function)?.expr(object)) else {
+            return Vec::new();
+        };
+        while let Type::Optional(inner) = ty {
+            ty = inner;
+        }
+        match ty {
+            Type::Param(param) => crate::completion::bounds(self.program, function, param),
+            _ => type_name(ty).into_iter().collect(),
         }
     }
 }
@@ -137,6 +154,8 @@ enum MemberKind {
 
 struct Found<'a> {
     module: &'a Module,
+    /// The program's module, whose functions say what bounds their type parameters.
+    program: &'a Module,
     sources: &'a Sources,
     /// The library module this is, by name, or `None` for the program.
     library: Option<&'a str>,
@@ -150,10 +169,12 @@ impl<'a> Found<'a> {
         })
     }
 
-    /// Every `extend`, as the type it extends and its methods.
-    fn extensions(&self) -> impl Iterator<Item = (&'a str, &'a [FnDef])> {
+    /// The methods declared apart from a type's own declaration: each `extend`'s, under the type
+    /// it extends, and each interface's, under its name, which each of its values has.
+    fn method_lists(&self) -> impl Iterator<Item = (&'a str, &'a [FnDef])> {
         self.module.items.iter().filter_map(|item| match item {
             Item::Extend(extension) => Some((extension.name.as_str(), extension.methods.as_slice())),
+            Item::Interface(interface) => Some((interface.name.as_str(), interface.methods.as_slice())),
             _ => None,
         })
     }
@@ -193,7 +214,7 @@ impl<'a> Found<'a> {
             Some((owner, method)) => {
                 let own = self.types().filter(|def| def.name == owner).flat_map(|def| &def.methods);
                 let extended = self
-                    .extensions()
+                    .method_lists()
                     .filter(|(extended, _)| *extended == owner)
                     .flat_map(|(_, methods)| methods);
                 own.chain(extended).find(|declared| declared.name == method)
@@ -263,7 +284,7 @@ impl<'a> Found<'a> {
             .filter(|def| def.name == owner)
             .flat_map(|def| self.members(def, name, kind))
             .collect();
-        let extended = self.extensions().filter(|(extended, _)| *extended == owner);
+        let extended = self.method_lists().filter(|(extended, _)| *extended == owner);
         found.extend(extended.filter_map(|(_, methods)| self.method(methods, name)));
         found
     }

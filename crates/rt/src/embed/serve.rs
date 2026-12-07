@@ -596,14 +596,14 @@ impl Conn {
     }
 
     /// How long a read given `timeout` waits: no longer than what's left before every read has to
-    /// be done by.
+    /// be done by, and with no `timeout`, `SERVED_READ_WAIT`, as a server's connection waits.
     fn read_until(&self, timeout: Option<Duration>) -> Until {
         let reads_by = *locked(&self.reads_by);
         match reads_by {
             Reads::By(by, whole) if timeout.is_none_or(|timeout| Instant::now() + timeout > by) => {
                 Until { timeout: Some(whole), deadline: Some(by) }
             }
-            _ => Until::after(timeout),
+            _ => Until::after(Some(timeout.unwrap_or(crate::stdlib::net::SERVED_READ_WAIT))),
         }
     }
 
@@ -639,19 +639,16 @@ impl Conn {
         }
     }
 
-    /// The next line, without its line ending, or `None` at the end.
+    /// The next line, without its line ending, or `None` at the end. A line past
+    /// `SERVED_LINE_BYTES`, its ending included, fails.
     pub fn read_line(&self, timeout: Option<Duration>) -> Result<Option<Vec<u8>>, Failure> {
-        self.read_line_crlf(timeout, false)
+        self.read_line_within(timeout, false, crate::stdlib::net::SERVED_LINE_BYTES)
     }
 
-    /// `read_line`, which with `crlf` fails on a line ended by a bare `\n`.
-    pub fn read_line_crlf(&self, timeout: Option<Duration>, crlf: bool) -> Result<Option<Vec<u8>>, Failure> {
-        self.read_line_within(timeout, crlf, crate::stdlib::net::MOST_LINE_BYTES)
-    }
-
-    /// `read_line_crlf`, failing as too long once the line, with its ending, is past `most` bytes or
-    /// `MOST_LINE_BYTES`, whichever is fewer: a request's head reads each line with what's left of
-    /// its room, so a line with no end is refused there, not held to a mebibyte first.
+    /// `read_line`, which with `crlf` fails on a line ended by a bare `\n`, and fails as too long
+    /// once the line, with its ending, is past `most` bytes: a request's head reads each line with
+    /// what's left of its room, so a line with no end is refused there, not held to the most a line
+    /// may hold first.
     pub fn read_line_within(
         &self,
         timeout: Option<Duration>,
@@ -683,13 +680,13 @@ impl Conn {
                 .position(|byte| *byte == b'\n')
                 .map(|at| from + at);
             if found.is_none() && ahead.len() > most {
-                return Err(Failure::Other(crate::stdlib::net::line_too_long()));
+                return Err(Failure::Other(crate::stdlib::net::line_too_long(most)));
             }
             if let Some(end) = found {
                 let mut line: Vec<u8> = ahead.drain(..=end).collect();
                 self.taken.fetch_add(1, Ordering::Relaxed);
                 drop(ahead);
-                if let Some(why) = crate::stdlib::net::line_refused(&line, crlf) {
+                if let Some(why) = crate::stdlib::net::line_refused(&line, crlf, most) {
                     return Err(Failure::Other(why));
                 }
                 line.pop();
@@ -702,9 +699,13 @@ impl Conn {
             match filled {
                 Ok(0) if ahead.is_empty() => return Ok(None),
                 Ok(0) => {
-                    // A last line with no `\n` loses a `\r` it ends with, as one with a `\n` does.
+                    // A last line with no `\n` loses a `\r` it ends with, as one with a `\n` does,
+                    // and is held to the most a line may hold as one is.
                     let mut line = std::mem::take(&mut *ahead);
                     self.taken.fetch_add(1, Ordering::Relaxed);
+                    if line.len() > most {
+                        return Err(Failure::Other(crate::stdlib::net::line_too_long(most)));
+                    }
                     if line.last() == Some(&b'\r') {
                         line.pop();
                     }
@@ -1502,10 +1503,17 @@ impl Io {
     }
 
     /// Runs what got no stack here and now, on the worker's own.
+    ///
+    /// It has no task's mark, so the list of what it made is the only way to find what it holds
+    /// at its end, and the list is kept whole while it runs, as under a range. A launched task run
+    /// here let its list go once the list grew long, and at its end found the rest by a mark it
+    /// didn't have: what it still held was never handed to its launcher.
     fn run_here(deferred: Deferred) {
         let Deferred { run, mut accounts, .. } = deferred;
         super::threads::swap_accounts(&mut accounts);
+        super::with(|state| state.heap.made_scope_starts());
         run();
+        super::with(|state| state.heap.made_scope_ends(false));
         super::threads::swap_accounts(&mut accounts);
     }
 

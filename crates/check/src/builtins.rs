@@ -506,8 +506,9 @@ pub(crate) fn named_arguments(ty: &Type, name: &str) -> &'static [&'static str] 
         _ if name == "sort" => &["key", "reverse"],
         Some("Net") if name == "_connect" => &["timeout", "tls"],
         Some("Net") if name == "_listen" => &["tls"],
-        // `crlf=True` takes a line as ending only at `\r\n`, as HTTP and SMTP do.
-        Some("Connection") if name == "read_line" => &["crlf", "timeout"],
+        // `crlf=True` takes a line as ending only at `\r\n`, as HTTP and SMTP do, and `max_line=` is
+        // the most bytes a line may hold.
+        Some("Connection") if name == "read_line" => &["crlf", "max_line", "timeout"],
         Some(owner) if waits_on_network(owner, name) => &["timeout"],
         // `durable=False` puts a whole file in its path's place without waiting for the disk.
         Some("Fs") if matches!(name, "write_text" | "write_bytes") => &["durable"],
@@ -878,9 +879,10 @@ impl FnCx<'_> {
                         self.error(mismatch(&format!("`{option}`"), &Type::Bool, &ty, arg.value.span));
                     }
                 }
-                Some(option @ ("indent" | "level" | "port" | "most_output" | "most_body" | "most"))
-                    if named.contains(&option) =>
-                {
+                Some(
+                    option
+                    @ ("indent" | "level" | "port" | "most_output" | "most_body" | "most" | "max_line"),
+                ) if named.contains(&option) => {
                     if !self.checker.fits(&Type::Int, &ty) {
                         self.error(mismatch(&format!("`{option}`"), &Type::Int, &ty, arg.value.span));
                     }

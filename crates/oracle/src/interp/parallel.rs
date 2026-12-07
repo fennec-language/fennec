@@ -134,6 +134,8 @@ pub(crate) struct Handing {
     /// Where the call is in what runs side by side, and how many rounds it's inside.
     pub(crate) scope: usize,
     pub(crate) level: usize,
+    /// How far `sleep`s had moved the clock on when the call started, where each round starts.
+    pub(crate) slept: u64,
     pub(crate) handed: Option<Handed>,
 }
 
@@ -673,6 +675,7 @@ impl Interp {
             && self.loadings.is_empty();
         let work = work.filter(|_| own);
         let (frames, mark, level) = (self.frames.len(), self.mark(), self.rounds_as.len());
+        let slept = self.slept()?;
         self.handing.push(Handing {
             work,
             count,
@@ -682,6 +685,7 @@ impl Interp {
             mark,
             scope,
             level,
+            slept,
             handed: None,
         });
         let ran = self.each_round(0, count, each);
@@ -701,6 +705,10 @@ impl Interp {
         let mut before = None;
         // The numbers of the rounds that used a channel, each one of its own to them.
         let mut numbered = Vec::new();
+        // The rounds run at once, so each sleeps from where the call started, and the call goes
+        // on from where the one that slept longest got to.
+        let started = self.slept()?;
+        let mut latest = started;
         for at in from..count {
             if self.handing.last().is_some_and(|handing| handing.handed.is_some()) {
                 break;
@@ -711,9 +719,11 @@ impl Interp {
                 handing.round = at;
                 handing.maybe = maybe;
             }
+            self.set_slept(started)?;
             self.rounds_as.push(None);
             let ran = each(self, at, maybe);
             numbered.extend(self.rounds_as.pop().flatten());
+            latest = latest.max(self.slept()?);
             if let Err(flow) = settle(ran, &mut made, &mut stop) {
                 self.give_up_handed();
                 return Err(flow);
@@ -732,6 +742,7 @@ impl Interp {
                 );
             }
             let (rest, rest_numbered) = self.rest_ended(&handed)?;
+            latest = latest.max(self.slept_by(handed.slot)?);
             if rest.stop.is_some() {
                 before = Some(made.len() + rest.before);
             }
@@ -739,6 +750,7 @@ impl Interp {
             stop = rest.stop;
             numbered.extend(rest_numbered);
         }
+        self.set_slept(latest)?;
         let before = before.unwrap_or(made.len());
         Ok((Ran { made, stop, before }, numbered))
     }

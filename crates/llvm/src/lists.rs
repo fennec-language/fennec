@@ -1373,7 +1373,12 @@ impl Emit<'_, '_, '_> {
     }
 
     /// -1, 0 or 1, by the first field that differs. A list field orders as `<` orders lists.
-    fn struct_order(&mut self, id: u32, (a, b): (&str, &str), span: Span) -> Result<String, String> {
+    pub(crate) fn struct_order(
+        &mut self,
+        id: u32,
+        (a, b): (&str, &str),
+        span: Span,
+    ) -> Result<String, String> {
         let mut ordering = "0".to_owned();
         for (offset, kind) in self.struct_fields(id)? {
             let (x_at, y_at) = (self.offset(a, offset), self.offset(b, offset));

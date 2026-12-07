@@ -6107,6 +6107,49 @@ fn main_takes_env_stderr_signals_and_a_clock() {
     );
 }
 
+/// What runs side by side sleeps at once, so a `Clock` moves on by the longest of them: a
+/// `parallel` call's four rounds of 200ms each take 200ms, where one after another they take
+/// 800ms, and a task and its block by the longer of their naps. A message brings the time its
+/// sender slept with it. It once moved on by every sleep added up, so the rounds took 800ms. What
+/// it prints is what the compiled program printed.
+#[test]
+fn what_runs_side_by_side_sleeps_at_once() {
+    prints(
+        "
+        from std.concurrent import Closed, Crashed, Sender, channel
+        from std.time import Clock
+
+        def napped(clock: Clock, worker: int) -> int:
+            clock.sleep(200ms)
+            return worker
+
+        def late(clock: Clock, done: Sender[int]) fails Closed:
+            clock.sleep(300ms)
+            done.send(1)?
+
+        def main(stdout: Stdout, clock: Clock) fails Closed | Crashed:
+            started = clock.now()
+            workers = [napped(clock, worker) for worker in parallel(range(4))]
+            at_once = clock.now() - started
+            stdout.print(workers, not at_once < 200ms, at_once < 400ms)
+            second = clock.now()
+            for worker in range(4):
+                _ = napped(clock, worker)
+            stdout.print(not clock.now() - second < 800ms)
+            third = clock.now()
+            with launch(() => clock.sleep(300ms))?:
+                clock.sleep(200ms)
+            both = clock.now() - third
+            stdout.print(not both < 300ms, both < 500ms)
+            with channel[int](size=1) as done:
+                fourth = clock.now()
+                with launch(() => late(clock, done.sender())?)?:
+                    stdout.print(done.receive() else -1, not clock.now() - fourth < 300ms)
+        ",
+        "[0, 1, 2, 3] True True\nTrue\nTrue True\n1 True\n",
+    );
+}
+
 /// `std.random`'s `Random` runs from its own source, its draws as `docs/language.md` pins them, so
 /// a seed gives the compiled program's numbers exactly. An `Entropy`'s bytes and seeds differ
 /// every run, so only what holds for any of them is printed. What it prints is what the compiled

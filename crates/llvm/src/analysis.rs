@@ -5571,12 +5571,8 @@ impl CheckPack {
         let keeps = |callee: &str, at: usize| {
             self.kept.get(callee).is_none_or(|params| params.get(at).copied().unwrap_or(true))
         };
-        let in_entries = |dict: &Type| {
-            self.held
-                .iter()
-                .find(|(ty, _)| ty == dict)
-                .is_none_or(|(_, held)| *held)
-        };
+        let in_entries =
+            |dict: &Type| self.held.iter().find(|(ty, _)| ty == dict).is_none_or(|(_, held)| *held);
         let mut differ: Vec<String> = self
             .checked
             .iter()
@@ -5644,11 +5640,7 @@ pub(crate) fn whole_keeping<'p>(
         let loud = if abandons { lets_go_loudly(program, layouts.as_ref()) } else { HashSet::new() };
         // Without layouts, which a program that builds always has, any dict that isn't of plain
         // words may hold its values in its entries.
-        let in_entries = |dict: &Type| {
-            held.iter()
-                .find(|(ty, _)| *ty == dict)
-                .is_none_or(|(_, held)| *held)
-        };
+        let in_entries = |dict: &Type| held.iter().find(|(ty, _)| *ty == dict).is_none_or(|(_, held)| *held);
         let (analyses, (ir_keys, analysis_keys), differ) =
             analyzed(program, (&changes, &keeps), &params, &in_entries, keeping);
         // What's checked after the build of what it used again goes with what analyzing it is told,

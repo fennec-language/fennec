@@ -190,23 +190,20 @@ pub fn sanitize_flag() -> Option<String> {
 }
 
 /// Every switch outside the program that changes what a build makes, as a line for a cache key: the
-/// sanitizer, whether proofs are checked, facts stripped and a false proof planted, whether results and other types are
-/// kept in place, whether a flat message crosses a channel as its words, and whether it's built for
-/// a heap audit.
+/// sanitizer, whether proofs are checked, facts stripped and a false proof planted, and whether
+/// it's built for a heap audit.
 /// A program built one way is never handed back for another, as a plain one was for a build asked
 /// for the address sanitizer. The objects' own key has the pipeline, which names the sanitizer's
-/// passes; checked proofs, stripped facts and boxed results change the text too. Said here as
-/// well, so no key leans on that.
+/// passes; checked proofs and stripped facts change the text too. Said here as well, so no key
+/// leans on that.
 #[must_use]
 pub fn output_switches() -> String {
     format!(
-        "sanitize={:?} proofs_checked={} facts_stripped={} false_proof={} messages_as_words={} named_conn_calls={} audited={}",
+        "sanitize={:?} proofs_checked={} facts_stripped={} false_proof={} audited={}",
         sanitizer(),
         crate::emit::proofs_checked(),
         crate::emit::facts_stripped(),
         crate::emit::false_proof(),
-        crate::channels::messages_as_words(),
-        crate::conn_calls::named_conn_calls(),
         audited()
     )
 }

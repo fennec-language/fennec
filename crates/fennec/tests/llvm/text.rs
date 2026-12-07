@@ -8,8 +8,8 @@ use crate::executables::{FENNEC_DEADLINE, Within};
 use super::common::{
     apart_from, both_built, both_built_unpinned, count, counts_of, fennec, fennec_literal, folder,
     not_native_yet, outcome, pinned_outcome_of, printed_and_counts, printed_by,
-    prints_built_checking_proofs_too, prints_in_both_builds, prints_with_nothing_left, ready,
-    same_as_expected_in_both_builds, same_as_pinned, prints_holding_nothing,
+    prints_built_checking_proofs_too, prints_holding_nothing, prints_in_both_builds,
+    prints_with_nothing_left, ready, same_as_expected_in_both_builds, same_as_pinned,
 };
 
 /// `stdout.write` shows what `print` shows, with no newline, in compiled code.

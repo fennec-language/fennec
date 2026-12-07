@@ -7,8 +7,8 @@ use crate::executables::{FENNEC_DEADLINE, Within};
 
 use super::common::{
     apart_from, both_built, count, counts_of, fennec, fennec_literal, folder, outcome, pinned_outcome_of,
-    printed_and_counts, printed_by, prints_in_both_builds, prints_with_nothing_left, read_until_its_last_use,
-    ready, same_as_expected_in_both_builds, same_as_pinned, prints_holding_nothing,
+    printed_and_counts, printed_by, prints_holding_nothing, prints_in_both_builds, prints_with_nothing_left,
+    read_until_its_last_use, ready, same_as_expected_in_both_builds, same_as_pinned,
 };
 
 /// The rest of the rows Fable's matrix was missing, for structs held in place: one holding a

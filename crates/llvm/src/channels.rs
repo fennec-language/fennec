@@ -10,13 +10,6 @@ use fennec_layout::ListItem;
 
 use crate::emit::Emit;
 
-/// Whether a flat message crosses a channel as its words, as it does unless
-/// `FENNEC_BLOCK_MESSAGES=1` has it go as one word, a block made for it, as before. It changes
-/// what a build makes, so a build's cache key says it.
-#[must_use]
-pub(crate) fn messages_as_words() -> bool {
-    std::env::var("FENNEC_BLOCK_MESSAGES").as_deref() != Ok("1")
-}
 use crate::kinds::Kind;
 
 impl Emit<'_, '_, '_> {
@@ -154,9 +147,6 @@ impl Emit<'_, '_, '_> {
     /// (`Element::is_flat_message`, the one place that's decided), and held in place, a string's
     /// header, or a plain struct or enum. A number or a bool is one word anyway.
     fn flat_message(&mut self, kind: &Kind) -> Option<(String, usize)> {
-        if !messages_as_words() {
-            return None;
-        }
         let layouts = self.module.layouts;
         let item = match kind {
             Kind::Str if self.headers() => ListItem::Str,

@@ -6,8 +6,8 @@ use crate::executables::{FENNEC_DEADLINE, Within};
 
 use super::common::{
     both_built_unpinned, count, counts_of, fennec, folder, outcome, printed_and_counts, printed_by,
-    prints_in_both_builds, ready, same_as_expected, same_as_expected_in_both_builds, same_as_pinned,
-    prints_holding_nothing,
+    prints_holding_nothing, prints_in_both_builds, ready, same_as_expected, same_as_expected_in_both_builds,
+    same_as_pinned,
 };
 
 /// A dict of structs used every way a dict is prints what it should with each value held in the
@@ -23,7 +23,7 @@ fn a_dict_of_structs_is_the_same_with_values_in_its_entries() -> std::io::Result
         return Ok(());
     }
     prints_holding_nothing(
-                "dict_values_in_entries",
+        "dict_values_in_entries",
         include_str!("../fixtures/dict_values_in_entries.fen"),
         include_str!("../fixtures/dict_values_in_entries.out"),
     )
@@ -41,7 +41,7 @@ fn a_struct_with_no_words_is_copied_into_a_dict_as_nothing() -> std::io::Result<
         return Ok(());
     }
     prints_holding_nothing(
-                "wordless_structs",
+        "wordless_structs",
         include_str!("../fixtures/wordless_structs.fen"),
         include_str!("../fixtures/wordless_structs.out"),
     )
@@ -58,7 +58,7 @@ fn a_struct_with_no_fields_takes_no_room_in_place() -> std::io::Result<()> {
         return Ok(());
     }
     prints_holding_nothing(
-                "wordless_in_place",
+        "wordless_in_place",
         include_str!("../fixtures/wordless_in_place.fen"),
         include_str!("../fixtures/wordless_in_place.out"),
     )
@@ -75,7 +75,7 @@ fn a_dict_of_strings_holds_its_values_as_headers_in_its_entries() -> std::io::Re
         return Ok(());
     }
     prints_holding_nothing(
-                "dict_str_values_in_entries",
+        "dict_str_values_in_entries",
         include_str!("../fixtures/dict_str_values_in_entries.fen"),
         include_str!("../fixtures/dict_str_values_in_entries.out"),
     )
@@ -179,7 +179,7 @@ fn a_slice_key_into_a_dict_of_tuples_is_made_a_string_first() -> std::io::Result
         return Ok(());
     }
     prints_holding_nothing(
-                "dict_slice_keys_in_entries",
+        "dict_slice_keys_in_entries",
         include_str!("../fixtures/dict_slice_keys_in_entries.fen"),
         include_str!("../fixtures/dict_slice_keys_in_entries.out"),
     )
@@ -770,7 +770,7 @@ fn int_keys_added_natively_are_found_in_order() -> std::io::Result<()> {
         return Ok(());
     }
     prints_holding_nothing(
-                "dict_word_keys_added",
+        "dict_word_keys_added",
         include_str!("../fixtures/dict_word_keys_added.fen"),
         include_str!("../fixtures/dict_word_keys_added.out"),
     )

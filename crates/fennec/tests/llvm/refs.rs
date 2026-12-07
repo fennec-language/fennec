@@ -6,8 +6,8 @@ use crate::executables::{FENNEC_DEADLINE, Within};
 
 use super::common::{
     both_built_unpinned, count, counts_of, fennec, folder, outcome, printed_and_counts, printed_by,
-    prints_built_checking_proofs_too, prints_in_both_builds, read_until_its_last_use, ready,
-    same_as_expected_in_both_builds, same_as_pinned, prints_holding_nothing,
+    prints_built_checking_proofs_too, prints_holding_nothing, prints_in_both_builds, read_until_its_last_use,
+    ready, same_as_expected_in_both_builds, same_as_pinned,
 };
 
 /// A struct holding a `u64`, an `f32`, `bytes`, a set, a text, a `str?` and a dict is held in place,

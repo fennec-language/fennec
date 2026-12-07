@@ -4189,7 +4189,11 @@ fn a_run_with_another_output_switch_never_gets_the_program_built_without_it() {
     };
     assert_eq!(run(None), 1, "the first run builds its program");
     assert_eq!(run(None), 0, "a second runs the one the store has");
-    assert_eq!(run(Some("FENNEC_STRIP_FACTS")), 1, "a run with FENNEC_STRIP_FACTS builds a program of its own");
+    assert_eq!(
+        run(Some("FENNEC_STRIP_FACTS")),
+        1,
+        "a run with FENNEC_STRIP_FACTS builds a program of its own"
+    );
     assert_eq!(run(Some("FENNEC_STRIP_FACTS")), 0, "and runs it again with FENNEC_STRIP_FACTS");
     assert_eq!(run(None), 0, "a run without it has its own still");
     std::fs::remove_dir_all(&dir).unwrap();

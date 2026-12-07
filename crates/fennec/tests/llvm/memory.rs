@@ -8,8 +8,8 @@ use crate::executables::{FENNEC_DEADLINE, Within};
 
 use super::common::{
     SHARED_LEAVES_TREE, count, counts_of, fennec, folder, measured, outcome, peak_memory_of,
-    peak_memory_with, printed_and_counts, printed_by, prints_in_both_builds, prints_with_nothing_left, ready,
-    same_as_pinned, prints_holding_nothing,
+    peak_memory_with, printed_and_counts, printed_by, prints_holding_nothing, prints_in_both_builds,
+    prints_with_nothing_left, ready, same_as_pinned,
 };
 
 /// A dict's string value read only to be looked at is let go of (#1986). A value held as a block
@@ -24,7 +24,7 @@ fn a_dicts_string_read_only_to_look_at_is_let_go_of() -> std::io::Result<()> {
         return Ok(());
     }
     prints_holding_nothing(
-                "dict_text_reads_let_go",
+        "dict_text_reads_let_go",
         include_str!("../fixtures/dict_text_reads_let_go.fen"),
         include_str!("../fixtures/dict_text_reads_let_go.out"),
     )

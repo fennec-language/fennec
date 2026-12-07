@@ -1,16 +1,9 @@
-//! Methods on built-in values: `stdout`, `fs`, strings, lists, dicts, sets and `Table`.
+//! The clocks' readings, and bytes as hex text and back.
 
 use std::fmt::Write;
 
-use fennec_syntax::{Diagnostic, Span};
-
 use crate::format;
-use crate::methods::no_method;
 use crate::value::Value;
-
-fn wrong_args(method: &str, span: Span) -> Diagnostic {
-    Diagnostic::new(format!("`{method}` was called with the wrong arguments"), span)
-}
 
 /// When the monotonic clock started: the first time any program read it.
 fn clock_start() -> std::time::Instant {
@@ -34,70 +27,6 @@ pub(crate) fn wall_nanos() -> i64 {
 /// The monotonic clock's reading, in nanoseconds since it started.
 pub(crate) fn monotonic_nanos() -> i64 {
     i64::try_from(clock_start().elapsed().as_nanos()).unwrap_or(i64::MAX)
-}
-
-pub(crate) fn str_method(text: &str, method: &str, args: &[Value], span: Span) -> Result<Value, Diagnostic> {
-    let words = |parts: Vec<&str>| Value::list(parts.into_iter().map(Value::str).collect());
-    Ok(match (method, args) {
-        ("code", []) => {
-            let mut chars = text.chars();
-            if let (Some(c), None) = (chars.next(), chars.next()) {
-                Value::Int(i64::from(u32::from(c)))
-            } else {
-                let count = text.chars().count();
-                return Err(Diagnostic::new(
-                    format!("`code` needs one character, but this has {count}"),
-                    span,
-                )
-                .with_help("use `codes()` for the code of every character"));
-            }
-        }
-        ("codes", []) => Value::list(text.chars().map(|c| Value::Int(i64::from(u32::from(c)))).collect()),
-        ("upper", []) => Value::str(&text.to_uppercase()),
-        ("lower", []) => Value::str(&text.to_lowercase()),
-        ("strip", []) => Value::str(text.trim()),
-        ("lstrip", []) => Value::str(text.trim_start()),
-        ("rstrip", []) => Value::str(text.trim_end()),
-        ("strip", [Value::Str(chars)]) => Value::str(text.trim_matches(|c| chars.contains(c))),
-        ("lstrip", [Value::Str(chars)]) => Value::str(text.trim_start_matches(|c| chars.contains(c))),
-        ("rstrip", [Value::Str(chars)]) => Value::str(text.trim_end_matches(|c| chars.contains(c))),
-        ("split", []) => words(text.split_whitespace().collect()),
-        ("split", [Value::Str(sep)]) if sep.is_empty() => {
-            return Err(Diagnostic::new("can't split by an empty string", span));
-        }
-        ("split", [Value::Str(sep)]) => words(text.split(sep.as_ref()).collect()),
-        ("replace", [Value::Str(from), Value::Str(to)]) => Value::str(&text.replace(from.as_ref(), to)),
-        ("find", [Value::Str(part)]) => text.find(part.as_ref()).map_or(Value::None, |at| {
-            Value::Int(i64::try_from(text.get(..at).map_or(0, |b| b.chars().count())).unwrap_or(0))
-        }),
-        ("join", [items]) => {
-            let items = match items {
-                Value::List(items) | Value::Tuple(items) | Value::Set(items) => items.as_ref().clone(),
-                other => {
-                    return Err(Diagnostic::new(
-                        format!("`join` needs a list of str, not a {}", other.type_name()),
-                        span,
-                    ));
-                }
-            };
-            let parts = items
-                .iter()
-                .map(|item| match item {
-                    Value::Str(part) => Ok(part.to_string()),
-                    other => Err(Diagnostic::new(
-                        format!("`join` needs a list of str, but it has a {}", other.type_name()),
-                        span,
-                    )
-                    .with_help("convert the items first: [str(x) for x in items]")),
-                })
-                .collect::<Result<Vec<_>, _>>()?;
-            Value::str(&parts.join(text))
-        }
-        ("upper" | "lower" | "strip" | "lstrip" | "rstrip" | "split" | "replace" | "find", _) => {
-            return Err(wrong_args(method, span));
-        }
-        _ => return Err(no_method(&Value::str(text), method, span)),
-    })
 }
 
 /// Each byte as two lowercase hex digits, with `sep` between bytes.

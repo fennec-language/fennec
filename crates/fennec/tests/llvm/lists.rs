@@ -554,6 +554,51 @@ def main(stdout: Stdout):
     stdout.print(queue.pop(), queue.pop(), queue.pop(), queue.pop())
 "#;
 
+/// Lists holding a type with its own `<` order item by item through it, as tuples do: the first
+/// items where one is less than the other settle it, through that `<`, and otherwise the shorter
+/// comes first. `<`, `>`, `<=` and `>=`, empty lists, a tuple holding such a list, lists of lists
+/// and lists of tuples, and `max` and `min` of two. Each checked, and stopped the build: "it uses
+/// `<` in a way that isn't lowered yet". It prints what was pinned, with nothing left.
+#[test]
+fn lists_holding_a_types_own_order_are_ordered_by_it() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let (name, source) = ("lists_by_own_order", LISTS_BY_OWN_ORDER);
+    let wanted = "False True False True True True\nTrue False True False\nFalse False True\n1 3\n";
+    prints_in_both_builds(name, source, wanted)?;
+    assert!(counts_of(name, source)?.ends_with(" live 0"), "{name}");
+    Ok(())
+}
+
+const LISTS_BY_OWN_ORDER: &str = r#"struct Money:
+    cents: int
+
+    # Larger amounts first, so a list ordered by this differs from one ordered by `cents`.
+    def <(self, other: Money) -> bool:
+        return self.cents > other.cents
+
+def main(stdout: Stdout):
+    low = [Money(cents=1), Money(cents=5)]
+    high = [Money(cents=3)]
+    stdout.print(low < high, high < low, low <= high, low > high, low >= low, low <= low)
+    shorter = [Money(cents=1)]
+    longer = [Money(cents=1), Money(cents=0)]
+    stdout.print(
+        shorter < longer,
+        longer < shorter,
+        list[Money]() < shorter,
+        list[Money]() < list[Money](),
+    )
+    pairs = [(1, [Money(cents=2)]), (1, [Money(cents=4)])]
+    stdout.print(
+        pairs[0] < pairs[1],
+        [[Money(cents=1)]] < [[Money(cents=2)]],
+        [(Money(cents=2), "a")] < [(Money(cents=2), "b")],
+    )
+    stdout.print(max(low, high)[0].cents, min(low, high)[0].cents)
+"#;
+
 /// `max` and `min` of lists, several given and a list of them, order them as `<` does: by their
 /// first items that differ, then their lengths, and a list of lists the same way. Each checked,
 /// and stopped the build: "it calls `max` on a List(Int), which the compiler can't build yet".

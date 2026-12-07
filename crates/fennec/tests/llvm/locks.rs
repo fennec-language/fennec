@@ -2460,6 +2460,54 @@ fn values_of_a_type_with_its_own_equality_are_compared_through_it() -> std::io::
     same_as_expected_in_both_builds("own_equal", OWN_EQUAL)
 }
 
+/// Dicts holding a type with its own `==` are compared value by value through it: as long as each
+/// other, and each key of one in the other with a value equal to its own, whatever order they were
+/// put in. A key missing from the other, dicts of different lengths, empty dicts, a dict inside a
+/// list and a tuple, and a dict of lists of such a type with a text in a block of its own. Each
+/// checked, and stopped the build: "it compares values holding a type with its own `==`". It
+/// prints what was pinned, with nothing left.
+#[test]
+fn dicts_holding_a_type_with_its_own_equality_compare_their_values_through_it() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let (name, source) = ("dicts_by_own_equality", DICTS_BY_OWN_EQUALITY);
+    let wanted = "True False False False False\nTrue True False\nTrue False\n";
+    prints_in_both_builds(name, source, wanted)?;
+    assert!(counts_of(name, source)?.ends_with(" live 0"), "{name}");
+    Ok(())
+}
+
+const DICTS_BY_OWN_EQUALITY: &str = r#"struct Name:
+    text: str
+
+    def ==(self, other: Name) -> bool:
+        return self.text.lower() == other.text.lower()
+
+def main(stdout: Stdout):
+    first = {"a": Name(text="Ann"), "b": Name(text="Bo")}
+    second = {"b": Name(text="BO"), "a": Name(text="ann")}
+    other_key = {"a": Name(text="Ann"), "c": Name(text="Bo")}
+    shorter = {"a": Name(text="Ann")}
+    stdout.print(
+        first == second,
+        first != second,
+        first == other_key,
+        first == shorter,
+        shorter == first,
+    )
+    stdout.print(
+        dict[str, Name]() == dict[str, Name](),
+        [first] == [second],
+        (1, first) == (1, other_key),
+    )
+    lists = {1: [Name(text="a name long enough to need a block of its own")]}
+    stdout.print(
+        lists == {1: [Name(text="A NAME LONG ENOUGH TO NEED A BLOCK OF ITS OWN")]},
+        lists == {1: [Name(text="x")]},
+    )
+"#;
+
 /// What the next test builds: failed asserts, each with a `shared` value on a side.
 const SHARED_SHOWN: &str = r#"struct Account:
     total = 0

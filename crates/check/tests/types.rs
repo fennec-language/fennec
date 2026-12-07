@@ -621,6 +621,20 @@ fn a_fixed_size_array_refuses_a_wrong_size_or_position() {
     );
 }
 
+/// `array[T, N]()` fills an array with its item's zero, a sized number's too: 0, or 0.0 for an
+/// `f32`, as for `int` and `float`. It said "a u8 has no zero to fill an array with".
+#[test]
+fn an_array_of_sized_numbers_has_a_zero_to_fill_it_with() {
+    let program = "
+        def main(stdout: Stdout):
+            matrix = array[f32, 16]()
+            small = array[u8, 3]()
+            stdout.print(matrix, small, array[i8, 2](), array[i16, 2](), array[i32, 2]())
+            stdout.print(array[u16, 2](), array[u32, 2](), array[u64, 2]())
+    ";
+    assert_eq!(problems(program), Vec::<String>::new());
+}
+
 #[test]
 fn loops_go_over_collections() {
     let program = "

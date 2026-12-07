@@ -235,7 +235,7 @@ fn declared(program: &Program) -> BTreeSet<String> {
 }
 
 /// The types kept as blocks whatever holds them, for now: errors and unions of errors, whose
-/// failures cross between tasks as blocks, and results too when `FENNEC_BOXED_RESULTS` says so.
+/// failures cross between tasks as blocks.
 fn kept_as_blocks(program: &Program, written: &[(String, Written)]) -> BTreeSet<String> {
     use fennec_check::Type;
     // An error is known by its notes, whether the program or the standard library defines it.
@@ -252,16 +252,11 @@ fn kept_as_blocks(program: &Program, written: &[(String, Written)]) -> BTreeSet<
         .map(|(name, _)| name.clone())
         .collect();
     kept.extend(program.errors.iter().map(|def| def.name.clone()));
-    let results = !fennec_layout::results_in_place();
     for ty in mentioned(program) {
-        each_type(ty, &mut |ty| match ty {
-            Type::Errors(_) => {
+        each_type(ty, &mut |ty| {
+            if let Type::Errors(_) = ty {
                 kept.insert(ty.to_string());
             }
-            Type::Result(value, error) if results => {
-                kept.insert(format!("Result[{value}, {error}]"));
-            }
-            _ => {}
         });
     }
     kept

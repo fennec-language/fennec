@@ -200,12 +200,11 @@ pub fn sanitize_flag() -> Option<String> {
 #[must_use]
 pub fn output_switches() -> String {
     format!(
-        "sanitize={:?} proofs_checked={} facts_stripped={} false_proof={} results_in_place={} types_in_place={} dict_values_in_place={} messages_as_words={} named_conn_calls={} audited={}",
+        "sanitize={:?} proofs_checked={} facts_stripped={} false_proof={} types_in_place={} dict_values_in_place={} messages_as_words={} named_conn_calls={} audited={}",
         sanitizer(),
         crate::emit::proofs_checked(),
         crate::emit::facts_stripped(),
         crate::emit::false_proof(),
-        fennec_layout::results_in_place(),
         fennec_layout::types_in_place(),
         fennec_layout::dict_values_in_place(),
         crate::channels::messages_as_words(),

@@ -363,35 +363,26 @@ a teller long enough for a block told
 /// nothing, an int, a long text, a list, a dict, an optional, a struct in place and one in a block,
 /// on success and on failure, `fails A | B`, and a failure passed up through three `?`. Called
 /// directly, through a function value and an arrow, by `parallel` workers, out of `lock ... as ref`
-/// and in a launched task. Built both ways, kept in place and as a block (`FENNEC_BOXED_RESULTS`),
-/// in dev and release, each printing the same and holding nothing at the end.
+/// and in a launched task. Built in dev and release, each printing the same and holding nothing at
+/// the end.
 #[test]
 fn a_result_of_every_kind_is_kept_in_place_wherever_it_is_given_back() -> std::io::Result<()> {
     if !ready() || !crate::executables::threads_runtime_built() {
         return Ok(());
     }
-    for boxed in ["0", "1"] {
-        for how in [&[][..], &["--release"][..]] {
-            let dir = folder("results_in_place")?;
-            let (program, executable) = (dir.join("results.fen"), dir.join("results"));
-            std::fs::write(&program, RESULTS_IN_PLACE)?;
-            let mut command = crate::executables::fennec_command();
-            command.arg("build").args(how).arg(&program).arg("-o").arg(&executable).env("FENNEC_HOME", &dir);
-            if boxed == "1" {
-                command.env("FENNEC_BOXED_RESULTS", "1");
-            }
-            let built = command.output_before(FENNEC_DEADLINE)?;
-            assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
-            let ran = Command::new(&executable).env("FENNEC_COUNTS", "1").output_within()?;
-            std::fs::remove_dir_all(&dir)?;
-            let said = String::from_utf8_lossy(&ran.stderr).into_owned();
-            assert_eq!(
-                String::from_utf8_lossy(&ran.stdout),
-                "5157 1164 5157 566 570 140\n",
-                "boxed {boxed} {how:?}: {said}"
-            );
-            assert!(said.lines().any(|line| line.ends_with(" live 0")), "boxed {boxed} {how:?}: {said}");
-        }
+    for how in [&[][..], &["--release"][..]] {
+        let dir = folder("results_in_place")?;
+        let (program, executable) = (dir.join("results.fen"), dir.join("results"));
+        std::fs::write(&program, RESULTS_IN_PLACE)?;
+        let mut command = crate::executables::fennec_command();
+        command.arg("build").args(how).arg(&program).arg("-o").arg(&executable).env("FENNEC_HOME", &dir);
+        let built = command.output_before(FENNEC_DEADLINE)?;
+        assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+        let ran = Command::new(&executable).env("FENNEC_COUNTS", "1").output_within()?;
+        std::fs::remove_dir_all(&dir)?;
+        let said = String::from_utf8_lossy(&ran.stderr).into_owned();
+        assert_eq!(String::from_utf8_lossy(&ran.stdout), "5157 1164 5157 566 570 140\n", "{how:?}: {said}");
+        assert!(said.lines().any(|line| line.ends_with(" live 0")), "{how:?}: {said}");
     }
     Ok(())
 }

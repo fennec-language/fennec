@@ -4147,8 +4147,7 @@ fn what_each_file_imports_is_its_own() {
 }
 
 /// A program the store has is the one built with the output switches a run has now: one run
-/// with `FENNEC_BOXED_RESULTS` or `FENNEC_STRIP_FACTS` makes a program of its own, and runs
-/// without them go on using theirs.
+/// with `FENNEC_STRIP_FACTS` makes a program of its own, and runs without it go on using theirs.
 ///
 /// Counted by the programs the store holds, each under its root, since how a run puts one out
 /// differs: on a Mac it's the store's own file, and elsewhere a copy, a new file every run.
@@ -4180,7 +4179,6 @@ fn a_run_with_another_output_switch_never_gets_the_program_built_without_it() {
             .current_dir(&dir)
             .env("FENNEC_HOME", dir.join("home"))
             .env_remove("FENNEC_NO_CACHE")
-            .env_remove("FENNEC_BOXED_RESULTS")
             .env_remove("FENNEC_STRIP_FACTS");
         if let Some(switch) = switch {
             command.env(switch, "1");
@@ -4191,11 +4189,9 @@ fn a_run_with_another_output_switch_never_gets_the_program_built_without_it() {
     };
     assert_eq!(run(None), 1, "the first run builds its program");
     assert_eq!(run(None), 0, "a second runs the one the store has");
-    for switch in ["FENNEC_BOXED_RESULTS", "FENNEC_STRIP_FACTS"] {
-        assert_eq!(run(Some(switch)), 1, "a run with {switch} builds a program of its own");
-        assert_eq!(run(Some(switch)), 0, "and runs it again with {switch}");
-    }
-    assert_eq!(run(None), 0, "a run without them has its own still");
+    assert_eq!(run(Some("FENNEC_STRIP_FACTS")), 1, "a run with FENNEC_STRIP_FACTS builds a program of its own");
+    assert_eq!(run(Some("FENNEC_STRIP_FACTS")), 0, "and runs it again with FENNEC_STRIP_FACTS");
+    assert_eq!(run(None), 0, "a run without it has its own still");
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -10547,7 +10543,6 @@ fn a_switch_that_changes_a_program_never_gets_one_built_without_it() -> std::io:
             "FENNEC_CHECK_PROOFS",
             "FENNEC_STRIP_FACTS",
             "FENNEC_THREADS_RUNTIME",
-            "FENNEC_BOXED_RESULTS",
             "FENNEC_BOXED_TYPES",
             "FENNEC_BOXED_DICT_VALUES",
             "FENNEC_AUDIT",
@@ -10582,7 +10577,6 @@ fn a_switch_that_changes_a_program_never_gets_one_built_without_it() -> std::io:
         ("FENNEC_CHECK_PROOFS", "1"),
         ("FENNEC_STRIP_FACTS", "1"),
         ("FENNEC_THREADS_RUNTIME", "0"),
-        ("FENNEC_BOXED_RESULTS", "1"),
         ("FENNEC_BOXED_TYPES", "1"),
         ("FENNEC_BOXED_DICT_VALUES", "1"),
         ("FENNEC_AUDIT", "1"),

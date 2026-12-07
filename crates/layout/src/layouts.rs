@@ -127,7 +127,6 @@ struct InPlace {
     counted_fields: bool,
     /// Whether a result is kept in place: its case's number, then its value or its error, each
     /// held as a boxed type's field would hold it, so an error is the one word of its block.
-    /// `FENNEC_BOXED_RESULTS=1` keeps every result a block of its own, as before.
     results: bool,
 }
 
@@ -183,7 +182,7 @@ impl Layouts {
         let mut layouts = Layouts {
             one_word_optionals: true,
             native_buffers: true,
-            in_place: InPlace { text_headers: true, counted_fields: true, results: results_in_place() },
+            in_place: InPlace { text_headers: true, counted_fields: true, results: true },
             wordless: wordless(definitions),
             ..Layouts::default()
         };
@@ -216,7 +215,7 @@ impl Layouts {
         let mut layouts = Layouts {
             one_word_optionals: true,
             native_buffers: true,
-            in_place: InPlace { text_headers: true, counted_fields: true, results: results_in_place() },
+            in_place: InPlace { text_headers: true, counted_fields: true, results: true },
             decided: Some(boxed.clone()),
             wordless: wordless(definitions),
             ..Layouts::default()
@@ -1144,13 +1143,6 @@ fn wordless(definitions: &[(String, Written)]) -> BTreeSet<String> {
 #[must_use]
 pub fn dict_values_in_place() -> bool {
     std::env::var("FENNEC_BOXED_DICT_VALUES").as_deref() != Ok("1")
-}
-
-/// Whether a result is kept in place, as it is unless `FENNEC_BOXED_RESULTS=1` keeps each a block of
-/// its own. It changes what a build makes, so a build's cache key says it.
-#[must_use]
-pub fn results_in_place() -> bool {
-    std::env::var("FENNEC_BOXED_RESULTS").as_deref() != Ok("1")
 }
 
 /// Every field of a type, in every case of an enum.

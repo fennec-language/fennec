@@ -26,15 +26,10 @@ fn a_capability_cant_be_made_by_hand() {
 
 /// A capability isn't a value: it's how a program reaches outside itself. So it isn't compared
 /// with `==`, `!=` or `in`, given where `T: Eq` goes, or made a set item or dict key. Asking
-/// whether one that might be None is, and a struct or tuple holding one, compare and key as they
-/// do today.
+/// whether one that might be None is, is fine. What holds one is refused too, in the next test.
 #[test]
 fn a_capability_isnt_compared_or_a_key() {
     let program = "
-        struct App:
-            out: Stdout
-            name: str
-
         def same[T: Eq](first: T, second: T) -> bool:
             return first == second
 
@@ -44,9 +39,7 @@ fn a_capability_isnt_compared_or_a_key() {
             seen = {stdout}
             counts = {stdout: 1}
             maybe: Stdout? = stdout if len(args) > 5 else None
-            app = App(out=stdout, name='a')
-            stdout.print(maybe == None, app == App(out=stdout, name='a'), (1, stdout) == (1, stdout))
-            stdout.print(len(seen), len(counts), len({app}))
+            stdout.print(maybe == None, len(seen), len(counts))
     ";
     let compared = "can't compare a capability: it's how a program reaches outside itself, not a value";
     let key = "`Stdout` can't be a dict key or set item, because a capability is how a program reaches outside itself, not a value";
@@ -61,6 +54,62 @@ fn a_capability_isnt_compared_or_a_key() {
             format!("{key} @ seen"),
         ]
     );
+}
+
+/// What holds a capability isn't a value either, the way what holds a `shared` one isn't (#2858).
+/// So a struct or tuple holding one isn't compared with `==`, `!=` or `in`, given where `T: Eq`
+/// or `T: Hashable` goes, or made a set item or dict key. Each compared by what else it held, and
+/// built (#3103). A type with its own `def ==` decides with its own code.
+#[test]
+fn a_value_holding_a_capability_isnt_compared_or_a_key() {
+    let program = "
+        struct App:
+            out: Stdout
+            name: str
+
+        def same[T: Eq](first: T, second: T) -> bool:
+            return first == second
+
+        def kept[T: Hashable](item: T) -> int:
+            return len({item})
+
+        def main(stdout: Stdout):
+            app = App(out=stdout, name='a')
+            stdout.print(app == App(out=stdout, name='a'), (1, stdout) != (1, stdout))
+            stdout.print(app in [app], same(app, app), kept(app))
+            seen = {app}
+            stdout.print(len(seen))
+    ";
+    let compared = "can't compare a capability: it's how a program reaches outside itself, not a value";
+    assert_eq!(
+        problems(program),
+        [
+            format!("`==` {compared} @ app"),
+            format!("`!=` {compared} @ (1, stdout)"),
+            format!("`in` {compared} @ app in [app]"),
+            "`App` isn't an `Eq`: `App` holds a capability, so it can't be compared with `==` @ same(app, app)"
+                .to_owned(),
+            "`App` isn't a `Hashable`: `App` holds a capability, so it can't be hashed @ kept(app)".to_owned(),
+            "`App` can't be a dict key or set item, because it holds a capability, which is how a program reaches outside itself, not a value @ seen"
+                .to_owned(),
+        ]
+    );
+    // A type's own `def ==` is its own code, which compares no capability, so it decides.
+    let own = "
+        struct App:
+            out: Stdout
+            name: str
+
+        struct Label:
+            name: str
+
+            def ==(self, other: App) -> bool:
+                return self.name == other.name
+
+        def main(stdout: Stdout):
+            stdout.print(Label(name='a') == App(out=stdout, name='a'))
+    ";
+    assert_eq!(problems(own), Vec::<String>::new());
 }
 
 /// `ref` over a generator is a compile error: its items are made one at a time and aren't

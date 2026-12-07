@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use fennec_syntax::{Diagnostic, Span};
 
 use crate::stdlib::fs::Fail;
-use crate::value::{Capability, Value};
+use crate::value::{Capability, Kept, Value};
 
 /// What reading or writing a folder as a file fails with, in the real file system's words.
 const FOLDER: &str = "it's a folder, not a file";
@@ -134,7 +134,7 @@ pub(crate) struct TestWorld {
     /// What the test and its tasks printed and wrote to standard error.
     capture: Arc<Capture>,
     /// What each program gives back, by name, as the test scripted it.
-    pub(crate) scripts: BTreeMap<String, Value>,
+    pub(crate) scripts: BTreeMap<String, Kept>,
     /// Each program the test ran, with its arguments, in order.
     pub(crate) ran: Vec<Vec<String>>,
     /// How many bytes the fake `Entropy` has given so far.
@@ -549,10 +549,13 @@ impl TestWorld {
                     Err(refused) => refused,
                 })
             }
-            ("script", [Value::Str(program), output @ Value::Instance(_)]) => {
-                self.scripts.insert(program.to_string(), output.clone());
-                Ok(Value::Unit)
-            }
+            ("script", [Value::Str(program), output @ Value::Instance(_)]) => match Kept::of(output) {
+                Some(output) => {
+                    self.scripts.insert(program.to_string(), output);
+                    Ok(Value::Unit)
+                }
+                None => Err(Diagnostic::new("`script` can't keep what it was given", span)),
+            },
             ("ran", []) => {
                 let lists =
                     self.ran.iter().map(|run| Value::list(run.iter().map(|part| Value::str(part)).collect()));
@@ -571,8 +574,8 @@ impl TestWorld {
         let mut run = vec![program.to_owned()];
         run.extend(arguments);
         self.ran.push(run);
-        if let Some(output) = self.scripts.get(program).cloned() {
-            return Value::Ok(Rc::new(output));
+        if let Some(output) = self.scripts.get(program) {
+            return Value::Ok(Rc::new(output.value()));
         }
         let message = format!(
             "the test's fake Process has nothing scripted for `{program}`: give it what to answer with `process.script(\"{program}\", Output(...))`"

@@ -54,8 +54,8 @@ impl Lowering<'_> {
 
     /// `==` or `!=` on values holding a type with its own `def ==`, compared part by part: a struct
     /// by its fields, a list by its items, an enum by its case and that case's fields, an optional and a tuple by what's in
-    /// them. Each part is compared with [`Self::operate`], so a type's own `==`
-    /// is called where it has one. A dict or a set holding one isn't lowered yet.
+    /// them, a dict by its values. Each part is compared with [`Self::operate`], so a type's own `==`
+    /// is called where it has one. A set holding one isn't lowered yet.
     fn parts_equal(
         &mut self,
         op: BinOp,
@@ -77,6 +77,7 @@ impl Lowering<'_> {
             Type::List(item) => self.lists_equal((first, second), item, span)?,
             Type::Optional(inner) => self.optionals_equal((first, second), inner, span)?,
             Type::Tuple(items) => self.tuples_equal((first, second), items, span)?,
+            Type::Dict(key, value) => self.dicts_equal((first, second), (key, value), span)?,
             _ => return Err(OWN_EQUALITY.to_owned()),
         };
         if op == BinOp::Eq {
@@ -505,6 +506,69 @@ impl Lowering<'_> {
         let (name, args) = ("list.len".to_owned(), vec![Operand::Local(list)]);
         self.emit(InstKind::Builtin { dest: Some(dest), name, args, changes: false }, span);
         dest
+    }
+
+    /// Two dicts: as long as each other, and each key of the first in the second with a value
+    /// equal to its own, up to the first that isn't. Their keys are compared as the dict finds
+    /// them, so keys holding a type with its own `==` aren't lowered yet.
+    fn dicts_equal(
+        &mut self,
+        (first, second): (LocalId, LocalId),
+        (key, value): (&Type, &Type),
+        span: Span,
+    ) -> Lowered<LocalId> {
+        if self.context.signatures.own_equality(key) {
+            return Err(OWN_EQUALITY.to_owned());
+        }
+        let length = |lowering: &mut Self, dict: LocalId| {
+            let dest = lowering.temporary(Type::Int);
+            let (name, args) = ("dict.len".to_owned(), vec![Operand::Local(dict)]);
+            lowering.emit(InstKind::Builtin { dest: Some(dest), name, args, changes: false }, span);
+            dest
+        };
+        let (mine, theirs) = (length(self, first), length(self, second));
+        let same = self.temporary(Type::Bool);
+        let lengths = (Operand::Local(mine), Operand::Local(theirs));
+        self.emit(InstKind::Binary { dest: same, op: BinOp::Eq, lhs: lengths.0, rhs: lengths.1 }, span);
+        // Values are read only from dicts of one length.
+        let (values, done) = (self.new_block(), self.new_block());
+        self.finish(Terminator::Branch { cond: Operand::Local(same), then: values, otherwise: done });
+        self.current = values;
+        let keys = self.temporary(Type::List(Box::new(key.clone())));
+        let (name, args) = ("dict.keys".to_owned(), vec![Operand::Local(first)]);
+        self.emit(InstKind::Builtin { dest: Some(keys), name, args, changes: false }, span);
+        // No name a program can write.
+        let names = ["\0key".to_owned()];
+        self.count_through(&names, (keys, key.clone()), None, span, |lowering| {
+            let each = lowering.lookup("\0key").ok_or("a dict's key has no name")?;
+            let out = lowering.loops.last().map(|within| within.exit).ok_or("a loop went missing")?;
+            let there = lowering.temporary(Type::Bool);
+            let (name, args) =
+                ("dict.contains".to_owned(), vec![Operand::Local(second), Operand::Local(each)]);
+            lowering.emit(InstKind::Builtin { dest: Some(there), name, args, changes: false }, span);
+            // A key of the first missing from the second: they differ, and nothing more is read.
+            let (found, missing) = (lowering.new_block(), lowering.new_block());
+            lowering.finish(Terminator::Branch {
+                cond: Operand::Local(there),
+                then: found,
+                otherwise: missing,
+            });
+            lowering.current = missing;
+            lowering.emit(InstKind::Copy { dest: same, value: Operand::Bool(false) }, span);
+            lowering.finish(Terminator::Jump(out));
+            lowering.current = found;
+            let (mine, theirs) = (lowering.temporary(value.clone()), lowering.temporary(value.clone()));
+            let index = Operand::Local(each);
+            lowering.emit(
+                InstKind::GetIndex { dest: mine, object: Operand::Local(first), index: index.clone() },
+                span,
+            );
+            lowering.emit(InstKind::GetIndex { dest: theirs, object: Operand::Local(second), index }, span);
+            lowering.and_equal(same, (Operand::Local(mine), Operand::Local(theirs)), out, span)
+        })?;
+        self.finish(Terminator::Jump(done));
+        self.current = done;
+        Ok(same)
     }
 
     /// Makes both sides of `==` one type: a value and an optional compare as optionals.

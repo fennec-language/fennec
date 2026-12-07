@@ -71,10 +71,10 @@ extend Parser:
                     while self.eat_punct("."):
                         dotted += "." + self.name("a name")?
                     args, fields = self.pattern_args()?
-                    return .Variant(dotted, False, args, fields)
+                    return .Variant(dotted, dotted=False, args=args, fields=fields)
                 if name[0] >= "A" and name[0] <= "Z":
                     args, fields = self.pattern_args()?
-                    return .Variant(name, False, args, fields)
+                    return .Variant(name, dotted=False, args=args, fields=fields)
                 return .Bind(name)
             case .Int(value):
                 return literal(.Int(value), token.span)
@@ -101,7 +101,7 @@ extend Parser:
         if text == ".":
             name = self.name("an enum case")?
             args, fields = self.pattern_args()?
-            return .Variant(name, True, args, fields)
+            return .Variant(name, dotted=True, args=args, fields=fields)
         if text == "-":
             match self.advance().tok:
                 case .Int(value):

@@ -205,24 +205,16 @@ pub struct Shared {
 /// local hold one value two ways.
 pub fn layouts_of(program: &Program) -> Result<Layouts, String> {
     // Which named types are blocks doesn't depend on how optionals are held, so a first layout
-    // with every optional as an enum says which optionals can be one word.
-    let (first, finished) = if fennec_layout::types_in_place() {
-        // Which types are blocks is decided once, from the types as written, and both layouts keep
-        // to it: only a type that contains itself is a block.
-        let written = definitions_of(program, None);
-        let boxed =
-            fennec_layout::boxed_types(&written, &declared(program), &kept_as_blocks(program, &written));
-        let first = Layouts::from_definitions_boxing(&written, &boxed);
-        let finished = Layouts::from_definitions_boxing(&definitions_of(program, Some(&first)), &boxed);
-        if let Some(problem) = first.problem().or(finished.problem()) {
-            return Err(format!("{problem}, which is a bug in the compiler"));
-        }
-        (first, finished)
-    } else {
-        let first = laid_out(program, None);
-        let finished = laid_out(program, Some(&first));
-        (first, finished)
-    };
+    // with every optional as an enum says which optionals can be one word. Which types are blocks
+    // is decided once, from the types as written, and both layouts keep to it: only a type that
+    // contains itself is a block.
+    let written = definitions_of(program, None);
+    let boxed = fennec_layout::boxed_types(&written, &declared(program), &kept_as_blocks(program, &written));
+    let first = Layouts::from_definitions_boxing(&written, &boxed);
+    let finished = Layouts::from_definitions_boxing(&definitions_of(program, Some(&first)), &boxed);
+    if let Some(problem) = first.problem().or(finished.problem()) {
+        return Err(format!("{problem}, which is a bug in the compiler"));
+    }
     agreed(program, &first, &finished)?;
     Ok(finished)
 }
@@ -451,10 +443,6 @@ pub fn wrap_main(program: &mut Program, span: fennec_syntax::Span) {
     });
 }
 
-fn laid_out(program: &Program, blocks: Option<&Layouts>) -> Layouts {
-    Layouts::from_definitions(&definitions_of(program, blocks))
-}
-
 /// Every type a program defines and uses, by name, as the layouts take them: `blocks` says which
 /// optionals are one word, and with none every optional is an enum.
 fn definitions_of(program: &Program, blocks: Option<&Layouts>) -> Vec<(String, Written)> {
@@ -590,21 +578,13 @@ mod tests {
 
     /// An error and a struct holding a `str?`: the first layout held the `str?` as an enum, so it
     /// laid each out in place, and the finished one held it as one word and laid each out as a
-    /// block. Both layouts now hold them the same way.
+    /// block. Both layouts now hold them the same way, so they're laid out and agree.
     #[test]
     fn an_error_and_a_struct_holding_an_optional_string_are_laid_out_once() -> Result<(), String> {
         let mut module = fennec_syntax::parse(OPTIONAL_TEXTS).map_err(|err| format!("{err:?}"))?;
         let checked = fennec_check::check_and_resolve(&mut module).map_err(|err| format!("{err:?}"))?;
         let program = fennec_ir::lower(&module, &checked);
-        let first = super::laid_out(&program, None);
-        let finished = super::laid_out(&program, Some(&first));
-        for name in ["Inner", "Lost", "Holder"] {
-            let boxed = |layouts: &Layouts| {
-                layouts.id(name).and_then(|id| layouts.get(id)).map(|layout| layout.boxed)
-            };
-            assert_eq!(boxed(&first), boxed(&finished), "{name}");
-        }
-        super::agreed(&program, &first, &finished)
+        super::layouts_of(&program).map(|_| ())
     }
 
     /// Fable's ten shapes of types that hold themselves, and which are blocks: only a type that
@@ -612,9 +592,6 @@ mod tests {
     /// dict or an optional of a block breaks a cycle; an array of optionals or a union doesn't.
     #[test]
     fn only_a_type_that_contains_itself_is_a_block() -> Result<(), String> {
-        if !fennec_layout::types_in_place() {
-            return Ok(());
-        }
         let mut module = fennec_syntax::parse(SHAPES).map_err(|err| format!("{err:?}"))?;
         let checked = fennec_check::check_and_resolve(&mut module).map_err(|err| format!("{err:?}"))?;
         let program = fennec_ir::lower(&module, &checked);

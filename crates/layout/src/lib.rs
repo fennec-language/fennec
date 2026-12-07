@@ -18,7 +18,7 @@ mod named;
 
 pub use layouts::{
     Case, Field, Layout, Layouts, WORD, Written, WrittenField, boxed_types, closure_definition,
-    generator_definition, types_in_place,
+    generator_definition,
 };
 pub use named::{Asked, Named, NamedWord};
 

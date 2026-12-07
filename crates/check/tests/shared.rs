@@ -422,7 +422,7 @@ fn refused_in_a_lock(program: &str) -> Vec<String> {
 
 /// Each way a function value from around a nested function can reach it, or the nested function
 /// reach a lock, that following the value precisely could miss: called inside a lock, each waits,
-/// so each is refused, as the checker lane's review of #2109 found they weren't.
+/// so each is refused, as a review of #2109 found they weren't.
 #[test]
 fn a_nested_function_is_refused_however_a_captured_value_reaches_it() {
     // A `mut` local given an arrow function after another value: at run time it holds `work`.
@@ -501,7 +501,7 @@ fn a_nested_function_is_refused_however_a_captured_value_reaches_it() {
     );
 }
 
-/// The second pass of the checker lane's review of #2109: a parameter that holds function values
+/// The second pass of the review of #2109: a parameter that holds function values
 /// without being one, a nested function calling a captured parameter reached through an arrow
 /// function called inside a lock, and a name declared again after a block gave it an arrow.
 #[test]
@@ -583,7 +583,7 @@ fn an_optional_function_parameter_is_followed_once_narrowed() {
     assert_eq!(locking(&guarded(captured, "None")), empty);
 }
 
-/// The checker lane's review of #2139: a function parameter read any way but a call, an argument
+/// The review of #2139: a function parameter read any way but a call, an argument
 /// for a function parameter, or an `is None` test counts as called right there. Unwrapped into
 /// another name, kept in a list, returned or handed to an interface's method, what each caller
 /// passes is judged where it's passed: one that waits is refused inside a lock, and one that
@@ -1151,7 +1151,7 @@ fn an_interface_method_inside_a_lock_counts_if_any_type_s_waits() {
 }
 
 /// A type's function called on a type parameter, as `T.made(clock)`, could be any type's of that
-/// name too, inside the lock or in a function called inside one, as the checker lane's review of
+/// name too, inside the lock or in a function called inside one, as the review of
 /// #2167 found it wasn't.
 #[test]
 fn a_type_parameter_s_function_inside_a_lock_counts_if_any_type_s_waits() {

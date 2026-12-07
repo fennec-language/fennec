@@ -1545,7 +1545,7 @@ static ANSWERS_ROOM: std::sync::Mutex<()> = std::sync::Mutex::new(());
 /// Small answers fill the room exactly, then two big ones park: each ends as many small ones as
 /// its own size, four, and once all have parked the answers held are within the room. Before, each
 /// big one ended one small one, and the answers held passed the room by three small ones for each
-/// (reviewer round 3, 2026-12-04).
+/// (found 2026-12-04).
 #[test]
 fn answers_of_mixed_sizes_past_their_room_end_writes_until_they_cover_it() {
     const SMALL: usize = 16 << 20;
@@ -1788,7 +1788,7 @@ fn a_writer_ended_to_make_room_ends_its_connection_and_its_round_reads_the_end()
 
 /// A writer waiting on its client that finds no file for a copy of its socket is ended, as one
 /// is that running out of files ends, and its round reads the end. It looked again every moment
-/// for as long as its write had, here 30 seconds (reviewer round 3, 2026-12-04).
+/// for as long as its write had, here 30 seconds (found 2026-12-04).
 #[test]
 fn a_writer_with_no_file_for_a_copy_is_ended_not_tried_again() {
     use std::io::Read as _;

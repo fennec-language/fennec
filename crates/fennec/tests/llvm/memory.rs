@@ -257,7 +257,7 @@ fn a_failing_main_leaves_nothing_for_the_heap_audit() -> std::io::Result<()> {
 
 /// A call that fails lets go of what was made for it. A block made for one call, which no local
 /// holds, was let go of only once the call's result was read, so a call that failed and left the
-/// function left the block for good. The runtime lane's sweep found these two with an audited
+/// function left the block for good. A sweep of the runtime found these two with an audited
 /// build: `text[i]` past the end of a short string, which left the block made for the text, and
 /// `max` with `key=` of an empty list, which left the list of keys. Each stops a task whose
 /// launcher carries on, and the program ends with nothing left.

@@ -284,7 +284,7 @@ fn a_case_with_ref_changes_the_field_it_names() {
 /// a part given a whole new value, parts named out of their fields' order or left out, a `ref`
 /// name a parameter the place reads has too, a guard reading a `ref` name, and a body that changes
 /// an index of the place. The compiled program put several of these back wrong, or stopped
-/// building, until the checker lane's fix; these are its programs, and what it prints now
+/// building, until the checker's fix; these are its programs, and what it prints now
 /// (`llvm::refs::a_ref_case_is_put_back_where_it_matched_however_it_s_written`).
 #[test]
 fn a_ref_case_is_put_back_where_it_matched_however_it_s_written() {
@@ -368,7 +368,7 @@ fn a_ref_case_is_put_back_where_it_matched_however_it_s_written() {
 
 /// A `ref` case is put back with its own names, past names inside its body that a `ref` name has
 /// too, a loop's, a nested function's parameter or a `with`'s, and from an `except` block. This is
-/// the checker lane's program, and what the compiled program prints with its fix.
+/// the program the checker's fix came with, and what the compiled program prints with its fix.
 #[test]
 fn a_ref_case_is_put_back_past_names_inside_it() {
     prints(
@@ -433,7 +433,7 @@ fn a_ref_case_is_put_back_past_names_inside_it() {
 }
 
 /// A failure leaving a `ref` case from a `?` in a `while` condition or after `and` puts it back
-/// with its own names, not a loop's or an inner case's. This is the checker lane's program, and
+/// with its own names, not a loop's or an inner case's. This is the program the checker's fix came with, and
 /// what the compiled program prints with its fix.
 #[test]
 fn a_ref_case_left_by_a_failure_is_put_back_with_its_own_names() {

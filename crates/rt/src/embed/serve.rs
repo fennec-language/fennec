@@ -406,7 +406,7 @@ impl Conn {
     /// 500 `serve` answers a failed request with, saying only that the server couldn't answer it,
     /// and that the connection closes, as it then does. `docs/language.md` says a crash is
     /// answered so: before, the client got no answer at all, which a client or a proxy takes for
-    /// a broken connection, and may send again (reviewer round 3, 2026-12-04). It has a second to
+    /// a broken connection, and may send again (found 2026-12-04). It has a second to
     /// go, as the connection's linger does: its client may not be reading.
     fn answer_a_crash(&self) {
         let owed = self.owed.swap(0, Ordering::Relaxed);
@@ -746,7 +746,7 @@ impl Conn {
         let mut sink = [0_u8; READ_BYTES];
         loop {
             // Its time's looked at every turn, as `net.rs`'s linger does: looked at only when a
-            // read would block, a client whose bytes kept coming kept it reading (reviewer round 3,
+            // read would block, a client whose bytes kept coming kept it reading (found
             // 2026-12-04).
             if until.deadline.is_some_and(|deadline| deadline <= Instant::now()) {
                 return;
@@ -885,7 +885,7 @@ impl Conn {
         if self.ended_idle() {
             // Ended both ways, so the round reads the end, as for a read ended so. A write that
             // isn't its round's failed, and its round went on reading, with the room it was ended
-            // for counted as made (reviewer round 3, 2026-12-04).
+            // for counted as made (found 2026-12-04).
             self.end();
             return Err(Failure::Closed);
         }
@@ -927,7 +927,7 @@ impl Conn {
         }
         // A task told to stop before it came here is cut short here, as at every other park: the
         // stop's wake has come and gone, so parked, it waited for its client, and its block with
-        // it, for as long as the client stayed silent (reviewer round 3, 2026-12-04). A round is
+        // it, for as long as the client stayed silent (found 2026-12-04). A round is
         // never stopped this way, and a cleanup in its grace isn't either.
         if cut_short() {
             return Err(Failure::Cancelled);
@@ -993,7 +993,7 @@ impl Conn {
         let Some(copied) = copied else {
             // A wait on its client with no file for a copy is ended, as running out of files ends
             // one. Looking again every moment, as a wait does whose poll can't take it, a write
-            // with no time limit did so for good (reviewer round 3, 2026-12-04).
+            // with no time limit did so for good (found 2026-12-04).
             if PARKS_IDLE.get().is_some() {
                 ENDED_ON_A_COPY.set(true);
                 return Waited::Ready;
@@ -1118,7 +1118,7 @@ static OPEN: AtomicUsize = AtomicUsize::new(0);
 
 /// How many copies of served connections' sockets waits hold now (`Conn::park_on_its_copy`): each
 /// is a file, as a connection is, so the room for files counts them with `OPEN`. Uncounted, writer
-/// tasks whose clients didn't read took the files kept for handlers (reviewer round 3, 2026-12-04).
+/// tasks whose clients didn't read took the files kept for handlers (found 2026-12-04).
 static COPIES_HELD: AtomicUsize = AtomicUsize::new(0);
 
 /// How many served connections are open now from each address, in every server, counted by
@@ -2155,7 +2155,7 @@ impl Io {
     /// hold past `MOST_ANSWERS_HELD`: each write fails as closed, and its answer's let go of. Gives
     /// what's still over, for other workers' writes to cover. It ended one write for each that
     /// went over, whatever their sizes: big answers parking each ended a small one, and the answers
-    /// held passed the bound many times over (reviewer round 3, 2026-12-04).
+    /// held passed the bound many times over (found 2026-12-04).
     fn end_writers(&mut self, but: usize, mut over: usize) -> usize {
         let mut writers: Vec<(u64, usize, usize)> = self
             .waiting
@@ -2980,7 +2980,7 @@ fn off_thread_on<R: Send + 'static>(
         }
         // Woken before the work's done, by a stop: the work runs to its end, and this waits for its
         // wake, parked again on the same token. It looped through yields before, a stopped task
-        // spending its worker's time for as long as the work took (reviewer round 3, 2026-12-04).
+        // spending its worker's time for as long as the work took (found 2026-12-04).
         // A round cancelled can't park again, so it yields until the work's done.
         if fennec_parked::is_cancelled() {
             let _ = yield_task_always();

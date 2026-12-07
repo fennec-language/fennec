@@ -205,7 +205,7 @@ const PIECES: [Piece; 20] = [
     // Lines put in above what follows, or taken out.
     Piece { variants: &["", "# A note above what follows.\n\n# And another.\n", "\n\n"] },
     // What a callee says of what it's handed changes while its callers stay as written: whether
-    // it keeps what it's handed, and whether it changes it. The LLVM lane keeps each caller's
+    // it keeps what it's handed, and whether it changes it. The code generator keeps each caller's
     // analysis across builds with what it asked of its callees.
     Piece {
         variants: &[

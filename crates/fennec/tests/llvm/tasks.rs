@@ -1111,7 +1111,7 @@ fn a_program_that_launches_is_refused_without_the_threads_runtime() -> std::io::
 /// A server takes each connection on the runtime's threads. A `fennec` with no threads runtime
 /// beside it refuses a program that serves when it's built, saying how to build that runtime, rather
 /// than quietly taking one connection at a time, which one slow client would hold up over and over.
-/// `FENNEC_THREADS_RUNTIME=0` asks for that, and builds.
+/// `FENNEC_THREADS_RUNTIME=0` is refused too: a server has one serving loop, on that runtime.
 #[test]
 fn a_program_that_serves_is_refused_without_the_threads_runtime() -> std::io::Result<()> {
     if !ready() || !crate::executables::runtime_beside_fennec() {
@@ -1151,10 +1151,13 @@ fn a_program_that_serves_is_refused_without_the_threads_runtime() -> std::io::Re
     let said = String::from_utf8_lossy(&refused.stderr);
     assert!(!refused.status.success(), "{said}");
     assert!(said.contains("a server takes each connection on the runtime's threads"), "{said}");
-    assert!(said.contains("FENNEC_THREADS_RUNTIME=0"), "{said}");
+    assert!(said.contains("libfennec_runtime_threads.a"), "{said}");
     assert!(!dir.join("serving").exists(), "nothing's built");
-    let one_at_a_time = build(Some("0"))?;
-    assert!(one_at_a_time.status.success(), "{}", String::from_utf8_lossy(&one_at_a_time.stderr));
+    let plain = build(Some("0"))?;
+    let said = String::from_utf8_lossy(&plain.stderr);
+    assert!(!plain.status.success(), "{said}");
+    assert!(said.contains("FENNEC_THREADS_RUNTIME=0 asks for the runtime without them"), "{said}");
+    assert!(!dir.join("serving").exists(), "nothing's built");
     std::fs::remove_dir_all(&dir)
 }
 

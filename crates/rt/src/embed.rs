@@ -32,20 +32,6 @@ pub mod lists;
 #[cfg(any(test, feature = "threads"))]
 pub(crate) mod live;
 
-/// Without threads, a runtime counts nothing for `FENNEC_LIVE_REPORT`: its one line is whether a
-/// server has taken a stop the program was asked for (see `live` in the threads build).
-#[cfg(not(any(test, feature = "threads")))]
-pub(crate) mod live {
-    /// A server has taken a stop the program was asked for, and is draining: written to the report,
-    /// if it's asked for, as `stopping 1`, once.
-    pub(crate) fn stop_taken() {
-        let Some(path) = std::env::var_os("FENNEC_LIVE_REPORT").map(std::path::PathBuf::from) else { return };
-        let writing = path.with_extension("writing");
-        if std::fs::write(&writing, "stopping 1\n").is_ok() {
-            let _ = std::fs::rename(&writing, &path);
-        }
-    }
-}
 pub mod conn_calls;
 pub mod notes;
 pub mod numbers;
@@ -58,8 +44,7 @@ pub mod report;
 #[cfg(any(test, feature = "threads"))]
 pub mod serve;
 
-/// Without the `threads` feature, a program has no tasks, so a server takes its connections one
-/// at a time, as looping over it does.
+/// Without the `threads` feature, a program has no tasks, so it can neither launch one nor serve.
 #[cfg(not(any(test, feature = "threads")))]
 pub mod serve {
     use std::time::Duration;
@@ -85,45 +70,12 @@ pub mod serve {
         static FAILED_WITH: std::cell::Cell<i64> = const { std::cell::Cell::new(0) };
     }
 
-    /// Each round in turn: 1 is a crash, ending only itself; 2 a failure, passing up out of the
-    /// loop; 3 a `break`.
-    /// A server told to `stop_on` signals takes no more once one comes: the connection being
-    /// served finishes, and the loop ends.
-    pub extern "C" fn net_serve(server: i64, body: ConnBody, env: i64) -> i64 {
-        super::write_kept_output();
-        let draining = crate::stdlib::net::drain_on_stop(server);
-        let stopped = || draining.is_some() && crate::signals::stopping();
-        let mut how = 0;
-        while !stopped() {
-            let Ok(conn) = crate::stdlib::net::accepted(server) else { break };
-            // What woke the `accept` may be the stop's own connection.
-            if stopped() {
-                crate::stdlib::net::closed(conn);
-                break;
-            }
-            if !crate::stdlib::net::shook_hands(conn) {
-                crate::stdlib::net::closed(conn);
-                continue;
-            }
-            crate::stdlib::net::serving(Some(conn));
-            let round = body(env, conn, 0);
-            crate::stdlib::net::serving(None);
-            super::write_kept_output();
-            crate::stdlib::net::closed(conn);
-            match round {
-                0 => {}
-                2 => {
-                    how = 2;
-                    break;
-                }
-                3 => break,
-                _ => super::report_failure(super::Crashed::Serving),
-            }
-        }
-        if let Some(listening) = draining {
-            crate::signals::forget(listening);
-        }
-        how
+    /// A server needs a program built with threads, which `fennec build` refuses to build it
+    /// without: it has one serving loop, on the runtime with threads. A second one here took the
+    /// connections one at a time, and behaved otherwise, as a crashed round got no 500.
+    pub extern "C" fn net_serve(_server: i64, _body: ConnBody, _env: i64) -> i64 {
+        super::fail_with(Diagnostic::new("a server needs a program built with threads", Span::default()));
+        0
     }
 
     /// Without tasks, nothing makes way.
@@ -1037,10 +989,10 @@ fn clear_failure() {
 }
 
 /// A task that crashed without ending the program, for its report to say which (#3001).
+#[cfg(any(test, feature = "threads"))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::embed) enum Crashed {
     /// One `launch` started, at this place in the source.
-    #[cfg(any(test, feature = "threads"))]
     Launched(Span),
     /// One a server started to serve a connection.
     Serving,
@@ -1050,6 +1002,7 @@ pub(in crate::embed) enum Crashed {
 /// which ends only that task: a server's for a connection, or one `launch` started. Its first line
 /// says a task crashed, and its last which, as a failure that ends the program reads the same
 /// otherwise, and the program goes on.
+#[cfg(any(test, feature = "threads"))]
 fn report_failure(crashed: Crashed) {
     let failure = with(|state| state.failure.take());
     set_failed(0);

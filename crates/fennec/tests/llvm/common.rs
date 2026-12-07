@@ -439,24 +439,6 @@ pub(crate) fn serving(report: &Path, at_least: usize) {
     }
 }
 
-/// Waits until the live count at `report` says `stopping 1`: the server has taken the stop and is
-/// draining, on either runtime. Fails if it never does.
-#[cfg(unix)]
-pub(crate) fn stopping(report: &Path) {
-    let started = std::time::Instant::now();
-    loop {
-        let counts = std::fs::read_to_string(report).unwrap_or_default();
-        if counts.lines().any(|line| line == "stopping 1") {
-            return;
-        }
-        assert!(
-            started.elapsed() < crate::executables::WALL_DEADLINE,
-            "the server never said it was stopping:\n{counts}"
-        );
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
-}
-
 /// The peak `with_peak_memory` read, which only Windows, with no `/usr/bin/time`, goes without.
 /// Anywhere else a peak that wasn't read fails, so a memory limit is never passed unchecked.
 pub(super) fn measured(peak: Option<u64>) -> Option<u64> {

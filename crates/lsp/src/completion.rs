@@ -17,7 +17,7 @@ use std::path::Path;
 
 use fennec_check::Type;
 use fennec_kit::{Entry, Overlay};
-use fennec_syntax::{FnDef, Item, Module, Sources, Span, TypeDef};
+use fennec_syntax::{FnDef, Generic, Item, Module, Sources, Span, TypeDef};
 
 use crate::declaration::doc_comment;
 use crate::definition::around;
@@ -355,13 +355,15 @@ impl<'a> Known<'a> {
         })
     }
 
-    /// The methods declared on `owner`, in its own declaration or an `extend`.
+    /// The methods declared on `owner`, in its own declaration or an `extend`, or an interface's,
+    /// which each of its values has.
     pub(crate) fn methods(&self, owner: &str) -> Vec<(&'a FnDef, Written)> {
         let mut found = Vec::new();
         for (item, written) in self.items() {
             let methods = match item {
                 Item::Struct(def) | Item::Enum(def) | Item::Error(def) if def.name == owner => &def.methods,
                 Item::Extend(extension) if extension.name == owner => &extension.methods,
+                Item::Interface(interface) if interface.name == owner => &interface.methods,
                 _ => continue,
             };
             found.extend(methods.iter().map(|method| (method, written)));
@@ -486,10 +488,54 @@ pub(crate) fn owner(ty: &Type) -> Option<&str> {
     })
 }
 
+/// The interfaces that bound the type parameter `param` in the function with key `function`
+/// (a top-level function's name, or a method's as `Type.method`), whose methods each of its
+/// values has: what's written after `T:`, or, for a parameter typed by an interface, as
+/// `shape: Shape`, which the checker gives a type parameter of its own, that interface.
+pub(crate) fn bounds(module: &Module, function: &str, param: &str) -> Vec<String> {
+    if let Some((interface, _)) = param.split_once(fennec_syntax::visit::HIDDEN) {
+        return vec![interface.to_owned()];
+    }
+    let bounded = in_scope(module, function).into_iter().filter(|generic| generic.name == param);
+    bounded.flat_map(|generic| &generic.bounds).map(|bound| bound.name.clone()).collect()
+}
+
+/// The type parameters the function with key `function` can name: its own, and its type's or
+/// its `extend`'s.
+fn in_scope<'a>(module: &'a Module, function: &str) -> Vec<&'a Generic> {
+    let (owner, name) =
+        function.split_once('.').map_or((None, function), |(owner, name)| (Some(owner), name));
+    let mut found = Vec::new();
+    for item in &module.items {
+        let (outer, methods): (&[Generic], &[FnDef]) = match item {
+            Item::Function(def) if owner.is_none() && def.name == name => {
+                found.extend(&def.generics);
+                continue;
+            }
+            Item::Struct(def) | Item::Enum(def) | Item::Error(def) if owner == Some(def.name.as_str()) => {
+                (&def.generics, &def.methods)
+            }
+            Item::Extend(extension) if owner == Some(extension.name.as_str()) => {
+                (&extension.generics, &extension.methods)
+            }
+            Item::Interface(interface) if owner == Some(interface.name.as_str()) => (&[], &interface.methods),
+            _ => continue,
+        };
+        if let Some(method) = methods.iter().find(|method| method.name == name) {
+            found.extend(outer);
+            found.extend(&method.generics);
+        }
+    }
+    found
+}
+
 /// What the object that ends at a place is.
 pub(crate) enum Object<'a> {
     /// A value of this type.
     Value(Type),
+    /// A value of a type parameter, as `shape` is in `def total[T: Shape](shape: T)` and in
+    /// `def total(shape: Shape)`: it has the methods of each interface named, which bound it.
+    Bounded(Vec<String>),
     /// The type with this name itself, as in `Type.`.
     Type(&'a str),
     /// A standard library module, as in `json.`, which the file imports.
@@ -518,6 +564,9 @@ pub(crate) fn object<'a>(known: &Known<'a>, at: u32) -> Option<Object<'a>> {
             .ok()
             .and_then(|checked| checked.types.body(&function)?.expr(object).cloned()),
     };
+    if let Some(Type::Param(param)) = &ty {
+        return Some(Object::Bounded(bounds(known.module, &function, param)));
+    }
     Some(ty.map_or(Object::Unknown, Object::Value))
 }
 
@@ -538,6 +587,11 @@ fn members(offered: &mut Offered, known: &Known<'_>, at: u32) {
             }
             for name in fennec_check::engine_methods(&ty) {
                 offered.add(name, METHOD, Some("built-in".to_owned()), None);
+            }
+        }
+        Some(Object::Bounded(interfaces)) => {
+            for interface in &interfaces {
+                value_members(offered, known, interface);
             }
         }
         // Without types, every member of the program's own types might be meant.

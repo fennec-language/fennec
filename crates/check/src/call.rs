@@ -1683,12 +1683,14 @@ impl FnCx<'_> {
     }
 
     /// What an array of `item` starts out holding: 0, 0.0, False, "", None, an array of zeros,
-    /// or a struct made with all its defaults. It takes the span of the array's type, which is
-    /// never checked as an expression, so its type has a place of its own.
+    /// or a struct made with all its defaults. A sized number's is 0, or 0.0 for an `f32`, which
+    /// fits where its type goes. It takes the span of the array's type, which is never checked as
+    /// an expression, so its type has a place of its own.
     fn zero_of(&mut self, item: &Type, written: &Expr, at: Span) -> Option<Expr> {
         let kind = match item {
             Type::Int => ExprKind::Int(0),
-            Type::Float => ExprKind::Float(0.0),
+            Type::Sized(num) if !num.is_float() => ExprKind::Int(0),
+            Type::Float | Type::Sized(_) => ExprKind::Float(0.0),
             Type::Bool => ExprKind::Bool(false),
             Type::Str => ExprKind::Str(String::new()),
             Type::Optional(_) => ExprKind::None,

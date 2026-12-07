@@ -13,7 +13,7 @@ name: CI
 on:
   push:
     branches: [main]
-  # `staging.yml` runs this on the commit it may move main to, and `ci-macos.yml` for macOS alone.
+  # `ci-macos.yml` runs this for macOS alone.
   workflow_call:
     inputs:
       platforms:
@@ -40,8 +40,7 @@ permissions:
 # A newer push to the same pull request cancels its older run. A run on main is never cancelled
 # once it starts: pushes to main share a group, which keeps one running and only the newest
 # waiting, and a waiting run a newer push replaces never started, as the newer one covers every
-# commit before it. Anything else, like a scheduled run, a merge group or a run for
-# `staging.yml`, gets a group of its own, since sharing one would drop some that are needed.
+# commit before it. Anything else, like a scheduled run or a merge group, gets a group of its own, since sharing one would drop some that are needed.
 # Called by `ci-macos.yml`, `github.workflow` is that one's name, so its runs on main have a group
 # apart from these, and never wait on them. A run by hand on a branch other than main is cancelled
 # by a newer one on that branch for the same platforms, as a pull request's is, so an older
@@ -176,8 +175,8 @@ jobs:
     name: Test (${{ matrix.os }}, ${{ matrix.part == 'llvm' && 'llvm::' || matrix.part }})
     needs: changes
     if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.covered != 'true'
-    # The platforms the run has (see `changes`): macOS only through `ci-macos.yml`, a run by hand or
-    # `staging.yml`. GitHub's macOS runners are short, and a job can wait an hour for one. A pull
+    # The platforms the run has (see `changes`): macOS only through `ci-macos.yml` or a run by hand.
+    # GitHub's macOS runners are short, and a job can wait an hour for one. A pull
     # request leaves out the Arm Mac, whose whole suite each one's `gate.sh` ran before it opened,
     # and keeps the Intel Mac, which no gate runs.
     strategy:
@@ -453,7 +452,7 @@ jobs:
   # pass can hide what only x86-64 does, like having two return registers, not eight, and macOS
   # has its own way of calling on each. Every program in the repository has to build as native code
   # here, and every LLVM test, the examples' output among them, has to pass. It runs where the
-  # other Mac does (see `changes`): through `ci-macos.yml`, by hand, or for `staging.yml`.
+  # other Mac does (see `changes`): through `ci-macos.yml`, or by hand.
   #
   # The LLVM tests run in three parts, by the first letter of their names: "a", "b" to "p", and
   # the rest. On 2026-11-17 they took 21 to 29 minutes in one job, 33% apart on the same commit,
@@ -804,8 +803,6 @@ jobs:
         run: .github/scripts/test-oracle-programs.sh
       - name: A canary passes only when its step went red and kept what it found
         run: .github/scripts/test-canary.sh
-      - name: The landing hook and helper, on a throwaway repository
-        run: .github/scripts/test-landing.sh
       - name: Opening a pull request, on a throwaway repository
         run: .github/scripts/test-open-pr.sh
       - name: Giving up on a command that won't stop, as the gate must when Rosetta is wedged

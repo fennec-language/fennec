@@ -44,7 +44,7 @@ steps by hand in one command: a failed merge or gate goes unnoticed that way, an
 - **A branch pushed only for a CI run**, such as one to dispatch a workflow from before it's on
   `main`, is deleted as soon as the run finishes: `git push origin --delete <branch>`.
 - **Every Monday**, `sweep-branches.yml` deletes the branches on GitHub with no open pull request
-  and no commit in seven days. It never touches `main`, `staging`, `bench-history`, Dependabot's
+  and no commit in seven days. It never touches `main`, `bench-history`, Dependabot's
   branches or the merge queue's. Its summary lists each branch it deleted with its last commit, so
   one taken by mistake can be pushed again. The morning's `nightly-report.sh` warns when there are
   more than 25 branches.

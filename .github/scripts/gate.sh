@@ -432,8 +432,8 @@ oracle_agrees() {
 # - The Rust docs build as CI's lint job builds them, with any warning an error: a public item's
 #   doc that links to a private one fails there.
 # - The workflows pass actionlint and zizmor, where they're installed.
-# - The landing scripts' own tests pass on their throwaway repositories, with no git settings but
-#   git's own, as on CI's runners.
+# - The gate's and sweeps' scripts pass their own tests on throwaway repositories, with no git
+#   settings but git's own, as on CI's runners.
 quick() {
   local failed=0 program said="$logs/quick.txt"
   if ! .github/scripts/fmt-check-all.sh ./target/debug/fennec; then
@@ -481,7 +481,7 @@ quick() {
   # With no git settings but git's own, as CI's runners have: this Mac's git names a new
   # repository's first branch `main`, which hid two tests that needed it, and CI found them.
   local script
-  for script in test-fetch test-open-pr test-landing test-sweep-worktrees test-flakes test-nightly-report test-mutants test-gate-lock test-runtimes-current; do
+  for script in test-fetch test-open-pr test-sweep-worktrees test-flakes test-nightly-report test-mutants test-gate-lock test-runtimes-current; do
     if ! GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null ".github/scripts/$script.sh" > "$said" 2>&1; then
       cat "$said"
       echo "$script" >> "$names"

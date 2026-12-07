@@ -76,7 +76,6 @@ A switch is for something permanent: an option a user or CI sets, or the way `fe
 - `FENNEC_CACHE_AUDIT`: `1` has a dev build write each unit it uses again from the last build anyway, and fail if it doesn't come out as it was kept: its text, what it shares, every kind it asks the layouts for, in order, and every read it makes of the whole program. For a test to check that a unit is only used again when it would come out the same.
 - `FENNEC_LIVE_REPORT`: a program writes the runtime's live counts to this file as it ends.
 - `FENNEC_HASH_SEED`: a fixed seed for dict hashing, so a run's order repeats. `fennec test` sets it, and a recorded or replayed run has seed 0. It fixes only the fast hash: a dict whose keys collide under it hashes them with a key that is random in every run.
-- `FENNEC_GATE_LOCK`: the lock file the pre-push hook takes, so the landing script's test can use its own.
 - `FENNEC_DOCKER_CONTEXT`: the Docker context the gate's Linux check runs in, in place of `colima-fennec`, Fennec's own VM. See [landing.md](landing.md).
 - `FENNEC_LINUX_CHECK_HELD`: set by the gate's Linux check for itself, run again under its lock: the lock's file descriptor.
 - `FENNEC_PARKED_STOP`: a parked-code test runs itself again with this set, to crash on purpose.

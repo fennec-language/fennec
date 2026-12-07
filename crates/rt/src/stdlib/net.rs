@@ -490,13 +490,14 @@ impl Fake {
                 }
                 failed.map_or_else(|| Ok(Value::Bytes(Rc::from(body))), Err)
             }
-            ("Connection", "read_line", []) => or_timed_out(self.read_line(handle, false, span), timeout)?,
-            ("Connection", "read_line.crlf", [Value::Bool(crlf)]) => {
-                or_timed_out(self.read_line(handle, *crlf, span), timeout)?
+            ("Connection", _, given) if let Some(options) = line_options(&method, given, span) => {
+                let (crlf, most) = options?;
+                or_timed_out(self.read_line(handle, crlf, most, span), timeout)?
             }
             ("Connection", "_read_head", given) if let Some(limits) = head::Limits::of(given) => {
                 head::read(limits, |_most| {
-                    let line = or_timed_out(self.read_line(handle, true, span), timeout)?;
+                    let line =
+                        or_timed_out(self.read_line(handle, true, Some(MOST_LINE_BYTES), span), timeout)?;
                     Ok(line.map(|line| match line {
                         Value::Str(text) => Some(text.to_string()),
                         _ => None,
@@ -742,21 +743,25 @@ impl Fake {
         ))
     }
 
-    /// A line from a test's connection, refused as a real one is: too long, or a bare `\n` with `crlf`.
+    /// A line from a test's connection, refused as a real one is: longer than `most`, which is by
+    /// default less for a connection a server accepted, or a bare `\n` with `crlf`.
     fn read_line(
         &mut self,
         handle: i64,
         crlf: bool,
+        most: Option<usize>,
         span: Span,
     ) -> Result<Result<Value, Failure>, Diagnostic> {
+        let served = self.labels.contains_key(&handle);
+        let most = most.unwrap_or(if served { SERVED_LINE_BYTES } else { MOST_LINE_BYTES });
         if let Some(stream) = self.streams.get(&handle)
-            && stream.inbox.len() > MOST_LINE_BYTES
-            && !stream.inbox.iter().take(MOST_LINE_BYTES + 1).any(|byte| *byte == b'\n')
+            && stream.inbox.len() > most
+            && !stream.inbox.iter().take(most + 1).any(|byte| *byte == b'\n')
         {
-            return Ok(Err(Failure::Other(line_too_long())));
+            return Ok(Err(Failure::Other(line_too_long(most))));
         }
         let line = self.read(handle, None, span)?;
-        Ok(line.and_then(|line| match line.as_deref().and_then(|line| line_refused(line, crlf)) {
+        Ok(line.and_then(|line| match line.as_deref().and_then(|line| line_refused(line, crlf, most)) {
             Some(why) => Err(Failure::Other(why)),
             None => Ok(line_value(line.as_deref())),
         }))
@@ -974,12 +979,13 @@ pub(crate) fn real_connection(
             body(handle, bytes_asked(*size, span)?, timeout).map(|data| Value::Bytes(Rc::from(data)))
         }
         ("read_line", []) => read_line(handle, timeout).map(|line| line_value(line.as_deref())),
-        ("read_line.crlf", [Value::Bool(crlf)]) => {
-            read_line_crlf(handle, timeout, *crlf).map(|line| line_value(line.as_deref()))
+        (_, given) if let Some(options) = line_options(method, given, span) => {
+            let (crlf, most) = options?;
+            read_line_within(handle, timeout, crlf, most).map(|line| line_value(line.as_deref()))
         }
         ("_read_head", given) if let Some(limits) = head::Limits::of(given) => {
             head::read_lines(limits, |most| {
-                let line = read_line_within(handle, timeout, true, most)?;
+                let line = read_line_within(handle, timeout, true, Some(most.min(MOST_LINE_BYTES)))?;
                 Ok(line.map(|line| String::from_utf8_lossy(trim_line(&line)).into_owned()))
             })
         }
@@ -1221,7 +1227,7 @@ pub(crate) fn timed(
     args: &[Value],
     span: Span,
 ) -> Result<(String, Vec<Value>, Option<Duration>), Diagnostic> {
-    const NAMED: [&str; 5] = ["timeout", "crlf", "tls", "port", "host"];
+    const NAMED: [&str; 6] = ["timeout", "crlf", "max_line", "tls", "port", "host"];
     // The named arguments are the parts at the name's end that name one, at most as many as there
     // are arguments, which are the last arguments in the same order. They're read from the end,
     // in place: every call on a socket comes through here, and splitting its name into a list and
@@ -1279,25 +1285,66 @@ pub(crate) fn parts_of(head: &Value, body: &Value) -> Vec<u8> {
     parts
 }
 
-/// The most bytes a line read from a connection may hold, its ending included. A line longer
-/// than this fails, rather than take as much memory as whoever's sending it likes.
+/// The most bytes a line read from a connection may hold, its ending included, unless the read
+/// says otherwise with `max_line=`. A line longer than this fails, rather than take as much memory
+/// as whoever's sending it likes.
 pub(crate) const MOST_LINE_BYTES: usize = 1 << 20;
 
-/// What a line too long to read fails with, the same words wherever it's read.
-pub(crate) fn line_too_long() -> String {
-    format!("a line was longer than {MOST_LINE_BYTES} bytes")
+/// `MOST_LINE_BYTES` for a connection a server took, which anyone who can reach the server can
+/// send to.
+pub(crate) const SERVED_LINE_BYTES: usize = 64 * 1024;
+
+/// How long a read on a connection a server took waits for something to come when it's given no
+/// `timeout=`: a client that goes quiet can't hold its connection, and what's serving it, for good.
+/// A client's connection waits as long as it takes.
+pub(crate) const SERVED_READ_WAIT: Duration = Duration::from_mins(5);
+
+/// What a line too long to read fails with, the same words wherever it's read, naming the most
+/// it could hold.
+pub(crate) fn line_too_long(most: usize) -> String {
+    format!("a line was longer than {most} bytes")
 }
 
 /// Whether a read failed on a line too long to read, as `_read_head` tells a request line too
 /// long from a header too long.
 pub(crate) fn is_line_too_long(failure: &Failure) -> bool {
-    matches!(failure, Failure::Other(why) if *why == line_too_long())
+    matches!(failure, Failure::Other(why) if why.starts_with("a line was longer than "))
 }
 
-/// Why a line read fails: it's too long, or, with `crlf`, it ended with no `\r` before its `\n`.
-pub(crate) fn line_refused(line: &[u8], crlf: bool) -> Option<String> {
-    if line.len() > MOST_LINE_BYTES {
-        return Some(line_too_long());
+/// `read_line`'s forms as `timed` leaves them: `read_line`, then `crlf` and `max_line` in the order
+/// they were written, as `read_line.max_line.crlf`. Gives `crlf=`, and `max_line=` when it was
+/// given; `None` for a method that isn't one of them.
+pub(crate) fn line_options(
+    method: &str,
+    args: &[Value],
+    span: Span,
+) -> Option<Result<(bool, Option<usize>), Diagnostic>> {
+    let named = method.strip_prefix("read_line")?;
+    if !(named.is_empty() || named.starts_with('.')) || named.matches('.').count() != args.len() {
+        return None;
+    }
+    let (mut crlf, mut most) = (false, None);
+    for (name, given) in named.split('.').skip(1).zip(args) {
+        match (name, given) {
+            ("crlf", Value::Bool(given)) => crlf = *given,
+            ("max_line", Value::Int(given)) => match usize::try_from(*given) {
+                Ok(bytes) if bytes > 0 => most = Some(bytes),
+                _ => {
+                    let why = format!("`max_line=` takes a number of bytes above 0, not {given}");
+                    return Some(Err(Diagnostic::new(why, span)));
+                }
+            },
+            _ => return None,
+        }
+    }
+    Some(Ok((crlf, most)))
+}
+
+/// Why a line read fails: it's longer than `most` bytes, or, with `crlf`, it ended with no `\r`
+/// before its `\n`.
+pub(crate) fn line_refused(line: &[u8], crlf: bool, most: usize) -> Option<String> {
+    if line.len() > most {
+        return Some(line_too_long(most));
     }
     let bare =
         line.last() == Some(&b'\n') && line.len().checked_sub(2).and_then(|at| line.get(at)) != Some(&b'\r');
@@ -1984,26 +2031,20 @@ fn read(handle: i64, count: usize, timeout: Option<Duration>) -> Result<Vec<u8>,
 }
 
 fn read_line(handle: i64, timeout: Option<Duration>) -> Result<Option<Vec<u8>>, Failure> {
-    read_line_crlf(handle, timeout, false)
+    read_line_within(handle, timeout, false, None)
 }
 
-/// `read_line`, which with `crlf` fails on a line ended by a bare `\n`. A line longer than
-/// `MOST_LINE_BYTES` fails too.
-fn read_line_crlf(handle: i64, timeout: Option<Duration>, crlf: bool) -> Result<Option<Vec<u8>>, Failure> {
-    read_line_within(handle, timeout, crlf, MOST_LINE_BYTES)
-}
-
-/// `read_line_crlf`, failing as too long once the line, with its ending, is past `most` bytes or
-/// `MOST_LINE_BYTES`, whichever is fewer: as a request's head reads each line, with what's left of
-/// its room.
+/// The next line, which with `crlf` fails when it ends with a bare `\n`, and fails as too long once
+/// it's past `most` bytes, its ending included: by default `MOST_LINE_BYTES`, or `SERVED_LINE_BYTES`
+/// on a connection a server took. A request's head reads each line with what's left of its room.
 fn read_line_within(
     handle: i64,
     timeout: Option<Duration>,
     crlf: bool,
-    most: usize,
+    most: Option<usize>,
 ) -> Result<Option<Vec<u8>>, Failure> {
-    let most = most.min(MOST_LINE_BYTES);
     let stream = stream(handle)?;
+    let most = most.unwrap_or(if stream.served { SERVED_LINE_BYTES } else { MOST_LINE_BYTES });
     let mut line = std::mem::take(&mut *stream.partial_line.lock().unwrap_or_else(PoisonError::into_inner));
     let between = line.is_empty() && !stream.read_since_write.load(Ordering::SeqCst);
     // What a read cut short by having to wait got is kept in `line`, and the next adds to it. It
@@ -2020,10 +2061,7 @@ fn read_line_within(
     if read? > 0 {
         stream.read_since_write.store(true, Ordering::SeqCst);
     }
-    if line.len() > most {
-        return Err(Failure::Other(line_too_long()));
-    }
-    if let Some(why) = line_refused(&line, crlf) {
+    if let Some(why) = line_refused(&line, crlf, most) {
         return Err(Failure::Other(why));
     }
     Ok((!line.is_empty()).then_some(line))
@@ -2302,6 +2340,12 @@ pub(crate) fn off_thread<R: Send + 'static>(work: impl FnOnce() -> R + Send + 's
     }
 }
 
+/// How long a read given `timeout` waits when nothing says by when the connection's reads have to
+/// be done: on a connection a server took, `SERVED_READ_WAIT` unless it's given one.
+fn waits_for(stream: &Stream, timeout: Option<Duration>) -> Option<Duration> {
+    timeout.or(stream.served.then_some(SERVED_READ_WAIT))
+}
+
 /// Runs `read` on a connection, plain or through TLS: parked if it has to wait in a task, and
 /// otherwise waiting at most `timeout`. A task holds the connection only while it tries, never
 /// while it waits, so another task can write to it meanwhile.
@@ -2325,7 +2369,7 @@ fn reading<T>(
             }
             Some(timeout.map_or(left, |timeout| timeout.min(left)))
         }
-        None => timeout,
+        None => waits_for(stream, timeout),
     };
     let attempt = || {
         let mut reader = stream.reader.lock().unwrap_or_else(PoisonError::into_inner);
@@ -3433,7 +3477,10 @@ pub(crate) mod tests {
 
     use std::rc::Rc;
 
-    use super::{Failure, Fake, MOST_LINE_BYTES, Made, close, receive, udp};
+    use super::{
+        Failure, Fake, MOST_LINE_BYTES, Made, SERVED_LINE_BYTES, SERVED_READ_WAIT, close, line_too_long,
+        receive, udp,
+    };
     use crate::value::Value;
 
     /// How many connect at once to a server that takes none yet.
@@ -3925,6 +3972,13 @@ pub(crate) mod tests {
         );
         let (method, args, timeout) = super::timed("read_line", &[], span).unwrap();
         assert_eq!((method.as_str(), args, timeout), ("read_line", vec![], None));
+        let most = Value::Int(1024);
+        let (method, args, timeout) =
+            super::timed("read_line.timeout.max_line", &[wait.clone(), most.clone()], span).unwrap();
+        assert_eq!(
+            (method.as_str(), args, timeout),
+            ("read_line.max_line", vec![most], Some(std::time::Duration::from_nanos(5)))
+        );
         // A name that's all named parts, a `timeout` first or alone, and named parts past the
         // arguments there are, which aren't named arguments.
         let once = |name: &str, args: &[Value]| {
@@ -4270,13 +4324,62 @@ pub(crate) mod tests {
             server
         });
         assert_eq!(
-            super::read_line_crlf(handle, wait, true).ok().flatten().as_deref(),
+            super::read_line_within(handle, wait, true, None).ok().flatten().as_deref(),
             Some(&b"good\r\n"[..])
         );
-        let bare = super::read_line_crlf(handle, wait, true);
+        let bare = super::read_line_within(handle, wait, true, None);
         assert!(matches!(&bare, Err(Failure::Other(why)) if why.contains("carriage return")), "{bare:?}");
         let long = super::read_line(handle, wait);
         assert!(matches!(&long, Err(Failure::Other(why)) if why.contains("longer than")), "{long:?}");
+        close(handle);
+        drop(writing.join());
+    }
+
+    /// A connection a server took waits `SERVED_READ_WAIT` for a read given no `timeout=` and holds
+    /// a line to `SERVED_LINE_BYTES`, where a client's waits as long as it takes; `max_line=` lets
+    /// a line be longer.
+    #[test]
+    fn a_servers_connection_waits_a_while_and_holds_a_shorter_line() {
+        use std::io::Write as _;
+        use std::time::Duration;
+        let span = Span::default();
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let mut client = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+        let (taken, _) = listener.accept().unwrap();
+        let Ok(handle) = super::keep_stream_as(taken, "client".to_owned(), None, true) else {
+            panic!("no stream")
+        };
+        let Ok(served) = super::stream(handle) else { panic!("no stream") };
+        assert_eq!(super::waits_for(&served, None), Some(SERVED_READ_WAIT));
+        let second = Duration::from_secs(1);
+        assert_eq!(super::waits_for(&served, Some(second)), Some(second));
+        let other = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+        let Ok(theirs) = super::keep_stream(other, "server".to_owned(), None) else { panic!("no stream") };
+        let Ok(kept) = super::stream(theirs) else { panic!("no stream") };
+        assert_eq!(super::waits_for(&kept, None), None);
+        close(theirs);
+        // Two lines a byte past what a server's connection holds, ending included.
+        let writing = std::thread::spawn(move || {
+            for _ in 0..2 {
+                client.write_all(&vec![b'x'; SERVED_LINE_BYTES]).unwrap();
+                client.write_all(b"\n").unwrap();
+            }
+            client
+        });
+        let wait = Some(Duration::from_secs(10));
+        let longer = [Value::Int(i64::try_from(SERVED_LINE_BYTES + 1).unwrap())];
+        let read = super::real_connection(handle, "read_line.max_line", &longer, wait, span).unwrap();
+        assert!(
+            matches!(&read, Value::Ok(line) if matches!(&**line, Value::Str(text) if text.len() == SERVED_LINE_BYTES))
+        );
+        let long = super::read_line(handle, wait);
+        assert!(
+            matches!(&long, Err(Failure::Other(why)) if *why == line_too_long(SERVED_LINE_BYTES)),
+            "{long:?}"
+        );
+        let none = super::real_connection(handle, "read_line.max_line", &[Value::Int(0)], wait, span);
+        assert!(none.is_err_and(|wrong| wrong.message.contains("`max_line=`")));
         close(handle);
         drop(writing.join());
     }

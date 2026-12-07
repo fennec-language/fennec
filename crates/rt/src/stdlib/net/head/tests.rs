@@ -114,7 +114,7 @@ fn limits_come_from_three_ints_and_a_negative_one_is_none() {
 /// std read a line at a time. Nothing after it is read. A bare `\n` still fails the head.
 #[test]
 fn a_line_too_long_to_read_is_long_first_or_too_big_by_where_it_is() {
-    let too_long = || Failure::Other(super::super::line_too_long());
+    let too_long = || Failure::Other(super::super::line_too_long(super::super::MOST_LINE_BYTES));
     let gave = |given: Vec<Result<Option<String>, Failure>>| {
         let mut given = given.into_iter();
         let mut taken = 0;

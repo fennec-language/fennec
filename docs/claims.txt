@@ -796,8 +796,8 @@ inside-lock-print-finds-megabyte | none yet
 nothing-printed-dropped-program-ends | none yet
 program-with-no-tasks-writes | none yet
 capability-isnt-value-reaches-outside | explains | read
-so-compared-or-key-compile-errors | refused | crates/check/tests/safety.rs::a_capability_isnt_compared_or_a_key
-asking-whether-one-might-be | runs | docs/claims/capability-held-compares-by-the-rest.fen
+so-compared-or-key-compile-errors | refused | crates/check/tests/safety.rs::a_value_holding_a_capability_isnt_compared_or_a_key
+asking-whether-one-might-be | runs | docs/claims/capability-might-be-none-asked.fen
 chat-server-rooms-every-connection | none yet
 rooms-made-in-main-passed | none yet
 nothing-waits-inside-lock-recent | none yet

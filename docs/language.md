@@ -1923,8 +1923,8 @@ Nothing printed is dropped: a program that ends, fails, or is asked to stop writ
 A program with no tasks writes as it prints, with nothing else to hold up. <!-- claim: program-with-no-tasks-writes -->
 
 A capability isn't a value: it's how a program reaches outside itself. <!-- claim: capability-isnt-value-reaches-outside -->
-So `==`, `!=` and `in` on one are compile errors, and so are one given where `T: Eq` goes and one as a set item or dict key. <!-- claim: so-compared-or-key-compile-errors -->
-Asking whether one that might be None is, `out is None`, is fine, and a struct or tuple holding one compares and keys by what else it holds. <!-- claim: asking-whether-one-might-be -->
+So `==`, `!=` and `in` on one, or on a struct or tuple holding one with no `def ==` of its own, are compile errors, and so are one, or what holds one, given where `T: Eq` or `T: Hashable` goes or kept as a set item or dict key. <!-- claim: so-compared-or-key-compile-errors -->
+Asking whether one that might be None is, `out is None`, is fine. <!-- claim: asking-whether-one-might-be -->
 
 ## A whole program
 

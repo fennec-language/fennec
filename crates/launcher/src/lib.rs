@@ -647,7 +647,8 @@ impl Launcher {
     /// It sends the same request the toolchain would, to the same daemon, and prints what that
     /// sends back. None when it's to be handed to the toolchain, as everything else is:
     /// - anything but `run`, `run <path> [arguments…]`, with a path not starting with `-`, and no
-    ///   `--cpu` anywhere, which the toolchain takes out wherever it is;
+    ///   `--cpu` anywhere: the toolchain reads it before the program's path and hands it to the
+    ///   program after, and a toolchain from before 2026-12-07 takes it out wherever it is;
     /// - under `CI`, with `FENNEC_NO_DAEMON` or `FENNEC_RUN_WAITS`, which the toolchain heeds;
     /// - a linked build, whose `fennec` changes as it's built again, or a release whose folder
     ///   doesn't say it speaks this launcher's `fennec_daemon::PROTOCOL`, as its version;

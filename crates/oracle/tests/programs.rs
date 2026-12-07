@@ -6107,6 +6107,49 @@ fn main_takes_env_stderr_signals_and_a_clock() {
     );
 }
 
+/// What runs side by side sleeps at once, so a `Clock` moves on by the longest of them: a
+/// `parallel` call's four rounds of 200ms each take 200ms, where one after another they take
+/// 800ms, and a task and its block by the longer of their naps. A message brings the time its
+/// sender slept with it. It once moved on by every sleep added up, so the rounds took 800ms. What
+/// it prints is what the compiled program printed.
+#[test]
+fn what_runs_side_by_side_sleeps_at_once() {
+    prints(
+        "
+        from std.concurrent import Closed, Crashed, Sender, channel
+        from std.time import Clock
+
+        def napped(clock: Clock, worker: int) -> int:
+            clock.sleep(200ms)
+            return worker
+
+        def late(clock: Clock, done: Sender[int]) fails Closed:
+            clock.sleep(300ms)
+            done.send(1)?
+
+        def main(stdout: Stdout, clock: Clock) fails Closed | Crashed:
+            started = clock.now()
+            workers = [napped(clock, worker) for worker in parallel(range(4))]
+            at_once = clock.now() - started
+            stdout.print(workers, not at_once < 200ms, at_once < 400ms)
+            second = clock.now()
+            for worker in range(4):
+                _ = napped(clock, worker)
+            stdout.print(not clock.now() - second < 800ms)
+            third = clock.now()
+            with launch(() => clock.sleep(300ms))?:
+                clock.sleep(200ms)
+            both = clock.now() - third
+            stdout.print(not both < 300ms, both < 500ms)
+            with channel[int](size=1) as done:
+                fourth = clock.now()
+                with launch(() => late(clock, done.sender())?)?:
+                    stdout.print(done.receive() else -1, not clock.now() - fourth < 300ms)
+        ",
+        "[0, 1, 2, 3] True True\nTrue\nTrue True\n1 True\n",
+    );
+}
+
 /// `std.random`'s `Random` runs from its own source, its draws as `docs/language.md` pins them, so
 /// a seed gives the compiled program's numbers exactly. An `Entropy`'s bytes and seeds differ
 /// every run, so only what holds for any of them is printed. What it prints is what the compiled
@@ -7055,56 +7098,24 @@ fn a_shared_value_is_never_compared() {
     assert!(why.contains("`==` can't compare a `shared` value"), "{why}");
 }
 
-/// `==` on a capability is a compile error, so the oracle meets one only inside what holds it.
-/// Compiled code compares two by kind and then by which one each is. There's one `Stdout`, so a
-/// struct or tuple holding it compares, and is a set's item, by what else it holds. `Stdout` isn't
-/// `Stderr`, and the whole `Fs` isn't one `read_only` gives. One is never equal to None, or to a
-/// value of another type in a union. Two narrowed `Fs`s, each one of its own, aren't guessed at.
-/// It's what the compiled program prints.
+/// `==` on a capability, or on anything holding one, is a compile error (#3103), so the oracle
+/// never meets one compared: a struct or tuple holding one, compared or made a set's item, is
+/// refused before it runs, as `stdout == stdout` is, the way a `shared` value is.
 #[test]
-fn a_capability_compares_only_inside_what_holds_it() {
-    prints(
-        "
-        struct App:
-            out: Stdout
-            name: str
-
-        struct Spare:
-            out: Stdout?
-
-        struct Choice:
-            held: Stdout | int
-
-        struct Either:
-            held: Stdout | Stderr
-
-        struct Box:
-            fs: Fs
-
-        def main(stdout: Stdout, stderr: Stderr, fs: Fs):
-            first = App(out=stdout, name='a')
-            stdout.print(first == App(out=stdout, name='a'), first == App(out=stdout, name='b'))
-            stdout.print((1, stdout) == (1, stdout), len({first, App(out=stdout, name='a')}))
-            stdout.print(Spare(out=stdout) == Spare(out=None), Spare(out=None) == Spare(out=None))
-            stdout.print(Choice(held=stdout) == Choice(held=1), Choice(held=1) == Choice(held=1))
-            stdout.print(Either(held=stdout) == Either(held=stderr), Either(held=stderr) == Either(held=stderr))
-            stdout.print(Box(fs=fs) == Box(fs=fs.read_only()), Box(fs=fs) == Box(fs=fs))
-        ",
-        "True False\nTrue 1\nFalse True\nFalse True\nFalse True\nFalse True\n",
-    );
-    let (_, ended) = ran("
-        struct Box:
-            fs: Fs
-
-        def main(stdout: Stdout, fs: Fs):
-            here = fs.read_only()
-            stdout.print(Box(fs=here) == Box(fs=here))
-        ");
-    assert!(matches!(&ended, Ended::Unsupported(why) if why.contains("two narrowed `Fs`s")), "{ended:?}");
-    let source = "def main(stdout: Stdout):\n    stdout.print(stdout == stdout)\n";
-    let outcome = run_source_in(source, "test.fen", Workdir::current());
-    let Ended::Invalid(why) = &outcome.ended else { panic!("it ran: {:?}", outcome.ended) };
-    assert!(why.contains("can't compare a capability"), "{why}");
+fn a_capability_is_never_compared_even_inside_what_holds_it() {
+    for compared in [
+        "stdout == stdout",
+        "App(out=stdout, name=\"a\") == App(out=stdout, name=\"a\")",
+        "(1, stdout) == (1, stdout)",
+        "len({App(out=stdout, name=\"a\")})",
+    ] {
+        let source = format!(
+            "struct App:\n    out: Stdout\n    name: str\n\ndef main(stdout: Stdout):\n    stdout.print({compared})\n"
+        );
+        let outcome = run_source_in(&source, "test.fen", Workdir::current());
+        let Ended::Invalid(why) = &outcome.ended else { panic!("{compared} ran: {:?}", outcome.ended) };
+        assert!(why.contains("capability"), "{compared}: {why}");
+    }
 }
 
 /// `parallel` gives its results in the list's order, a sum of ints adds up exactly, each `for ref`

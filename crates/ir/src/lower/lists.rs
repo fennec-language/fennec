@@ -1164,7 +1164,7 @@ impl Lowering<'_> {
     }
 
     /// Goes through a list held in a local of its own.
-    fn count_through<F>(
+    pub(super) fn count_through<F>(
         &mut self,
         names: &[String],
         (items, item): (LocalId, Type),

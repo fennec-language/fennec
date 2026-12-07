@@ -380,6 +380,10 @@ impl FnCx<'_> {
             // the function that made it, and counts its failure, may loop over it: not one around
             // it, from a name that is one or that holds one in a list, a tuple or a struct.
             let settled = self.checker.settled(&ty);
+            // What a launch with no inbox names holds nothing; a problem here says why.
+            if settled == Type::Unit && self.lending_nothing.iter().any(|held| held == name) {
+                self.reads_of_nothing.push((name.to_owned(), span));
+            }
             let maybe = !settled.is_known() || !settled.held_generator_failures().is_empty();
             if maybe && self.came_from_around(name) {
                 self.no_failing_generator_here(name, &ty, span, false);

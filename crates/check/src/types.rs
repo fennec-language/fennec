@@ -735,7 +735,7 @@ pub(crate) fn article(name: &str) -> String {
 /// Whether a name is said starting with a vowel, which takes "an": by its first letter, but for
 /// the cheap common cases where the sound differs. `Unit`, `Union`, `User` and `Url` start with
 /// "you", and `One` with "w", so they take "a"; `Hour` starts with a vowel, so it takes "an".
-fn starts_with_a_vowel_sound(name: &str) -> bool {
+pub(crate) fn starts_with_a_vowel_sound(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
     // "uni" says "you" before most letters, as `Unit`, `Union` and `Unique`, but not in `un-`
     // words that begin "unin" and "unim".

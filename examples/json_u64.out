@@ -16,9 +16,13 @@ Counter(total=18446744073709551615)
 Counter(total=18446744073709551615)
 [1, 9223372036854775808] True
 refused `total` -1 doesn't fit in u64, which holds 0 to 18446744073709551615
-refused `18446744073709551616` is too big for an int, at line 1, column 11
-refused `12345678901234567890…` (51 characters) is too big for an int, at line 1, column 11
+refused `total` 18446744073709551616 doesn't fit in u64, which holds 0 to 18446744073709551615
+refused `total` 12345678901234567890… (51 digits) doesn't fit in u64, which holds 0 to 18446744073709551615
 refused `total` should be an int, but it's a float
 refused `total` should be an int, but it's a str
 refused `total` -1 doesn't fit in u64, which holds 0 to 18446744073709551615, at byte 25
 Counter(total=42)
+Named(total=9223372036854775808, name="a")
+refused `name` should be a str, but it's an int
+refused `total` 18446744073709551616 doesn't fit in u64, which holds 0 to 18446744073709551615
+refused `9223372036854775808` is too big for an int, at line 1, column 11

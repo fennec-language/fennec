@@ -21,7 +21,7 @@
 #
 # A new sentence takes an id the page doesn't have, from its first words, and a row here.
 
-at most | none yet | 677
+at most | none yet | 676
 
 page-source-truth-for-language | explains | coverage-lane
 if-decisions-md-disagrees-with | explains | coverage-lane
@@ -134,7 +134,7 @@ numbers-written-out-joined-arithmetic | runs | crates/fennec/tests/llvm/numbers.
 float-whole-number-written-out-dont-mix | refused | docs/claims/float-and-whole-number-refused.fen crates/check/tests/types.rs::sums_of_literals_take_the_size_they_go_into
 array-t-n-holds-exactly | cost | crates/fennec/tests/llvm/memory.rs::an_array_of_numbers_allocates_nothing examples/arrays.fen
 big-one-past-about-64-kib | cost | crates/fennec/tests/llvm/memory.rs::an_array_past_64_kib_is_one_block crates/fennec/tests/llvm/lists.rs::a_big_array_behaves_as_a_small_one
-write-one-as-list-exactly | none yet
+write-one-as-list-exactly | runs | docs/claims/array-written-or-filled-with-zeros.fen
 indexes-loops-with-for-for | runs | docs/claims/array-reads-loops-and-copies.fen examples/arrays.fen crates/fennec/tests/llvm/refs.rs::an_arrays_ref_loop_changes_its_items_in_place
 plain-copies | runs | docs/claims/array-reads-loops-and-copies.fen examples/arrays.fen crates/fennec/tests/llvm/lists.rs::a_big_array_behaves_as_a_small_one
 size-never-changes-doesnt-go | refused | docs/claims/array-isnt-a-list-refused.fen docs/claims/array-reads-loops-and-copies.fen crates/check/tests/types.rs::a_fixed_size_array_refuses_a_wrong_size_or_position

@@ -2502,6 +2502,42 @@ def main(stdout: Stdout) fails Closed | Timeout:
     Ok(())
 }
 
+/// A function crosses a channel as any block does, copied with what it captured: an arrow, one
+/// holding a list, and a named function, each received and called, and one never received, let go
+/// of when its channel closes. It checked and then didn't build: "it sends a function on a channel,
+/// which the compiler can't build yet" (the 12-06 nightly, comparing
+/// `library::a_channel_of_functions_is_written_in` with the oracle).
+#[test]
+fn a_function_crosses_a_channel_with_what_it_captured() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let dir = folder("functions-on-channels")?;
+    let program = dir.join("steps.fen");
+    std::fs::write(
+        &program,
+        "from std.concurrent import Closed, channel
+
+def doubled(number: int) -> int:
+    return number * 2
+
+def main(stdout: Stdout) fails Closed:
+    bases = [10, 20, 30]
+    with channel[(int) -> int](size=3) as jobs:
+        add: (int) -> int = (number) => number + 1
+        jobs.send(add)?
+        jobs.send((number) => number + bases[2])?
+        jobs.send(doubled)?
+        for step in [jobs.receive(), jobs.receive(), jobs.receive()]:
+            if step is not None:
+                stdout.print(step(1))
+    with channel[(int) -> int](size=2) as left:
+        left.send((number) => number + len(bases))?
+",
+    )?;
+    prints_with_nothing_left(&dir, &program, "2\n31\n2\n", &["1", "4"])
+}
+
 /// With nothing asked, a program that uses `parallel` is built with the runtime that runs it on
 /// every core, and prints what it should; `FENNEC_THREADS_RUNTIME=0` keeps it on one thread.
 #[test]

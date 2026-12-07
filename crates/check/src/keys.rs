@@ -17,11 +17,17 @@ pub(crate) fn check_dict_keys(cx: &mut FnCx<'_>, exprs: &BTreeMap<(u32, u32), Ty
         let mut keys = Vec::new();
         keys_in(ty, &mut keys);
         for key in keys {
-            // A capability isn't a value to find again; a struct holding one keys as it does today.
+            // A capability isn't a value to find again, and nor is what holds one.
             let problem = if crate::shared::is_capability_type(&key) {
                 Some((
                     "a capability is how a program reaches outside itself, not a value".to_owned(),
                     CAPABILITY_KEY,
+                ))
+            } else if cx.checker.holds_capability(&key, &mut Vec::new()) {
+                Some((
+                    "it holds a capability, which is how a program reaches outside itself, not a value"
+                        .to_owned(),
+                    "key it by one of its fields instead",
                 ))
             } else {
                 key_problem(cx, &key, &mut Vec::new())

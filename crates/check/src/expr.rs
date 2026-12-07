@@ -877,11 +877,12 @@ impl FnCx<'_> {
                 return;
             }
         };
-        if crate::shared::is_capability_type(&self.checker.settled(&held).without_none()) {
+        let settled = self.checker.settled(&held);
+        if self.checker.holds_capability(&settled, &mut Vec::new()) {
             self.error(crate::messages::capability_compared("`in`", span));
             return;
         }
-        if self.checker.shows_shared(&self.checker.settled(&held), &mut Vec::new()) {
+        if self.checker.shows_shared(&settled, &mut Vec::new()) {
             self.error(crate::messages::shared_compared("`in`", span));
             return;
         }

@@ -105,9 +105,10 @@ struct Wait {
     on_the_socket: bool,
 }
 
-/// How to have a wait on a connection look again from another thread.
+/// How to have a wait on a connection look again from another thread: a client's, or a served
+/// one's (`crate::embed::serve::Conn`).
 #[cfg(any(test, feature = "threads"))]
-enum Waking {
+pub(crate) enum Waking {
     /// A task parked on its worker's poll.
     Task(crate::embed::serve::ParkedTask),
     /// A thread waiting in a poll of its own, by that poll's waker.
@@ -116,7 +117,7 @@ enum Waking {
 
 #[cfg(any(test, feature = "threads"))]
 impl Waking {
-    fn wake(&self) {
+    pub(crate) fn wake(&self) {
         match self {
             Waking::Task(task) => task.wake(),
             // A waker that can't wake leaves the wait to its deadline, as before there was one.

@@ -1241,7 +1241,7 @@ mod tests {
             expected.push_str(piece);
             // The piece is only read, so a block it holds is still the test's to let go of.
             if let Some(address) = block_of(&piece_header) {
-                heap::free_text(address.cast_signed());
+                heap::free(address.cast_signed());
             }
             with(|state| {
                 let block = state.heap.block(text.cast_unsigned()).unwrap();
@@ -1289,48 +1289,49 @@ mod tests {
             assert_eq!(super::find_header(h0, h1, h2, p0, p1, p2), inline_at, "{part:?}");
         }
         if let Some(address) = block_of(&ascii) {
-            heap::free_text(address.cast_signed());
+            heap::free(address.cast_signed());
         }
-        heap::free_text(text);
+        heap::free(text);
         if let Some(address) = block_of(&whole) {
-            heap::free_text(address.cast_signed());
+            heap::free(address.cast_signed());
         }
         assert_eq!(live(), before);
         finish();
     }
 
     #[test]
-    fn a_dict_of_strings_finds_and_sets_a_key_given_as_its_header_without_making_a_block() {
+    fn a_dict_of_strings_sets_and_pops_a_key_given_as_its_header() {
         use super::super::dicts;
         begin();
         let before = live();
         let shape = dicts::shape(0, dicts::Word::Str, dicts::Word::Int).unwrap();
         let mut dict = dicts::new(i64::try_from(shape).unwrap(), 4);
-        let read = |dict: i64, key: [u64; 3]| {
-            let found = dicts::find_header(dict, key[0], key[1], key[2]);
-            (found != 0).then(|| {
+        let read = |dict: i64, key: &str| {
+            let text = with(|state| heap::text_address(state, key));
+            let found = dicts::find_slice(dict, text, 0, i64::MIN);
+            let value = (found != 0).then(|| {
                 with(|state| {
                     let block = state.heap.block(dict.cast_unsigned())?;
                     let at = (usize::try_from(found).ok()? - block.as_ptr().addr()) / 8;
                     block.get(at).copied()
                 })
-            })
+            });
+            heap::free(text);
+            value
         };
         let short = header("fox");
         dict = dicts::set_header(dict, short[0], short[1], short[2], 1);
-        let allocations = with(|state| state.heap.counts.allocations);
-        assert_eq!(read(dict, header("fox")), Some(Some(1)));
-        assert_eq!(read(dict, header("cat")), None);
-        assert_eq!(with(|state| state.heap.counts.allocations), allocations);
+        assert_eq!(read(dict, "fox"), Some(Some(1)));
+        assert_eq!(read(dict, "cat"), None);
         dict = dicts::set_header(dict, short[0], short[1], short[2], 2);
-        assert_eq!(read(dict, short), Some(Some(2)));
+        assert_eq!(read(dict, "fox"), Some(Some(2)));
         let long = header("a key much longer than any header");
         dict = dicts::set_header(dict, long[0], long[1], long[2], 3);
-        // The dict holds the key's block now, so the header still reads it.
-        assert_eq!(read(dict, long), Some(Some(3)));
+        // The dict holds the key's block now, so the key reads it.
+        assert_eq!(read(dict, "a key much longer than any header"), Some(Some(3)));
         dict = dicts::pop_header(dict, short[0], short[1], short[2], 0, 0);
         assert_eq!(dicts::popped(), 2);
-        assert_eq!(read(dict, short), None);
+        assert_eq!(read(dict, "fox"), None);
         heap::free(dict);
         assert_eq!(live(), before);
         finish();

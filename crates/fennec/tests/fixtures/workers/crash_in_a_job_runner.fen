@@ -1,0 +1,48 @@
+# The first-hour job runner: 8 jobs on 3 workers, with an overflowing one first. Every other job's
+# result comes, then `None`, then `Crashed` where the block ends.
+from std.concurrent import Channel, Closed, Crashed, channel
+
+enum Work:
+    Run(size: int)
+    Stop
+
+# The squares from 1 to `size` added up: an int overflows past about 3,000,000.
+def worked(size: int) -> int:
+    return sum(k * k for k in range(1, size + 1))
+
+def worker(work: Channel[Work], results: Channel[int]) fails Closed:
+    for item in work:
+        match item:
+            case .Stop:
+                return
+            case .Run(size):
+                results.send(worked(size))?
+
+def feed(work: Channel[Work], sizes: list[int]) fails Closed:
+    for size in sizes:
+        work.send(.Run(size))?
+    for _ in range(3):
+        work.send(.Stop)?
+
+def drive(sizes: list[int], ref got: int) fails Crashed | Closed:
+    with channel[int](size=16) as results, channel[Work](size=16) as work:
+        with launch(
+            () => feed(work, sizes)?,
+        )? as feeder, launch(
+            () => worker(work, results)?,
+        )? as one, launch(
+            () => worker(work, results)?,
+        )? as two, launch(
+            () => worker(work, results)?,
+        )? as three:
+            for _ in range(len(sizes)):
+                _ = results.receive() else break
+                got += 1
+
+def main(stdout: Stdout):
+    sizes = [10_000_000, 1_000_000, 5_000, 200_000, 750_000, 3_000, 400_000, 60_000, 1]
+    mut got = 0
+    drive(sizes, ref got) except why:
+        stdout.print(f"{got} of 8, then {why}")
+        return
+    stdout.print(f"{got} of 8")

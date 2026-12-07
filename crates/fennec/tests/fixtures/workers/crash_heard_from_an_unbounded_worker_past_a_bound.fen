@@ -1,0 +1,42 @@
+# After a crash, a worker with no `stop_after` is heard for as long as it works, beside a task
+# whose bound has passed: its result comes after the bound, then a receive gives `None`.
+from std.concurrent import Closed, Crashed, Sender, channel
+from std.net import NetError
+
+def crasher():
+    short = [1, 2]
+    _ = short[5]
+
+# Waits on a socket nothing writes to: waiting on the world outside, it's still at work.
+def reads(net: Net, port: int) fails NetError:
+    with net.connect("127.0.0.1", port)? as conn:
+        _ = conn.read(1)?
+
+# Computes for most of a second, then sends what it found.
+def works(clock: Clock, out: Sender[int]) fails Closed:
+    began = clock.now()
+    while (clock.now() - began).nanos < 600_000_000:
+        pass
+    out.send(42)?
+
+def waited(net: Net, clock: Clock, stdout: Stdout) fails Closed | Crashed | NetError:
+    with net.listen(0)? as server, channel[int](size=1) as results:
+        port = server.port
+        started = clock.now()
+        with launch(
+            () => crasher(),
+        )? as broken, launch(
+            () => reads(net, port)?,
+            stop_after=200ms,
+        )? as reader, launch(
+            () => works(clock, results.sender())?,
+        )? as worker:
+            heard = results.receive()
+            took = clock.now() - started
+            stdout.print("heard", heard)
+            stdout.print("past the reader's bound:", took.nanos >= 600_000_000)
+            stdout.print("then", results.receive())
+
+def main(net: Net, clock: Clock, stdout: Stdout):
+    waited(net, clock, stdout) except why:
+        stdout.print(f"then {why}")

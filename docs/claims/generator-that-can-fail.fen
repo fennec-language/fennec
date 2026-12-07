@@ -1,0 +1,30 @@
+# A generator that can fail, got with `?`, stays in the function that got it, which passes its
+# failure up. There it can be named, built on by another generator, and looped over, `enumerate`
+# and `zip` in a `for` loop's own included.
+error TooBig:
+    Reached(n: int)
+
+def checked(limit: int) -> Iterator[int] fails TooBig:
+    for n in range(5):
+        if n >= limit: fail .Reached(n=n)
+        yield n
+
+def listed(limit: int) -> str fails TooBig:
+    numbers = checked(limit)?
+    doubled = (n * 2 for n in numbers)
+    mut seen = list[str]()
+    for at, n in enumerate(doubled):
+        seen.append(f"{at}:{n}")
+    for n, letter in zip(checked(limit)?, ["a", "b", "c", "d", "e"]):
+        seen.append(f"{letter}{n}")
+    return " ".join(seen)
+
+def main(stdout: Stdout):
+    whole = listed(5) except why:
+        stdout.print(why)
+        return
+    stdout.print(whole)
+    cut = listed(2) except why:
+        stdout.print(why)
+        return
+    stdout.print(cut)

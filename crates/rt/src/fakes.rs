@@ -14,6 +14,9 @@ use fennec_syntax::{Diagnostic, Span};
 use crate::stdlib::fs::Fail;
 use crate::value::{Capability, Value};
 
+/// What reading or writing a folder as a file fails with, in the real file system's words.
+const FOLDER: &str = "it's a folder, not a file";
+
 enum Node {
     File(Vec<u8>),
     Folder,
@@ -29,44 +32,61 @@ pub(crate) enum TestCapabilities {
 /// What a test printed and wrote to standard error, shared with every task and `parallel` range it
 /// starts, so what they print is the test's too, whatever thread runs them. It closes when the
 /// test ends: a task still writing then has outlived its test, and what it writes goes to standard
-/// error with a warning, never into another test's.
-pub(crate) struct Capture(Mutex<Captured>);
+/// error with a warning, never into another test's. In `fennec test --real`, what's kept goes out
+/// too, as a run's output does.
+pub(crate) struct Capture {
+    kept: Mutex<Captured>,
+    real: bool,
+}
 
 #[derive(Default)]
 struct Captured {
     printed: String,
     errors: String,
+    /// Why the first task of the test that crashed did, for the test's failure to say.
+    crashed: Option<String>,
     closed: bool,
 }
 
 impl Capture {
     pub(crate) fn new() -> Arc<Capture> {
-        Arc::new(Capture(Mutex::new(Captured::default())))
+        Arc::new(Capture { kept: Mutex::new(Captured::default()), real: false })
+    }
+
+    /// The capture of a test run with `fennec test --real`, whose output also goes out.
+    pub(crate) fn for_real() -> Arc<Capture> {
+        Arc::new(Capture { kept: Mutex::new(Captured::default()), real: true })
+    }
+
+    /// Whether it's a `fennec test --real` test's: what's kept in it goes out too.
+    pub(crate) fn is_real(&self) -> bool {
+        self.real
     }
 
     fn captured(&self) -> std::sync::MutexGuard<'_, Captured> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        self.kept.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Keeps what a task of the test printed.
+    /// Keeps what a task of the test printed. Once the test's over, a real test's goes out as it
+    /// is, and a fake one's with a warning.
     pub(crate) fn print(&self, text: &str) {
         let mut captured = self.captured();
-        if captured.closed {
+        if !captured.closed {
+            captured.printed.push_str(text);
+        } else if !self.real {
             drop(captured);
             late("printed", text);
-        } else {
-            captured.printed.push_str(text);
         }
     }
 
-    /// Keeps what a task of the test wrote to standard error.
+    /// Keeps what a task of the test wrote to standard error, as `print` keeps what it printed.
     pub(crate) fn error(&self, text: &str) {
         let mut captured = self.captured();
-        if captured.closed {
+        if !captured.closed {
+            captured.errors.push_str(text);
+        } else if !self.real {
             drop(captured);
             late("wrote to standard error", text);
-        } else {
-            captured.errors.push_str(text);
         }
     }
 
@@ -76,6 +96,20 @@ impl Capture {
 
     fn errors(&self) -> String {
         self.captured().errors.clone()
+    }
+
+    /// Notes why a task of the test crashed, the first that did: a test's standard error goes
+    /// nowhere a person reads, so the test's failure says it.
+    pub(crate) fn crashed(&self, why: &str) {
+        let mut captured = self.captured();
+        if !captured.closed && captured.crashed.is_none() {
+            captured.crashed = Some(why.to_owned());
+        }
+    }
+
+    /// Why the first task of the test that crashed did, if one has.
+    pub(crate) fn crash(&self) -> Option<String> {
+        self.captured().crashed.clone()
     }
 
     /// The test has ended: anything written from now on is a task's that outlived it.
@@ -128,7 +162,11 @@ impl TestWorld {
             capabilities,
             nodes: BTreeMap::new(),
             nanos: 0,
-            capture: Capture::new(),
+            capture: if capabilities == TestCapabilities::Real {
+                Capture::for_real()
+            } else {
+                Capture::new()
+            },
             scripts: BTreeMap::new(),
             ran: Vec::new(),
             entropy_drawn: 0,
@@ -171,8 +209,8 @@ impl TestWorld {
     fn read(&self, path: &str) -> Result<&[u8], Fail> {
         match self.nodes.get(&key(path)) {
             Some(Node::File(data)) => Ok(data),
-            Some(Node::Folder) => Err(format!("{path} is a folder").into()),
-            None if key(path).is_empty() => Err(format!("{path} is a folder").into()),
+            Some(Node::Folder) => Err(FOLDER.to_owned().into()),
+            None if key(path).is_empty() => Err(FOLDER.to_owned().into()),
             None => Err(Fail::not_found(path)),
         }
     }
@@ -195,7 +233,7 @@ impl TestWorld {
     fn write(&mut self, path: &str, data: &[u8]) -> Result<(), Fail> {
         let key = key(path);
         if self.is_folder(&key) {
-            return Err(format!("{path} is a folder").into());
+            return Err(FOLDER.to_owned().into());
         }
         if !self.is_folder(parent(&key)) {
             return Err(Fail::not_found(path));
@@ -211,7 +249,10 @@ impl TestWorld {
         for end in ends {
             let folder = key.get(..end).unwrap_or_default();
             if matches!(self.nodes.get(folder), Some(Node::File(_))) {
-                return Err(format!("{folder} is a file").into());
+                if end == key.len() {
+                    return Err(Fail::already_exists(path));
+                }
+                return Err("part of the path is a file, not a folder".to_owned().into());
             }
             if !folder.is_empty() {
                 self.nodes.insert(folder.to_owned(), Node::Folder);
@@ -223,10 +264,10 @@ impl TestWorld {
     fn remove(&mut self, path: &str) -> Result<(), Fail> {
         let key = key(path);
         if key.is_empty() {
-            return Err(format!("{path} can't be removed").into());
+            return Err("it can't be removed".to_owned().into());
         }
         if self.children(&key).next().is_some() {
-            return Err(format!("{path} isn't empty").into());
+            return Err("the folder isn't empty".to_owned().into());
         }
         match self.nodes.remove(&key) {
             Some(_) => Ok(()),
@@ -319,7 +360,9 @@ impl TestWorld {
                 if let Some(refused) = crate::stdlib::fs::holding_nul(&paths) {
                     return Some(Ok(refused));
                 }
-                crate::stdlib::fs::fake_method(self, method, &paths, span)
+                // Its failures name the path as the real file system's do.
+                let done = crate::stdlib::fs::fake_method(self, method, &paths, span);
+                done.map(|done| done.map(|done| crate::stdlib::fs::at_path(done, &paths)))
             }
             Capability::Clock => Some(self.clock(method, args, span)),
             Capability::Entropy => Some(self.entropy(method, args, span)),
@@ -348,7 +391,7 @@ impl TestWorld {
                 Ok(Value::Bool(key.is_empty() || world.nodes.contains_key(&key)))
             }
             ("read_text", [Value::Str(path)]) => world.read(path).and_then(|data| {
-                let text = std::str::from_utf8(data).map_err(|err| format!("{path} isn't text: {err}"))?;
+                let text = std::str::from_utf8(data).map_err(|_| "the file isn't UTF-8 text".to_owned())?;
                 Ok(Value::str(text))
             }),
             ("read_bytes", [Value::Str(path)]) => {

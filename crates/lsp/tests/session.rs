@@ -71,6 +71,20 @@ impl Editor {
         response.and_then(|response| response.get("result")).cloned().unwrap_or(Json::string("no result"))
     }
 
+    /// Why a request was refused: its error's message, or nothing when it wasn't.
+    fn refusal(&mut self, method: &str, params: Json) -> String {
+        self.requests += 1;
+        let message = Json::object([
+            ("jsonrpc", Json::string("2.0")),
+            ("id", Json::number(self.requests)),
+            ("method", Json::string(method)),
+            ("params", params),
+        ]);
+        let answers = self.session.handle(&message);
+        let answer = answers.iter().find(|answer| answer.get("id") == Some(&Json::number(self.requests)));
+        answer.and_then(|answer| answer.at(&["error", "message"])?.as_str()).unwrap_or("").to_owned()
+    }
+
     /// Sends a notification, and gives back the diagnostics published, by file name.
     fn notify(&mut self, method: &str, params: Json) -> Vec<(String, Vec<Json>)> {
         let message = Json::object([
@@ -398,6 +412,28 @@ fn a_quick_edit_keeps_what_other_files_show_and_lints_the_edited_one() {
     assert_eq!(codes(for_file(&published, "combat.fen").unwrap()), ["needless-pass"], "still kept");
 }
 
+/// While a file doesn't parse, as most of the time while typing, a request about another file of
+/// the kit is answered from the last time all of them parsed, and so is the broken file's outline
+/// (#3002). Hover, definition and the outline answered nothing anywhere in the kit.
+#[test]
+fn a_file_that_doesnt_parse_leaves_the_rest_of_the_kit_answered() {
+    let mut editor = Editor::new("unparsed").unwrap();
+    editor.open("src/combat.fen", COMBAT);
+    editor.open("src/main.fen", MAIN);
+    editor.change("src/main.fen", &MAIN.replace("    damage = hit(fighter, 3)\n", "    damage = \n"));
+    let hover = editor.at("textDocument/hover", "src/combat.fen", COMBAT, "hit(", 1);
+    let shown = hover.at(&["contents", "value"]).and_then(Json::as_str).unwrap_or("nothing");
+    assert!(shown.contains("def hit("), "{shown}");
+    let defined = editor.at("textDocument/definition", "src/combat.fen", COMBAT, "fighter.health", 1);
+    assert!(defined.as_array().is_some_and(|found| !found.is_empty()), "{defined:?}");
+    let params =
+        Json::object([("textDocument", Json::object([("uri", Json::string(editor.uri("src/main.fen")))]))]);
+    let outline = editor.request("textDocument/documentSymbol", params);
+    let names: Vec<&str> =
+        outline.as_array().unwrap_or(&[]).iter().filter_map(|symbol| symbol.get("name")?.as_str()).collect();
+    assert!(names.contains(&"main"), "{outline:?}");
+}
+
 /// A call whose positional arguments are easy to get backwards is refused by `fennec check`, so
 /// the editor marks it as an error too, with the fix that names them: after a quick edit to a body
 /// and on a whole check alike (#3002). The editor never marked it, and `fennec run` refused it.
@@ -494,6 +530,48 @@ fn a_parameter_typed_by_an_interface_shows_the_interface() {
     assert_eq!(shown(&held), "```fennec\nheld: Shape\n```");
 }
 
+/// A value typed by an interface has the interface's methods, as a struct's value has the
+/// struct's: completion after its dot offers them, and hover, definition and signature help
+/// find them. That holds for a parameter written `shape: Shape` and for one of a type parameter
+/// bounded by it, `T: Shape` (#3002).
+#[test]
+fn a_value_typed_by_an_interface_has_the_interfaces_methods() {
+    let text = "interface Shape:\n    ## How much room it takes.\n    def area(self) -> float\n    def scaled(self, by: float) -> float\n\n\
+                struct Square:\n    side: float\n\n    def area(self) -> float:\n        return self.side * self.side\n\n    \
+                def scaled(self, by: float) -> float:\n        return self.area() * by\n\n\
+                def total(shape: Shape) -> float:\n    held = shape\n    return held.area() + shape.scaled(by=2.0)\n\n\
+                def first_area[T: Shape](shapes: list[T]) -> float:\n    first = shapes[0]\n    return first.area()\n\n\
+                def main(stdout: Stdout):\n    stdout.print(total(Square(side=1.0)), first_area([Square(side=2.0)]))\n";
+    let mut editor = Editor::new("interface_methods").unwrap();
+    editor.open("src/main.fen", text);
+    let shown = |hover: &Json| hover.at(&["contents", "value"]).and_then(Json::as_str).unwrap().to_owned();
+    let area = "```fennec\ndef area(self) -> float\n```\n\nHow much room it takes.";
+    for (needle, into) in [("held.area", 5), ("first.area", 6)] {
+        assert_eq!(
+            shown(&editor.at("textDocument/hover", "src/main.fen", text, needle, into)),
+            area,
+            "{needle}"
+        );
+        let found = editor.at("textDocument/definition", "src/main.fen", text, needle, into);
+        let found = found.as_array().unwrap();
+        assert_eq!((found.len(), line_of(&found[0])), (1, 2), "{needle} goes to the interface's line");
+    }
+
+    let typing = text.replace("    held = shape\n", "    held = shape\n    shown = held.\n");
+    editor.change("src/main.fen", &typing);
+    let offered = labels(&editor.at("textDocument/completion", "src/main.fen", &typing, "held.\n", 5));
+    assert_eq!(offered, ["area", "scaled"]);
+    let typing = text.replace("    first = shapes[0]\n", "    first = shapes[0]\n    shown = first.\n");
+    editor.change("src/main.fen", &typing);
+    let offered = labels(&editor.at("textDocument/completion", "src/main.fen", &typing, "first.\n", 6));
+    assert_eq!(offered, ["area", "scaled"]);
+
+    let typing = text.replace("shape.scaled(by=2.0)", "shape.scaled(");
+    editor.change("src/main.fen", &typing);
+    let help = editor.at("textDocument/signatureHelp", "src/main.fen", &typing, "scaled(\n", 7);
+    assert_eq!(signatures(&help), (vec!["scaled(by: float) -> float".to_owned()], Some(0.0)));
+}
+
 #[test]
 fn hovers_show_signatures_docs_and_what_names_hold() {
     let mut editor = Editor::new("hovers").unwrap();
@@ -517,14 +595,14 @@ fn hovers_show_signatures_docs_and_what_names_hold() {
     assert_eq!(shown(&size), "```fennec\nSIZE = 10\n```\n\nThe arena's size.");
 }
 
-/// A method of std's written in Rust that std doesn't declare yet, as a capability's, shows the
-/// signature the checker knows, with what can fail said as a signature says it. One the engines
-/// give a built-in type shows its declaration in std, and a `Table`'s is its own, not every type's
+/// A method of std's written in Rust that std doesn't declare yet, as `Process`'s `run`, shows the
+/// signature the checker knows, with what can fail said as a signature says it. A built-in
+/// type's own method shows its declaration in std, and a `Table`'s is its own, not every type's
 /// of the same name. One std declares for a capability, as `Stdout`'s `print`, shows it too.
 #[test]
 fn hovers_on_methods_written_in_rust_show_their_signatures() {
     let mut editor = Editor::new("hovers-built-in").unwrap();
-    let text = "from std.collections import Table\n\nstruct Spot:\n    x = 0\n\nstruct Counter:\n    count = 0\n\n    def add(ref self, more: int):\n        self.count += more\n\ndef main(stdout: Stdout, fs: Fs):\n    parts = \"a,b\".split(\",\")\n    mut spots = Table[Spot]()\n    _ = spots.add(Spot())\n    saved = fs.read_text(\"notes.txt\") except why:\n        stdout.print(f\"couldn't read it: {why}\")\n        return\n    stdout.print(parts, saved)\n";
+    let text = "from std.collections import Table\n\nstruct Spot:\n    x = 0\n\nstruct Counter:\n    count = 0\n\n    def add(ref self, more: int):\n        self.count += more\n\ndef main(stdout: Stdout, process: Process):\n    parts = \"a,b\".split(\",\")\n    mut spots = Table[Spot]()\n    _ = spots.add(Spot())\n    saved = process.run(\"git\", [\"status\"]) except why:\n        stdout.print(f\"couldn't run it: {why}\")\n        return\n    stdout.print(parts, saved)\n";
     editor.open("src/main.fen", text);
     let shown = |editor: &mut Editor, needle: &str| {
         let hover = editor.at("textDocument/hover", "src/main.fen", text, needle, 1);
@@ -537,8 +615,8 @@ fn hovers_on_methods_written_in_rust_show_their_signatures() {
         shown(&mut editor, "split")
     );
     assert_eq!(
-        shown(&mut editor, "read_text"),
-        "```fennec\ndef read_text(self, str) -> str fails IoError\n```\n\nbuilt into `Fs`"
+        shown(&mut editor, "run(\"git"),
+        "```fennec\ndef run(self, value, [list[str]]) -> Output fails ProcessError\n```\n\nbuilt into `Process`"
     );
     assert_eq!(
         shown(&mut editor, "print(parts").split("\n\n").take(2).collect::<Vec<_>>().join("\n\n"),
@@ -755,7 +833,7 @@ fn the_standard_librarys_declarations_are_found_in_a_copy_of_its_files() {
     assert_eq!(editor.request("textDocument/rename", params), Json::string("no result"));
 }
 
-/// A method the engines provide is declared in std's files too, for its signature and its doc, so a
+/// A built-in method is declared in std's files too, for its signature and its doc, so a
 /// hover shows them and going to it goes to its declaration, as for a method written in Fennec.
 #[test]
 fn an_engine_methods_declaration_is_shown_and_found() {
@@ -882,6 +960,32 @@ fn a_rename_changes_every_use_and_refuses_what_it_cant_do_safely() {
     editor.change("src/main.fen", &MAIN.replace("damage, SIZE", "damage + True, SIZE"));
     let params = params_at(&editor, "src/main.fen", MAIN, "hit(", vec![("newName", Json::string("strike"))]);
     assert_eq!(editor.request("textDocument/rename", params), Json::string("no result"), "with mistakes");
+}
+
+/// A rename never leaves a program that doesn't check, nor merges what it renames with something
+/// else (#3002). It's checked as renamed first, so a use the lookup misses, as the name in a
+/// field's `where` rule, is said rather than left with the old name. A new name something in the
+/// way already has is refused, and so is a case more than one enum has, which renamed by its
+/// leading dot would be renamed in every enum.
+#[test]
+fn a_rename_that_would_break_the_program_or_merge_names_is_refused() {
+    let mut editor = Editor::new("rename-safe").unwrap();
+    let rename = |editor: &mut Editor, text: &str, needle: &str, name: &str| {
+        editor.change("src/main.fen", text);
+        let params = params_at(editor, "src/main.fen", text, needle, vec![("newName", Json::string(name))]);
+        editor.refusal("textDocument/rename", params)
+    };
+    editor.open("src/main.fen", MAIN);
+    let ruled = "struct Player:\n    level: int where level >= 1\n\ndef main(stdout: Stdout):\n    player = Player(level=2)\n    stdout.print(player.level)\n";
+    let refused = rename(&mut editor, ruled, "level)", "rank");
+    assert!(refused.starts_with("renamed, the program would have a mistake at "), "{refused}");
+    let two = "def main(stdout: Stdout):\n    mut total = 1\n    mut count = 2\n    total += count\n    stdout.print(total, count)\n";
+    let refused = rename(&mut editor, two, "count = 2", "total");
+    assert!(refused.starts_with("`total` names something already, at "), "{refused}");
+    assert_eq!(rename(&mut editor, two, "count = 2", "extra"), "", "a name nothing has");
+    let shared = "enum Shape:\n    Point\n    Line\n\nenum Mark:\n    Point\n    Cross\n\ndef main(stdout: Stdout):\n    shape: Shape = .Point\n    stdout.print(shape)\n";
+    let refused = rename(&mut editor, shared, "Point\n    stdout", "Dot");
+    assert!(refused.starts_with("more than one enum has a case called `Point`"), "{refused}");
 }
 
 #[test]
@@ -1046,6 +1150,95 @@ fn signature_help_shows_what_a_call_takes_and_marks_the_argument() {
     let help = editor.at("textDocument/signatureHelp", "src/main.fen", &typing, "\", )", 3);
     assert_eq!(signatures(&help), (vec!["Fighter(name: str, health = 100)".to_owned()], Some(1.0)));
     assert_eq!(editor.at("textDocument/signatureHelp", "src/main.fen", &typing, "damage =", 0), Json::Null);
+}
+
+/// Inside a call, completion offers the parameters no argument gives yet first, as `name=`, since
+/// many calls are refused until their arguments are named; signature help reads a call with type
+/// arguments, as `json.loads[Save](`, and a std module's function, as `math.sqrt(` (#3002). It
+/// offered only the names in scope there, and showed nothing for either call.
+#[test]
+fn a_calls_unwritten_parameters_are_offered_and_its_signature_shown() {
+    let mut editor = Editor::new("named-arguments").unwrap();
+    let typing = MAIN.replace("hit(fighter, 3)", "hit(fighter, p");
+    editor.open("src/main.fen", &typing);
+    let offered =
+        labels(&editor.at("textDocument/completion", "src/main.fen", &typing, "hit(fighter, p", 14));
+    assert_eq!(offered.first().map(String::as_str), Some("power="), "{offered:?}");
+    assert!(!offered.iter().any(|label| label == "fighter="), "given in its place: {offered:?}");
+    let named = MAIN.replace("hit(fighter, 3)", "hit(power=2, ");
+    editor.change("src/main.fen", &named);
+    let offered = labels(&editor.at("textDocument/completion", "src/main.fen", &named, "hit(power=2, ", 13));
+    assert_eq!(offered.first().map(String::as_str), Some("fighter="), "{offered:?}");
+    assert!(!offered.iter().any(|label| label == "power="), "named already: {offered:?}");
+    let typed = MAIN
+        .replace("    damage = hit(fighter, 3)\n", "    root = math.sqrt(\n    damage = hit(fighter, 3)\n")
+        .replace(
+            "from combat import Fighter, hit\n",
+            "from combat import Fighter, hit\nfrom std import math\n",
+        );
+    editor.change("src/main.fen", &typed);
+    let help = editor.at("textDocument/signatureHelp", "src/main.fen", &typed, "math.sqrt(", 10);
+    assert!(signatures(&help).0.first().is_some_and(|label| label.starts_with("sqrt(")), "{help:?}");
+    let loads = MAIN
+        .replace(
+            "    damage = hit(fighter, 3)\n",
+            "    saved = json.loads[Fighter](\n    damage = hit(fighter, 3)\n",
+        )
+        .replace(
+            "from combat import Fighter, hit\n",
+            "from combat import Fighter, hit\nfrom std import json\n",
+        );
+    editor.change("src/main.fen", &loads);
+    let help = editor.at("textDocument/signatureHelp", "src/main.fen", &loads, "loads[Fighter](", 15);
+    assert!(signatures(&help).0.first().is_some_and(|label| label.starts_with("loads(")), "{help:?}");
+    // Its doc, above an `@intrinsic`, comes with it.
+    let doc = help
+        .get("signatures")
+        .and_then(Json::as_array)
+        .and_then(|all| all.first()?.at(&["documentation", "value"]).cloned());
+    assert!(doc.is_some(), "{help:?}");
+}
+
+/// A builtin function, which no file declares, is described from the checker's table (#3002):
+/// its hover is each way it's called and what it does, signature help shows those ways and marks
+/// the one that takes as many arguments as are written, and completion offers each, `len` among
+/// them, but never one only lowering writes. They had none of it, and `len` was never offered.
+#[test]
+fn builtin_functions_have_hover_signature_help_and_completion() {
+    let mut editor = Editor::new("builtins").unwrap();
+    let text = MAIN.replace("damage, SIZE)", "sorted([damage, SIZE]), len(\"ab\"))");
+    editor.open("src/main.fen", &text);
+    let mut shown = |needle: &str| {
+        let hover = editor.at("textDocument/hover", "src/main.fen", &text, needle, 1);
+        hover.at(&["contents", "value"]).and_then(Json::as_str).unwrap_or("nothing").to_owned()
+    };
+    let sorted = shown("sorted(");
+    assert!(
+        sorted.starts_with("```fennec\nsorted(items, key=f) -> list[T]\n```\n\nThe items in a new list"),
+        "{sorted}"
+    );
+    let len = shown("len(");
+    assert!(len.starts_with("```fennec\nlen(items) -> int\n```\n\nHow many items"), "{len}");
+    let typing = MAIN.replace("hit(fighter, 3)", "range(1, ");
+    editor.change("src/main.fen", &typing);
+    let help = editor.at("textDocument/signatureHelp", "src/main.fen", &typing, "range(1, ", 9);
+    assert_eq!(
+        signatures(&help),
+        (
+            vec![
+                "range(stop: int) -> list[int]".to_owned(),
+                "range(start: int, stop: int) -> list[int]".to_owned(),
+                "range(start: int, stop: int, step: int) -> list[int]".to_owned(),
+            ],
+            Some(1.0)
+        )
+    );
+    assert_eq!(help.get("activeSignature"), Some(&Json::number(1)), "the way that takes two: {help:?}");
+    let typing = MAIN.replace("    damage = hit", "    le\n    damage = hit");
+    editor.change("src/main.fen", &typing);
+    let offered = labels(&editor.at("textDocument/completion", "src/main.fen", &typing, "le\n", 2));
+    assert!(offered.iter().any(|label| label == "len"), "{offered:?}");
+    assert!(!offered.iter().any(|label| label == "Ok" || label == "replace"), "{offered:?}");
 }
 
 #[test]

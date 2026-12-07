@@ -1,0 +1,51 @@
+# Three workers borrow from the launcher's pool before each result, and one more task crashes:
+# nothing is lost.
+from std.concurrent import Channel, Closed, Crashed, Pool, PoolError, Sender, channel, pool
+
+struct Link:
+    number: int
+
+    def reset(self) -> bool:
+        return True
+
+    def close(self):
+        pass
+
+def crasher():
+    short = [1, 2]
+    _ = short[5]
+
+# Borrows a link before each of its results.
+def worker(links: Pool[Link], out: Sender[int]) fails Closed | PoolError:
+    for n in range(20):
+        with links.take()? as link:
+            out.send(link.number + n)?
+
+def gather(
+    links: Pool[Link],
+    results: Channel[int],
+    ref got: int,
+) fails Closed | Crashed | PoolError:
+    with launch(
+        () => crasher(),
+    )? as broken, launch(
+        () => worker(links, results.sender())?,
+    )? as one, launch(
+        () => worker(links, results.sender())?,
+    )? as two, launch(
+        () => worker(links, results.sender())?,
+    )? as three:
+        for _ in range(61):
+            _ = results.receive() else break
+            got += 1
+
+def pooled(ref got: int) fails Closed | Crashed | PoolError:
+    with pool[Link](open=() => Link(number=1), size=2)? as links, channel[int](size=4) as results:
+        gather(links, results, ref got)?
+
+def main(stdout: Stdout):
+    mut got = 0
+    pooled(ref got) except why:
+        stdout.print(f"{got} of 60, then {why}")
+        return
+    stdout.print(f"{got} of 60")

@@ -16,8 +16,10 @@ const LINES: i64 = 0;
 const FOREVER: i64 = -1;
 const MILLISECOND: i64 = 1_000_000;
 /// How long the tests' tasks wait for each other at most, so a wake that's lost fails a test rather
-/// than hang it.
-const PATIENCE: i64 = 10_000 * MILLISECOND;
+/// than hang it. Under Miri, two minutes: its threads take turns on one of the host's, so a wait by
+/// the clock ran out while the others were being run. Eight threads sending through a channel of
+/// one gave up after 10 s with none of them asleep, on 1 core and on 4.
+const PATIENCE: i64 = if cfg!(miri) { 120_000 } else { 10_000 } * MILLISECOND;
 
 fn tables() -> Tables {
     let strings = Rc::new(Element::Str);
@@ -513,6 +515,44 @@ fn a_parked_wait_cut_short_by_a_task_that_failed_takes_its_note_back() {
     assert_eq!(CUT_SHORT.load(Ordering::SeqCst), CLOSED, "the failure ended the wait as a close would");
     assert_eq!(noted(quiet), (0, 0));
     channel_free(quiet);
+    finish();
+}
+
+/// After a crash, the ranges of a call waiting on channels beside a task still at work each tell
+/// their caller once, as they start waiting, and wait on when another's telling wakes them. Before,
+/// each one woken told again, waking the others, for as long as the task worked: thousands of wakes
+/// in this test's 300 ms, and half a core for 64 ranges.
+#[test]
+fn ranges_waiting_after_a_crash_beside_a_task_at_work_wake_each_other_only_as_they_start() {
+    use super::super::threads::{Calling, Launcher, range_off_its_caller_ends, range_off_its_caller_starts};
+    begin();
+    let caller = Launcher::here();
+    let at_work = Launcher::under(&caller, false, None);
+    let crashed = Launcher::under(&caller, false, None);
+    crashed.ended(true);
+    let mut calling = Calling::here();
+    calling.waits();
+    let ranges: Vec<_> = (0..3)
+        .map(|_| {
+            let calling = calling.clone();
+            std::thread::spawn(move || {
+                begin();
+                let range = range_off_its_caller_starts(&calling);
+                let channel = channel_new(1);
+                let got = receive(channel, 300 * MILLISECOND);
+                channel_free(channel);
+                range_off_its_caller_ends(range);
+                finish();
+                got
+            })
+        })
+        .collect();
+    let got: Vec<(i64, i64)> = ranges.into_iter().map(|range| range.join().unwrap()).collect();
+    let woken = caller.waits_woken();
+    caller.crash_said(&crashed);
+    at_work.ended(false);
+    assert_eq!(got, [(TIMED_OUT, 0); 3], "nothing came, and the task at work kept their waits going");
+    assert!(woken < 20, "{woken} wakes");
     finish();
 }
 
@@ -1012,14 +1052,15 @@ fn a_channel_tells_the_threads_asleep_on_it_and_nobody_when_there_are_none() {
 }
 
 /// Eight threads send through a channel with room for one message, so nearly every send sleeps
-/// until there's room, and none is left asleep: all 4,000 messages arrive, each once. A sender left
+/// until there's room, and none is left asleep: all 4,000 messages arrive, each once, or 800 under
+/// Miri, whose 4,000 took about 7 minutes of its CPU. A sender left
 /// asleep at the end shows as a send or a receive that runs out of time, not as a test that hangs.
 /// A wake lost along the way, and made up for by the next one, this can't see: that's what the test
 /// of the first free slot is for.
 #[test]
 fn many_threads_sending_through_a_channel_of_one_are_each_woken_for_room() {
     const SENDERS: i64 = 8;
-    const EACH: i64 = 500;
+    const EACH: i64 = if cfg!(miri) { 100 } else { 500 };
     begin();
     let channel = channel_new(1);
     let senders: Vec<_> = (0..SENDERS)

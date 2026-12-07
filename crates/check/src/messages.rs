@@ -148,16 +148,45 @@ pub(crate) fn else_through_failure(call: Span) -> Diagnostic {
 /// What to do with a failure nothing handles, in the forms of 2026-11-11.
 const HANDLE_IT: &str = "pass the failure up with `?` from a function that says `fails`, or handle it with `except why:` and a block that uses `why`";
 
+/// What a failure nothing handles is told as, here and where it's given the fix that passes it
+/// up (`Checker::pass_failures_up`).
+pub(crate) const UNHANDLED_RESULT: &str = "this is the result of something that can fail";
+pub(crate) const UNHANDLED: &str = "this can fail, but nothing handles it";
+/// How a failure nothing handles, given where a plain value goes, ends its message, after what
+/// it's given as (`unhandled_given`).
+pub(crate) const UNHANDLED_GIVEN: &str = ", but this can fail, and nothing handles that here";
+/// How a failure returned from a function that says no `fails` ends its message, after the
+/// function's name (`FnCx::returned_failure`).
+pub(crate) const RETURNED_WITHOUT_FAILS: &str = "` doesn't say it `fails`";
+
+/// Whether `message` tells of a failure nothing handles, in any of the forms above.
+pub(crate) fn unhandled_failure(message: &str) -> bool {
+    message == UNHANDLED_RESULT
+        || message == UNHANDLED
+        || message.ends_with(UNHANDLED_GIVEN)
+        || message.ends_with(RETURNED_WITHOUT_FAILS)
+}
+
 pub(crate) fn unhandled_result(span: Span) -> Diagnostic {
-    Diagnostic::new("this is the result of something that can fail", span).with_help(
+    Diagnostic::new(UNHANDLED_RESULT, span).with_help(
         "handle the failure where it's made, on a line of its own: pass it up with `?`, or handle it with `except why:` and a block that uses `why`",
+    )
+}
+
+/// What can fail given where a plain value goes, as an argument: said with where it goes, and
+/// that an `except` on the call it's given to handles only that call's own failure, as
+/// `json.loads[Item](body.decode()) except why:` doesn't handle `decode`'s.
+fn unhandled_given(what: &str, expected: &Type, span: Span) -> Diagnostic {
+    let message = format!("{what} should be {}{UNHANDLED_GIVEN}", a(expected));
+    Diagnostic::new(message, span).with_help(
+        "write `?` after it to pass the failure up, from a function that says `fails`, or give it a line of its own with `except`: an `except` after the call it's given to handles only that call's own failure",
     )
 }
 
 /// A method called on what can fail, as `parse("12").upper()`: said with the call and what it
 /// fails with.
 pub(crate) fn result_used(called: &fennec_syntax::Expr, ty: &Type) -> Diagnostic {
-    let found = Diagnostic::new("this is the result of something that can fail", called.span);
+    let found = Diagnostic::new(UNHANDLED_RESULT, called.span);
     let (Some(written), Type::Result(_, error)) = (fennec_syntax::short_text(called), ty) else {
         return found.with_help("handle the failure where it's made, on a line of its own: pass it up with `?`, or handle it with `except`");
     };
@@ -177,8 +206,7 @@ pub(crate) fn dropped_failure(span: Span) -> Diagnostic {
 
 /// What can fail, of type `ty`, that nothing handles, with the help said from the call.
 pub(crate) fn unhandled(expr: &fennec_syntax::Expr, ty: Option<&Type>) -> Diagnostic {
-    Diagnostic::new("this can fail, but nothing handles it", expr.span)
-        .with_help(crate::plain::handle_it(expr, ty))
+    Diagnostic::new(UNHANDLED, expr.span).with_help(crate::plain::handle_it(expr, ty))
 }
 
 /// A condition that isn't a bool: Fennec has no truthiness. A bool from something that can fail,
@@ -225,6 +253,14 @@ pub(crate) fn no_method(ty: &Type, method: &str, span: Span) -> Diagnostic {
         "length" | "size" | "count" => diagnostic.with_help("use `len(x)`"),
         "push" | "add" => diagnostic.with_help("use `append`"),
         "trim" => diagnostic.with_help("use `strip()`"),
+        "is_alpha" | "is_alphabetic" | "is_letter" | "isletter" if is_text(ty) => diagnostic.with_help("use `isalpha()`"),
+        "is_alnum" | "is_alphanumeric" | "isalphanumeric" if is_text(ty) => diagnostic.with_help("use `isalnum()`"),
+        "is_space" | "is_whitespace" | "iswhitespace" if is_text(ty) => diagnostic.with_help("use `isspace()`"),
+        "is_upper" | "is_uppercase" | "isuppercase" if is_text(ty) => diagnostic.with_help("use `isupper()`"),
+        "is_lower" | "is_lowercase" | "islowercase" if is_text(ty) => diagnostic.with_help("use `islower()`"),
+        "is_digit" | "is_numeric" | "isnumeric" | "isdecimal" if is_text(ty) => {
+            diagnostic.with_help("use `isdigit()`, which takes the digits 0 to 9")
+        }
         "toUpperCase" | "to_uppercase" => diagnostic.with_help("use `upper()`"),
         "toLowerCase" | "to_lowercase" => diagnostic.with_help("use `lower()`"),
         "print" if *ty == Type::named("Stderr") => diagnostic.with_help(
@@ -233,8 +269,15 @@ pub(crate) fn no_method(ty: &Type, method: &str, span: Span) -> Diagnostic {
         "log" | "println" => diagnostic.with_help("use `stdout.print(...)`"),
         "copy" | "clone" => diagnostic.with_help("a plain `=` makes a copy already: `kept = value`"),
         "format" if matches!(ty, Type::Str | Type::LiteralStr) => diagnostic.with_help(F_STRINGS),
+        // Python's name, spelled too far from Fennec's to be offered as one like it.
+        "splitlines" if matches!(ty, Type::Str | Type::LiteralStr) => diagnostic.with_help("use `lines()`"),
         _ => diagnostic,
     }
+}
+
+/// Whether a method is called on text, a `str` or one written in the source.
+fn is_text(ty: &Type) -> bool {
+    matches!(ty, Type::Str | Type::LiteralStr)
 }
 
 /// What a problem `no_method` made says is missing: who it's missing from, as it says it, and the
@@ -366,7 +409,7 @@ pub(crate) fn mismatch(what: &str, expected: &Type, actual: &Type, span: Span) -
         return might_be_none(span);
     }
     if matches!(actual, Type::Result(..)) && !matches!(expected, Type::Result(..)) {
-        return unhandled_result(span);
+        return unhandled_given(what, expected, span);
     }
     let diagnostic =
         Diagnostic::new(format!("{what} should be {}, but this is {}", a(expected), a(actual)), span);
@@ -419,6 +462,55 @@ pub(crate) fn describe(ty: &Type) -> String {
     }
 }
 
+/// What to write for a format that pads to a width, as Python's `{n:>6}`, `{n:<6}`, `{n:^6}` or
+/// `{n:02}`, which Fennec has no format for: the text padded with `rjust`, `ljust`, `center` or
+/// `zfill`, as `str(value).rjust(6)`, or `f"{value:.2f}".rjust(8)` with the rest of the format.
+/// `None` for a format with no width.
+fn padded(spec: &str) -> Option<String> {
+    let aligned = |c: char| matches!(c, '<' | '>' | '^');
+    let mut chars = spec.chars();
+    // An alignment, after a character to pad with when there is one.
+    let (fill, align, rest) = match (chars.next(), chars.next()) {
+        (Some(fill), Some(align)) if aligned(align) => (Some(fill), Some(align), chars.as_str()),
+        (Some(align), _) if aligned(align) => (None, Some(align), spec.get(1..)?),
+        _ => (None, None, spec),
+    };
+    let zeros = align.is_none() && rest.starts_with('0');
+    let digits = rest.find(|c: char| !c.is_ascii_digit()).unwrap_or(rest.len());
+    let (width, after) = rest.split_at(digits);
+    let width: usize = width.parse().ok().filter(|width| *width > 0)?;
+    // What follows the width is kept only when it's a format Fennec has, as `.2f`: one that isn't,
+    // as `x`, is told the formats there are.
+    if !known_format(after) {
+        return None;
+    }
+    let method = match (align, zeros) {
+        (Some('<'), _) => "ljust",
+        (Some('^'), _) => "center",
+        (_, true) => "zfill",
+        _ => "rjust",
+    };
+    let text = if after.is_empty() { "str(value)".to_owned() } else { format!("f\"{{value:{after}}}\"") };
+    let fill = fill.filter(|fill| *fill != ' ').map_or_else(String::new, |fill| format!(", fill=\"{fill}\""));
+    Some(format!("a format has no width: pad the text instead, as `{text}.{method}({width}{fill})`"))
+}
+
+/// Whether `spec` is a format Fennec has, or none: an optional `,`, then `.N`, then `f` or `d`.
+fn known_format(spec: &str) -> bool {
+    let rest = spec.strip_prefix(',').unwrap_or(spec);
+    let rest = match rest.strip_prefix('.') {
+        Some(places) => {
+            let digits = places.find(|c: char| !c.is_ascii_digit()).unwrap_or(places.len());
+            if digits == 0 {
+                return false;
+            }
+            places.get(digits..).unwrap_or_default()
+        }
+        None => rest,
+    };
+    matches!(rest, "" | "f" | "d")
+}
+
 /// An f-string format spec that doesn't fit its value, or `None` when it fits.
 /// A spec is an optional `,` for thousands separators, an optional `.N` for decimal places,
 /// and an optional `f` or `d`; only a number takes one.
@@ -439,7 +531,8 @@ pub(crate) fn bad_spec(spec: &str, ty: &Type, span: Span) -> Option<Diagnostic> 
         None => (false, rest),
     };
     if !matches!(kind, "" | "d" | "f") {
-        return Some(Diagnostic::new(format!("Fennec has no format `{spec}`"), span).with_help(FORMS));
+        let help = padded(spec).unwrap_or_else(|| FORMS.to_owned());
+        return Some(Diagnostic::new(format!("Fennec has no format `{spec}`"), span).with_help(help));
     }
     // A sized integer formats as an int does, and an `f32` as a float.
     let number = match ty {
@@ -481,6 +574,27 @@ pub(crate) fn shared_case(owners: &[String], case: &str, span: Span) -> Diagnost
     let message = format!("`.{case}` is a case of {named}, so say which");
     let help = format!("write which: {}", written.join(" or "));
     Diagnostic::new(message, span).with_help(help)
+}
+
+/// How to compare what `shared` values hold, said where one is compared outside its lock.
+pub(crate) const SHARED_COMPARED_FIX: &str = "compare where it's true, inside the lock: `lock ana, ben as left, right:` then `left == right`; to ask whether two are the same one, compare the keys or `Id`s they were found by";
+
+/// `==`, `!=` or `in` on a value holding a `shared` one, which `what` names.
+pub(crate) fn shared_compared(what: &str, at: Span) -> Diagnostic {
+    Diagnostic::new(
+        format!("{what} can't compare a `shared` value: what it holds is read under its lock, and the answer would be old by the time it's used"),
+        at,
+    )
+    .with_help(SHARED_COMPARED_FIX)
+}
+
+/// `==`, `!=` or `in` on a capability, which `what` names.
+pub(crate) fn capability_compared(what: &str, at: Span) -> Diagnostic {
+    Diagnostic::new(
+        format!("{what} can't compare a capability: it's how a program reaches outside itself, not a value"),
+        at,
+    )
+    .with_help("compare what you read or got through it instead")
 }
 
 /// `with value as name:` where `value` isn't a source: it lends nothing for a block, so `name`

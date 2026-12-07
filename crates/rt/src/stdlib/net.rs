@@ -6,7 +6,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
-use std::net::{Shutdown, TcpListener, TcpStream, ToSocketAddrs, UdpSocket};
+use std::net::{IpAddr, Ipv4Addr, Shutdown, TcpListener, TcpStream, ToSocketAddrs, UdpSocket};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
@@ -76,6 +76,11 @@ struct Stream {
     /// Whether it's been closed from here. A task about to park on it looks first, as nothing
     /// would wake it after.
     closed: AtomicBool,
+    /// Where the server's half of its TLS handshake is, for a connection `accept` took with TLS,
+    /// which has it on its first read or write (see `shaken`).
+    handshake: Mutex<Handshake>,
+    /// Whether `handshake` is anything but done, so a read or a write looks at it only then.
+    handshake_due: AtomicBool,
     /// Whether its socket has been made not to block, which it then never does again: from the
     /// first time a task that can park reads from it or writes to it. From then on every wait on
     /// it is on a poll, a worker's for a task and a thread's own for anything else.
@@ -135,6 +140,19 @@ fn wake_waits(stream: &Stream) {
 enum Reading {
     Plain(BufReader<TcpStream>),
     Tls(Box<dyn SecureStream>),
+}
+
+/// Where a connection's TLS handshake is. A connection `accept` takes with TLS has its handshake
+/// on its first read or write, in the task or thread that makes it, rather than as it's taken: a
+/// client that never finishes one then can't hold up taking the next connection.
+enum Handshake {
+    /// Done, or never wanted: a plain connection, a client's, or one a task shook hands on.
+    Done,
+    /// Still to come, with the server's TLS.
+    Due(Arc<dyn TlsServer>),
+    /// Failed: the connection reads as ended, as if its client had hung up at once, and a write
+    /// fails as `Closed`, so a stranger can't fail a loop over a server's connections.
+    Failed,
 }
 
 impl Reading {
@@ -416,12 +434,18 @@ impl Fake {
             ("_connect", [Value::Str(host), Value::Int(port), Value::Bool(tls)]) => {
                 self.connect(host, port_of(*port, span)?, *tls)
             }
-            ("_listen", [Value::Int(port)]) => self.listen(port_of(*port, span)?, false),
-            ("_listen", [Value::Int(port), certificate]) => {
-                self.listen(port_of(*port, span)?, has_certificate(certificate, span)?)
+            ("_listen", [Value::Int(port), Value::Str(host)]) => {
+                let port = port_of(*port, span)?;
+                listen_address(host).and_then(|address| self.listen(port, address, false))
             }
-            ("_udp", []) => self.udp(0),
-            ("_udp", [Value::Int(port)]) => self.udp(port_of(*port, span)?),
+            ("_listen", [Value::Int(port), Value::Str(host), certificate]) => {
+                let (port, tls) = (port_of(*port, span)?, has_certificate(certificate, span)?);
+                listen_address(host).and_then(|address| self.listen(port, address, tls))
+            }
+            ("_udp", [Value::Int(port), Value::Str(host)]) => {
+                let port = port_of(*port, span)?;
+                listen_address(host).and_then(|address| self.udp(port, address))
+            }
             ("_connect" | "_listen" | "_udp" | "script" | "requests", _) => return Err(wrong(method, span)),
             _ => return Err(no_method(&Value::Capability(Capability::Net), method, span)),
         };
@@ -465,13 +489,14 @@ impl Fake {
                 }
                 failed.map_or_else(|| Ok(Value::Bytes(Rc::from(body))), Err)
             }
-            ("Connection", "read_line", []) => or_timed_out(self.read_line(handle, false, span), timeout)?,
-            ("Connection", "read_line.crlf", [Value::Bool(crlf)]) => {
-                or_timed_out(self.read_line(handle, *crlf, span), timeout)?
+            ("Connection", _, given) if let Some(options) = line_options(&method, given, span) => {
+                let (crlf, most) = options?;
+                or_timed_out(self.read_line(handle, crlf, most, span), timeout)?
             }
             ("Connection", "_read_head", given) if let Some(limits) = head::Limits::of(given) => {
                 head::read(limits, |_most| {
-                    let line = or_timed_out(self.read_line(handle, true, span), timeout)?;
+                    let line =
+                        or_timed_out(self.read_line(handle, true, Some(MOST_LINE_BYTES), span), timeout)?;
                     Ok(line.map(|line| match line {
                         Value::Str(text) => Some(text.to_string()),
                         _ => None,
@@ -542,7 +567,7 @@ impl Fake {
         }))
     }
 
-    pub(crate) fn listen(&mut self, port: u16, tls: bool) -> Result<Made, Failure> {
+    pub(crate) fn listen(&mut self, port: u16, address: Ipv4Addr, tls: bool) -> Result<Made, Failure> {
         let fake = self;
         let port = i64::from(port);
         if fake.servers.values().any(|(taken, _)| *taken == port) {
@@ -555,7 +580,8 @@ impl Fake {
         if tls {
             fake.secure.insert(handle);
         }
-        Ok(("Server", vec![("_handle", Value::Int(handle)), ("port", Value::Int(port))]))
+        let host = Value::str(&address.to_string());
+        Ok(("Server", vec![("_handle", Value::Int(handle)), ("port", Value::Int(port)), ("host", host)]))
     }
 
     pub(crate) fn connect(&mut self, host: &str, port: u16, tls: bool) -> Result<Made, Failure> {
@@ -606,7 +632,7 @@ impl Fake {
         Ok(())
     }
 
-    pub(crate) fn udp(&mut self, port: u16) -> Result<Made, Failure> {
+    pub(crate) fn udp(&mut self, port: u16, address: Ipv4Addr) -> Result<Made, Failure> {
         let fake = self;
         let port = i64::from(port);
         if fake.udp.values().any(|(taken, _)| *taken == port) {
@@ -616,7 +642,8 @@ impl Fake {
         let port = if port == 0 { 49152 + i64::try_from(fake.udp.len()).unwrap_or(0) } else { port };
         let handle = fake.handle();
         fake.udp.insert(handle, (port, VecDeque::new()));
-        Ok(("UdpSocket", vec![("_handle", Value::Int(handle)), ("port", Value::Int(port))]))
+        let host = Value::str(&address.to_string());
+        Ok(("UdpSocket", vec![("_handle", Value::Int(handle)), ("port", Value::Int(port)), ("host", host)]))
     }
 
     /// The next packet for a socket in a test. With none waiting, none can come, since nothing
@@ -715,21 +742,25 @@ impl Fake {
         ))
     }
 
-    /// A line from a test's connection, refused as a real one is: too long, or a bare `\n` with `crlf`.
+    /// A line from a test's connection, refused as a real one is: longer than `most`, which is by
+    /// default less for a connection a server accepted, or a bare `\n` with `crlf`.
     fn read_line(
         &mut self,
         handle: i64,
         crlf: bool,
+        most: Option<usize>,
         span: Span,
     ) -> Result<Result<Value, Failure>, Diagnostic> {
+        let served = self.labels.contains_key(&handle);
+        let most = most.unwrap_or(if served { SERVED_LINE_BYTES } else { MOST_LINE_BYTES });
         if let Some(stream) = self.streams.get(&handle)
-            && stream.inbox.len() > MOST_LINE_BYTES
-            && !stream.inbox.iter().take(MOST_LINE_BYTES + 1).any(|byte| *byte == b'\n')
+            && stream.inbox.len() > most
+            && !stream.inbox.iter().take(most + 1).any(|byte| *byte == b'\n')
         {
-            return Ok(Err(Failure::Other(line_too_long())));
+            return Ok(Err(Failure::Other(line_too_long(most))));
         }
         let line = self.read(handle, None, span)?;
-        Ok(line.and_then(|line| match line.as_deref().and_then(|line| line_refused(line, crlf)) {
+        Ok(line.and_then(|line| match line.as_deref().and_then(|line| line_refused(line, crlf, most)) {
             Some(why) => Err(Failure::Other(why)),
             None => Ok(line_value(line.as_deref())),
         }))
@@ -871,18 +902,23 @@ pub(crate) fn real_net(
         ("_connect.tls" | "_connect", [Value::Str(host), Value::Int(port), Value::Bool(tls)]) => {
             connect(host, port_of(*port, span)?, timeout.unwrap_or(CONNECT_TIMEOUT), *tls)
         }
-        ("_listen", [Value::Int(port)]) => listen(port_of(*port, span)?, None),
+        ("_listen", [Value::Int(port), Value::Str(host)]) => {
+            let port = port_of(*port, span)?;
+            listen_address(host).and_then(|address| listen(port, address, None))
+        }
         // `tls=Certificate(...)`, or `None`, which native code keeps on the method's name.
-        ("_listen.tls" | "_listen", [Value::Int(port), certificate]) => {
+        ("_listen.tls" | "_listen", [Value::Int(port), Value::Str(host), certificate]) => {
+            let port = port_of(*port, span)?;
             match tls_server(certificate, span)? {
-                Ok(tls) => listen(port_of(*port, span)?, tls),
+                Ok(tls) => listen_address(host).and_then(|address| listen(port, address, tls)),
                 Err(failure) => Err(failure),
             }
         }
-        ("_udp", []) => udp(0),
-        // Native code keeps a named argument on the method's name.
-        ("_udp" | "_udp.port", [Value::Int(port)]) => udp(port_of(*port, span)?),
-        ("_connect" | "_connect.tls" | "_listen" | "_listen.tls" | "_udp" | "_udp.port", _) => {
+        ("_udp", [Value::Int(port), Value::Str(host)]) => {
+            let port = port_of(*port, span)?;
+            listen_address(host).and_then(|address| udp(port, address))
+        }
+        ("_connect" | "_connect.tls" | "_listen" | "_listen.tls" | "_udp", _) => {
             return Err(wrong(method, span));
         }
         _ => return Err(no_method(&Value::Capability(Capability::Net), method, span)),
@@ -942,12 +978,13 @@ pub(crate) fn real_connection(
             body(handle, bytes_asked(*size, span)?, timeout).map(|data| Value::Bytes(Rc::from(data)))
         }
         ("read_line", []) => read_line(handle, timeout).map(|line| line_value(line.as_deref())),
-        ("read_line.crlf", [Value::Bool(crlf)]) => {
-            read_line_crlf(handle, timeout, *crlf).map(|line| line_value(line.as_deref()))
+        (_, given) if let Some(options) = line_options(method, given, span) => {
+            let (crlf, most) = options?;
+            read_line_within(handle, timeout, crlf, most).map(|line| line_value(line.as_deref()))
         }
         ("_read_head", given) if let Some(limits) = head::Limits::of(given) => {
             head::read_lines(limits, |most| {
-                let line = read_line_within(handle, timeout, true, most)?;
+                let line = read_line_within(handle, timeout, true, Some(most.min(MOST_LINE_BYTES)))?;
                 Ok(line.map(|line| String::from_utf8_lossy(trim_line(&line)).into_owned()))
             })
         }
@@ -1166,8 +1203,8 @@ fn in_order<'a>(name: &'a str, args: &[Value]) -> (&'a str, Vec<Value>) {
     let mut ordered = plain.to_vec();
     let params: &[&str] = match method {
         "_connect" => &["host", "port", "tls"],
-        "_listen" => &["port", "tls"],
-        "_udp" => &["port"],
+        "_listen" => &["port", "host", "tls"],
+        "_udp" => &["port", "host"],
         _ => &[],
     };
     for param in params.iter().skip(plain.len()) {
@@ -1189,7 +1226,7 @@ pub(crate) fn timed(
     args: &[Value],
     span: Span,
 ) -> Result<(String, Vec<Value>, Option<Duration>), Diagnostic> {
-    const NAMED: [&str; 5] = ["timeout", "crlf", "tls", "port", "host"];
+    const NAMED: [&str; 6] = ["timeout", "crlf", "max_line", "tls", "port", "host"];
     // The named arguments are the parts at the name's end that name one, at most as many as there
     // are arguments, which are the last arguments in the same order. They're read from the end,
     // in place: every call on a socket comes through here, and splitting its name into a list and
@@ -1247,25 +1284,66 @@ pub(crate) fn parts_of(head: &Value, body: &Value) -> Vec<u8> {
     parts
 }
 
-/// The most bytes a line read from a connection may hold, its ending included. A line longer
-/// than this fails, rather than take as much memory as whoever's sending it likes.
+/// The most bytes a line read from a connection may hold, its ending included, unless the read
+/// says otherwise with `max_line=`. A line longer than this fails, rather than take as much memory
+/// as whoever's sending it likes.
 pub(crate) const MOST_LINE_BYTES: usize = 1 << 20;
 
-/// What a line too long to read fails with, the same words wherever it's read.
-pub(crate) fn line_too_long() -> String {
-    format!("a line was longer than {MOST_LINE_BYTES} bytes")
+/// `MOST_LINE_BYTES` for a connection a server took, which anyone who can reach the server can
+/// send to.
+pub(crate) const SERVED_LINE_BYTES: usize = 64 * 1024;
+
+/// How long a read on a connection a server took waits for something to come when it's given no
+/// `timeout=`: a client that goes quiet can't hold its connection, and what's serving it, for good.
+/// A client's connection waits as long as it takes.
+pub(crate) const SERVED_READ_WAIT: Duration = Duration::from_mins(5);
+
+/// What a line too long to read fails with, the same words wherever it's read, naming the most
+/// it could hold.
+pub(crate) fn line_too_long(most: usize) -> String {
+    format!("a line was longer than {most} bytes")
 }
 
 /// Whether a read failed on a line too long to read, as `_read_head` tells a request line too
 /// long from a header too long.
 pub(crate) fn is_line_too_long(failure: &Failure) -> bool {
-    matches!(failure, Failure::Other(why) if *why == line_too_long())
+    matches!(failure, Failure::Other(why) if why.starts_with("a line was longer than "))
 }
 
-/// Why a line read fails: it's too long, or, with `crlf`, it ended with no `\r` before its `\n`.
-pub(crate) fn line_refused(line: &[u8], crlf: bool) -> Option<String> {
-    if line.len() > MOST_LINE_BYTES {
-        return Some(line_too_long());
+/// `read_line`'s forms as `timed` leaves them: `read_line`, then `crlf` and `max_line` in the order
+/// they were written, as `read_line.max_line.crlf`. Gives `crlf=`, and `max_line=` when it was
+/// given; `None` for a method that isn't one of them.
+pub(crate) fn line_options(
+    method: &str,
+    args: &[Value],
+    span: Span,
+) -> Option<Result<(bool, Option<usize>), Diagnostic>> {
+    let named = method.strip_prefix("read_line")?;
+    if !(named.is_empty() || named.starts_with('.')) || named.matches('.').count() != args.len() {
+        return None;
+    }
+    let (mut crlf, mut most) = (false, None);
+    for (name, given) in named.split('.').skip(1).zip(args) {
+        match (name, given) {
+            ("crlf", Value::Bool(given)) => crlf = *given,
+            ("max_line", Value::Int(given)) => match usize::try_from(*given) {
+                Ok(bytes) if bytes > 0 => most = Some(bytes),
+                _ => {
+                    let why = format!("`max_line=` takes a number of bytes above 0, not {given}");
+                    return Some(Err(Diagnostic::new(why, span)));
+                }
+            },
+            _ => return None,
+        }
+    }
+    Some(Ok((crlf, most)))
+}
+
+/// Why a line read fails: it's longer than `most` bytes, or, with `crlf`, it ended with no `\r`
+/// before its `\n`.
+pub(crate) fn line_refused(line: &[u8], crlf: bool, most: usize) -> Option<String> {
+    if line.len() > most {
+        return Some(line_too_long(most));
     }
     let bare =
         line.last() == Some(&b'\n') && line.len().checked_sub(2).and_then(|at| line.get(at)) != Some(&b'\r');
@@ -1419,7 +1497,7 @@ pub(crate) fn connected_parked(
     timeout: Duration,
     by: Option<Instant>,
 ) -> Result<(TcpStream, String), Failure> {
-    let addresses: Vec<std::net::SocketAddr> = if let Ok(address) = host.parse::<std::net::IpAddr>() {
+    let addresses: Vec<std::net::SocketAddr> = if let Ok(address) = host.parse::<IpAddr>() {
         vec![std::net::SocketAddr::new(address, port)]
     } else {
         let name = host.to_owned();
@@ -1445,7 +1523,7 @@ pub(crate) fn looked_up_by(
     deadline: Instant,
     timeout: Duration,
 ) -> Result<Vec<std::net::SocketAddr>, Failure> {
-    if let Ok(address) = host.parse::<std::net::IpAddr>() {
+    if let Ok(address) = host.parse::<IpAddr>() {
         return Ok(vec![std::net::SocketAddr::new(address, port)]);
     }
     let name = host.to_owned();
@@ -1537,8 +1615,7 @@ pub(crate) fn first_connected<T>(
 
 /// For each name with more than one address, the one that last connected. A process asks few
 /// names, so past `MOST_ANSWERED` it starts again rather than choosing which to forget.
-static ANSWERED: LazyLock<Mutex<HashMap<String, std::net::IpAddr>>> =
-    LazyLock::new(|| Mutex::new(HashMap::new()));
+static ANSWERED: LazyLock<Mutex<HashMap<String, IpAddr>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 const MOST_ANSWERED: usize = 256;
 
 /// `host`'s addresses with the one that last connected for it first, the rest in the order they
@@ -1556,7 +1633,7 @@ fn answered_first(host: &str, addresses: &[std::net::SocketAddr]) -> Vec<std::ne
 }
 
 /// Remembers that `ip` connected for `host`.
-fn remember(host: &str, ip: std::net::IpAddr) {
+fn remember(host: &str, ip: IpAddr) {
     let mut answered = ANSWERED.lock().unwrap_or_else(PoisonError::into_inner);
     let host = host.to_ascii_lowercase();
     if answered.len() >= MOST_ANSWERED && !answered.contains_key(&host) {
@@ -1620,6 +1697,10 @@ fn start_tls(handle: i64, host: &str, timeout: Duration) -> Result<(), Failure> 
 /// so nothing else reads or writes in the middle of the handshake.
 fn upgrade(handle: i64, host: &str, timeout: Duration, shake: http::RawTls) -> Result<(), Failure> {
     let stream = stream(handle)?;
+    // A server's connection whose handshake is still to come has TLS already.
+    if stream.handshake_due.load(Ordering::SeqCst) {
+        return Err(Failure::Tls(ALREADY_TLS.to_owned()));
+    }
     let _writing = stream.writing.lock().unwrap_or_else(PoisonError::into_inner);
     let mut reader = stream.reader.lock().unwrap_or_else(PoisonError::into_inner);
     let Reading::Plain(plain) = &*reader else { return Err(Failure::Tls(ALREADY_TLS.to_owned())) };
@@ -1737,6 +1818,8 @@ fn keep_stream_made(
         reads_by: Mutex::new(None),
         body_held: BodyHeld::default(),
         closed: AtomicBool::new(false),
+        handshake: Mutex::new(Handshake::Done),
+        handshake_due: AtomicBool::new(false),
         never_blocks: AtomicBool::new(never_blocks),
         #[cfg(windows)]
         reader_never_blocks: AtomicBool::new(never_blocks),
@@ -1762,25 +1845,51 @@ type Secured = Box<dyn SecureStream>;
 /// 300 connections at once were reset (#1903).
 const LISTEN_QUEUE: i32 = i32::MAX;
 
-/// A listener on every address of this machine at `port`, or one the system picks for 0, with as
-/// long a queue as the system allows.
-fn bound(port: u16) -> std::io::Result<TcpListener> {
-    let socket = socket2::Socket::new(socket2::Domain::IPV4, socket2::Type::STREAM, None)?;
+/// A listener on `address`, at its port or at one the system picks for 0, with as long a queue as
+/// the system allows.
+fn bound(address: std::net::SocketAddr) -> std::io::Result<TcpListener> {
+    let socket = socket2::Socket::new(socket2::Domain::for_address(address), socket2::Type::STREAM, None)?;
     // As Rust's `bind` does everywhere but Windows, where it would let another socket take the
     // port too: a server started again binds its port at once, not once the last one's closed
     // connections have timed out.
     #[cfg(not(windows))]
     socket.set_reuse_address(true)?;
-    socket.bind(&std::net::SocketAddr::from(([0, 0, 0, 0], port)).into())?;
+    socket.bind(&address.into())?;
     socket.listen(LISTEN_QUEUE)?;
     Ok(socket.into())
 }
 
-fn listen(port: u16, tls: Option<Arc<dyn TlsServer>>) -> Result<Made, Failure> {
-    let listener = bound(port).map_err(|error| match error.kind() {
-        ErrorKind::AddrInUse => Failure::Other(format!("port {port} is already in use")),
-        _ => Failure::Other(error.to_string()),
-    })?;
+/// The address a server or a UDP socket binds, from `host=`: `127.0.0.1`, this machine only,
+/// unless the program says otherwise, as `0.0.0.0` for every address it has (decided 2026-11-30).
+///
+/// A name isn't taken, `localhost` included: it can stand for two addresses, `127.0.0.1` and
+/// `::1`, and systems differ on which comes first, so a server on one is refused at the other. An
+/// address is what's bound, so it's what's written. Nor is an IPv6 address yet: sockets here are
+/// IPv4 only. Each fails as `NetError.Other`, which a `HOST` read from the environment can come to,
+/// rather than stopping the program.
+fn listen_address(host: &str) -> Result<Ipv4Addr, Failure> {
+    let leave_it_out =
+        "leave `host=` out for this machine only, or write `host=\"0.0.0.0\"` for every address";
+    match host.parse::<IpAddr>() {
+        Ok(IpAddr::V4(address)) => Ok(address),
+        Ok(IpAddr::V6(_)) => Err(Failure::Other(format!(
+            "`{host}` is an IPv6 address, and listening on IPv6 isn't built yet: {leave_it_out}"
+        ))),
+        Err(_) => Err(Failure::Other(format!(
+            "`host=\"{host}\"` isn't an address, and a server listens on an address, not a name: {leave_it_out}"
+        ))),
+    }
+}
+
+fn listen(port: u16, address: Ipv4Addr, tls: Option<Arc<dyn TlsServer>>) -> Result<Made, Failure> {
+    let listener =
+        bound(std::net::SocketAddr::from((address, port))).map_err(|error| match error.kind() {
+            ErrorKind::AddrInUse => Failure::Other(format!("port {port} is already in use")),
+            ErrorKind::AddrNotAvailable => {
+                Failure::Other(format!("`{address}` isn't an address of this machine"))
+            }
+            _ => Failure::Other(error.to_string()),
+        })?;
     let port = listener.local_addr().map_or(port, |address| address.port());
     let handle = open(|open| {
         let handle = fresh_handle(open);
@@ -1796,7 +1905,11 @@ fn listen(port: u16, tls: Option<Arc<dyn TlsServer>>) -> Result<Made, Failure> {
         );
         handle
     });
-    Ok(("Server", vec![("_handle", Value::Int(handle)), ("port", Value::Int(i64::from(port)))]))
+    let host = Value::str(&address.to_string());
+    Ok((
+        "Server",
+        vec![("_handle", Value::Int(handle)), ("port", Value::Int(i64::from(port))), ("host", host)],
+    ))
 }
 
 fn stream(handle: i64) -> Result<Arc<Stream>, Failure> {
@@ -1917,26 +2030,20 @@ fn read(handle: i64, count: usize, timeout: Option<Duration>) -> Result<Vec<u8>,
 }
 
 fn read_line(handle: i64, timeout: Option<Duration>) -> Result<Option<Vec<u8>>, Failure> {
-    read_line_crlf(handle, timeout, false)
+    read_line_within(handle, timeout, false, None)
 }
 
-/// `read_line`, which with `crlf` fails on a line ended by a bare `\n`. A line longer than
-/// `MOST_LINE_BYTES` fails too.
-fn read_line_crlf(handle: i64, timeout: Option<Duration>, crlf: bool) -> Result<Option<Vec<u8>>, Failure> {
-    read_line_within(handle, timeout, crlf, MOST_LINE_BYTES)
-}
-
-/// `read_line_crlf`, failing as too long once the line, with its ending, is past `most` bytes or
-/// `MOST_LINE_BYTES`, whichever is fewer: as a request's head reads each line, with what's left of
-/// its room.
+/// The next line, which with `crlf` fails when it ends with a bare `\n`, and fails as too long once
+/// it's past `most` bytes, its ending included: by default `MOST_LINE_BYTES`, or `SERVED_LINE_BYTES`
+/// on a connection a server took. A request's head reads each line with what's left of its room.
 fn read_line_within(
     handle: i64,
     timeout: Option<Duration>,
     crlf: bool,
-    most: usize,
+    most: Option<usize>,
 ) -> Result<Option<Vec<u8>>, Failure> {
-    let most = most.min(MOST_LINE_BYTES);
     let stream = stream(handle)?;
+    let most = most.unwrap_or(if stream.served { SERVED_LINE_BYTES } else { MOST_LINE_BYTES });
     let mut line = std::mem::take(&mut *stream.partial_line.lock().unwrap_or_else(PoisonError::into_inner));
     let between = line.is_empty() && !stream.read_since_write.load(Ordering::SeqCst);
     // What a read cut short by having to wait got is kept in `line`, and the next adds to it. It
@@ -1953,10 +2060,7 @@ fn read_line_within(
     if read? > 0 {
         stream.read_since_write.store(true, Ordering::SeqCst);
     }
-    if line.len() > most {
-        return Err(Failure::Other(line_too_long()));
-    }
-    if let Some(why) = line_refused(&line, crlf) {
+    if let Some(why) = line_refused(&line, crlf, most) {
         return Err(Failure::Other(why));
     }
     Ok((!line.is_empty()).then_some(line))
@@ -1971,6 +2075,9 @@ fn write(handle: i64, data: &[u8]) -> Result<(), Failure> {
 fn write_within(handle: i64, mut data: &[u8], timeout: Option<Duration>) -> Result<(), Failure> {
     wrote_to_a_connection();
     let stream = stream(handle)?;
+    if !shaken(&stream) {
+        return Err(Failure::Closed);
+    }
     let deadline = timeout.map(|timeout| Instant::now() + timeout);
     stream.read_since_write.store(false, Ordering::SeqCst);
     let _writing = lock_parking(&stream.writing);
@@ -2125,7 +2232,7 @@ fn handle_and_port(made: &Made) -> (i64, u16) {
 /// A listener on a port of its own, for tests of taking connections by hand: its handle and port.
 #[cfg(test)]
 pub(crate) fn listened() -> (i64, u16) {
-    handle_and_port(&listen(0, None).ok().unwrap())
+    handle_and_port(&listen(0, Ipv4Addr::LOCALHOST, None).ok().unwrap())
 }
 
 /// The next connection on a listener, waiting no longer than `limit`, or as long as it takes.
@@ -2137,7 +2244,7 @@ pub(crate) fn accepted_within(server: i64, limit: Option<Duration>) -> Result<i6
 /// A UDP socket on a port of its own: its handle and port.
 #[cfg(test)]
 pub(crate) fn udp_bound() -> (i64, u16) {
-    handle_and_port(&udp(0).ok().unwrap())
+    handle_and_port(&udp(0, Ipv4Addr::LOCALHOST).ok().unwrap())
 }
 
 /// The next packet on a UDP socket, waiting no longer than `limit`.
@@ -2232,6 +2339,12 @@ pub(crate) fn off_thread<R: Send + 'static>(work: impl FnOnce() -> R + Send + 's
     }
 }
 
+/// How long a read given `timeout` waits when nothing says by when the connection's reads have to
+/// be done: on a connection a server took, `SERVED_READ_WAIT` unless it's given one.
+fn waits_for(stream: &Stream, timeout: Option<Duration>) -> Option<Duration> {
+    timeout.or(stream.served.then_some(SERVED_READ_WAIT))
+}
+
 /// Runs `read` on a connection, plain or through TLS: parked if it has to wait in a task, and
 /// otherwise waiting at most `timeout`. A task holds the connection only while it tries, never
 /// while it waits, so another task can write to it meanwhile.
@@ -2243,6 +2356,9 @@ fn reading<T>(
     between: bool,
     mut read: impl FnMut(&mut dyn BufRead) -> std::io::Result<T>,
 ) -> Result<T, Failure> {
+    if !shaken(stream) {
+        return read(&mut std::io::empty()).map_err(|error| Failure::of(&error, timeout));
+    }
     // A read waits no longer than what's left before the connection's reads have to be done by.
     let timeout = match *stream.reads_by.lock().unwrap_or_else(PoisonError::into_inner) {
         Some((by, whole)) => {
@@ -2252,7 +2368,7 @@ fn reading<T>(
             }
             Some(timeout.map_or(left, |timeout| timeout.min(left)))
         }
-        None => timeout,
+        None => waits_for(stream, timeout),
     };
     let attempt = || {
         let mut reader = stream.reader.lock().unwrap_or_else(PoisonError::into_inner);
@@ -2858,49 +2974,66 @@ fn accept_in_the_kernel(
 }
 
 /// The next connection on a server, by its handle, within `timeout` if there is one. On a server
-/// with TLS, a connection whose handshake fails is that client's, never the server's: it's closed,
-/// and the server goes on to the next, within what's left of `timeout` (TLS audit, 2026-11-30).
-/// Before, the failure was `accept`'s, so a port scan, or a browser that doesn't trust the
-/// certificate, ended a `for conn in server` loop. Only the listener's own failures are the server's.
+/// with TLS, the handshake comes on the connection's first read or write (`shaken`), so a client
+/// that never shakes hands holds up no one taking connections one at a time, and a handshake that
+/// fails is that client's, never the server's: a port scan, or a browser that doesn't trust the
+/// certificate, never ends a `for conn in server` loop. Only the listener's own failures are the
+/// server's.
 fn accept(handle: i64, timeout: Option<Duration>) -> Result<(i64, String), Failure> {
     let Some(Socket::Listener(listening)) = open(|open| open.get(&handle).cloned()) else {
         return Err(closed_here());
     };
-    let deadline = timeout.map(|timeout| Instant::now() + timeout);
-    loop {
-        let left = deadline.map(|deadline| deadline.saturating_duration_since(Instant::now()));
-        #[cfg(any(test, feature = "threads"))]
-        let accepted = accept_on_a_poll(&listening, left);
-        #[cfg(not(any(test, feature = "threads")))]
-        let accepted = accept_in_the_kernel(&listening.listener, left);
-        // Timed out after a handshake failed, it's still the whole `timeout` the caller waited.
-        let (stream, peer) = accepted.map_err(|failure| match failure {
-            Failure::TimedOut(_) => Failure::TimedOut(timeout.unwrap_or_default()),
-            failure => failure,
-        })?;
-        stream.set_nonblocking(false).map_err(|error| Failure::Other(error.to_string()))?;
-        match kept_after_accept(listening.tls.as_ref(), stream, peer.to_string()) {
-            Err(_) if listening.tls.is_some() => {}
-            kept => return kept,
-        }
-    }
+    #[cfg(any(test, feature = "threads"))]
+    let (stream, peer) = accept_on_a_poll(&listening, timeout)?;
+    #[cfg(not(any(test, feature = "threads")))]
+    let (stream, peer) = accept_in_the_kernel(&listening.listener, timeout)?;
+    stream.set_nonblocking(false).map_err(|error| Failure::Other(error.to_string()))?;
+    kept_after_accept(listening.tls.as_ref(), stream, peer.to_string())
 }
 
-/// Keeps a connection a server just took, by its handle, with TLS over it first when the server
-/// has it: the server's half of the handshake is done here.
+/// Keeps a connection a server just took, by its handle. When the server has TLS, the server's
+/// half of the handshake is still to come, on the connection's first read or write (`shaken`).
 fn kept_after_accept(
     tls: Option<&Arc<dyn TlsServer>>,
     stream: TcpStream,
     peer: String,
 ) -> Result<(i64, String), Failure> {
-    let (secured, never_blocks) = match tls {
-        Some(tls) => {
-            let (secured, never_blocks) = accepted_securely(tls, &stream)?;
-            (Some(secured), never_blocks)
-        }
-        None => (None, false),
-    };
-    Ok((keep_stream_made(stream, peer.clone(), secured, (true, never_blocks))?, peer))
+    let handle = keep_stream_made(stream, peer.clone(), None, (true, false))?;
+    if let Some(tls) = tls {
+        let kept = self::stream(handle)?;
+        *kept.handshake.lock().unwrap_or_else(PoisonError::into_inner) = Handshake::Due(Arc::clone(tls));
+        kept.handshake_due.store(true, Ordering::SeqCst);
+    }
+    Ok((handle, peer))
+}
+
+/// Whether a connection can be read and written: once the server's half of a TLS handshake that
+/// was still to come is done, here, in the task or thread reading or writing first, with
+/// `HANDSHAKE_TIMEOUT` from when it starts. One whose handshake failed can't be, and reads as
+/// ended. A second task reading or writing meanwhile waits for the handshake to be done.
+fn shaken(stream: &Stream) -> bool {
+    if !stream.handshake_due.load(Ordering::SeqCst) {
+        return true;
+    }
+    let mut handshake = lock_parking(&stream.handshake);
+    if let Handshake::Due(tls) = &*handshake {
+        let tls = Arc::clone(tls);
+        *handshake = if let Ok((secured, never_blocks)) = accepted_securely(&tls, &stream.socket) {
+            *stream.reader.lock().unwrap_or_else(PoisonError::into_inner) = Reading::Tls(secured);
+            if never_blocks {
+                stream.never_blocks.store(true, Ordering::SeqCst);
+                #[cfg(windows)]
+                stream.reader_never_blocks.store(true, Ordering::SeqCst);
+            }
+            stream.handshake_due.store(false, Ordering::SeqCst);
+            Handshake::Done
+        } else {
+            // The client's to blame, so it's let go of as if it had hung up.
+            let _ = stream.socket.shutdown(Shutdown::Both);
+            Handshake::Failed
+        };
+    }
+    matches!(*handshake, Handshake::Done)
 }
 
 /// How long a connection a server took has to finish its handshake.
@@ -2935,6 +3068,14 @@ pub(crate) fn accepted(server: i64) -> Result<i64, Failure> {
     accept(server, None).map(|(connection, _)| connection)
 }
 
+/// Whether a connection a server took one at a time is through its TLS handshake, doing it now if
+/// it's still to come: as a server serving many connections does, a server serving one at a time
+/// shakes hands before a round starts, and a client whose handshake fails is never served.
+#[cfg(not(any(test, feature = "threads")))]
+pub(crate) fn shook_hands(connection: i64) -> bool {
+    stream(connection).is_ok_and(|kept| shaken(&kept))
+}
+
 /// Closes a connection a server took one at a time.
 #[cfg(not(any(test, feature = "threads")))]
 pub(crate) fn closed(connection: i64) {
@@ -2966,11 +3107,8 @@ pub(crate) fn drain_on_stop(server: i64) -> Option<u64> {
     let grace = (*listening.stop.lock().unwrap_or_else(PoisonError::into_inner))?;
     let mut address = listening.listener.local_addr().ok()?;
     if address.ip().is_unspecified() {
-        let loopback: std::net::IpAddr = if address.is_ipv4() {
-            std::net::Ipv4Addr::LOCALHOST.into()
-        } else {
-            std::net::Ipv6Addr::LOCALHOST.into()
-        };
+        let loopback: IpAddr =
+            if address.is_ipv4() { Ipv4Addr::LOCALHOST.into() } else { std::net::Ipv6Addr::LOCALHOST.into() };
         address.set_ip(loopback);
     }
     PLAIN_DRAINS.store(true, Ordering::SeqCst);
@@ -2994,9 +3132,12 @@ pub(crate) fn drain_on_stop(server: i64) -> Option<u64> {
     })))
 }
 
-fn udp(port: u16) -> Result<Made, Failure> {
-    let socket = UdpSocket::bind(("0.0.0.0", port)).map_err(|error| match error.kind() {
+fn udp(port: u16, address: Ipv4Addr) -> Result<Made, Failure> {
+    let socket = UdpSocket::bind((address, port)).map_err(|error| match error.kind() {
         ErrorKind::AddrInUse => Failure::Other(format!("port {port} is already in use")),
+        ErrorKind::AddrNotAvailable => {
+            Failure::Other(format!("`{address}` isn't an address of this machine"))
+        }
         _ => Failure::Other(error.to_string()),
     })?;
     let port = socket.local_addr().map_or(port, |address| address.port());
@@ -3014,7 +3155,11 @@ fn udp(port: u16) -> Result<Made, Failure> {
         );
         handle
     });
-    Ok(("UdpSocket", vec![("_handle", Value::Int(handle)), ("port", Value::Int(i64::from(port)))]))
+    let host = Value::str(&address.to_string());
+    Ok((
+        "UdpSocket",
+        vec![("_handle", Value::Int(handle)), ("port", Value::Int(i64::from(port))), ("host", host)],
+    ))
 }
 
 fn udp_socket(handle: i64) -> Result<Arc<Udp>, Failure> {
@@ -3094,11 +3239,24 @@ fn receive(handle: i64, timeout: Option<Duration>) -> Result<(Vec<u8>, String), 
 fn send_to(handle: i64, data: &[u8], address: &str) -> Result<(), Failure> {
     let udp = udp_socket(handle)?;
     let host = address.rsplit_once(':').map_or(address, |(host, _)| host);
+    // The socket is IPv4, so of a name's addresses it takes the first IPv4 one: `localhost` can
+    // give `::1` first, which it couldn't send to.
     let target = address
         .to_socket_addrs()
         .map_err(|_| Failure::NotFound(host.to_owned()))?
-        .next()
+        .find(std::net::SocketAddr::is_ipv4)
         .ok_or_else(|| Failure::NotFound(host.to_owned()))?;
+    // A socket on loopback reaches only this machine, and the system says so in its own words, or
+    // drops what's sent with nothing said.
+    if let Ok(bound) = udp.socket.local_addr()
+        && bound.ip().is_loopback()
+        && !target.ip().is_loopback()
+    {
+        return Err(Failure::Other(format!(
+            "this socket is on {}, so it reaches only this machine: open it with `host=\"0.0.0.0\"`",
+            bound.ip()
+        )));
+    }
     #[cfg(not(any(test, feature = "threads")))]
     {
         udp.socket.send_to(data, target).map(|_| ()).map_err(|error| Failure::of(&error, None))
@@ -3188,8 +3346,13 @@ fn say_closing(stream: &Stream) {
 /// How long a connection a server took reads what the other side still sends, as it closes.
 pub(crate) const LINGER: Duration = Duration::from_secs(2);
 
-/// How long that waits for more once the other side has gone quiet.
-pub(crate) const LINGER_QUIET: Duration = Duration::from_millis(200);
+/// How long that waits for more once the other side has gone quiet: a second, the least RFC 6298
+/// lets a sender wait before it sends again what it hasn't heard was received. Bytes lost on the
+/// way can take that long to come again, and a close that took the other side for done before then
+/// was reset when they came, which throws away what it hadn't read yet: the answer. At 200 ms, as
+/// it was, one lost packet could do that. `LINGER` still bounds how long a client that keeps
+/// sending holds the close.
+pub(crate) const LINGER_QUIET: Duration = Duration::from_secs(1);
 
 /// Closes `socket`'s sending side and reads what the other side still sends, until it closes,
 /// goes quiet for `LINGER_QUIET`, or `LINGER` passes. Closing with what it sent still unread
@@ -3313,7 +3476,10 @@ pub(crate) mod tests {
 
     use std::rc::Rc;
 
-    use super::{Failure, Fake, MOST_LINE_BYTES, Made, close, receive, udp};
+    use super::{
+        Failure, Fake, MOST_LINE_BYTES, Made, SERVED_LINE_BYTES, SERVED_READ_WAIT, close, line_too_long,
+        receive, udp,
+    };
     use crate::value::Value;
 
     /// How many connect at once to a server that takes none yet.
@@ -3452,7 +3618,7 @@ pub(crate) mod tests {
     /// of 300 at once were. Each taken is closed at once, so the test holds no more than 200 sockets.
     #[test]
     fn a_servers_queue_keeps_as_many_connections_as_the_system_allows() {
-        let listener = super::bound(0).unwrap();
+        let listener = super::bound(std::net::SocketAddr::from(([127, 0, 0, 1], 0))).unwrap();
         let port = listener.local_addr().unwrap().port();
         let address = socket2::SockAddr::from(std::net::SocketAddr::from(([127, 0, 0, 1], port)));
         let clients: Vec<socket2::Socket> = (0..CONNECTING)
@@ -3480,6 +3646,85 @@ pub(crate) mod tests {
         }
     }
 
+    /// The address this machine would send from to reach the network: one of its own that isn't
+    /// loopback. A UDP socket's `connect` only picks the route, and sends nothing.
+    fn this_machines_other_address() -> std::net::IpAddr {
+        let socket = std::net::UdpSocket::bind(("0.0.0.0", 0)).unwrap();
+        // 192.0.2.1 is kept for documentation (RFC 5737), so nothing's there to hear it.
+        socket.connect(("192.0.2.1", 9)).expect("this machine has no route to the network");
+        let address = socket.local_addr().unwrap().ip();
+        assert!(!address.is_loopback() && !address.is_unspecified(), "no address but loopback: {address}");
+        address
+    }
+
+    /// A server binds `127.0.0.1` unless it's given `host=` (decided 2026-11-30), as a UDP
+    /// socket on a port named does: from another address of this machine nothing reaches either
+    /// on `127.0.0.1`, and on `0.0.0.0` that address does. Each says what it's bound to as its
+    /// `host`. A name, `localhost` included, isn't taken, nor yet an IPv6 address, and an address
+    /// that isn't this machine's fails, saying so. A UDP socket on `127.0.0.1` sending elsewhere
+    /// is told why it can't.
+    #[test]
+    fn a_server_listens_on_this_machine_only_unless_its_given_a_host() {
+        let other = this_machines_other_address();
+        let host_of = |made: &Made| match made.1.iter().find(|(name, _)| *name == "host") {
+            Some((_, Value::Str(host))) => Some(host.to_string()),
+            _ => None,
+        };
+        let heard = |host: &str| {
+            let made = udp(0, super::listen_address(host).unwrap()).unwrap();
+            assert_eq!(host_of(&made).as_deref(), Some(host));
+            let (handle, port) = super::handle_and_port(&made);
+            let sender = std::net::UdpSocket::bind(("0.0.0.0", 0)).unwrap();
+            sender.send_to(b"hi", (other, port)).unwrap();
+            let got = receive(handle, Some(std::time::Duration::from_secs(1))).is_ok();
+            close(handle);
+            got
+        };
+        assert!(!heard("127.0.0.1"), "a UDP socket on the default heard {other}");
+        assert!(heard("0.0.0.0"), "a UDP socket on `0.0.0.0` didn't hear {other}");
+        let reached = |host: &str| {
+            let made = super::listen(0, super::listen_address(host).unwrap(), None).unwrap();
+            assert_eq!(host_of(&made).as_deref(), Some(host));
+            let (handle, port) = super::handle_and_port(&made);
+            let connected = std::net::TcpStream::connect_timeout(
+                &std::net::SocketAddr::new(other, port),
+                std::time::Duration::from_secs(2),
+            );
+            let looped = std::net::TcpStream::connect(("127.0.0.1", port));
+            close(handle);
+            (connected.is_ok(), looped.is_ok())
+        };
+        assert_eq!(reached("127.0.0.1"), (false, true), "by default, from {other} and from 127.0.0.1");
+        assert_eq!(reached("0.0.0.0"), (true, true), "on `0.0.0.0`, from {other} and from 127.0.0.1");
+        let leave_it_out =
+            "leave `host=` out for this machine only, or write `host=\"0.0.0.0\"` for every address";
+        for name in ["localhost", "", "*", "example.com"] {
+            let words = format!(
+                "`host=\"{name}\"` isn't an address, and a server listens on an address, not a name: {leave_it_out}"
+            );
+            assert_eq!(super::listen_address(name), Err(Failure::Other(words)));
+        }
+        for six in ["::1", "::"] {
+            let words =
+                format!("`{six}` is an IPv6 address, and listening on IPv6 isn't built yet: {leave_it_out}");
+            assert_eq!(super::listen_address(six), Err(Failure::Other(words)));
+        }
+        let elsewhere = super::listen(0, [192, 0, 2, 1].into(), None).map(drop);
+        assert_eq!(elsewhere, Err(Failure::Other("`192.0.2.1` isn't an address of this machine".to_owned())));
+        let (looped, _) = super::handle_and_port(&udp(0, std::net::Ipv4Addr::LOCALHOST).unwrap());
+        let (listening, port) = super::handle_and_port(&udp(0, std::net::Ipv4Addr::LOCALHOST).unwrap());
+        assert_eq!(super::send_to(looped, b"here", &format!("localhost:{port}")), Ok(()));
+        assert_eq!(
+            super::send_to(looped, b"away", &format!("{other}:9")),
+            Err(Failure::Other(
+                "this socket is on 127.0.0.1, so it reaches only this machine: open it with `host=\"0.0.0.0\"`"
+                    .to_owned()
+            ))
+        );
+        close(looped);
+        close(listening);
+    }
+
     /// An error taking a connection that is that connection's own, gone before it was taken, is
     /// passed over for the next, and only those: a reset or an abort while it waited, which Windows
     /// says from `accept` itself, and a signal's interruption. Running out of descriptors, or a
@@ -3504,7 +3749,9 @@ pub(crate) mod tests {
     #[test]
     fn connections_reset_before_theyre_taken_dont_fail_a_programs_accept() {
         use std::io::{Read as _, Write as _};
-        let Ok((_, fields)) = super::listen(0, None) else { panic!("no server") };
+        let Ok((_, fields)) = super::listen(0, std::net::Ipv4Addr::LOCALHOST, None) else {
+            panic!("no server")
+        };
         let field = |name: &str| {
             fields
                 .iter()
@@ -3618,8 +3865,10 @@ pub(crate) mod tests {
         let host = || Value::str("localhost");
         let mut fake = Fake::default();
 
-        let secure = fake.net_method("_listen.tls", &[Value::Int(0), certificate], span).unwrap();
-        let plain = fake.net_method("_listen", &[Value::Int(0)], span).unwrap();
+        let secure = fake
+            .net_method("_listen.tls", &[Value::Int(0), Value::str("127.0.0.1"), certificate], span)
+            .unwrap();
+        let plain = fake.net_method("_listen", &[Value::Int(0), Value::str("127.0.0.1")], span).unwrap();
         let (secure, plain) = (port(&secure), port(&plain));
         let tls = Value::Bool(true);
 
@@ -3644,7 +3893,9 @@ pub(crate) mod tests {
             fake.socket_method(handle, "Connection.start_tls", &[Value::str("localhost")], span).unwrap()
         };
         let mut fake = Fake::default();
-        let Ok((_, server)) = fake.listen(0, false) else { panic!("it didn't listen") };
+        let Ok((_, server)) = fake.listen(0, std::net::Ipv4Addr::LOCALHOST, false) else {
+            panic!("it didn't listen")
+        };
         let Some((_, Value::Int(port))) = server.get(1).cloned() else { panic!("no port") };
         let Ok((_, client)) = fake.connect("localhost", u16::try_from(port).unwrap(), false) else {
             panic!("it didn't connect")
@@ -3675,7 +3926,9 @@ pub(crate) mod tests {
             assert!(format!("{error:?}").contains(why), "{error:?}");
         };
         let mut fake = Fake::default();
-        let Ok((_, server)) = fake.listen(0, false) else { panic!("it didn't listen") };
+        let Ok((_, server)) = fake.listen(0, std::net::Ipv4Addr::LOCALHOST, false) else {
+            panic!("it didn't listen")
+        };
         let Some((_, Value::Int(port))) = server.get(1).cloned() else { panic!("no port") };
         let Ok((_, client)) = fake.connect("localhost", u16::try_from(port).unwrap(), false) else {
             panic!("it didn't connect")
@@ -3718,6 +3971,13 @@ pub(crate) mod tests {
         );
         let (method, args, timeout) = super::timed("read_line", &[], span).unwrap();
         assert_eq!((method.as_str(), args, timeout), ("read_line", vec![], None));
+        let most = Value::Int(1024);
+        let (method, args, timeout) =
+            super::timed("read_line.timeout.max_line", &[wait.clone(), most.clone()], span).unwrap();
+        assert_eq!(
+            (method.as_str(), args, timeout),
+            ("read_line.max_line", vec![most], Some(std::time::Duration::from_nanos(5)))
+        );
         // A name that's all named parts, a `timeout` first or alone, and named parts past the
         // arguments there are, which aren't named arguments.
         let once = |name: &str, args: &[Value]| {
@@ -3745,7 +4005,14 @@ pub(crate) mod tests {
     #[test]
     fn a_tests_listen_takes_only_a_certificate() {
         let mut fake = Fake::default();
-        assert!(fake.net_method("_listen.tls", &[Value::Int(0), Value::Int(1)], Span::default()).is_err());
+        assert!(
+            fake.net_method(
+                "_listen.tls",
+                &[Value::Int(0), Value::str("127.0.0.1"), Value::Int(1)],
+                Span::default()
+            )
+            .is_err()
+        );
     }
 
     fn handle_of_made((_, fields): &Made) -> i64 {
@@ -4056,13 +4323,62 @@ pub(crate) mod tests {
             server
         });
         assert_eq!(
-            super::read_line_crlf(handle, wait, true).ok().flatten().as_deref(),
+            super::read_line_within(handle, wait, true, None).ok().flatten().as_deref(),
             Some(&b"good\r\n"[..])
         );
-        let bare = super::read_line_crlf(handle, wait, true);
+        let bare = super::read_line_within(handle, wait, true, None);
         assert!(matches!(&bare, Err(Failure::Other(why)) if why.contains("carriage return")), "{bare:?}");
         let long = super::read_line(handle, wait);
         assert!(matches!(&long, Err(Failure::Other(why)) if why.contains("longer than")), "{long:?}");
+        close(handle);
+        drop(writing.join());
+    }
+
+    /// A connection a server took waits `SERVED_READ_WAIT` for a read given no `timeout=` and holds
+    /// a line to `SERVED_LINE_BYTES`, where a client's waits as long as it takes; `max_line=` lets
+    /// a line be longer.
+    #[test]
+    fn a_servers_connection_waits_a_while_and_holds_a_shorter_line() {
+        use std::io::Write as _;
+        use std::time::Duration;
+        let span = Span::default();
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let mut client = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+        let (taken, _) = listener.accept().unwrap();
+        let Ok(handle) = super::keep_stream_as(taken, "client".to_owned(), None, true) else {
+            panic!("no stream")
+        };
+        let Ok(served) = super::stream(handle) else { panic!("no stream") };
+        assert_eq!(super::waits_for(&served, None), Some(SERVED_READ_WAIT));
+        let second = Duration::from_secs(1);
+        assert_eq!(super::waits_for(&served, Some(second)), Some(second));
+        let other = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+        let Ok(theirs) = super::keep_stream(other, "server".to_owned(), None) else { panic!("no stream") };
+        let Ok(kept) = super::stream(theirs) else { panic!("no stream") };
+        assert_eq!(super::waits_for(&kept, None), None);
+        close(theirs);
+        // Two lines a byte past what a server's connection holds, ending included.
+        let writing = std::thread::spawn(move || {
+            for _ in 0..2 {
+                client.write_all(&vec![b'x'; SERVED_LINE_BYTES]).unwrap();
+                client.write_all(b"\n").unwrap();
+            }
+            client
+        });
+        let wait = Some(Duration::from_secs(10));
+        let longer = [Value::Int(i64::try_from(SERVED_LINE_BYTES + 1).unwrap())];
+        let read = super::real_connection(handle, "read_line.max_line", &longer, wait, span).unwrap();
+        assert!(
+            matches!(&read, Value::Ok(line) if matches!(&**line, Value::Str(text) if text.len() == SERVED_LINE_BYTES))
+        );
+        let long = super::read_line(handle, wait);
+        assert!(
+            matches!(&long, Err(Failure::Other(why)) if *why == line_too_long(SERVED_LINE_BYTES)),
+            "{long:?}"
+        );
+        let none = super::real_connection(handle, "read_line.max_line", &[Value::Int(0)], wait, span);
+        assert!(none.is_err_and(|wrong| wrong.message.contains("`max_line=`")));
         close(handle);
         drop(writing.join());
     }
@@ -4073,7 +4389,7 @@ pub(crate) mod tests {
     #[test]
     fn a_tests_receive_with_nothing_waiting_fails_rather_than_waiting() {
         let mut fake = Fake::default();
-        let Ok((_, socket)) = fake.udp(0) else { panic!("no socket") };
+        let Ok((_, socket)) = fake.udp(0, std::net::Ipv4Addr::LOCALHOST) else { panic!("no socket") };
         let Some((_, Value::Int(handle))) = socket.first().cloned() else { panic!("no handle") };
         let limit = std::time::Duration::from_millis(10);
         assert!(matches!(fake.receive(handle, Some(limit)), Err(Failure::TimedOut(after)) if after == limit));
@@ -4086,7 +4402,9 @@ pub(crate) mod tests {
     #[test]
     fn a_tests_socket_closed_here_says_so_when_used_again() {
         let mut fake = Fake::default();
-        let Ok((_, server)) = fake.listen(0, false) else { panic!("it didn't listen") };
+        let Ok((_, server)) = fake.listen(0, std::net::Ipv4Addr::LOCALHOST, false) else {
+            panic!("it didn't listen")
+        };
         let Some((_, Value::Int(port))) = server.get(1).cloned() else { panic!("no port") };
         let Ok((_, client)) = fake.connect("localhost", u16::try_from(port).unwrap(), false) else {
             panic!("it didn't connect")
@@ -4102,7 +4420,7 @@ pub(crate) mod tests {
             matches!(fake.write(other_end, b"to nobody"), Err(Failure::Closed)),
             "the other end's is closed"
         );
-        let Ok((_, socket)) = fake.udp(0) else { panic!("no socket") };
+        let Ok((_, socket)) = fake.udp(0, std::net::Ipv4Addr::LOCALHOST) else { panic!("no socket") };
         let Some((_, Value::Int(socket))) = socket.first().cloned() else { panic!("no handle") };
         fake.close(socket);
         assert!(here(fake.send_to(socket, b"gone", "localhost:9")));
@@ -4111,7 +4429,7 @@ pub(crate) mod tests {
     /// UDP has no `shutdown`, so a read on another thread has to find out for itself.
     #[test]
     fn closing_a_udp_socket_ends_a_read_waiting_on_another_thread() {
-        let Ok(made) = udp(0) else { panic!("no UDP socket") };
+        let Ok(made) = udp(0, std::net::Ipv4Addr::LOCALHOST) else { panic!("no UDP socket") };
         let handle = handle_of_made(&made);
         let waiting = std::thread::spawn(move || receive(handle, None));
         std::thread::sleep(std::time::Duration::from_millis(20));
@@ -4121,7 +4439,7 @@ pub(crate) mod tests {
 
     #[test]
     fn a_udp_read_gives_up_when_told_to() {
-        let Ok(made) = udp(0) else { panic!("no UDP socket") };
+        let Ok(made) = udp(0, std::net::Ipv4Addr::LOCALHOST) else { panic!("no UDP socket") };
         let handle = handle_of_made(&made);
         let limit = std::time::Duration::from_millis(5);
         assert!(matches!(receive(handle, Some(limit)), Err(Failure::TimedOut(after)) if after == limit));
@@ -4204,8 +4522,8 @@ pub(crate) mod tests {
 
         use super::super::http::tls::handshake;
         use super::super::{
-            Failure, close, http, keep_stream, read, read_line, real_connection, real_net, real_server,
-            upgrade, write,
+            Failure, HANDSHAKE_TIMEOUT, close, http, keep_stream, read, read_line, real_connection, real_net,
+            real_server, upgrade, write,
         };
         use crate::value::Value;
 
@@ -4376,13 +4694,20 @@ pub(crate) mod tests {
             server
         }
 
-        /// What `accept` does with a connection it took for a server with TLS: the server's half of
-        /// the handshake, and the connection's handle.
+        /// What `accept` and a connection's first read or write do with a connection a server took
+        /// with TLS: the server's half of the handshake, and the connection's handle. A connection
+        /// whose handshake failed is closed, and that's the failure.
         pub(crate) fn taken_by(
             tls: &Arc<dyn super::super::TlsServer>,
             stream: TcpStream,
         ) -> Result<i64, Failure> {
-            super::super::kept_after_accept(Some(tls), stream, "client".to_owned()).map(|(handle, _)| handle)
+            let (handle, _) = super::super::kept_after_accept(Some(tls), stream, "client".to_owned())?;
+            let kept = super::super::stream(handle)?;
+            if super::super::shaken(&kept) {
+                return Ok(handle);
+            }
+            close(handle);
+            Err(Failure::Closed)
         }
 
         /// Reads a line from a connection a server took, answers `pong`, and closes it: whether a
@@ -4589,7 +4914,9 @@ pub(crate) mod tests {
             use std::io::Read as _;
             http::use_tls();
             let span = Span::default();
-            let listened = real_net("_listen.tls", &[Value::Int(0), certificate()], None, span).unwrap();
+            let listened =
+                real_net("_listen.tls", &[Value::Int(0), Value::str("127.0.0.1"), certificate()], None, span)
+                    .unwrap();
             let (server, port) = (field(&listened, "_handle"), field(&listened, "port"));
             let serving = std::thread::spawn(move || {
                 let span = Span::default();
@@ -4661,26 +4988,48 @@ pub(crate) mod tests {
             client.join().unwrap();
         }
 
-        /// A client whose handshake fails is that client's: `accept` closes it and gives the next
-        /// one through its handshake, so a stranger can't end a `for conn in server` loop (TLS
-        /// audit, 2026-11-30). One client speaks plain HTTP and one hangs up at once, then one does
-        /// TLS, and the one `accept` gives the third.
+        /// A client whose handshake fails is that client's: its connection reads as ended, as if
+        /// it had hung up, and a write to it fails as closed, so a stranger can't fail a
+        /// `for conn in server` loop (TLS audit, 2026-11-30), and the next client is served. One
+        /// client speaks plain HTTP and one hangs up at once, then one does TLS: the first two read
+        /// as ended, and the third answers.
         #[test]
         fn a_failed_handshake_is_its_clients_and_accept_goes_on_to_the_next() {
             use std::io::Read as _;
             http::use_tls();
             let span = Span::default();
-            let listened = real_net("_listen.tls", &[Value::Int(0), certificate()], None, span).unwrap();
+            let listened =
+                real_net("_listen.tls", &[Value::Int(0), Value::str("127.0.0.1"), certificate()], None, span)
+                    .unwrap();
             let (server, port) = (field(&listened, "_handle"), field(&listened, "port"));
             let serving = std::thread::spawn(move || {
                 let span = Span::default();
-                let taken = real_server(server, "_accept", &[], Some(Duration::from_secs(20)), span).unwrap();
-                let conn = field(&taken, "_handle");
-                let line =
-                    real_connection(conn, "read_line", &[], Some(Duration::from_secs(10)), span).unwrap();
-                let wrote = real_connection(conn, "write", &[Value::str("pong\n")], None, span).unwrap();
-                close(conn);
-                (line == Value::Ok(Rc::new(Value::str("ping"))), matches!(wrote, Value::Ok(_)))
+                let mut ended = 0;
+                loop {
+                    let taken =
+                        real_server(server, "_accept", &[], Some(Duration::from_secs(20)), span).unwrap();
+                    let conn = field(&taken, "_handle");
+                    let line =
+                        real_connection(conn, "read_line", &[], Some(Duration::from_secs(10)), span).unwrap();
+                    if line == Value::Ok(Rc::new(Value::None)) {
+                        let wrote =
+                            real_connection(conn, "write", &[Value::str("late\n")], None, span).unwrap();
+                        assert!(
+                            matches!(wrote, Value::Err(_)),
+                            "a write after a failed handshake: {wrote:?}"
+                        );
+                        ended += 1;
+                        close(conn);
+                        continue;
+                    }
+                    let wrote = real_connection(conn, "write", &[Value::str("pong\n")], None, span).unwrap();
+                    close(conn);
+                    return (
+                        ended,
+                        line == Value::Ok(Rc::new(Value::str("ping"))),
+                        matches!(wrote, Value::Ok(_)),
+                    );
+                }
             });
             let port = u16::try_from(port).unwrap();
             let mut plain = connected_to(port);
@@ -4700,7 +5049,56 @@ pub(crate) mod tests {
             let mut back = String::new();
             secured.read_line(&mut back).unwrap();
             assert_eq!(back, "pong\n");
-            assert_eq!(serving.join().unwrap(), (true, true));
+            assert_eq!(serving.join().unwrap(), (2, true, true));
+            close(server);
+        }
+
+        /// A server taking connections one at a time with TLS shakes hands on a connection's first
+        /// read or write, in whatever reads or writes first, not as it takes the connection: a
+        /// client that never says anything doesn't hold up taking the next one, and a first read
+        /// long after the connection was taken still shakes hands, its `HANDSHAKE_TIMEOUT` counted
+        /// from when the handshake starts (HTTP server limits audit, #2999).
+        #[test]
+        fn a_silent_client_doesnt_hold_up_accept_and_a_late_first_read_still_shakes_hands() {
+            http::use_tls();
+            let span = Span::default();
+            let listened =
+                real_net("_listen.tls", &[Value::Int(0), Value::str("127.0.0.1"), certificate()], None, span)
+                    .unwrap();
+            let (server, port) = (field(&listened, "_handle"), field(&listened, "port"));
+            let port = u16::try_from(port).unwrap();
+            let silent = connected_to(port);
+            let started = std::time::Instant::now();
+            let taken = real_server(server, "_accept", &[], Some(Duration::from_secs(20)), span).unwrap();
+            let quiet = field(&taken, "_handle");
+            let client = std::thread::spawn(move || {
+                let tcp = connected_to(port);
+                tcp.set_read_timeout(Some(Duration::from_secs(30))).unwrap();
+                let Ok(mut secured) =
+                    handshake(tcp, "localhost", Duration::from_secs(30), client_config(), None)
+                else {
+                    panic!("the handshake failed");
+                };
+                secured.write_all(b"ping\n").unwrap();
+                secured.flush().unwrap();
+                let mut back = String::new();
+                secured.read_line(&mut back).unwrap();
+                back
+            });
+            let taken = real_server(server, "_accept", &[], Some(Duration::from_secs(20)), span).unwrap();
+            let took = started.elapsed();
+            assert!(took < Duration::from_secs(5), "taking a client behind a silent one took {took:?}");
+            let conn = field(&taken, "_handle");
+            // Past when a handshake started as the connection was taken would have given up.
+            std::thread::sleep(HANDSHAKE_TIMEOUT + Duration::from_secs(1));
+            let line = real_connection(conn, "read_line", &[], Some(Duration::from_secs(10)), span).unwrap();
+            assert_eq!(line, Value::Ok(Rc::new(Value::str("ping"))));
+            let wrote = real_connection(conn, "write", &[Value::str("pong\n")], None, span).unwrap();
+            assert!(matches!(wrote, Value::Ok(_)), "{wrote:?}");
+            close(conn);
+            assert_eq!(client.join().unwrap(), "pong\n");
+            close(quiet);
+            drop(silent);
             close(server);
         }
 
@@ -4716,10 +5114,14 @@ pub(crate) mod tests {
                     ("key", Value::made("Secret", vec![("_value", Value::str("nope"))])),
                 ],
             );
-            let listened = real_net("_listen.tls", &[Value::Int(0), bad], None, span).unwrap();
+            let listened =
+                real_net("_listen.tls", &[Value::Int(0), Value::str("127.0.0.1"), bad], None, span).unwrap();
             let Value::Err(error) = listened else { panic!("it listened") };
             assert!(format!("{error:?}").contains("Tls"), "{error:?}");
-            assert!(real_net("_listen.tls", &[Value::Int(0), Value::Int(1)], None, span).is_err());
+            assert!(
+                real_net("_listen.tls", &[Value::Int(0), Value::str("127.0.0.1"), Value::Int(1)], None, span)
+                    .is_err()
+            );
         }
 
         fn shake_trusting_the_tests(

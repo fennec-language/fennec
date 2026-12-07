@@ -27,6 +27,30 @@ def byte_offsets(chars: list[str]) -> list[int]:
         offsets.append(at)
     return offsets
 
+## Whether `source` indents with tabs alone, so `fennec fix` can make each leading tab four
+## spaces. A line indented with spaces, or both, says the file has its own alignment, and a
+## `"""` string's lines are text. Mirrors `leading_tabs` in the Rust lexer, which also makes the
+## fixes: a diagnostic here has none, so only its help follows.
+def tabs_fixable(source: str) -> bool:
+    if "\"\"\"" in source: return False
+    mut found = False
+    for line in source.split("\n"):
+        mut written = line
+        while written.endswith("\r"):
+            written = written.removesuffix("\r")
+        characters = list(written)
+        mut leading = 0
+        while leading < len(characters) and characters[leading] in " \t":
+            leading += 1
+        indent = "".join(characters[:leading])
+        if "\t" not in indent:
+            # Indented with spaces: a tab beside it could be any width.
+            if leading > 0 and leading < len(characters): return False
+        elif leading < len(characters):
+            if " " in indent: return False
+            found = True
+    return found
+
 ## Source text to tokens. Indentation becomes `Indent` and `Dedent` tokens, as in Python,
 ## and line breaks inside brackets are ignored. `base` is added to every span, for code
 ## lexed out of an f-string.
@@ -110,7 +134,10 @@ struct Lexer:
 
     def tab_error(self, start: int) -> Diagnostic:
         span = Span(start=self.offset(start), end=self.offset(start) + 1)
-        return Diagnostic(message="tabs aren't allowed", span=span, help="indent with 4 spaces")
+        mut help = "indent with 4 spaces"
+        if tabs_fixable("".join(self.chars)):
+            help = "indent with 4 spaces: `fennec fix` makes each leading tab four"
+        return Diagnostic(message="tabs aren't allowed", span=span, help=help)
 
     def skip_comment(ref self):
         while self.peek(0) != "" and self.peek(0) != "\n":
@@ -233,8 +260,7 @@ struct Lexer:
         c = self.peek(0)
         pair = c + self.peek(1)
         triple = pair + self.peek(2)
-        if pair == ":=":
-            fail self.walrus(start)
+        if pair == ":=": fail self.walrus(start)
         if is_three_char_punct(triple):
             self.pos += 3
             self.push(.Punct(triple), start)
@@ -243,8 +269,7 @@ struct Lexer:
             self.pos += 2
             self.push(.Punct(pair), start)
             return
-        if c not in "()[]{},:.?+-*/%=<>&|^~@":
-            fail self.unexpected(start)
+        if c not in "()[]{},:.?+-*/%=<>&|^~@": fail self.unexpected(start)
         if c in "([{":
             self.depth += 1
         elif c in ")]}" and self.depth > 0:
@@ -260,9 +285,12 @@ struct Lexer:
         one = Span(start=self.offset(start), end=self.offset(start) + utf8_width(character))
         rest = self.text(start, len(self.chars)).rstrip()
         if character == ";":
-            return Diagnostic(message="Fennec doesn't use `;`", span=one, help="put each statement on its own line")
-        if character == "'":
-            return self.single_quoted(start, one)
+            return Diagnostic(
+                message="Fennec doesn't use `;`",
+                span=one,
+                help="put each statement on its own line",
+            )
+        if character == "'": return self.single_quoted(start, one)
         if character == "\\" and self.ends_line(start + 1):
             return Diagnostic(
                 message="Fennec doesn't go on to the next line with `\\`",
@@ -276,7 +304,11 @@ struct Lexer:
                 help="`{name}` shows the value as `str(name)` does, and a format goes after `:`, as `{price:.2f}`",
             )
         if character == "!":
-            return Diagnostic(message="Fennec writes `not`, not `!`", span=one, help="write `not done`")
+            return Diagnostic(
+                message="Fennec writes `not`, not `!`",
+                span=one,
+                help="write `not done`",
+            )
         return Diagnostic(message=f"unexpected character `{character}`", span=one)
 
     ## A string in `'`s from character `start`: the text up to the closing `'` on its line, in
@@ -293,7 +325,11 @@ struct Lexer:
                 span=Span(start=self.offset(start), end=self.offset(at + 1)),
                 help=f"write `\"{text}\"`",
             )
-        return Diagnostic(message="a string is written in double quotes", span=one, help="write it in `\"`s, as `\"text\"`")
+        return Diagnostic(
+            message="a string is written in double quotes",
+            span=one,
+            help="write it in `\"`s, as `\"text\"`",
+        )
 
     ## Whether only spaces, tabs and `\r` come between character `at` and the line's end.
     def ends_line(self, at: int) -> bool:
@@ -353,7 +389,11 @@ struct Lexer:
 
     ## Whether `"""` starts `ahead` characters on.
     def triple_at(self, ahead: int) -> bool:
-        return self.peek(ahead) == "\"" and self.peek(ahead + 1) == "\"" and self.peek(ahead + 2) == "\""
+        return (
+            self.peek(ahead) == "\""
+            and self.peek(ahead + 1) == "\""
+            and self.peek(ahead + 2) == "\""
+        )
 
     ## The character at `at`, or an empty string past the end.
     def char_at(self, at: int) -> str:
@@ -463,29 +503,71 @@ struct Lexer:
         while not (self.char_at(at) == "}" and nesting == 0):
             character = self.char_at(at)
             if character == "" or character == "\n":
-                fail Diagnostic(
-                    message="this `{` isn't closed on its line",
-                    span=self.span(self.pos),
-                    help="close it with `}` on the same line, or write `{{` for a brace",
-                )
+                fail self.brace_not_closed(self.pos)
             elif character == "\"":
-                fail Diagnostic(
-                    message="a `\"` can't go inside `{}` in a string",
-                    span=Span(start=self.offset(at), end=self.offset(at) + 1),
-                    help="give the value a name before the string, and write the name in the `{}`",
-                )
+                fail self.quote_in_braces(self.pos, quote=at)
             elif character in "([{":
                 nesting += 1
             elif character in ")]}" and nesting > 0:
                 nesting -= 1
             at += 1
 
+    ## A `{` at character `brace` that isn't closed on its line.
+    def brace_not_closed(self, brace: int) -> Diagnostic:
+        return Diagnostic(
+            message="this `{` isn't closed on its line",
+            span=Span(start=self.offset(brace), end=self.offset(brace)),
+            help="close it with `}` on the same line, or write `{{` for a brace",
+        )
+
+    ## A `"` at character `quote` inside the `{}` that opens at character `brace`. Where the `{}`
+    ## closes on its line, reading the `"`s in it as strings, the help names its value before
+    ## the string: `{found["squares"]}` gives `squares = found["squares"]`. Where it doesn't, the
+    ## `"` ended the string before any `}`, so the `{` is what's said.
+    def quote_in_braces(self, brace: int, quote: int) -> Diagnostic:
+        written = self.braced_with_quotes(brace + 1)
+        if written is None: return self.brace_not_closed(brace)
+        name = quoted_name(written) else "value"
+        return Diagnostic(
+            message="a `\"` can't go inside `{}` in a string",
+            span=Span(start=self.offset(quote), end=self.offset(quote) + 1),
+            help=f"give the value a name before the string, as `{name} = {written}`, and write `{{{name}}}` in it",
+        )
+
+    ## What's written in the `{}` whose text starts at character `inside`, up to its `}` or its
+    ## format's `:`, reading `"`s as strings. None where the `}` isn't on the same line.
+    def braced_with_quotes(self, inside: int) -> str?:
+        mut nesting = 0
+        mut quoted = False
+        mut spec = None
+        mut at = inside
+        while self.char_at(at) != "" and self.char_at(at) != "\n":
+            character = self.char_at(at)
+            if character == "\"":
+                quoted = not quoted
+            elif quoted:
+                pass
+            elif character in "([{":
+                nesting += 1
+            elif character in ")]" and nesting > 0:
+                nesting -= 1
+            elif character == ":" and nesting == 0 and spec is None:
+                spec = at
+            elif character == "}" and nesting == 0:
+                # A `"` written `\"`, as a string escapes one, is a `"` here too.
+                return self.text(inside, spec else at).strip().replace("\\\"", "\"")
+            elif character == "}":
+                nesting -= 1
+            at += 1
+        return None
+
     ## A `"""` with no `"""` after it, named by the line it's on, which may be far above where the
     ## file ends.
     def unclosed_triple(self, start: int, prefix: int) -> Diagnostic:
         mut line = 1
         for character in self.chars[0:start]:
-            if character == "\n": line += 1
+            if character == "\n":
+                line += 1
         return Diagnostic(
             message=f"the `\"\"\"` on line {line} is never closed",
             span=Span(start=self.offset(start), end=self.offset(start) + prefix + 3),
@@ -616,8 +698,11 @@ struct Lexer:
         mut spec_start = None
         while not (self.peek(0) == "}" and nesting == 0):
             c = self.peek(0)
-            if c == "" or c == "\n" or c == "\"":
+            if c == "" or c == "\n":
                 fail self.unterminated(start)
+            elif c == "\"":
+                # The `{` is the character before the code.
+                fail self.quote_in_braces(code_start - 1, quote=self.pos)
             elif c in "([{":
                 nesting += 1
             elif c in ")]}" and nesting > 0:
@@ -630,6 +715,18 @@ struct Lexer:
         code_end = spec_start else end
         spec = self.text(spec_start + 1, end) if spec_start is not None else None
         return .Code(self.text(code_start, code_end), self.offset(code_start), spec)
+
+## The text of the first string in `written`, where it would do as a local's name: `squares` in
+## `found["squares"]`.
+def quoted_name(written: str) -> str?:
+    pieces = written.split("\"")
+    if len(pieces) < 2: return None
+    text = pieces[1]
+    lower = "abcdefghijklmnopqrstuvwxyz_"
+    if text == "" or is_keyword(text) or text[0] not in lower: return None
+    for character in text:
+        if character not in lower and character not in "0123456789": return None
+    return text
 
 ## What an f-string's `{expression=}` shows: written out with its `=`, as in Python, the
 ## expression before the `=`, or `None` for a plain `{expression}`. A `=` that ends `==`, `!=`,

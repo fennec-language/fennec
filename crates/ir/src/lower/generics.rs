@@ -410,8 +410,15 @@ impl Lowering<'_> {
             None => Type::Named(of.to_owned()),
         };
         let fields = match &ty {
+            // A copy of a generic struct, like `Pair[int]`, has the generic's fields, with its
+            // arguments filled in: the checker's signatures know only `Pair`.
             Type::Named(owner) => {
-                self.context.signatures.structure(owner).map(|found| found.fields.clone()).unwrap_or_default()
+                let copy = self.context.type_instance(owner);
+                let base = copy.as_ref().map_or(owner.as_str(), |copy| copy.base.as_str());
+                let subst = copy.as_ref().map(|copy| copy.subst.clone()).unwrap_or_default();
+                let found = self.context.signatures.structure(base);
+                let fields = found.map(|found| found.fields.iter()).into_iter().flatten();
+                fields.map(|(field, ty)| (field.clone(), self.context.concrete(ty, &subst))).collect()
             }
             Type::Generic(..) => return Err("it loops over the fields of a generic struct".to_owned()),
             _ => Vec::new(),

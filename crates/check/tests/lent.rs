@@ -43,7 +43,8 @@ const OUTSIDE: &str = "is made outside the block of the `with` that lends it";
 /// A `with` takes a source, which lends something for a block. Given a plain value, as
 /// `with total as ref running: running += 10`, its name would only be a copy, so a change through
 /// it would change nothing: that's a compile error that shows a plain change and `ref` (#2817). A
-/// source that can fail, `launch(...)` with no `?`, still lends through its result.
+/// source that can fail, `launch(...)` with no `?`, still lends through its result, but not in a
+/// function whose failure has nowhere to go.
 #[test]
 fn a_with_takes_only_a_source() {
     let program = "
@@ -76,10 +77,90 @@ fn a_with_takes_only_a_source() {
             "to change `total`, change it where it is, as `total += 1`, or give it another name for several changes with `ref running = total`"
         ]
     );
+    // A task can crash. In a function whose failure has nowhere to go, one that says no `fails`
+    // and isn't `main`, a `with launch(...)` with no `?` is refused where it's written: it stopped
+    // the compiler, saying the function's own signature was wrong (first-hour pass 3).
     let launched = "from std.concurrent import Crashed\n\ndef work() -> int:\n    return 1\n\n\
-                    def main() fails Crashed:\n    with launch(() => work()) as task:\n        \
-                    pass\n";
+                    def main() fails Crashed:\n    with launch(() => work()) as task:\n        pass\n";
     assert_eq!(problems(launched), Vec::<String>::new());
+    let helper = |fails: &str, written: &str| {
+        format!(
+            "from std.concurrent import Crashed\n\ndef work() -> int:\n    return 1\n\n\
+             def watched(){fails}:\n    with {written}:\n        pass\n\ndef main() fails Crashed:\n    watched(){}\n",
+            if fails.is_empty() { "" } else { "?" }
+        )
+    };
+    assert_eq!(
+        problems(&helper("", "launch(() => work())")),
+        ["a task can crash, and its failure passes up only with `?` @ launch(() => work())"]
+    );
+    assert_eq!(
+        crate::helps(&helper("", "launch(() => work())")),
+        ["add `?`, as `with launch(...)?:`, and say `fails Crashed` on `watched`"]
+    );
+    assert_eq!(problems(&helper(" fails Crashed", "launch(() => work())?")), Vec::<String>::new());
+}
+
+/// A task gives back no result, and a launch's `as` names the sending end of its inbox, so where
+/// the task takes no inbox the name holds nothing. A problem where it's read says why, where it
+/// said only "this is nothing" to someone who took `answer` for the task's `6 * 7`.
+#[test]
+fn a_launch_with_no_inbox_names_nothing_and_says_why_where_that_is_read() {
+    let program = "
+        from std.concurrent import Crashed
+
+        def guess() -> int fails Crashed:
+            with launch(() => 6 * 7)? as answer:
+                return answer
+            return 0
+
+        def main(stdout: Stdout) fails Crashed:
+            with launch(() => 6 * 7)? as answer:
+                stdout.print(answer)
+            stdout.print(guess()?)
+    ";
+    assert_eq!(
+        problems(program),
+        ["`guess` returns an int, but this is nothing @ answer", "printing this would show nothing @ answer"]
+    );
+    let why = "`answer` holds nothing: a task gives back no result, and `as` names the sending end of its inbox, which this task doesn't take. To get a value back, send it on a channel, as `with channel[int](size=1) as results:`";
+    assert_eq!(crate::helps(program), [why, why]);
+}
+
+/// What's said names a type with the article it's said with: `Unit` starts with "you", so it's
+/// "a Unit", where its first letter alone gave "an Unit". An interface a type parameter is held
+/// to is named the same way, so `Usable` is "a `Usable`".
+#[test]
+fn a_type_is_named_with_the_article_it_is_said_with() {
+    let program = "
+        struct Unit:
+            health = 10
+
+        struct Owl:
+            age = 1
+
+        def main(stdout: Stdout):
+            mut units = [Unit()]
+            with units[0] as ref target:
+                target.health -= 1
+            with Owl() as owl:
+                stdout.print(owl.age)
+    ";
+    let refused = |what: &str, at: &str| {
+        format!("a `with` takes a source, which lends something for a block, but this is {what} @ {at}")
+    };
+    assert_eq!(problems(program), [refused("a Unit", "units[0]"), refused("an Owl", "Owl()")]);
+    let bound = "
+        interface Usable:
+            def used(self) -> int
+
+        def run[T: Usable](item: T) -> int:
+            return item.used()
+
+        def main(stdout: Stdout):
+            stdout.print(run(1))
+    ";
+    assert_eq!(problems(bound), ["an int isn't a `Usable`: it has no `used(self) -> int` @ run(1)"]);
 }
 
 #[test]

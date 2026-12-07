@@ -1,7 +1,7 @@
 //! A collection can't change while a loop goes over it, in the loop's body or in anything the
 //! body calls.
 
-use crate::{helps, in_main_after, problems};
+use crate::{dedent, helps, in_main_after, problems};
 
 const TEAM: &str = "struct Team:
     names = list[str]()
@@ -73,6 +73,107 @@ fn a_ref_over_items_changes_only_the_values() {
             "`for key, ref value in x.items()` goes over a dict or a `Table`, but this is a list[int] @ xs",
         ]
     );
+}
+
+/// Each way a newcomer tries to change the structs a dict holds is pointed at `for key, ref value
+/// in d.items():`, with the loop's own names where they say which is which, and a `for ref` that's
+/// refused says nothing more of its body. Before, `.values()` had no help, a loop over the keys
+/// was told of indexes, a plain loop's name got `for ref m in ...`, and `for ref m in monsters:`
+/// went on to say an int has no field.
+#[test]
+fn changing_what_a_dict_holds_points_at_a_ref_over_its_items() {
+    let program = |body: &str| {
+        format!(
+            "struct Monster:\n    health: int\n\ndef main(stdout: Stdout):\n    mut monsters = {{1: Monster(health=3)}}\n{body}    stdout.print(monsters)\n"
+        )
+    };
+    let said = |body: &str| {
+        let text = program(body);
+        problems(&text)
+            .into_iter()
+            .zip(helps(&text))
+            .map(|(problem, help)| format!("{problem}: {help}"))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        said("    for ref m in monsters.values():\n        m.health -= 1\n"),
+        [
+            "`for ref` can't change what `.values()` gives: each is a copy @ monsters.values(): change each value where it is with `for key, ref m in monsters.items():`"
+        ]
+    );
+    assert_eq!(
+        said("    for ref id in monsters.keys():\n        id += 1\n"),
+        [
+            "`for ref` can't go over a dict's keys: they're what find its values, so they can't change where they are @ monsters.keys(): change each value where it is with `for key, ref value in monsters.items():`"
+        ]
+    );
+    assert_eq!(
+        said("    for ref m in monsters:\n        m.health -= 1\n"),
+        [
+            "`for ref` can't go over a dict: its keys are what find its values, so they can't change where they are @ monsters: change each value where it is with `for key, ref m in monsters.items():`"
+        ]
+    );
+    assert_eq!(
+        said("    for id in monsters.keys():\n        monsters[id].health = 2\n"),
+        [
+            "you can't change `monsters` while looping over it @ monsters[id].health: change each value where it is with `for id, ref value in monsters.items():`"
+        ]
+    );
+    assert_eq!(
+        said("    for id, m in monsters.items():\n        m.health -= 1\n"),
+        [
+            "`m` isn't `ref` @ m.health: loop with `for id, ref m in monsters.items():` to change each item where it is"
+        ]
+    );
+    assert_eq!(
+        said("    for m in monsters.values():\n        m.health -= 1\n"),
+        [
+            "`m` isn't `ref` @ m.health: loop with `for key, ref m in monsters.items():` to change each item where it is"
+        ]
+    );
+    let names = |body: &str| {
+        helps(&format!("def main(stdout: Stdout):\n    mut names = [\"a\"]\n{body}    stdout.print(names)\n"))
+    };
+    assert_eq!(
+        names("    for name in names:\n        name = name.upper()\n"),
+        ["loop with `for ref name in names:` to change each item where it is"]
+    );
+    assert_eq!(
+        names("    for at, name in enumerate(names):\n        name = name.upper()\n"),
+        ["loop with `for at, ref name in enumerate(names):` to change each item where it is"]
+    );
+}
+
+/// A `_` key in `for _, ref value in x.items()` throws the key away, over a dict or a `Table`,
+/// checked as written and as it's written in to run. Before, the loop was written in with `_` as
+/// the key it reads, which stopped with an internal error.
+#[test]
+fn a_ref_over_items_can_throw_its_key_away() {
+    let program = "
+        from std.collections import Table
+
+        struct Unit:
+            health: int
+
+        def main(stdout: Stdout):
+            mut healths = {1: 3, 2: 9}
+            for _, ref health in healths.items():
+                health -= 1
+            mut units = Table[Unit]()
+            _ = units.add(Unit(health=1))
+            for _, ref unit in units.items():
+                unit.health += 1
+            stdout.print(healths, units)
+    ";
+    assert_eq!(problems(program), Vec::<String>::new());
+    let mut module = fennec_syntax::parse(&dedent(program)).unwrap();
+    let to_run: Vec<String> = fennec_check::check_to_run(&mut module)
+        .err()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|problem| problem.message)
+        .collect();
+    assert_eq!(to_run, Vec::<String>::new());
 }
 
 /// A dict's keys and a set's items are what find them, so `for ref` can't change them where they

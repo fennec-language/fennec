@@ -408,8 +408,10 @@ fn launch_shim() -> String {
 }
 
 impl Emit<'_, '_, '_> {
-    /// `intrinsics.launch(task)`: starts the task, a closure the IR made that gives back how it
-    /// ended, on the runtime's threads, which copy it for the task. `intrinsics.launch_take`, what
+    /// `intrinsics.launch(task, inbox, stop_after)`: starts the task, a closure the IR made that
+    /// gives back how it ended, on the runtime's threads, which copy it for the task, and close
+    /// `inbox`, its inbox's channel or 0, if it crashes or fails. `stop_after` is its bound in
+    /// nanos, or -1. `intrinsics.launch_take`, what
     /// the IR makes of `launch_end`: waits for it, sets `why` to how it ended, and takes its
     /// failure into `dest` when that's 2, leaving it empty otherwise for the IR to make `None`.
     pub(crate) fn launch_builtin(
@@ -417,16 +419,23 @@ impl Emit<'_, '_, '_> {
         dest: Option<LocalId>,
         name: &str,
         args: &[Operand],
+        span: Span,
     ) -> Result<(), String> {
         match (name, args) {
-            ("intrinsics.launch", [task]) => {
+            ("intrinsics.launch", [task, inbox, stop_after]) => {
                 let (closure, _) = self.operand(task)?;
+                let (inbox, _) = self.operand(inbox)?;
+                let (stop_after, _) = self.operand(stop_after)?;
                 let env = self.temp();
                 self.line(&format!("{env} = ptrtoint ptr {closure} to i64"));
                 let shim = self.shim(Shape::Launch);
-                self.declare("declare i64 @fennec_launch(ptr, i64) nounwind");
+                // Where it was launched, which its crash names (#3001).
+                let (from, to) = self.place_in_source(span);
+                self.declare("declare i64 @fennec_launch(ptr, i64, i64, i64, i64, i64) nounwind");
                 let started = self.temp();
-                self.line(&format!("{started} = call i64 @fennec_launch(ptr {shim}, i64 {env})"));
+                self.line(&format!(
+                    "{started} = call i64 @fennec_launch(ptr {shim}, i64 {env}, i64 {from}, i64 {to}, i64 {inbox}, i64 {stop_after})"
+                ));
                 // With no thread to run it on, it fails.
                 self.leave_if_failed();
                 self.assign(dest.ok_or("a task no one waits for")?, &started)
@@ -469,7 +478,7 @@ impl Emit<'_, '_, '_> {
                 self.start_block(&done);
                 Ok(())
             }
-            _ => Err(format!("it calls `{name}` in a way this backend doesn't take yet")),
+            _ => Err(format!("it calls `{name}` in a way the compiler can't build yet")),
         }
     }
 
@@ -794,7 +803,7 @@ impl Emit<'_, '_, '_> {
                 value
             }
             other => {
-                return Err(format!("a task fails with a {other:?}, which this backend doesn't take yet"));
+                return Err(format!("a task fails with a {other}, which the compiler can't build yet"));
             }
         };
         self.declare("declare void @fennec_task_failed(i64) nounwind");
@@ -816,7 +825,7 @@ impl Emit<'_, '_, '_> {
                 Ok(())
             }
             Kind::Boxed(_) => self.assign(dest, block),
-            other => Err(format!("a task fails with a {other:?}, which this backend doesn't take yet")),
+            other => Err(format!("a task fails with a {other}, which the compiler can't build yet")),
         }
     }
 
@@ -913,7 +922,7 @@ impl Emit<'_, '_, '_> {
         let float = match self.kind_of(dest)? {
             Kind::Int => false,
             Kind::Float => true,
-            other => return Err(format!("it sums {other:?}s, which this backend doesn't take yet")),
+            other => return Err(format!("it sums {other}s, which the compiler can't build yet")),
         };
         let (start, _) = self.operand(start)?;
         let call = format!("fennec_parallel_reduce{}", self.waiting(range));

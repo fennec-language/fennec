@@ -1,0 +1,10 @@
+# A float and a whole number written out don't mix: the error says to write `float(...)` around
+# the whole number.
+def main(stdout: Stdout):
+    # error: can't mix int and float in `/`
+    # help: make the int a float with `float(...)`
+    ratio = 16.0 / 9
+    # error: can't mix int and float in `+`
+    # help: make the int a float with `float(...)`
+    later = 1.5 + 2
+    stdout.print(ratio, later)

@@ -268,22 +268,52 @@ fn a_sized_integer_is_saved_and_toml_refuses_a_u64() {
     );
 }
 
-/// An optional of an optional can't be saved: `null` can't tell `None` from an optional holding
-/// `None`. That's so as a value and as a field.
+/// A tuple saves as an array of its items, but one of one item, or one holding a union, can't be
+/// saved yet: JSON and TOML refuse it, as `std.pack` does, alone, in a field or a list, and for a
+/// load. A tuple of plain items saves, and so does a union in a struct's field, as the help says.
+#[test]
+fn a_tuple_of_one_item_or_holding_a_union_isnt_saved_yet() {
+    let program = "
+        one = (1,)
+        a = json.dumps(one)
+        b = json.dumps(Box(one=one))
+        c = toml.dumps(Pair(both=(1, pick(True))))
+        d = json.dumps([(1, pick(False))])
+        e = json.loads[(int,)]('[1]')
+        f = json.dumps((1, 'two'))
+        g = json.dumps(Kept(first=1, second=pick(True)))
+    ";
+    let declarations = "from std import json, toml\n\nstruct Box:\n    one: (int,)\n\n\
+                        struct Pair:\n    both: (int, int | str)\n\nstruct Kept:\n    first: int\n    \
+                        second: int | str\n\ndef pick(flag: bool) -> int | str:\n    if flag:\n        \
+                        return 1\n    return 'a'\n";
+    assert_eq!(
+        with_imports(declarations, program),
+        [
+            "JSON can't hold a tuple of one item @ json.dumps(one)",
+            "JSON can't hold `Box.one`, which is a tuple of one item @ json.dumps(Box(one=one))",
+            "TOML can't hold `Pair.both`, which is a tuple holding a union @ toml.dumps(Pair(both=(1, pick(True))))",
+            "JSON can't hold a tuple holding a union @ json.dumps([(1, pick(False))])",
+            "JSON can't hold a tuple of one item @ (int,)",
+        ]
+    );
+}
+
+/// An optional of an optional, which forms through generics, can't be saved: `null` can't tell
+/// `None` from an optional holding `None`. That's so as a value and as a field.
 #[test]
 fn an_optional_of_an_optional_cant_be_saved() {
-    let declarations = "from std.json import dumps\n\nstruct Kept:\n    held: int??\n\n\
-                        def shown(value: int??) -> str:\n    return dumps(value)\n";
+    let declarations = "from std.json import dumps\n\nstruct Kept[T]:\n    held: T?\n";
     let program = "
-        inner: int? = None
-        a = dumps(Kept(held=inner))
-        b = shown(inner)
+        mut numbers: list[int?] = [1, None]
+        a = dumps(numbers.pop())
+        b = dumps(Kept[int?](held=numbers.pop()))
     ";
     assert_eq!(
         with_imports(declarations, program),
         [
-            "JSON can't hold an optional of an optional @ dumps(value)",
-            "JSON can't hold `Kept.held`, which is an optional of an optional @ dumps(Kept(held=inner))",
+            "JSON can't hold an optional of an optional @ dumps(numbers.pop())",
+            "JSON can't hold `Kept.held`, which is an optional of an optional @ dumps(Kept[int?](held=numbers.pop()))",
         ]
     );
 }
@@ -360,6 +390,62 @@ fn a_capability_is_never_saved_or_loaded() {
             "JSON can't hold a `Stdout` @ json.dumps(stdout)",
         ]
     );
+}
+
+/// What the runtime keeps open for this run, a file, a channel's end, a database, is never saved or
+/// loaded, nor anything holding one, through a field, a collection or a generic struct: std marks
+/// each such field `@handle`, and the checker carries it to whatever holds it. Before, loading a
+/// `File` from `{"_handle": 1}` checked, and only native code refused it, as not built yet.
+#[test]
+fn what_holds_a_handle_is_never_saved_or_loaded() {
+    let program = "
+        a = json.loads[File]('{}')
+        b = json.loads[Feed[int]]('{}')
+        c = toml.loads[Kept]('')
+        d = pack.loads[Pooled](bytes([]))
+    ";
+    let declarations = "from std import json, pack, toml\nfrom std.concurrent import Borrowed, Sender\n\
+                        from std.fs import File\nfrom std.sqlite import Database\n\n\
+                        struct Feed[T]:\n    out: Sender[T]\n\n\
+                        struct Kept:\n    open: list[Database]\n\n\
+                        struct Pooled:\n    lent: Borrowed[int]?\n\n\
+                        def shown(files: list[File]) -> str:\n    return json.dumps(files)\n";
+    let held = "kept open by the runtime for this run";
+    assert_eq!(
+        with_imports(declarations, program),
+        [
+            format!("JSON can't hold a `File`, {held} @ json.dumps(files)"),
+            format!("JSON can't hold a `File`, {held} @ File"),
+            format!("JSON can't hold `Feed.out`, which is a `Sender`, {held} @ Feed[int]"),
+            format!("TOML can't hold `Kept.open`, which is a `Database`, {held} @ Kept"),
+            format!(
+                "`Pooled` isn't a `Deserializable`: `Pooled.lent` is a `Borrowed`, {held}, which can't be saved @ \
+                 pack.loads[Pooled](bytes([]))"
+            ),
+        ]
+    );
+    // Std's own types that hold one, unmarked themselves, hold it in a private field with no
+    // default, which a load can't give a value: a pool its channel's end, Postgres's database its
+    // connection. So they're refused for that, before what the field holds is looked at.
+    let nested = "
+        a = json.loads[Pool[int]]('{}')
+        b = json.loads[PgDatabase]('{}')
+    ";
+    let imports =
+        "from std import json\nfrom std.concurrent import Pool\nfrom std.postgres import PgDatabase\n";
+    assert_eq!(
+        with_imports(imports, nested),
+        [
+            "JSON can't hold `Pool`, whose `_notes` is private, with no default for a load to give it @ Pool[int]",
+            "JSON can't hold `PgDatabase`, whose `_conn` is private, with no default for a load to give it @ \
+             PgDatabase",
+        ]
+    );
+    // A program's own field can't be marked: it's an annotation that doesn't exist there.
+    let marked = "struct Ticket:\n    @handle\n    _number: int\n";
+    let said = problems(marked);
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(said[0].starts_with("there's no annotation called `@handle`"), "{said:?}");
 }
 
 /// A database URL written in the source can't hold its password, which would be in a plain `str`
@@ -668,6 +754,29 @@ fn a_channel_opens_through_its_generic_source() {
     assert!(made[0].contains("`_channel`"), "{made:?}");
 }
 
+/// A channel of functions is written in as a channel of anything else is: its type in brackets is
+/// spelled as brackets read one, `->[int, int]` for `(int) -> int`. It couldn't be, and checking
+/// went round writing in nothing until it gave up, saying the program kept changing.
+#[test]
+fn a_channel_of_functions_is_written_in() {
+    let source = "from std.concurrent import Closed, channel\n\n\
+        def main(stdout: Stdout) fails Closed:\n    with channel[(int) -> int](size=1) as jobs:\n        \
+        add: (int) -> int = (number) => number + 1\n        jobs.send(add)?\n        got = jobs.receive()\n        \
+        if got is not None:\n            stdout.print(got(1))\n";
+    let mut module = fennec_syntax::parse(source).unwrap();
+    fennec_check::check_and_resolve(&mut module).unwrap();
+    assert_eq!(fennec_check::check(&module).err(), None);
+    let mut made = Vec::new();
+    fennec_syntax::visit::exprs_mut(&mut module, &mut |expr| {
+        if let fennec_syntax::ExprKind::Name(name) = &expr.kind
+            && name.contains("channel_")
+        {
+            made.push(name.clone());
+        }
+    });
+    assert!(made.iter().any(|name| name.ends_with("channel_new")), "{made:?}");
+}
+
 /// A channel to `.Every` has no one next message to take, since each listener has a place of its
 /// own in what's kept, so `receive` and `receive_within` on the name it's lent as are refused where
 /// `to=.Every` is written out: in the block, in a function written inside it, and in an arrow.
@@ -777,16 +886,30 @@ fn with_launch_takes_an_arrow_its_inbox_and_its_own_options() {
         program("    with launch((inbox) => work(inbox), size=4)?:\n        pass\n"),
         ["`launch` takes the task, then `stop_after=` and `inbox_size=` @ 4"]
     );
+    // Each option is held to its type where it's given, as `clock.sleep(0.1)` is: a float there
+    // was said as the compiler's own mistake, once the source was written in.
+    assert_eq!(
+        program("    with launch(() => plain(), stop_after=0.05)?:\n        pass\n"),
+        ["`stop_after` should be a Duration, but this is a float @ 0.05"]
+    );
+    assert_eq!(
+        program("    with launch((inbox) => work(inbox), inbox_size=4.5)?:\n        pass\n"),
+        ["`inbox_size` should be an int, but this is a float @ 4.5"]
+    );
+    assert_eq!(
+        program("    with launch((inbox) => work(inbox), stop_after=50ms, inbox_size=4)?:\n        pass\n"),
+        Vec::<String>::new()
+    );
 }
 
-/// A channel's message may be optional: `receive()` gives a `T??`, so a `None` that was sent is
+/// A channel's message may be optional: `receive()` gives an optional of the message, so a `None` that was sent is
 /// kept apart from the channel closing, and a task's inbox may take one too.
 #[test]
 fn a_channel_message_may_be_optional() {
     let program = "from std.concurrent import Closed, Crashed, Inbox, channel\n\n\
                    def gather(inbox: Inbox[int?]):\n    for got in inbox:\n        _ = got\n\n\
                    def main() fails Crashed:\n    with channel[int?](size=4) as numbers:\n        \
-                   held: int?? = numbers.receive()\n        _ = held\n    \
+                   held = numbers.receive()\n        _ = held\n    \
                    with launch((inbox) => gather(inbox))? as to:\n        _ = to\n";
     assert_eq!(problems(program), Vec::<String>::new());
 }
@@ -851,6 +974,25 @@ fn a_connection_reads_lines_ending_in_crlf_and_writes_with_a_timeout() {
     let bad = "from std.net import Connection, NetError\n\ndef use(conn: Connection) fails NetError:\n    _ = conn.read_line(crlf=1)?\n";
     let module = fennec_syntax::parse(bad).unwrap();
     assert!(fennec_check::check(&module).is_err());
+}
+
+/// `read_line` takes `max_line=`, the most bytes a line may hold, as an int, in any order beside
+/// its other named arguments, and `lines` takes `timeout=`. Nothing else reads with `max_line=`.
+#[test]
+fn a_connections_line_takes_the_most_it_may_hold() {
+    let good = "from std.net import Connection, NetError\n\n\
+        def use(conn: Connection) fails NetError:\n    \
+        _ = conn.read_line(max_line=1024)?\n    _ = conn.read_line(crlf=True, max_line=1024, timeout=1s)?\n    \
+        _ = conn.read_line(max_line=1024, crlf=True)?\n    for line in conn.lines(timeout=1s)?:\n        pass\n";
+    let module = fennec_syntax::parse(good).unwrap();
+    assert_eq!(fennec_check::check(&module).err(), None);
+    for bad in ["conn.read_line(max_line=\"a\")?", "conn.read(4, max_line=1024)?"] {
+        let source = format!(
+            "from std.net import Connection, NetError\n\ndef use(conn: Connection) fails NetError:\n    _ = {bad}\n"
+        );
+        let module = fennec_syntax::parse(&source).unwrap();
+        assert!(fennec_check::check(&module).is_err(), "{bad}");
+    }
 }
 
 /// The handlers the route tests give a router: by the `Request`, then a route's parameters by name.

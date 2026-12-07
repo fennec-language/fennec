@@ -607,7 +607,7 @@ def main(stdout: Stdout):
 
 A failure is handled at the call. `?` passes it up, and `except` handles it: one case on the line, `except why:` with a block, or `case` arms under `except why:`, with `case _:` for the rest. `why` must be used on every way out, by reading it or by `fail why`. There's no `Ok`, `Err` or `Result` to store and forget: writing one is a compile error that says what to write instead. `else` is only for a missing value.
 
-An `except why:` block after `x =` can also give `x` a value as its last line, rather than leaving.
+An `except why:` block after `x =` can also give `x` a value as its last line, rather than leaving. After a call that gives nothing back, as `save(fs, path) except why:`, there's no value to stand in for, so the block may just end, and what follows it runs.
 
 - The value after `except` is only worked out if it's needed. Failing is a plain return, with no stack unwinding.
 - `fails A | B` combines failures from different places, and `?` passes any of them up as it is. A function type can say it too: `(str) -> int fails ParseError | RangeError`.
@@ -670,7 +670,7 @@ def main(stdout: Stdout):
 ```
 
 - `d.pop(key)` takes a key out and gives back its value, and stops the program when it isn't there, as `d[key]` does. `d.remove(key)` gives an optional instead, and `d.discard(key)` takes it out if it's there.
-- `Counter` counts with `add`, gives a count with `counter[item]`, 0 for one never seen, and lists the most common first with `most_common(n)`.
+- `Counter` counts with `add`, or `add(item, count=3)` for more than one, gives a count with `counter[item]`, 0 for one never seen, and lists the most common first with `most_common(n)`, keeping ties in the order they were first counted.
 
 ```fennec
 from std.collections import SortedMap
@@ -803,7 +803,7 @@ A server gives each connection its own task the same way, in a [`with`](#with-an
 from std.net import Connection, NetError
 
 def echo(conn: Connection) fails NetError:
-    for line in conn.lines()?:
+    for line in conn.lines(timeout=30s)?:
         conn.write(f"{line}\n")?
 
 def main(net: Net, stdout: Stdout):
@@ -814,6 +814,8 @@ def main(net: Net, stdout: Stdout):
                 continue
             stdout.print(f"{conn.peer} left")
 ```
+
+A client quiet for 30 seconds fails its loop with `.TimedOut`. Without `timeout=`, a server's connection gives up after 5 minutes, and a line on it holds at most 64 KiB, so a client can't hold a round open, or take its memory, for good.
 
 Each connection closes when its round ends, however it ends. A failure that passes up out of a round stops the server and cuts the others short, as `?` does in any loop, so handle it in the body, as `except` does here. `break` stops taking connections and lets the running rounds finish, and a crash ends only its own round.
 
@@ -849,7 +851,6 @@ def best_of(scores: shared Scores, name: str) -> int:
     # many tasks can read it at once
     lock scores as current:
         return current.best.get(name) else 0
-    return 0
 
 def main(stdout: Stdout):
     shared scores = Scores()
@@ -942,8 +943,9 @@ def main(stdout: Stdout):
 ```
 
 - A parameter typed `Inbox[T]` makes `launch` create the channel: the task gets the receiving end and you get the sending end. The enum is the protocol, so you can only send real cases and the task must handle each one.
-- The `?` on the `with launch` line covers the task: its own failures, and `Crashed` if it crashes, come out where the block ends. A crash ends only its own task.
+- The `?` on the `with launch` line covers the task: its own failures, and `Crashed` if it crashes, come out where the block ends. A crash ends only its own task, and closes its inbox, so a send to it fails with `Closed`. The block goes on receiving from its other tasks until none is still at work, and then its waits end as a closed channel's do, so the crash comes out at the block's end. A task that's computing, or waiting on something outside the program, keeps them open, for at most its `stop_after` if it has one.
 - Channels are always bounded, and `send` waits when one is full. `send_within(message, d)` and `receive_within(d)` wait at most `d`, then fail with `Timeout`. A channel of your own is `with channel[Job](size=64) as jobs:`, from `std.concurrent`, a plain function as Python's `open()` is. `to=.Every` gives every listener every message.
+- `receive()` gives the next message, or `None` once the channel is closed and empty, and a `for` over a channel ends there. A channel closes when its `with` block ends, and a task's inbox when the task ends or its `with launch` block does. `close()` on a channel or a `Sender` closes it sooner, as a producer that's done does, and the loops reading it end once they've taken what's left. Several tasks go in one `with`, as `with launch(...)? as left, launch(...)? as right:`, each with its own inbox.
 - A pool, like a database's connections, has each connection lent to one block at a time by its keeper task, so nothing can leak or be used twice. `postgres.connect` lends one, and `std.concurrent` has `pool[T]` for your own.
 
 Not in the language at all: `del`, destructors, moves, lifetimes, `unsafe` and global state.

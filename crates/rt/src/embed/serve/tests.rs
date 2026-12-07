@@ -64,6 +64,16 @@ fn wait_for(finished: &Finished, count: usize) -> Vec<i64> {
 
 /// Serves with `handler` on `workers` workers while `clients` runs, then stops.
 fn run(workers: usize, handler: &Handler, clients: impl FnOnce(SocketAddr) + Send + 'static) -> Served {
+    let pool = crate::embed::parallel::with_setup(workers, &(Arc::new(|| {}) as Arc<dyn Fn() + Send + Sync>));
+    run_on(pool, handler, clients)
+}
+
+/// `run` on `pool`'s workers.
+fn run_on(
+    pool: &'static crate::embed::parallel::Pool,
+    handler: &Handler,
+    clients: impl FnOnce(SocketAddr) + Send + 'static,
+) -> Served {
     let (listener, address) = listener();
     let (sent, ran) = std::sync::mpsc::channel();
     let started = move |stopper: Stopper| {
@@ -75,7 +85,6 @@ fn run(workers: usize, handler: &Handler, clients: impl FnOnce(SocketAddr) + Sen
             let _ = sent.send(went);
         });
     };
-    let pool = crate::embed::parallel::with_setup(workers, &(Arc::new(|| {}) as Arc<dyn Fn() + Send + Sync>));
     let served = serve(listener, pool, None, handler, (started, None, Listened::default()));
     if let Ok(Err(panic)) = ran.recv() {
         std::panic::resume_unwind(panic);
@@ -670,7 +679,9 @@ fn native_code_serves_a_server_the_runtime_opened() {
     start(Tables::default(), crate::Inputs::default());
     let span = fennec_syntax::Span::default();
     let (server, port) = (|| {
-        let listened = crate::stdlib::net::real_net("_listen", &[Value::Int(0)], None, span).ok()?;
+        let listened =
+            crate::stdlib::net::real_net("_listen", &[Value::Int(0), Value::str("127.0.0.1")], None, span)
+                .ok()?;
         let Value::Ok(server) = listened else { return None };
         let Value::Instance(instance) = server.as_ref() else { return None };
         let (Some(Value::Int(port)), Some(Value::Int(handle))) =
@@ -739,7 +750,9 @@ fn closed_at(gap: super::Gap) {
     super::super::parallel::set_test_worker_setup();
     start(Tables::default(), crate::Inputs::default());
     let span = fennec_syntax::Span::default();
-    let listened = crate::stdlib::net::real_net("_listen", &[Value::Int(0)], None, span).unwrap();
+    let listened =
+        crate::stdlib::net::real_net("_listen", &[Value::Int(0), Value::str("127.0.0.1")], None, span)
+            .unwrap();
     let Value::Ok(server) = listened else { panic!("not listening: {listened:?}") };
     let Value::Instance(instance) = server.as_ref() else { panic!("no server") };
     let Some(Value::Int(server)) = instance.field("_handle") else { panic!("no handle") };
@@ -782,7 +795,9 @@ fn a_served_connection_reads_each_head_in_one_call_and_leaves_what_follows() {
     super::super::parallel::set_test_worker_setup();
     start(Tables::default(), crate::Inputs::default());
     let span = fennec_syntax::Span::default();
-    let listened = crate::stdlib::net::real_net("_listen", &[Value::Int(0)], None, span).unwrap();
+    let listened =
+        crate::stdlib::net::real_net("_listen", &[Value::Int(0), Value::str("127.0.0.1")], None, span)
+            .unwrap();
     let Value::Ok(server) = listened else { panic!("not listening: {listened:?}") };
     let Value::Instance(instance) = server.as_ref() else { panic!("no server") };
     let (Some(Value::Int(port)), Some(Value::Int(server))) =
@@ -1361,8 +1376,8 @@ fn a_line_past_the_room_its_given_is_refused_holding_little_of_it() {
 fn a_line_with_no_carriage_return_fails_when_one_is_asked_for() {
     let conn = conn_sent(b"good\r\nbad\nlast".to_vec());
     let wait = Some(Duration::from_secs(10));
-    assert_eq!(conn.read_line_crlf(wait, true), Ok(Some(b"good".to_vec())));
-    let read = conn.read_line_crlf(wait, true);
+    assert_eq!(conn.read_line_within(wait, true, 1024), Ok(Some(b"good".to_vec())));
+    let read = conn.read_line_within(wait, true, 1024);
     assert!(matches!(&read, Err(Failure::Other(why)) if why.contains("carriage return")), "{read:?}");
 }
 
@@ -1378,16 +1393,43 @@ fn a_message_counts_its_bytes_from_its_first_and_a_write_starts_the_count_again(
     let conn = Conn::new(accepted(&listener));
     let wait = Some(Duration::from_secs(10));
     client.write_all(b"first\r\n").unwrap();
-    assert_eq!(conn.read_line_crlf(wait, true), Ok(Some(b"first".to_vec())));
+    assert_eq!(conn.read_line_within(wait, true, 1024), Ok(Some(b"first".to_vec())));
     client.write_all(b"second\r\n").unwrap();
-    assert_eq!(conn.read_line_crlf(wait, true), Ok(Some(b"second".to_vec())));
+    assert_eq!(conn.read_line_within(wait, true, 1024), Ok(Some(b"second".to_vec())));
     assert_eq!(conn.arrived.load(Ordering::Relaxed), 15);
     conn.write(b"ok\r\n").unwrap();
     let mut back = [0_u8; 4];
     client.read_exact(&mut back).unwrap();
     client.write_all(b"next\r\n").unwrap();
-    assert_eq!(conn.read_line_crlf(wait, true), Ok(Some(b"next".to_vec())));
+    assert_eq!(conn.read_line_within(wait, true, 1024), Ok(Some(b"next".to_vec())));
     assert_eq!(conn.arrived.load(Ordering::Relaxed), 6);
+}
+
+/// A write starts the count again when bytes of the next message came with the last one's and
+/// are read ahead too: a wait for the rest of it is ranked by what's come since, from the write,
+/// not by the last message's count and as arriving since the last one began. It used to keep both
+/// until the next read.
+#[test]
+fn a_write_starts_the_count_again_with_the_next_message_read_ahead() {
+    let (listener, address) = listener();
+    let mut client = std::net::TcpStream::connect(address).unwrap();
+    let conn = Conn::new(accepted(&listener));
+    let wait = Some(Duration::from_secs(10));
+    client.write_all(b"a longer first line\r\nne").unwrap();
+    // All of it has come, so the read of the first line reads the next one's start too.
+    let started = std::time::Instant::now();
+    let mut came = [0_u8; 32];
+    while !matches!(super::locked(&conn.stream).peek(&mut came), Ok(read) if read == 23) {
+        assert!(started.elapsed() < Duration::from_secs(60), "what the client sent never came");
+        std::thread::yield_now();
+    }
+    assert_eq!(conn.read_line_within(wait, true, 1024), Ok(Some(b"a longer first line".to_vec())));
+    assert_eq!(*super::locked(&conn.ahead), b"ne");
+    assert_eq!(conn.arrived.load(Ordering::Relaxed), 23);
+    let wrote = std::time::Instant::now();
+    conn.write(b"ok\r\n").unwrap();
+    assert_eq!(conn.arrived.load(Ordering::Relaxed), 0);
+    assert!(*super::locked(&conn.began) >= wrote, "the next message counts as begun before the write");
 }
 
 /// A write to a client that never reads gives up once its `timeout=` passes, rather than hold its
@@ -1404,6 +1446,379 @@ fn a_write_nobody_reads_times_out() {
     assert!(started.elapsed() < Duration::from_secs(20));
     drop(client);
 }
+
+/// A client that never reads, with a receive buffer of a fixed size, set before it connects. On
+/// Windows a connection's receive buffer otherwise grows as what's sent comes in, read or not, so a
+/// write waiting on a client that never reads gets room again later. It writes more and parks
+/// again, behind the writes that parked after it, and the write that's waited longest is another's.
+fn client_that_never_reads(address: SocketAddr) -> std::net::TcpStream {
+    let socket =
+        socket2::Socket::new(socket2::Domain::for_address(address), socket2::Type::STREAM, None).unwrap();
+    socket.set_recv_buffer_size(64 << 10).unwrap();
+    socket.connect(&address.into()).unwrap();
+    socket.into()
+}
+
+/// How many bytes each client's kernel holds for it, unread: as far as its answer has come.
+fn held_for_each(clients: &[std::net::TcpStream]) -> Vec<usize> {
+    let mut seen = vec![0_u8; 16 << 20];
+    clients
+        .iter()
+        .map(|client| client.set_nonblocking(true).map_or(0, |()| client.peek(&mut seen).unwrap_or(0)))
+        .collect()
+}
+
+/// Answers waiting on clients that don't read hold no more than `MOST_ANSWERS_HELD` together: past
+/// it, the write that's waited longest is ended, as closed, long before its timeout, and the rest
+/// wait on (#2999). The clients' receive buffers are fixed, so a write that's parked stays parked.
+#[test]
+fn answers_waiting_on_clients_that_dont_read_past_their_room_end_the_longest_waiting() {
+    const ANSWER: usize = 64 << 20;
+    let _one_at_a_time = super::locked(&ANSWERS_ROOM);
+    // One more than the room holds.
+    let clients = super::MOST_ANSWERS_HELD / ANSWER + 1;
+    for workers in [1, 2] {
+        let writing = Arc::new(AtomicUsize::new(0));
+        let ended: Arc<std::sync::Mutex<Vec<(usize, String)>>> = Arc::default();
+        let (writing_here, ended_here) = (writing.clone(), ended.clone());
+        let answers: Handler = Arc::new(move |conn: Conn| {
+            let Ok(Some(line)) = conn.read_line(Some(Duration::from_secs(10))) else { return 1 };
+            let client: usize = String::from_utf8_lossy(&line).parse().unwrap_or(usize::MAX);
+            let answer = vec![b'x'; ANSWER];
+            writing_here.fetch_add(1, Ordering::SeqCst);
+            let wrote = conn.write_within(&answer, Some(Duration::from_secs(60)));
+            super::locked(&ended_here).push((client, format!("{wrote:?}")));
+            0
+        });
+        let in_clients = (writing.clone(), ended.clone());
+        run(workers, &answers, move |address| {
+            let (writing, ended) = in_clients;
+            let mut streams = Vec::new();
+            for client in 0..clients {
+                let mut stream = client_that_never_reads(address);
+                stream.write_all(format!("{client}\n").as_bytes()).unwrap();
+                streams.push(stream);
+                // Each starts writing, and waits on its client, before the next asks.
+                let started = std::time::Instant::now();
+                while writing.load(Ordering::SeqCst) <= client {
+                    assert!(started.elapsed() < Duration::from_secs(20), "client {client} wasn't answered");
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                std::thread::sleep(Duration::from_millis(300));
+            }
+            let started = std::time::Instant::now();
+            while super::locked(&ended).is_empty() && started.elapsed() < Duration::from_secs(20) {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            // Nothing else ends while the rest are within the room.
+            std::thread::sleep(Duration::from_millis(500));
+            let ended_then = super::locked(&ended).clone();
+            let held = held_for_each(&streams);
+            drop(streams);
+            if workers == 1 {
+                assert_eq!(
+                    ended_then,
+                    [(0, "Err(Closed)".to_owned())],
+                    "bytes held for each client: {held:?}"
+                );
+            } else {
+                // The longest waiting on the last one's worker, which is one of the others.
+                let one_earlier = matches!(ended_then.as_slice(),
+                    [(client, wrote)] if *client + 1 < clients && wrote == "Err(Closed)");
+                assert!(
+                    one_earlier,
+                    "on {workers} workers: {ended_then:?}, bytes held for each client: {held:?}"
+                );
+            }
+        });
+        assert_eq!(super::ANSWERS_HELD.load(Ordering::SeqCst), 0, "on {workers} workers");
+    }
+}
+
+/// The tests of answers held past their room count every server's answers (`ANSWERS_HELD`), so
+/// they take turns.
+static ANSWERS_ROOM: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Answers of mixed sizes waiting on clients that don't read are held to `MOST_ANSWERS_HELD`
+/// together. A write that parks past it ends the writes that have waited longest until what they
+/// held covers what's over, here or on another worker, not one write for each that went over.
+/// Small answers fill the room exactly, then two big ones park: each ends as many small ones as
+/// its own size, four, and once all have parked the answers held are within the room. Before, each
+/// big one ended one small one, and the answers held passed the room by three small ones for each
+/// (reviewer round 3, 2026-12-04).
+#[test]
+fn answers_of_mixed_sizes_past_their_room_end_writes_until_they_cover_it() {
+    const SMALL: usize = 16 << 20;
+    const BIG: usize = 64 << 20;
+    let _one_at_a_time = super::locked(&ANSWERS_ROOM);
+    let smalls = super::MOST_ANSWERS_HELD / SMALL;
+    let clients = smalls + 2;
+    for workers in [1, 2] {
+        let writing = Arc::new(AtomicUsize::new(0));
+        let ended: Arc<std::sync::Mutex<Vec<(usize, String)>>> = Arc::default();
+        let (writing_here, ended_here) = (writing.clone(), ended.clone());
+        let answers: Handler = Arc::new(move |conn: Conn| {
+            let Ok(Some(line)) = conn.read_line(Some(Duration::from_secs(10))) else { return 1 };
+            let client: usize = String::from_utf8_lossy(&line).parse().unwrap_or(usize::MAX);
+            let answer = vec![b'x'; if client < smalls { SMALL } else { BIG }];
+            writing_here.fetch_add(1, Ordering::SeqCst);
+            let wrote = conn.write_within(&answer, Some(Duration::from_secs(60)));
+            super::locked(&ended_here).push((client, format!("{wrote:?}")));
+            0
+        });
+        let in_clients = (writing.clone(), ended.clone());
+        run(workers, &answers, move |address| {
+            let (writing, ended) = in_clients;
+            let mut streams = Vec::new();
+            for client in 0..clients {
+                let mut stream = std::net::TcpStream::connect(address).unwrap();
+                stream.write_all(format!("{client}\n").as_bytes()).unwrap();
+                streams.push(stream);
+                // Each starts writing, and waits on its client, before the next asks.
+                let started = std::time::Instant::now();
+                while writing.load(Ordering::SeqCst) <= client {
+                    assert!(started.elapsed() < Duration::from_secs(20), "client {client} wasn't answered");
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                std::thread::sleep(Duration::from_millis(300));
+            }
+            // The writes ended have let go of their answers.
+            std::thread::sleep(Duration::from_millis(500));
+            let held = super::ANSWERS_HELD.load(Ordering::SeqCst);
+            let ended_then = super::locked(&ended).clone();
+            drop(streams);
+            assert!(
+                held <= super::MOST_ANSWERS_HELD,
+                "on {workers} workers, {held} bytes of answers held, past {}, with these ended: {ended_then:?}",
+                super::MOST_ANSWERS_HELD
+            );
+            // Four small ones for each big one, the ones that waited longest: small ones.
+            assert_eq!(ended_then.len(), 8, "on {workers} workers: {ended_then:?}");
+            assert!(
+                ended_then.iter().all(|(client, wrote)| *client < smalls && wrote == "Err(Closed)"),
+                "on {workers} workers: {ended_then:?}"
+            );
+        });
+        assert_eq!(super::ANSWERS_HELD.load(Ordering::SeqCst), 0, "on {workers} workers");
+    }
+}
+
+/// The connection the task a round launches writes to, and what its write came to.
+static WRITERS_CONNECTION: std::sync::Mutex<Option<Arc<Conn>>> = std::sync::Mutex::new(None);
+static WRITER_WROTE: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+/// What that task writes: far more than the sockets' buffers hold, so it waits on its client.
+const WRITER_SENDS: usize = 16 << 20;
+
+extern "C" fn writes_to_its_rounds_connection(_env: i64, _thread: i64) -> i64 {
+    let Some(conn) = super::locked(&WRITERS_CONNECTION).take() else { return 1 };
+    let wrote = conn.write_within(&vec![b'x'; WRITER_SENDS], Some(Duration::from_secs(30)));
+    *super::locked(&WRITER_WROTE) = Some(format!("{wrote:?}"));
+    0
+}
+
+/// A task a round launches, writing to the round's connection while the round waits to read from
+/// it, parks while its client is slow to read, as a chat's writer task does. It blocked its
+/// worker's thread, and every task there with it: on one worker, no other client was answered
+/// until that one read, and as many slow clients as workers froze the server.
+#[test]
+fn a_task_writing_to_the_connection_its_round_reads_parks_and_others_are_served() {
+    use std::io::Read as _;
+    let read: Arc<std::sync::Mutex<Option<String>>> = Arc::default();
+    let reading = Arc::clone(&read);
+    let writes_beside_its_read: Handler = Arc::new(move |conn: Conn| {
+        let Ok(Some(mut line)) = conn.read_line(Some(Duration::from_secs(30))) else { return 1 };
+        if line != b"write" {
+            line.push(b'\n');
+            return i64::from(conn.write(&line).is_err());
+        }
+        let conn = Arc::new(conn);
+        *super::locked(&WRITERS_CONNECTION) = Some(Arc::clone(&conn));
+        let Some((pool, _)) = crate::embed::parallel::here() else { return 1 };
+        let writer = super::launch_on(pool, writes_to_its_rounds_connection, 0);
+        if writer == 0 {
+            *super::locked(&reading) = Some("the writer wasn't launched".to_owned());
+            return 1;
+        }
+        // It waits to read, parked on the socket, while the task beside it writes.
+        let line = conn.read_line(Some(Duration::from_secs(30)));
+        *super::locked(&reading) = Some(format!("{line:?}"));
+        let mut failure = 0;
+        super::launch_end(writer, 0, 0, &mut failure);
+        0
+    });
+    let rounds_read = Arc::clone(&read);
+    // Its worker runs the program's state, as a round launching a task needs.
+    let starts: Arc<dyn Fn() + Send + Sync> = Arc::new(|| {
+        crate::embed::start(crate::embed::parallel::test_worker_tables(), crate::Inputs::default());
+    });
+    let pool = crate::embed::parallel::with_setup(1, &starts);
+    run_on(pool, &writes_beside_its_read, move |address| {
+        let mut slow = std::net::TcpStream::connect(address).unwrap();
+        slow.set_read_timeout(Some(Duration::from_secs(30))).unwrap();
+        slow.write_all(b"write\n").unwrap();
+        // Its answer's begun to come, and the sockets' buffers fill well within this.
+        let mut first = [0; 1];
+        slow.read_exact(&mut first).unwrap();
+        std::thread::sleep(Duration::from_millis(500));
+        // Another client is answered while the writer waits on the first.
+        let mut other = std::net::TcpStream::connect(address).unwrap();
+        other.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+        other.write_all(b"still served\n").unwrap();
+        let mut said = String::new();
+        let mut reader = BufReader::new(other.try_clone().unwrap());
+        reader.read_line(&mut said).expect("another client wasn't answered while the writer waited");
+        assert_eq!(said, "still served\n");
+        goodbye(&mut other, &mut reader);
+        let mut rest = vec![0; WRITER_SENDS - 1];
+        slow.read_exact(&mut rest).unwrap();
+        wait_until("the write to end", || super::locked(&WRITER_WROTE).is_some());
+        slow.write_all(b"done\n").unwrap();
+        wait_until("the round to read", || super::locked(&rounds_read).is_some());
+    });
+    assert_eq!(super::locked(&WRITER_WROTE).take().as_deref(), Some("Ok(())"));
+    assert_eq!(super::locked(&read).take().as_deref(), Some("Ok(Some([100, 111, 110, 101]))"));
+}
+
+/// The connection the task a round launches writes to, in the tests of a writer that's ended,
+/// whether that task finds no file for a copy of its socket, and what its write came to.
+static ENDED_WRITERS_CONNECTION: std::sync::Mutex<Option<Arc<Conn>>> = std::sync::Mutex::new(None);
+static ENDED_WRITER_FINDS_NO_COPY: AtomicBool = AtomicBool::new(false);
+static ENDED_WRITER_WROTE: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+extern "C" fn writes_to_its_rounds_connection_until_its_ended(_env: i64, _thread: i64) -> i64 {
+    let Some(conn) = super::locked(&ENDED_WRITERS_CONNECTION).take() else { return 1 };
+    super::COPIES_FAIL.set(ENDED_WRITER_FINDS_NO_COPY.load(Ordering::SeqCst));
+    let wrote = conn.write_within(&vec![b'x'; WRITER_SENDS], Some(Duration::from_secs(30)));
+    super::COPIES_FAIL.set(false);
+    *super::locked(&ENDED_WRITER_WROTE) = Some(format!("{wrote:?}"));
+    0
+}
+
+/// A round that launches a task writing to its connection, then reads a line itself: what that
+/// read came to, and how long after it began.
+fn writes_beside_its_read(read: &Arc<std::sync::Mutex<Option<(String, Duration)>>>) -> Handler {
+    let reading = Arc::clone(read);
+    Arc::new(move |conn: Conn| {
+        let Ok(Some(line)) = conn.read_line(Some(Duration::from_secs(30))) else { return 1 };
+        if line != b"write" {
+            return 1;
+        }
+        let conn = Arc::new(conn);
+        *super::locked(&ENDED_WRITERS_CONNECTION) = Some(Arc::clone(&conn));
+        let Some((pool, _)) = crate::embed::parallel::here() else { return 1 };
+        let writer = super::launch_on(pool, writes_to_its_rounds_connection_until_its_ended, 0);
+        if writer == 0 {
+            return 1;
+        }
+        let began = std::time::Instant::now();
+        let line = conn.read_line(Some(Duration::from_secs(30)));
+        *super::locked(&reading) = Some((format!("{line:?}"), began.elapsed()));
+        let mut failure = 0;
+        super::launch_end(writer, 0, 0, &mut failure);
+        0
+    })
+}
+
+/// Waits up to 10 seconds for what the round beside the writer read, and what the writer wrote.
+fn round_and_writer_ended(
+    read: &Arc<std::sync::Mutex<Option<(String, Duration)>>>,
+) -> (Option<(String, Duration)>, Option<String>) {
+    let started = std::time::Instant::now();
+    while started.elapsed() < Duration::from_secs(10) {
+        if super::locked(read).is_some() && super::locked(&ENDED_WRITER_WROTE).is_some() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    (super::locked(read).take(), super::locked(&ENDED_WRITER_WROTE).take())
+}
+
+/// A write that isn't its round's, ended to make room as its client holds it up, ends its
+/// connection both ways, so the round reading it reads the end, as for a read ended so. It only
+/// failed, and its round went on reading, with the room it was ended for counted as made (reviewer
+/// round 3, 2026-12-04). While it waited, its copy of the socket was counted among the files held.
+/// The round is partway through a line, so the writer is what's ended.
+#[test]
+fn a_writer_ended_to_make_room_ends_its_connection_and_its_round_reads_the_end() {
+    use std::io::Read as _;
+    let _one_at_a_time = super::locked(&ENDED_WRITER_TESTS);
+    ENDED_WRITER_FINDS_NO_COPY.store(false, Ordering::SeqCst);
+    let read: Arc<std::sync::Mutex<Option<(String, Duration)>>> = Arc::default();
+    let handler = writes_beside_its_read(&read);
+    let starts: Arc<dyn Fn() + Send + Sync> = Arc::new(|| {
+        crate::embed::start(crate::embed::parallel::test_worker_tables(), crate::Inputs::default());
+    });
+    let pool = crate::embed::parallel::with_setup(1, &starts);
+    let in_client = Arc::clone(&read);
+    run_on(pool, &handler, move |address| {
+        let mut slow = std::net::TcpStream::connect(address).unwrap();
+        slow.set_read_timeout(Some(Duration::from_secs(30))).unwrap();
+        slow.write_all(b"write\n").unwrap();
+        let mut first = [0; 1];
+        slow.read_exact(&mut first).unwrap();
+        // The round's read is partway through a line, and the writer waits on its client.
+        slow.write_all(b"part").unwrap();
+        std::thread::sleep(Duration::from_millis(500));
+        assert!(super::COPIES_HELD.load(Ordering::SeqCst) >= 1, "the writer's copy wasn't counted");
+        let started = std::time::Instant::now();
+        loop {
+            let (told, ended) = std::sync::mpsc::channel();
+            pool.run_on(
+                0,
+                Box::new(move |io: &mut super::Io| {
+                    let _ = told.send(io.end_longest_idle());
+                }),
+            );
+            if ended.recv().unwrap() {
+                break;
+            }
+            assert!(started.elapsed() < Duration::from_secs(10), "the writer never waited on its client");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let (round, writer) = round_and_writer_ended(&in_client);
+        assert_eq!(writer.as_deref(), Some("Err(Closed)"));
+        let round_read = round.map(|(read, _)| read);
+        assert!(
+            round_read.as_deref().is_some_and(|read| !read.contains("TimedOut")),
+            "the round went on reading: {round_read:?}"
+        );
+    });
+}
+
+/// A writer waiting on its client that finds no file for a copy of its socket is ended, as one
+/// is that running out of files ends, and its round reads the end. It looked again every moment
+/// for as long as its write had, here 30 seconds (reviewer round 3, 2026-12-04).
+#[test]
+fn a_writer_with_no_file_for_a_copy_is_ended_not_tried_again() {
+    use std::io::Read as _;
+    let _one_at_a_time = super::locked(&ENDED_WRITER_TESTS);
+    ENDED_WRITER_FINDS_NO_COPY.store(true, Ordering::SeqCst);
+    let read: Arc<std::sync::Mutex<Option<(String, Duration)>>> = Arc::default();
+    let handler = writes_beside_its_read(&read);
+    let starts: Arc<dyn Fn() + Send + Sync> = Arc::new(|| {
+        crate::embed::start(crate::embed::parallel::test_worker_tables(), crate::Inputs::default());
+    });
+    let pool = crate::embed::parallel::with_setup(1, &starts);
+    let in_client = Arc::clone(&read);
+    run_on(pool, &handler, move |address| {
+        let mut slow = std::net::TcpStream::connect(address).unwrap();
+        slow.set_read_timeout(Some(Duration::from_secs(30))).unwrap();
+        slow.write_all(b"write\n").unwrap();
+        let mut first = [0; 1];
+        slow.read_exact(&mut first).unwrap();
+        let (round, writer) = round_and_writer_ended(&in_client);
+        assert_eq!(writer.as_deref(), Some("Err(Closed)"));
+        assert!(
+            round.as_ref().is_some_and(|(read, _)| !read.contains("TimedOut")),
+            "the round went on reading: {round:?}"
+        );
+    });
+    ENDED_WRITER_FINDS_NO_COPY.store(false, Ordering::SeqCst);
+}
+
+/// The tests of a writer that's ended share its statics, so they take turns.
+static ENDED_WRITER_TESTS: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// A connection ended to make room when the process ran out of files reads away what its client
 /// sent and it hadn't read yet before it closes, so its client reads the end. Closed with that
@@ -1571,6 +1986,53 @@ fn two_threads_writing_short_lines_to_one_connection_keep_each_whole() {
     assert_eq!((wrote, lines.len(), cut), (vec![20_000, 20_000], 40_000, 0));
 }
 
+/// A replayed server's rounds start no more at once than its recording had running, and the next
+/// as one ends: before, every recorded round became a task at once, a million of them for a
+/// recording of a busy day's server (Fable 5.2's replay audit, R3). A recording from before the
+/// most was noted still starts them all at once.
+#[test]
+fn a_replayed_servers_rounds_start_no_more_at_once_than_its_recording_had_running() {
+    static RUNNING: AtomicUsize = AtomicUsize::new(0);
+    static MOST: AtomicUsize = AtomicUsize::new(0);
+    static RAN: AtomicUsize = AtomicUsize::new(0);
+    let round: super::Replayed = Arc::new(|_: i64| {
+        let now = RUNNING.fetch_add(1, Ordering::SeqCst) + 1;
+        MOST.fetch_max(now, Ordering::SeqCst);
+        // Making way for the others, as a round waiting on its connection does.
+        for _ in 0..20 {
+            super::yield_now();
+        }
+        RUNNING.fetch_sub(1, Ordering::SeqCst);
+        RAN.fetch_add(1, Ordering::SeqCst);
+        0
+    });
+    let pool = crate::embed::parallel::with_setup(2, &(Arc::new(|| {}) as Arc<dyn Fn() + Send + Sync>));
+    for (most_open, at_most) in [(Some(3), 3), (None, 300)] {
+        MOST.store(0, Ordering::SeqCst);
+        RAN.store(0, Ordering::SeqCst);
+        let call = crate::replay::task_named("0.7");
+        let served = super::serve_replayed((300, most_open), pool, None, (Arc::clone(&round), &call));
+        assert_eq!((served.connections, RAN.load(Ordering::SeqCst)), (300, 300), "{most_open:?}");
+        let most = MOST.load(Ordering::SeqCst);
+        assert!(most <= at_most, "{most} rounds ran at once, noted {most_open:?}");
+        if most_open.is_none() {
+            assert!(most > 3, "an older recording's rounds didn't all start at once: {most}");
+        }
+    }
+}
+
+/// The most rounds a recording notes it had running at once is rounded up to a power of two, at
+/// least 1024, so two runs serving the same clients note the same.
+#[test]
+fn the_most_rounds_running_at_once_is_noted_rounded_up() {
+    assert_eq!(super::noted_most_open(0), 1024);
+    assert_eq!(super::noted_most_open(3), 1024);
+    assert_eq!(super::noted_most_open(1024), 1024);
+    assert_eq!(super::noted_most_open(1025), 2048);
+    assert_eq!(super::noted_most_open(1 << 62), 1 << 62);
+    assert_eq!(super::noted_most_open(u64::MAX), u64::MAX);
+}
+
 /// However many files the process may open, its servers hold no more than `MOST_CONNECTIONS` at
 /// once (#2999): a process allowed a million files ran out of memory first. Below that, the files
 /// it may open still bound the room, keeping an eighth for the servers' tasks.
@@ -1676,7 +2138,7 @@ fn a_server_out_of_room_ends_the_longest_idle_then_the_message_sending_least_cro
     let waits = [
         (1, 1, Idle::Arriving(slower, 10), Some(other)),
         (2, 7, Idle::Reading, Some(other)),
-        (3, 4, Idle::Writing, Some(other)),
+        (3, 4, Idle::Writing(1), Some(other)),
     ];
     assert_eq!(to_end(waits.into_iter(), nobody_crowds, now), Some(3));
     // With none idle, the message that's sent least, not the one that's been arriving longest: an
@@ -1697,7 +2159,7 @@ fn a_server_out_of_room_ends_the_longest_idle_then_the_message_sending_least_cro
     // but never its message arriving before another's idle wait (N3).
     let idle_first = [(1, 1, Idle::Reading, Some(other)), (2, 9, Idle::Arriving(slow, 1), Some(crowd))];
     assert_eq!(to_end(idle_first.into_iter(), crowd_is_over, now), Some(1));
-    let crowd_idle = [(1, 1, Idle::Reading, Some(other)), (2, 9, Idle::Writing, Some(crowd))];
+    let crowd_idle = [(1, 1, Idle::Reading, Some(other)), (2, 9, Idle::Writing(1), Some(crowd))];
     assert_eq!(to_end(crowd_idle.into_iter(), crowd_is_over, now), Some(2));
     let crowd_arriving =
         [(1, 1, Idle::Arriving(slower, 5), Some(other)), (2, 9, Idle::Arriving(slow, 10 << 20), Some(crowd))];

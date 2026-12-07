@@ -1,0 +1,26 @@
+# A worker asleep counts as waiting: with the others idle, what it would send after is lost.
+from std.concurrent import Channel, Closed, Crashed, Sender, channel
+from std.time import Duration
+
+def crasher():
+    short = [1, 2]
+    _ = short[5]
+
+# Sleeps between its jobs: asleep, it counts as waiting, so what it would send next is lost.
+def sleepy(clock: Clock, out: Sender[int]) fails Closed:
+    clock.sleep(Duration(nanos=100_000_000))
+    out.send(1)?
+
+def waited(clock: Clock, stdout: Stdout) fails Closed | Crashed:
+    with channel[int](size=1) as results:
+        with launch(
+            () => crasher(),
+        )? as broken, launch(
+            () => sleepy(clock, results.sender())?,
+        )? as sleeper:
+            heard = results.receive()
+            stdout.print("heard", heard is not None)
+
+def main(clock: Clock, stdout: Stdout):
+    waited(clock, stdout) except why:
+        stdout.print(f"then {why}")

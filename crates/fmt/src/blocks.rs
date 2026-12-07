@@ -178,10 +178,14 @@ impl<'s, 't> Driver<'s, 't> {
             return false;
         }
         let comment = trailing.last().copied().flatten();
-        let split = bodies::inline_body(&toks, kind).filter(|&colon| {
-            let (header, body) = toks.split_at(colon + 1);
-            !(bodies::guards(header, body) && fits && !self.has_else(next))
-        });
+        let split = bodies::inline_body(&toks, kind)
+            .filter(|&colon| {
+                let (header, body) = toks.split_at(colon + 1);
+                !(bodies::guards(header, body) && fits && !self.has_else(next))
+            })
+            .or_else(|| {
+                bodies::except_value(&toks).filter(|_| !fits && except_runs_over(&line.shaped(room), level))
+            });
         match split {
             Some(colon) => {
                 let (header, body) = line.split_at(colon + 1);
@@ -268,14 +272,24 @@ impl<'s, 't> Driver<'s, 't> {
     }
 }
 
-/// Whether a line is a declaration that gets blank lines around it: anything with a body at
-/// the top level, where only declarations have one, or a method in a type.
+/// Whether a line is a declaration that gets blank lines around it: one with a body at the top
+/// level, or a method in a type. A typed constant, `TYPED: float = 1.5`, has a `:` too, but no
+/// body, and stays with the constants around it (#3003).
 fn is_item(toks: &[Tok<'_>], kind: BlockKind) -> bool {
     match kind {
-        BlockKind::TopLevel => top_level_colon(toks),
+        BlockKind::TopLevel => top_level_colon(toks) && declares(toks),
         BlockKind::TypeBody => top_level_colon(toks) && toks.iter().any(|tok| tok.text == "def"),
         BlockKind::MatchBody | BlockKind::Other => false,
     }
+}
+
+/// Whether a line starts with a word that declares something with a body, after `export`.
+fn declares(toks: &[Tok<'_>]) -> bool {
+    let first = toks.iter().map(|tok| tok.text).find(|text| *text != "export");
+    matches!(
+        first,
+        Some("def" | "struct" | "enum" | "error" | "interface" | "extend" | "test" | "bench" | "shared")
+    )
 }
 
 /// Writes one line of code at `level`, with the comment that ends it.
@@ -287,6 +301,18 @@ fn write(writer: &mut Writer, item: &Item<'_>, level: usize, comment: Option<&st
         writer.trailing_comment(comment);
     }
     writer.finish();
+}
+
+/// Whether, written as it is, the line with a one-line `except` on it runs past the width, so its
+/// value goes under it. A call broken before the `except`, as `Time(` over lines and then
+/// `) except InvalidValue(): Time()`, leaves it on a short line of its own, which stays.
+fn except_runs_over(item: &Item<'_>, level: usize) -> bool {
+    let mut scratch = Writer::default();
+    write(&mut scratch, item, level, None);
+    scratch
+        .lines
+        .iter()
+        .any(|line| line.code.contains("except") && line.indent + line.code.chars().count() > WIDTH)
 }
 
 /// Whether a line has a `:` outside brackets, which a line with a body always has.

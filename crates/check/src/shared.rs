@@ -470,6 +470,9 @@ impl FnCx<'_> {
             (_, ty) => (vec![value], vec![ty]),
         };
         self.several_held(value, &items, &types);
+        for item in &items {
+            self.launch_takes_a_try(item);
+        }
         for (item, ty) in items.iter().zip(&types) {
             let shared = self.checker.program.takes_lock(ty);
             if shared && names.is_empty() {
@@ -535,11 +538,37 @@ impl FnCx<'_> {
             self.declare_with_name((held, item), ty, origin, body);
             self.note_to_every(&held.name, item);
         }
-        let flow = self.stmts(body, used);
+        let flow = self.with_body((value, names), body, used);
         self.pop();
         self.lock = outer;
         self.locked_types = outer_types;
         flow
+    }
+
+    /// `with launch(...)` with no `?` in a function whose failure has nowhere to go: one that says
+    /// no `fails`, and isn't `main`, a test or what the compiler writes in, which may leave theirs
+    /// unwritten. The task's crash passed up there anyway, and stopped the compiler, saying its
+    /// own signature was wrong. Elsewhere it still passes up unmarked, for now (#3118's sweep).
+    fn launch_takes_a_try(&mut self, item: &Expr) {
+        let ExprKind::Call { callee, .. } = &item.kind else { return };
+        if !matches!(&callee.kind, ExprKind::Name(name) if name == "launch") {
+            return;
+        }
+        let Some(entry) = self.checker.program.functions.get(&self.key) else { return };
+        let test = self.key.starts_with("test \"") || self.key.starts_with("test:");
+        let def = &entry.def;
+        if def.fails.is_some()
+            || def.name == "main"
+            || test
+            || crate::lend_lowering::not_written_by_hand(def.span)
+        {
+            return;
+        }
+        let name = def.name.clone();
+        self.error(
+            Diagnostic::new("a task can crash, and its failure passes up only with `?`", item.span)
+                .with_help(format!("add `?`, as `with launch(...)?:`, and say `fails Crashed` on `{name}`")),
+        );
     }
 
     /// A `with` block's name for what it opens, of type `ty`. What a source lends is the block's
@@ -666,16 +695,51 @@ impl FnCx<'_> {
         true
     }
 
-    /// `==` on a `shared` value compares what it holds, under its lock, which a lock body can't
-    /// take: said once for the comparison.
-    pub(crate) fn compared_in_lock(&mut self, (left, right): (&Type, &Type), spans: (Span, Span)) {
-        if !self.shown_in_lock(left, "comparing this", spans.0) {
-            let _ = self.shown_in_lock(right, "comparing this", spans.1);
+    /// `==` and `!=` can't compare a value that is or holds a `shared` one: what it holds is
+    /// read under its lock, and the answer is old by the time it's used, where the lock that made
+    /// it true is gone. Said once for the comparison, on the first side holding one; whether it
+    /// was said.
+    pub(crate) fn compares_shared(
+        &mut self,
+        op: fennec_syntax::BinOp,
+        (left, right): (&Type, &Type),
+        spans: (Span, Span),
+    ) -> bool {
+        for (ty, at) in [(left, spans.0), (right, spans.1)] {
+            let ty = self.checker.settled(ty);
+            if self.checker.shows_shared(&ty, &mut Vec::new()) {
+                self.error(crate::messages::shared_compared(&format!("`{}`", op.symbol()), at));
+                return true;
+            }
         }
+        false
+    }
+
+    /// `==` and `!=` can't compare a capability, or a capability that might be None, but with
+    /// `None`: it's how a program reaches outside itself, not a value. A value holding one
+    /// compares as it does today. Said once, on the first side that's one; whether it was said.
+    pub(crate) fn compares_capability(
+        &mut self,
+        op: fennec_syntax::BinOp,
+        (left, right): (&Type, &Type),
+        spans: (Span, Span),
+    ) -> bool {
+        // Asking whether one that might be None is, `out == None`, compares no capability.
+        let (left, right) = (self.checker.settled(left), self.checker.settled(right));
+        if left == Type::None || right == Type::None {
+            return false;
+        }
+        for (ty, at) in [(&left, spans.0), (&right, spans.1)] {
+            if is_capability_type(&ty.without_none()) {
+                self.error(crate::messages::capability_compared(&format!("`{}`", op.symbol()), at));
+                return true;
+            }
+        }
+        false
     }
 
     /// A failed `assert` that compares shows each side, which inside a lock body can't hold a
-    /// `shared` value. `==` and `!=` are refused there already, as they compare what one holds.
+    /// `shared` value. `==` and `!=` are refused everywhere on one.
     pub(crate) fn assert_shown_in_lock(&mut self, cond: &Expr) {
         if self.lock.is_none() {
             return;

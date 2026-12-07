@@ -94,12 +94,15 @@ fn builds_checking() {
     );
 }
 
-/// Each command, with its lines of the usage: what `fennec <command> --help` prints, and, in this
-/// order, what `fennec --help` does. Its options, those that take a value after them, and whether
+/// Each command: its line in `fennec --help`, and its lines of the usage, which
+/// `fennec <command> --help` prints. Its options, those that take a value after them, and whether
 /// what follows its path is the program's own, so a mistyped option is named rather than read as
 /// a file.
 struct Command {
     name: &'static str,
+    /// Its one line in `fennec --help`: how it's written after `fennec`, and what it does, said
+    /// plainly. Its options and the rest are in `lines`.
+    short: (&'static str, &'static str),
     lines: &'static str,
     options: &'static [&'static str],
     valued: &'static [&'static str],
@@ -110,6 +113,7 @@ struct Command {
 const COMMANDS: &[Command] = &[
     Command {
         name: "run",
+        short: ("run [path]", "run a program, after the tests a change affects"),
         lines: "  fennec run [path] [args]  run the tests a change affects, then a kit's main or a single .fen file's,
       built through LLVM a function at a time
   fennec run --no-test [path] [args]  run it without running the tests first
@@ -122,8 +126,10 @@ const COMMANDS: &[Command] = &[
     },
     Command {
         name: "build",
-        lines: "  fennec build [--release] [--cpu baseline] [path] [-o out]  compile it to a native program through LLVM;
-                                     --release optimizes the whole program as one;
+        short: ("build [path]", "compile a program you can hand to someone"),
+        lines: "  fennec build [--release [--symbols]] [--cpu baseline] [path] [-o out]  compile it to a native program through LLVM;
+                                     --release optimizes the whole program as one, and leaves out its symbols;
+                                     --symbols keeps them, for a profiler or a debugger to name its functions;
                                      --cpu baseline builds for x86-64 machines older than AVX2",
         options: &["--release", "-o"],
         valued: &["-o"],
@@ -131,16 +137,18 @@ const COMMANDS: &[Command] = &[
     },
     Command {
         name: "test",
+        short: ("test [path]", "run the tests"),
         lines: "  fennec test [path]        run a kit's tests, or a single file's, skipping unchanged ones that passed
   fennec test --all [path]  run every test
   fennec test --real [path]  run every test with real capabilities rather than fakes
-  fennec test --verbose [path]  list the tests that pass too, not only failures and the summary",
+  fennec test --verbose [path]  list the tests that pass too, unchanged ones included",
         options: &["--all", "--real", "--verbose", "-v"],
         valued: &[],
         needs: None,
     },
     Command {
         name: "bench",
+        short: ("bench [path]", "time the `bench` blocks, against the last run"),
         lines: "  fennec bench [path]       run its `bench` blocks: instructions and times, against the last run",
         options: &[],
         valued: &[],
@@ -148,6 +156,7 @@ const COMMANDS: &[Command] = &[
     },
     Command {
         name: "new",
+        short: ("new <name>", "start a kit in a new folder"),
         lines: "  fennec new <name>         start a kit in a new folder",
         options: &[],
         valued: &[],
@@ -155,17 +164,20 @@ const COMMANDS: &[Command] = &[
     },
     Command {
         name: "update",
+        short: ("update", "pin the kit's dependencies, and say what changed"),
         lines: "  fennec update             pin the kit's dependencies from git to the commits kit.toml names,
                             fetching the ones not fetched yet, narrow in kit.lock what each
                             dependency is handed, which a build stops at more of, and say what changed
   fennec update --accept    the same, and accept what each dependency would now hold, which update alone refuses
-  fennec update --check     whether kit.lock's holds are what the program hands each dependency, for CI",
+  fennec update --check     whether kit.lock's holds are what the program hands each dependency, for CI
+  fennec update --latest    the launcher's: pin the kit to the newest release first, then the same",
         options: &["--accept", "--check"],
         valued: &[],
         needs: None,
     },
     Command {
         name: "fetch",
+        short: ("fetch", "download the dependencies kit.lock pins"),
         lines: "  fennec fetch              fetch the kits kit.lock pins that this machine hasn't got, or that
                             changed since; no other command reaches the network",
         options: &[],
@@ -174,6 +186,7 @@ const COMMANDS: &[Command] = &[
     },
     Command {
         name: "init",
+        short: ("init", "set up this folder as a kit, with guidance for agents in AGENTS.md"),
         lines: "  fennec init               set up this folder: a kit if it's new, and Fennec's guidance in AGENTS.md",
         options: &[],
         valued: &[],
@@ -181,14 +194,16 @@ const COMMANDS: &[Command] = &[
     },
     Command {
         name: "fmt",
+        short: ("fmt [path...]", "format the code"),
         lines: "  fennec fmt [path...]      format files in place: a kit, a folder or a .fen file
-  fennec fmt --check        list the files that aren't formatted, and fail if any aren't",
+  fennec fmt --check        show the first change in each file that isn't formatted, and fail if any isn't or doesn't parse",
         options: &["--check"],
         valued: &[],
         needs: None,
     },
     Command {
         name: "check",
+        short: ("check [path]", "find the mistakes, without running anything"),
         lines: "  fennec check [path]       what the type checker finds, without running anything",
         options: &["--json"],
         valued: &[],
@@ -196,6 +211,7 @@ const COMMANDS: &[Command] = &[
     },
     Command {
         name: "lint",
+        short: ("lint [path]", "check's findings, and the linter's"),
         lines: "  fennec lint [path]        what check refuses and the linter finds, counting what may allocate or copy;
                             --hints shows each; add --json to check or lint for JSON on standard output",
         options: &["--json", "--hints"],
@@ -204,6 +220,7 @@ const COMMANDS: &[Command] = &[
     },
     Command {
         name: "fix",
+        short: ("fix [path]", "make the fixes check and lint suggest"),
         lines: "  fennec fix [path]         make the fixes the type checker and linter suggest, in a kit or a .fen file
   fennec fix --migrate [path]  move it to the forms of 2026-11-11 instead: `except`, `lend x except:`,
       a `return` on each `def`'s value, and `len(x)`; `--std` does the standard library's code",
@@ -213,6 +230,7 @@ const COMMANDS: &[Command] = &[
     },
     Command {
         name: "lsp",
+        short: ("lsp", "the language server, which an editor starts"),
         lines: "  fennec lsp                the language server, for editors, over standard input and output",
         options: &[],
         valued: &[],
@@ -220,6 +238,7 @@ const COMMANDS: &[Command] = &[
     },
     Command {
         name: "notices",
+        short: ("notices <program>", "the third-party notices in a program `fennec build` made"),
         lines: "  fennec notices <program>  the third-party notices a program built by `fennec build` holds",
         options: &[],
         valued: &[],
@@ -227,6 +246,7 @@ const COMMANDS: &[Command] = &[
     },
     Command {
         name: "replay",
+        short: ("replay <recording>", "run again what `fennec run --record` recorded"),
         lines: "  fennec replay <recording>  run again what `fennec run --record <recording>` recorded, with the inputs it took",
         options: &[],
         valued: &[],
@@ -234,6 +254,7 @@ const COMMANDS: &[Command] = &[
     },
     Command {
         name: "daemon",
+        short: ("daemon <action>", "the build daemon's `status`, or `stop` it"),
         lines: "  fennec daemon <action>    the build daemon: `status` or `stop`; commands start it",
         options: &[],
         valued: &[],
@@ -241,6 +262,7 @@ const COMMANDS: &[Command] = &[
     },
     Command {
         name: "cache",
+        short: ("cache clean", "trim the cache now, as commands do hourly"),
         lines: "  fennec cache clean        keep the cache under its cap now; commands do it by themselves hourly",
         options: &["--quiet"],
         valued: &[],
@@ -251,17 +273,59 @@ const COMMANDS: &[Command] = &[
 /// What `path` means, under the usage of a command that takes one.
 const PATH_NOTE: &str = "  path is a .fen file, or a kit's folder; it defaults to the current folder";
 
-/// The whole usage, as `fennec --help` prints it.
+/// The commands a newcomer uses in their first hour, in the order `fennec --help` shows them, before
+/// the rest.
+const START_HERE: [&str; 7] = ["new", "run", "test", "check", "fix", "fmt", "build"];
+
+/// The order `fennec --help` shows the rest in. A command in neither list comes last, so none is
+/// left out.
+const MORE: [&str; 10] =
+    ["lint", "bench", "init", "update", "fetch", "replay", "notices", "lsp", "daemon", "cache"];
+
+/// The whole usage, as `fennec --help` prints it: the first hour's commands, then the rest, each
+/// in a plain line. `fennec <command> --help` has its options.
 fn usage_text() -> String {
-    let mut text = String::from("usage:\n");
-    for command in COMMANDS {
-        text.push_str(command.lines);
-        text.push('\n');
+    let first = START_HERE.iter().filter_map(|name| command_named(name));
+    let unlisted = COMMANDS
+        .iter()
+        .filter(|command| !START_HERE.contains(&command.name) && !MORE.contains(&command.name));
+    let rest = MORE.iter().filter_map(|name| command_named(name)).chain(unlisted);
+    let width = COMMANDS.iter().map(|command| command.short.0.len()).max().unwrap_or(0);
+    let line = |form: &str, said: &str| format!("  fennec {form:width$}  {said}\n");
+    let mut text = String::from("usage: fennec <command> ...\n\nStart here:\n");
+    for command in first {
+        text.push_str(&line(command.short.0, command.short.1));
     }
-    text.push_str("  fennec --version          show the version\n\n");
+    text.push_str("\nMore:\n");
+    for command in rest {
+        text.push_str(&line(command.short.0, command.short.1));
+    }
+    text.push_str(&line("--version", "show the version"));
+    text.push('\n');
     text.push_str(PATH_NOTE);
+    text.push_str("\n  `fennec <command> --help` says more of one command, with its options\n\n");
+    text.push_str(LAUNCHER_USAGE);
     text
 }
+
+/// How `fennec version` and `fennec --version` are used.
+const VERSION_USAGE: &str = "usage:\n  fennec --version          show the version";
+
+/// The launcher's own commands and options, which come before a command: Fennec as it's installed
+/// is the launcher, which hands every other command to the toolchain a kit pins, so `fennec --help`
+/// lists them too. `fennec-setup` does them (crates/launcher/src/bin/fennec-setup/main.rs).
+const LAUNCHER_USAGE: &str = "The launcher, which runs each kit with the version of Fennec its kit.toml pins:
+  fennec +<version> <command>...  run a command with that version of Fennec, this once
+  fennec --version <version> <command>...  run it with that version, for a script outside a kit;
+                            `fennec --version` alone shows the version
+  fennec --offline <command>...  run it without fetching anything
+  fennec default [<version>]  say or set the version for scripts outside a kit
+  fennec toolchain list     the versions installed, the one for scripts, and this kit's
+  fennec toolchain install <version>  install a version, or `--latest` for the newest release
+  fennec toolchain remove <version>  remove a version, or unlink a linked build
+  fennec toolchain link <name> <path>  run the `fennec` in a folder of your own as <name>
+  fennec update --latest    pin the kit to the newest release, then update its dependencies
+  fennec self update        replace the launcher with the newest launcher release";
 
 /// One command's usage, as `fennec <command> --help` prints it.
 fn command_usage(command: &Command) -> String {
@@ -273,7 +337,8 @@ fn command_usage(command: &Command) -> String {
 pub(crate) const STACK_BYTES: usize = 512 * 1024 * 1024;
 
 /// The command's arguments, with `--cpu baseline` taken out wherever it's put: it builds for the
-/// first processors of the architecture. Nothing when `--cpu` is given something else.
+/// first processors of the architecture. And `--symbols`, which keeps a release build's symbols.
+/// Nothing when `--cpu` is given something else, or `--symbols` isn't for a release build.
 fn arguments() -> Option<Vec<String>> {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     if let Some(at) = args.iter().position(|arg| arg == "--cpu") {
@@ -284,10 +349,15 @@ fn arguments() -> Option<Vec<String>> {
         args.drain(at..at + 2);
         aot::BASELINE.store(true, std::sync::atomic::Ordering::Relaxed);
     }
-    // `build --llvm` is what asked for LLVM before every build went through it. It's still taken,
-    // as the benchmarks build the commit before this one with the same command.
-    if args.first().is_some_and(|arg| arg == "build") && args.get(1).is_some_and(|arg| arg == "--llvm") {
-        args.remove(1);
+    if let Some(at) = args.iter().position(|arg| arg == "--symbols") {
+        if args.first().map(String::as_str) != Some("build") || !args.iter().any(|arg| arg == "--release") {
+            eprintln!(
+                "error: `--symbols` keeps a release build's symbols, as `fennec build --release --symbols`: a dev build keeps them already"
+            );
+            return None;
+        }
+        args.remove(at);
+        aot::SYMBOLS.store(true, std::sync::atomic::Ordering::Relaxed);
     }
     Some(args)
 }
@@ -340,14 +410,7 @@ fn command() -> ExitCode {
         ["cache", "clean", "--quiet"] => upkeep::clean(true),
         ["run", rest @ ..] => run_command(rest),
         ["replay", log] => replay(log),
-        ["build", "--release"] => built::build(".", None, true),
-        ["build", "--release", "-o", output] => built::build(".", Some(output), true),
-        ["build", "--release", path] => built::build(path, None, true),
-        ["build", "--release", path, "-o", output] => built::build(path, Some(output), true),
-        ["build"] => built::build(".", None, false),
-        ["build", "-o", output] => built::build(".", Some(output), false),
-        ["build", path] => built::build(path, None, false),
-        ["build", path, "-o", output] => built::build(path, Some(output), false),
+        ["build", rest @ ..] => build_command(rest),
         ["test", rest @ ..] => test(rest),
         ["bench"] => bench::bench("."),
         ["bench", path] => bench::bench(path),
@@ -355,13 +418,7 @@ fn command() -> ExitCode {
         [which @ ("update" | "fetch"), rest @ ..] => dependencies::named(which, rest),
         ["init"] => init(),
         ["fmt", rest @ ..] => fmt_on_big_stack(rest),
-        ["lint", "--json", rest @ ..] if rest.len() <= 1 => on_big_stack(lint::lint_json, path_in(rest)),
-        ["lint", "--hints", rest @ ..] if rest.len() <= 1 => on_big_stack(lint::lint_hints, path_in(rest)),
-        ["lint", rest @ ..] if rest.len() <= 1 => on_big_stack(lint::lint, path_in(rest)),
-        ["check"] => on_big_stack(lint::check, "."),
-        ["check", "--json"] => on_big_stack(lint::check_json, "."),
-        ["check", "--json", path] => on_big_stack(lint::check_json, path),
-        ["check", path] => on_big_stack(lint::check, path),
+        [which @ ("lint" | "check"), rest @ ..] => checking_command(which, rest),
         ["fix"] => fix::fix(".", false),
         ["fix", "--migrate"] => fix::fix(".", true),
         ["fix", "--migrate", "--std"] => fix::migrate_std(),
@@ -379,10 +436,8 @@ fn command() -> ExitCode {
         ["dev", "checks", path] => on_big_stack(fallbacks::checks, path),
         ["dev", "waits"] => on_big_stack(fallbacks::waits, "."),
         ["dev", "waits", path] => on_big_stack(fallbacks::waits, path),
-        ["dev", "fallbacks"] | ["dev", "fallbacks", "--llvm"] => on_big_stack(fallbacks::not_lowered, "."),
-        ["dev", "fallbacks", "--llvm", path] | ["dev", "fallbacks", path] => {
-            on_big_stack(fallbacks::not_lowered, path)
-        }
+        ["dev", "fallbacks"] => on_big_stack(fallbacks::not_lowered, "."),
+        ["dev", "fallbacks", path] => on_big_stack(fallbacks::not_lowered, path),
         ["dev", "copies"] => on_big_stack(copies::copies, "."),
         ["dev", "copies", "--run"] => on_big_stack(copies::copies_in_a_run, "."),
         ["dev", "copies", "--run", path] => on_big_stack(copies::copies_in_a_run, path),
@@ -405,6 +460,67 @@ fn command() -> ExitCode {
     }
 }
 
+/// `fennec build ...`: `--release` and `-o out` on either side of the path.
+fn build_command(words: &[&str]) -> ExitCode {
+    match options_and_path(words, &["-o"]) {
+        Some((options, path)) => {
+            built::build(path, options.get("-o").copied(), options.contains_key("--release"))
+        }
+        None => wrong_use(&[&["build"][..], words].concat()),
+    }
+}
+
+/// `fennec lint ...` or `fennec check ...`, as `which` says: `--json`, or lint's `--hints`, on
+/// either side of the path, and never both.
+fn checking_command(which: &str, words: &[&str]) -> ExitCode {
+    let Some((options, path)) = options_and_path(words, &[]) else {
+        return wrong_use(&[&[which][..], words].concat());
+    };
+    let option = options.keys().next().copied();
+    let command: fn(&str) -> ExitCode = match (which, options.len(), option) {
+        ("lint", 0, _) => lint::lint,
+        ("lint", 1, Some("--json")) => lint::lint_json,
+        ("lint", 1, Some("--hints")) => lint::lint_hints,
+        ("check", 0, _) => lint::check,
+        ("check", 1, Some("--json")) => lint::check_json,
+        _ => return wrong_use(&[&[which][..], words].concat()),
+    };
+    on_big_stack(command, path)
+}
+
+/// A command's options and its one path, with the options on either side of the path, as `test`
+/// and `fmt` take theirs: `check hello.fen --json` is `check --json hello.fen`, and `build -o out
+/// hello.fen` is `build hello.fen -o out`. Each option's value is what follows it for those in
+/// `valued`, and empty for the rest. The path is the current folder when none is written. `None`
+/// for two paths, or an option written twice. `asked_or_misused` has refused any option the command
+/// doesn't have, and a valued one with nothing after it, already.
+fn options_and_path<'a>(
+    words: &[&'a str],
+    valued: &[&str],
+) -> Option<(std::collections::BTreeMap<&'a str, &'a str>, &'a str)> {
+    let mut options = std::collections::BTreeMap::new();
+    let mut path = None;
+    let mut rest = words;
+    while let [word, others @ ..] = rest {
+        rest = others;
+        if word.starts_with('-') && *word != "-" {
+            let value = match rest {
+                [value, others @ ..] if valued.contains(word) => {
+                    rest = others;
+                    *value
+                }
+                _ => "",
+            };
+            if options.insert(*word, value).is_some() {
+                return None;
+            }
+        } else if path.replace(*word).is_some() {
+            return None;
+        }
+    }
+    Some((options, path.unwrap_or(".")))
+}
+
 /// The command named `name`, if there is one.
 fn command_named(name: &str) -> Option<&'static Command> {
     COMMANDS.iter().find(|command| command.name == name)
@@ -418,8 +534,12 @@ fn asked_or_misused(words: &[&str]) -> Option<ExitCode> {
     let (first, rest) = words.split_first()?;
     if *first == "help" {
         return Some(match rest {
-            [] | ["--help" | "-h"] => {
+            [] | ["--help" | "-h" | "help"] => {
                 println!("{}", usage_text());
+                ExitCode::SUCCESS
+            }
+            ["version"] => {
+                println!("{VERSION_USAGE}");
                 ExitCode::SUCCESS
             }
             [name] => match command_named(name) {
@@ -477,7 +597,7 @@ fn wrong_use(words: &[&str]) -> ExitCode {
     };
     if *first == "version" {
         if matches!(words, [_, "--help" | "-h"]) {
-            println!("usage:\n  fennec --version          show the version");
+            println!("{VERSION_USAGE}");
             return ExitCode::SUCCESS;
         }
         eprintln!("error: `fennec version` takes nothing after it");
@@ -497,7 +617,9 @@ fn wrong_use(words: &[&str]) -> ExitCode {
 
 /// A command there isn't, with the nearest one there is, as a misspelling would be.
 fn unknown_command(name: &str) -> ExitCode {
-    let names = COMMANDS.iter().map(|command| command.name).chain(["help", "version"]);
+    // Never the word itself: one that's a command has its own answer before this.
+    let names =
+        COMMANDS.iter().map(|command| command.name).chain(["help", "version"]).filter(|known| *known != name);
     let hint = nearest(name, names).map(|command| format!(": did you mean `{command}`?")).unwrap_or_default();
     eprintln!("error: `{name}` isn't a command{hint}");
     eprintln!("`fennec --help` lists them");
@@ -538,11 +660,6 @@ fn reference(check: bool) -> ExitCode {
     }
 }
 
-/// The path a command's last word names, or this folder when it names none.
-fn path_in<'a>(rest: &[&'a str]) -> &'a str {
-    rest.first().copied().unwrap_or(".")
-}
-
 fn on_big_stack(command: fn(&str) -> ExitCode, path: &str) -> ExitCode {
     let path = path.to_owned();
     big_stack(move || command(&path))
@@ -574,7 +691,9 @@ fn run(engine: run::Engine, path: &str, arguments: &[&str]) -> ExitCode {
 fn run_command(words: &[&str]) -> ExitCode {
     match words {
         [] => run(run::Engine::Native, ".", &[]),
-        ["--no-test", "--record", log, rest @ ..] => record(log, rest, run::Engine::Untested),
+        ["--no-test", "--record", log, rest @ ..] | ["--record", log, "--no-test", rest @ ..] => {
+            record(log, rest, run::Engine::Untested)
+        }
         ["--no-test"] => run(run::Engine::Untested, ".", &[]),
         ["--no-test", path, arguments @ ..] => run(run::Engine::Untested, path, arguments),
         ["--record", log, rest @ ..] => record(log, rest, run::Engine::Native),
@@ -593,7 +712,7 @@ fn record(log: &str, rest: &[&str], engine: run::Engine) -> ExitCode {
         }
         [] => (".".to_owned(), Vec::new()),
     };
-    // The first part names what ran it, which is always native code now.
+    // The first part names what ran it: native code, which `replay` checks for.
     let header =
         ["native".to_owned(), path.clone()].into_iter().chain(arguments.iter().cloned()).collect::<Vec<_>>();
     let log = std::path::PathBuf::from(log);
@@ -620,8 +739,11 @@ fn replay(log: &str) -> ExitCode {
         }
     };
     let mut parts = header.split('\0').map(str::to_owned);
-    if parts.next().as_deref() == Some("interp") {
-        eprintln!("error: {} was recorded with the interpreter, which Fennec no longer has", log.display());
+    if parts.next().as_deref() != Some("native") {
+        eprintln!(
+            "error: {} wasn't recorded by this version of Fennec, so it can't be replayed",
+            log.display()
+        );
         return ExitCode::FAILURE;
     }
     let path = parts.next().unwrap_or_else(|| ".".to_owned());

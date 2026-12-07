@@ -11,6 +11,7 @@ use fennec_syntax::{Diagnostic, FnDef, Generic, Span, TypeExpr};
 
 use crate::function::FnCx;
 use crate::infer::Hole;
+use crate::messages::SHARED_COMPARED_FIX;
 use crate::types::{Type, a};
 use crate::{ParamType, Signature};
 
@@ -85,7 +86,7 @@ impl FnCx<'_> {
             }
             for bound in bounds {
                 if let Err((why, fix)) = self.fits_bound(&settled, &bound) {
-                    let an = if bound.starts_with(['A', 'E', 'I', 'O', 'U']) { "an" } else { "a" };
+                    let an = if crate::types::starts_with_a_vowel_sound(&bound) { "an" } else { "a" };
                     let message = format!("{} isn't {an} `{bound}`: {why}", show(&settled));
                     self.error(Diagnostic::new(message, span).with_help(fix));
                 }
@@ -120,8 +121,21 @@ impl FnCx<'_> {
                 ))
             };
         }
+        // A `shared` value is never compared: `list.index`, `remove(item)` and `count` and a
+        // generic's `==` on one would read what it holds outside the lock that makes it true.
+        if bound == "Eq" && self.checker.shows_shared(&self.checker.settled(ty), &mut Vec::new()) {
+            let what = if self.checker.program.is_shared(ty) {
+                "a `shared` value can't be compared".to_owned()
+            } else {
+                format!("{} holds a `shared` value, which can't be compared", show(ty))
+            };
+            return Err((what, SHARED_COMPARED_FIX.to_owned()));
+        }
         let fits = match bound {
-            "Eq" | "Format" => !matches!(ty, Type::Function(_) | Type::Arrow(..)),
+            "Eq" => {
+                !matches!(ty, Type::Function(_) | Type::Arrow(..)) && !crate::shared::is_capability_type(ty)
+            }
+            "Format" => !matches!(ty, Type::Function(_) | Type::Arrow(..)),
             "Hashable" => self.is_hashable(ty),
             "Ordered" => self.is_ordered(ty),
             _ => return self.fits_interface_or_says_why(ty, bound),
@@ -133,7 +147,12 @@ impl FnCx<'_> {
             "Ordered" => format!("define `def <(self, other: ...)` for {}", show(ty)),
             _ => "use a type made of numbers, text, bools, tuples and structs of those".to_owned(),
         };
-        Err((format!("{} can't be {}", show(ty), if bound == "Ordered" { "ordered" } else { "hashed" }), fix))
+        let cant = match bound {
+            "Ordered" => "ordered",
+            "Eq" => "compared with `==`",
+            _ => "hashed",
+        };
+        Err((format!("{} can't be {cant}", show(ty)), fix))
     }
 
     /// Whether values of a type can be put in order with `<`.
@@ -161,6 +180,8 @@ impl FnCx<'_> {
     /// collections that change, and what holds them.
     fn is_hashable(&self, ty: &Type) -> bool {
         match ty {
+            // A capability isn't a value: it's how a program reaches outside itself.
+            ty if crate::shared::is_capability_type(ty) => false,
             Type::List(_)
             | Type::Buffer(_)
             | Type::Set(_)

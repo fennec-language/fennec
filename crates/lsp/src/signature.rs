@@ -110,6 +110,9 @@ enum Callee {
 /// What's called by the call whose `(` is at `open`.
 fn callee(text: &str, open: usize) -> Option<Callee> {
     let word = |ch: char| ch.is_ascii_alphanumeric() || ch == '_';
+    // Type arguments written between the name and the `(`, as `json.loads[Save](`, are stepped
+    // back over: the name is before their `[`.
+    let open = type_arguments_start(text, open).unwrap_or(open);
     let before = text.get(..open)?;
     let length: usize = before.chars().rev().take_while(|ch| word(*ch)).map(char::len_utf8).sum();
     let name = before.get(open - length..)?.to_owned();
@@ -122,6 +125,29 @@ fn callee(text: &str, open: usize) -> Option<Callee> {
         Some(_) => Callee::Case(name),
         None => Callee::Name(name),
     })
+}
+
+/// Where the `[` is of the type arguments that end just before `open`, if a `]` is right there.
+fn type_arguments_start(text: &str, open: usize) -> Option<usize> {
+    let before = text.get(..open)?;
+    if !before.ends_with(']') {
+        return None;
+    }
+    let mut depth = 0_usize;
+    for (at, ch) in before.char_indices().rev() {
+        match ch {
+            ']' => depth += 1,
+            '[' => {
+                depth = depth.checked_sub(1)?;
+                if depth == 0 {
+                    return Some(at);
+                }
+            }
+            '\n' => return None,
+            _ => {}
+        }
+    }
+    None
 }
 
 /// A signature as the protocol shows it.
@@ -229,7 +255,33 @@ fn named(known: &Known<'_>, name: &str, path: &str) -> Vec<Shape> {
         }
     }
     shapes.truncate(1);
+    if shapes.is_empty() {
+        shapes = builtin(name);
+    }
     shapes
+}
+
+/// A builtin function's signatures, one for each way it's called, from the checker's table: none
+/// is declared in a file.
+fn builtin(name: &str) -> Vec<Shape> {
+    let Some(builtin) = fennec_check::builtin(name).filter(|builtin| builtin.offered) else {
+        return Vec::new();
+    };
+    let doc = Some(builtin.doc.to_owned());
+    builtin
+        .forms
+        .iter()
+        .map(|(params, gives)| {
+            let params = params
+                .iter()
+                .map(|written| {
+                    let name = written.split([':', '=']).next().unwrap_or(written).trim();
+                    (name.to_owned(), (*written).to_owned())
+                })
+                .collect();
+            Shape::new(name, params, &format!(" -> {gives}"), doc.clone())
+        })
+        .collect()
 }
 
 /// What a method called on the object ending at `at` can be.
@@ -241,6 +293,9 @@ fn method(known: &Known<'_>, at: u32, name: &str) -> Vec<Shape> {
     };
     match object(known, at) {
         Some(Object::Value(ty)) => owner(&ty).map(|owner| of(owner, true)).unwrap_or_default(),
+        Some(Object::Bounded(interfaces)) => {
+            interfaces.iter().flat_map(|interface| of(interface, true)).collect()
+        }
         Some(Object::Type(owner)) => {
             let mut shapes = of(owner, false);
             for (def, place) in known.types().filter(|(def, _)| def.name == owner) {
@@ -261,9 +316,50 @@ fn method(known: &Known<'_>, at: u32, name: &str) -> Vec<Shape> {
                 .collect();
             own.into_iter().flat_map(|owner| of(owner, true)).collect()
         }
-        // A module's function's signature isn't offered yet.
-        Some(Object::Module(_)) | None => Vec::new(),
+        // A module's function, as `math.sqrt(`, is declared in its module's own file.
+        Some(Object::Module(module)) => module_function(module, name).into_iter().collect(),
+        None => Vec::new(),
     }
+}
+
+/// A std module's function's signature, as `math.sqrt(number: float) -> float`, with its doc,
+/// read from the module's own file, which a program reaches as `math.sqrt`.
+fn module_function(module: &str, name: &str) -> Option<Shape> {
+    let (_, source) = fennec_syntax::prelude_files().find(|(file, _)| *file == module)?;
+    let parsed = fennec_syntax::parse(source).ok()?;
+    let def = parsed.items.iter().find_map(|item| match item {
+        Item::Function(def) if def.name == name => Some(def),
+        _ => None,
+    })?;
+    let written = |span: Span| {
+        let text = source.get(usize::try_from(span.start).ok()?..usize::try_from(span.end).ok()?)?;
+        Some(text.split_whitespace().collect::<Vec<_>>().join(" ").trim_end_matches([',', ':']).to_owned())
+    };
+    let params = def
+        .params
+        .iter()
+        .filter(|param| !param.is_self)
+        .map(|param| (param.name.clone(), written(param.span).unwrap_or_else(|| param.name.clone())))
+        .collect();
+    let tail = def
+        .ret
+        .as_ref()
+        .and_then(|ret| written(ret.span))
+        .map_or_else(String::new, |ret| format!(" -> {ret}"));
+    // Its doc is the `##` lines right above it.
+    let start = usize::try_from(def.span.start).ok()?;
+    let above = source.get(..start)?.trim_end_matches(|ch: char| ch != '\n');
+    let doc: Vec<&str> = above
+        .lines()
+        .rev()
+        .skip_while(|line| line.trim().is_empty())
+        // An annotation between the doc and the declaration, as `@intrinsic`, is passed over.
+        .skip_while(|line| line.trim_start().starts_with('@'))
+        .take_while(|line| line.trim_start().starts_with("##"))
+        .map(|line| line.trim_start().trim_start_matches("##").trim())
+        .collect();
+    let doc = (!doc.is_empty()).then(|| doc.into_iter().rev().collect::<Vec<_>>().join("\n"));
+    Some(Shape::new(name, params, &tail, doc))
 }
 
 /// What `.Case(` can be: each enum's case of that name.
@@ -291,9 +387,80 @@ fn active(text: &str, offset: usize, call: &Call, shape: &Shape) -> usize {
 }
 
 /// The signature help for byte `offset` of `text`, the open document `file` of `program`.
-pub(crate) fn help(program: &Path, file: &Path, text: &str, offset: usize, mut overlay: Overlay) -> Json {
+/// Of a builtin's several ways to be called, as `range`'s, the first that takes as many
+/// arguments as the call has so far; the first, when none does.
+fn chosen(shapes: &[Shape], call: &Call) -> usize {
+    shapes.iter().position(|shape| shape.names.len() > call.commas).unwrap_or(0)
+}
+
+pub(crate) fn help(program: &Path, file: &Path, text: &str, offset: usize, overlay: Overlay) -> Json {
     let Some(call) = open_call(text, offset) else { return Json::Null };
-    let Some(callee) = callee(text, call.open) else { return Json::Null };
+    let shapes = shapes(program, file, text, (offset, &call), overlay);
+    let chosen = chosen(&shapes, &call);
+    let Some(first) = shapes.get(chosen) else { return Json::Null };
+    let parameter = active(text, offset, &call, first);
+    Json::object([
+        ("signatures", Json::Array(shapes.iter().map(Shape::protocol).collect())),
+        ("activeSignature", Json::number(chosen)),
+        ("activeParameter", Json::number(parameter)),
+    ])
+}
+
+/// The parameters of the call open at byte `offset` of `text` that no argument gives yet, when
+/// what's being written there is the start of an argument: what completion offers first, as
+/// `name=`, since many calls are refused until their arguments are named (#3002). Those an
+/// argument before it gives in its place, and those one names, are left out.
+pub(crate) fn unwritten(
+    program: &Path,
+    file: &Path,
+    text: &str,
+    offset: usize,
+    overlay: Overlay,
+) -> Vec<String> {
+    let Some(call) = open_call(text, offset) else { return Vec::new() };
+    let typed = text.get(call.argument..offset).unwrap_or("").trim_start();
+    if !typed.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '_') {
+        return Vec::new();
+    }
+    let mut shapes = shapes(program, file, text, (offset, &call), overlay);
+    let chosen = chosen(&shapes, &call);
+    if chosen >= shapes.len() {
+        return Vec::new();
+    }
+    let shape = shapes.swap_remove(chosen);
+    // The arguments before this one, each named or in its place, split at the call's own commas.
+    let before = text.get(call.open + 1..call.argument).unwrap_or("");
+    let (mut given, mut start, mut depth) = (Vec::new(), 0, 0_usize);
+    scan(before, |at, ch| {
+        match ch {
+            '(' | '[' | '{' => depth += 1,
+            ')' | ']' | '}' => depth = depth.saturating_sub(1),
+            _ if depth == 0 => {
+                given.push(before.get(start..at).unwrap_or("").trim().to_owned());
+                start = at + 1;
+            }
+            _ => {}
+        }
+        true
+    });
+    let named: Vec<&str> = given
+        .iter()
+        .filter_map(|argument| argument.split_once('=').map(|(name, _)| name.trim()))
+        .filter(|name| name.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '_'))
+        .collect();
+    let in_place = given.iter().take_while(|argument| !argument.contains('=')).count();
+    shape.names.into_iter().skip(in_place).filter(|name| !named.contains(&name.as_str())).collect()
+}
+
+/// The signatures of what the call open at `offset` calls.
+fn shapes(
+    program: &Path,
+    file: &Path,
+    text: &str,
+    (offset, call): (usize, &Call),
+    mut overlay: Overlay,
+) -> Vec<Shape> {
+    let Some(callee) = callee(text, call.open) else { return Vec::new() };
     let cut = match &callee {
         Callee::Member { dot, .. } => *dot,
         Callee::Name(_) | Callee::Case(_) => call.open,
@@ -306,11 +473,11 @@ pub(crate) fn help(program: &Path, file: &Path, text: &str, offset: usize, mut o
         overlay.insert(file.to_path_buf(), mended);
         fennec_kit::load_with(program, &text::shown(program), Entry::Everything, &overlay).ok()
     }) else {
-        return Json::Null;
+        return Vec::new();
     };
     let known = Known { module: &loaded.module, sources: &loaded.sources, checked: None };
     let path = text::shown(file);
-    let shapes = match &callee {
+    match &callee {
         Callee::Name(name) => named(&known, name, &path),
         Callee::Case(name) => case(&known, name),
         Callee::Member { dot, name } => {
@@ -320,14 +487,7 @@ pub(crate) fn help(program: &Path, file: &Path, text: &str, offset: usize, mut o
                 .and_then(|(_, base)| base.checked_add(u32::try_from(*dot).ok()?));
             at.map(|at| method(&known, at, name)).unwrap_or_default()
         }
-    };
-    let Some(first) = shapes.first() else { return Json::Null };
-    let parameter = active(text, offset, &call, first);
-    Json::object([
-        ("signatures", Json::Array(shapes.iter().map(Shape::protocol).collect())),
-        ("activeSignature", Json::number(0)),
-        ("activeParameter", Json::number(parameter)),
-    ])
+    }
 }
 
 #[cfg(test)]

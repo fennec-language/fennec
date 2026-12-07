@@ -37,7 +37,7 @@ use crate::{
     Program, Terminator, type_in,
 };
 
-/// How a backend wants a program lowered. The default is what every engine can run.
+/// How a backend wants a program lowered. The default is the plain lowering the analyses read.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Options {
     /// Whether the body of each `parallel` loop, comprehension and sum is lifted into a function
@@ -303,7 +303,7 @@ struct Loop {
     depth: usize,
 }
 
-/// The capabilities, whose methods the engines provide.
+/// The capabilities, whose methods the runtime provides.
 pub(crate) const CAPABILITIES: [&str; 11] =
     ["Stdout", "Fs", "Clock", "Args", "Stdin", "Process", "Entropy", "Net", "Env", "Signals", "Stderr"];
 
@@ -358,7 +358,7 @@ struct Context<'a> {
     /// Why a type can't load a layout its kit's `pack.lock` holds for it.
     layout_problems: std::cell::RefCell<Vec<String>>,
     /// The standard library's `@intrinsic` functions, which have no body: a call to one is an
-    /// [`InstKind::Builtin`] of its key, which each engine provides.
+    /// [`InstKind::Builtin`] of its key, which the backend provides.
     intrinsics: HashSet<String>,
     /// How the backend wants the program lowered.
     options: Options,
@@ -728,6 +728,19 @@ impl<'a> Lowering<'a> {
         self.locals.get(local.0).map_or(Type::Unknown, |held| held.ty.clone())
     }
 
+    /// An operator's two sides, each a number written out, in an operation of a sized number, as
+    /// `16.0 / 9.0` where an `f32` goes: the left one is put in a local of that size first, so
+    /// it's worked out in that size, as one beside a sized number is. Any other two as they are.
+    fn sized_sides(&mut self, (lhs, rhs): (Operand, Operand), ty: &Type, span: Span) -> (Operand, Operand) {
+        let literal = |side: &Operand| matches!(side, Operand::Int(_) | Operand::Float(_));
+        if !matches!(ty, Type::Sized(_)) || !literal(&lhs) || !literal(&rhs) {
+            return (lhs, rhs);
+        }
+        let sized = self.temporary(ty.clone());
+        self.emit(InstKind::Copy { dest: sized, value: lhs }, span);
+        (Operand::Local(sized), rhs)
+    }
+
     fn temporary(&mut self, ty: Type) -> LocalId {
         self.locals.push(Local { name: None, ty, copied: false });
         LocalId(self.locals.len() - 1)
@@ -835,6 +848,8 @@ impl<'a> Lowering<'a> {
             Type::Tuple(items) => Type::Tuple(each(items)?),
             Type::List(item) => Type::List(Box::new(self.closures_for_functions(item)?)),
             Type::Optional(item) => Type::Optional(Box::new(self.closures_for_functions(item)?)),
+            // A dict's values, as `{"double": doubled}`'s: its keys are never functions.
+            Type::Dict(key, value) => Type::Dict(key.clone(), Box::new(self.closures_for_functions(value)?)),
             other => other.clone(),
         })
     }
@@ -1256,6 +1271,7 @@ impl<'a> Lowering<'a> {
                 let ty = self.ty(expr)?;
                 let lhs = self.expr(lhs)?;
                 let sides = self.both(lhs, |lowering| lowering.expr(rhs), span)?;
+                let sides = self.sized_sides(sides, &ty, span);
                 self.operate(*op, sides, &ty, span)
             }
             ExprKind::Cond { then, cond, otherwise } => self.conditional(expr, (then, cond, otherwise)),

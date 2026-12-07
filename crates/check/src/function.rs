@@ -89,6 +89,8 @@ struct Scope {
 pub(crate) struct BodyType {
     pub(crate) value: Type,
     pub(crate) error: Type,
+    /// Whether its last line passes a failure up with no `?`, which was said there.
+    pub(crate) unmarked_tail: bool,
 }
 
 pub(crate) struct FnCx<'c> {
@@ -117,6 +119,9 @@ pub(crate) struct FnCx<'c> {
     pub(crate) lend_in_loop: Option<Span>,
     /// The spans of the values `with` blocks are taking now, where a source may be called.
     pub(crate) with_values: Vec<(u32, u32)>,
+    /// The name a plain `=` is giving a value now, and the value's span: a source called there is
+    /// shown going in a `with` under that name.
+    pub(crate) naming: Option<(String, (u32, u32))>,
     /// The `match`es written as statements of their own, which may change what they're over
     /// through a `ref` case.
     pub(crate) statement_matches: Vec<(u32, u32)>,
@@ -131,6 +136,10 @@ pub(crate) struct FnCx<'c> {
     pub(crate) generics: Vec<Generic>,
     /// How many problems were reported. Types left open after one are consequences, not news.
     pub(crate) reported: usize,
+    /// The names `with launch(...) as name:` gives where the task takes no inbox, so they hold
+    /// nothing, innermost last, and each place one is read: a problem there says why.
+    pub(crate) lending_nothing: Vec<String>,
+    pub(crate) reads_of_nothing: Vec<(String, Span)>,
     /// Types filled in for type parameters that weren't worked out when they were used,
     /// with the bounds they have to fit and where.
     pub(crate) pending_bounds: Vec<(Type, Vec<String>, Span)>,
@@ -183,6 +192,9 @@ pub(crate) struct FnCx<'c> {
     pub(crate) value_functions: usize,
     /// How many loops this is inside, which `break` and `continue` need.
     pub(crate) loops: usize,
+    /// The plain `for` loops being checked, innermost last: each one's names, and the `for ref`
+    /// that changes each item where it is, written out, when there's one to show.
+    pub(crate) ref_loops: Vec<(Vec<String>, Option<String>)>,
     /// How many arrow functions the code being checked is inside.
     pub(crate) arrows: usize,
     /// The fields and method calls in the chain before an `else`, which may be on a value
@@ -226,6 +238,7 @@ impl<'c> FnCx<'c> {
             lent_here: Lending::NotYet,
             lend_in_loop: None,
             with_values: Vec::new(),
+            naming: None,
             statement_matches: Vec::new(),
             routes_here: Vec::new(),
             fallible: false,
@@ -237,6 +250,8 @@ impl<'c> FnCx<'c> {
             pending_sums: Vec::new(),
             pending_generators: Vec::new(),
             reported: 0,
+            lending_nothing: Vec::new(),
+            reads_of_nothing: Vec::new(),
             exprs: Vec::new(),
             names: Vec::new(),
             first_var,
@@ -254,6 +269,7 @@ impl<'c> FnCx<'c> {
             direct_read: None,
             value_functions: 0,
             loops: 0,
+            ref_loops: Vec::new(),
             arrows: 0,
             else_chain: std::collections::HashSet::new(),
             discarded: std::collections::HashSet::new(),
@@ -409,11 +425,7 @@ impl<'c> FnCx<'c> {
         // A function that leaves with a bare `return` gives back nothing, so the value its
         // last line happens to have is dropped.
         let bare = !values.is_empty() && values.iter().all(|ty| *ty == Type::Unit);
-        if let (false, false, Some(StmtKind::Expr(last))) =
-            (bare, cx.lends.is_some(), def.body.last().map(|stmt| &stmt.kind))
-        {
-            cx.passes_up_unmarked(last, &flow.ty);
-        }
+        let unmarked_tail = cx.tail_unmarked(&def.body, &flow.ty, bare);
         if !flow.exits && bare {
             cx.unhandled_at_end(def.body.last(), &flow.ty);
             values.push(Type::Unit);
@@ -437,10 +449,10 @@ impl<'c> FnCx<'c> {
             if errors.is_empty() { Type::Unknown } else { cx.joined(&errors, def.span, "fails with") };
         let (value, error) = (cx.checker.settled(&value), cx.checker.settled(&error));
         cx.finish(&[value.clone(), error.clone()]);
-        BodyType { value, error }
+        BodyType { value, error, unmarked_tail }
     }
 
-    /// A `def` with no body: an intrinsic, which the engines provide, gives back what its
+    /// A `def` with no body: an intrinsic, which the compiler provides, gives back what its
     /// signature says. Only the standard library's `@intrinsic` functions have no body.
     fn bodiless(mut self, def: &FnDef) -> BodyType {
         if !def.annotations.iter().any(|annotation| annotation.name == "intrinsic") {
@@ -450,7 +462,7 @@ impl<'c> FnCx<'c> {
         }
         let value = self.declared.clone().unwrap_or(Type::Unit);
         self.finish(std::slice::from_ref(&value));
-        BodyType { value, error: Type::Unknown }
+        BodyType { value, error: Type::Unknown, unmarked_tail: false }
     }
 
     /// Checks that a function whose last line isn't a value doesn't run off its end, when its
@@ -510,18 +522,20 @@ impl<'c> FnCx<'c> {
     /// gives back what can fail as it is. `?` is how a failure passes up, everywhere, so the
     /// reader sees each place one can. `return Err(...)`, and a function that says it gives back
     /// a `Result`, give back a value.
-    pub(crate) fn passes_up_unmarked(&mut self, value: &Expr, actual: &Type) {
+    /// Whether it reported one.
+    pub(crate) fn passes_up_unmarked(&mut self, value: &Expr, actual: &Type) -> bool {
         if !matches!(self.checker.settled(actual), Type::Result(..))
             || !(self.fallible || self.declared.is_none())
             || self.generator
             || matches!(self.declared, Some(Type::Result(..)))
         {
-            return;
+            return false;
         }
         match &value.kind {
-            ExprKind::Call { callee, .. } if matches!(&callee.kind, ExprKind::Name(name) if name == "Err" || name == "Ok") =>
-                {}
-            ExprKind::Match { .. } | ExprKind::Cond { .. } => {}
+            ExprKind::Call { callee, .. } if matches!(&callee.kind, ExprKind::Name(name) if name == "Err" || name == "Ok") => {
+                false
+            }
+            ExprKind::Match { .. } | ExprKind::Cond { .. } => false,
             _ => {
                 let end = Span { start: value.span.end, end: value.span.end };
                 self.error(
@@ -529,7 +543,18 @@ impl<'c> FnCx<'c> {
                         .with_help("write `?` after it: `fennec fix` makes this change")
                         .with_fix(end, "?"),
                 );
+                true
             }
+        }
+    }
+
+    /// Reports a body's last line, of type `ty`, that passes a failure up with no `?`, and
+    /// whether it did. With no `->` written, a `with` block's last line is the function's last.
+    fn tail_unmarked(&mut self, body: &[Stmt], ty: &Type, bare: bool) -> bool {
+        let into_with = self.declared.is_none();
+        match last_line(body, into_with) {
+            Some(last) if !bare && self.lends.is_none() => self.passes_up_unmarked(last, ty),
+            _ => false,
         }
     }
 
@@ -1120,7 +1145,17 @@ impl<'c> FnCx<'c> {
                 "parameters are read-only: to change it, write `ref {name}` in `{}`'s parameters, and pass it with `ref` at each call",
                 self.name
             ),
-            Origin::Loop => format!("loop with `for ref {name} in ...` to change each item"),
+            Origin::Loop => {
+                // The loop that gave the name, innermost first, as a `for ref` written out.
+                let written =
+                    self.ref_loops.iter().rev().find(|(names, _)| names.iter().any(|given| given == name));
+                match written {
+                    Some((_, Some(written))) => {
+                        format!("loop with `{written}` to change each item where it is")
+                    }
+                    _ => format!("loop with `for ref {name} in ...` to change each item"),
+                }
+            }
             Origin::Locked => format!("it's locked to read: lock it to write with `as ref {name}`"),
             Origin::Local | Origin::Captured => return not_mut(name, span, binding.mut_at),
         };
@@ -1592,5 +1627,15 @@ fn assigned_in(body: &[Stmt], found: &mut Vec<(String, Span)>) {
         for block in blocks(stmt) {
             assigned_in(block, found);
         }
+    }
+}
+
+/// A body's last line, when it's a value: a line of its own, or, `into_with`, one ending the
+/// `with` block the body ends with.
+fn last_line(body: &[Stmt], into_with: bool) -> Option<&Expr> {
+    match &body.last()?.kind {
+        StmtKind::Expr(last) => Some(last),
+        StmtKind::With { body, .. } if into_with => last_line(body, into_with),
+        _ => None,
     }
 }

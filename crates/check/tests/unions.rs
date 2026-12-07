@@ -103,7 +103,14 @@ fn a_union_with_a_function_member_takes_a_function_and_calls_it_once_narrowed() 
 #[test]
 fn an_arrow_where_a_union_of_two_function_types_goes_names_both() {
     let one = "type Two = (int) -> str | (str) -> str\n\ndef main(stdout: Stdout):\n    held: Two = 5\n    stdout.print(held(1))\n";
-    assert_eq!(problems(one), ["`held` should be a (int) -> str | (str) -> str, but this is an int @ 5"]);
+    // What `held(1)` gives might be a function, which has no text to print.
+    assert_eq!(
+        problems(one),
+        [
+            "`held` should be a (int) -> str | (str) -> str, but this is an int @ 5",
+            "printing this would show a function when `str | (str) -> str` holds one, and a function has no text @ held(1)",
+        ]
+    );
     let names = "type Shown = (int) -> str\ntype Measured = (str) -> str\ntype Two = Shown | Measured\n\n\
         def keep(answer: Two) -> Two:\n    return answer\n\n";
     let said = "this arrow could be either `(int) -> str` or `(str) -> str`, so what its parameters are can't be told";

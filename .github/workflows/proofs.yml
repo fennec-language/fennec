@@ -47,6 +47,8 @@ jobs:
     permissions:
       contents: read
       issues: write
+      # The night before's refused renames, which `renames-refused.sh` downloads.
+      actions: read
     # How much each step did, a line each from `floor.sh`, for the night's report.
     env:
       FLOORS_SEEN: ${{ github.workspace }}/floors-seen.txt
@@ -154,10 +156,31 @@ jobs:
         id: timing
         if: always()
         # An exact filter that a rename leaves matching nothing runs no test and passes, so it's
-        # held to the one test it names.
+        # held to the two tests it names: a big program of short lines, and one very long line.
         run: |
-          cargo test --release --locked -p fennec-fmt --test fmt -- --ignored --exact examples::formats_a_big_program_in_time_in_proportion | tee timing.txt
+          cargo test --release --locked -p fennec-fmt --test fmt -- --ignored --exact examples::formats_a_big_program_in_time_in_proportion examples::formats_a_long_list_in_time_in_proportion | tee timing.txt
           .github/scripts/floor.sh --tests proofs/timing timing.txt
+      - name: Sweep the editor over every example and file
+        id: editor_sweeps
+        if: always()
+        # The gate's lsp tests sweep a share of them, each test under a minute. These sweep them all,
+        # which takes minutes: every example's names renamed, and every file opened. A broken rename,
+        # or a file that doesn't open clean, fails a test. Held to the two tests they name, as the
+        # timing step is. The renames refused are held to the night before's, a tenth more at most.
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cargo test --release --locked -p fennec-lsp --test lsp -- --ignored --exact --nocapture sweep::every_examples_names_rename_to_a_program_that_checks sweep::every_file_opens_clean_and_each_definition_names_what_was_asked | tee editor-sweeps.txt
+          .github/scripts/floor.sh --tests proofs/editor-sweeps editor-sweeps.txt
+          .github/scripts/renames-refused.sh editor-sweeps.txt
+      - name: Keep the night's refused renames
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: renames-refused
+          retention-days: 14
+          path: renames-refused.txt
+          if-no-files-found: ignore
       - name: Run every test
         id: tests
         if: always()
@@ -189,6 +212,7 @@ jobs:
           DETERMINISM: ${{ steps.determinism.outcome }}
           AUDIT: ${{ steps.audit.outcome }}
           TIMING: ${{ steps.timing.outcome }}
+          EDITOR_SWEEPS: ${{ steps.editor_sweeps.outcome }}
           TESTS: ${{ steps.tests.outcome }}
         run: |
           {
@@ -196,7 +220,7 @@ jobs:
             echo
             echo "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
             echo
-            echo "Builds: $BUILDS. Fuzzing LLVM: $FUZZ. Random programs: $PROGRAMS. Random programs under the heap audit: $AUDITED. Replayed tasks under the heap audit: $AUDITED_REPLAY. Determinism: $DETERMINISM. Heap audit: $AUDIT. Formatting in proportion: $TIMING. Tests: $TESTS."
+            echo "Builds: $BUILDS. Fuzzing LLVM: $FUZZ. Random programs: $PROGRAMS. Random programs under the heap audit: $AUDITED. Replayed tasks under the heap audit: $AUDITED_REPLAY. Determinism: $DETERMINISM. Heap audit: $AUDIT. Formatting in proportion: $TIMING. The editor over every example: $EDITOR_SWEEPS. Tests: $TESTS."
             # The tests that failed by name, on a line of their own that `nightly-report.sh` reads.
             if [ -s failed-tests.txt ]; then
               echo
@@ -220,6 +244,8 @@ jobs:
             echo "Each step's count beside its floor, from \`.github/floors.txt\`. The night's other jobs, TSan, Miri and the soaks, are counted in the morning report."
             echo
             { sed 's/^floor: /- /' "$FLOORS_SEEN" 2>/dev/null || echo "- no step said how much it did"; }
+            # The renames the editor refused, beside the night before's, from `renames-refused.sh`.
+            { cat renames-seen.txt 2>/dev/null || true; }
             echo
             echo "## What the oracle checks"
             { cat oracle-share.txt oracle-examples.txt 2>/dev/null || true; } | sed 's/^/- /'
@@ -264,6 +290,7 @@ jobs:
               determinism) what+=("determinism") ;;
               audit) what+=("the heap audit") ;;
               timing) what+=("fmt's timing") ;;
+              editor_sweeps) what+=("the editor over every example") ;;
               tests) what+=("tests") ;;
               "") ;;
               *) what+=("$step") ;;
@@ -515,9 +542,10 @@ jobs:
           if-no-files-found: ignore
 
   # The runtime's tests under Miri, each on its own, split eight ways: see `miri.sh`, which says
-  # what Miri can't run and what checks it instead. Undefined behavior or a deadlock fails it, and
-  # the issue carries what Miri said and the seed to run it again with. Each night's seed differs,
-  # so threads take turns in another order.
+  # what Miri can't run and what checks it instead. Undefined behavior, a deadlock, or a test that
+  # failed fails it, and the issue carries what Miri said and the seed to run it again with. Each night's seed differs, so threads take turns in another order.
+  # When the tests didn't build, every shard fails the same way, so shard 1 alone files that, as
+  # what it is: on 12-04 each shard filed a build error as undefined behavior, eight times.
   miri:
     name: Runtime tests under Miri (shard ${{ matrix.shard }} of 8)
     runs-on: ubuntu-latest
@@ -568,8 +596,19 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           SHARD: ${{ matrix.shard }}
         run: |
+          if grep -q "didn't build for Miri" miri.txt; then
+            [ "$SHARD" = 1 ] || exit 0
+            title="Miri didn't build the runtime's tests in the nightly run"
+            found="The runtime's tests didn't build under Miri in the nightly run, so no shard ran any. Every shard failed the same way, and this one issue is for all of them."
+          elif grep -qE '^(UB|deadlock) ' miri.txt; then
+            title="Miri found undefined behavior in the nightly run"
+            found="Miri found undefined behavior or a deadlock in the runtime's tests, in shard $SHARD of the nightly run, with \`-Zmiri-seed=$MIRI_SEED\`."
+          else
+            title="A runtime test failed under Miri in the nightly run"
+            found="A runtime test failed under Miri, in shard $SHARD of the nightly run, with \`-Zmiri-seed=$MIRI_SEED\`. Make it pass, or ignore it there with its reason."
+          fi
           {
-            echo "Miri found undefined behavior or a deadlock in the runtime's tests, in shard $SHARD of the nightly run, with \`-Zmiri-seed=$MIRI_SEED\`."
+            echo "$found"
             echo
             echo '```'
             # `head` stopping early ends grep by SIGPIPE, which mustn't stop the issue being filed.
@@ -578,4 +617,4 @@ jobs:
             echo
             echo "To run one again: \`MIRI_SEED=$MIRI_SEED MIRI_ONLY='<its name>' .github/scripts/miri.sh report.md\`."
           } > issue.md
-          gh issue create --title "Miri found undefined behavior in the nightly run" --body-file issue.md --label "bug" --label "priority: now" --repo "$GITHUB_REPOSITORY"
+          gh issue create --title "$title" --body-file issue.md --label "bug" --label "priority: now" --repo "$GITHUB_REPOSITORY"

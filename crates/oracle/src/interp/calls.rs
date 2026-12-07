@@ -180,16 +180,7 @@ impl Interp {
         match self.prepare(expr, callee, args) {
             Ok((target, given)) => {
                 let lent = lent_here(args, &given);
-                let ended = self.invoke_settled(mark, target, given, expr);
-                // What a `ref` lent out of a struct here comes back when the call ends, however it
-                // ends but by a crash, and that struct's `where` rules run on it then: a broken one
-                // stops the program before a failure passes up.
-                if matches!(ended, Ok(_) | Err(Flow::Fail(..))) {
-                    for place in &lent {
-                        self.rules_along(place, expr.span)?;
-                    }
-                }
-                ended
+                self.invoke_settled(mark, (target, given), &lent, expr)
             }
             Err(failed) => self.settled(mark, Err(failed), expr.span),
         }
@@ -198,11 +189,19 @@ impl Interp {
     /// Makes a call worked out since `mark`, and writes back what it changed through a type's
     /// own `def []=`. A call that can't change what it reached writes nothing back, however it
     /// ended.
+    ///
+    /// What a `ref` lent out of a struct, `lent`, comes back when the call ends, however it ends
+    /// but by a crash, and that struct's `where` rules run on it then: a broken one stops the
+    /// program before a failure passes up. They run before a part read through a type's own
+    /// `def []` is written back, since a part lent from, as in `bumped(ref shelf[0].x)`, is held
+    /// in a hidden local only until then, as a part changed by assigning is checked before it's
+    /// written back (#3087). A broken one stops the program at the call, as compiled code says,
+    /// with the part not written back, which nothing after the stop could see.
     pub(crate) fn invoke_settled(
         &mut self,
         mark: usize,
-        target: Target,
-        given: Vec<ArgVal>,
+        (target, given): (Target, Vec<ArgVal>),
+        lent: &[Place],
         expr: &'static Expr,
     ) -> Run<Value> {
         let changes = match self.changes_what_it_reaches(&target, &given, expr.span)? {
@@ -224,6 +223,12 @@ impl Interp {
         if !changes {
             self.settle_write_backs(mark, false, expr.span)?;
         }
+        let called = match called {
+            ended @ (Ok(_) | Err(Flow::Fail(..))) => {
+                lent.iter().try_for_each(|place| self.rules_along(place, expr.span)).and(ended)
+            }
+            other => other,
+        };
         self.settled(mark, called, expr.span)
     }
 
@@ -274,6 +279,13 @@ impl Interp {
             ExprKind::Variant(case) => {
                 let ty = self.enum_named_at(case, &[expr.span, callee.span])?;
                 Target::Construct { ty, case: Some(case.clone()) }
+            }
+            // `made[0](...)`: an item of what a name holds, called, where brackets after a function
+            // would give it type arguments.
+            ExprKind::Index { object, .. } if matches!(&object.kind, ExprKind::Name(name) if self.is_bound(name)) =>
+            {
+                let value = self.eval(callee)?;
+                self.func_target(value)?
             }
             ExprKind::Index { object, index } => match self.bracketed_target(expr, (object, index), args)? {
                 Some(target) => target,
@@ -990,12 +1002,14 @@ impl Interp {
     }
 
     /// The zero an `array[T, N]()` fills its items with: `0`, `0.0`, `False`, `""`, `None`, an
-    /// array of zeros, or a struct made from its defaults, as `docs/language.md` says.
+    /// array of zeros, or a struct made from its defaults, as `docs/language.md` says. A sized
+    /// number's is its 0, or 0.0 for an `f32`.
     fn zero_of(&mut self, ty: &Type, span: Span) -> Run<Value> {
         Ok(match ty {
             Type::Int => Value::Int(0),
             Type::Float => Value::Float(0.0),
             Type::Sized(num) if num.is_float() => Value::F32(0.0),
+            Type::Sized(num) => Value::Sized(*num, 0),
             Type::Bool => Value::Bool(false),
             Type::Str | Type::LiteralStr => Value::Str(Text::from(String::new())),
             Type::Optional(_) => Value::None,
@@ -1024,15 +1038,24 @@ impl Interp {
         given: Vec<ArgVal>,
         span: Span,
     ) -> Run<Value> {
-        let instance = match self.made_unruled(ty, case, given)? {
+        let made_as = self.static_type(span);
+        let instance = match self.made_unruled(ty, case, given, made_as.as_ref())? {
             Value::Instance(instance) => instance.into_inner(),
             other => return Ok(other),
         };
         self.ruled(instance, span)
     }
 
-    /// A value made as [`construct`] makes it, before its `where` rules are looked at.
-    pub(crate) fn made_unruled(&mut self, ty: &str, case: Option<&str>, given: Vec<ArgVal>) -> Run<Value> {
+    /// A value made as [`construct`] makes it, before its `where` rules are looked at. `made_as`
+    /// is the type the checker has for what's made, which says what a generic type's parameters
+    /// stand for.
+    pub(crate) fn made_unruled(
+        &mut self,
+        ty: &str,
+        case: Option<&str>,
+        given: Vec<ArgVal>,
+        made_as: Option<&Type>,
+    ) -> Run<Value> {
         if ty == "IoError" && self.is_std_type(ty) {
             return self.io_case(case, given);
         }
@@ -1045,6 +1068,14 @@ impl Interp {
                 None => return unsupported(format!("the case `{ty}.{case}`")),
             },
             None => &declared.def.fields,
+        };
+        // What each of a generic type's parameters stands for, as `int?` for the `T` of a
+        // `Holder[int?]`.
+        let bound: Vec<(&str, &Type)> = match made_as {
+            Some(Type::Generic(_, args)) => {
+                declared.def.generics.iter().map(|generic| generic.name.as_str()).zip(args).collect()
+            }
+            _ => Vec::new(),
         };
         let positional: Vec<usize> = (0..fields.len())
             .filter(|at| case.is_some() || fields.get(*at).is_some_and(|field| !field.name.starts_with('_')))
@@ -1064,9 +1095,10 @@ impl Interp {
             };
             let wanted = at.and_then(|at| fields.get(at)).and_then(|field| field.ty.as_ref());
             let value = self.arg_as_value(arg)?;
-            // A field written as a `T??` holds a `T?`'s `None` in a `Some`. A type parameter's
-            // levels aren't counted, as what it stands for isn't known here.
-            let value = super::typed::held_in(value, given, wanted.map_or(0, super::typed::levels_spelled));
+            // A field written as a `T?` holds a `None` of what `T` stands for, when that's an
+            // optional, in a `Some`: a `T??` never collapses into a `T?`.
+            let wanted = wanted.map_or(0, |written| super::typed::levels_bound(written, &bound));
+            let value = super::typed::held_in(value, given, wanted);
             match at.and_then(|at| values.get_mut(at)) {
                 Some(slot) => *slot = Some(value),
                 None => return unsupported("a value no field takes"),

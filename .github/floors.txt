@@ -17,7 +17,8 @@ proofs/builds                       127     builds          # 510, 516, 516
 audit/programs                      100     programs        # 220, 223, 223, here and in CI's audit (the floor audit.sh had)
 proofs/determinism                  72      programs        # 289, 292, 297
 proofs/oracle-share                 150     programs        # 200, 200, 199 of 200: a share, held near whole
-proofs/timing                       1       tests           # 1
+proofs/timing                       2       tests           # the two tests it names, each run whole or failed; 1 on 11-24 to 11-26, with one
+proofs/editor-sweeps                2       tests           # the two tests it names, each run whole or failed: new, its count is fixed
 proofs-llvm/llvm                    105     inputs          # 581, 421, 601
 proofs-programs/programs            79      inputs          # 324, 370, 317
 proofs-audited/programs             20      inputs          # 83, 95, 82

@@ -25,9 +25,9 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 
-use fennec_syntax::Diagnostic;
+use fennec_syntax::{Diagnostic, Trace};
 
-use super::{State, attempt, with};
+use super::{State, with};
 
 /// A loop body over the positions `from..to`.
 pub type Body = extern "C" fn(env: i64, from: i64, to: i64, thread: i64) -> i64;
@@ -223,8 +223,8 @@ impl Skipped {
 
 /// How a range failed.
 enum Failure {
-    /// It crashed, with this.
-    Crash(Diagnostic),
+    /// It crashed, with this and its call chain in the range, which goes on in the caller's.
+    Crash(Diagnostic, Trace),
     /// It failed with a `fails` error, this value, which passes up out of the call.
     Value(u64),
 }
@@ -337,6 +337,8 @@ impl Run {
         if self.waiting {
             self.done.counts_joins(true, self.task.as_ref().map(crate::replay::Task::name));
             self.named = Some(super::deadlock::CallName::here());
+            // Its ranges are under its caller while they run, as tasks it launched are.
+            self.calling.waits();
         }
     }
 
@@ -411,9 +413,11 @@ impl Run {
         }
         self.stop.fetch_min(from, Ordering::Relaxed);
         let value = if code == RANGE_FAILED { super::serve::take_failed_with() } else { None };
-        let found = match value {
-            Some(value) => Some(Failure::Value(value)),
-            None => with(|state| state.failure.take().map(Failure::Crash)),
+        let found = if let Some(value) = value {
+            Some(Failure::Value(value))
+        } else {
+            let (crash, trace) = super::take_failure();
+            crash.map(|crash| Failure::Crash(crash, trace))
         };
         super::set_failed(0);
         let Some(found) = found else { return };
@@ -421,7 +425,7 @@ impl Run {
         // wait on it for good: said here, on the thread whose runtime holds it.
         if self.waiting {
             let crash = match &found {
-                Failure::Crash(diagnostic) => Some(diagnostic.message.clone()),
+                Failure::Crash(diagnostic, _) => Some(diagnostic.message.clone()),
                 Failure::Value(_) => None,
             };
             self.done.range_failed(from, crash);
@@ -569,8 +573,9 @@ impl Run {
         }
         let failure = self.failure.into_inner().unwrap_or_else(PoisonError::into_inner);
         match failure {
-            Some((_, Failure::Crash(failure))) => {
-                attempt(|_: &mut State| -> Result<i64, Diagnostic> { Err(failure) }).max(1)
+            Some((_, Failure::Crash(failure, trace))) => {
+                super::fail_with_trace(failure, trace);
+                1
             }
             Some((_, Failure::Value(value))) => {
                 PASSED_UP.set(value);
@@ -1203,6 +1208,9 @@ mod pool {
         pub(super) fn is_task_s(self) -> bool {
             false
         }
+
+        #[expect(clippy::unused_self, reason = "it stands in for the threads build's")]
+        pub(super) fn waits(&mut self) {}
     }
 
     pub(super) struct BeforeRange;
@@ -2124,9 +2132,9 @@ mod tests {
     static HANDSHAKES_FAILED: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
     static FAILED_WHEN_ANSWERED: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(-1);
 
-    /// Does a server's half of the handshake on the connection at `from`, as `server.accept()` does
-    /// in a task, and answers the client if the handshake's done. A blocking thread still does
-    /// its own work for the one it answers.
+    /// Does a server's half of the handshake on the connection at `from`, as `server.accept()` and
+    /// the connection's first read do in a task, and answers the client if the handshake's done. A
+    /// blocking thread still does its own work for the one it answers.
     extern "C" fn shakes_hands_and_answers(_env: i64, from: i64, _to: i64, _thread: i64) -> i64 {
         let taken = usize::try_from(from).ok().and_then(|at| TAKEN.lock().unwrap().get_mut(at)?.take());
         let (Some(stream), Some(tls)) = (taken, SERVER_TLS.get()) else { return 0 };
@@ -2151,10 +2159,10 @@ mod tests {
     }
 
     /// Two hundred clients connect to a server with TLS and never start their handshake, as a
-    /// stranger can. Each of the server's handshakes, done by a task as `server.accept()` does it,
-    /// parks on its socket and holds no thread: a client that does shake hands is answered while
-    /// all two hundred are still waiting, and blocking threads do work for it meanwhile, its
-    /// handshake's arithmetic among it.
+    /// stranger can. Each of the server's handshakes, done by a task as `server.accept()` and its
+    /// first read do it, parks on its socket and holds no thread: a client that does shake hands is
+    /// answered while all two hundred are still waiting, and blocking threads do work for it
+    /// meanwhile, its handshake's arithmetic among it.
     ///
     /// Each handshake once ran whole on one of the few blocking threads, for up to ten seconds, so
     /// as many slow clients as there were threads held them all, and the client that shook hands,

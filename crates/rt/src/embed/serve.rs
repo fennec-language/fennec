@@ -107,10 +107,17 @@ thread_local! {
     /// server's drain wakes the reads, to end them. The park takes it (`parking`), as it takes
     /// `PARKING`.
     static PARKS_IDLE: Cell<Option<(Idle, Option<std::net::IpAddr>)>> = const { Cell::new(None) };
+    /// How many bytes past `MOST_ANSWERS_HELD` every server's answers hold, as the write about to
+    /// park holds room for its own: its worker then ends the writes that have waited longest until
+    /// they cover it (`Io::end_writers`). The park takes it, as it takes `PARKS_IDLE`.
+    static ANSWERS_OVER: Cell<usize> = const { Cell::new(0) };
     /// The tokens of idle connections ended to make room for one waiting to be accepted, when the
     /// process ran out of files: each one's read ends, as at the end of what was sent, and each
     /// one's write fails as closed.
     static ENDED_IDLE: RefCell<HashSet<usize>> = RefCell::new(HashSet::new());
+    /// Whether the wait that just ended on this worker, parked on a copy of its connection's socket,
+    /// was one of those ended: under the copy's token, not the connection's (`Conn::ended_idle`).
+    static ENDED_ON_A_COPY: Cell<bool> = const { Cell::new(false) };
     /// When the task running on this worker was last resumed.
     static SLICE: Cell<Option<Instant>> = const { Cell::new(None) };
     /// The task this worker is running, for a server it starts to know where it was started.
@@ -200,6 +207,47 @@ impl Until {
     }
 }
 
+/// The most bytes of answers the program's servers hold at once waiting for room to write them,
+/// as for clients that don't read: as many as of request bodies (`MOST_BODIES_HELD`). Past it, a
+/// server ends the write that's waited longest, so a crowd asking for big answers and never
+/// reading them can't hold the program's memory for their whole timeout (#2999).
+const MOST_ANSWERS_HELD: usize = 256 * 1024 * 1024;
+
+/// The bytes of answers the program's servers hold now waiting for room to write them.
+static ANSWERS_HELD: AtomicUsize = AtomicUsize::new(0);
+
+/// What a write is sending, and whether it holds room for it among every server's answers waiting
+/// on their clients (`ANSWERS_HELD`): from when it first waits on its own until it's done. Each
+/// write holds its own, so two writing to one connection at once each count theirs.
+struct Answer {
+    size: usize,
+    held: bool,
+}
+
+impl Answer {
+    fn of(size: usize) -> Answer {
+        Answer { size, held: false }
+    }
+
+    /// Holds its room, however much is left, as its bytes are held already, and says by how many
+    /// bytes the answers held are past `MOST_ANSWERS_HELD`.
+    fn hold(&mut self) -> usize {
+        if !self.held {
+            self.held = true;
+            ANSWERS_HELD.fetch_add(self.size, Ordering::SeqCst);
+        }
+        ANSWERS_HELD.load(Ordering::SeqCst).saturating_sub(MOST_ANSWERS_HELD)
+    }
+}
+
+impl Drop for Answer {
+    fn drop(&mut self) {
+        if self.held {
+            ANSWERS_HELD.fetch_sub(self.size, Ordering::SeqCst);
+        }
+    }
+}
+
 /// How long a connection's reads have, as a server reads requests from it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Reads {
@@ -234,11 +282,11 @@ pub struct Conn {
     /// through part of it for a newline looks again from the start once another has taken some.
     taken: AtomicU64,
     /// The registry of the worker whose poll it's registered with, when it is. Only a task on that
-    /// worker parks on it: a wait on another thread blocks it, moving the socket off that poll and
-    /// back as a second wait there does.
+    /// worker parks on it: a task on another worker parks on a copy of it (`park_on_its_copy`), and
+    /// a wait outside any task blocks its thread, moving the socket off that poll and back.
     home: Option<Arc<Registry>>,
-    /// Whether a task is parked on it. The poll knows one task for each socket, so a second waits
-    /// blocking its thread.
+    /// Whether a task is parked on it. The poll knows one task for each socket, so a second, as a
+    /// task writing to it while its round waits to read, parks on a copy of it.
     parked: AtomicBool,
     /// Held by a wait that blocks its thread while it has the socket off its worker's poll, so two
     /// such waits, on two threads, take turns at it.
@@ -251,7 +299,8 @@ pub struct Conn {
     /// Whether anything's been read since it last wrote: a read before anything has is waiting
     /// for a next message, not partway through one.
     read_since_write: AtomicBool,
-    /// When its current message began to arrive: its first byte since it last wrote. A read parked
+    /// When its current message began to arrive: its first byte since it last wrote, and until
+    /// then, the write, as bytes of it read ahead with the last message came before. A read parked
     /// partway through one says so, so a server out of room can end the one that's been arriving
     /// longest, as it ends one waiting for a next message (#2999).
     began: Mutex<Instant>,
@@ -273,7 +322,20 @@ pub struct Conn {
     /// Its share of the room every server's request bodies have, for the body it's reading or
     /// answering: given back as its next request starts, as it ends, or as it goes.
     pub(super) body_held: crate::stdlib::net::BodyHeld,
+    /// Whether `serve` read a request's head on it and nothing's been written since, and whether
+    /// that request was a `HEAD`: `OWED`, `OWED_TO_HEAD`, or 0. A round that crashes then answers
+    /// it as `serve` answers a failed request, rather than closing it with no answer.
+    owed: AtomicU8,
 }
+
+/// `Conn::owed` when a request's head was read and nothing's been written since.
+const OWED: u8 = 1;
+/// `Conn::owed` when that request was a `HEAD`, which is answered with no body.
+const OWED_TO_HEAD: u8 = 2;
+
+/// What `serve` answers a request it couldn't answer with, saying nothing of why: std.net's
+/// `COULDNT_ANSWER`, which `serve` answers a failed request with.
+const COULDNT_ANSWER: &str = "the server couldn't answer this request";
 
 /// One of a connection's parts, locked for one step. Nothing panics while one is held, so a
 /// poisoned lock's part is as good as any.
@@ -321,7 +383,42 @@ impl Conn {
             label: 0,
             reads_by: Mutex::new(Reads::AsGiven),
             body_held: crate::stdlib::net::BodyHeld::default(),
+            owed: AtomicU8::new(0),
         }
+    }
+
+    /// Notes that `serve` read a request's head on it, `HEAD` or another, and owes it an answer.
+    pub(super) fn owes_an_answer(&self, head_only: bool) {
+        self.owed.store(if head_only { OWED_TO_HEAD } else { OWED }, Ordering::Relaxed);
+    }
+
+    /// What its round's end, `result`, does with it: a round that crashed answers the request it
+    /// owes, as `answer_a_crash` says, and then it lingers. A crash is anything but a round's end,
+    /// failure or `break`, as the worker reads it.
+    pub(super) fn round_ended(&self, result: i64) {
+        if !matches!(result, 0 | ROUND_FAILED | ROUND_BROKE) {
+            self.answer_a_crash();
+        }
+        self.linger();
+    }
+
+    /// Answers the request it owes an answer, if it owes one, as its round has crashed: with the
+    /// 500 `serve` answers a failed request with, saying only that the server couldn't answer it,
+    /// and that the connection closes, as it then does. `docs/language.md` says a crash is
+    /// answered so: before, the client got no answer at all, which a client or a proxy takes for
+    /// a broken connection, and may send again (reviewer round 3, 2026-12-04). It has a second to
+    /// go, as the connection's linger does: its client may not be reading.
+    fn answer_a_crash(&self) {
+        let owed = self.owed.swap(0, Ordering::Relaxed);
+        if owed == 0 {
+            return;
+        }
+        let head = format!(
+            "HTTP/1.1 500 Internal Server Error\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+            COULDNT_ANSWER.len()
+        );
+        let answer = if owed == OWED_TO_HEAD { head } else { head + COULDNT_ANSWER };
+        let _ = self.write_within(answer.as_bytes(), Some(Duration::from_secs(1)));
     }
 
     /// Whether this thread is the worker whose poll it's registered with, where a task waiting on it
@@ -391,6 +488,11 @@ impl Conn {
     /// Whether it was ended to make room for another connection, as it waited for a next message or
     /// for room to write. Nearly always none has been, which is looked at first.
     fn ended_idle(&self) -> bool {
+        // A wait on a copy of it was ended under the copy's token, which the wait looked for.
+        if ENDED_ON_A_COPY.take() {
+            self.made_room.store(true, Ordering::Relaxed);
+            return true;
+        }
         let ended = !ENDED_IDLE.with_borrow(HashSet::is_empty)
             && self.is_home()
             && ENDED_IDLE.with_borrow_mut(|ended| ended.remove(&self.token.0));
@@ -494,14 +596,14 @@ impl Conn {
     }
 
     /// How long a read given `timeout` waits: no longer than what's left before every read has to
-    /// be done by.
+    /// be done by, and with no `timeout`, `SERVED_READ_WAIT`, as a server's connection waits.
     fn read_until(&self, timeout: Option<Duration>) -> Until {
         let reads_by = *locked(&self.reads_by);
         match reads_by {
             Reads::By(by, whole) if timeout.is_none_or(|timeout| Instant::now() + timeout > by) => {
                 Until { timeout: Some(whole), deadline: Some(by) }
             }
-            _ => Until::after(timeout),
+            _ => Until::after(Some(timeout.unwrap_or(crate::stdlib::net::SERVED_READ_WAIT))),
         }
     }
 
@@ -537,19 +639,16 @@ impl Conn {
         }
     }
 
-    /// The next line, without its line ending, or `None` at the end.
+    /// The next line, without its line ending, or `None` at the end. A line past
+    /// `SERVED_LINE_BYTES`, its ending included, fails.
     pub fn read_line(&self, timeout: Option<Duration>) -> Result<Option<Vec<u8>>, Failure> {
-        self.read_line_crlf(timeout, false)
+        self.read_line_within(timeout, false, crate::stdlib::net::SERVED_LINE_BYTES)
     }
 
-    /// `read_line`, which with `crlf` fails on a line ended by a bare `\n`.
-    pub fn read_line_crlf(&self, timeout: Option<Duration>, crlf: bool) -> Result<Option<Vec<u8>>, Failure> {
-        self.read_line_within(timeout, crlf, crate::stdlib::net::MOST_LINE_BYTES)
-    }
-
-    /// `read_line_crlf`, failing as too long once the line, with its ending, is past `most` bytes or
-    /// `MOST_LINE_BYTES`, whichever is fewer: a request's head reads each line with what's left of
-    /// its room, so a line with no end is refused there, not held to a mebibyte first.
+    /// `read_line`, which with `crlf` fails on a line ended by a bare `\n`, and fails as too long
+    /// once the line, with its ending, is past `most` bytes: a request's head reads each line with
+    /// what's left of its room, so a line with no end is refused there, not held to the most a line
+    /// may hold first.
     pub fn read_line_within(
         &self,
         timeout: Option<Duration>,
@@ -581,13 +680,13 @@ impl Conn {
                 .position(|byte| *byte == b'\n')
                 .map(|at| from + at);
             if found.is_none() && ahead.len() > most {
-                return Err(Failure::Other(crate::stdlib::net::line_too_long()));
+                return Err(Failure::Other(crate::stdlib::net::line_too_long(most)));
             }
             if let Some(end) = found {
                 let mut line: Vec<u8> = ahead.drain(..=end).collect();
                 self.taken.fetch_add(1, Ordering::Relaxed);
                 drop(ahead);
-                if let Some(why) = crate::stdlib::net::line_refused(&line, crlf) {
+                if let Some(why) = crate::stdlib::net::line_refused(&line, crlf, most) {
                     return Err(Failure::Other(why));
                 }
                 line.pop();
@@ -600,9 +699,13 @@ impl Conn {
             match filled {
                 Ok(0) if ahead.is_empty() => return Ok(None),
                 Ok(0) => {
-                    // A last line with no `\n` loses a `\r` it ends with, as one with a `\n` does.
+                    // A last line with no `\n` loses a `\r` it ends with, as one with a `\n` does,
+                    // and is held to the most a line may hold as one is.
                     let mut line = std::mem::take(&mut *ahead);
                     self.taken.fetch_add(1, Ordering::Relaxed);
+                    if line.len() > most {
+                        return Err(Failure::Other(crate::stdlib::net::line_too_long(most)));
+                    }
                     if line.last() == Some(&b'\r') {
                         line.pop();
                     }
@@ -643,6 +746,12 @@ impl Conn {
         let until = Until::after(Some(LINGER));
         let mut sink = [0_u8; READ_BYTES];
         loop {
+            // Its time's looked at every turn, as `net.rs`'s linger does: looked at only when a
+            // read would block, a client whose bytes kept coming kept it reading (reviewer round 3,
+            // 2026-12-04).
+            if until.deadline.is_some_and(|deadline| deadline <= Instant::now()) {
+                return;
+            }
             let read = locked(&self.stream).read(&mut sink);
             match read {
                 Ok(0) => return,
@@ -654,7 +763,13 @@ impl Conn {
                         (Some(quiet), Some(all)) if all < quiet => until,
                         _ => quiet,
                     };
-                    if self.wait(Interest::READABLE, soonest, "read").is_err() {
+                    // Its client is what it waits on, as a read waiting for a next request does,
+                    // so a server out of files ends it to make room, as it ends one of those. It
+                    // held its place for its second of quiet, or two of a trickle, before.
+                    PARKS_IDLE.set(Some((Idle::Reading, self.peer)));
+                    let waited = self.wait(Interest::READABLE, soonest, "read");
+                    PARKS_IDLE.set(None);
+                    if self.ended_idle() || waited.is_err() {
                         return;
                     }
                 }
@@ -670,7 +785,7 @@ impl Conn {
     fn say_closing(&self) {
         let said = locked(&self.tls).as_mut().map(|session| session.say_closing()).is_some();
         if said {
-            let _ = self.write_securely(&[], Until::after(Some(LINGER_QUIET)));
+            let _ = self.write_securely(&[], Until::after(Some(LINGER_QUIET)), &mut Answer::of(0));
         }
     }
 
@@ -726,15 +841,24 @@ impl Conn {
         crate::stdlib::net::wrote_to_a_connection();
         let until = Until::after(timeout);
         self.read_since_write.store(false, Ordering::Relaxed);
+        self.owed.store(0, Ordering::Relaxed);
+        // The next message is counted from here. Bytes of it read ahead with the last one's don't
+        // start it, so a wait for its rest would otherwise be ranked by the last one's count, and
+        // as arriving since the last one began.
+        *locked(&self.began) = Instant::now();
+        self.arrived.store(0, Ordering::Relaxed);
+        let mut answer = Answer::of(data.len());
         if locked(&self.tls).is_some() {
-            return self.write_securely(data, until);
+            return self.write_securely(data, until, &mut answer);
         }
         while !data.is_empty() {
             let wrote = locked(&self.stream).write(crate::stdlib::net::piece(data));
             match wrote {
                 Ok(0) => return Err(Failure::Closed),
                 Ok(written) => data = data.get(written..).unwrap_or_default(),
-                Err(error) if error.kind() == ErrorKind::WouldBlock => self.wait_for_room(until)?,
+                Err(error) if error.kind() == ErrorKind::WouldBlock => {
+                    self.wait_for_room(until, &mut answer)?;
+                }
                 Err(error) if error.kind() == ErrorKind::Interrupted => {}
                 Err(error) => return Err(Failure::of(&error)),
             }
@@ -747,19 +871,30 @@ impl Conn {
     /// requests and never reads the answers would otherwise hold its connection's file for as long
     /// as the write waits, and enough such clients lock new ones out (#2732). A server's drain
     /// leaves it be, as it's partway through an answer. Ended so, the write fails as closed.
-    fn wait_for_room(&self, until: Until) -> Result<(), Failure> {
-        PARKS_IDLE.set(Some((Idle::Writing, self.peer)));
+    ///
+    /// Waiting, `answer` holds room among every server's answers waiting on their clients. Past
+    /// `MOST_ANSWERS_HELD` of them, its worker ends the write that's waited longest, here or on
+    /// another worker: a crowd asking for big answers and never reading them held the program's
+    /// memory for their whole timeout (#2999).
+    fn wait_for_room(&self, until: Until, answer: &mut Answer) -> Result<(), Failure> {
+        ANSWERS_OVER.set(answer.hold());
+        PARKS_IDLE.set(Some((Idle::Writing(answer.size), self.peer)));
         let waited = self.wait(Interest::WRITABLE, until, "write");
-        // A wait that blocked its thread, rather than parking, didn't take it.
+        // A wait that blocked its thread, rather than parking, didn't take them.
         PARKS_IDLE.set(None);
+        ANSWERS_OVER.set(0);
         if self.ended_idle() {
+            // Ended both ways, so the round reads the end, as for a read ended so. A write that
+            // isn't its round's failed, and its round went on reading, with the room it was ended
+            // for counted as made (reviewer round 3, 2026-12-04).
+            self.end();
             return Err(Failure::Closed);
         }
         waited
     }
 
     /// Writes all of `data` through TLS, waiting whenever what it holds can't go yet.
-    fn write_securely(&self, mut data: &[u8], until: Until) -> Result<(), Failure> {
+    fn write_securely(&self, mut data: &[u8], until: Until, answer: &mut Answer) -> Result<(), Failure> {
         loop {
             let wrote = {
                 let mut tls = locked(&self.tls);
@@ -772,12 +907,12 @@ impl Conn {
                 Ok((taken, wants_write)) => {
                     data = data.get(taken..).unwrap_or_default();
                     if wants_write {
-                        self.wait_for_room(until)?;
+                        self.wait_for_room(until, answer)?;
                     } else if data.is_empty() {
                         return Ok(());
                     }
                 }
-                Err(error) if error.kind() == ErrorKind::WouldBlock => self.wait_for_room(until)?,
+                Err(error) if error.kind() == ErrorKind::WouldBlock => self.wait_for_room(until, answer)?,
                 Err(error) if error.kind() == ErrorKind::Interrupted => {}
                 Err(error) => return Err(Failure::of(&error)),
             }
@@ -791,8 +926,16 @@ impl Conn {
         if until.deadline.is_some_and(|deadline| deadline <= Instant::now()) {
             return Err(Failure::TimedOut(until.timeout.unwrap_or_default()));
         }
+        // A task told to stop before it came here is cut short here, as at every other park: the
+        // stop's wake has come and gone, so parked, it waited for its client, and its block with
+        // it, for as long as the client stayed silent (reviewer round 3, 2026-12-04). A round is
+        // never stopped this way, and a cleanup in its grace isn't either.
+        if cut_short() {
+            return Err(Failure::Cancelled);
+        }
         // What a task has printed comes out before it waits, however long that is.
         super::write_kept_output();
+        ENDED_ON_A_COPY.set(false);
         let waited =
             if self.is_home() && !super::state_is_borrowed() && !self.parked.swap(true, Ordering::Acquire) {
                 parking(interest, until.deadline, None);
@@ -813,6 +956,8 @@ impl Conn {
                     Some(Wake::Ready(_)) => Waited::Ready,
                     None => self.block(interest, until, call)?,
                 }
+            } else if can_park() {
+                self.park_on_its_copy(interest, until)
             } else {
                 self.block(interest, until, call)?
             };
@@ -820,6 +965,54 @@ impl Conn {
             Waited::Ready => Ok(()),
             Waited::TimedOut => Err(Failure::TimedOut(until.timeout.unwrap_or_default())),
             Waited::Cancelled => Err(Failure::Cancelled),
+        }
+    }
+
+    /// Parks this task on a copy of the socket, in its own worker's poll, under a token of its own:
+    /// for a task that can park, when another task is parked on the socket itself, or this one is
+    /// on another worker. A task that writes a connection's answers while its round waits to read,
+    /// as a chat's writer task does, blocked its worker's thread here, and every task there with it,
+    /// for as long as its client didn't read: as many such clients as workers froze the server.
+    /// Its client holding it up, it's ended to make room as a wait on the socket itself is, under
+    /// the copy's token (`ENDED_ON_A_COPY`).
+    fn park_on_its_copy(&self, interest: Interest, until: Until) -> Waited {
+        let token = next_token();
+        let copied = {
+            let stream = locked(&self.stream);
+            #[cfg(unix)]
+            let copied =
+                std::os::fd::AsFd::as_fd(&*stream).try_clone_to_owned().map(std::net::TcpStream::from);
+            #[cfg(windows)]
+            let copied = std::os::windows::io::AsSocket::as_socket(&*stream)
+                .try_clone_to_owned()
+                .map(std::net::TcpStream::from);
+            #[cfg(test)]
+            let copied =
+                if COPIES_FAIL.get() { Err(std::io::Error::other("no copy, for a test")) } else { copied };
+            copied.ok().map(|copy| Box::new(TcpStream::from_std(copy)) as PollCopy)
+        };
+        let Some(copied) = copied else {
+            // A wait on its client with no file for a copy is ended, as running out of files ends
+            // one. Looking again every moment, as a wait does whose poll can't take it, a write
+            // with no time limit did so for good (reviewer round 3, 2026-12-04).
+            if PARKS_IDLE.get().is_some() {
+                ENDED_ON_A_COPY.set(true);
+                return Waited::Ready;
+            }
+            return match parked_a_moment(token, until.deadline) {
+                Parked::Ready => Waited::Ready,
+                Parked::TimedOut => Waited::TimedOut,
+                Parked::Cancelled => Waited::Cancelled,
+            };
+        };
+        COPIES_HELD.fetch_add(1, Ordering::Relaxed);
+        let parked = park_on_a_copy(token, || Some(copied), interest, until.deadline);
+        COPIES_HELD.fetch_sub(1, Ordering::Relaxed);
+        ENDED_ON_A_COPY.set(ENDED_IDLE.with_borrow_mut(|ended| ended.remove(&token.0)));
+        match parked {
+            Parked::Ready => Waited::Ready,
+            Parked::TimedOut => Waited::TimedOut,
+            Parked::Cancelled => Waited::Cancelled,
         }
     }
 
@@ -923,6 +1116,11 @@ static NEXT_SERVER: AtomicU64 = AtomicU64::new(0);
 
 /// How many served connections are open now, in every server.
 static OPEN: AtomicUsize = AtomicUsize::new(0);
+
+/// How many copies of served connections' sockets waits hold now (`Conn::park_on_its_copy`): each
+/// is a file, as a connection is, so the room for files counts them with `OPEN`. Uncounted, writer
+/// tasks whose clients didn't read took the files kept for handlers (reviewer round 3, 2026-12-04).
+static COPIES_HELD: AtomicUsize = AtomicUsize::new(0);
 
 /// How many served connections are open now from each address, in every server, counted by
 /// `share_of`: an address holding more than its share of the room has its own ended before
@@ -1065,7 +1263,10 @@ struct Server {
     accepted: AtomicU64,
     /// In a replay: what a recorded round runs, given the handle of its connection, which is
     /// never a real one, and how many rounds are still to end.
-    replayed: Option<(Replayed, AtomicU64)>,
+    replayed: Option<Replaying>,
+    /// In a recording, how many of its rounds are running now, and the most that have at once.
+    open: AtomicU64,
+    most_open: AtomicU64,
     /// The TLS each connection starts with, if it has any.
     tls: Option<Arc<dyn TlsServer>>,
     /// Whether it's draining because the program was asked to stop, when `stop_on` asked it to:
@@ -1078,6 +1279,46 @@ struct Server {
 
 /// A recorded round, replayed: what it runs with the handle of its connection.
 pub type Replayed = Arc<dyn Fn(i64) -> i64 + Send + Sync>;
+
+/// What a recording of a server notes as it ends: the most rounds it had running at once, as
+/// `noted_most_open` gives it.
+pub(super) const MOST_OPEN: &str = "most open";
+
+/// The most rounds a server had running at once, as its recording notes it: rounded up to a power
+/// of two, and at least `MOST_RANGES`. Two runs serving the same clients then note the same, as
+/// the rest of their recordings is the same, however their rounds happened to overlap; and a
+/// replay starting more at once than it had is only further from waiting on one not started.
+fn noted_most_open(most: u64) -> u64 {
+    let fewest = u64::try_from(MOST_RANGES).unwrap_or(u64::MAX);
+    most.max(fewest).checked_next_power_of_two().unwrap_or(u64::MAX)
+}
+
+/// A replayed server's recorded rounds, which start a few at a time: no more at once than its
+/// recording had running, and the next as one ends.
+///
+/// That many is enough for a replay never to wait for a round it hasn't started. Rounds start in
+/// the order their connections were taken. Say every round started and not ended were waiting for
+/// a turn that a round not yet started takes first. In the run that was recorded, that round
+/// took its turn while each of them was running, as each was taken before it and had a turn of
+/// its own still to come. So more were running at once then than the replay starts.
+struct Replaying {
+    /// What a round runs, given the handle of its connection.
+    body: Replayed,
+    /// How many rounds are still to end: the server stops once the last has.
+    left: AtomicU64,
+    /// The next round to start.
+    next: AtomicU64,
+    /// How many rounds the recording has.
+    rounds: u64,
+}
+
+impl Replaying {
+    /// The next round to start, taking it, if there's one left to.
+    fn next_round(&self) -> Option<u64> {
+        let n = self.next.fetch_add(1, Ordering::AcqRel);
+        (n < self.rounds).then_some(n)
+    }
+}
 
 /// Where a replayed round's connection handles start, above any real one's.
 const REPLAYED_HANDLES: i64 = 1 << 40;
@@ -1262,10 +1503,17 @@ impl Io {
     }
 
     /// Runs what got no stack here and now, on the worker's own.
+    ///
+    /// It has no task's mark, so the list of what it made is the only way to find what it holds
+    /// at its end, and the list is kept whole while it runs, as under a range. A launched task run
+    /// here let its list go once the list grew long, and at its end found the rest by a mark it
+    /// didn't have: what it still held was never handed to its launcher.
     fn run_here(deferred: Deferred) {
         let Deferred { run, mut accounts, .. } = deferred;
         super::threads::swap_accounts(&mut accounts);
+        super::with(|state| state.heap.made_scope_starts());
         run();
+        super::with(|state| state.heap.made_scope_ends(false));
         super::threads::swap_accounts(&mut accounts);
     }
 
@@ -1537,6 +1785,8 @@ impl Io {
             here.served.connections += 1;
             here.tasks.insert(task);
             self.owners.insert(task, id);
+            let open = here.server.open.fetch_add(1, Ordering::AcqRel) + 1;
+            here.server.most_open.fetch_max(open, Ordering::AcqRel);
             // In a recording, the round is named by the order its connection was taken in.
             let named = here.server.replay.as_ref().map(|call| {
                 let n = here.server.accepted.fetch_add(1, Ordering::Relaxed);
@@ -1554,8 +1804,8 @@ impl Io {
     /// with a connection that's only a handle: what it read and wrote comes from the recording.
     fn take_recorded(&mut self, id: u64, n: u64) {
         let Some(here) = self.servers.get_mut(&id) else { return };
-        let (Some(call), Some((replayed, _))) = (&here.server.replay, &here.server.replayed) else { return };
-        let replayed = Arc::clone(replayed);
+        let (Some(call), Some(replaying)) = (&here.server.replay, &here.server.replayed) else { return };
+        let replayed = Arc::clone(&replaying.body);
         let handle = REPLAYED_HANDLES + i64::try_from(n).unwrap_or(0);
         let named = crate::replay::task_named(&format!("{call}.{n}"));
         let context = super::deadlock::Context::began();
@@ -1619,7 +1869,7 @@ impl Io {
                     if super::threads::holds_locks() {
                         super::aot::stop_for_failure();
                     }
-                    super::report_failure();
+                    super::report_failure(super::Crashed::Serving);
                 }
             }
         }
@@ -1631,11 +1881,12 @@ impl Io {
     /// for a stuck one, its note.
     fn parked(&mut self, task: TaskId, token: u64) {
         let token = usize::try_from(token).unwrap_or(usize::MAX);
-        let Parking { interest, deadline, stuck, idle } = PARKING.take().unwrap_or(Parking {
+        let Parking { interest, deadline, stuck, idle, answers_over } = PARKING.take().unwrap_or(Parking {
             interest: Interest::READABLE,
             deadline: None,
             stuck: None,
             idle: None,
+            answers_over: 0,
         });
         let idle = idle.map(|(idle, peer)| {
             self.idle_parks += 1;
@@ -1648,6 +1899,12 @@ impl Io {
         });
         if let Some(was) = self.waiting.insert(token, (task, interest, deadline, stuck, idle)) {
             self.stuck_waits -= usize::from(was.3.is_some());
+        }
+        if answers_over > 0 {
+            let left = self.end_writers(token, answers_over);
+            if left > 0 {
+                self.end_writers_elsewhere(left, self.pool.threads().saturating_sub(1));
+            }
         }
     }
 
@@ -1751,12 +2008,21 @@ impl Io {
         let here = self.servers.get_mut(&id)?;
         here.tasks.remove(&task);
         here.served.failed += u64::from(failed);
-        // A replayed server stops once its last recorded round has ended.
-        if let Some((_, left)) = &here.server.replayed
-            && left.fetch_sub(1, Ordering::AcqRel) == 1
-        {
-            Stopper { server: Arc::clone(&here.server), pool: self.pool }.stop();
+        here.server.open.fetch_sub(1, Ordering::AcqRel);
+        // A replayed server stops once its last recorded round has ended, and until then starts
+        // its next round here as one ends (`Replaying`).
+        let mut next = None;
+        if let Some(replaying) = &here.server.replayed {
+            if replaying.left.fetch_sub(1, Ordering::AcqRel) == 1 {
+                Stopper { server: Arc::clone(&here.server), pool: self.pool }.stop();
+            } else {
+                next = replaying.next_round();
+            }
         }
+        if let Some(n) = next {
+            self.take_recorded(id, n);
+        }
+        let here = self.servers.get(&id)?;
         if (here.draining || here.leaving) && here.tasks.is_empty() {
             self.leave(id);
         }
@@ -1795,7 +2061,7 @@ impl Io {
                 .filter_map(|(token, (task, .., idle))| match idle {
                     Some((order, Idle::Reading, _)) => Some((*order, *token, *task)),
                     // A message arriving is partway through too.
-                    Some((_, Idle::Writing | Idle::Arriving(..), _)) | None => None,
+                    Some((_, Idle::Writing(_) | Idle::Arriving(..), _)) | None => None,
                 })
                 .collect();
             // In the order they parked, not the map's.
@@ -1881,17 +2147,76 @@ impl Io {
             to_end(held, |peer| over_share(peers.get(&peer).copied().unwrap_or(0), room), Instant::now())
         };
         let Some(token) = chosen else { return false };
+        self.end_held(token);
+        true
+    }
+
+    /// Ends the writes here that have waited longest for room, but the one parked on `but`, until
+    /// what they held covers `over`, the bytes every server's answers waiting on their clients
+    /// hold past `MOST_ANSWERS_HELD`: each write fails as closed, and its answer's let go of. Gives
+    /// what's still over, for other workers' writes to cover. It ended one write for each that
+    /// went over, whatever their sizes: big answers parking each ended a small one, and the answers
+    /// held passed the bound many times over (reviewer round 3, 2026-12-04).
+    fn end_writers(&mut self, but: usize, mut over: usize) -> usize {
+        let mut writers: Vec<(u64, usize, usize)> = self
+            .waiting
+            .iter()
+            .filter_map(|(token, (.., idle))| match idle {
+                Some((order, Idle::Writing(size), _)) if *token != but => Some((*order, *token, *size)),
+                _ => None,
+            })
+            .collect();
+        writers.sort_unstable();
+        for (_, token, size) in writers {
+            if over == 0 {
+                break;
+            }
+            self.end_held(token);
+            over = over.saturating_sub(size);
+        }
+        over
+    }
+
+    /// Hands `over` to the next worker after this one, which ends its writes that have waited
+    /// longest until they cover it, and hands what's left on in turn, to `others` workers in all,
+    /// as a connection is handed on to be taken in place (`take_in_place`). It asked one other
+    /// worker before, and nothing was ended if that one had no writes waiting.
+    fn end_writers_elsewhere(&self, over: usize, others: usize) {
+        if others == 0 {
+            return;
+        }
+        let next = (self.at + 1) % self.pool.threads().max(1);
+        self.pool.run_on(
+            next,
+            Box::new(move |io: &mut Io| {
+                let left = io.end_writers(usize::MAX, over);
+                if left > 0 {
+                    io.end_writers_elsewhere(left, others - 1);
+                }
+            }),
+        );
+    }
+
+    /// Ends the connection whose wait on its client is on `token`: woken, its read ends as at the
+    /// end of what was sent, or its write fails as closed (`Conn::ended_idle`).
+    fn end_held(&mut self, token: usize) {
         ENDED_IDLE.with_borrow_mut(|ended| ended.insert(token));
         if let Some((task, ..)) = self.unwait(token) {
             self.ready.push_back((task, Wake::Ready(READY)));
         }
-        true
     }
 
     /// Asks the next worker in turn but this one to end its connection that's waited longest for its
     /// next message (`end_longest_idle`): this one had none, and every worker serves the server's
     /// connections in turn.
     fn end_idle_elsewhere(&mut self) {
+        self.end_elsewhere(|io| {
+            io.end_longest_idle();
+        });
+    }
+
+    /// Has the next worker in turn but this one `end` a connection of its own.
+    fn end_elsewhere(&mut self, end: fn(&mut Io)) {
         let workers = self.pool.threads();
         if workers < 2 {
             return;
@@ -1900,12 +2225,7 @@ impl Io {
         if self.ended_at == self.at {
             self.ended_at = (self.ended_at + 1) % workers;
         }
-        self.pool.run_on(
-            self.ended_at,
-            Box::new(|io: &mut Io| {
-                io.end_longest_idle();
-            }),
-        );
+        self.pool.run_on(self.ended_at, Box::new(move |io: &mut Io| end(io)));
     }
 
     /// Hands `stream`, which came with the program's servers at their ceiling, from the worker
@@ -1984,7 +2304,8 @@ impl Io {
             // idle clients took every file a handler would open. With nothing here to end it's
             // taken anyway, and a handler's open can then fail for want of a file; past
             // `MOST_CONNECTIONS` it's refused instead, closed at once (#2999).
-            if room.is_some_and(|most| OPEN.load(Ordering::Relaxed) >= most) && !self.end_longest_idle() {
+            let files = OPEN.load(Ordering::Relaxed) + COPIES_HELD.load(Ordering::Relaxed);
+            if room.is_some_and(|most| files >= most) && !self.end_longest_idle() {
                 // At the ceiling, another worker may hold one to end: it goes to each in turn,
                 // which ends one of its own and takes it in that one's place, and it's refused,
                 // closed at once, only once none has one.
@@ -2058,8 +2379,9 @@ type Waiting = (
 enum Idle {
     /// A read with nothing of a next message in hand.
     Reading,
-    /// A write waiting for room, which the client makes by reading.
-    Writing,
+    /// A write waiting for room, which the client makes by reading, with the bytes of the answer it
+    /// holds room for.
+    Writing(usize),
     /// A read partway through a message, which began to arrive then, with how many bytes of it
     /// have arrived.
     Arriving(Instant, usize),
@@ -2097,7 +2419,7 @@ fn to_end(
     held.filter_map(|(token, order, idle, peer)| {
         let within = !peer.is_some_and(&over_share);
         let held = match idle {
-            Idle::Reading | Idle::Writing => Held::Waiting(within, order),
+            Idle::Reading | Idle::Writing(_) => Held::Waiting(within, order),
             Idle::Arriving(began, arrived) if now.saturating_duration_since(began) >= SLOW_MESSAGE => {
                 Held::Arriving(within, arrived, began)
             }
@@ -2365,6 +2687,13 @@ pub(crate) fn park_on_a_copy(
 
 #[cfg(test)]
 thread_local! {
+    /// For tests: whether a wait on this thread finds no file for a copy of its socket, as when the
+    /// process is out of files.
+    pub(super) static COPIES_FAIL: Cell<bool> = const { Cell::new(false) };
+}
+
+#[cfg(test)]
+thread_local! {
     /// For tests: how many waits on this thread couldn't be registered, and parked a moment at a
     /// time. A wait that looks again on a timer gets there in the end whatever's wrong with the
     /// poll, so a test of waits that should be woken checks that none of them came this way.
@@ -2416,13 +2745,17 @@ struct Parking {
     /// Whether it's a connection's wait on its client, which, and the client's address
     /// (`PARKS_IDLE`).
     idle: Option<(Idle, Option<std::net::IpAddr>)>,
+    /// How many bytes past `MOST_ANSWERS_HELD` every server's answers hold, for a write holding
+    /// room for its own (`ANSWERS_OVER`).
+    answers_over: usize,
 }
 
 /// Says what the wait this task is about to park in waits for, when it gives up, and, for a stuck
 /// one, its note: what every park does just before it parks.
 fn parking(interest: Interest, deadline: Option<Instant>, stuck: Option<super::deadlock::Note>) {
     let idle = PARKS_IDLE.replace(None);
-    PARKING.set(Some(Parking { interest, deadline, stuck, idle }));
+    let answers_over = ANSWERS_OVER.replace(0);
+    PARKING.set(Some(Parking { interest, deadline, stuck, idle, answers_over }));
 }
 
 /// A token for a wait on this thread that no other has.
@@ -2565,6 +2898,7 @@ pub(crate) fn cut_short() -> bool {
 
 mod launch;
 #[cfg(test)]
+#[cfg(test)]
 pub(in crate::embed) use launch::launch_on;
 pub use launch::{TaskBody, launch, launch_end, task_failed};
 pub(in crate::embed) use launch::{take_failed_with, task_number};
@@ -2645,8 +2979,18 @@ fn off_thread_on<R: Send + 'static>(
         if let Some(done) = result.lock().unwrap_or_else(PoisonError::into_inner).take() {
             break done;
         }
-        // Cancelled before it finished: the work runs to its end, and this waits for it.
-        let _ = yield_task_always();
+        // Woken before the work's done, by a stop: the work runs to its end, and this waits for its
+        // wake, parked again on the same token. It looped through yields before, a stopped task
+        // spending its worker's time for as long as the work took (reviewer round 3, 2026-12-04).
+        // A round cancelled can't park again, so it yields until the work's done.
+        if fennec_parked::is_cancelled() {
+            let _ = yield_task_always();
+            continue;
+        }
+        parking(Interest::READABLE, None, None);
+        if fennec_parked::park(u64::try_from(token.0).unwrap_or(0)).is_none() {
+            let _ = yield_task_always();
+        }
     };
     back_from_blocking(failing);
     done
@@ -2968,6 +3312,8 @@ pub(super) fn serve(
         replay: replay.map(crate::replay::Task::name),
         accepted: AtomicU64::new(0),
         replayed: None,
+        open: AtomicU64::new(0),
+        most_open: AtomicU64::new(0),
         tls,
         stop,
         draining,
@@ -2995,6 +3341,11 @@ pub(super) fn serve(
     served_here(&server, || stopping.stop());
     if let Some(listening) = listening {
         crate::signals::forget(listening);
+    }
+    // For its replay, which starts no more rounds at once than this.
+    if let Some(call) = replay {
+        let most = noted_most_open(server.most_open.load(Ordering::Acquire));
+        crate::replay::log_numbers(&call.name(), MOST_OPEN, &[most]);
     }
     server.lent.lock().unwrap_or_else(PoisonError::into_inner).take();
     std::mem::take(&mut *server.total.lock().unwrap_or_else(PoisonError::into_inner))
@@ -3073,7 +3424,7 @@ fn serves(task: TaskId) -> bool {
 /// connections, each with `replayed` and a connection that's only a handle, and when the last has
 /// ended the server stops. Its call is `call`, which named its rounds.
 pub(super) fn serve_replayed(
-    rounds: u64,
+    (rounds, most_open): (u64, Option<u64>),
     pool: &'static Pool,
     lent: Option<&Arc<super::table::Table>>,
     (replayed, call): (Replayed, &crate::replay::Task),
@@ -3089,7 +3440,14 @@ pub(super) fn serve_replayed(
         left: Latch::of(workers),
         replay: Some(call.name()),
         accepted: AtomicU64::new(0),
-        replayed: Some((replayed, AtomicU64::new(rounds))),
+        replayed: Some(Replaying {
+            body: replayed,
+            left: AtomicU64::new(rounds),
+            next: AtomicU64::new(0),
+            rounds,
+        }),
+        open: AtomicU64::new(0),
+        most_open: AtomicU64::new(0),
         tls: None,
         stop: None,
         draining: Arc::new(AtomicBool::new(false)),
@@ -3102,7 +3460,11 @@ pub(super) fn serve_replayed(
     if rounds == 0 {
         Stopper { server: Arc::clone(&server), pool }.stop();
     }
-    for n in 0..rounds {
+    // A recording from before the most was noted, or of a run stopped before its server ended,
+    // has every round start at once.
+    let at_once = most_open.map_or(rounds, |most| most.max(1));
+    let first = server.replayed.as_ref().map(|replaying| (0..at_once).map_while(|_| replaying.next_round()));
+    for n in first.into_iter().flatten() {
         let id = server.id;
         let to = usize::try_from(n).unwrap_or(0) % workers.max(1);
         pool.run_on(to, Box::new(move |io: &mut Io| io.take_recorded(id, n)));

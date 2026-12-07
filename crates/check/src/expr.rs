@@ -33,12 +33,19 @@ impl FnCx<'_> {
         };
         let ty = self.checker.settled(&ty);
         let ty = if literal { ty } else { ty.without_literal() };
-        if crate::lend::lent(&ty).is_some()
-            && matches!(expr.kind, ExprKind::Call { .. } | ExprKind::Try { .. })
-            && !self.with_values.contains(&(expr.span.start, expr.span.end))
-        {
-            self.source_outside_with(expr, &ty);
-        }
+        // A source called outside a `with` is said to be once, and what it lends is taken to be
+        // what's there, so `conn.write(...)` after `conn = net.connect(...)?` says nothing more.
+        let ty = match crate::lend::lent(&ty) {
+            Some(lent)
+                if matches!(expr.kind, ExprKind::Call { .. } | ExprKind::Try { .. })
+                    && !self.with_values.contains(&(expr.span.start, expr.span.end)) =>
+            {
+                let lent = lent.clone();
+                self.source_outside_with(expr, &ty);
+                lent
+            }
+            _ => ty,
+        };
         self.record(expr.span, &ty);
         ty
     }
@@ -210,13 +217,27 @@ impl FnCx<'_> {
         }
         let mut kinds: Vec<String> = Vec::new();
         for ty in types {
-            let kind = a(&self.checker.settled(ty));
+            // A function is said as its type, `(int) -> int`, so two that don't mix read apart.
+            let ty = match self.checker.settled(ty) {
+                Type::Function(key) => {
+                    self.checker.signature(&key).map_or(Type::Function(key), |signature| {
+                        let params = signature.params.iter().map(|param| param.ty.clone()).collect();
+                        Type::Arrow(params, Box::new(signature.returns))
+                    })
+                }
+                other => other,
+            };
+            let kind = a(&ty);
             if !kinds.contains(&kind) {
                 kinds.push(kind);
             }
         }
+        let functions =
+            types.iter().all(|ty| matches!(self.checker.settled(ty), Type::Function(_) | Type::Arrow(..)));
         let help = if kinds.iter().all(|kind| kind == "an int" || kind == "a float") {
             "ints and floats don't mix: write whole floats with a decimal point, like `10.0`, or convert with float(...)"
+        } else if functions {
+            "functions held together take and give back the same, with no type parameters or `ref` parameter: wrap one that doesn't in an arrow that does, and calls it"
         } else {
             "a value has one type: convert one side, as `str(count)` or `int.parse(text)?`, or make an enum with a case for each"
         };
@@ -359,9 +380,22 @@ impl FnCx<'_> {
             // the function that made it, and counts its failure, may loop over it: not one around
             // it, from a name that is one or that holds one in a list, a tuple or a struct.
             let settled = self.checker.settled(&ty);
+            // What a launch with no inbox names holds nothing; a problem here says why.
+            if settled == Type::Unit && self.lending_nothing.iter().any(|held| held == name) {
+                self.reads_of_nothing.push((name.to_owned(), span));
+            }
             let maybe = !settled.is_known() || !settled.held_generator_failures().is_empty();
             if maybe && self.came_from_around(name) {
                 self.no_failing_generator_here(name, &ty, span, false);
+            }
+            // A name declared optional that a check has shown holds nothing is still the optional:
+            // given where a `T??` goes, or to a type parameter worked out from it, it's the `T?` it
+            // was declared, with the `None` inside, not the word `None` (#2830).
+            if settled == Type::None
+                && let Some(declared) = self.declared_type(name)
+                && matches!(self.checker.settled(&declared), Type::Optional(_))
+            {
+                return declared;
             }
             return ty;
         }
@@ -622,6 +656,21 @@ impl FnCx<'_> {
         Type::Bool
     }
 
+    /// `==` or `!=`, which never compares a `shared` value.
+    fn equal_sides(
+        &mut self,
+        op: BinOp,
+        (left, right): (&Type, &Type),
+        (span, spans): (Span, (Span, Span)),
+    ) -> Type {
+        if self.compares_shared(op, (left, right), spans)
+            || self.compares_capability(op, (left, right), spans)
+        {
+            return Type::Bool;
+        }
+        self.equality(left, right, op, (span, spans.1))
+    }
+
     pub(crate) fn binary(
         &mut self,
         op: BinOp,
@@ -637,10 +686,7 @@ impl FnCx<'_> {
         }
         let (left, right) = (left.without_literal(), right.without_literal());
         match op {
-            BinOp::Eq | BinOp::NotEq => {
-                self.compared_in_lock((&left, &right), spans);
-                return self.equality(&left, &right, op, (span, spans.1));
-            }
+            BinOp::Eq | BinOp::NotEq => return self.equal_sides(op, (&left, &right), (span, spans)),
             BinOp::In | BinOp::NotIn => {
                 self.contains(&left, &right, span);
                 return Type::Bool;
@@ -835,6 +881,14 @@ impl FnCx<'_> {
                 return;
             }
         };
+        if crate::shared::is_capability_type(&self.checker.settled(&held).without_none()) {
+            self.error(crate::messages::capability_compared("`in`", span));
+            return;
+        }
+        if self.checker.shows_shared(&self.checker.settled(&held), &mut Vec::new()) {
+            self.error(crate::messages::shared_compared("`in`", span));
+            return;
+        }
         if !self.checker.fits(&held, item) {
             let message = format!("can't look for {} in {}", a(item), a(collection));
             let fix = format!("look for {} instead, converting it first, as `str(x)`", a(&held));
@@ -896,7 +950,7 @@ impl FnCx<'_> {
         false
     }
 
-    fn unary(&mut self, op: UnaryOp, inner: &Expr, span: Span) -> Type {
+    pub(crate) fn unary(&mut self, op: UnaryOp, inner: &Expr, span: Span) -> Type {
         let ty = self.expr(inner);
         match (op, &ty) {
             (_, Type::Unknown)

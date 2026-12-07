@@ -1,0 +1,38 @@
+# A task at its block's end and one in a `parallel` call, both waiting on what the launcher sends
+# once it's heard: the launcher gets `None`, sends, and the block ends in `Crashed`.
+from std.concurrent import Channel, Closed, Crashed, Sender, channel
+
+# Crashes before it answers.
+def answers(out: Sender[int]) fails Closed:
+    short = [1, 2]
+    out.send(short[5])?
+
+def taken(jobs: Channel[int]) -> int:
+    return jobs.receive() else -1
+
+# Waits at its own block's end for a task that waits on what the launcher sends once it's heard.
+def ends_later(jobs: Channel[int]) fails Crashed:
+    with launch(() => taken(jobs))? as inner:
+        pass
+
+# Waits in a `parallel` call whose ranges wait on what the launcher sends once it's heard.
+def spread(jobs: Channel[int]):
+    _ = [taken(jobs) for _ in parallel(range(2))]
+
+def waited(stdout: Stdout) fails Closed | Crashed:
+    with channel[int](size=1) as answer, channel[int](size=4) as jobs:
+        with launch(
+            () => answers(answer.sender())?,
+        )? as broken, launch(
+            () => ends_later(jobs)?,
+        )? as nested, launch(
+            () => spread(jobs),
+        )? as ranges:
+            heard = answer.receive()
+            stdout.print("heard", heard is not None)
+            for n in range(3):
+                jobs.send(n)?
+
+def main(stdout: Stdout):
+    waited(stdout) except why:
+        stdout.print(f"then {why}")

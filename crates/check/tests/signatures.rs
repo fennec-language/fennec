@@ -240,6 +240,30 @@ fn written_types_have_to_mean_something() {
     );
 }
 
+/// An integer wider than 64 bits isn't a type to declare, as a misspelled struct would be: `int`
+/// is the widest there is, so the help says to write it, as it does for `usize`.
+#[test]
+fn an_integer_wider_than_int_says_to_write_int() {
+    let program = "
+        def main():
+            x: i128 = 1
+            y: u128 = 2
+            z: usize = 3
+    ";
+    assert_eq!(
+        problems(program),
+        ["`i128` isn't a type @ i128", "`u128` isn't a type @ u128", "`usize` isn't a type @ usize"]
+    );
+    assert_eq!(
+        helps(program),
+        [
+            "write `int`, which is 64 bits, the widest integer there is",
+            "write `int`, which is 64 bits, the widest integer there is",
+            "write `int`",
+        ]
+    );
+}
+
 #[test]
 fn field_types_come_from_their_types_or_defaults() {
     let program = "
@@ -326,9 +350,14 @@ fn written_return_types_are_checked() {
             for i in [n]:
                 yield 'x'
     ";
+    // A function that yields gives back an `Iterator`, which `-> int` doesn't say.
     assert_eq!(
         problems(program),
-        ["`a` returns a str, but this is an int @ n", "this might be None @ [1].index(n)",]
+        [
+            "`a` returns a str, but this is an int @ n",
+            "this might be None @ [1].index(n)",
+            "`e` yields, so it gives back an `Iterator[str]`, not an int @ yield \"x\"",
+        ]
     );
     assert_eq!(helps("def a(n: int) -> str:\n    return n\n"), ["return a str, or change the return type"]);
 }
@@ -440,5 +469,11 @@ fn only_the_value_a_function_ends_with_is_checked_against_its_return_type() {
             x = risky(n)?
             return risky(x)?
     ";
-    assert_eq!(problems(program), ["this can fail, but `c` doesn't say it `fails` @ risky(n)"]);
+    assert_eq!(
+        problems(program),
+        [
+            "`b` yields, so it gives back an `Iterator[int]`, not a str @ yield n",
+            "this can fail, but `c` doesn't say it `fails` @ risky(n)",
+        ]
+    );
 }

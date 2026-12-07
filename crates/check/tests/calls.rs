@@ -148,6 +148,40 @@ fn enum_cases_are_built_by_name() {
     );
 }
 
+/// A case written with no enum is never offered as a case of a std module's own enum, which the
+/// program can't name: `fail .Now` in a `main` was offered `.Row`, as `PgMessage.Row`, of
+/// `std.postgres`'s inside (fennec#2821). An enum of the program's own still is.
+#[test]
+fn a_case_no_enum_has_is_never_offered_one_of_std_s_own() {
+    let help = helps("def main() -> int:\n    x = .Now\n    return 0\n");
+    assert!(help.iter().all(|said| !said.contains("PgMessage")), "{help:?}");
+    let help =
+        helps("enum Weather:\n    Snow\n    Rain\n\ndef main() -> int:\n    x = .Rian\n    return 0\n");
+    assert_eq!(help, ["did you mean `.Rain`, as `Weather.Rain`?"]);
+}
+
+/// A case written with no enum is only ever one of the enums the program can name: `.Failed`
+/// where an `int` goes was said to be `Outcome.Failed` or `PgMessage.Failed`, of `std.postgres`'s
+/// inside, which left what was wrong unsaid.
+#[test]
+fn a_case_written_with_no_enum_is_never_one_of_std_s_own() {
+    let program = "enum Outcome:\n    Failed(reason: str)\n    Done\n\ndef main(stdout: Stdout):\n    \
+                   n = int.parse('x') except InvalidValue(): .Failed(reason='bad')\n    stdout.print(n)\n";
+    assert_eq!(
+        problems(program),
+        [
+            "the call and this `except` give an int and an Outcome @ int.parse(\"x\") except InvalidValue(): .Failed(reason=\"bad\")\n"
+        ]
+    );
+}
+
+/// Python's `splitlines` is spelled too far from `lines` to be offered as one like it, so it's
+/// pointed at it by name.
+#[test]
+fn python_s_splitlines_is_pointed_at_lines() {
+    assert_eq!(helps("def main(stdout: Stdout):\n    stdout.print('a b'.splitlines())\n"), ["use `lines()`"]);
+}
+
 #[test]
 fn named_constructors_and_methods_exist() {
     let program = "
@@ -244,20 +278,19 @@ fn builtin_values_have_their_methods() {
 }
 
 /// A call given too many or too few arguments says how many its function takes and how it's
-/// written, at the first argument too many: Python's `strip(".,")` meets a `strip()` that takes
-/// none (the first-hour trial).
+/// written, at the first argument too many: an `upper(".,")` meets an `upper()` that takes none.
 #[test]
 fn a_call_given_the_wrong_number_of_arguments_shows_how_its_written() {
     let program =
-        "def main(stdout: Stdout):\n    stdout.print(\" a.b \".strip(\".,\"), \"a b\".replace(\"a\"))\n";
+        "def main(stdout: Stdout):\n    stdout.print(\" a.b \".upper(\".,\"), \"a b\".replace(\"a\"))\n";
     assert_eq!(
         problems(program),
         [
-            "`strip` takes no arguments, but this gives it 1 @ \".,\"",
+            "`upper` takes no arguments, but this gives it 1 @ \".,\"",
             "`replace` takes 2 arguments, but this gives it 1 @ \"a b\".replace(\"a\")",
         ]
     );
-    assert_eq!(helps(program), ["it's written `str.strip()`", "it's written `str.replace(str, str)`"]);
+    assert_eq!(helps(program), ["it's written `str.upper()`", "it's written `str.replace(str, str)`"]);
 }
 
 /// A method a built-in type doesn't have names the one spelled most like it, or what to write
@@ -303,7 +336,7 @@ fn builtin_methods_take_the_right_arguments() {
 fn builtins_take_the_right_arguments() {
     let program = "
         _ = [1].len(2)
-        _ = sorted([1], key=n => n, reverse=True)
+        _ = sorted([1], key=n => n, reverse=1)
         _ = sum([1], key=n => n)
         _ = range(1, 2, 3, 4)
         _ = range('a')
@@ -317,13 +350,32 @@ fn builtins_take_the_right_arguments() {
         in_main(program),
         [
             "`len` takes no arguments, but this gives it 1 @ 2",
-            "`sorted` has no parameter called `reverse` @ True",
+            "`reverse` should be a bool, but this is an int @ 1",
             "`sum` doesn't take `key` @ sum([1], key=n => n)",
             "`range` takes 1 to 3 arguments, but this gives it 4 @ 4",
             "`range` takes one to three ints @ range('a')".replace('\'', "\"").as_str(),
             "an int has no method `len` @ len(5)",
             "`zip` takes 2 arguments, but this gives it 1 @ zip([1])",
             "`any` needs bools, but got an int @ any([1])",
+        ]
+    );
+}
+
+/// Python's `enumerate(items, start=1)` is told to count from 1 with `at + 1`, and Python's and
+/// Rust's names for `str`'s letter checks are told Fennec's (the first-hour newcomer pass).
+#[test]
+fn pythons_and_rusts_spellings_are_told_fennecs() {
+    let program = "def main(stdout: Stdout):\n    for at, word in enumerate(['a'], start=1):\n        stdout.print(at, word)\n    word = 'Ab1'\n    stdout.print(word.is_alphanumeric(), word.is_alpha(), word.is_whitespace(), word.is_uppercase(), word.is_lowercase(), word.isnumeric())\n";
+    assert_eq!(
+        helps(program),
+        [
+            "take `start=` off: `enumerate` counts from 0, so write `at + 1` where you'd count from 1",
+            "use `isalnum()`",
+            "use `isalpha()`",
+            "use `isspace()`",
+            "use `isupper()`",
+            "use `islower()`",
+            "use `isdigit()`, which takes the digits 0 to 9",
         ]
     );
 }
@@ -421,6 +473,62 @@ fn a_named_function_goes_where_its_function_type_is_written() {
         [
             "`f` should be a (int) -> int, but this is a function @ add",
             "`touch` should be a (int) -> nothing, but this is a function @ bump",
+        ]
+    );
+}
+
+/// What a call that gives back nothing gives, `?` after one that fails included, isn't printed or
+/// kept in a name, and a function with type parameters or a `ref` parameter isn't held as a
+/// value: native code has nothing to hold for either. Each is said once, where it's kept, and
+/// called on a line of its own, or by its name, each is fine, as is `_ =`.
+#[test]
+fn what_has_no_value_to_hold_isnt_kept_or_shown() {
+    let program = "
+        error Oops:
+            Bad
+
+        def greet(stdout: Stdout):
+            stdout.print('hi')
+
+        def risky(flag: bool) fails Oops:
+            if flag:
+                fail .Bad
+
+        def same[T](value: T) -> T:
+            return value
+
+        def bump(ref total: int):
+            total += 1
+
+        def doubled(number: int) -> int:
+            return number * 2
+
+        def main(stdout: Stdout) fails Oops:
+            stdout.print(greet(stdout))
+            kept = greet(stdout)
+            stdout.print(kept)
+            stdout.print(risky(False)?)
+            done = risky(False)?
+            step = same
+            pushed = bump
+            greet(stdout)
+            risky(False)?
+            _ = greet(stdout)
+            mut total = same(1)
+            bump(ref total)
+            twice = doubled
+            stdout.print(f'{twice(total)}')
+            _ = (step, pushed, done)
+    ";
+    assert_eq!(
+        problems(program),
+        [
+            "printing this would show nothing: what it calls gives back nothing @ greet(stdout)",
+            "`kept` would hold nothing: what it calls gives back nothing @ greet(stdout)",
+            "printing this would show nothing: what it calls gives back nothing @ risky(False)?",
+            "`done` would hold nothing: what it calls gives back nothing @ risky(False)?",
+            "`same` has type parameters, so it can't be held as a value @ same",
+            "`bump` takes `ref total`, so it can't be held as a value @ bump",
         ]
     );
 }

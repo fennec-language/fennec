@@ -206,7 +206,7 @@ impl Parser {
     }
 
     /// `continue`, `break`, `return` or `fail` after `else`, as a `match` with one case that leaves, which
-    /// every engine and analysis already follows out of the expression.
+    /// lowering and every analysis already follow out of the expression.
     fn leaving(&mut self) -> Result<Expr, Diagnostic> {
         let start = self.span();
         let word = self.peek().clone();
@@ -260,8 +260,26 @@ impl Parser {
             _ => return Ok(None),
         };
         let body = self.expr()?;
+        if let Tok::P(punct) = self.peek()
+            && changes_a_name(*punct)
+        {
+            return Err(self.arrow_changes_a_name(&body, *punct));
+        }
         let span = start.to(body.span);
         Ok(Some(Expr { kind: ExprKind::Lambda { params, body: Box::new(body) }, span }))
+    }
+
+    /// `() => count += 1`: an arrow's body is one value, so a `=` or `+=` after it isn't part of
+    /// it. Said as what it is, where it was "expected `)`, found `+=`".
+    fn arrow_changes_a_name(&self, body: &Expr, punct: Punct) -> Diagnostic {
+        let changed = crate::dotted(body).map_or_else(|| "a name".to_owned(), |name| format!("`{name}`"));
+        Diagnostic::new(
+            format!("an arrow's body is one value, so it can't change {changed} with `{}`", punct.text()),
+            self.span(),
+        )
+        .with_help(
+            "an arrow reads the names around it but doesn't change them: change it outside the arrow, or write a `def` for a body of statements",
+        )
     }
 
     /// Looks ahead for `(a, b) =>`, returning the names and how many tokens they take. A
@@ -847,7 +865,7 @@ pub(super) fn interpolated(source: &str, offset: u32, what: &str, depth: usize) 
 }
 
 /// What a default that leaves parses to: a `match` with one case, holding the statements that
-/// leave, which every engine and analysis already follows out of the expression.
+/// leave, which lowering and every analysis already follow out of the expression.
 pub(super) fn leaving_match(start: Span, body: Vec<Stmt>, span: Span) -> Expr {
     let arm = MatchArm { pattern: Pattern::Wildcard, guard: None, body, span };
     // Expressions are told apart by span, and nothing's written here, so it's empty.
@@ -875,4 +893,24 @@ fn tuple_item_by_dot(object: &Expr, at: i64, written: Span) -> Diagnostic {
     Diagnostic::new(format!("a tuple's items are read with brackets, not `.{at}`"), written)
         .with_help(format!("write `{read}`, or unpack it into a name for each item"))
         .with_hint(format!("write `[{at}]`"), written, format!("[{at}]"))
+}
+
+/// Whether `punct` gives a name a value, as `=` and `+=` do.
+fn changes_a_name(punct: Punct) -> bool {
+    matches!(
+        punct,
+        Punct::Assign
+            | Punct::PlusEq
+            | Punct::MinusEq
+            | Punct::StarEq
+            | Punct::SlashEq
+            | Punct::AmpEq
+            | Punct::PipeEq
+            | Punct::CaretEq
+            | Punct::ShiftLeftEq
+            | Punct::ShiftRightEq
+            | Punct::SlashSlashEq
+            | Punct::PercentEq
+            | Punct::StarStarEq
+    )
 }

@@ -6,6 +6,7 @@ use fennec_layout::ListItem;
 use fennec_rt::embed::checks::{NOT_AN_INT, ZERO_STEP};
 use fennec_syntax::{BinOp, Span};
 
+use crate::builtins::Ordered;
 use crate::emit::{Emit, HEADER_ACCESS, ITEM_ACCESS, float_text, symbol};
 use crate::kinds::Kind;
 
@@ -121,12 +122,25 @@ impl Emit<'_, '_, '_> {
             ("math.log", [value], [Some(Kind::Float | Kind::Int)]) => {
                 dest.and_then(|dest| self.turned(dest, "fennec_log", value))
             }
+            // A bool as a number: `True` is 1 and `False` is 0, as the checker takes them.
+            ("int", [value], [Some(Kind::Bool)]) => dest.and_then(|dest| {
+                let (flag, _) = self.operand(value)?;
+                let word = self.temp();
+                self.line(&format!("{word} = zext i1 {flag} to i64"));
+                self.assign(dest, &word)
+            }),
+            ("float", [value], [Some(Kind::Bool)]) => dest.and_then(|dest| {
+                let (flag, _) = self.operand(value)?;
+                let float = self.temp();
+                self.line(&format!("{float} = uitofp i1 {flag} to double"));
+                self.assign(dest, &float)
+            }),
             ("int", [value], [Some(Kind::Int)]) | ("float", [value], [Some(Kind::Float)]) => {
                 dest.and_then(|dest| self.copy(dest, value))
             }
             // `f32(x)`: the f32 nearest a number.
             ("f32", [value], [Some(Kind::Int | Kind::Float | Kind::U64 | Kind::F32)]) => {
-                dest.and_then(|dest| self.nearest_f32(dest, value))
+                dest.and_then(|dest| self.nearest_f32(dest, value, span))
             }
             ("float", [value], [Some(Kind::F32)]) | ("u64", [value], [Some(Kind::U64)]) => {
                 dest.and_then(|dest| self.copy(dest, value))
@@ -148,16 +162,24 @@ impl Emit<'_, '_, '_> {
                 dest.and_then(|dest| self.sized_from(dest, sized, value, &from, span))
             }
             ("max" | "min", [list], [Some(Kind::List(_))]) => {
-                dest.and_then(|dest| self.extreme_of_list(dest, name, list, None, span))
+                dest.and_then(|dest| self.extreme_of_list(dest, name, list, None, span)).map_err(|why| {
+                    self.cant_order(why, Ordered::Items(list), &format!("{name}(items, key=(item) => ...)"))
+                })
             }
-            ("max.key", [list, key], [Some(Kind::List(_)), _]) => {
-                dest.and_then(|dest| self.extreme_of_list(dest, "max", list, Some(key), span))
-            }
-            ("min.key", [list, key], [Some(Kind::List(_)), _]) => {
-                dest.and_then(|dest| self.extreme_of_list(dest, "min", list, Some(key), span))
-            }
-            ("max" | "min", [_, _, ..], _) => {
-                dest.and_then(|dest| self.extreme_of_values(dest, name, args, span))
+            ("max.key", [list, key], [Some(Kind::List(_)), _]) => dest
+                .and_then(|dest| self.extreme_of_list(dest, "max", list, Some(key), span))
+                .map_err(|why| self.cant_order(why, Ordered::Keys(key), "max(items, key=(item) => ...)")),
+            ("min.key", [list, key], [Some(Kind::List(_)), _]) => dest
+                .and_then(|dest| self.extreme_of_list(dest, "min", list, Some(key), span))
+                .map_err(|why| self.cant_order(why, Ordered::Keys(key), "min(items, key=(item) => ...)")),
+            ("max" | "min", [first, _, ..], _) => {
+                dest.and_then(|dest| self.extreme_of_values(dest, name, args, span)).map_err(|why| {
+                    self.cant_order(
+                        why,
+                        Ordered::Values(first),
+                        &format!("{name}([first, second], key=(item) => ...)"),
+                    )
+                })
             }
             ("list.contains", [list, item], [Some(Kind::List(_)), _]) => {
                 dest.and_then(|dest| self.list_contains(dest, list, item))
@@ -219,8 +241,14 @@ impl Emit<'_, '_, '_> {
                 Ok(())
             }
             ("set.discard", [Operand::Local(set), key], _) => self.set_discard(*set, key),
-            ("list.sort", [Operand::Local(list)], _) => self.sort_in_place(*list),
-            ("list.sort.key", [Operand::Local(list), key], _) => self.sort_by_in_place(*list, key, span),
+            ("list.sort", [list_given @ Operand::Local(list)], _) => {
+                self.sort_in_place(*list).map_err(|why| {
+                    self.cant_order(why, Ordered::Items(list_given), "items.sort(key=(item) => ...)")
+                })
+            }
+            ("list.sort.key", [Operand::Local(list), key], _) => self
+                .sort_by_in_place(*list, key, span)
+                .map_err(|why| self.cant_order(why, Ordered::Keys(key), "items.sort(key=(item) => ...)")),
             ("list.clear", [Operand::Local(list)], _) => {
                 let owned = self.unshared(*list);
                 // A list whose items hold no blocks is cleared by its length alone, as the runtime
@@ -322,7 +350,7 @@ impl Emit<'_, '_, '_> {
     }
 
     /// `f32(x)`: the nearest `f32`, held as the `float` it is exactly.
-    fn nearest_f32(&mut self, dest: LocalId, value: &Operand) -> Result<(), String> {
+    fn nearest_f32(&mut self, dest: LocalId, value: &Operand, span: Span) -> Result<(), String> {
         let (number, kind) = self.operand(value)?;
         // An int rounds straight to an `f32`: through a `float` it could round twice.
         let to = match kind {
@@ -330,6 +358,11 @@ impl Emit<'_, '_, '_> {
             Kind::U64 => "uitofp i64",
             _ => {
                 let nearest = self.rounded_to_f32(&number);
+                // A float written out that fits, as `f32(9.8)`, has nothing to check.
+                let fits = matches!(value, Operand::Float(x) if !fennec_check::past_f32(*x));
+                if kind == Kind::Float && !fits {
+                    self.stop_past_f32((&number, &nearest), value, span)?;
+                }
                 return self.assign(dest, &nearest);
             }
         };
@@ -337,6 +370,33 @@ impl Emit<'_, '_, '_> {
         self.line(&format!("{narrow} = {to} {number} to float"));
         self.line(&format!("{nearest} = fpext float {narrow} to double"));
         self.assign(dest, &nearest)
+    }
+
+    /// Stops the program when a finite float rounds to an `f32` that's infinite, past an `f32`'s
+    /// largest: a conversion that doesn't fit, as `u8(300)` is. Rounding to the nearest is silent,
+    /// and NaN and infinity convert as themselves.
+    fn stop_past_f32(
+        &mut self,
+        (number, nearest): (&str, &str),
+        value: &Operand,
+        span: Span,
+    ) -> Result<(), String> {
+        self.declare("declare double @llvm.fabs.f64(double)");
+        let infinity = float_text(f64::INFINITY);
+        let (given, rounded) = (self.temp(), self.temp());
+        self.line(&format!("{given} = call double @llvm.fabs.f64(double {number})"));
+        self.line(&format!("{rounded} = call double @llvm.fabs.f64(double {nearest})"));
+        let (finite, endless, bad) = (self.temp(), self.temp(), self.temp());
+        self.line(&format!("{finite} = fcmp one double {given}, {infinity}"));
+        self.line(&format!("{endless} = fcmp oeq double {rounded}, {infinity}"));
+        self.line(&format!("{bad} = and i1 {finite}, {endless}"));
+        let (stops, fits) = (self.label("too_big"), self.label("fits"));
+        self.line(&format!("br i1 {bad}, label %{stops}, label %{fits}, !prof !0"));
+        self.start_block(&stops);
+        self.failed_with(fennec_check::F32_DOESNT_FIT, value, span)?;
+        self.line(&format!("br label %{fits}"));
+        self.start_block(&fits);
+        Ok(())
     }
 
     /// `int(text)`, `float(text)` or `f32(text)`: `Ok` with the number, or `Err` with an
@@ -348,7 +408,7 @@ impl Emit<'_, '_, '_> {
         let (err_case, err_fields) = self.case_of(&kind, "Err")?;
         let (_, ok_offset, _) = ok_fields.first().cloned().ok_or("an `Ok` holding nothing")?;
         let (_, err_offset, err_kind) = err_fields.first().cloned().ok_or("an `Err` holding nothing")?;
-        let err_kind = err_kind.ok_or("an error this backend doesn't take yet")?;
+        let err_kind = err_kind.ok_or("an error the compiler can't build yet")?;
         let (value, _) = self.operand(text)?;
         let boxed = if let Kind::Boxed(id) = kind { Some(self.new_block(id)?) } else { None };
         let base = if let Some(boxed) = &boxed {
@@ -553,9 +613,9 @@ impl Emit<'_, '_, '_> {
         let (ok_case, ok_fields) = self.case_of(&kind, "Ok")?;
         let (err_case, err_fields) = self.case_of(&kind, "Err")?;
         let (_, ok_offset, ok_kind) = ok_fields.first().cloned().ok_or("an `Ok` holding nothing")?;
-        let ok_kind = ok_kind.ok_or("a value this backend doesn't take yet")?;
+        let ok_kind = ok_kind.ok_or("a value the compiler can't build yet")?;
         let (_, err_offset, err_kind) = err_fields.first().cloned().ok_or("an `Err` holding nothing")?;
-        let err_kind = err_kind.ok_or("an error this backend doesn't take yet")?;
+        let err_kind = err_kind.ok_or("an error the compiler can't build yet")?;
         let boxed = if let Kind::Boxed(id) = kind { Some(self.new_block(id)?) } else { None };
         let base = if let Some(boxed) = &boxed {
             self.offset(boxed, crate::lists::FIELDS_OFFSET)
@@ -615,7 +675,7 @@ impl Emit<'_, '_, '_> {
         start: Option<&Operand>,
     ) -> Result<(), String> {
         let (Kind::Struct(whole) | Kind::Boxed(whole)) = *kind else {
-            return Err(format!("it slices a {kind:?}, which this backend doesn't take yet"));
+            return Err(format!("it slices a {kind}, which the compiler can't build yet"));
         };
         let wanted = self.kind_of(dest)?.clone();
         let (Kind::Struct(part) | Kind::Boxed(part)) = wanted else {
@@ -837,7 +897,7 @@ impl Emit<'_, '_, '_> {
         for other in others {
             let (value, other_kind) = given(self, other)?;
             if other_kind != kind {
-                return Err(format!("it calls `{name}` on a {kind:?} and a {other_kind:?}"));
+                return Err(format!("it calls `{name}` on a {kind} and a {other_kind}"));
             }
             let better = self.better(name, &kind, (&value, &best), span)?;
             let picked = self.temp();
@@ -922,17 +982,22 @@ impl Emit<'_, '_, '_> {
                         return self.tuple_before(*id, pair, span);
                     }
                     return Err(format!(
-                        "it calls `{name}` on `{}` values, which this backend doesn't take yet",
+                        "it calls `{name}` on `{}` values, which the compiler can't build yet",
                         self.layout_of(*id)?.name
                     ));
                 }
                 if matches!(kind, Kind::Boxed(_)) {
-                    self.compare_boxed(op, *id, (score, best))
+                    self.compare_boxed(op, *id, (score, best), span)
                 } else {
-                    self.compare_structs(op, *id, (score, best))
+                    self.compare_structs(op, *id, (score, best), span)
                 }
             }
-            other => Err(format!("it calls `{name}` on a {other:?}, which this backend doesn't take yet")),
+            // Lists order as `<` orders them: by their first items that differ, then their
+            // lengths, a list of lists the same way all the way down.
+            Kind::List(item) => self.lists_in_order(op, *item, (score, best), span),
+            // Bytes order as `<` orders them.
+            Kind::Bytes => self.bytes_binary(op, (score, best)),
+            other => Err(format!("it calls `{name}` on a {other}, which the compiler can't build yet")),
         }
     }
 
@@ -957,11 +1022,20 @@ impl Emit<'_, '_, '_> {
         let layouts = self.module.layouts;
         let Some(layout) = layouts.get(id) else { return false };
         layout.name.starts_with('(')
-            && layout.fields.iter().all(|field| match Kind::from_ty(layouts, field.ty) {
-                Some(Kind::Int | Kind::Float | Kind::Bool | Kind::Str) => true,
-                Some(Kind::Struct(inner) | Kind::Boxed(inner)) => self.orders_by_fields(inner),
-                _ => false,
+            && layout.fields.iter().all(|field| {
+                Kind::from_ty(layouts, field.ty).is_some_and(|kind| self.item_orders_by_fields(&kind))
             })
+    }
+
+    /// Whether a tuple's item orders with no type's own `<` in it: a number, a bool or a text, a
+    /// tuple that does, or a list of any of those, which orders by its items, then its length.
+    fn item_orders_by_fields(&self, kind: &Kind) -> bool {
+        match kind {
+            Kind::Int | Kind::Float | Kind::Bool | Kind::Str => true,
+            Kind::Struct(inner) | Kind::Boxed(inner) => self.orders_by_fields(*inner),
+            Kind::List(item) => self.item_kind(*item).is_ok_and(|held| self.item_orders_by_fields(&held)),
+            _ => false,
+        }
     }
 
     /// Whether a tuple orders item by item with a type's own `<` somewhere in it: each item is a
@@ -1066,6 +1140,26 @@ impl Emit<'_, '_, '_> {
         (a, b): (&str, &str),
         span: Span,
     ) -> Result<String, String> {
+        let length_order = self.list_order(item, (a, b), span)?;
+        let cc = match op {
+            BinOp::Lt => "slt",
+            BinOp::LtEq => "sle",
+            BinOp::Gt => "sgt",
+            _ => "sge",
+        };
+        let result = self.temp();
+        self.line(&format!("{result} = icmp {cc} i64 {length_order}, 0"));
+        Ok(result)
+    }
+
+    /// How two lists order, as an int: below zero if the first comes first, above if the second
+    /// does, and zero if they're equal. The first items that differ decide, or else the lengths.
+    pub(crate) fn list_order(
+        &mut self,
+        item: ListItem,
+        (a, b): (&str, &str),
+        span: Span,
+    ) -> Result<String, String> {
         let held = self.item_kind(item)?;
         let (a_length, b_length) = (self.list_length(a), self.list_length(b));
         let (shorter, both) = (self.temp(), self.temp());
@@ -1090,20 +1184,12 @@ impl Emit<'_, '_, '_> {
         self.line(&format!("br label %{next}"));
         self.start_block(&next);
         self.loop_end(&end);
-        let (so_far, by_length, equal, length_order, result) =
-            (self.temp(), self.temp(), self.temp(), self.temp(), self.temp());
+        let (so_far, by_length, equal, length_order) = (self.temp(), self.temp(), self.temp(), self.temp());
         self.line(&format!("{so_far} = load i64, ptr {ordering}"));
         self.line(&format!("{by_length} = sub i64 {a_length}, {b_length}"));
         self.line(&format!("{equal} = icmp eq i64 {so_far}, 0"));
         self.line(&format!("{length_order} = select i1 {equal}, i64 {by_length}, i64 {so_far}"));
-        let cc = match op {
-            BinOp::Lt => "slt",
-            BinOp::LtEq => "sle",
-            BinOp::Gt => "sgt",
-            _ => "sge",
-        };
-        self.line(&format!("{result} = icmp {cc} i64 {length_order}, 0"));
-        Ok(result)
+        Ok(length_order)
     }
 
     /// `item in list`, by the runtime, which compares as `==` does.

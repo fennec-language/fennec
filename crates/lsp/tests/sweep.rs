@@ -151,6 +151,24 @@ impl Editor {
         answer.get("result").filter(|result| **result != Json::Null).cloned()
     }
 
+    /// A request's result, or why it was refused.
+    fn answer(&mut self, method: &str, params: Json) -> Result<Json, String> {
+        self.requests += 1;
+        let message = Json::object([
+            ("jsonrpc", Json::string("2.0")),
+            ("id", Json::number(self.requests)),
+            ("method", Json::string(method)),
+            ("params", params),
+        ]);
+        let id = Json::number(self.requests);
+        let answers = self.session.handle(&message);
+        let answer = answers.into_iter().find(|answer| answer.get("id") == Some(&id)).ok_or("no answer")?;
+        match answer.get("result") {
+            Some(result) if *result != Json::Null => Ok(result.clone()),
+            _ => Err(answer.at(&["error", "message"]).and_then(Json::as_str).unwrap_or("nothing").to_owned()),
+        }
+    }
+
     /// Opens the file, giving back the errors published for it.
     fn open(path: &Path, text: &str) -> (Editor, Vec<String>) {
         let mut editor = Editor { session: Session::new(), requests: 0, uri: uri_of(path) };
@@ -251,10 +269,10 @@ fn seen(path: &Path, root: &Path, hovers: bool) -> std::io::Result<Seen> {
     Ok(seen)
 }
 
-/// Every file seen, on every core.
-fn all_seen(hovers: bool) -> std::io::Result<Vec<(PathBuf, Seen)>> {
+/// Every `step`th file seen, on every core: 1 for every file.
+fn all_seen(hovers: bool, step: usize) -> std::io::Result<Vec<(PathBuf, Seen)>> {
     let root = repo()?;
-    let files = programs()?;
+    let files: Vec<PathBuf> = programs()?.into_iter().step_by(step).collect();
     let threads = std::thread::available_parallelism().map_or(4, std::num::NonZero::get);
     let next = std::sync::atomic::AtomicUsize::new(0);
     let results = std::sync::Mutex::new(Vec::new());
@@ -276,6 +294,191 @@ fn all_seen(hovers: bool) -> std::io::Result<Vec<(PathBuf, Seen)>> {
     results.into_iter().map(|(path, found)| found.map(|found| (path, found))).collect()
 }
 
+/// Each symbol of a file's outline, and its members, by name and where its name starts.
+fn outlined(symbols: &Json, found: &mut Vec<(String, usize, usize)>) {
+    for symbol in symbols.as_array().unwrap_or(&[]) {
+        let name = symbol.get("name").and_then(Json::as_str).unwrap_or("").to_owned();
+        let line = symbol.at(&["selectionRange", "start", "line"]).and_then(Json::as_usize);
+        let column = symbol.at(&["selectionRange", "start", "character"]).and_then(Json::as_usize);
+        if let (Some(line), Some(column)) = (line, column) {
+            found.push((name, line, column));
+        }
+        if let Some(children) = symbol.get("children") {
+            outlined(children, found);
+        }
+    }
+}
+
+/// `text` with a rename's edits made, each a range and its new text, by line and column.
+fn renamed(text: &str, edits: &[Json]) -> String {
+    let starts: Vec<usize> =
+        std::iter::once(0).chain(text.match_indices('\n').map(|(at, _)| at + 1)).collect();
+    let offset = |position: &Json| -> Option<usize> {
+        let line = position.get("line")?.as_usize()?;
+        let column = position.get("character")?.as_usize()?;
+        let start = *starts.get(line)?;
+        let utf16: Vec<u16> = text.get(start..)?.encode_utf16().take(column).collect();
+        Some(start + String::from_utf16_lossy(&utf16).len())
+    };
+    let mut places: Vec<(usize, usize, String)> = edits
+        .iter()
+        .filter_map(|edit| {
+            let range = edit.get("range")?;
+            let text = edit.get("newText")?.as_str()?.to_owned();
+            Some((offset(range.get("start")?)?, offset(range.get("end")?)?, text))
+        })
+        .collect();
+    places.sort_by_key(|(start, ..)| std::cmp::Reverse(*start));
+    let mut changed = text.to_owned();
+    for (start, end, new) in places {
+        changed.replace_range(start..end, &new);
+    }
+    changed
+}
+
+/// The most renames of `RENAMED`'s names `rename` refuses. Each is refused rather than made,
+/// since the program as renamed wouldn't check: a use the lookup doesn't follow yet, as an error's
+/// name in `fails` or `except`, or a field's in its `where` rule (#3002). It only comes down, as
+/// those uses get targets.
+const RENAMES_REFUSED_AT_MOST: usize = 18;
+
+/// The examples whose every name is renamed: between them, a field with a `where` rule and `copy`,
+/// structs and their methods, an interface and errors in `fails` and `except`, enums and their
+/// cases, a union's `case` bindings, a `match` that leaves, channels, generic methods, and
+/// constants. Each rename checks the whole program twice, as `rename` does and then as the test
+/// does, which on a busy machine is a second or more, so every example's names, about 1,900, take
+/// minutes: the nightly renames those.
+const RENAMED: [&str; 10] = [
+    "where_rules",
+    "structs",
+    "interface_fails",
+    "notes_added",
+    "enums",
+    "unions",
+    "match_all_leave",
+    "channel_waits",
+    "generic_methods",
+    "baked_constants",
+];
+
+/// What renaming each name in one example's outline came to: how many were tried, and those
+/// renamed to a program that doesn't check, and those refused, with why.
+fn renames_in(path: &Path, root: &Path) -> (usize, Vec<String>, Vec<String>) {
+    let text = std::fs::read_to_string(path).unwrap_or_default();
+    let (mut editor, errors) = Editor::open(path, &text);
+    if !errors.is_empty() {
+        return (0, Vec::new(), Vec::new());
+    }
+    let params = Json::object([("textDocument", Json::object([("uri", Json::string(editor.uri.as_str()))]))]);
+    let mut names = Vec::new();
+    outlined(&editor.request("textDocument/documentSymbol", params).unwrap_or(Json::Null), &mut names);
+    // A test's name is text, and an operator method's is no name.
+    names.retain(|(name, ..)| name.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '_'));
+    let shown = path.strip_prefix(root).unwrap_or(path).display().to_string();
+    let (mut broken, mut refused) = (Vec::new(), Vec::new());
+    for (name, line, column) in &names {
+        let mut params = editor.at(*line, *column);
+        if let Json::Object(fields) = &mut params {
+            fields.push(("newName".to_owned(), Json::string(format!("renamed_{name}").as_str())));
+        }
+        let edit = match editor.answer("textDocument/rename", params) {
+            Ok(edit) => edit,
+            Err(why) => {
+                refused.push(format!("{shown} `{name}`: {why}"));
+                continue;
+            }
+        };
+        let edits = edit.at(&["changes", editor.uri.as_str()]).and_then(Json::as_array).unwrap_or(&[]);
+        let changed = renamed(&text, edits);
+        let checks = fennec_syntax::parse(&changed)
+            .is_ok_and(|module| fennec_check::check_typed_refusing(&module).is_ok());
+        if !checks {
+            broken.push(format!("{shown} `{name}`"));
+        }
+    }
+    (names.len(), broken, refused)
+}
+
+/// `each` of `paths`, four at a time: each checks a whole program, and one a core took the lsp
+/// suite past 4 GB beside its other sweeps.
+fn four_at_a_time<T: Send>(paths: &[PathBuf], each: impl Fn(&Path) -> T + Sync) -> Vec<T> {
+    let threads = std::thread::available_parallelism().map_or(4, std::num::NonZero::get).min(4);
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let results = std::sync::Mutex::new(Vec::new());
+    std::thread::scope(|scope| {
+        for _ in 0..threads {
+            scope.spawn(|| {
+                while let Some(path) = paths.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
+                    let found = each(path);
+                    results.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(found);
+                }
+            });
+        }
+    });
+    results.into_inner().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// The `.fen` files in a folder of the repository, sorted.
+fn fen_files(folder: &str) -> std::io::Result<Vec<PathBuf>> {
+    let mut paths = Vec::new();
+    for entry in std::fs::read_dir(repo()?.join(folder))? {
+        let path = entry?.path();
+        if path.extension().is_some_and(|extension| extension == "fen") {
+            paths.push(path);
+        }
+    }
+    paths.sort();
+    Ok(paths)
+}
+
+/// Every name in the outlines of `paths` renamed, as an editor renames it: each rename that's made
+/// gives a program that checks, and at least `least` are tried. Gives how many were tried, and
+/// those refused, each saying why, as `rename` checks the program as renamed first (#3002).
+fn renames_check(root: &Path, paths: &[PathBuf], least: usize) -> (usize, Vec<String>) {
+    let results = four_at_a_time(paths, |path| renames_in(path, root));
+    let tried: usize = results.iter().map(|(tried, ..)| tried).sum();
+    let broken: Vec<&String> = results.iter().flat_map(|(_, broken, _)| broken).collect();
+    assert!(tried >= least, "only {tried} names were tried");
+    assert!(broken.is_empty(), "renames that give a program that doesn't check:\n{broken:#?}");
+    let mut refused: Vec<String> = results.iter().flat_map(|(.., refused)| refused).cloned().collect();
+    refused.sort();
+    (tried, refused)
+}
+
+/// Every name the outlines of `RENAMED`'s examples list, each of their types, members and
+/// functions, renamed as an editor renames it, with `RENAMES_REFUSED_AT_MOST` refused at most.
+#[test]
+fn each_name_in_examples_of_each_kind_renames_to_a_program_that_checks() {
+    let root = repo().unwrap();
+    let paths: Vec<PathBuf> =
+        RENAMED.iter().map(|name| root.join("examples").join(format!("{name}.fen"))).collect();
+    let (tried, refused) = renames_check(&root, &paths, 77);
+    assert!(
+        refused.len() <= RENAMES_REFUSED_AT_MOST,
+        "{} of {tried} renames were refused, more than {RENAMES_REFUSED_AT_MOST}:\n{refused:#?}",
+        refused.len()
+    );
+}
+
+/// Every name in every example's outline renamed, as the gate's sweep renames `RENAMED`'s. The
+/// nightly runs it (`proofs.yml`), since about 1,900 renames, each checking a whole program twice,
+/// take minutes, and a test the gate runs takes less than one. A broken rename fails it. A refused
+/// one is the editor keeping a program whole, and a new example can bring one, so they're printed
+/// rather than held to a ceiling: a line `renames: T tried, R refused`, then each as `refused: `.
+/// `.github/scripts/renames-refused.sh` holds them to the night before's.
+#[test]
+#[ignore = "every example's names, which take minutes: the nightly runs it"]
+fn every_examples_names_rename_to_a_program_that_checks() {
+    let root = repo().unwrap();
+    let (tried, refused) = renames_check(&root, &fen_files("examples").unwrap(), 1500);
+    println!("renames: {tried} tried, {} refused", refused.len());
+    // Each on a line, without where the checkout is, so one night's reads as the next's.
+    let checkout = format!("{}/", root.display());
+    for why in &refused {
+        println!("refused: {}", why.replace(&checkout, "").replace('\n', " "));
+    }
+}
+
 /// Whether `fennec check` refuses a lone file, as it does: the checker, then the calls whose
 /// positional arguments are easy to get backwards. One that only fails when it runs passes.
 fn check_refuses(text: &str) -> bool {
@@ -291,18 +494,11 @@ fn check_refuses(text: &str) -> bool {
 /// The editor says what `fennec check` says (#3002): each error example `fennec check` refuses
 /// publishes its `.err`'s first line as its first error, and each that only fails when it runs
 /// publishes none. Positional arguments easy to get backwards were refused by `fennec check` and
-/// never marked in the editor.
+/// never marked in the editor. Four files at a time: one at a time, the 352 took over a minute.
 #[test]
 fn each_error_example_publishes_what_fennec_check_says() {
-    let folder = repo().unwrap().join("examples/errors");
-    let mut paths: Vec<PathBuf> = std::fs::read_dir(&folder)
-        .unwrap()
-        .map(|entry| entry.unwrap().path())
-        .filter(|path| path.extension().is_some_and(|extension| extension == "fen"))
-        .collect();
-    paths.sort();
-    let (mut refused, mut differ) = (0, Vec::new());
-    for path in &paths {
+    let paths = fen_files("examples/errors").unwrap();
+    let results = four_at_a_time(&paths, |path| {
         let text = std::fs::read_to_string(path).unwrap();
         let expected = std::fs::read_to_string(path.with_extension("err")).unwrap();
         let wanted = expected.lines().next().unwrap_or("").strip_prefix("error: ").unwrap_or("").to_owned();
@@ -310,22 +506,43 @@ fn each_error_example_publishes_what_fennec_check_says() {
         let first = errors.first().and_then(|error| error.lines().next()).map(str::to_owned);
         let name = path.file_name().unwrap().to_string_lossy().into_owned();
         if check_refuses(&text) {
-            refused += 1;
-            if first.as_deref() != Some(wanted.as_str()) {
-                differ.push(format!("{name}: published {first:?}, and `fennec check` says {wanted:?}"));
-            }
-        } else if let Some(first) = first {
-            differ.push(format!("{name}: published {first:?}, and `fennec check` passes it"));
+            let differs = first.as_deref() != Some(wanted.as_str());
+            (
+                true,
+                differs.then(|| format!("{name}: published {first:?}, and `fennec check` says {wanted:?}")),
+            )
+        } else {
+            (false, first.map(|first| format!("{name}: published {first:?}, and `fennec check` passes it")))
         }
-    }
+    });
+    let refused = results.iter().filter(|(refused, _)| *refused).count();
+    let mut differ: Vec<&String> = results.iter().filter_map(|(_, differs)| differs.as_ref()).collect();
+    differ.sort();
     assert!(refused > 100, "only {refused} of {} error examples are refused", paths.len());
     assert!(differ.is_empty(), "what the editor says isn't what `fennec check` says:\n{differ:#?}");
 }
 
+/// Every fourth file of the examples and the self-hosted compiler opens with no error where none
+/// is meant, and each name's definition is the one asked for. The nightly opens every file
+/// (`every_file_opens_clean_and_each_definition_names_what_was_asked`): on a busy machine, all of
+/// them took a minute or more, past what a test the gate runs may take.
 #[test]
+fn every_fourth_file_opens_clean_and_each_definition_names_what_was_asked() {
+    opens_clean(&all_seen(false, 4).unwrap(), 75);
+}
+
+/// Every file of the examples and the self-hosted compiler opens clean, as the gate's test opens
+/// every fourth. The nightly runs it (`proofs.yml`).
+#[test]
+#[ignore = "every file, which takes a minute or more: the nightly runs it"]
 fn every_file_opens_clean_and_each_definition_names_what_was_asked() {
-    let results = all_seen(false).unwrap();
-    assert!(results.len() > 300, "found only {} files", results.len());
+    opens_clean(&all_seen(false, 1).unwrap(), 300);
+}
+
+/// More than `least` files seen, each opened with no error where none is meant, and each name's
+/// definition the one asked for.
+fn opens_clean(results: &[(PathBuf, Seen)], least: usize) {
+    assert!(results.len() > least, "found only {} files", results.len());
     let errors: Vec<&String> = results.iter().flat_map(|(_, seen)| &seen.errors).collect();
     assert!(errors.is_empty(), "errors where none are meant:\n{errors:#?}");
     let wrong: Vec<&String> = results.iter().flat_map(|(_, seen)| &seen.wrong).collect();
@@ -335,7 +552,7 @@ fn every_file_opens_clean_and_each_definition_names_what_was_asked() {
 #[test]
 #[ignore = "a survey: run with --ignored --nocapture"]
 fn survey() {
-    let results = all_seen(true).unwrap();
+    let results = all_seen(true, 1).unwrap();
     let total = |count: fn(&Seen) -> usize| results.iter().map(|(_, seen)| count(seen)).sum::<usize>();
     println!(
         "{} files, {} names: {} have a definition, {} a hover",

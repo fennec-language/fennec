@@ -200,6 +200,24 @@ impl FnCx<'_> {
     /// in, if any, as `Type.field`, which a message names. `loading` says it's being read, where
     /// a `Secret` may go though it's never written. `seen` are the structs being looked at, so a
     /// struct that holds itself is looked at once.
+    /// Why no format holds a value of this type, whatever it holds: what the runtime keeps open for
+    /// this run, a `File` or a `Connection`, or a `shared` value, reached only inside its lock.
+    fn never_held(&self, format: &str, ty: &Type, (span, field): (Span, Option<&str>)) -> Option<Diagnostic> {
+        if let Some(name) = ty.type_name()
+            && crate::saving::holds_handle(&self.checker.program, name)
+        {
+            return Some(
+                Diagnostic::new(cant_hold(format, field, &crate::saving::handle_named(name)), span)
+                    .with_help(crate::saving::HANDLE_INSTEAD),
+            );
+        }
+        self.checker.program.is_shared(ty).then(|| {
+            let what = format!("a `{}`", ty.source().unwrap_or_else(|| ty.kind()));
+            Diagnostic::new(cant_hold(format, field, &what), span)
+                .with_help("a `shared` value is reached inside a `lock`: save what it holds, read there")
+        })
+    }
+
     fn holds(
         &mut self,
         format: &str,
@@ -208,10 +226,8 @@ impl FnCx<'_> {
         seen: &mut Vec<String>,
     ) -> Result<(), Diagnostic> {
         let cannot = |what: &Type| Diagnostic::new(cant_hold(format, field, &article(&what.kind())), span);
-        if self.checker.program.is_shared(ty) {
-            let what = format!("a `{}`", ty.source().unwrap_or_else(|| ty.kind()));
-            return Err(Diagnostic::new(cant_hold(format, field, &what), span)
-                .with_help("a `shared` value is reached inside a `lock`: save what it holds, read there"));
+        if let Some(refused) = self.never_held(format, ty, (span, field)) {
+            return Err(refused);
         }
         match ty {
             Type::Sized(crate::types::Num::U64) if format == "TOML" => Err(toml_u64(field, span)),
@@ -241,6 +257,7 @@ impl FnCx<'_> {
                 self.holds(format, item, (span, field, loading), seen)
             }
             Type::Dict(key, value) => self.holds_map(format, ty, (key, value), (span, field, loading), seen),
+            Type::Tuple(items) if let Some(refused) = tuple_not_saved(format, field, items, span) => Err(refused),
             Type::Tuple(items) | Type::Union(items) => {
                 items.iter().try_for_each(|item| self.holds(format, item, (span, field, loading), seen))
             }
@@ -350,13 +367,29 @@ fn toml_u64(field: Option<&str>, span: Span) -> Diagnostic {
     )
 }
 
-/// That a format can't hold `what`, naming the field it's in, if there is one.
+/// A tuple is an array of its items, but one of one item, or one holding a union, has no way to
+/// be written natively yet, as `std.pack` says too.
+fn tuple_not_saved(format: &str, field: Option<&str>, items: &[Type], span: Span) -> Option<Diagnostic> {
+    let (what, help) = if items.len() == 1 {
+        ("a tuple of one item", "a tuple of one item can't be saved yet: save the item itself")
+    } else if items.iter().any(crate::saving::holds_union) {
+        (
+            "a tuple holding a union",
+            "a tuple holding a union can't be saved yet: save it in a struct's field instead",
+        )
+    } else {
+        return None;
+    };
+    Some(Diagnostic::new(cant_hold(format, field, what), span).with_help(help))
+}
+
 /// How `json.loads` or `toml.loads` is written.
 fn loads_signature(name: &str) -> String {
     let options = if name == "json.loads" { ", names=..., extra=..." } else { "" };
     format!("{name}[T](str{options})")
 }
 
+/// That a format can't hold `what`, naming the field it's in, if there is one.
 fn cant_hold(format: &str, field: Option<&str>, what: &str) -> String {
     match field {
         Some(field) => format!("{format} can't hold `{field}`, which is {what}"),

@@ -6,8 +6,8 @@ use std::process::Command;
 use crate::executables::{FENNEC_DEADLINE, Running, Within};
 
 use super::common::{
-    apart_from, both, both_built_unpinned, counts_of, fennec, folder, outcome, pinned_outcome,
-    pinned_outcome_of, printed_and_counts, printed_by, prints_built_checking_proofs_too,
+    apart_from, both, both_built_unpinned, counts_of, fennec, folder, measured_asan_options, outcome,
+    pinned_outcome, pinned_outcome_of, printed_and_counts, printed_by, prints_built_checking_proofs_too,
     prints_in_both_builds, read_until_its_last_use, ready, same_as_expected_in_both_builds, same_as_pinned,
 };
 
@@ -18,7 +18,13 @@ fn same_place_as_pinned(name: &str, source: &str) -> std::io::Result<()> {
     let ((ours_out, ours_err, ours_code), (jit_out, jit_err, jit_code)) = both(name, source)?;
     assert_eq!((ours_out, ours_code), (jit_out, jit_code));
     let place = |err: &str| -> Vec<String> {
-        err.lines().take_while(|line| !line.trim_start().starts_with("= ")).map(str::to_owned).collect()
+        let mut place: Vec<String> =
+            err.lines().take_while(|line| !line.trim_start().starts_with("= ")).map(str::to_owned).collect();
+        // The gutter's blank line goes above the notes, and so only with them.
+        if place.last().is_some_and(|line| line.trim() == "|") {
+            place.pop();
+        }
+        place
     };
     assert_eq!(place(&ours_err), place(&jit_err));
     Ok(())
@@ -96,7 +102,7 @@ def main(stdout: Stdout):
     let program = dir.join("two_loops.fen");
     std::fs::write(&program, nested)?;
     let (program, executable) = (program.to_string_lossy().into_owned(), dir.join("two_loops"));
-    let built = fennec(&["build", "--llvm", &program, "-o", &executable.to_string_lossy()], &dir)?;
+    let built = fennec(&["build", &program, "-o", &executable.to_string_lossy()], &dir)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let ours = apart_from(&dir, outcome(&Command::new(&executable).output_within()?));
     let pinned_outcome = pinned_outcome("two_loops", nested)?;
@@ -495,7 +501,7 @@ fn an_argument_that_crashes_leaves_the_list_it_was_for_as_it_was() -> std::io::R
     std::fs::write(&program, include_str!("../fixtures/workers/appended_through_a_dict.fen"))?;
     let (program, executable) = (program.to_string_lossy().into_owned(), dir.join("appended_through_a_dict"));
     let output = executable.to_string_lossy().into_owned();
-    for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
+    for how in [&[][..], &["--release"][..]] {
         let args: Vec<&str> = ["build"]
             .into_iter()
             .chain(how.iter().copied())
@@ -844,7 +850,7 @@ fn a_print_that_fails_stops_the_program() -> std::io::Result<()> {
         return Ok(());
     }
     let source = "def main(stdout: Stdout, stderr: Stderr):\n    for i in range(100000):\n        stdout.print(i)\n    stderr.write_line(\"went on\")?\n    return\n";
-    for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
+    for how in [&[][..], &["--release"][..]] {
         let dir = folder("print_fails")?;
         let (program, executable) = (dir.join("prints.fen"), dir.join("prints"));
         std::fs::write(&program, source)?;
@@ -884,7 +890,7 @@ fn a_program_piped_into_head_stops_at_the_print_that_fails() -> std::io::Result<
         return Ok(());
     }
     let source = "def main(stdout: Stdout, stderr: Stderr):\n    for i in range(10000000):\n        stdout.print(i)\n    stderr.write_line(\"went on\")?\n    return\n";
-    for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
+    for how in [&[][..], &["--release"][..]] {
         let dir = folder("piped_into_head")?;
         let (program, executable) = (dir.join("prints.fen"), dir.join("prints"));
         std::fs::write(&program, source)?;
@@ -963,7 +969,7 @@ fn an_else_default_takes_the_size_of_a_name_known_to_be_none() -> std::io::Resul
 
 /// What doesn't fit a size stops the program, saying which size and what it holds: arithmetic
 /// past either end, a negation, the one division that grows, and a conversion that doesn't fit,
-/// a `u64` too big for an `int` among them.
+/// a `u64` too big for an `int` and a float past an `f32`'s largest among them.
 #[test]
 fn what_overflows_a_size_stops_the_program() -> std::io::Result<()> {
     if !ready() {
@@ -971,6 +977,8 @@ fn what_overflows_a_size_stops_the_program() -> std::io::Result<()> {
     }
     let overflow =
         |size: &str, range: &str| format!("error: this calculation overflows {size}, which holds {range}");
+    let past_f32 =
+        |x: &str| format!("error: it doesn't fit in f32, which holds -3.4028235e+38 to 3.4028235e+38: {x}");
     for (at, (body, said)) in [
         ("x: i8 = -128\n    stdout.print(-x)", overflow("an i8", "-128 to 127")),
         ("big: i32 = 2147483647\n    stdout.print(big + 1)", overflow("an i32", "-2147483648 to 2147483647")),
@@ -1015,6 +1023,8 @@ fn what_overflows_a_size_stops_the_program() -> std::io::Result<()> {
             "h: u64 = 9223372036854775807\n    stdout.print(i8(h))",
             "error: it doesn't fit in i8, which holds -128 to 127: 9223372036854775807".to_owned(),
         ),
+        ("x = 1e300\n    stdout.print(f32(x))", past_f32("1e+300")),
+        ("x = -3.5e38\n    stdout.print(f32(x))", past_f32("-3.5e+38")),
         (
             "h: u64 = 9223372036854775807\n    stdout.print(int(h + 1))",
             "error: it doesn't fit in int, which holds -9223372036854775808 to 9223372036854775807: \
@@ -1304,7 +1314,7 @@ fn a_failure_in_a_copy_written_in_says_where_its_text_is() -> std::io::Result<()
         let program = dir.join(format!("{name}.fen"));
         std::fs::write(&program, source)?;
         let executable = dir.join(name);
-        for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
+        for how in [&[][..], &["--release"][..]] {
             let args: Vec<String> = ["build"]
                 .into_iter()
                 .chain(how.iter().copied())
@@ -2882,7 +2892,7 @@ def main(fs: Fs, stdout: Stdout):
     )?;
     let executable = dir.join("program");
     let path = |file: &Path| file.display().to_string();
-    let built = fennec(&["build", "--llvm", &path(&program), "-o", &path(&executable)], &dir)?;
+    let built = fennec(&["build", &path(&program), "-o", &path(&executable)], &dir)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let ran = Command::new(&executable).current_dir(&dir).output_within()?;
     std::fs::remove_dir_all(&dir)?;
@@ -2984,14 +2994,7 @@ def main(net: Net, stdout: Stdout) fails NetError:
     )?;
     let executable = dir.join("leaks");
     let mut command = crate::executables::fennec_command();
-    command.args([
-        "build",
-        "--llvm",
-        "--release",
-        &program.to_string_lossy(),
-        "-o",
-        &executable.to_string_lossy(),
-    ]);
+    command.args(["build", "--release", &program.to_string_lossy(), "-o", &executable.to_string_lossy()]);
     let built = command
         .env("FENNEC_HOME", &dir)
         .env_remove("FENNEC_THREADS_RUNTIME")
@@ -3000,6 +3003,8 @@ def main(net: Net, stdout: Stdout) fails NetError:
     let mut server = Running(
         Command::new(&executable)
             .env("FENNEC_THREADS", "2")
+            // What it holds is measured.
+            .envs(measured_asan_options())
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::null())
             .spawn()?,
@@ -3056,8 +3061,7 @@ fn a_failed_assert_shows_a_generic_struct_without_its_type_arguments() -> std::i
     let dir = folder("generic_assert")?;
     let (program, executable) = (dir.join("generic_assert.fen"), dir.join("generic_assert"));
     std::fs::write(&program, GENERIC_ASSERT)?;
-    let built =
-        fennec(&["build", "--llvm", &program.to_string_lossy(), "-o", &executable.to_string_lossy()], &dir)?;
+    let built = fennec(&["build", &program.to_string_lossy(), "-o", &executable.to_string_lossy()], &dir)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let (printed, said, code) = outcome(&Command::new(&executable).output_within()?);
     std::fs::remove_dir_all(&dir)?;
@@ -3075,6 +3079,64 @@ def main(stdout: Stdout, args: Args):
     assert Holder(item=3 + shift) == Holder(item=4)
     stdout.print("not reached")
     return
+"#;
+
+/// A failed `assert` says each side as printing shows it: a type with its own `def str` writes its
+/// text, as `Duration` writes `300ms`, alone, in a list, in an optional and in a struct, and a
+/// program's own type does the same. Each side showed its fields, as `Duration(nanos=300000000)`.
+#[test]
+fn a_failed_assert_shows_each_side_as_printing_does() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let dir = folder("assert_shown")?;
+    let program = dir.join("assert_shown.fen");
+    std::fs::write(&program, ASSERT_SHOWN)?;
+    let tested = fennec(&["test", &program.to_string_lossy()], &dir)?;
+    std::fs::remove_dir_all(&dir)?;
+    let said =
+        format!("{}{}", String::from_utf8_lossy(&tested.stdout), String::from_utf8_lossy(&tested.stderr));
+    assert!(said.contains("0 passed, 5 failed"), "{said}");
+    for sides in [
+        "the left side is 300ms and the right side is 200ms",
+        "the left side is [300ms, 1s] and the right side is [200ms, 1s]",
+        "the left side is 300ms and the right side is None",
+        "the left side is Wait(after=300ms) and the right side is Wait(after=200ms)",
+        "the left side is 21C and the right side is 19C",
+    ] {
+        assert!(said.contains(sides), "{sides}\n{said}");
+    }
+    assert!(!said.contains("nanos"), "{said}");
+    Ok(())
+}
+
+const ASSERT_SHOWN: &str = r#"from std.time import Duration
+
+struct Wait:
+    after: Duration
+
+struct Celsius:
+    degrees: int
+
+    def str(self, ref out: StrWriter):
+        out.write(f"{self.degrees}C")
+
+test "a duration"():
+    waited = 300ms
+    assert waited == 200ms
+
+test "durations in a list"():
+    assert [300ms, 1s] == [200ms, 1s]
+
+test "an optional duration"():
+    maybe: Duration? = 300ms
+    assert maybe is None
+
+test "a duration in a struct"():
+    assert Wait(after=300ms) == Wait(after=200ms)
+
+test "a type of the program's own"():
+    assert Celsius(degrees=21) == Celsius(degrees=19)
 "#;
 
 /// What the next test builds: failed asserts and a failing `main`, each holding a secret. The
@@ -3129,7 +3191,7 @@ fn a_secret_stays_hidden_in_what_a_failure_says() -> std::io::Result<()> {
     assert!(!tests_said.contains("hunter2"), "{tests_said}");
     assert_eq!(tests_said.matches("Secret(hidden)").count(), 8, "{tests_said}");
     let executable = dir.join("secret_shown");
-    let built = fennec(&["build", "--llvm", &path, "-o", &executable.to_string_lossy()], &dir)?;
+    let built = fennec(&["build", &path, "-o", &executable.to_string_lossy()], &dir)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let ran = Command::new(&executable).output_within()?;
     std::fs::remove_dir_all(&dir)?;
@@ -3290,7 +3352,7 @@ fn a_failure_in_any_piece_of_a_sum_added_on_leaves_the_target_as_it_was() -> std
         format!("{what}{at} t u v [0]\n")
     };
     let wanted = format!("{}{}{}0 t1-2-3 u1-2-3 v123 [0, 1, 2, 3]\n", failed(1), failed(2), failed(3));
-    for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
+    for how in [&[][..], &["--release"][..]] {
         let (printed, counts) = printed_and_counts(&dir, "pieces_failing_anywhere", how)?;
         assert_eq!(printed, wanted, "{how:?}");
         assert!(counts.ends_with(" live 0"), "{how:?}: {counts}");
@@ -3363,7 +3425,7 @@ fn a_failure_says_its_call_chain() -> std::io::Result<()> {
                   def main(stdout: Stdout) fails Missing:\n    stdout.print(look(\"\")?)\n";
     let bouncing = "def ping(n: int) -> int:\n    return pong(n + 1)\n\ndef pong(n: int) -> int:\n    return ping(n + 1)\n\n\
                     def main(stdout: Stdout):\n    stdout.print(ping(0))\n";
-    for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
+    for how in [&[][..], &["--release"][..]] {
         let (_, said, code) = both_built_unpinned("raised_chain", raised, how)?;
         assert_eq!(code, Some(1));
         // A release names its files from where it was built, never the builder's folders.
@@ -3384,6 +3446,51 @@ fn a_failure_says_its_call_chain() -> std::io::Result<()> {
             said.ends_with(&format!("  = called from `main` at {at}bouncing_chain.fen:8:18\n")),
             "{how:?}: {said}"
         );
+    }
+    Ok(())
+}
+
+/// A crash in a range of a `parallel` call says the calls it left in the range, then the caller's:
+/// the function it crashed in, the one that called that, the function the call is written in, and
+/// `main`. A comprehension's and a `sum`'s, on one thread and on four, where most ranges run on
+/// other threads than their caller's. Each said only `main`'s call, with nothing between.
+#[test]
+fn a_crash_in_a_parallel_range_says_the_calls_it_left_there() -> std::io::Result<()> {
+    if !ready() || !crate::executables::threads_runtime_built() {
+        return Ok(());
+    }
+    let source = "PRIMES = [2, 3, 5, 7, 11, 13, 17, 19, 23, 29]\n\n\
+                  def prime(n: int) -> int:\n    return PRIMES[n]\n\n\
+                  def part(kind: str, n: int) -> int:\n    if kind == \"squares\":\n        return n * n\n    \
+                  return prime(n)\n\n\
+                  def gathered(n: int) -> list[int]:\n    \
+                  return [part(kind, n) for kind in parallel([\"squares\", \"prime\", \"squares\", \"prime\"])]\n\n\
+                  def summed(n: int) -> int:\n    \
+                  return sum(part(kind, n) for kind in parallel([\"squares\", \"prime\", \"squares\", \"prime\"]))\n\n\
+                  def main(stdout: Stdout):\n    stdout.print(CALLED(50))\n";
+    for (called, line) in [("gathered", "12:13"), ("summed", "15:16")] {
+        let name = format!("crash_in_a_range_{called}");
+        let dir = folder(&name)?;
+        let program = dir.join(format!("{name}.fen"));
+        std::fs::write(&program, source.replace("CALLED", called))?;
+        let (program, executable) = (program.to_string_lossy().into_owned(), dir.join(&name));
+        let output = executable.to_string_lossy().into_owned();
+        let built = fennec(&["build", program.as_str(), "-o", &output], &dir)?;
+        assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+        for threads in ["1", "4"] {
+            let ran = Command::new(&executable).env("FENNEC_THREADS", threads).output_within()?;
+            let (_, said, code) = apart_from(&dir, outcome(&ran));
+            assert_eq!(code, Some(1), "{called}, {threads} threads: {said}");
+            assert!(
+                said.ends_with(&format!(
+                    "  = in `prime`\n  = called from `part` at <dir>/{name}.fen:9:12\n  \
+                     = called from `{called}` at <dir>/{name}.fen:{line}\n  \
+                     = called from `main` at <dir>/{name}.fen:18:18\n"
+                )),
+                "{called}, {threads} threads: {said}"
+            );
+        }
+        std::fs::remove_dir_all(&dir)?;
     }
     Ok(())
 }
@@ -3424,7 +3531,7 @@ fn a_failure_passed_up_says_its_chain_however_long() -> std::io::Result<()> {
                   for code in range(3000):\n        got = outer(code) except Bad(): -1\n        \
                   if got < 0:\n            failed += 1\n        else:\n            total += got\n    \
                   stdout.print(total, failed)\n";
-    for how in [&["--llvm"][..], &["--llvm", "--release"][..]] {
+    for how in [&[][..], &["--release"][..]] {
         // A release names its files from where it was built, never the builder's folders.
         let at = if how.contains(&"--release") { "" } else { "<dir>/" };
         let (_, said, code) = both_built_unpinned("again_chain", again, how)?;
@@ -3432,7 +3539,7 @@ fn a_failure_passed_up_says_its_chain_however_long() -> std::io::Result<()> {
         assert!(
             said.ends_with(&format!(
                 " --> {at}again_chain.fen:5:19\n  |\n5 |     if left == 0: fail Deep(left=left)\n  \
-                 |                   ^^^^^^^^^^^^^^^^^^^^\n  = in `down`\n  \
+                 |                   ^^^^^^^^^^^^^^^^^^^^\n  |\n  = in `down`\n  \
                  = called from `down` at {at}again_chain.fen:6:12, more than once\n  \
                  = called from `main` at {at}again_chain.fen:9:18\n"
             )),
@@ -3470,7 +3577,7 @@ fn a_failure_passed_up_says_its_chain_however_long() -> std::io::Result<()> {
             format!(
                 "error: `main` failed: Missing(name=\"nobody\")\n --> {at}given_chain.fen:5:20\n  |\n\
                  5 |     if name == \"\": fail Missing(name=\"nobody\")\n  \
-                 |                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  = in `find`\n  \
+                 |                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  |\n  = in `find`\n  \
                  = called from `look` at {at}given_chain.fen:9:12\n  \
                  = called from `main` at {at}given_chain.fen:12:11\n"
             ),
@@ -3516,7 +3623,7 @@ fn failures_match_what_was_pinned() -> std::io::Result<()> {
         format!("def f(n: int) -> int:\n    return n{print_after}    stdout.print(f\"{{f(1):z}}\")\n"),
     )?;
     let output = dir.join("spec").to_string_lossy().into_owned();
-    let built = fennec(&["build", "--llvm", &program.to_string_lossy(), "-o", &output], &dir)?;
+    let built = fennec(&["build", &program.to_string_lossy(), "-o", &output], &dir)?;
     assert!(!built.status.success());
     assert!(String::from_utf8_lossy(&built.stderr).contains("Fennec has no format `z`"));
     std::fs::remove_dir_all(&dir)?;
@@ -3545,7 +3652,7 @@ fn text_added_above_a_function_that_can_fail_doesnt_compile_it_again() -> std::i
         (program.to_string_lossy().into_owned(), dir.join("edit_above").to_string_lossy().into_owned());
     let build = |text: String| -> std::io::Result<(usize, String)> {
         std::fs::write(&program, text)?;
-        let built = fennec(&["build", "--llvm", &path, "-o", &out], &dir)?;
+        let built = fennec(&["build", &path, "-o", &out], &dir)?;
         assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
         // What it printed and, after it, what it said on standard error, where the cache says why
         // it couldn't read or keep something.
@@ -3634,7 +3741,8 @@ fn a_key_nested_too_deep_to_hash_stops_the_program_saying_so() -> std::io::Resul
         )?;
         assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
         let ran = Command::new(&executable).env("FENNEC_THREADS", "4").output_within()?;
-        let (printed, said) = (String::from_utf8_lossy(&ran.stdout), String::from_utf8_lossy(&ran.stderr));
+        let printed = String::from_utf8_lossy(&ran.stdout);
+        let said = without_asan_stack_warning(&String::from_utf8_lossy(&ran.stderr));
         let case = format!("{depth} deep, in a task: {in_task}");
         if depth == "20_000" {
             assert!(ran.status.success(), "{case}: {said}");
@@ -3752,7 +3860,7 @@ fn a_failing_main_ends_as_pinned() -> std::io::Result<()> {
         let program = dir.join(format!("{name}.fen"));
         std::fs::write(&program, format!("{WHAT_MAINS_CALL}{main}"))?;
         let executable = dir.join(name);
-        let built = fennec(&["build", "--llvm", &path(&program), "-o", &path(&executable)], &dir)?;
+        let built = fennec(&["build", &path(&program), "-o", &path(&executable)], &dir)?;
         assert!(built.status.success(), "{name}: {}", String::from_utf8_lossy(&built.stderr));
         let ran = Command::new(&executable).output_within()?;
         let pinned_outcome = pinned_outcome_of(&program, &format!("failing_main_{name}"))?;
@@ -3802,7 +3910,7 @@ fn notes_go_with_errors_as_pinned() -> std::io::Result<()> {
         let program = dir.join(format!("{name}.fen"));
         std::fs::write(&program, source)?;
         let executable = dir.join(name);
-        let built = fennec(&["build", "--llvm", &path(&program), "-o", &path(&executable)], &dir)?;
+        let built = fennec(&["build", &path(&program), "-o", &path(&executable)], &dir)?;
         assert!(built.status.success(), "{name}: {}", String::from_utf8_lossy(&built.stderr));
         let ran = Command::new(&executable).output_within()?;
         let pinned_outcome = pinned_outcome_of(&program, &format!("error_notes_{name}"))?;
@@ -3922,10 +4030,8 @@ fn a_failed_assert_that_something_fails_says_what_happened() -> std::io::Result<
         let program = dir.join("asserted.fen");
         std::fs::write(&program, &source)?;
         let executable = dir.join("asserted");
-        let built = fennec(
-            &["build", "--llvm", &program.to_string_lossy(), "-o", &executable.to_string_lossy()],
-            &dir,
-        )?;
+        let built =
+            fennec(&["build", &program.to_string_lossy(), "-o", &executable.to_string_lossy()], &dir)?;
         assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
         let ran = Command::new(&executable).output_within()?;
         std::fs::remove_dir_all(&dir)?;
@@ -4281,7 +4387,7 @@ test \"texts are numbers\" for text: str:
     let said = String::from_utf8_lossy(&ran.stderr);
     std::fs::remove_dir_all(&dir)?;
     assert!(!ran.status.success(), "{said}");
-    assert!(said.contains("3 of 3 tests ran through LLVM"), "{said}");
+    assert!(!said.contains("LLVM can't build"), "{said}");
     assert!(said.contains("it failed for x = 9.0;"), "{said}");
     assert!(said.contains("it failed for p = Point(x="), "{said}");
     assert!(said.contains("it failed for text = \"\""), "{said}");
@@ -4318,4 +4424,26 @@ fn a_failure_passed_up_fails_a_test_through_llvm() -> std::io::Result<()> {
     }
     std::fs::remove_dir_all(&dir)?;
     Ok(())
+}
+
+/// What a program said on standard error, without `AddressSanitizer`'s own warning that it was told
+/// of a jump off a stack it takes for too big to be one, which it gives as a program stops from a
+/// deep stack. Only that warning's three lines go: anything else it says is kept.
+fn without_asan_stack_warning(said: &str) -> String {
+    let mut kept = String::with_capacity(said.len());
+    let mut lines = said.lines().peekable();
+    while let Some(line) = lines.next() {
+        if line.starts_with("==")
+            && line.contains("WARNING: ASan is ignoring requested __asan_handle_no_return")
+        {
+            lines.next_if(|next| *next == "False positive error reports may follow");
+            lines.next_if(|next| {
+                next.starts_with("For details see https://github.com/google/sanitizers/issues/189")
+            });
+            continue;
+        }
+        kept.push_str(line);
+        kept.push('\n');
+    }
+    kept
 }

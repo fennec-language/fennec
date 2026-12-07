@@ -48,6 +48,11 @@ impl FnCx<'_> {
                 match self.checker.settled(&this.ty) {
                     ty @ Type::Result(..) => {
                         if let StmtKind::Expr(expr) = &stmt.kind {
+                            if let Type::Result(value, _) = &ty
+                                && !matches!(**value, Type::Unit | Type::None)
+                            {
+                                self.checker.unused_failures.insert((expr.span.start, expr.span.end));
+                            }
                             self.error(unhandled(expr, Some(&ty)));
                         }
                     }
@@ -101,7 +106,7 @@ impl FnCx<'_> {
                 Flow::unit()
             }
             StmtKind::Assign { target, op, value, declare_mut, ty } => {
-                self.assign_noting_arrows(target, *op, value, *declare_mut, ty.as_ref());
+                self.assign_naming(target, *op, value, *declare_mut, ty.as_ref());
                 Flow::unit()
             }
             StmtKind::If { branches, otherwise } => {
@@ -232,7 +237,11 @@ impl FnCx<'_> {
         let written = fennec_syntax::short_text(value)?;
         let name = &self.name;
         Some(
-            Diagnostic::new(format!("this can fail, but `{name}` doesn't say it `fails`"), value.span).with_help(
+            Diagnostic::new(
+                format!("this can fail, but `{name}{}", crate::messages::RETURNED_WITHOUT_FAILS),
+                value.span,
+            )
+            .with_help(
                 format!(
                     "`{written}` can fail with `{error}`: write `{written}?` and add `fails {error}` after `{name}`'s return type, or handle it with `except`"
                 ),
@@ -249,6 +258,24 @@ impl FnCx<'_> {
         );
         let ty = self.expr(value);
         self.lent_not_given(value, &ty, "yields");
+        // A function that yields gives back its items one at a time, so it says so, once.
+        let declared = match self.declared.clone().map(|declared| self.checker.settled(&declared)) {
+            Some(Type::Result(value, _)) => Some(*value),
+            declared => declared,
+        };
+        if self.yields.is_empty()
+            && let Some(other) = declared
+            && !matches!(other, Type::Iterator(..) | Type::List(_) | Type::Unknown)
+        {
+            let item = self.checker.settled(&ty);
+            let message = format!(
+                "`{}` yields, so it gives back an `Iterator[{item}]`, not {}",
+                self.name,
+                crate::types::a(&other)
+            );
+            let help = format!("write `-> Iterator[{item}]`, or `return` a value in place of `yield`");
+            self.error(Diagnostic::new(message, span).with_help(help));
+        }
         // `-> Iterator[T]` says what each item it yields is.
         if let Some(Type::Iterator(item, _) | Type::List(item)) = self.declared.clone()
             && !self.checker.fits(&item, &ty)
@@ -432,7 +459,8 @@ impl FnCx<'_> {
         if outer && parallel.is_some() {
             self.note_outer();
         }
-        if is_mut {
+        let mut refused = is_mut && parallel.is_none() && self.ref_over_copies(names, iter);
+        if is_mut && !refused {
             let what = "`for ref` changes each item, so loop over something held in a mut name";
             self.mut_place(parallel.unwrap_or(iter), what);
         }
@@ -449,7 +477,7 @@ impl FnCx<'_> {
             }
             None if is_mut => {
                 let held = self.peek_type(iter);
-                self.no_ref_over_keys(&held, iter);
+                refused |= self.no_ref_over_keys(&held, names, iter);
                 self.positions_item(&held, false, iter.span)
             }
             None => None,
@@ -471,14 +499,56 @@ impl FnCx<'_> {
             self.no_failing_generator_apart(&item, items.span);
             self.set_apart();
         }
-        // A `for ref` over text written in the source gives only such text (`literal.rs`).
-        let item = if is_mut && self.items_literal(iter) { Type::LiteralStr } else { item };
+        // A `for ref` over text written in the source gives only such text (`literal.rs`). One
+        // refused gives what's unknown, so its body says nothing more of a key it didn't mean.
+        let item = if refused {
+            Type::Unknown
+        } else if is_mut && self.items_literal(iter) {
+            Type::LiteralStr
+        } else {
+            item
+        };
         self.bind_names(names, &item, is_mut, (iter.span, span));
         self.lent_loop(names, iter);
+        let written = if is_mut { None } else { self.ref_loop_written(names, iter) };
+        self.ref_loops.push((names.to_vec(), written));
         self.stmts(body, false);
+        self.ref_loops.pop();
         self.pop();
         let after = self.snapshot();
         self.merge(&[before, after]);
+    }
+
+    /// The `for ref` that changes each item a plain loop gives, where it is, written out with the
+    /// loop's names, when there's one: `for key, ref value in d.items():` for a dict's or a
+    /// `Table`'s items or values, `for at, ref item in enumerate(items):`, and `for ref item in
+    /// items:` over a list or a `Table` held in a name.
+    fn ref_loop_written(&mut self, names: &[String], iter: &Expr) -> Option<String> {
+        let by_key = |ty: &Type| matches!(ty, Type::Dict(..) | Type::Table(_));
+        if let ([key, value], Some(held)) = (names, items_of(iter)) {
+            let ty = self.peek_type(held);
+            return by_key(&self.checker.settled(&ty)).then(|| items_loop(Some(key), Some(value), held));
+        }
+        let ExprKind::Call { callee, args } = &iter.kind else {
+            let ty = self.peek_type(iter);
+            let [item] = names else { return None };
+            let over = fennec_syntax::short_text(iter)?;
+            return matches!(self.checker.settled(&ty), Type::List(_) | Type::Table(_))
+                .then(|| format!("for ref {item} in {over}:"));
+        };
+        match (&callee.kind, args.as_slice(), names) {
+            (ExprKind::Attr { object, name, optional: false }, [], [value]) if name == "values" => {
+                let ty = self.peek_type(object);
+                by_key(&self.checker.settled(&ty)).then(|| items_loop(None, Some(value), object))
+            }
+            (ExprKind::Name(called), [arg], [at, item])
+                if called == "enumerate" && arg.name.is_none() && self.lookup("enumerate").is_none() =>
+            {
+                let over = fennec_syntax::short_text(&arg.value)?;
+                Some(format!("for {at}, ref {item} in enumerate({over}):"))
+            }
+            _ => None,
+        }
     }
 
     /// `for key, ref value in x.items():`: each value of a dict, or item of a `Table`, changed where
@@ -519,19 +589,49 @@ impl FnCx<'_> {
 
     /// A dict's keys and a set's items are what it finds them by, so `for ref` can't change them
     /// where they are: what it changed would be a copy, and the dict or set would be as it was.
-    fn no_ref_over_keys(&mut self, over: &Type, iter: &Expr) {
+    /// Whether it was refused.
+    fn no_ref_over_keys(&mut self, over: &Type, names: &[String], iter: &Expr) -> bool {
         let (message, instead) = match self.checker.settled(over) {
             Type::Dict(..) => (
                 "`for ref` can't go over a dict: its keys are what find its values, so they can't change where they are",
-                "change each value where it is with `for key, ref value in d.items():`",
+                format!(
+                    "change each value where it is with `{}`",
+                    items_loop(None, names.first().map(String::as_str), iter)
+                ),
             ),
             Type::Set(_) => (
                 "`for ref` can't go over a set: its items are what it holds them by, so they can't change where they are",
-                "make a new set from the changed items, as `{f(item) for item in items}`",
+                "make a new set from the changed items, as `{f(item) for item in items}`".to_owned(),
             ),
-            _ => return,
+            _ => return false,
         };
         self.error(Diagnostic::new(message, iter.span).with_help(instead));
+        true
+    }
+
+    /// `for ref value in d.values():`, or `d.keys()`, on a dict, or `.values()` on a `Table`: each
+    /// gives copies, so it's refused, showing `.items()`, which changes each value where it is.
+    /// Whether it was one.
+    fn ref_over_copies(&mut self, names: &[String], iter: &Expr) -> bool {
+        let ExprKind::Call { callee, args } = &iter.kind else { return false };
+        let ExprKind::Attr { object, name: called, optional: false } = &callee.kind else { return false };
+        if !args.is_empty() {
+            return false;
+        }
+        let holder = self.peek_type(object);
+        let message = match (called.as_str(), self.checker.settled(&holder)) {
+            ("values", Type::Dict(..) | Type::Table(_)) => {
+                "`for ref` can't change what `.values()` gives: each is a copy"
+            }
+            ("keys", Type::Dict(..)) => {
+                "`for ref` can't go over a dict's keys: they're what find its values, so they can't change where they are"
+            }
+            _ => return false,
+        };
+        let value = names.first().map(String::as_str).filter(|_| called == "values");
+        let help = format!("change each value where it is with `{}`", items_loop(None, value, object));
+        self.error(Diagnostic::new(message, iter.span).with_help(help));
+        true
     }
 
     /// `for at, ref item in enumerate(items):`: each item changed where it is, with its position.
@@ -621,6 +721,25 @@ impl FnCx<'_> {
         vec![Type::Unknown; count]
     }
 
+    /// An assignment, with the name a plain `name = value` gives noted while its value is
+    /// checked, for what's said about the value, as a source called outside a `with`.
+    fn assign_naming(
+        &mut self,
+        target: &Expr,
+        op: Option<BinOp>,
+        value: &Expr,
+        declare_mut: bool,
+        ty: Option<&TypeExpr>,
+    ) {
+        let naming = match (&target.kind, op) {
+            (ExprKind::Name(name), None) => Some((name.clone(), (value.span.start, value.span.end))),
+            _ => None,
+        };
+        let before = std::mem::replace(&mut self.naming, naming);
+        self.assign_noting_arrows(target, op, value, declare_mut, ty);
+        self.naming = before;
+    }
+
     /// An assignment, with the arrow function it gives a name noted: what it may capture, and, for
     /// a name declared with it, the arrow itself (see `keep_function_value`).
     fn assign_noting_arrows(
@@ -639,11 +758,46 @@ impl FnCx<'_> {
         if discarded {
             self.discarded.insert((value.span.start, value.span.end));
         }
+        let reported = self.reported;
         self.assign(target, op, value, declare_mut, ty);
         if discarded {
             self.discarded.remove(&(value.span.start, value.span.end));
         }
+        // What the assignment refused already, as a type written for the name, is said once.
+        if op.is_none() && !discarded && self.reported == reported {
+            self.kept_as_a_value(target, value);
+        }
         self.keep_function_value(target, value);
+    }
+
+    /// `name = value` where what's given has no value to hold: what a call that gives back
+    /// nothing gives, or a function with type parameters or a `ref` parameter, which native code
+    /// holds no one function for. Called where it's needed, each is fine.
+    fn kept_as_a_value(&mut self, target: &Expr, value: &Expr) {
+        let ExprKind::Name(name) = &target.kind else { return };
+        let Some(given) = self.recorded(value.span).map(|ty| self.checker.settled(&ty)) else { return };
+        if given == Type::Unit && matches!(value.kind, ExprKind::Call { .. } | ExprKind::Try { .. }) {
+            let message = format!("`{name}` would hold nothing: what it calls gives back nothing");
+            let help = format!("call it on a line of its own, without `{name} =`");
+            self.error(Diagnostic::new(message, value.span).with_help(help));
+            // Said once: what reads the name after this says nothing more.
+            if let Some(binding) = self.binding_mut(name) {
+                (binding.ty, binding.declared) = (Type::Unknown, Type::Unknown);
+            }
+            return;
+        }
+        let (Type::Function(key), ExprKind::Name(function)) = (&given, &value.kind) else { return };
+        let Some(signature) = self.checker.signature(key) else { return };
+        let why = if !signature.generics.is_empty() {
+            "has type parameters".to_owned()
+        } else if let Some(param) = signature.params.iter().find(|param| param.is_mut) {
+            format!("takes `ref {}`", param.name)
+        } else {
+            return;
+        };
+        let message = format!("`{function}` {why}, so it can't be held as a value");
+        let help = format!("call `{function}` by its name where it's needed, as `{function}(...)`");
+        self.error(Diagnostic::new(message, value.span).with_help(help));
     }
 
     /// A function defined inside this one. It can read the names around it, but not change them.
@@ -946,6 +1100,13 @@ fn items_of(iter: &Expr) -> Option<&Expr> {
     let ExprKind::Call { callee, args } = &iter.kind else { return None };
     let ExprKind::Attr { object, name, optional: false } = &callee.kind else { return None };
     (name == "items" && args.is_empty()).then_some(object.as_ref())
+}
+
+/// `for key, ref value in d.items():`, which changes each value of a dict where it is, with the
+/// names a loop gave where it gave them, over `held` as it's written, or `d`.
+pub(crate) fn items_loop(key: Option<&str>, value: Option<&str>, held: &Expr) -> String {
+    let held = fennec_syntax::short_text(held).unwrap_or_else(|| "d".to_owned());
+    format!("for {}, ref {} in {held}.items():", key.unwrap_or("key"), value.unwrap_or("value"))
 }
 
 /// What a `for` over `iter` loops over right there: `iter` itself when it's a `?`, as in

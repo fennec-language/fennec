@@ -86,7 +86,7 @@ impl FnCx<'_> {
             }
             for bound in bounds {
                 if let Err((why, fix)) = self.fits_bound(&settled, &bound) {
-                    let an = if bound.starts_with(['A', 'E', 'I', 'O', 'U']) { "an" } else { "a" };
+                    let an = if crate::types::starts_with_a_vowel_sound(&bound) { "an" } else { "a" };
                     let message = format!("{} isn't {an} `{bound}`: {why}", show(&settled));
                     self.error(Diagnostic::new(message, span).with_help(fix));
                 }

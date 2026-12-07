@@ -76,7 +76,7 @@ impl fmt::Display for Failure {
     }
 }
 
-/// Where a worker notes which input it's on, and how many before it it cut: two numbers
+/// Where a worker notes which input it's on, and how many before it its target tallied: two numbers
 /// written over themselves, so it costs almost nothing and is still there if the process dies.
 pub(crate) struct Progress(File);
 
@@ -85,11 +85,11 @@ impl Progress {
         File::create(path).map(Progress).map_err(|err| format!("{}: {err}", path.display()))
     }
 
-    pub(crate) fn note(&mut self, number: u64, cut: u64) {
+    pub(crate) fn note(&mut self, number: u64, tally: u64) {
         let _ = self.0.rewind();
         let mut both = [0; 16];
         both[..8].copy_from_slice(&number.to_le_bytes());
-        both[8..].copy_from_slice(&cut.to_le_bytes());
+        both[8..].copy_from_slice(&tally.to_le_bytes());
         let _ = self.0.write_all(&both);
     }
 }
@@ -100,8 +100,8 @@ fn noted(path: &Path) -> Option<u64> {
     Some(u64::from_le_bytes(bytes.get(..8)?.try_into().ok()?))
 }
 
-/// How many inputs before the one a worker last noted it cut, 0 if it noted none.
-fn cut_noted(path: &Path) -> u64 {
+/// How many inputs before the one a worker last noted its target tallied, 0 if it noted none.
+fn tally_noted(path: &Path) -> u64 {
     let Ok(bytes) = std::fs::read(path) else { return 0 };
     bytes.get(8..16).and_then(|bytes| bytes.try_into().ok()).map_or(0, u64::from_le_bytes)
 }
@@ -497,8 +497,8 @@ fn tree_use(listed: &str, id: u32, tree: bool) -> Option<(u64, Duration)> {
 /// What fuzzing one target found.
 pub(crate) struct Outcome {
     pub(crate) inputs: u64,
-    /// How many of `inputs` its target cut to a bound its docs give before running them.
-    pub(crate) cut: u64,
+    /// How many of `inputs` its target tallied, as [`crate::targets::tally_of`] says.
+    pub(crate) tally: u64,
     /// Each kind of failure once, with every input that failed that way, in order: the first is
     /// the one cut down and kept, and the rest say how widespread it is, where a list of firsts
     /// alone left a second failure of a kind unseen.
@@ -584,7 +584,7 @@ impl Run<'_> {
         crate::owned::own(&folder).map_err(|err| format!("{}: {err}", folder.display()))?;
         let progress = folder.join(self.target.name);
         let said = folder.join(format!("{}.stderr", self.target.name));
-        let mut outcome = Outcome { inputs: 0, cut: 0, failures: Vec::new() };
+        let mut outcome = Outcome { inputs: 0, tally: 0, failures: Vec::new() };
         let mut next = 0_u64;
         while next < inputs && deadline.is_none_or(|deadline| Instant::now() < deadline) {
             let _ = std::fs::remove_file(&progress);
@@ -598,7 +598,7 @@ impl Run<'_> {
             // only inputs before the one it last noted are done, and the one it failed on: one it
             // was stopped in at the deadline isn't counted, nor one it never got to.
             let reached = noted(&progress).unwrap_or(next);
-            outcome.cut += cut_noted(&progress);
+            outcome.tally += tally_noted(&progress);
             let Some(failure) = failure else {
                 outcome.inputs = reached;
                 break;
@@ -673,7 +673,7 @@ mod tests {
     /// standard error is kept with it, for the first few of a kind.
     #[test]
     fn every_failing_input_is_counted_under_its_kind() {
-        let mut outcome = Outcome { inputs: 0, cut: 0, failures: Vec::new() };
+        let mut outcome = Outcome { inputs: 0, tally: 0, failures: Vec::new() };
         let mut failing =
             vec![(Failure::Wrong, 2), (Failure::Crashed, 4), (Failure::Wrong, 5), (Failure::Wrong, 9)];
         failing.extend((20..30).map(|input| (Failure::Wrong, input)));
@@ -792,7 +792,7 @@ mod tests {
     /// Only inputs a worker finished are counted: every one when it notes the end, those before the
     /// one it was stopped in at the deadline, and none when it ends having noted nothing, as a
     /// worker that dies at its start does. Counting the input it last noted, done or not, read a
-    /// worker that ran nothing as one input run. What it cut of them is counted from its note.
+    /// worker that ran nothing as one input run. What it tallied of them is counted from its note.
     #[cfg(unix)]
     #[test]
     fn only_inputs_a_worker_finished_are_counted() {
@@ -813,11 +813,11 @@ mod tests {
             };
             let outcome = run.until(seconds, 3).unwrap();
             assert!(outcome.failures.is_empty(), "{name}");
-            (outcome.inputs, outcome.cut)
+            (outcome.inputs, outcome.tally)
         };
         let all = format!("{}{}{}{}exit 0\n", note(0), note(1), note(2), note(3));
         let stopped = format!("{}{}{}sleep 30\n", note(0), note(1), note(2));
-        // Past the last of its 3, having cut 2 of them.
+        // Past the last of its 3, having tallied 2 of them.
         let cutting = "printf '\\003\\000\\000\\000\\000\\000\\000\\000\\002\\000\\000\\000\\000\\000\\000\\000' > \"$6\"\nexit 0\n";
         let counts = (
             counted("all", &all, None),

@@ -20,6 +20,7 @@ proofs/oracle-share                 150     programs        # 200, 200, 199 of 2
 proofs/timing                       2       tests           # the two tests it names, each run whole or failed; 1 on 11-24 to 11-26, with one
 proofs/editor-sweeps                2       tests           # the two tests it names, each run whole or failed: new, its count is fixed
 proofs-llvm/llvm                    105     inputs          # 581, 421, 601
+proofs-llvm/llvm/built              105     programs        # provisional: 20 of 20 inputs built on the Mac, 12-07, so its inputs' floor until two nights are read
 proofs-programs/programs            79      inputs          # 324, 370, 317
 proofs-audited/programs             20      inputs          # 83, 95, 82
 proofs-audited-replay/replay        1       inputs          # provisional: new with #2611
@@ -87,6 +88,7 @@ fuzz-Replay/fault-writes            67      inputs          # 269
 # CI's sanitizer jobs (ci.yml), on every run. Nights: CI's scheduled runs of 11-25 to 11-27.
 ci-asan/builds                      53      builds          # 214 a half (the floor was 20)
 ci-asan-llvm/llvm                   23      inputs          # 93 to 140 of 150
+ci-asan-llvm/llvm/built             23      programs        # provisional: 20 of 20 inputs built on the Mac, 12-07, so its inputs' floor until two nights are read
 ci-asan-programs/programs           3       inputs          # 14
 ci-workers/runs                     51      runs            # 204 (the floor was 40)
 ci-tsan/runs                        60      runs            # 231 (the floor tsan-programs.sh had)

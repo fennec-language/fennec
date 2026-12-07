@@ -7,7 +7,10 @@
 #   floor.sh KEY COUNT           one count, as `floor.sh proofs/determinism 289`
 #   floor.sh --fuzz PREFIX FILE  every key `PREFIX/<target>` in floors.txt, its count the inputs
 #                                FILE's `<target>: N inputs, F failures` line says, 0 with no line;
-#                                a `, C cut to ...` after says how many it ran cut to a bound
+#                                a `, C WORD ...` after is what the target tallied, as `, C cut to
+#                                ...` or `, C built natively`, and a key `PREFIX/<target>/WORD`
+#                                holds C to its floor, so the `llvm` target can't pass having
+#                                built nothing
 #   floor.sh --tests KEY FILE    the tests `cargo test` or nextest says passed in FILE, summed
 #
 # Each count is a line, `floor: KEY did COUNT UNIT (at least MIN)`, on standard output, in the
@@ -60,9 +63,16 @@ case "${1:-}" in
     [ -n "$keys" ] || { echo "floor.sh: no floors start \`$prefix/\` in $floors" >&2; exit 2; }
     status=0
     for key in $keys; do
-      target=${key#"$prefix/"}
-      # A target that printed no line ran nothing, as one left out does.
-      count=$(sed -n "s/^$target: \([0-9][0-9]*\) inputs, [0-9][0-9]* failures\(, [0-9][0-9]* cut to .*\)\{0,1\}\$/\1/p" "$file" 2> /dev/null | tail -n 1)
+      target=${key#"$prefix/"} word=
+      case $target in
+        */*) word=${target#*/} target=${target%%/*} ;;
+      esac
+      # A target that printed no line ran nothing, as one left out does, and tallied nothing.
+      if [ -z "$word" ]; then
+        count=$(sed -n "s/^$target: \([0-9][0-9]*\) inputs, [0-9][0-9]* failures\(, [0-9][0-9]* .*\)\{0,1\}\$/\1/p" "$file" 2> /dev/null | tail -n 1)
+      else
+        count=$(sed -n "s/^$target: [0-9][0-9]* inputs, [0-9][0-9]* failures, \([0-9][0-9]*\) $word\( .*\)\{0,1\}\$/\1/p" "$file" 2> /dev/null | tail -n 1)
+      fi
       hold "$key" "${count:-0}" || status=$?
     done
     exit "$status"

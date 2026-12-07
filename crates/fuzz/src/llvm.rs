@@ -455,6 +455,8 @@ pub(crate) fn llvm(input: &[u8]) -> Result<(), String> {
     let work = work();
     let with_program = |wrong: String| format!("{wrong}\n--- program\n{source}");
     let Some(dev) = outcome(&source, &work, false).map_err(with_program)? else { return Ok(()) };
+    // Counted, as a program the backend doesn't take yet passes with nothing built.
+    crate::targets::tallied();
     let Some(release) = outcome(&source, &work, true).map_err(with_program)? else {
         return Err(with_program("it builds as a dev build but not with --release".to_owned()));
     };

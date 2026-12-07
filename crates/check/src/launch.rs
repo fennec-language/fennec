@@ -8,10 +8,11 @@
 
 use std::sync::Arc;
 
-use fennec_syntax::{Arg, Diagnostic, Expr, ExprKind, Item, Span};
+use fennec_syntax::{Arg, Diagnostic, Expr, ExprKind, Item, Span, Stmt, WithName};
 
 use crate::function::FnCx;
 use crate::infer::Hole;
+use crate::stmt::Flow;
 use crate::types::{Type, a};
 
 /// What to do instead of handing a generator to a task or a `shared` value.
@@ -246,6 +247,67 @@ impl FnCx<'_> {
             _ => None,
         }
     }
+
+    /// A `with` block's body, checked. Where its value is a launch whose task takes no inbox and
+    /// it names one, a problem where that name is read says why it holds nothing.
+    pub(crate) fn with_body(
+        &mut self,
+        (value, names): (&Expr, &[WithName]),
+        body: &[Stmt],
+        used: bool,
+    ) -> Flow {
+        let nothing = self.lent_nothing(value, names);
+        let flow = self.stmts(body, used);
+        self.say_why_nothing(nothing);
+        flow
+    }
+
+    /// `with launch(...) as name:` where the task takes no inbox, so `name` holds nothing. It's
+    /// noted for the block, with how many problems were said before it and why it holds nothing,
+    /// for `say_why_nothing` when the block's checked.
+    fn lent_nothing(&mut self, value: &Expr, names: &[WithName]) -> Option<LentNothing> {
+        let call = match &value.kind {
+            ExprKind::Try { value, .. } => value,
+            _ => value,
+        };
+        let [held] = names else { return None };
+        let launch = self.checker.launches.get(&(call.span.start, call.span.end))?;
+        if launch.message.is_some() {
+            return None;
+        }
+        let gives = self.checker.settled(&launch.value);
+        let example =
+            if gives.is_known() && gives != Type::Unit { gives.to_string() } else { "int".to_owned() };
+        let name = held.name.clone();
+        let why = format!(
+            "`{name}` holds nothing: a task gives back no result, and `as` names the sending end of its inbox, which this task doesn't take. To get a value back, send it on a channel, as `with channel[{example}](size=1) as results:`"
+        );
+        self.lending_nothing.push(name.clone());
+        Some(LentNothing { name, said_before: self.checker.diagnostics.len(), why })
+    }
+
+    /// Each problem a block said at a read of the name `lent_nothing` noted for it says why that
+    /// name holds nothing, where it said only that it's nothing.
+    fn say_why_nothing(&mut self, noted: Option<LentNothing>) {
+        let Some(LentNothing { name, said_before, why }) = noted else { return };
+        self.lending_nothing.pop();
+        let (reads, others): (Vec<_>, Vec<_>) =
+            std::mem::take(&mut self.reads_of_nothing).into_iter().partition(|(read, _)| *read == name);
+        self.reads_of_nothing = others;
+        for diagnostic in self.checker.diagnostics.iter_mut().skip(said_before) {
+            if reads.iter().any(|(_, at)| *at == diagnostic.span) {
+                diagnostic.help = Some(why.clone());
+            }
+        }
+    }
+}
+
+/// The name a `with launch(...) as name:` gives where the task takes no inbox, how many problems
+/// were said before its block, and why it holds nothing.
+struct LentNothing {
+    name: String,
+    said_before: usize,
+    why: String,
 }
 
 /// A task's errors and `Crashed`, which every task can end with.
@@ -425,11 +487,7 @@ impl Task {
     /// its inbox, when it has one, as the receiving end of the channel the source made. It's
     /// written in once the source's own names are hidden, each as `hidden` gives it, so a name of
     /// the caller's the arrow reads is the caller's: none of the source's can take it.
-    pub(crate) fn written_in(
-        &self,
-        body: &mut [fennec_syntax::Stmt],
-        hidden: &dyn Fn(&str) -> String,
-    ) -> Option<()> {
+    pub(crate) fn written_in(&self, body: &mut [Stmt], hidden: &dyn Fn(&str) -> String) -> Option<()> {
         let ExprKind::Lambda { params, body: arrow } = &self.arrow.kind else { return None };
         let mut called = arrow.as_ref().clone();
         if let (Some(name), Some(inbox)) = (params.first(), &self.inbox) {

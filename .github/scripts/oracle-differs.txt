@@ -19,9 +19,7 @@ tests/fennec__cli__a_hot_function_keeps_no_checks-4.fen | `@hot`'s rules, the te
 tests/fennec__cli__fix_names_an_argument_beside_one_of_its_type.fen | the positional-argument rule, which `fennec fix` is tested on
 tests/ir__lengths__a_list_of_a_known_size_is_as_long_as_that_wherever_its_handed.fen | it breaks the positional-argument rule; the test reads its lengths, not its run
 tests/ir__lengths__one_call_that_disagrees_drops_what_every_other_says.fen | its short names break a lint; the test reads its lengths, not its run
-tests/ir__lengths__what_a_closure_a_task_or_a_generator_is_handed_isnt_known.fen | its short names break a lint; the test reads its lengths, not its run
 tests/ir__ranges__a_branch_says_nothing_after_its_comparison_is_overwritten.fen | it breaks the positional-argument rule; the test reads its ranges, not its run
-tests/ir__ranges__a_field_holds_what_every_write_of_it_gives.fen | it breaks the positional-argument rule; the test reads its ranges, not its run
 
 # Their point is a random number, the time or a wait, which a replay holds and two runs don't.
 tests/fennec__replay__DICE.fen | it prints random numbers and the time, for a replay to hold

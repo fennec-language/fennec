@@ -1376,8 +1376,8 @@ fn a_line_past_the_room_its_given_is_refused_holding_little_of_it() {
 fn a_line_with_no_carriage_return_fails_when_one_is_asked_for() {
     let conn = conn_sent(b"good\r\nbad\nlast".to_vec());
     let wait = Some(Duration::from_secs(10));
-    assert_eq!(conn.read_line_crlf(wait, true), Ok(Some(b"good".to_vec())));
-    let read = conn.read_line_crlf(wait, true);
+    assert_eq!(conn.read_line_within(wait, true, 1024), Ok(Some(b"good".to_vec())));
+    let read = conn.read_line_within(wait, true, 1024);
     assert!(matches!(&read, Err(Failure::Other(why)) if why.contains("carriage return")), "{read:?}");
 }
 
@@ -1393,15 +1393,15 @@ fn a_message_counts_its_bytes_from_its_first_and_a_write_starts_the_count_again(
     let conn = Conn::new(accepted(&listener));
     let wait = Some(Duration::from_secs(10));
     client.write_all(b"first\r\n").unwrap();
-    assert_eq!(conn.read_line_crlf(wait, true), Ok(Some(b"first".to_vec())));
+    assert_eq!(conn.read_line_within(wait, true, 1024), Ok(Some(b"first".to_vec())));
     client.write_all(b"second\r\n").unwrap();
-    assert_eq!(conn.read_line_crlf(wait, true), Ok(Some(b"second".to_vec())));
+    assert_eq!(conn.read_line_within(wait, true, 1024), Ok(Some(b"second".to_vec())));
     assert_eq!(conn.arrived.load(Ordering::Relaxed), 15);
     conn.write(b"ok\r\n").unwrap();
     let mut back = [0_u8; 4];
     client.read_exact(&mut back).unwrap();
     client.write_all(b"next\r\n").unwrap();
-    assert_eq!(conn.read_line_crlf(wait, true), Ok(Some(b"next".to_vec())));
+    assert_eq!(conn.read_line_within(wait, true, 1024), Ok(Some(b"next".to_vec())));
     assert_eq!(conn.arrived.load(Ordering::Relaxed), 6);
 }
 
@@ -1423,7 +1423,7 @@ fn a_write_starts_the_count_again_with_the_next_message_read_ahead() {
         assert!(started.elapsed() < Duration::from_secs(60), "what the client sent never came");
         std::thread::yield_now();
     }
-    assert_eq!(conn.read_line_crlf(wait, true), Ok(Some(b"a longer first line".to_vec())));
+    assert_eq!(conn.read_line_within(wait, true, 1024), Ok(Some(b"a longer first line".to_vec())));
     assert_eq!(*super::locked(&conn.ahead), b"ne");
     assert_eq!(conn.arrived.load(Ordering::Relaxed), 23);
     let wrote = std::time::Instant::now();
@@ -1681,15 +1681,19 @@ fn a_task_writing_to_the_connection_its_round_reads_parks_and_others_are_served(
 }
 
 /// The connection the task a round launches writes to, in the tests of a writer that's ended,
-/// whether that task finds no file for a copy of its socket, and what its write came to.
+/// whether that task finds no file for a copy of its socket, whether its connection's shutdown is
+/// left unseen by the poll, as on Windows, and what its write came to.
 static ENDED_WRITERS_CONNECTION: std::sync::Mutex<Option<Arc<Conn>>> = std::sync::Mutex::new(None);
 static ENDED_WRITER_FINDS_NO_COPY: AtomicBool = AtomicBool::new(false);
+static ENDED_WRITERS_SHUTDOWN_UNSEEN: AtomicBool = AtomicBool::new(false);
 static ENDED_WRITER_WROTE: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
 
 extern "C" fn writes_to_its_rounds_connection_until_its_ended(_env: i64, _thread: i64) -> i64 {
     let Some(conn) = super::locked(&ENDED_WRITERS_CONNECTION).take() else { return 1 };
     super::COPIES_FAIL.set(ENDED_WRITER_FINDS_NO_COPY.load(Ordering::SeqCst));
+    super::SHUTDOWNS_UNSEEN.set(ENDED_WRITERS_SHUTDOWN_UNSEEN.load(Ordering::SeqCst));
     let wrote = conn.write_within(&vec![b'x'; WRITER_SENDS], Some(Duration::from_secs(30)));
+    super::SHUTDOWNS_UNSEEN.set(false);
     super::COPIES_FAIL.set(false);
     *super::locked(&ENDED_WRITER_WROTE) = Some(format!("{wrote:?}"));
     0
@@ -1741,9 +1745,24 @@ fn round_and_writer_ended(
 /// The round is partway through a line, so the writer is what's ended.
 #[test]
 fn a_writer_ended_to_make_room_ends_its_connection_and_its_round_reads_the_end() {
+    ends_a_writer_to_make_room(false);
+}
+
+/// As above, where the round's poll isn't told of the shutdown, as on Windows: the end wakes the
+/// round's wait itself. On Windows the round slept on, still reading, until its client sent more
+/// or its time ran out, holding the file it was ended to give back.
+#[test]
+fn a_writer_ended_where_its_rounds_poll_isnt_told_still_has_its_round_read_the_end() {
+    ends_a_writer_to_make_room(true);
+}
+
+/// A round's writer, waiting on its client, ended to make room, with its connection's shutdown
+/// left `unseen` by the round's poll or not.
+fn ends_a_writer_to_make_room(unseen: bool) {
     use std::io::Read as _;
     let _one_at_a_time = super::locked(&ENDED_WRITER_TESTS);
     ENDED_WRITER_FINDS_NO_COPY.store(false, Ordering::SeqCst);
+    ENDED_WRITERS_SHUTDOWN_UNSEEN.store(unseen, Ordering::SeqCst);
     let read: Arc<std::sync::Mutex<Option<(String, Duration)>>> = Arc::default();
     let handler = writes_beside_its_read(&read);
     let starts: Arc<dyn Fn() + Send + Sync> = Arc::new(|| {
@@ -1784,6 +1803,7 @@ fn a_writer_ended_to_make_room_ends_its_connection_and_its_round_reads_the_end()
             "the round went on reading: {round_read:?}"
         );
     });
+    ENDED_WRITERS_SHUTDOWN_UNSEEN.store(false, Ordering::SeqCst);
 }
 
 /// A writer waiting on its client that finds no file for a copy of its socket is ended, as one
@@ -1794,6 +1814,7 @@ fn a_writer_with_no_file_for_a_copy_is_ended_not_tried_again() {
     use std::io::Read as _;
     let _one_at_a_time = super::locked(&ENDED_WRITER_TESTS);
     ENDED_WRITER_FINDS_NO_COPY.store(true, Ordering::SeqCst);
+    ENDED_WRITERS_SHUTDOWN_UNSEEN.store(false, Ordering::SeqCst);
     let read: Arc<std::sync::Mutex<Option<(String, Duration)>>> = Arc::default();
     let handler = writes_beside_its_read(&read);
     let starts: Arc<dyn Fn() + Send + Sync> = Arc::new(|| {

@@ -25,11 +25,14 @@ impl Lowering<'_> {
             return Ok(value);
         }
         let left = type_in(&self.locals, &lhs);
-        // Tuples holding a type with its own `<` are ordered item by item through it.
-        if let (BinOp::Lt | BinOp::Gt | BinOp::LtEq | BinOp::GtEq, Some(Type::Tuple(items))) = (op, &left)
-            && !items.iter().all(plainly_ordered)
+        // Tuples and lists holding a type with its own `<` are ordered item by item through it.
+        if let (
+            BinOp::Lt | BinOp::Gt | BinOp::LtEq | BinOp::GtEq,
+            Some(held @ (Type::Tuple(_) | Type::List(_))),
+        ) = (op, &left)
+            && !plainly_ordered(held)
         {
-            return self.tuples_ordered(op, (lhs, rhs), items, span);
+            return self.ordered(op, (lhs, rhs), held, span);
         }
         // A type with its own `==` is compared by that: so is anything holding one, part by part.
         // A `shared` value is never compared: the checker refuses it.
@@ -51,8 +54,8 @@ impl Lowering<'_> {
 
     /// `==` or `!=` on values holding a type with its own `def ==`, compared part by part: a struct
     /// by its fields, a list by its items, an enum by its case and that case's fields, an optional and a tuple by what's in
-    /// them. Each part is compared with [`Self::operate`], so a type's own `==` is called where
-    /// it has one. A dict or a set holding one isn't lowered yet.
+    /// them. Each part is compared with [`Self::operate`], so a type's own `==`
+    /// is called where it has one. A dict or a set holding one isn't lowered yet.
     fn parts_equal(
         &mut self,
         op: BinOp,
@@ -371,19 +374,18 @@ impl Lowering<'_> {
         Ok(same)
     }
 
-    /// `<`, `>`, `<=` or `>=` on two tuples, one of whose items has no built-in order,
-    /// as a struct with its own `<`. Each is `<` with its sides swapped or its answer turned
-    /// over, as a type's own `>`, `<=` and `>=` are: `a > b` is `b < a`, and `a <= b` is
+    /// `<`, `>`, `<=` or `>=` on two tuples or two lists, some item of which has no built-in
+    /// order, as a struct with its own `<`. Each is `<` with its sides swapped or its answer
+    /// turned over, as a type's own `>`, `<=` and `>=` are: `a > b` is `b < a`, and `a <= b` is
     /// `not b < a`.
-    fn tuples_ordered(
+    fn ordered(
         &mut self,
         op: BinOp,
         (lhs, rhs): (Operand, Operand),
-        items: &[Type],
+        ty: &Type,
         span: Span,
     ) -> Lowered<Operand> {
-        let ty = Type::Tuple(items.to_vec());
-        let (first, second) = (self.in_local(lhs, &ty, span), self.in_local(rhs, &ty, span));
+        let (first, second) = (self.in_local(lhs, ty, span), self.in_local(rhs, ty, span));
         let (swap, flip) = match op {
             BinOp::Gt => (true, false),
             BinOp::LtEq => (true, true),
@@ -391,7 +393,11 @@ impl Lowering<'_> {
             _ => (false, false),
         };
         let pair = if swap { (second, first) } else { (first, second) };
-        let less = self.tuple_less(pair, items, span)?;
+        let less = match ty {
+            Type::Tuple(items) => self.tuple_less(pair, items, span)?,
+            Type::List(item) => self.list_less(pair, item, span)?,
+            _ => return Err(format!("it uses `{}` in a way that isn't lowered yet", op.symbol())),
+        };
         if !flip {
             return Ok(Operand::Local(less));
         }
@@ -429,6 +435,76 @@ impl Lowering<'_> {
         self.finish(Terminator::Jump(done));
         self.current = done;
         Ok(less)
+    }
+
+    /// Whether the first list comes before the second: the first place where one's item is less
+    /// than the other's settles it, through the items' `<`, and if neither list has such a place
+    /// before one runs out, the shorter comes first.
+    fn list_less(
+        &mut self,
+        (first, second): (LocalId, LocalId),
+        item: &Type,
+        span: Span,
+    ) -> Lowered<LocalId> {
+        let (mine, theirs) = (self.list_length(first, span), self.list_length(second, span));
+        // Unless an item settles it, the shorter comes first, and the items are read up to its end.
+        let less = self.temporary(Type::Bool);
+        let lengths = (Operand::Local(mine), Operand::Local(theirs));
+        self.emit(InstKind::Binary { dest: less, op: BinOp::Lt, lhs: lengths.0, rhs: lengths.1 }, span);
+        let shorter = self.temporary(Type::Int);
+        self.emit(InstKind::Copy { dest: shorter, value: Operand::Local(theirs) }, span);
+        let (mine_shorter, counted) = (self.new_block(), self.new_block());
+        self.finish(Terminator::Branch {
+            cond: Operand::Local(less),
+            then: mine_shorter,
+            otherwise: counted,
+        });
+        self.current = mine_shorter;
+        self.emit(InstKind::Copy { dest: shorter, value: Operand::Local(mine) }, span);
+        self.finish(Terminator::Jump(counted));
+        self.current = counted;
+        // No name a program can write.
+        let names = ["\0ordered".to_owned()];
+        let counting = super::lists::Counting {
+            names: &names,
+            first: Operand::Int(0),
+            limit: Operand::Local(shorter),
+            down: false,
+            items: None,
+            back: None,
+        };
+        self.counting(counting, span, |lowering| {
+            let at = lowering.lookup("\0ordered").ok_or("a place in a list has no name")?;
+            let (mine, theirs) = (lowering.temporary(item.clone()), lowering.temporary(item.clone()));
+            let index = Operand::Local(at);
+            lowering.emit(
+                InstKind::GetIndex { dest: mine, object: Operand::Local(first), index: index.clone() },
+                span,
+            );
+            lowering.emit(InstKind::GetIndex { dest: theirs, object: Operand::Local(second), index }, span);
+            // The first items where one is less than the other end the loop.
+            let out = lowering.loops.last().map(|within| within.exit).ok_or("a loop went missing")?;
+            let (mine, theirs) = (Operand::Local(mine), Operand::Local(theirs));
+            for (pair, answer) in [((mine.clone(), theirs.clone()), true), ((theirs, mine), false)] {
+                let settled = lowering.operate(BinOp::Lt, pair, &Type::Bool, span)?;
+                let (settles, next) = (lowering.new_block(), lowering.new_block());
+                lowering.finish(Terminator::Branch { cond: settled, then: settles, otherwise: next });
+                lowering.current = settles;
+                lowering.emit(InstKind::Copy { dest: less, value: Operand::Bool(answer) }, span);
+                lowering.finish(Terminator::Jump(out));
+                lowering.current = next;
+            }
+            Ok(())
+        })?;
+        Ok(less)
+    }
+
+    /// How many items a list holds, in a temporary.
+    fn list_length(&mut self, list: LocalId, span: Span) -> LocalId {
+        let dest = self.temporary(Type::Int);
+        let (name, args) = ("list.len".to_owned(), vec![Operand::Local(list)]);
+        self.emit(InstKind::Builtin { dest: Some(dest), name, args, changes: false }, span);
+        dest
     }
 
     /// Makes both sides of `==` one type: a value and an optional compare as optionals.

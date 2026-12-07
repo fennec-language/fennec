@@ -885,6 +885,8 @@ pub(crate) fn unknown_type(name: &str, span: Span) -> Diagnostic {
     match name {
         "double" | "f16" => diagnostic.with_help("write `float`, or `f32` for 32 bits"),
         "usize" | "isize" | "long" => diagnostic.with_help("write `int`"),
+        // `int` is 64 bits, the widest integer there is, so a wider one is written as `int` too.
+        "i128" | "u128" => diagnostic.with_help("write `int`, which is 64 bits, the widest integer there is"),
         "string" | "String" => diagnostic.with_help("write `str`"),
         "boolean" | "Bool" => diagnostic.with_help("write `bool`"),
         "List" | "Dict" | "Set" => diagnostic.with_help(format!("write `{}`", name.to_lowercase())),

@@ -29,6 +29,31 @@ fn syntax_errors_say_what_was_expected_and_found() {
     }
 }
 
+/// An arrow's body is one value, so a `=` or `+=` after it would change a name, which an arrow
+/// can't. It's said as that, where it was "expected `)`, found `+=`".
+#[test]
+fn an_arrow_that_changes_a_name_says_its_body_is_one_value() {
+    let cases = [
+        ("launch(() => count += 1)", "an arrow's body is one value, so it can't change `count` with `+=`"),
+        (
+            "apply(item => item.total = 0)",
+            "an arrow's body is one value, so it can't change `item.total` with `=`",
+        ),
+        (
+            "apply(item => totals[0] -= 1)",
+            "an arrow's body is one value, so it can't change a name with `-=`",
+        ),
+    ];
+    for (source, message) in cases {
+        let error = fennec_syntax::parse(&format!("x = {source}\n")).err();
+        assert_eq!(error.as_ref().map(|diagnostic| diagnostic.message.as_str()), Some(message), "{source}");
+        let help = error.and_then(|diagnostic| diagnostic.help).unwrap_or_default();
+        assert!(help.starts_with("an arrow reads the names around it but doesn't change them"), "{help}");
+    }
+    let fine = "x = sorted(items, key=item => item.name, reverse=True)\ny = (n => n == 1)\n";
+    assert!(fennec_syntax::parse(fine).is_ok());
+}
+
 #[test]
 fn lexer_errors_point_at_one_character() {
     let cases = [

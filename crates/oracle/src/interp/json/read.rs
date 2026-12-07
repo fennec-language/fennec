@@ -12,7 +12,7 @@ use std::collections::HashMap;
 use fennec_check::Type;
 use fennec_syntax::{Expr, Span};
 
-use super::parse::{self, Entry, Node, cut_input, grouped, holds_too_big, is_float_text};
+use super::parse::{self, Bad, Entry, Node, cut_input, first_too_big, grouped, is_float_text, too_big_at};
 use super::{Names, Options, SavedField, article, parse_error, spelled_as, type_name};
 use crate::interp::calls::ArgVal;
 use crate::interp::{Flow, Interp, Run, unsupported};
@@ -110,6 +110,11 @@ fn says(message: String) -> Flow {
     Flow::Fail(parse_error(message, 0, 0), Span::default())
 }
 
+/// A load's failure at a place in the text.
+fn said_at(bad: Bad) -> Flow {
+    Flow::Fail(parse_error(bad.message, bad.line, bad.column), Span::default())
+}
+
 /// A failing load whose message the oracle can't be sure of.
 fn refused<T>(why: &str) -> Run<T> {
     unsupported(format!("json.loads failing ({why})"))
@@ -123,8 +128,8 @@ fn found(node: &Node) -> &'static str {
         Node::Str(_) => "a str",
         Node::Array(_) => "a list",
         Node::Bool(_) => "a bool",
-        Node::Number(number) if is_float_text(number) => "a float",
-        Node::Number(_) => "an int",
+        Node::Number(number, _) if is_float_text(number) => "a float",
+        Node::Number(..) => "an int",
     }
 }
 
@@ -136,18 +141,12 @@ impl Interp {
             Err(bad) => return Err(Flow::Fail(parse_error(bad.message, bad.line, bad.column), span)),
         };
         let mut reading = Reading::new(options);
-        let read =
-            self.read(&parsed.node, ty, &mut reading, false).and_then(|value| match reading.problem() {
-                Some(problem) => Err(says(problem)),
-                None => Ok(value),
-            });
+        let read = self.read(&parsed, ty, &mut reading, false).and_then(|value| match reading.problem() {
+            Some(problem) => Err(says(problem)),
+            None => Ok(value),
+        });
         match read {
-            // Text that doesn't load is checked as JSON first: an int too big for an int is what's
-            // wrong with it, even where it's not what failed.
-            Err(Flow::Fail(error, _)) => match parsed.too_big {
-                Some(bad) => Err(Flow::Fail(parse_error(bad.message, bad.line, bad.column), span)),
-                None => Err(Flow::Fail(error, span)),
-            },
+            Err(Flow::Fail(error, _)) => Err(Flow::Fail(error, span)),
             other => other,
         }
     }
@@ -157,7 +156,7 @@ impl Interp {
         self.tick()?;
         match (ty, node) {
             (Type::Int, _) => read_int(node, reading, in_key).map(Value::Int),
-            (Type::Float, Node::Number(number)) => match number.parse::<f64>() {
+            (Type::Float, Node::Number(number, _)) => match number.parse::<f64>() {
                 Ok(x) if x.is_infinite() => Err(says(format!("{} is too big for a float", reading.here()))),
                 Ok(x) => Ok(Value::Float(x)),
                 Err(_) => unsupported("a number Rust can't read"),
@@ -165,7 +164,7 @@ impl Interp {
             (Type::Float, _) => Err(reading.misfit("float", node)),
             // Read as a float first, as std does to check the number, and then straight to the
             // nearest `f32`, rounded once.
-            (Type::Sized(fennec_check::Num::F32), Node::Number(number)) => {
+            (Type::Sized(fennec_check::Num::F32), Node::Number(number, _)) => {
                 match (number.parse::<f64>(), number.parse::<f32>()) {
                     (Ok(wide), _) if wide.is_infinite() => {
                         Err(says(format!("{} is too big for a float", reading.here())))
@@ -606,8 +605,8 @@ impl Interp {
         let mut read: Vec<Option<Value>> = saved.iter().map(|_| None).collect();
         for entry in entries {
             let Some(at) = place_of(&entry.key, &listed, names) else {
-                if holds_too_big(&entry.value) {
-                    return Err(says("an int too big for an int".to_owned()));
+                if let Some((number, at)) = first_too_big(&entry.value) {
+                    return Err(said_at(too_big_at(number, at)));
                 }
                 continue;
             };
@@ -694,7 +693,7 @@ fn read_u64(node: &Node, reading: &Reading, in_key: bool) -> Run<Value> {
     let doesnt_fit = |shown: &str| {
         says(format!("{} {shown} doesn't fit in u64, which holds 0 to 18446744073709551615", reading.here()))
     };
-    if let Node::Number(number) = node
+    if let Node::Number(number, _) = node
         && number.len() >= 19
         && !number.starts_with('0')
         && number.bytes().all(|b| b.is_ascii_digit())
@@ -719,9 +718,9 @@ fn read_u64(node: &Node, reading: &Reading, in_key: bool) -> Run<Value> {
 
 fn read_int(node: &Node, reading: &Reading, in_key: bool) -> Run<i64> {
     match node {
-        // One too big for an int fails the read, and the text is said to be wrong for it.
-        Node::Number(number) if !is_float_text(number) => {
-            number.parse::<i64>().map_err(|_| says("an int too big for an int".to_owned()))
+        // One too big for an int fails the read, said where it starts.
+        Node::Number(number, at) if !is_float_text(number) => {
+            number.parse::<i64>().map_err(|_| said_at(too_big_at(number, *at)))
         }
         Node::Str(key) if in_key => {
             // `int()` reads it, past the spaces around it and a `+`, and then it has to be

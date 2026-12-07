@@ -87,6 +87,7 @@ pub use threading::add_capability_fixes;
 mod tuple_lowering;
 mod types;
 mod union_sources;
+mod values;
 mod waits;
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
@@ -388,7 +389,7 @@ fn library_parses() -> Result<(), Vec<Diagnostic>> {
 /// An import can't take one of these names with `as`.
 pub fn provided_everywhere(name: &str) -> bool {
     (builtins::is_builtin(name) && !name.contains('.'))
-        || program::BUILT_IN_TYPES.contains(&name)
+        || program::is_built_in_type(name)
         || program::BUILT_IN_INTERFACES.contains(&name)
 }
 

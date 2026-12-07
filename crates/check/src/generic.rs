@@ -131,22 +131,28 @@ impl FnCx<'_> {
             };
             return Err((what, SHARED_COMPARED_FIX.to_owned()));
         }
-        // A capability isn't a value, and nor is what holds one, so neither is compared or
-        // hashed. A capability alone is said below, as a type that can't be.
-        if matches!(bound, "Eq" | "Hashable")
-            && !crate::shared::is_capability_type(ty)
-            && self.checker.holds_capability(&self.checker.settled(ty), &mut Vec::new())
-        {
-            let cant = if bound == "Eq" { "compared with `==`" } else { "hashed" };
-            return Err((
-                format!("{} holds a capability, so it can't be {cant}", show(ty)),
-                "compare or key it by what else it holds, one field at a time".to_owned(),
-            ));
+        // A handle isn't a plain value, and nor is what holds one (`values.rs`), so neither is
+        // compared or hashed, but where a type's own `def ==` decides. A handle alone is said
+        // below, as a type that can't be.
+        if matches!(bound, "Eq" | "Hashable") {
+            let settled = self.checker.settled(ty);
+            let own = bound == "Eq"
+                && settled
+                    .method_owner()
+                    .is_some_and(|name| self.checker.program.method(name, "==").is_some());
+            if self.checker.handle_of(&settled).is_none()
+                && !own
+                && let Some(kind) = self.checker.handle_where(&settled, &|_| true)
+            {
+                let cant = if bound == "Eq" { "compared with `==`" } else { "hashed" };
+                return Err((
+                    format!("{} holds {}, so it can't be {cant}", show(ty), kind.said()),
+                    "compare or key it by what else it holds, one field at a time".to_owned(),
+                ));
+            }
         }
         let fits = match bound {
-            "Eq" => {
-                !matches!(ty, Type::Function(_) | Type::Arrow(..)) && !crate::shared::is_capability_type(ty)
-            }
+            "Eq" => self.checker.handle_of(ty).is_none(),
             "Format" => !matches!(ty, Type::Function(_) | Type::Arrow(..)),
             "Hashable" => self.is_hashable(ty),
             "Ordered" => self.is_ordered(ty),
@@ -192,8 +198,8 @@ impl FnCx<'_> {
     /// collections that change, and what holds them.
     fn is_hashable(&self, ty: &Type) -> bool {
         match ty {
-            // A capability isn't a value: it's how a program reaches outside itself.
-            ty if crate::shared::is_capability_type(ty) => false,
+            // A handle isn't a plain value (`values.rs`).
+            ty if self.checker.handle_of(ty).is_some() => false,
             Type::List(_)
             | Type::Buffer(_)
             | Type::Set(_)

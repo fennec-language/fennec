@@ -227,10 +227,9 @@ impl FnCx<'_> {
         }
     }
 
-    /// Whether `ty` is a channel's end from the standard library: a `Channel`, `Sender` or `Inbox`.
+    /// Whether `ty` is a channel's end, by the table of handles (`values.rs`).
     fn channel_end(&self, ty: &Type) -> bool {
-        matches!(ty, Type::Generic(name, _) if matches!(name.as_str(), "Channel" | "Sender" | "Inbox")
-            && self.checker.program.type_info(name).is_some_and(|info| info.prelude))
+        self.checker.handle_of(ty) == Some(crate::values::Handle::ChannelEnd)
     }
 
     /// Whether a value of type `ty` can hold one of type `lent`: it is one, or one is among its

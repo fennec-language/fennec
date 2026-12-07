@@ -622,7 +622,7 @@ pack-limits-given-loads-changes | none yet
 json-toml-nest-most-500 | none yet
 they-dont-limit-text-size | none yet
 http-server-reads-most-8 | none yet
-chunked-body-size-lines-most | none yet
+chunked-body-size-lines-most | outside | crates/fennec/tests/llvm/servers.rs::a_chunked_bodys_framing_line_is_refused_once_its_past_its_most
 transfer-encoding-beside-content-length | none yet
 past-them-answers-414-for | none yet
 each-request-come-whole-within | none yet
@@ -653,6 +653,9 @@ redirect-from-https-plain-http | none yet
 redirect-location-read-as-url | none yet
 caller-host-header-stands-in | none yet
 status-read-only-from-line | none yet
+connection-server-took-from-net | outside | crates/fennec/tests/llvm/servers.rs::a_servers_connection_holds_a_line_to_64_kib_unless_told_otherwise crates/rt/src/stdlib/net.rs::a_servers_connection_waits_a_while_and_holds_a_shorter_line
+client-connection-from-net-connect | outside | crates/rt/src/stdlib/net.rs::a_servers_connection_waits_a_while_and_holds_a_shorter_line crates/rt/src/stdlib/net.rs::a_clients_line_read_refuses_long_lines_and_bare_line_feeds
+line-past-most-fails-with | outside | crates/fennec/tests/llvm/servers.rs::a_servers_connection_holds_a_line_to_64_kib_unless_told_otherwise crates/rt/src/stdlib/net.rs::a_servers_connection_waits_a_while_and_holds_a_shorter_line
 time-parse-reads-years-from | none yet
 int-parse-float-parse-sized | none yet
 failure-quotes-text-past-40 | none yet
@@ -793,8 +796,8 @@ inside-lock-print-finds-megabyte | none yet
 nothing-printed-dropped-program-ends | none yet
 program-with-no-tasks-writes | none yet
 capability-isnt-value-reaches-outside | explains | checker-lane
-so-compared-or-key-compile-errors | refused | crates/check/tests/safety.rs::a_capability_isnt_compared_or_a_key
-asking-whether-one-might-be | runs | docs/claims/capability-held-compares-by-the-rest.fen
+so-compared-or-key-compile-errors | refused | crates/check/tests/safety.rs::a_value_holding_a_capability_isnt_compared_or_a_key
+asking-whether-one-might-be | runs | docs/claims/capability-might-be-none-asked.fen
 chat-server-rooms-every-connection | none yet
 rooms-made-in-main-passed | none yet
 nothing-waits-inside-lock-recent | none yet

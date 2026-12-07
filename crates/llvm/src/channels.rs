@@ -268,7 +268,9 @@ impl Emit<'_, '_, '_> {
                 self.line(&format!("{word} = ptrtoint ptr {block} to i64"));
                 (word, "1", Box::new(move |emit: &mut Self| emit.release_block(&block, &kind)))
             }
-            Kind::List(_) | Kind::Str | Kind::Bytes | Kind::Boxed(_) | Kind::Dict(..) => {
+            // A function is the address of its closure's block, which the runtime copies with what it
+            // holds, as it does what a launched task captures.
+            Kind::List(_) | Kind::Str | Kind::Bytes | Kind::Boxed(_) | Kind::Dict(..) | Kind::Closure(..) => {
                 let word = self.temp();
                 self.line(&format!("{word} = ptrtoint ptr {value} to i64"));
                 (word, "1", nothing)
@@ -308,7 +310,7 @@ impl Emit<'_, '_, '_> {
                 self.release_block(&block, &kind);
                 Ok(())
             }
-            Kind::List(_) | Kind::Str | Kind::Bytes | Kind::Boxed(_) | Kind::Dict(..) => {
+            Kind::List(_) | Kind::Str | Kind::Bytes | Kind::Boxed(_) | Kind::Dict(..) | Kind::Closure(..) => {
                 let block = self.temp();
                 self.line(&format!("{block} = inttoptr i64 {word} to ptr"));
                 self.assign(dest, &block)

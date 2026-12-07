@@ -2029,6 +2029,63 @@ def main(net: Net, stdout: Stdout):
     Ok(())
 }
 
+/// Each line framing a chunked body is refused once it's past what it may hold, as it's read, not
+/// once its end comes (reviewer round 3, item 7): a size line past its 1,024 bytes, more than its
+/// ending after a chunk's data, and a trailer past what's left of the framing's 1 MiB. Each is sent
+/// with no end and answered at once, well within the request's 30 s. Before, a size line was read
+/// up to a mebibyte before its 1,024 were checked, so the first wasn't answered at all while its
+/// end didn't come, and the server held all of it.
+#[test]
+fn a_chunked_bodys_framing_line_is_refused_once_its_past_its_most() -> std::io::Result<()> {
+    use std::io::{ErrorKind, Read, Write};
+    if !ready() {
+        return Ok(());
+    }
+    let source = r"from std.net import Request, Response
+
+def respond(request: Request) -> Response:
+    return Response(status=200, body=request.path.encode())
+
+def main(net: Net, stdout: Stdout):
+    with net.listen(0)? as server:
+        stdout.print(server.port)
+        server.serve(respond, timeout=30s)
+";
+    let dir = folder("http_server_chunk_lines")?;
+    let program = dir.join("serve.fen");
+    std::fs::write(&program, source)?;
+    let (program, executable) = (program.to_string_lossy().into_owned(), dir.join("serve"));
+    let built = fennec(&["build", &program, "-o", &executable.to_string_lossy()], &dir)?;
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+    let mut server = Running(Command::new(&executable).stdout(std::process::Stdio::piped()).spawn()?);
+    let port: u16 = server.first_line()?.trim().parse().map_err(|_| ErrorKind::InvalidData)?;
+    let head = "POST /up HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n";
+    let lines: [(String, &str, &str); 3] = [
+        (format!("{head}{}", "f".repeat(2000)), "400", "a chunk's size line is too long"),
+        (format!("{head}1\r\nx{}", "y".repeat(100)), "400", "a chunk's data doesn't end where its size says"),
+        (format!("{head}0\r\nx-a: {}", "b".repeat(1_100_000)), "431", "the trailers are too big"),
+    ];
+    for (sent, status, reason) in lines {
+        let mut client = std::net::TcpStream::connect(("127.0.0.1", port))?;
+        client.set_read_timeout(Some(std::time::Duration::from_secs(10)))?;
+        let started = std::time::Instant::now();
+        // The server may close before it's all been sent.
+        let _ = client.write_all(sent.as_bytes());
+        let mut answer = Vec::new();
+        let _ = client.read_to_end(&mut answer);
+        let said = String::from_utf8_lossy(&answer);
+        let shown: String = sent.chars().take(head.len() + 12).collect();
+        assert!(
+            said.starts_with(&format!("HTTP/1.1 {status}")) && said.contains(reason),
+            "{shown:?}: {said}"
+        );
+        assert!(started.elapsed() < std::time::Duration::from_secs(5), "{shown:?}: answered late");
+    }
+    drop(server);
+    std::fs::remove_dir_all(&dir)?;
+    Ok(())
+}
+
 /// A request's `timeout` starts with its first byte, so a client that keeps its connection open
 /// between requests doesn't have the wait taken from its next one (#2999).
 ///
@@ -3911,6 +3968,83 @@ def main(net: Net, stdout: Stdout) fails NetError:
     assert!(ended.success(), "{ended}");
     drop(server);
     std::fs::remove_dir_all(&dir)?;
+    Ok(())
+}
+
+/// A connection a server took holds a line to 64 KiB, its ending included, unless `max_line=` lets
+/// it hold more, and a read given `timeout=` gives up then, on both runtimes: a client can't hold a
+/// round, or its memory, for good. Given no `timeout=`, a read there waits 5 minutes, which
+/// `net::tests::a_servers_connection_waits_a_while_and_holds_a_shorter_line` holds to. From the
+/// HTTP server limits audit (#2999).
+#[test]
+fn a_servers_connection_holds_a_line_to_64_kib_unless_told_otherwise() -> std::io::Result<()> {
+    use std::io::{BufRead as _, Write as _};
+    if !ready() || !crate::executables::threads_runtime_built() {
+        return Ok(());
+    }
+    let source = "from std.net import NetError
+
+## How long the line read was, or why it failed.
+def answer(read: () -> str? fails NetError) -> str:
+    line = read() except why:
+        return why.message()
+    text = line else \"\"
+    return str(len(text))
+
+def main(net: Net, stdout: Stdout) fails NetError:
+    with net.listen(0)? as server:
+        stdout.print(server.port)
+        for conn in parallel(server):
+            asked = conn.read_line()? else \"\"
+            mut said = \"\"
+            if asked == \"raised\":
+                said = answer(() => conn.read_line(max_line=65537)?)
+            elif asked == \"quick\":
+                said = answer(() => conn.read_line(timeout=50ms)?)
+            else:
+                said = answer(() => conn.read_line()?)
+            conn.write(f\"{said}\\n\")?
+";
+    let long = format!("{}\n", "x".repeat(65_536));
+    for threads in ["0", "1"] {
+        let dir = folder(&format!("served_line_cap_{threads}"))?;
+        let program = dir.join("lines.fen");
+        std::fs::write(&program, source)?;
+        let executable = dir.join("lines");
+        let built = crate::executables::fennec_command()
+            .args(["build", &program.to_string_lossy(), "-o", &executable.to_string_lossy()])
+            .env("FENNEC_HOME", &dir)
+            .env("FENNEC_THREADS_RUNTIME", threads)
+            .output_before(FENNEC_DEADLINE)?;
+        assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+        let mut server = Running(
+            Command::new(&executable)
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::null())
+                .spawn()?,
+        );
+        let port: u16 = server.first_line()?.trim().parse().map_err(|_| std::io::ErrorKind::InvalidData)?;
+        // What the server answers `asked` and then `sent` with, the connection left open.
+        let ask = |asked: &str, sent: &[u8]| -> std::io::Result<String> {
+            let mut stream = std::net::TcpStream::connect(("127.0.0.1", port))?;
+            stream.set_read_timeout(Some(crate::executables::WALL_DEADLINE))?;
+            stream.write_all(format!("{asked}\n").as_bytes())?;
+            stream.write_all(sent)?;
+            let mut back = String::new();
+            let _ = std::io::BufReader::new(stream).read_line(&mut back);
+            Ok(back)
+        };
+        assert_eq!(
+            ask("plain", long.as_bytes())?,
+            "a line was longer than 65536 bytes\n",
+            "threads {threads}"
+        );
+        assert_eq!(ask("raised", long.as_bytes())?, "65536\n", "threads {threads}");
+        assert_eq!(ask("plain", b"short\n")?, "5\n", "threads {threads}");
+        assert_eq!(ask("quick", b"")?, "gave up after 0.05s\n", "threads {threads}");
+        drop(server);
+        std::fs::remove_dir_all(&dir)?;
+    }
     Ok(())
 }
 

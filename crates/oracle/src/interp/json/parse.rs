@@ -11,8 +11,9 @@ const MOST_DEEP: usize = 500;
 pub(crate) enum Node {
     Null,
     Bool(bool),
-    /// A number, as it's written.
-    Number(String),
+    /// A number, as it's written, and the line and column it starts at, where one too big for an
+    /// int is said to be when it's read as one.
+    Number(String, (i64, i64)),
     Str(String),
     Array(Vec<Node>),
     /// An object's entries, and the line and column its `{` is at, which a value in it that
@@ -38,18 +39,11 @@ pub(crate) struct Bad {
     pub(crate) column: i64,
 }
 
-/// Text that's JSON, but for ints too big for an int, which a float's place still reads.
-pub(crate) struct Parsed {
-    pub(crate) node: Node,
-    /// The first int too big for an int, which is what's said wrong with the text if it doesn't
-    /// load.
-    pub(crate) too_big: Option<Bad>,
-}
-
-/// Reads `text` as JSON, or says the first thing wrong with it.
-pub(crate) fn parse(text: &str) -> Result<Parsed, Bad> {
-    let mut reader = Reader { text, at: 0, too_big: None, counted: (0, 1, 1) };
-    let read = reader.value(0).and_then(|node| {
+/// Reads `text` as JSON, or says the first thing wrong with it. An int too big for an int is
+/// JSON, and what reads it says whether it fits: a float or a u64 may hold it.
+pub(crate) fn parse(text: &str) -> Result<Node, Bad> {
+    let mut reader = Reader { text, at: 0, counted: (0, 1, 1) };
+    reader.value(0).and_then(|node| {
         if reader.space() >= 0 {
             let found = reader.next_char();
             return Err(
@@ -57,11 +51,7 @@ pub(crate) fn parse(text: &str) -> Result<Parsed, Bad> {
             );
         }
         Ok(node)
-    });
-    match read {
-        Ok(node) => Ok(Parsed { node, too_big: reader.too_big }),
-        Err(bad) => Err(reader.too_big.unwrap_or(bad)),
-    }
+    })
 }
 
 /// Whether a number is written as a float, with a point or an exponent.
@@ -69,20 +59,28 @@ pub(crate) fn is_float_text(number: &str) -> bool {
     number.contains(['.', 'e', 'E'])
 }
 
-/// Whether a value holds an int too big for an int.
-pub(crate) fn holds_too_big(node: &Node) -> bool {
+/// The first int too big for an int that a value holds, and where it starts.
+pub(crate) fn first_too_big(node: &Node) -> Option<(&str, (i64, i64))> {
     match node {
-        Node::Number(number) => !is_float_text(number) && number.parse::<i64>().is_err(),
-        Node::Array(items) => items.iter().any(holds_too_big),
-        Node::Object(entries, _) => entries.iter().any(|entry| holds_too_big(&entry.value)),
-        Node::Null | Node::Bool(_) | Node::Str(_) => false,
+        Node::Number(number, at) if !is_float_text(number) && number.parse::<i64>().is_err() => {
+            Some((number, *at))
+        }
+        Node::Array(items) => items.iter().find_map(first_too_big),
+        Node::Object(entries, _) => entries.iter().find_map(|entry| first_too_big(&entry.value)),
+        Node::Number(..) | Node::Null | Node::Bool(_) | Node::Str(_) => None,
     }
+}
+
+/// What's said of an int too big for an int, read as one where `at` says it starts, as `bad_at`
+/// says a place.
+pub(crate) fn too_big_at(number: &str, (line, column): (i64, i64)) -> Bad {
+    let message = format!("{} is too big for an int, at line {line}, column {column}", quoted_input(number));
+    Bad { message, line, column }
 }
 
 struct Reader<'t> {
     text: &'t str,
     at: usize,
-    too_big: Option<Bad>,
     /// How far lines and columns are counted, and the line and column there, so each object's
     /// place is counted on from the one before it.
     counted: (usize, i64, i64),
@@ -386,9 +384,7 @@ impl Reader<'_> {
             self.at = start;
             return Err(self.bad("a number can't start with 0 unless it is 0"));
         }
-        let mut is_float = false;
         if self.byte() == 46 {
-            is_float = true;
             self.at += 1;
             let place = self.at;
             self.digits();
@@ -397,7 +393,6 @@ impl Reader<'_> {
             }
         }
         if matches!(self.byte(), 101 | 69) {
-            is_float = true;
             self.at += 1;
             if matches!(self.byte(), 43 | 45) {
                 self.at += 1;
@@ -411,11 +406,7 @@ impl Reader<'_> {
             }
         }
         let number = self.part(start, self.at);
-        if !is_float && number.parse::<i64>().is_err() && self.too_big.is_none() {
-            self.too_big =
-                Some(self.bad_at(&format!("{} is too big for an int", quoted_input(&number)), start));
-        }
-        Ok(Node::Number(number))
+        Ok(Node::Number(number, self.place_of(start)))
     }
 }
 

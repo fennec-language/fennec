@@ -24,6 +24,45 @@ fn a_capability_cant_be_made_by_hand() {
     );
 }
 
+/// A capability isn't a value: it's how a program reaches outside itself. So it isn't compared
+/// with `==`, `!=` or `in`, given where `T: Eq` goes, or made a set item or dict key. Asking
+/// whether one that might be None is, and a struct or tuple holding one, compare and key as they
+/// do today.
+#[test]
+fn a_capability_isnt_compared_or_a_key() {
+    let program = "
+        struct App:
+            out: Stdout
+            name: str
+
+        def same[T: Eq](first: T, second: T) -> bool:
+            return first == second
+
+        def main(stdout: Stdout, args: Args):
+            stdout.print(stdout == stdout, stdout != stdout)
+            stdout.print(stdout in [stdout], same(stdout, stdout))
+            seen = {stdout}
+            counts = {stdout: 1}
+            maybe: Stdout? = stdout if len(args) > 5 else None
+            app = App(out=stdout, name='a')
+            stdout.print(maybe == None, app == App(out=stdout, name='a'), (1, stdout) == (1, stdout))
+            stdout.print(len(seen), len(counts), len({app}))
+    ";
+    let compared = "can't compare a capability: it's how a program reaches outside itself, not a value";
+    let key = "`Stdout` can't be a dict key or set item, because a capability is how a program reaches outside itself, not a value";
+    assert_eq!(
+        problems(program),
+        [
+            format!("`==` {compared} @ stdout"),
+            format!("`!=` {compared} @ stdout"),
+            format!("`in` {compared} @ stdout in [stdout]"),
+            "`Stdout` isn't an `Eq`: `Stdout` can't be compared with `==` @ same(stdout, stdout)".to_owned(),
+            // Said once for the key type, where it's first held.
+            format!("{key} @ seen"),
+        ]
+    );
+}
+
 /// `ref` over a generator is a compile error: its items are made one at a time and aren't
 /// anywhere to change (`docs/language.md`, Loops).
 #[test]

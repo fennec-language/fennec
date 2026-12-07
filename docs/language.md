@@ -467,6 +467,7 @@ identity: array[float, 4] = [1.0, 0.0, 0.0, 1.0]
 ```
 
 `array[T, N]` holds exactly `N` items where the array is, with no block of its own. <!-- claim: array-t-n-holds-exactly -->
+A big one, past about 64 KiB, is kept in a block of its own instead, so it can't overflow the stack, and nothing else about it changes. <!-- claim: big-one-past-about-64-kib -->
 Write one as a list of exactly `N` items where an array goes, or as `array[T, N]()`, which fills it with the item's zero: `0`, `0.0`, `False`, `""`, `None`, or a struct made from its defaults. <!-- claim: write-one-as-list-exactly -->
 It indexes, loops with `for` and `for ref`, and has `len`, `in` and `==`. <!-- claim: indexes-loops-with-for-for -->
 A plain `=` copies it. <!-- claim: plain-copies -->
@@ -1322,6 +1323,7 @@ user = found else return f"Nobody here is called {name}."
   One a builtin keeps as a value, as `append` into a `list[() -> int fails Shut]`, goes where its type does. <!-- claim: one-builtin-keeps-as-value -->
 - `?` means the same everywhere, `parallel` included: a failure in one round passes up out of the loop once the other rounds stop. <!-- claim: means-same-everywhere-parallel-included -->
   To let one piece fail alone, handle it in the body with `except why:`. <!-- claim: let-one-piece-fail-alone -->
+  A crash in a round is a crash of the code that made the call, and its report says the calls the crash left in the round before the caller's. <!-- claim: crash-in-round-is-callers -->
   `break` stops new rounds from starting and lets the running ones finish, and a failure passing up cuts them short, like a failed `launch`. <!-- claim: break-stops-new-rounds-from -->
   A `return` in a round, written as a statement or in an `except` arm, leaves the function, as from a plain loop. <!-- claim: return-in-round-written-as -->
   A `parallel` body or a server's round with a `return` in it runs its rounds one after another. <!-- claim: parallel-body-server-round-with -->
@@ -1919,6 +1921,10 @@ Once a megabyte is waiting, whatever prints next waits for room, a task parked s
 Inside a `lock`, a print that finds a megabyte waiting holds its thread, and the lock, until there's room. <!-- claim: inside-lock-print-finds-megabyte -->
 Nothing printed is dropped: a program that ends, fails, or is asked to stop writes everything waiting before its last line or its error, so one whose output is never read can't end. <!-- claim: nothing-printed-dropped-program-ends -->
 A program with no tasks writes as it prints, with nothing else to hold up. <!-- claim: program-with-no-tasks-writes -->
+
+A capability isn't a value: it's how a program reaches outside itself. <!-- claim: capability-isnt-value-reaches-outside -->
+So `==`, `!=` and `in` on one are compile errors, and so are one given where `T: Eq` goes and one as a set item or dict key. <!-- claim: so-compared-or-key-compile-errors -->
+Asking whether one that might be None is, `out is None`, is fine, and a struct or tuple holding one compares and keys by what else it holds. <!-- claim: asking-whether-one-might-be -->
 
 ## A whole program
 

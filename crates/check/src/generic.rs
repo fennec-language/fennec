@@ -132,7 +132,10 @@ impl FnCx<'_> {
             return Err((what, SHARED_COMPARED_FIX.to_owned()));
         }
         let fits = match bound {
-            "Eq" | "Format" => !matches!(ty, Type::Function(_) | Type::Arrow(..)),
+            "Eq" => {
+                !matches!(ty, Type::Function(_) | Type::Arrow(..)) && !crate::shared::is_capability_type(ty)
+            }
+            "Format" => !matches!(ty, Type::Function(_) | Type::Arrow(..)),
             "Hashable" => self.is_hashable(ty),
             "Ordered" => self.is_ordered(ty),
             _ => return self.fits_interface_or_says_why(ty, bound),
@@ -144,7 +147,12 @@ impl FnCx<'_> {
             "Ordered" => format!("define `def <(self, other: ...)` for {}", show(ty)),
             _ => "use a type made of numbers, text, bools, tuples and structs of those".to_owned(),
         };
-        Err((format!("{} can't be {}", show(ty), if bound == "Ordered" { "ordered" } else { "hashed" }), fix))
+        let cant = match bound {
+            "Ordered" => "ordered",
+            "Eq" => "compared with `==`",
+            _ => "hashed",
+        };
+        Err((format!("{} can't be {cant}", show(ty)), fix))
     }
 
     /// Whether values of a type can be put in order with `<`.
@@ -172,6 +180,8 @@ impl FnCx<'_> {
     /// collections that change, and what holds them.
     fn is_hashable(&self, ty: &Type) -> bool {
         match ty {
+            // A capability isn't a value: it's how a program reaches outside itself.
+            ty if crate::shared::is_capability_type(ty) => false,
             Type::List(_)
             | Type::Buffer(_)
             | Type::Set(_)

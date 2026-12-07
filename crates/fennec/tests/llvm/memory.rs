@@ -129,6 +129,27 @@ def main(stdout: Stdout):
     Ok(())
 }
 
+/// An array past about 64 KiB is kept in a block of its own, so it can't overflow the stack: 8192
+/// ints are kept in place and allocate nothing, and 8193 allocate the one block that holds them.
+#[test]
+fn an_array_past_64_kib_is_one_block() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    for (size, blocks) in [(8192, 0), (8193, 1)] {
+        let source = format!(
+            "def main(stdout: Stdout):
+    mut cells = array[int, {size}]()
+    cells[-1] = 7
+    stdout.print(cells[-1], len(cells))
+"
+        );
+        let counts = counts_of(&format!("array_of_{size}"), &source)?;
+        assert_eq!(count(&counts, "allocations"), Some(blocks), "{size}: {counts}");
+    }
+    Ok(())
+}
+
 /// A program built for a heap audit, under `FENNEC_AUDIT=1`, links a runtime with the audit in it
 /// and is checked as it ends. One whose heap is right says nothing and exits with 0. With the
 /// runtime told to leave a block that nothing holds, `FENNEC_AUDIT_SELFTEST`, the audit names it

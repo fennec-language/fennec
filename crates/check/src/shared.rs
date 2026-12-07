@@ -715,6 +715,29 @@ impl FnCx<'_> {
         false
     }
 
+    /// `==` and `!=` can't compare a capability, or a capability that might be None, but with
+    /// `None`: it's how a program reaches outside itself, not a value. A value holding one
+    /// compares as it does today. Said once, on the first side that's one; whether it was said.
+    pub(crate) fn compares_capability(
+        &mut self,
+        op: fennec_syntax::BinOp,
+        (left, right): (&Type, &Type),
+        spans: (Span, Span),
+    ) -> bool {
+        // Asking whether one that might be None is, `out == None`, compares no capability.
+        let (left, right) = (self.checker.settled(left), self.checker.settled(right));
+        if left == Type::None || right == Type::None {
+            return false;
+        }
+        for (ty, at) in [(&left, spans.0), (&right, spans.1)] {
+            if is_capability_type(&ty.without_none()) {
+                self.error(crate::messages::capability_compared(&format!("`{}`", op.symbol()), at));
+                return true;
+            }
+        }
+        false
+    }
+
     /// A failed `assert` that compares shows each side, which inside a lock body can't hold a
     /// `shared` value. `==` and `!=` are refused everywhere on one.
     pub(crate) fn assert_shown_in_lock(&mut self, cond: &Expr) {

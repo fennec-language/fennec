@@ -916,6 +916,11 @@ struct JsonReader:
     _seen = 0
     ## The case whose data is read next, as `Type.Case`, for what a failure in it says.
     _case_owner = ""
+    ## Whether a value passed over is only checked to be JSON: over the whole text, before a read
+    ## says what doesn't fit the type, and over an object's keys, before its fields are read. An
+    ## int too big for an int is left to what reads it then: a float or a u64 may hold it, a u64
+    ## past its largest says it doesn't fit, naming its field, and an int says it's too big.
+    _checking = False
 
     def _space(ref self) -> int:
         mut at = self._at
@@ -1051,7 +1056,10 @@ struct JsonReader:
         start = self._at
         if self._number_end(start) < 0: fail self._misfit("int")
         end = self._number_end(start)
-        n = int(text_part(self._source, start, end)) except InvalidValue(): fail no_reason()
+        number = text_part(self._source, start, end)
+        n = int(number) except InvalidValue():
+            if not self._explain: fail no_reason()
+            fail self._bad_at(f"{quoted_input(number)} is too big for an int", start)
         self._at = end
         return n
 
@@ -1651,6 +1659,7 @@ struct JsonReader:
     ## read. Only a read that's explaining a failure does this.
     def _unknown_first(ref self, fields: list[(str, str)]) fails ParseError:
         start = self._at
+        self._checking = True
         while True:
             # A key that's a field's saved name is matched where it is; any other is read.
             if self._names != .SnakeCase or self._explained_key(fields) < 0:
@@ -1662,6 +1671,7 @@ struct JsonReader:
             b = self._space()
             self._at += 1
             if b != 44: break
+        self._checking = False
         self._at = start
 
     def _unknown(self, key: str, fields: list[(str, str)]) -> ParseError:
@@ -2146,7 +2156,7 @@ struct JsonReader:
             self._digits()
             if self._at == place:
                 fail self._bad(f"expected a digit in the exponent, but found {self._next_char()}")
-        if not is_float:
+        if not is_float and not self._checking:
             number = text_part(self._source, start, self._at)
             _ = int(number) except InvalidValue(): fail self._bad_at(
                 f"{quoted_input(number)} is too big for an int",
@@ -2189,13 +2199,15 @@ def read_value[T: Deserializable](ref src: JsonReader) -> T fails ParseError:
     return value
 
 ## Fails with what's wrong with text that failed to read: first anything wrong with it as JSON,
-## then what doesn't fit the type, found by reading it again keeping track of where it is.
+## then what doesn't fit the type, found by reading it again keeping track of where it is. An int
+## too big for an int is what doesn't fit, where it's read: a `u64` field past the largest u64
+## says so, as a negative one does, and a fine one isn't blamed for what failed after it.
 def explained[T: Deserializable](
     text: str,
     names: JsonNames,
     extra: JsonExtra,
 ) -> T fails ParseError:
-    mut check = JsonReader(_source=text)
+    mut check = JsonReader(_source=text, _checking=True)
     check._whole()?
     mut src = JsonReader(_source=text, _names=names, _extra=extra, _explain=True)
     return read_value[T](ref src)?

@@ -1,4 +1,4 @@
-# decision: `int(text)` and `float(text)` fail with `InvalidValue`
+# decision: Text is read as a number with `int.parse` and `float.parse`, which fail with `InvalidValue`
 
 from std.math import PI, ceil, cos, floor, sin, sqrt
 

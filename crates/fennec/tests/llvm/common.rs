@@ -60,24 +60,25 @@ pub(super) fn folder(name: &str) -> std::io::Result<fennec_temp::Temp> {
     Ok(dir)
 }
 
+/// What the program built with LLVM does is what's expected for it.
 pub(super) fn same_as_pinned(name: &str, source: &str) -> std::io::Result<()> {
     let (ours, wanted) = both(name, source)?;
     assert_eq!(ours, wanted);
     Ok(())
 }
 
-/// What the program printed, its errors and its exit code, as pinned in `tests/fixtures/outcomes`
-/// before the engines were removed.
-pub(super) fn pinned_outcome(name: &str, source: &str) -> std::io::Result<Outcome> {
-    pinned_in("outcomes", name, source)
+/// What the program the test names `name` should print, say on standard error and end with, as
+/// [`expected`] reads it. A test whose program has no expected file fails, saying where to write
+/// what the program should do: from reading it, never from a run of the build under test.
+pub(crate) fn pinned_outcome(name: &str) -> std::io::Result<Outcome> {
+    expected(name)?.ok_or_else(|| {
+        std::io::Error::other(format!(
+            "there's no tests/fixtures/expected/{name}.out: write there what the program should print, and in {name}.err what it says as it fails, if it does"
+        ))
+    })
 }
 
-/// The outcome pinned as `name` for the program at `program` (see `pinned_outcome`).
-pub(crate) fn pinned_outcome_of(program: &Path, name: &str) -> std::io::Result<Outcome> {
-    pinned_in("outcomes", name, &std::fs::read_to_string(program)?)
-}
-
-/// What the program printed, its errors and its exit code, built with LLVM, and what was pinned.
+/// What the program printed, its errors and its exit code, built with LLVM, and what's expected.
 pub(super) fn both(name: &str, source: &str) -> std::io::Result<(Outcome, Outcome)> {
     both_built(name, source, &[])
 }
@@ -94,32 +95,9 @@ pub(super) fn both_built(name: &str, source: &str, how: &[&str]) -> std::io::Res
     let built = fennec(&args, &dir)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let ours = apart_from(&dir, outcome(&Command::new(&executable).output_within()?));
-    let wanted = pinned(name, source, || Ok(ours.clone()))?;
+    let wanted = pinned_outcome(name)?;
     std::fs::remove_dir_all(&dir)?;
     Ok((ours, wanted))
-}
-
-/// The outcome pinned for program `name` in `tests/fixtures/pinned`, one file for each program,
-/// named as the test names it. They were pinned before the engines were removed.
-pub(super) fn pinned(
-    name: &str,
-    source: &str,
-    reference: impl FnOnce() -> std::io::Result<Outcome>,
-) -> std::io::Result<Outcome> {
-    // With `FENNEC_PIN_OUTPUTS` set, it's written from `reference`, the build's own outcome, which
-    // then has to be checked by reading it: a new test's expected outcome is decided before it's
-    // built, not copied from it.
-    if std::env::var_os("FENNEC_PIN_OUTPUTS").is_some() {
-        let (out, err, code) = reference()?;
-        let code = code.map_or_else(|| "none".to_owned(), |code| code.to_string());
-        let hash = fennec_blake3::hash(source.as_bytes()).to_hex();
-        let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/pinned");
-        std::fs::create_dir_all(&folder)?;
-        let text =
-            format!("source {hash}\ncode {code}\nstdout {}\n{out}stderr {}\n{err}", out.len(), err.len());
-        std::fs::write(folder.join(format!("{name}.txt")), text)?;
-    }
-    pinned_in("pinned", name, source)
 }
 
 /// An outcome with the folder it ran in written as `<dir>`, so it reads the same wherever it ran.
@@ -135,26 +113,6 @@ pub(crate) fn apart_from(dir: &Path, (out, err, code): Outcome) -> Outcome {
             .replace("<dir>\\", "<dir>/")
     };
     (plain(out), plain(err), code)
-}
-
-/// The outcome pinned for program `name` in `tests/fixtures/{kind}`. One pinned for other source
-/// than `source` is out of date, as is a missing one, and the test says so: what the program should
-/// do is then checked by hand and written there.
-pub(super) fn pinned_in(kind: &str, name: &str, source: &str) -> std::io::Result<Outcome> {
-    if let Some(expected) = expected(name)? {
-        return Ok(expected);
-    }
-    let file =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures").join(kind).join(format!("{name}.txt"));
-    let hash = fennec_blake3::hash(source.as_bytes()).to_hex();
-    let text = std::fs::read_to_string(&file).unwrap_or_default();
-    let read = read_pinned(&text).filter(|(pinned_for, _)| *pinned_for == hash);
-    read.map(|(_, outcome)| outcome).ok_or_else(|| {
-        std::io::Error::other(format!(
-            "{} is missing or was pinned for other source: check what the program should do, and write it there, for source {hash}",
-            file.display()
-        ))
-    })
 }
 
 /// What the program the test names `name` should do, written by hand in `tests/fixtures/expected`
@@ -178,19 +136,6 @@ pub(super) fn expected(name: &str) -> std::io::Result<Option<Outcome>> {
     }
 }
 
-/// A pinned file's source hash and outcome.
-pub(super) fn read_pinned(text: &str) -> Option<(String, Outcome)> {
-    let (hash, rest) = text.strip_prefix("source ")?.split_once('\n')?;
-    let (code, rest) = rest.strip_prefix("code ")?.split_once('\n')?;
-    let (length, rest) = rest.strip_prefix("stdout ")?.split_once('\n')?;
-    let (out, rest) = rest.split_at_checked(length.parse().ok()?)?;
-    let (length, err) = rest.strip_prefix("stderr ")?.split_once('\n')?;
-    if err.len() != length.parse::<usize>().ok()? {
-        return None;
-    }
-    Some((hash.to_owned(), (out.to_owned(), err.to_owned(), code.parse().ok())))
-}
-
 pub(crate) type Outcome = (String, String, Option<i32>);
 
 pub(crate) fn outcome(output: &Output) -> Outcome {
@@ -212,7 +157,7 @@ pub(super) fn same_as_expected_in_both_builds(name: &str, source: &str) -> std::
     std::fs::write(&program, source)?;
     let (program, executable) = (program.to_string_lossy().into_owned(), dir.join(name));
     let output = executable.to_string_lossy().into_owned();
-    let (wanted_out, wanted_err, wanted_code) = pinned_outcome(name, source)?;
+    let (wanted_out, wanted_err, wanted_code) = pinned_outcome(name)?;
     for how in [&[][..], &["--release"][..]] {
         let args: Vec<&str> = ["build"]
             .into_iter()
@@ -342,7 +287,7 @@ pub(super) fn prints_with_nothing_left_within(
     std::fs::remove_dir_all(dir)
 }
 
-/// What a program prints through LLVM is what was pinned for it before the engines were removed.
+/// What a program built with LLVM prints, says and ends with is what's expected for it.
 pub(super) fn same_as_expected(name: &str, source: &str) -> std::io::Result<()> {
     let dir = folder(name)?;
     let program = dir.join(format!("{name}.fen"));
@@ -351,7 +296,7 @@ pub(super) fn same_as_expected(name: &str, source: &str) -> std::io::Result<()> 
     let built = fennec(&["build", &program, "-o", &executable.to_string_lossy()], &dir)?;
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
     let ours = apart_from(&dir, outcome(&Command::new(&executable).output_within()?));
-    let pinned_outcome = pinned_outcome(name, source)?;
+    let pinned_outcome = pinned_outcome(name)?;
     std::fs::remove_dir_all(&dir)?;
     assert_eq!(ours, pinned_outcome);
     Ok(())

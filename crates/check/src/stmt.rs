@@ -1052,7 +1052,7 @@ impl FnCx<'_> {
         let StmtKind::Expr(expr) = &stmt.kind else { return None };
         let ExprKind::Call { callee, .. } = &expr.kind else { return None };
         let ExprKind::Attr { object, name, optional: false } = &callee.kind else { return None };
-        let collection = matches!(self.recorded(object.span)?, Type::List(_) | Type::Set(_) | Type::Dict(..));
+        let collection = matches!(self.recorded(object.span)?, Type::List(_) | Type::Set(_));
         let start = callee.span.end.checked_sub(u32::try_from(name.len()).ok()?)?;
         (name == "remove" && collection).then_some(Span { start, end: callee.span.end })
     }

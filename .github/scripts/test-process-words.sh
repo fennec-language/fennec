@@ -32,7 +32,7 @@ outcome() {
 }
 
 check "plain comments, and a hash's lane, pass" 0 "$(outcome)"
-for said in "found in reviewer round 3" "in the coordinator's notes" "the runtime lane's sweep" "as another lane's build may be"; do
+for said in "found in reviewer round 3" "in the coordinator's notes" "the runtime lane's sweep" "the coverage-lane's rows" "the runtime 2 lane's fix" "as another lane's build may be"; do
   printf '// Reads a line (%s).\n' "$said" > src/lib.rs
   check "\"$said\" fails" 1 "$(outcome)"
 done

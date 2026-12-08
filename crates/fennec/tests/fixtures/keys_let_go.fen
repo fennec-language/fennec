@@ -32,8 +32,8 @@ def pairs(count: int) -> int:
         total += by_pair.setdefault(pair(at + count), default=7)
     for at in range(0, count, 2):
         total += by_pair.pop(pair(at)) else -1
-        total += by_pair.remove(pair(at + 1)) else -1
-        total += by_pair.remove(pair(at)) else -1
+        total += by_pair.pop(pair(at + 1)) else -1
+        total += by_pair.pop(pair(at)) else -1
     mut more: dict[(int, str), int] = {}
     more[pair(0)] = 100
     more.update(by_pair)
@@ -48,7 +48,7 @@ def pairs(count: int) -> int:
     # A dict something else holds too is copied to take a key out of it only when the key is
     # there: without it, the dict stays the one both hold.
     also = by_pair
-    total += by_pair.remove(pair(-2)) else -1
+    total += by_pair.pop(pair(-2)) else -1
     total += by_pair.pop(pair(-1)) else -1
     total += len(also) - len(by_pair)
     by_pair.clear()
@@ -70,8 +70,8 @@ def cells(count: int) -> int:
         total += len(by_cell.setdefault(cell(at), default=[9]))
     for at in range(0, count, 2):
         total += len(by_cell.pop(cell(at)) else list[int]())
-        total += len(by_cell.remove(cell(at + 1)) else list[int]())
-        total += len(by_cell.remove(cell(at)) else list[int]())
+        total += len(by_cell.pop(cell(at + 1)) else list[int]())
+        total += len(by_cell.pop(cell(at)) else list[int]())
     kept = by_cell
     by_cell[cell(-1)] = [5]
     total += len(kept) + len(by_cell)

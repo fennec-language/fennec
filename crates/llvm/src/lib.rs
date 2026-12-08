@@ -373,7 +373,7 @@ pub fn wrap_main(program: &mut Program, span: fennec_syntax::Span) {
     locals.push(fennec_ir::Local { name: None, ty: returns.clone(), copied: false });
     let args = (0..params).map(|at| fennec_ir::Operand::Local(fennec_ir::LocalId(at))).collect();
     let call = fennec_ir::InstKind::Call { dest: Some(result), function: "main.given_back".to_owned(), args };
-    let inst = |kind| fennec_ir::Inst { kind, span };
+    let inst = |kind| fennec_ir::Inst::at(kind, span);
     let checked = |args| fennec_ir::InstKind::Builtin {
         dest: None,
         name: "main.result".to_owned(),

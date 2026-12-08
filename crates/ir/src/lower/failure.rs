@@ -353,7 +353,7 @@ impl Lowering<'_> {
             self.finish(Terminator::Jump(join));
             self.current = next;
         }
-        self.finish(Terminator::NoMatch { value, span });
+        self.finish(Terminator::NoMatch { value, span, through: Box::default() });
         self.current = join;
         Operand::Local(dest)
     }
@@ -1057,7 +1057,7 @@ fn stop_on_failure(function: &mut Function, span: Span, shown: Option<&str>) {
         return;
     }
     function.returns = Type::Unit;
-    let inst = |kind| Inst { kind, span };
+    let inst = |kind| Inst::at(kind, span);
     let mut added = Vec::new();
     let first = function.blocks.len();
     for block in &mut function.blocks {
@@ -1083,7 +1083,7 @@ fn stop_on_failure(function: &mut Function, span: Span, shown: Option<&str>) {
         added.push(Block {
             insts,
             // The text above is what stops it, and what a backend's checks see as stopping.
-            end: Terminator::Stop { message: "`main` failed".to_owned(), span },
+            end: Terminator::Stop { message: "`main` failed".to_owned(), span, through: Box::default() },
         });
         added.push(Block { insts: Vec::new(), end: Terminator::Return(None) });
     }

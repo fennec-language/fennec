@@ -420,7 +420,7 @@ fn reached(path: &str) -> Result<(Reached, Option<String>), ExitCode> {
 /// `main` reaches and kept as an image.
 fn loaded(path: &str, cache: &fennec_build::Cache) -> Result<(Reached, Option<String>), ExitCode> {
     let cache = cache.clone();
-    let files = crate::image::files_now(path, &cache);
+    let files = crate::image::kit_files_now(path, &cache);
     let loaded = crate::load(path, fennec_kit::Entry::Main).map(std::sync::Arc::new);
     // The lint errors are found from this load, when it has every file they'd look at.
     crate::lint::lend_loaded(loaded.as_ref(), path);
@@ -472,8 +472,17 @@ fn loaded(path: &str, cache: &fennec_build::Cache) -> Result<(Reached, Option<St
     };
     match fennec_check::check_to_build(&mut program.module) {
         Ok(signatures) => Ok((Reached::Loaded(Box::new(program), signatures.map(Box::new)), kept)),
-        // Cutting it down missed something the whole program has.
-        Err(_) => whole(path).map(|(program, _)| (Reached::Loaded(Box::new(program), None), None)),
+        // Cutting it down missed something the whole program has, which passed: a mistake in
+        // working out what `main` reaches. The run goes on with all of it, and says so, so the
+        // mistake is seen and reported rather than costing every run a whole build unnoticed.
+        Err(problems) => {
+            let first = problems.first().map_or_else(String::new, |problem| format!(": {}", problem.message));
+            eprintln!(
+                "note: what `main` reaches was worked out wrong, so all of the program is built{first}. \
+                 This is a mistake in the compiler, not in the program: please report it with the program"
+            );
+            whole(path).map(|(program, _)| (Reached::Loaded(Box::new(program), None), None))
+        }
     }
 }
 

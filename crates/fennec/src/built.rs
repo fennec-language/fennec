@@ -50,22 +50,8 @@ fn key(path: &str, files: &[KitFile], (release, bitcode): (bool, &str)) -> Strin
         )
         .as_bytes(),
     );
-    let mut each: Vec<(&str, String)> =
-        files.iter().map(|file| (file.module.as_str(), file.text.to_hex())).collect();
-    each.sort();
-    for (module, text) in each {
-        hasher.update(format!("{module}\0{text}\n").as_bytes());
-    }
+    crate::verdict::hash_files(&mut hasher, files);
     hasher.finalize().to_hex()
-}
-
-/// A program's files as they are now, as its last build noted them.
-fn files_now(path: &str, state: &fennec_build::KitState) -> Option<Vec<KitFile>> {
-    if Path::new(path).is_dir() {
-        crate::verdict::kit_files(path, Some(state))
-    } else {
-        crate::verdict::noted_files(state)
-    }
 }
 
 /// `fennec build`: made by the build daemon for this environment, started if it isn't running, or
@@ -85,8 +71,7 @@ pub(crate) fn build_here(path: &str, output: Option<&str>, release: bool) -> Exi
     let bitcode = if release { crate::aot::release_bitcode().ok() } else { Some(String::new()) };
     if let Some(state) = &state
         && let Some(bitcode) = &bitcode
-        && let Some(files) = files_now(path, state)
-        && crate::verdict::same_files(state, &files)
+        && let Some(files) = crate::verdict::unchanged(path, state)
         && crate::kept::analyses_found_wrong() != u64::MAX
         && stored(&cache, &key(path, &files, (release, bitcode)), output)
     {

@@ -1059,7 +1059,7 @@ mod tests {
         let local = |name: &str, ty: Type| Local { name: Some(name.to_owned()), ty, copied: false };
         let (value, empty, nested, copied, none, peeled) =
             (LocalId(0), LocalId(1), LocalId(2), LocalId(3), LocalId(4), LocalId(5));
-        let inst = |kind: InstKind| Inst { kind, span: fennec_syntax::Span::default() };
+        let inst = |kind: InstKind| Inst::at(kind, fennec_syntax::Span::default());
         let block = |insts: Vec<InstKind>, end: Terminator| Block {
             insts: insts.into_iter().map(inst).collect(),
             end,
@@ -1136,14 +1136,11 @@ mod tests {
         let read = Type::Result(Box::new(f32_ty.clone()), Box::new(Type::Named("InvalidValue".to_owned())));
         let local =
             |name: &str, ty: &Type| Local { name: Some(name.to_owned()), ty: ty.clone(), copied: false };
-        let builtin = |dest: usize, name: &str, from: usize| Inst {
-            kind: InstKind::Builtin {
-                dest: Some(LocalId(dest)),
-                name: name.to_owned(),
-                args: vec![Operand::Local(LocalId(from))],
-                changes: false,
-            },
-            span: fennec_syntax::Span::default(),
+        let builtin = |dest: usize, name: &str, from: usize| {
+            let args = vec![Operand::Local(LocalId(from))];
+            let kind =
+                InstKind::Builtin { dest: Some(LocalId(dest)), name: name.to_owned(), args, changes: false };
+            Inst::at(kind, fennec_syntax::Span::default())
         };
         program.functions.push(fennec_ir::Function {
             name: "f32_math".to_owned(),

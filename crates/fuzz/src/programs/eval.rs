@@ -794,7 +794,7 @@ fn taken_out<T>(
     Some(walked)
 }
 
-/// `_ = value.remove(KEYS[at])` with what a walk of what's left prints, then the key put back,
+/// `_ = value.pop(KEYS[at])` with what a walk of what's left prints, then the key put back,
 /// last, with a value made from `n`, as `removed_written` writes it.
 fn removed(value: &mut Kept, at: usize, n: i64) -> Option<String> {
     let key = (*KEYS.get(at)?).to_owned();

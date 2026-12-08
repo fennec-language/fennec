@@ -104,9 +104,9 @@ pub(crate) fn before_a_run(path: &str) -> Option<ExitCode> {
     // A kit whose files are as they were when all its tests passed needs nothing read at all.
     if let Some(cache) = &crate::run::cache() {
         let name = crate::run::absolute(path);
-        if let Some(state) = crate::verdict::last_state((cache, &name))
-            && let Some(files) = crate::verdict::kit_files(path, Some(&state))
-            && crate::verdict::same_files(&state, &files)
+        if std::path::Path::new(path).is_dir()
+            && let Some(state) = crate::verdict::last_state((cache, &name))
+            && let Some(files) = crate::verdict::unchanged(path, &state)
         {
             crate::held::note_tested(path, &files);
             return None;

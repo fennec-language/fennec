@@ -25,18 +25,8 @@ extend dict[K: Hashable, V]:
         self[key] = default
         return default
 
-    ## Takes `key` out, giving back its value, or `None` when it isn't there, as `pop(key)` does.
-    ##
-    ## ```fennec
-    ## mut ages = {"ana": 31}
-    ## assert ages.remove("ana") == 31
-    ## assert ages.remove("ana") is None
-    ## ```
-    def remove(ref self, key: K) -> V?:
-        return self.pop(key)
-
-    ## Takes out `key`, if it's there, and does nothing if not: `remove` for a line that only takes
-    ## it out.
+    ## Takes out `key`, if it's there, and does nothing if not: `pop` for a line that only takes it
+    ## out.
     ##
     ## ```fennec
     ## mut ages = {"ana": 31, "bo": 40}
@@ -45,7 +35,7 @@ extend dict[K: Hashable, V]:
     ## assert ages == {"bo": 40}
     ## ```
     def discard(ref self, key: K):
-        _ = self.remove(key)
+        _ = self.pop(key)
 
 extend dict[K: Hashable & Serializable, V: Serializable]:
     ## Writes the dict for `json.dumps`, `pack.dumps` and the rest, which call it.

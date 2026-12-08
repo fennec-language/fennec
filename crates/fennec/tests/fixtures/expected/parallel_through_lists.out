@@ -1,9 +1,5 @@
-source 8906ca9493f2aad548a3aa85fc9d0ae9a0bf3d03e4a07814d08178325c178c37
-code 0
-stdout 552
 156 187 32
 2928 76
 10 141
 [Points(xs=[1, 2, 65], label="a name long enough to be held in a block of its own, not in place"), Points(xs=[3, 1], label="p")]
 [Tree.Many(items=[Tree.Leaf(value=1), Tree.Named(name="a name long enough to be held in a block of its own, not in place", value=2), Tree.Many(items=[Tree.Named(name="short", value=3)])]), Tree.Leaf(value=4), Tree.Many(items=[Tree.Leaf(value=1), Tree.Named(name="a name long enough to be held in a block of its own, not in place", value=2), Tree.Many(items=[Tree.Named(name="short", value=3)])])]
-stderr 0

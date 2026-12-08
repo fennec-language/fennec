@@ -72,14 +72,21 @@ pub(crate) fn ir_key(function: &Function) -> Key {
     blocks.len().hash(&mut state);
     for Block { insts, end } in blocks {
         insts.len().hash(&mut state);
-        for Inst { kind, span } in insts {
+        let along =
+            |through: &[Span]| -> Vec<(Place, u32)> { through.iter().map(|span| relative(*span)).collect() };
+        for Inst { kind, span, through } in insts {
             kind.hash(&mut state);
             relative(*span).hash(&mut state);
+            along(through).hash(&mut state);
         }
         std::mem::discriminant(end).hash(&mut state);
         match end {
-            Terminator::NoMatch { value, span } => (value, relative(*span)).hash(&mut state),
-            Terminator::Stop { message, span } => (message, relative(*span)).hash(&mut state),
+            Terminator::NoMatch { value, span, through } => {
+                (value, relative(*span), along(through)).hash(&mut state);
+            }
+            Terminator::Stop { message, span, through } => {
+                (message, relative(*span), along(through)).hash(&mut state);
+            }
             other => other.hash(&mut state),
         }
     }

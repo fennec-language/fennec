@@ -98,7 +98,7 @@ impl Lowering<'_> {
         let copy = InstKind::Copy { dest, value: read.value };
         if let Some(block) = self.blocks.get_mut(read.block.0) {
             let at = read.at.min(block.insts.len());
-            block.insts.insert(at, Inst { kind: copy, span });
+            block.insts.insert(at, Inst::at(copy, span));
         }
         Operand::Local(dest)
     }

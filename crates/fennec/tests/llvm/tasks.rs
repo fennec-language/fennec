@@ -732,6 +732,66 @@ fn a_crashing_task_s_cleanup_ends_where_it_fails_and_says_so() -> std::io::Resul
     Ok(())
 }
 
+/// When two tasks of one `with` line fail, the first launched's failure comes out, and the other's
+/// is a note on it: the outer block's task's failure takes the place of the inner one's as it
+/// passes, and carries it. The inner one's was once dropped.
+#[test]
+fn two_failed_tasks_give_the_first_launched_s_failure_with_the_other_s_as_a_note() -> std::io::Result<()> {
+    if !ready() || !crate::executables::threads_runtime_built() {
+        return Ok(());
+    }
+    let dir = folder("two_failed_tasks")?;
+    let program = dir.join("two.fen");
+    std::fs::write(
+        &program,
+        r#"from std.concurrent import Crashed
+
+error First:
+    def message(self) -> str:
+        return "the first task failed"
+
+error Second:
+    def message(self) -> str:
+        return "the second task failed"
+
+def first(clock: Clock) fails First:
+    clock.sleep(20ms)
+    fail First()
+
+def second(clock: Clock) fails Second:
+    clock.sleep(10ms)
+    fail Second()
+
+def both(clock: Clock, stdout: Stdout) fails Crashed | First | Second:
+    with launch(() => first(clock)?)?, launch(() => second(clock)?)?:
+        clock.sleep(200ms)
+        stdout.print("the block's code is done")
+
+def main(clock: Clock, stdout: Stdout) fails Crashed | First | Second:
+    both(clock, stdout)?
+"#,
+    )?;
+    let (program, output) = (program.to_string_lossy().into_owned(), dir.join("two"));
+    let output = output.to_string_lossy().into_owned();
+    for how in [&[][..], &["--release"][..]] {
+        let args: Vec<&str> = ["build"]
+            .into_iter()
+            .chain(how.iter().copied())
+            .chain([program.as_str(), "-o", &output])
+            .collect();
+        let built = fennec(&args, &dir)?;
+        assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+        let ran = Command::new(&output).output_within()?;
+        let err = String::from_utf8_lossy(&ran.stderr);
+        assert_eq!(String::from_utf8_lossy(&ran.stdout), "the block's code is done\n", "{how:?}: {err}");
+        assert!(err.starts_with("error: `main` failed: the first task failed\n"), "{how:?}: {err}");
+        let notes: Vec<&str> = err.lines().filter(|line| line.starts_with("note: ")).collect();
+        assert_eq!(notes, ["note: the second task failed"], "{how:?}: {err}");
+    }
+    std::fs::remove_dir_all(&dir)?;
+    Ok(())
+}
+
 /// A task that crashes inside a `with` runs the block's `lend x except:` before its crash ends it,
 /// and a task that doesn't runs the rest of the source instead.
 #[test]

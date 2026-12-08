@@ -386,7 +386,7 @@ being-subject-match-is-doesnt | none yet
 fail-new-error-inside-block | none yet
 arms-name-every-case-neednt | none yet
 name-after-except-lowercase | none yet
-except-timeout-reads-as-python | none yet
+except-timedout-reads-as-python | none yet
 second-except-line-under-first | none yet
 several-cases-case-arms-directly | none yet
 arms-cover-every-case | none yet

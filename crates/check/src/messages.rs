@@ -93,6 +93,15 @@ pub(crate) fn might_be_none(span: Span) -> Diagnostic {
         .with_help("check with `if x is None:` first, or give a default with `else`")
 }
 
+/// A `yield` inside a `with launch` block. A task's failure is caught where its block ends, on
+/// the stack of the code that made the block, and a generator's block isn't on its caller's: the
+/// failure would go uncaught (#3243).
+pub(crate) fn yield_in_launch_block(span: Span) -> Diagnostic {
+    Diagnostic::new("a `yield` inside a `with launch` block isn't built yet (#3243)", span).with_help(
+        "gather the items into a list in the block and yield them after it, or take them over a channel",
+    )
+}
+
 /// A field or method of something that might be None, which a chain ending in `else` can read.
 pub(crate) fn missing_step(span: Span) -> Diagnostic {
     Diagnostic::new("this might be None", span)

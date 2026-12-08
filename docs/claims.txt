@@ -277,6 +277,7 @@ line-covers-task-with-launch | none yet
 task-call-takes-no-own | refused | crates/check/tests/library.rs::a_tasks_call_takes_no_question_mark_of_its_own
 inbox-size-16-unless-given | none yet
 task-runs-runtime-threads-with | none yet
+not-built-yet-yield-inside | not built
 channels-always-bounded-send-waits | none yet
 both-ends-plain-values-there | none yet
 send-message-fails-with-closed | none yet

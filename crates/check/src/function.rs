@@ -385,6 +385,9 @@ impl<'c> FnCx<'c> {
         }
         let effects = effects::of_body(&def.body);
         (cx.generator, cx.fallible) = (effects.yields, effects.fails || def.fails.is_some());
+        for span in effects::yields_in_launch_blocks(&def.body, false) {
+            cx.error(crate::messages::yield_in_launch_block(span));
+        }
         cx.no_ref_parameters(def, effects.yields);
         for binding in captured {
             cx.capture(binding);

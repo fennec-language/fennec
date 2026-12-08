@@ -878,6 +878,7 @@ def play(speakers: Speakers, input: Input) fails Closed | Crashed:
   The task's call takes no `?` of its own: `launch` takes its failure as the task's own, as `except` takes one, and a `?` there is a compile error with a fix that takes it off. <!-- claim: task-call-takes-no-own -->
   `inbox_size=` is 16 unless given. <!-- claim: inbox-size-16-unless-given -->
   A task runs on the runtime's threads, with what it captured copied for it. <!-- claim: task-runs-runtime-threads-with -->
+  **Not built yet:** a `yield` inside a `with launch` block, which is a compile error until a task's failure is caught where a generator's block ends (#3243). <!-- claim: not-built-yet-yield-inside -->
 - Channels are always bounded, and `send` waits when one is full. <!-- claim: channels-always-bounded-send-waits -->
   Both ends are plain values, so there can be many senders and receivers. <!-- claim: both-ends-plain-values-there -->
   `send(message)` fails with `Closed`, and `send_within(message, d)` with `Closed` or `TimedOut`. <!-- claim: send-message-fails-with-closed -->

@@ -80,6 +80,7 @@ pub(crate) struct Instance {
     pub(crate) fields: Vec<(String, Value)>,
     /// An error's notes, as `add_note` adds them and a failing cleanup's failure is noted on the
     /// block's: never printed, as the compiled program keeps them in a hidden word of their own.
+    /// Rests on: unpromised notes-never-in-failure-text.
     pub(crate) notes: Vec<String>,
 }
 
@@ -126,6 +127,7 @@ pub(crate) enum Cap {
     /// The system's clock, which `sleep` moves on without waiting.
     Clock,
     /// Random bytes and seeds, which differ every run, as the compiled program's do.
+    /// Rests on: unpromised entropy-differs-every-run.
     Entropy,
     /// The network, which `main` may take, and any use of which is refused: what a program prints
     /// when it never reaches the network, as with no arguments, is still checked.
@@ -155,6 +157,7 @@ pub(crate) struct Stream {
     pub(crate) shown: Option<String>,
     /// Whether something has started going over it: a generator is used once, and a second use
     /// stops the program, as in compiled code (`docs/language.md`, "A generator is used once").
+    /// Rests on: generator-used-once, second-use-compiler-cant-see.
     pub(crate) used: Arc<AtomicBool>,
 }
 

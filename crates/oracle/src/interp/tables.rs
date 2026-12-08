@@ -1,6 +1,7 @@
 //! `std.collections.Table`'s methods, modeled from `docs/language.md` and what the compiled
 //! program does: an item goes in the lowest slot that's free, a removed item's slot counts on to
 //! its next generation, and the items are read and gone through in slot order.
+//! Rests on: unpromised table-slot-order.
 
 use fennec_syntax::Span;
 

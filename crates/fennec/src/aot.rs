@@ -107,18 +107,19 @@ impl Runtime {
 
     /// The runtime a lowered program needs: the threads one when it runs `parallel` and that
     /// runtime is there, so its loops run on every core and a server's connections each get a
-    /// task. `FENNEC_THREADS_RUNTIME=0` asks for the plain one anyway, which runs them in order,
-    /// and `=1` for the threads one, which fails if it isn't there. A threads runtime from another
-    /// build is refused as a stale plain one is, never passed over for the plain one, which would
-    /// quietly run a server's connections one at a time. Nor is a missing one, for a program that
-    /// serves: only `=0` has its connections taken one at a time.
+    /// task. `FENNEC_THREADS_RUNTIME=0` asks for the plain one anyway, which runs `parallel`'s
+    /// rounds in order, and `=1` for the threads one, which fails if it isn't there. A threads
+    /// runtime from another build is refused as a stale plain one is, never passed over for the
+    /// plain one. A program that serves or launches needs the threads one, `=0` or not.
     fn for_program(lowered: &fennec_ir::Program, statically: bool) -> Result<Self, String> {
         if !fennec_llvm::uses_parallel(lowered) {
             return Ok(Self::Plain);
         }
         let set = |name: &str| std::env::var_os(name).filter(|on| !on.is_empty()).map(|on| on == "1");
         // `parallel` runs in order on the plain runtime, but a launched task can't run there at
-        // all, so a program that launches one is refused here rather than failing when it's run.
+        // all, and a server has one serving loop, on the threads runtime: a second, on the plain
+        // one, behaved otherwise, as a crashed round there got no 500. So a program that launches
+        // or serves is refused here rather than failing when it's run.
         let launches = fennec_llvm::uses_launch(lowered);
         let serves = fennec_llvm::uses_serve(lowered);
         match set("FENNEC_THREADS_RUNTIME") {
@@ -126,14 +127,15 @@ impl Runtime {
             Some(false) if launches => Err(
                 "`launch` runs its task on the runtime's threads, and FENNEC_THREADS_RUNTIME=0 asks for the runtime without them".to_owned(),
             ),
+            Some(false) if serves => Err(
+                "a server takes each connection on the runtime's threads, and FENNEC_THREADS_RUNTIME=0 asks for the runtime without them".to_owned(),
+            ),
             None if launches || serves || runtime_folder(statically)?.join(Self::Threads.library()).is_file() => {
                 runtime_library(Self::Threads, statically).map(|_| Self::Threads).map_err(|why| {
                     if launches {
                         format!("`launch` runs its task on the runtime's threads: {why}")
                     } else if serves {
-                        format!(
-                            "a server takes each connection on the runtime's threads: {why}; FENNEC_THREADS_RUNTIME=0 takes them one at a time on the runtime without them"
-                        )
+                        format!("a server takes each connection on the runtime's threads: {why}")
                     } else {
                         why
                     }

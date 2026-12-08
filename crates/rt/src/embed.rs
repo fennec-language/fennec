@@ -677,10 +677,9 @@ struct State {
     heap: heap::Heap,
     /// The block of each plain capability, by its kind, once it's been asked for.
     capabilities: Vec<i64>,
-    /// A test's fake capabilities, while one that takes them runs. Behind a box whose type is
-    /// known only where one is made, so a program that isn't a test links none of what a test's
-    /// world does, like cleaning up the files its fakes made.
-    world: Option<Box<dyn std::any::Any>>,
+    /// The capture of the test running, while one that takes capabilities runs. It holds the
+    /// test's fakes, for the test and the tasks and ranges it starts.
+    test: Option<std::sync::Arc<crate::fakes::Capture>>,
     /// The program's name, as `args.program`.
     program: String,
     /// What it was given on its command line, as `args`.
@@ -812,7 +811,7 @@ pub fn start(mut tables: Tables, inputs: crate::Inputs) {
         name_ids,
         heap: heap::Heap::new(std::mem::take(&mut tables.statics)).planned(&tables.shapes, &tables.elements),
         capabilities: Vec::new(),
-        world: None,
+        test: None,
         program,
         arguments,
         tables,
@@ -1096,14 +1095,18 @@ fn handle(at: usize) -> i64 {
 }
 
 impl State {
-    /// The fakes of the test running, if one is.
-    fn world(&self) -> Option<&crate::fakes::TestWorld> {
-        self.world.as_ref().and_then(|world| world.downcast_ref())
+    /// What `act` gives with the fakes of the test this runs for: the test's own, or those of the
+    /// test that started the task or range running here. `None` outside a test that takes
+    /// capabilities, and for a task that has outlived its test.
+    fn in_world<R>(&self, act: impl FnOnce(&mut crate::fakes::TestWorld) -> R) -> Option<R> {
+        // A task's own test comes first: one that outlived its test, on the thread of a test that
+        // came after, mustn't reach the later test's fakes.
+        capture_given().or_else(|| self.test.clone())?.in_world(act)
     }
 
-    /// `world`, to change.
-    fn world_mut(&mut self) -> Option<&mut crate::fakes::TestWorld> {
-        self.world.as_mut().and_then(|world| world.downcast_mut())
+    /// Whether the test this runs for has fakes, rather than `fennec test --real`'s real ones.
+    fn faked(&self) -> bool {
+        self.in_world(|world| !world.real()).unwrap_or(false)
     }
 
     fn push(&mut self, value: Value) -> i64 {
@@ -1364,31 +1367,40 @@ thread_local! {
 /// The capture what's started from here prints into: the test's own on the thread running it, or
 /// the one this task or range was given. `None` outside a test.
 pub(in crate::embed) fn capture_here() -> Option<std::sync::Arc<crate::fakes::Capture>> {
-    CAPTURE
-        .with_borrow(Option::clone)
-        .or_else(|| with(|state| state.world().map(crate::fakes::TestWorld::capture)))
+    CAPTURE.with_borrow(Option::clone).or_else(|| with(|state| state.test.clone()))
 }
 
-/// Why a task or range a test started can't use `capability`: the test's fakes are on its own
-/// thread, so on this one the call would reach the real disk, clock or network, which a test
-/// mustn't. `None` for printing, outside a test's task, and in `fennec test --real`, whose tasks
-/// use the real ones as the test does.
+/// Why a task or range a test started can't use `capability` once its test has ended: the test's
+/// fakes went with it, and the call would reach the real disk, clock or network, which a test
+/// mustn't. `None` for printing, outside a test's task, while its test runs, and in `fennec test
+/// --real`, whose tasks use the real ones as the test does.
 pub(in crate::embed) fn refused_in_a_tests_task(capability: Capability, at: Span) -> Option<Diagnostic> {
     if matches!(capability, Capability::Stdout | Capability::Stderr) {
         return None;
     }
     let capture = capture_given()?;
-    if capture.is_real() || with(|state| state.world().is_some()) {
+    if capture.is_real() || capture.in_world(|_| ()).is_some() {
+        return None;
+    }
+    Some(Diagnostic::new(
+        format!(
+            "a test's task used `{capability:?}` after its test ended, and the test's fakes went with it"
+        ),
+        at,
+    ))
+}
+
+/// Why a task or range a test started can't sleep on the test's fake clock: the clock is the
+/// test's, and two tasks sleeping at once would move it by both their sleeps, in whichever order
+/// their threads ran. `None` outside a test's task, and in `fennec test --real`.
+pub(in crate::embed) fn sleep_refused_in_a_tests_task(at: Span) -> Option<Diagnostic> {
+    let capture = capture_given()?;
+    if capture.is_real() {
         return None;
     }
     Some(
-        Diagnostic::new(
-            format!(
-                "a test's tasks can't use `{capability:?}` yet: the test's fakes don't reach them, so it would be the real one"
-            ),
-            at,
-        )
-        .with_help("give the task what it needs over a channel, or run the test with `fennec test --real`"),
+        Diagnostic::new("a test's tasks can't sleep: the test's clock is fake, and the test's alone", at)
+            .with_help("sleep in the test itself, or run the test with `fennec test --real`"),
     )
 }
 
@@ -1471,10 +1483,10 @@ pub mod io {
     pub(super) fn write(state: &mut State, text: &str) -> Result<(), Diagnostic> {
         // A test's `Stdout` keeps what it printed, for `stdout.captured()`, and a fake one prints
         // nothing more.
-        if let Some(world) = state.world_mut() {
+        if let Some(capture) = state.test.clone() {
             // Each line whole, as a task the test started may be printing at the same time.
-            super::capture_lines(&world.capture(), text);
-            if !world.real() {
+            super::capture_lines(&capture, text);
+            if !capture.is_real() {
                 return Ok(());
             }
         } else if let Some(capture) = super::capture_given() {

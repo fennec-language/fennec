@@ -16,7 +16,7 @@ use fennec_syntax::{Diagnostic, Span};
 
 use super::http;
 use crate::methods::no_method;
-use crate::value::{Capability, Value};
+use crate::value::{Capability, Kept, Value};
 
 pub(crate) mod head;
 
@@ -375,7 +375,7 @@ pub(crate) struct Fake {
     /// Each UDP socket's port, and the data and sender of what's been sent to it.
     udp: BTreeMap<i64, (i64, VecDeque<FakePacket>)>,
     /// What each request a test scripted answers, by its method and URL.
-    answers: BTreeMap<String, Value>,
+    answers: BTreeMap<String, Kept>,
     /// Each request sent, as its method and URL.
     requests: Vec<String>,
     /// The label of each connection a server accepted, taken as it accepted it.
@@ -404,7 +404,9 @@ impl Fake {
         let (method, args) = in_order(name, args);
         let found = match (method, args.as_slice()) {
             ("script", [Value::Str(request), response]) => {
-                self.answers.insert(request.to_string(), response.clone());
+                let response = Kept::of(response)
+                    .ok_or_else(|| Diagnostic::new("`script` can't keep what it was given", span))?;
+                self.answers.insert(request.to_string(), response);
                 return Ok(Value::Unit);
             }
             ("requests", []) => {
@@ -531,7 +533,7 @@ impl Fake {
         let sent = format!("{} {}", request.method, http::written(request));
         self.requests.push(sent.clone());
         if let Some(answer) = self.answers.get(&sent) {
-            return Value::Ok(Rc::new(answer.clone()));
+            return Value::Ok(Rc::new(answer.value()));
         }
         // A test's own server can't answer it: nothing else runs while a test waits, a task it
         // launched included. A server is tested by calling its handler (fennec#2916).

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Tries `floor.sh` on floors of its own. A count at or over its floor passes and says so; one under
 # it, zero, or one that isn't a number fails; a key with no floor fails apart, as a typo. A fuzz
-# run's targets are each held to their own floor, a target with no line at all counting as 0, and
+# run's targets are each held to their own floor, a target with no line at all counting as 0, as
+# is what one tallied, as the `llvm` target's programs built, and
 # the passed tests of every binary in a log are summed. `NIGHTLY_ONLY` lifts every floor, and each
 # line goes to `$FLOORS_SEEN` and the step's summary.
 set -u
@@ -20,6 +21,8 @@ night/builds     100   builds    # 400, 420
 fuzz-job/lexer   1000  inputs
 fuzz-job/llvm    5     inputs
 night/tests      3     tests
+tally-job/llvm         5   inputs
+tally-job/llvm/built   3   programs
 EOF
 export FLOORS="$work/floors.txt"
 unset NIGHTLY_ONLY GITHUB_STEP_SUMMARY FLOORS_SEEN
@@ -68,6 +71,19 @@ floor --fuzz fuzz-job "$work/fuzz.txt" || fail "a line with its cuts after it fe
 grep -qx 'floor: fuzz-job/llvm did 9 inputs (at least 5)' "$work/said" || fail "the line with cuts: $(cat "$work/said")"
 floor --fuzz no-such-job "$work/fuzz.txt"
 [ $? -eq 2 ] || fail "a prefix with no floors didn't exit 2"
+# What a target tallied has a floor of its own: a run of the `llvm` target that built nothing
+# fails, however many inputs it ran, and so does one whose line gives no tally.
+echo 'llvm: 50 inputs, 0 failures, 0 built natively' > "$work/fuzz.txt"
+floor --fuzz tally-job "$work/fuzz.txt"
+[ $? -eq 1 ] || fail "a run that built nothing passed"
+grep -qx 'floor: tally-job/llvm did 50 inputs (at least 5)' "$work/said" || fail "the inputs line beside a tally: $(cat "$work/said")"
+grep -qx 'floor: tally-job/llvm/built did 0 programs, under its floor of 3' "$work/said" || fail "the tally line: $(cat "$work/said")"
+echo 'llvm: 50 inputs, 0 failures, 12 built natively' > "$work/fuzz.txt"
+floor --fuzz tally-job "$work/fuzz.txt" || fail "a run that built enough failed: $(cat "$work/said")"
+grep -qx 'floor: tally-job/llvm/built did 12 programs (at least 3)' "$work/said" || fail "the tally line that passed: $(cat "$work/said")"
+echo 'llvm: 50 inputs, 0 failures' > "$work/fuzz.txt"
+floor --fuzz tally-job "$work/fuzz.txt"
+[ $? -eq 1 ] || fail "a line with no tally passed its tally's floor"
 
 # Every binary's passed tests are summed, libtest's and nextest's.
 cat > "$work/tests.txt" << 'EOF'

@@ -356,8 +356,8 @@ failure-always-error-type-fail | none yet
 handled-call-under-failures | none yet
 parameter-with-default-passed-name | none yet
 empty-collection-default-constructor-items | none yet
-some-positional-arguments-compile-error | none yet
-first-argument-self-exempt-parameters | none yet
+some-positional-arguments-compile-error | refused | docs/claims/bare-bool-among-positional-refused.fen docs/claims/bare-bool-among-positional.fen
+call-through-function-value-left | runs | docs/claims/call-through-function-value-left.fen
 binary-operators | none yet
 each-assigning-form-which-applies | none yet
 type-may-define-each-operator | none yet

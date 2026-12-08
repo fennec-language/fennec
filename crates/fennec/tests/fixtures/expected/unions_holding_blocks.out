@@ -1,0 +1,8 @@
+16350.0 334 1962
+circle
+square label swapped False True
+label l2 str HELLO 12.0 int 42
+float 1.5 int -3 str FOX int 7
+found label l5
+True
+int 1, str TWO, int 3, str FOUR True True False

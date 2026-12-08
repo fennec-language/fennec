@@ -26,7 +26,7 @@ pub use ast::{
     HOLDABLE, Holds, Import, Interface, Item, MatchArm, Module, OPTIONAL, Param, Pattern, REF, Stmt,
     StmtKind, TestDef, TypeDef, TypeExpr, UnaryOp, WithName,
 };
-pub use diagnostic::{Also, Diagnostic, Edit, HELP_MARK, Hint, KIT_MARK, apply_fixes, without_kits};
+pub use diagnostic::{Also, Diagnostic, Edit, HELP_MARK, Hint, KIT_MARK, Kind, apply_fixes, without_kits};
 pub use doc_examples::doc_examples;
 pub use modules::{
     Imported, dotted, exported as std_exports, importable_type, let_programs_import_std_private_names,
@@ -35,7 +35,7 @@ pub use modules::{
 };
 pub use parser::{NESTING_LIMIT, parse, parse_at, parse_prelude, parse_written};
 pub use sources::{Sources, Trace};
-pub use span::{Copied, Span};
+pub use span::{Copied, Span, StdCall};
 pub use stdlib::{
     EngineDeclaration, KeptPrelude, core_to_run, engine_declarations, given, keep_prelude_in,
     module_providing, module_to_run, prelude, prelude_file_at, prelude_files, prelude_modules,

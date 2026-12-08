@@ -1,0 +1,5 @@
+[4, 5, 2, 3, None] 14 13 17
+[2, None, None] 2
+["a", "a word too long to fit in a header", "é", "b"] ["given back", None]
+[1.5, 2.5]
+[8, None]

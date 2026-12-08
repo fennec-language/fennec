@@ -84,6 +84,10 @@ pub struct Program {
     /// What the program calls that isn't here or in `not_lowered`. Lowering a whole program
     /// leaves this empty.
     pub external: Vec<String>,
+    /// Each copy of the standard library's text a `with` wrote in, with the call it's written in
+    /// for, at the program's text: what fails in the copy is said to fail there
+    /// (`fennec_syntax::Span::called_at`).
+    pub std_calls: Vec<fennec_syntax::StdCall>,
 }
 
 /// A struct of the program, with its fields' types in the order they're written.

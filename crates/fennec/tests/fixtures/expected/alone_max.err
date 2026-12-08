@@ -1,0 +1,5 @@
+error: `max` of an empty list
+ --> <dir>/alone_max.fen:6:18
+  |
+6 |     stdout.print(max(empty))
+  |                  ^^^^^^^^^^

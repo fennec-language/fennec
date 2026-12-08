@@ -1,0 +1,5 @@
+error: `range` can't step by 0
+ --> <dir>/alone_range.fen:6:18
+  |
+6 |     stdout.print(range(0, 1, 0))
+  |                  ^^^^^^^^^^^^^^

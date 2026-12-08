@@ -344,7 +344,8 @@ impl FnCx<'_> {
             return Some(diagnostic.with_help(help).with_fix(span, held));
         }
         let to_add = self.give_it(&format!("{name}: {ty}"));
-        Some(diagnostic.with_help(format!("{}, {to_add}", crate::threading::NOT_GIVEN)))
+        let kind = fennec_syntax::Kind::NotGiven { name: name.to_owned() };
+        Some(diagnostic.with_help(format!("{}, {to_add}", crate::threading::NOT_GIVEN)).with_kind(kind))
     }
 
     /// How to give the function being checked a parameter, written as `param`: in `main`'s

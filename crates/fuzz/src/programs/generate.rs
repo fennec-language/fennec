@@ -258,7 +258,7 @@ const NAME_CAPTURE: bool = true;
 /// fixed both; the seed `review_1785_crash_in_locked_part` is a program that failed before.
 const PART_CRASHES: bool = true;
 
-/// Whether a call handling several of `Crashed`, `Closed`, `Timeout` and `Refused` prints each
+/// Whether a call handling several of `Crashed`, `Closed`, `TimedOut` and `Refused` prints each
 /// one's own word, `crashed`, `closed`, `timeout` or `refused`, rather than one word for them all,
 /// so a task's failure that comes out as the wrong one shows. On since a launched task that fails
 /// while its block still sends ends the block with its own failure rather than `Closed` (#1724).

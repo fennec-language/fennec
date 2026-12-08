@@ -132,7 +132,7 @@ test "a value borrowed by hand is held until it's given back":
     with pool[Link, Refused](open=() => opened(count, fragile=False)?, size=1)? as links:
         lent = links.borrowed()?
         assert lent.value.number == 1
-        assert borrowed_number(links, timeout=20ms) fails PoolError.Timeout()
+        assert borrowed_number(links, timeout=20ms) fails PoolError.TimedOut()
         lent.give_back(True)
         assert borrowed_number(links, timeout=5s)? == 1
     assert opens(count) == 1
@@ -175,5 +175,5 @@ def main(stdout: Stdout):
     sized(0) except why:
         case PoolError.Open(reason=reason):
             stdout.print(reason)
-        case Crashed() | .Timeout() | .Closed:
+        case Crashed() | .TimedOut() | .Closed:
             stdout.print("it failed another way")

@@ -1780,3 +1780,30 @@ mod declared {
         assert!(wrong.is_empty(), "declarations that aren't what the checker has:\n{}", wrong.join("\n"));
     }
 }
+
+#[cfg(test)]
+mod tiers {
+    use super::names;
+    use crate::old_forms::reserved_name;
+
+    /// The builtins a program may name its own things after, as `for round in range(3):`: plain words,
+    /// which a local hides only in its own function.
+    const FREE: [&str; 7] = ["all", "any", "copy", "parallel", "repr", "reversed", "round"];
+
+    /// Names from before, known only to say what's written now: `copy` for `replace`, and a
+    /// failure handled at its call for `Ok` and `Err`.
+    const GONE: [&str; 3] = ["replace", "Ok", "Err"];
+
+    /// Every builtin is reserved, free or gone, and none is two of them, so one added later has
+    /// to be put in one, and `docs/language.md` lists both.
+    #[test]
+    fn every_builtin_is_reserved_or_free() {
+        for name in names() {
+            let tiers = [reserved_name(name), FREE.contains(&name), GONE.contains(&name)];
+            assert_eq!(tiers.iter().filter(|tier| **tier).count(), 1, "`{name}` is in {tiers:?}");
+        }
+        for name in FREE {
+            assert!(names().any(|builtin| builtin == name), "`{name}` isn't a builtin");
+        }
+    }
+}

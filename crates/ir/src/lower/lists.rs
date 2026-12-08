@@ -371,6 +371,21 @@ impl Lowering<'_> {
         }
     }
 
+    /// `pop()`, `pop(at)` or `pop(key)`, given what it's called on and with, each giving `None` for
+    /// what isn't there.
+    pub(super) fn popped_or_none(
+        &mut self,
+        name: &str,
+        values: Vec<Operand>,
+        keep: Option<&Type>,
+        span: Span,
+    ) -> Lowered<Option<LocalId>> {
+        if values.len() == 1 {
+            return self.pop_in_block(values, keep, span);
+        }
+        self.pop_if_there(name, values, keep, span)
+    }
+
     /// `pop(at)` on a list and `pop(key)` on a dict, which give `None` for a position or a key that
     /// isn't there: the test comes first, and the pop runs only where it found something, so the
     /// builtin it runs never misses.

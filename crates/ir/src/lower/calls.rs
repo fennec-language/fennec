@@ -445,10 +445,8 @@ impl Lowering<'_> {
                 values.push(Operand::Int(i64::try_from(*size).map_err(|_| "an array too long to count")?));
             }
             self.fit_list_item(&name, &mut values, span)?;
-            if name == "list.pop" && values.len() == 1 && !self.popping {
-                dest = self.pop_in_block(values, keep.as_ref(), span)?;
-            } else if matches!(name.as_str(), "list.pop" | "dict.pop") && values.len() == 2 && !self.popping {
-                dest = self.pop_if_there(&name, values, keep.as_ref(), span)?;
+            if matches!(name.as_str(), "list.pop" | "dict.pop") && !self.popping {
+                dest = self.popped_or_none(&name, values, keep.as_ref(), span)?;
             } else {
                 // A value nothing keeps from a builtin that changes nothing, like `sorted(scores)`
                 // on a line of its own, is still made and let go of, so a backend that writes it

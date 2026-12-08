@@ -313,10 +313,12 @@ mod tests {
         let inner = Element::Struct {
             name: Rc::from("In"),
             fields: vec![(Rc::from("n"), Element::Int), (Rc::from("s"), Element::Str)],
+            tuple: false,
         };
         let outer = Element::Struct {
             name: Rc::from("Out"),
             fields: vec![(Rc::from("a"), inner), (Rc::from("b"), Element::Boxed(1))],
+            tuple: false,
         };
         let mut found = Vec::new();
         addresses(&plan(&outer), &[7, 16, 24], &mut found).unwrap();
@@ -335,6 +337,7 @@ mod tests {
                 (Rc::from("pet"), Element::Maybe(Rc::new(Element::Text))),
                 (Rc::from("bag"), Element::Boxed(1)),
             ],
+            tuple: false,
         };
         let plan = plan(&unit);
         assert!(matches!(plan, Plan::FixedWithTexts(_)));
@@ -362,6 +365,7 @@ mod tests {
         let holder = Element::Struct {
             name: Rc::from("Holder"),
             fields: vec![(Rc::from("n"), Element::Int), (Rc::from("items"), Element::ListOf(3))],
+            tuple: false,
         };
         let mut found = Vec::new();
         addresses(&plan(&holder), &[7, 88], &mut found).unwrap();
@@ -380,6 +384,7 @@ mod tests {
         let holder = Element::Struct {
             name: Rc::from("Holder"),
             fields: vec![(Rc::from("kind"), plain), (Rc::from("name"), Element::Str)],
+            tuple: false,
         };
         let mut found = Vec::new();
         addresses(&plan(&holder), &[1, 64], &mut found).unwrap();
@@ -399,6 +404,7 @@ mod tests {
                 (Rc::from("order"), holding.clone()),
                 (Rc::from("last"), Element::Str),
             ],
+            tuple: false,
         };
         let planned = plan(&outer);
         assert!(!matches!(planned, Plan::Walk));
@@ -448,6 +454,7 @@ mod tests {
                 (Rc::from("name"), Element::Str),
                 (Rc::from("second"), order.clone()),
             ],
+            tuple: false,
         };
         let planned = plan(&both);
         assert!(!matches!(planned, Plan::Walk));
@@ -477,6 +484,7 @@ mod tests {
         let worker = Element::Struct {
             name: Rc::from("Worker"),
             fields: vec![(Rc::from("name"), Element::Str), (Rc::from("state"), state)],
+            tuple: false,
         };
         let planned = plan(&worker);
         assert!(!matches!(planned, Plan::Walk));
@@ -494,7 +502,7 @@ mod tests {
     /// An item with no fields takes no words, and is still a step of one to walk a list by.
     #[test]
     fn an_item_plan_says_how_far_apart_items_are_and_what_they_hold() {
-        let empty = Element::Struct { name: Rc::from("Empty"), fields: Vec::new() };
+        let empty = Element::Struct { name: Rc::from("Empty"), fields: Vec::new(), tuple: false };
         let plan = item_plan(&empty);
         assert_eq!(plan.stride, 1);
         assert!(plan.plan.holds_nothing());
@@ -504,6 +512,7 @@ mod tests {
         let numbers = Element::Struct {
             name: Rc::from("At"),
             fields: vec![(Rc::from("x"), Element::Int), (Rc::from("y"), Element::Float)],
+            tuple: false,
         };
         let plan = item_plan(&numbers);
         assert_eq!(plan.stride, 2);
@@ -517,7 +526,8 @@ mod tests {
             words: 4,
         };
         assert!(!item_plan(&say).plan.holds_nothing());
-        let unknown = Element::Struct { name: Rc::from("Outer"), fields: vec![(Rc::from("order"), say)] };
+        let unknown =
+            Element::Struct { name: Rc::from("Outer"), fields: vec![(Rc::from("order"), say)], tuple: false };
         assert!(!item_plan(&unknown).plan.holds_nothing());
     }
 }

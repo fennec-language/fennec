@@ -341,7 +341,7 @@ fn describe_numbered(layouts: &Layouts, ty: Ty, numbering: &Numbering) -> Option
                 if layout.cell {
                     held.push((Rc::from(fennec_rt::packed::LOCK), Element::Int));
                 }
-                Element::Struct { name, fields: held }
+                Element::Struct { name, fields: held, tuple: layout.tuple }
             }
         }
         _ => return None,

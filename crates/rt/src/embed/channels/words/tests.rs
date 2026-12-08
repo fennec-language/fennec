@@ -52,14 +52,17 @@ fn tables() -> Tables {
             (Rc::from("text"), Element::Str),
             (Rc::from("note"), Element::Maybe(Rc::new(Element::Str))),
         ],
+        tuple: false,
     };
     let line = Element::Struct {
         name: Rc::from("Line"),
         fields: vec![(Rc::from("text"), Element::Text), (Rc::from("at"), Element::Int)],
+        tuple: false,
     };
     let said = Element::Struct {
         name: Rc::from("Said"),
         fields: vec![(Rc::from("seq"), Element::Int), (Rc::from("event"), event())],
+        tuple: false,
     };
     let page = Element::Struct {
         name: Rc::from("Page"),
@@ -69,6 +72,7 @@ fn tables() -> Tables {
             (Rc::from("third"), Element::Text),
             (Rc::from("number"), Element::Int),
         ],
+        tuple: false,
     };
     let elements = vec![
         Rc::new(string),

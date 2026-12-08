@@ -744,7 +744,7 @@ mod tests {
             (Rc::from("why"), Element::Str),
             (Rc::from(crate::packed::NOTES), Element::List(Rc::new(Element::Str))),
         ];
-        Rc::new(Element::Struct { name: Rc::from("Lost"), fields })
+        Rc::new(Element::Struct { name: Rc::from("Lost"), fields, tuple: false })
     }
 
     fn lost(why: &str, notes: &[&str]) -> Value {

@@ -2599,6 +2599,39 @@ def main(stdout: Stdout) fails Closed:
     prints_with_nothing_left(&dir, &program, "2\n31\n2\n", &["1", "4"])
 }
 
+/// A task's inbox takes functions as a channel does: an arrow, one holding a list, and a named
+/// function, each sent to the task and called there. It checked and then didn't build: "it uses a
+/// value of type result of with Sender[(int) -> int]", as `with launch` was left unwritten when its
+/// message was a function.
+#[test]
+fn a_tasks_inbox_takes_functions() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let dir = folder("functions-in-an-inbox")?;
+    let program = dir.join("steps.fen");
+    std::fs::write(
+        &program,
+        "from std.concurrent import Closed, Crashed, Inbox
+
+def doubled(number: int) -> int:
+    return number * 2
+
+def work(inbox: Inbox[(int) -> int], stdout: Stdout):
+    for step in inbox:
+        stdout.print(step(1))
+
+def main(stdout: Stdout) fails Closed | Crashed:
+    bases = [10, 20, 30]
+    with launch((inbox) => work(inbox, stdout))? as steps:
+        steps.send((number) => number + 1)?
+        steps.send((number) => number + bases[2])?
+        steps.send(doubled)?
+",
+    )?;
+    prints_with_nothing_left(&dir, &program, "2\n31\n2\n", &["1", "4"])
+}
+
 /// With nothing asked, a program that uses `parallel` is built with the runtime that runs it on
 /// every core, and prints what it should; `FENNEC_THREADS_RUNTIME=0` keeps it on one thread.
 #[test]

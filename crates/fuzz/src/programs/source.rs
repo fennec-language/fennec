@@ -1310,7 +1310,7 @@ fn listened_written(listening: &Listening) -> String {
             out,
             "{indent}with launch(\n{indent}    () => dropping{id}(\n{indent}        hits,\n{indent}        \
              replies=replies.sender(),\n{indent}        gate=gate,\n{indent}        last={sent},\n{indent}        \
-             stdout=stdout,\n{indent}    )?,\n{indent})?:\n{indent}    until_heard{id}(hits, replies=replies)?\n{indent}    "
+             stdout=stdout,\n{indent}    ),\n{indent})?:\n{indent}    until_heard{id}(hits, replies=replies)?\n{indent}    "
         );
     } else {
         out.push_str(&indent);

@@ -518,8 +518,6 @@ pub(crate) fn written(crew: &Crew) -> String {
     }
     let turned = if fails { format!(" | Turned{id}") } else { String::new() };
     let worker_fails = if fails { format!(" fails Turned{id}") } else { String::new() };
-    // A worker that can fail passes it up through its arrow function.
-    let passed = if fails { "?" } else { "" };
     let _ = writeln!(out, "def crew_worker{id}(inbox: Inbox[int], box: shared Racked{id}){worker_fails}:");
     out.push_str("    for number in inbox:\n");
     for (at, changes) in crew.locks.iter().enumerate() {
@@ -532,7 +530,7 @@ pub(crate) fn written(crew: &Crew) -> String {
     let _ = write!(
         out,
         "\ndef crew_sent{id}(box: shared Racked{id}, items: list[int]) fails Crashed | Closed | Timeout{turned}:\n    \
-         with launch((inbox) => crew_worker{id}(inbox, box){passed})? as sends:\n        for item in items:\n            \
+         with launch((inbox) => crew_worker{id}(inbox, box))? as sends:\n        for item in items:\n            \
          sends.send(item)?\n\n"
     );
     let counts: Vec<String> = crew.counts.iter().map(|(at, n)| format!("\"{}\": {n}", key(*at))).collect();

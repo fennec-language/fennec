@@ -1121,6 +1121,7 @@ impl<'p> Module<'_, 'p> {
             places_out: HashMap::new(),
             out_of_dicts: BTreeSet::new(),
             at: (usize::MAX, usize::MAX),
+            through: &[],
             check_kind: None,
             inside_items: Vec::new(),
             inside_slots: HashMap::new(),
@@ -1315,6 +1316,9 @@ pub(crate) struct Emit<'e, 'w, 'p> {
     pub(crate) out_of_dicts: BTreeSet<usize>,
     /// The instruction being written: its block, and its place in it.
     pub(crate) at: (usize, usize),
+    /// The `with` calls of the program's own sources the step being written is in a copy of
+    /// (`Inst::through`), which what crashes at it says it leaves.
+    through: &'p [Span],
     /// The handles of the `lock ... as ref` blocks whose changes are saved, for a crash to put
     /// back, by local.
     pub(crate) saving: Vec<usize>,
@@ -1704,6 +1708,7 @@ impl Emit<'_, '_, '_> {
             let mut appended = false;
             for (index, inst) in block.insts.iter().enumerate() {
                 self.at = (at, index);
+                self.through = &inst.through;
                 self.filling = filled(&self.holding, &inst.kind);
                 if let Some(next) = block.insts.get(index + 1) {
                     self.filling.extend(filled(&self.holding, &next.kind));
@@ -1782,7 +1787,9 @@ impl Emit<'_, '_, '_> {
             // What's owed is paid in the block that owes it: the block written next may not be the
             // one run next.
             self.pay_free_check();
+            self.through = block.end.through();
             self.terminator(&block.end)?;
+            self.through = &[];
             if let Some(loop_) = copied {
                 let text = ((written_from.0, self.out.len()), (written_from.1, self.cold.len()));
                 self.copied_text.entry(loop_).or_default().push(text);
@@ -2293,14 +2300,42 @@ impl Emit<'_, '_, '_> {
             let out = self.way_out("prop");
             return format!("br label %{out}");
         }
+        if self.failed != "unreachable" {
+            let failed = self.failed.clone();
+            if let Some(through) = self.through_sources(None, &failed) {
+                return format!("br label %{through}");
+            }
+        }
         self.failed.clone()
+    }
+
+    /// Where what crashes at the step being written goes on its way out, when the step is in a
+    /// copy of a `with` source the program writes: a block away from the hot path that says, after
+    /// `first`, each of the `with` calls it leaves, innermost first, as leaving a call of the
+    /// source would, then does `then`. `None` for a step in no such copy.
+    fn through_sources(&mut self, first: Option<Span>, then: &str) -> Option<String> {
+        if self.through.is_empty() {
+            return None;
+        }
+        self.declare("declare void @fennec_trace_frame(i64, i64) nounwind cold");
+        let (label, through) = (self.label("through"), self.through);
+        let mut text = format!("{label}:\n");
+        for (number, span) in first.into_iter().chain(through.iter().copied()).enumerate() {
+            let (place, _) = self.span_values(&format!("{label}.{number}"), span);
+            let start = format!("%a{label}.{number}");
+            let _ = writeln!(text, "{place}  call void @fennec_trace_frame(i64 {start}, i64 {start})");
+        }
+        let _ = writeln!(text, "  {then}");
+        self.cold.push_str(&text);
+        Some(label)
     }
 
     /// Where a failure here goes on the way to `then`: a block away from the hot path that lets go
     /// of the short-lived locals that may hold something here, which `prop` leaves, or straight
     /// to `then` when there are none.
     fn way_out(&mut self, then: &str) -> String {
-        self.ways_out(then).0
+        let through = self.through_sources(None, &format!("br label %{then}"));
+        self.ways_out(through.as_deref().unwrap_or(then)).0
     }
 
     /// [`Self::way_out`], with the block that goes on to `then`, if it's one of its own.
@@ -2393,6 +2428,13 @@ impl Emit<'_, '_, '_> {
         let span = self.failed_at(span);
         let ok = self.label("ok");
         self.needs_prop = true;
+        // A call in a copy of a source says each `with` it's in after itself, on a way of its own.
+        if let Some(through) = self.through_sources(Some(span), "br label %prop") {
+            let out = self.ways_out(&through).0;
+            self.line(&format!("br i1 {failed}, label %{out}, label %{ok}, !prof !0"));
+            self.start_block(&ok);
+            return;
+        }
         let (out, last) = self.ways_out("left_traced");
         let from = last.unwrap_or_else(|| self.current.clone());
         let place = match self.named {
@@ -4980,8 +5022,8 @@ impl Emit<'_, '_, '_> {
             }
             Terminator::Return(value) => self.give_back(value.as_ref())?,
             Terminator::Unreachable => self.line("unreachable"),
-            Terminator::NoMatch { value, span } => self.no_match(value, *span)?,
-            Terminator::Stop { message, span } => self.stop(message, *span),
+            Terminator::NoMatch { value, span, .. } => self.no_match(value, *span)?,
+            Terminator::Stop { message, span, .. } => self.stop(message, *span),
         }
         Ok(())
     }
@@ -6020,7 +6062,7 @@ def main(stdout: Stdout):
             args: vec![Operand::Local(LocalId(0))],
             changes: false,
         };
-        block.insts.insert(0, fennec_ir::Inst { kind: stop, span: Span::default() });
+        block.insts.insert(0, fennec_ir::Inst::at(stop, Span::default()));
         let (units, shared, _) = emit(&program)?;
         assert!(shared.can_fail.contains("halts"), "{:?}", shared.can_fail);
         let text = units.into_iter().find(|unit| unit.function == "halts").map(|unit| unit.text);

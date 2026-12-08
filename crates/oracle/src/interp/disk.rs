@@ -15,6 +15,7 @@
 //! a folder's listing while a file is being made in it, which shows under a hidden name holding
 //! the process's number, and on Windows the paths and names it reads its own way and the failures
 //! it gives in its own words.
+//! Rests on: harness.
 
 use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf, Prefix};
@@ -57,6 +58,7 @@ impl Workdir {
 
     /// The same, with the program given `args`, without its own name, and `stdin` on standard
     /// input, as a compiled run would be.
+    /// Rests on: harness.
     #[must_use]
     pub fn given(mut self, args: Vec<String>, stdin: Vec<u8>) -> Workdir {
         self.args = std::sync::Arc::from(args);

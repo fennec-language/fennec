@@ -1,5 +1,6 @@
 //! How numbers and strings are written as text, as the compiled program writes them: floats as
 //! Python writes them, strings in quotes inside a collection, and f-string format specs.
+//! Rests on: unpromised text-written-as-python.
 
 /// A float as Fennec prints it: the fewest digits that read back as the same float, always with a
 /// point or an exponent, and with an exponent below 1e-4 and from 1e16 up, written as Python does,

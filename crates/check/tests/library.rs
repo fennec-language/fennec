@@ -902,6 +902,45 @@ fn with_launch_takes_an_arrow_its_inbox_and_its_own_options() {
     );
 }
 
+/// A `yield` inside a `with launch` block isn't built yet (#3243): a task's failure is caught where
+/// its block ends, on the stack of the code that made the block, and a generator's block isn't on
+/// its caller's. A `yield` after the block, or in a function written inside it, checks.
+#[test]
+fn a_yield_inside_a_with_launch_block_isnt_built_yet() {
+    let program = |body: &str| {
+        format!(
+            "from std.concurrent import Crashed\n\ndef plain():\n    pass\n\n\
+             def counted() -> Iterator[int] fails Crashed:\n{body}"
+        )
+    };
+    let inside = program("    with launch(() => plain())?:\n        yield 1\n");
+    assert_eq!(
+        problems(&inside),
+        ["a `yield` inside a `with launch` block isn't built yet (#3243) @ yield 1"]
+    );
+    assert_eq!(
+        helps(&inside),
+        ["gather the items into a list in the block and yield them after it, or take them over a channel"]
+    );
+    assert_eq!(
+        problems(&program(
+            "    with launch(() => plain())?:\n        for at in range(2):\n            yield at\n"
+        )),
+        ["a `yield` inside a `with launch` block isn't built yet (#3243) @ yield at"]
+    );
+    assert_eq!(
+        problems(&program("    with launch(() => plain())?:\n        pass\n    yield 1\n")),
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        problems(&program(
+            "    with launch(() => plain())?:\n        def inner() -> Iterator[int]:\n            yield 2\n\n        \
+             for got in inner():\n            pass\n    yield 1\n"
+        )),
+        Vec::<String>::new()
+    );
+}
+
 /// A task's call takes no `?` of its own: `launch` takes its failure as the task's own, as
 /// `except` takes one, and the `?` on the `with` line passes it up. It's the one arrow whose
 /// failure isn't marked. A `?` there is refused, with the fix that takes it off.

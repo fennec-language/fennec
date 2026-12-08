@@ -1,0 +1,7 @@
+error: this assertion failed
+  --> <dir>/assert_17.fen:31:12
+   |
+31 |     assert ["a"] == ["b"]
+   |            ^^^^^^^^^^^^^^
+   |
+   = help: the left side is ["a"] and the right side is ["b"]

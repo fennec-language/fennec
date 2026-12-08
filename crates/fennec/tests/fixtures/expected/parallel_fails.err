@@ -1,0 +1,5 @@
+error: division by zero
+ --> <dir>/fails.fen:3:22
+  |
+3 |     stdout.print(sum(100 // (77_777 - x) for x in parallel(xs)) > 0)
+  |                      ^^^^^^^^^^^^^^^^^^

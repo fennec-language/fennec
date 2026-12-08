@@ -1,0 +1,5 @@
+error: can't turn a float into an int
+ --> <dir>/alone_int.fen:6:18
+  |
+6 |     stdout.print(int(1e300 * 1e300))
+  |                  ^^^^^^^^^^^^^^^^^^

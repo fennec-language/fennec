@@ -3433,6 +3433,44 @@ fn a_failure_says_its_call_chain() -> std::io::Result<()> {
     Ok(())
 }
 
+/// A failure opening a `with` over the standard library's source is said where the program calls
+/// the source, in the function the `with` is in, with that function's chain under it, as a failure
+/// inside any other call into the library is: a check the source's own code runs (`net.udp`), one in
+/// a function of the library it calls (`net.listen`), and a failure it passes up (`fs.open`).
+#[test]
+fn a_failure_opening_a_with_says_the_call_and_its_chain() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    // Each the same lines, so each says the same places.
+    let opening = |(import, param, error): (&str, &str, &str), open: &str| {
+        let arg = param.split(':').next().unwrap_or_default();
+        format!(
+            "{import}\n\ndef bound({param}) -> int fails {error}:\n    with {open}? as _:\n        return 1\n    \
+             return 0\n\ndef main({param}, stdout: Stdout) fails {error}:\n    stdout.print(bound({arg})?)\n"
+        )
+    };
+    let net = ("from std.net import Net, NetError", "net: Net", "NetError");
+    let fs = ("from std.fs import Fs", "fs: Fs", "IoError");
+    for (name, source) in [
+        ("with_udp_chain", opening(net, "net.udp(port=99999)")),
+        ("with_listen_chain", opening(net, "net.listen(port=99999)")),
+        ("with_open_chain", opening(fs, "fs.open(\"missing.txt\")")),
+    ] {
+        for how in [&[][..], &["--release"][..]] {
+            let (_, said, code) = both_built_unpinned(name, &source, how)?;
+            assert_eq!(code, Some(1), "{name} {how:?}: {said}");
+            let at = if how.contains(&"--release") { "" } else { "<dir>/" };
+            assert!(said.contains(&format!(" --> {at}{name}.fen:4:10\n")), "{name} {how:?}: {said}");
+            assert!(
+                said.ends_with(&format!("  = in `bound`\n  = called from `main` at {at}{name}.fen:9:18\n")),
+                "{name} {how:?}: {said}"
+            );
+        }
+    }
+    Ok(())
+}
+
 /// A crash in a range of a `parallel` call says the calls it left in the range, then the caller's:
 /// the function it crashed in, the one that called that, the function the call is written in, and
 /// `main`. A comprehension's and a `sum`'s, on one thread and on four, where most ranges run on

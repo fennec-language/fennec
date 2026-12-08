@@ -1,0 +1,5 @@
+error: index -3 is out of range for length 2
+ --> <dir>/bytes_before_start.fen:3:18
+  |
+3 |     stdout.print(bytes([1, 2])[-3])
+  |                  ^^^^^^^^^^^^^^^^^

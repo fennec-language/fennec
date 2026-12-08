@@ -334,6 +334,9 @@ pub(crate) struct Whole<'p> {
     /// inside a `with` source's block: only then does letting go of a value ever run program code,
     /// which can fail. Without one, every free is plain.
     pub(crate) abandons: bool,
+    /// Each copy of the standard library's text a `with` wrote in, with the call it's written in
+    /// for, where what fails in it is said to fail (`Reads::failed_at`).
+    pub(crate) std_calls: &'p [fennec_syntax::StdCall],
 }
 
 /// What a function calls by name, a constant being a call of a function of no arguments, and a
@@ -5701,6 +5704,7 @@ pub(crate) fn whole_keeping<'p>(
             runtime_closures: crate::closures::runtime_holds_closures(program),
             tested: program.functions.iter().any(|function| crate::emit::is_test(&function.name)),
             abandons,
+            std_calls: &program.std_calls,
         };
         (made, differ)
     });

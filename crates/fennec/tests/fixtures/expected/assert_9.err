@@ -1,0 +1,7 @@
+error: this assertion failed
+  --> <dir>/assert_9.fen:31:12
+   |
+31 |     assert Shown(x=1) != Shown(x=1)
+   |            ^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: the left side is its own text and the right side is its own text

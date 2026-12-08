@@ -1,0 +1,5 @@
+error: can't pick a number from 3 to 1: `low` is bigger than `high`
+  --> <dir>/random.fen:12:18
+   |
+12 |     stdout.print(dice.randint(3, high=1))
+   |                  ^^^^^^^^^^^^^^^^^^^^^^^

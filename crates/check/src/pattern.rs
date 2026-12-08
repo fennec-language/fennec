@@ -398,7 +398,9 @@ impl FnCx<'_> {
             let start = span.start + 5;
             let prefix = u32::try_from(written.len()).unwrap_or(0) + 1;
             let message = format!("the type here is known, so write this case as `.{case}`");
-            let said = Diagnostic::new(message, span).with_help("`fennec fix` makes this change");
+            let said = Diagnostic::new(message, span)
+                .with_help("`fennec fix` makes this change")
+                .with_kind(fennec_syntax::Kind::Undotted { case: case.to_string() });
             self.error(if alone { said.with_fix(Span { start, end: start + prefix }, ".") } else { said });
             return;
         }
@@ -410,7 +412,9 @@ impl FnCx<'_> {
             // The pattern starts after `case` and its one space, as `fennec fmt` writes it.
             let start = span.start + 5;
             let message = format!("the type here is known, so write this case as `.{name}`");
-            let said = Diagnostic::new(message, span).with_help("`fennec fix` makes this change");
+            let said = Diagnostic::new(message, span)
+                .with_help("`fennec fix` makes this change")
+                .with_kind(fennec_syntax::Kind::Undotted { case: name.clone() });
             self.error(if alone { said.with_fix(Span { start, end: start }, ".") } else { said });
         }
     }
@@ -619,7 +623,12 @@ impl FnCx<'_> {
         }
         let message = format!("`{variant}` {POSITIONAL}");
         let help = crate::named::help(variant, names);
-        self.error(Diagnostic::new(message, span).with_help(help));
+        let kind = fennec_syntax::Kind::Positional {
+            // As the message says it, a name from another kit dotted.
+            variant: variant.replace(fennec_syntax::KIT_MARK, "."),
+            fields: names.to_vec(),
+        };
+        self.error(Diagnostic::new(message, span).with_help(help).with_kind(kind));
     }
 
     /// `a | b`: each alternative has to bind the same names, with the same types.

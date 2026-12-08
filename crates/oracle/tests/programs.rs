@@ -2991,23 +2991,8 @@ fn the_orders_of_tasks_messages_share_one_budget_of_steps() {
     );
 }
 
-#[test]
-fn a_buffer_is_held_as_the_list_it_prints_as() {
-    prints(
-        "
-        def main(stdout: Stdout):
-            mut buffer = Buffer[int](capacity=2)
-            buffer.push(3)
-            buffer.push(4)
-            buffer.insert(0, 9)
-            stdout.print(len(buffer), buffer.remove(1), buffer.pop(), buffer)
-        ",
-        "3 3 4 [9]\n",
-    );
-}
-
-/// `list.insert` and `Buffer.insert` count a negative place from the end, as `[]` does: `-1` goes
-/// before the last item. One before the front stops the program (#2825). The compiled program does
+/// `list.insert` counts a negative place from the end, as `[]` does: `-1` goes before the last
+/// item. One before the front stops the program (#2825). The compiled program does
 /// the same, in `llvm/lists.rs`'s `a_negative_insert_counts_from_the_end`.
 #[test]
 fn a_negative_insert_counts_from_the_end() {
@@ -3020,16 +3005,11 @@ fn a_negative_insert_counts_from_the_end() {
             mut words = ['b', 'd']
             words.insert(-1, 'c')
             words.insert(-3, 'a')
-            mut buffer = Buffer[int](capacity=2)
-            buffer.push(7)
-            buffer.push(9)
-            buffer.insert(-1, 8)
-            buffer.insert(-3, 6)
-            stdout.print(ns, words, buffer)
+            stdout.print(ns, words)
             ns.insert(-7, 0)
             stdout.print(ns)
         ");
-    assert_eq!(printed, "[1, 2, 3, 4, 5] [\"a\", \"b\", \"c\", \"d\"] [6, 7, 8, 9]\n", "{ended:?}");
+    assert_eq!(printed, "[1, 2, 3, 4, 5] [\"a\", \"b\", \"c\", \"d\"]\n", "{ended:?}");
     let Ended::Stopped(said) = ended else { panic!("{ended:?}") };
     assert!(said.starts_with("error: can't insert at -7 in a list of length 5"), "{said}");
 }
@@ -3064,42 +3044,42 @@ fn a_struct_with_no_fields_equals_every_other_of_its_type() {
     );
 }
 
-/// A buffer's room is known only as far as `docs/language.md` promises it: at least what it
+/// A list's room is known only as far as `docs/language.md` promises it: at least what it
 /// holds, and right after `reserve(n)`, at least `n` more. Those comparisons answer, and what
 /// they'd answer the same way whatever the runtime's growth rule. The number itself, or a
 /// comparison past what's promised, is refused, and so is the reserved room once anything's
 /// written. What it prints is what the compiled program printed.
 #[test]
-fn a_buffers_room_is_known_only_as_far_as_its_promised() {
+fn a_lists_room_is_known_only_as_far_as_its_promised() {
     prints(
         "
         def main(stdout: Stdout):
-            mut buffer = Buffer[int]()
-            buffer.push(1)
-            stdout.print(buffer.capacity() >= len(buffer), len(buffer) <= buffer.capacity())
-            buffer.reserve(10)
-            stdout.print(buffer.capacity() >= len(buffer) + 10, buffer.capacity() > 0)
+            mut items: list[int] = []
+            items.append(1)
+            stdout.print(items.capacity() >= len(items), len(items) <= items.capacity())
+            items.reserve(10)
+            stdout.print(items.capacity() >= len(items) + 10, items.capacity() > 0)
         ",
         "True True\nTrue True\n",
     );
     let refused = Ended::Unsupported(
-        "a Buffer's exact room, which `docs/language.md` promises only to be at least what it holds, \
+        "a list's exact room, which `docs/language.md` promises only to be at least what it holds, \
          and n more right after `reserve(n)`"
             .to_owned(),
     );
     for after in [
-        "stdout.print(buffer.capacity())",
-        "stdout.print(buffer.capacity() >= 3)",
-        "stdout.print(buffer.capacity() == 1)",
-        "buffer.push(2)\n            stdout.print(buffer.capacity() >= 12)",
+        "stdout.print(items.capacity())",
+        "stdout.print(items.capacity() >= 3)",
+        "stdout.print(items.capacity() == 1)",
+        "items.append(2)\n            stdout.print(items.capacity() >= 12)",
     ] {
         let (_, ended) = ran(&format!(
             "
         def main(stdout: Stdout):
-            mut buffer = Buffer[int]()
-            buffer.push(1)
-            buffer.reserve(10)
-            buffer.truncate(0)
+            mut items: list[int] = []
+            items.append(1)
+            items.reserve(10)
+            items.clear()
             {after}
         "
         ));

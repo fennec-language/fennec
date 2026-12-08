@@ -388,7 +388,6 @@ fn named_in(ty: &Type, found: &mut dyn FnMut(&str)) {
     match ty {
         Type::Named(name) => found(name),
         Type::List(inner)
-        | Type::Buffer(inner)
         | Type::Array(inner, _)
         | Type::Set(inner)
         | Type::Iterator(inner, None)

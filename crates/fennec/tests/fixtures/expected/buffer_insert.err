@@ -1,5 +1,0 @@
-error: can't insert at 5 in a Buffer of length 2
- --> <dir>/buffer_insert.fen:6:5
-  |
-6 |     kept.insert(5, "den")
-  |     ^^^^^^^^^^^^^^^^^^^^^

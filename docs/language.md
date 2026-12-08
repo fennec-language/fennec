@@ -498,10 +498,9 @@ A plain `=` copies it. <!-- claim: plain-copies -->
 Its size never changes, and it doesn't go where a list goes: `list(arr)` makes one. <!-- claim: size-never-changes-doesnt-go -->
 A wrong count, and a position known to be outside it, are compile errors. <!-- claim: wrong-count-position-known-outside -->
 
-## Buffers
+## A list's room
 
-`Buffer[T]` is the growable run of slots that lists are built on, with `push`, `pop`, `insert`, `remove`, `extend`, `truncate` and indexing. <!-- claim: buffer-t-growable-run-slots -->
-Its room, `capacity()`, is always at least what it holds, and `reserve(n)` makes room for at least `n` more than it holds, so adding `n` items after it never grows it. <!-- claim: room-capacity-always-least-what -->
+A list's room, `capacity()`, is always at least what it holds, and `reserve(n)` makes room for at least `n` more than it holds, so adding `n` items after it never grows it. <!-- claim: room-capacity-always-least-what -->
 How much room it has beyond that, and how it grows, is the runtime's to tune and can change between versions, so a program shouldn't depend on the exact number. <!-- claim: how-much-room-beyond-how -->
 
 ## Pointing at things: tables and Ids

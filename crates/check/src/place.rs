@@ -472,8 +472,5 @@ impl FnCx<'_> {
 /// A type whose items can be changed in place: a list, buffer, array, set or dict, or a generic
 /// type of the program's own.
 fn holds_items(ty: &Type) -> bool {
-    matches!(
-        ty,
-        Type::List(_) | Type::Buffer(_) | Type::Array(..) | Type::Set(_) | Type::Dict(..) | Type::Generic(..)
-    )
+    matches!(ty, Type::List(_) | Type::Array(..) | Type::Set(_) | Type::Dict(..) | Type::Generic(..))
 }

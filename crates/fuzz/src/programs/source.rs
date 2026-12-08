@@ -1672,12 +1672,12 @@ fn fresh_written(held: Held, n: i64) -> String {
     }
 }
 
-/// `_ = to.remove(key)`, a walk of what's left of `to`, which holds `held`, then the key put
+/// `_ = to.pop(key)`, a walk of what's left of `to`, which holds `held`, then the key put
 /// back with a value made from `n`.
 fn removed_written(to: &str, held: Held, at: usize, n: i64) -> String {
     let key = key_written(at);
     let fresh = fresh_written(held, n);
-    format!("    _ = {to}.remove(\"{key}\")\n{}    {to}[\"{key}\"] = {fresh}\n", walk_written(to, held))
+    format!("    _ = {to}.pop(\"{key}\")\n{}    {to}[\"{key}\"] = {fresh}\n", walk_written(to, held))
 }
 
 /// What a `Looped` step writes, taking an item out of `to`, which holds `held`, as step `s` of
@@ -1752,9 +1752,9 @@ fn looped_written(id: usize, to: &str, held: Held, looping: Looping, s: usize) -
                     Held::Lists => format!("[{n}]"),
                     _ => format!("Point(x={n}, y={n})"),
                 };
-                format!("{pad}_ = {holder}.remove(\"{key}\")\n{pad}{holder}[\"{key}\"] = {fresh}\n")
+                format!("{pad}_ = {holder}.pop(\"{key}\")\n{pad}{holder}[\"{key}\"] = {fresh}\n")
             }
-            _ => format!("{pad}_ = {holder}.remove(\"{key}\")\n"),
+            _ => format!("{pad}_ = {holder}.pop(\"{key}\")\n"),
         },
     };
     out.push_str(&lines);
@@ -3313,7 +3313,7 @@ fn ops_written(ops: &[Op], indent: usize) -> String {
             Op::SetCount(key, value, add) => {
                 format!("held.counts[\"{key}\"] {} {}", if *add { "+=" } else { "=" }, amount(*value))
             }
-            Op::Remove(key) => format!("_ = held.counts.remove(\"{key}\")"),
+            Op::Remove(key) => format!("_ = held.counts.pop(\"{key}\")"),
             Op::AddTwice(value) => format!("held.add_twice({})", amount(*value)),
             Op::GrowItems(value) => format!("grow_all(ref held.items, {})", amount(*value)),
             Op::RefItem(at, value) => {
@@ -3466,7 +3466,7 @@ impl Writer {
                 let operator = if *add { "+=" } else { "=" };
                 self.line(indent, &format!("{name}[\"{key}\"] {operator} {value}"));
             }
-            Stmt::RemoveKey(name, key) => self.line(indent, &format!("_ = {name}.remove(\"{key}\")")),
+            Stmt::RemoveKey(name, key) => self.line(indent, &format!("_ = {name}.pop(\"{key}\")")),
             Stmt::Rename(name, text, left) => {
                 let (text, left) = (self.expr(text, false), self.expr(left, true));
                 self.line(indent, &format!("match {name}:"));

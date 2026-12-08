@@ -21,7 +21,7 @@
 #
 # A new sentence takes an id the page doesn't have, from its first words, and a row here.
 
-at most | none yet | 666
+at most | none yet | 664
 
 page-source-truth-for-language | explains | read
 if-decisions-md-disagrees-with | explains | read
@@ -80,7 +80,7 @@ body-cant-change-units-itself | refused | docs/claims/loops-changes-refused.fen
 for-ref-straight-over-dict | refused | docs/claims/loops-refused.fen
 for-ref-body-may-read | runs | docs/claims/loops.fen
 not-built-yet-for-your | not built
-for-ref-over-parallel-xs | runs | docs/claims/parallel-reads-what-it-loops-over.fen
+for-ref-over-parallel-xs | refused | docs/claims/parallel-reads-what-it-loops-over-refused.fen docs/claims/parallel-reads-what-it-loops-over.fen
 ref-over-generator-compile-error | refused | docs/claims/loops-refused.fen
 case-button-ref-clicks-changes | runs | docs/claims/match-case-ref.fen
 case-put-back-however-body | runs | docs/claims/match-case-ref.fen
@@ -433,8 +433,9 @@ means-same-everywhere-parallel-included | none yet
 let-one-piece-fail-alone | none yet
 crash-in-round-is-callers | runs | crates/fennec/tests/llvm/failures.rs::a_crash_in_a_parallel_range_says_the_calls_it_left_there
 break-stops-new-rounds-from | none yet
-return-in-round-written-as | none yet
-parallel-body-server-round-with | none yet
+return-in-round-written-as | refused | crates/check/tests/mutation.rs::a_parallel_round_cant_do_what_needs_its_rounds_one_at_a_time
+continue-ends-round-other-rounds | runs | docs/claims/parallel-reads-what-it-loops-over.fen
+not-built-yet-loop-over | not built
 each-connection-server-lends-closes | none yet
 server-serve-handler-turns-handler | none yet
 failure-with-request-method-path | none yet

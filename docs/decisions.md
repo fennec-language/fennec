@@ -1170,6 +1170,9 @@ A big program that wants walls between its own parts splits into local kits in o
 
 ## Concurrency
 
+**`parallel` always runs its rounds at once (2026-12-07).** From the 2026-12-07 concurrency review. A body that can't is a compile error: a `return` or `yield` in a round, as a statement or in an `except` arm, and a `for ref` over `parallel(xs)` whose body reads `xs`. `continue` ends a round, and `break` stops new ones from starting. The forms the native build still runs one round after another, a list loop with `break` or `continue`, a `for ref` whose body can fail, and a comprehension or sum with an `if`, are named on the page as not built yet (#3210).
+*Why:* Before, a `return` or a read of the list quietly made the loop run one round after another, so whether `parallel` ran in parallel depended on what its body said. Now `parallel` means the same thing everywhere, and a body that needs its rounds in order says so by not using `parallel`.
+
 **Four questions, each with its own words:** `mut` and `ref` say whether something can change; `shared` and `lock` say who's touching it; `with` says when it goes back; `launch` and channels say who talks to whom.
 *Why:* Each question gets one answer you can see in the code, and every borrow lives in a block, so there are no lifetimes to write.
 

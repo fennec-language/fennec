@@ -1,0 +1,8 @@
+# A `for ref` over `parallel(xs)` whose body reads `xs` is a compile error: its rounds run at once,
+# and the others change `xs` as it reads.
+def main(stdout: Stdout):
+    mut levels = [1, 2, 3]
+    # error: a `for ref` over `parallel(levels)` can't read `levels` in its body: its rounds run at once, and the others change it as it reads
+    for ref level in parallel(levels):
+        level += levels[0]
+    stdout.print(levels)

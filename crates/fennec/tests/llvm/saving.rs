@@ -189,21 +189,21 @@ struct Switch:
 
 def near(stdout: Stdout, text: str):
     got_value = json.loads[Near](text) except why:
-        stdout.print(f"no: {why.message}")
+        stdout.print(f"no: {why.message()}")
         return
     stdout.print(got_value)
     return
 
 def wide(stdout: Stdout, text: str):
     got_value = json.loads[Wide](text) except why:
-        stdout.print(f"no: {why.message}")
+        stdout.print(f"no: {why.message()}")
         return
     stdout.print(got_value)
     return
 
 def switch(stdout: Stdout, text: str):
     got_value = json.loads[Switch](text) except why:
-        stdout.print(f"no: {why.message}")
+        stdout.print(f"no: {why.message()}")
         return
     stdout.print(got_value)
     return
@@ -1125,7 +1125,7 @@ struct Unit:
 
 def said[T](run: () -> T fails ParseError) -> str:
     _ = run() except why:
-        return why.message
+        return why.message()
     return "read"
 
 def main(stdout: Stdout):
@@ -1170,7 +1170,7 @@ struct Spot:
 
 def said(run: () -> Spot fails ParseError) -> str:
     _ = run() except why:
-        return why.message
+        return why.message()
     return "read"
 
 def main(stdout: Stdout):
@@ -1244,7 +1244,7 @@ def main(stdout: Stdout):
         text = toml.dumps(settings)
         stdout.print(text)
         back = toml.loads[Settings](text) except why:
-            stdout.print(why.message)
+            stdout.print(why.message())
             settings
         stdout.print(back == settings)
 "#,
@@ -1289,7 +1289,7 @@ def main(stdout: Stdout):
         stdout.print(text, back.data == blob.data)
     stdout.print(toml.dumps(Blob(data="hello".encode())))
     _ = json.loads[Blob]("{\"data\": \"ab=c\"}") except bad:
-        stdout.print(bad.message)
+        stdout.print(bad.message())
         Blob(data=bytes([]))
 "#,
     )?;
@@ -1507,7 +1507,7 @@ fn pack_lock_leaves_the_layout_out_and_the_next_version_reads_by_it() -> std::io
     let said = String::from_utf8_lossy(&updated.stdout).into_owned();
     let lock = std::fs::read_to_string(kit.join("pack.lock"))?;
     let short = ran(first)?;
-    let next = "from std import pack\n\nstruct Entry:\n    path: str\n    size: float\n    tags = list[str]()\n\ndef main(fs: Fs, stdout: Stdout) fails IoError:\n    found = pack.loads[Entry](fs.read_bytes(\"entry.pack\")?) except error:\n        stdout.print(error.message)\n        return\n    stdout.print(found.path, found.size, found.tags)\n";
+    let next = "from std import pack\n\nstruct Entry:\n    path: str\n    size: float\n    tags = list[str]()\n\ndef main(fs: Fs, stdout: Stdout) fails IoError:\n    found = pack.loads[Entry](fs.read_bytes(\"entry.pack\")?) except error:\n        stdout.print(error.message())\n        return\n    stdout.print(found.path, found.size, found.tags)\n";
     let read = ran(next)?;
     // A version that can't load what was locked says so as it's checked, without failing.
     let breaking = "from std import pack\n\nstruct Entry:\n    path: str\n    size: str\n    rank: int\n    note = \"\"\n\ndef main(stdout: Stdout):\n    stdout.print(len(pack.dumps(Entry(path=\"a\", size=\"1\", rank=2))))\n";
@@ -1570,7 +1570,7 @@ struct Link:
 
 def said[T](run: () -> T fails ParseError) -> str:
     _ = run() except error:
-        return error.message
+        return error.message()
     return "loaded"
 
 def changed(data: bytes, at: int, to: int) -> bytes:
@@ -1850,13 +1850,13 @@ def names(node: NewNode) -> list[str]:
 
 def said[T](run: () -> T fails ParseError) -> str:
     _ = run() except error:
-        return error.message
+        return error.message()
     return "loaded"
 
 ## What `data` loads as, as an `After`.
 def show_after(data: bytes, stdout: Stdout):
     found = pack.loads[After](data) except error:
-        stdout.print("failed:", error.message)
+        stdout.print("failed:", error.message())
         return
     stdout.print(found.name, found.health, found.level, found.tags, found.pair, found.either, found.code.text)
     stdout.print([(spot.x, spot.y, spot.z) for spot in found.spots])
@@ -2212,7 +2212,7 @@ def main(stdout: Stdout):
     mut failed = ""
     while True:
         found = cut.next[Event]() except error:
-            failed = error.message
+            failed = error.message()
             break
         if found is None: break
         read += 1
@@ -2355,7 +2355,7 @@ def asking(start: bytes, count: int) -> bytes:
 
 def said[T](run: () -> T fails ParseError) -> str:
     _ = run() except error:
-        return error.message
+        return error.message()
     return "loaded"
 
 def main(stdout: Stdout):
@@ -2441,7 +2441,7 @@ struct Scene:
 
 def said[T](run: () -> T fails ParseError) -> str:
     _ = run() except error:
-        return error.message
+        return error.message()
     return "loaded"
 
 ## Where the value starts: after the header, and the layout saved with it.
@@ -2519,7 +2519,7 @@ struct Log:
 
 def said[T](run: () -> T fails ParseError) -> str:
     _ = run() except error:
-        return error.message
+        return error.message()
     return "loaded"
 
 def main(stdout: Stdout):
@@ -2581,7 +2581,7 @@ struct World:
 
 def said[T](run: () -> T fails ParseError) -> str:
     _ = run() except error:
-        return error.message
+        return error.message()
     return "loaded"
 
 def changed(data: bytes, at: int, to: int) -> bytes:
@@ -2895,7 +2895,7 @@ def read(text: str) -> Unit fails ParseError:
 
 def shown(text: str) -> str:
     unit = read(text) except error:
-        return f"failed: {error.message} at {error.column}"
+        return f"failed: {error.message()} at {error.column}"
     orders = " ".join([str(order) for order in unit.orders])
     pet = unit.pet else "no pet"
     return f"{unit.name} {unit.health} {pet} {unit.pace} {unit.ready} {unit.tags} {len(unit.seen)} {unit.scores} {orders}"

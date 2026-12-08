@@ -2497,12 +2497,12 @@ def add(a: str, b: str) -> int fails InvalidValue:
 def main(stdout: Stdout):
     for text in ["42", " -7 ", "4x2", "", "99999999999999999999"]:
         n = int.parse(text) except error:
-            stdout.print(error.message)
+            stdout.print(error.message())
             continue
         stdout.print(n)
     for text in ["2.5", " 1e3 ", "nope", "a \"quoted\" value long enough for a block"]:
         x = float.parse(text) except error:
-            stdout.print(error.message)
+            stdout.print(error.message())
             continue
         stdout.print(x)
     int_value = int.parse("12") except InvalidValue(): 0
@@ -2515,7 +2515,7 @@ def main(stdout: Stdout):
     stdout.print(add_value, add_value2)
     for pattern in ["[0-9]+", "[0-9+"]:
         regex = Regex.parse(pattern) except error:
-            stdout.print(error.message)
+            stdout.print(error.message())
             continue
         stdout.print(regex.pattern)
     stdout.print(list("héllo"), list(""), len(set("hello")), "l" in set("hello"), set(""))

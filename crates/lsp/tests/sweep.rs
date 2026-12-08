@@ -337,10 +337,9 @@ fn renamed(text: &str, edits: &[Json]) -> String {
 }
 
 /// The most renames of `RENAMED`'s names `rename` refuses. Each is refused rather than made,
-/// since the program as renamed wouldn't check: a use the lookup doesn't follow yet, as an error's
-/// name in `fails` or `except`, or a field's in its `where` rule (#3002). It only comes down, as
-/// those uses get targets.
-const RENAMES_REFUSED_AT_MOST: usize = 12;
+/// since the program as renamed wouldn't check: a use the lookup doesn't follow yet, as a field's
+/// name in its `where` rule (#3002). It only comes down, as those uses get targets.
+const RENAMES_REFUSED_AT_MOST: usize = 4;
 
 /// The examples whose every name is renamed: between them, a field with a `where` rule and `copy`,
 /// structs and their methods, an interface and errors in `fails` and `except`, enums and their
@@ -377,9 +376,19 @@ fn renames_in(path: &Path, root: &Path) -> (usize, Vec<String>, Vec<String>) {
     let shown = path.strip_prefix(root).unwrap_or(path).display().to_string();
     let (mut broken, mut refused) = (Vec::new(), Vec::new());
     for (name, line, column) in &names {
+        // The new name keeps the old one's form, as a person renaming would: a capitalized type or
+        // case stays capitalized, as `case renamed_TooWeak(level)` would bind a name rather than
+        // match the error, and a file-private name stays private.
+        let new_name = if name.starts_with(char::is_uppercase) {
+            format!("Renamed{name}")
+        } else if name.starts_with('_') {
+            format!("_renamed{name}")
+        } else {
+            format!("renamed_{name}")
+        };
         let mut params = editor.at(*line, *column);
         if let Json::Object(fields) = &mut params {
-            fields.push(("newName".to_owned(), Json::string(format!("renamed_{name}").as_str())));
+            fields.push(("newName".to_owned(), Json::string(new_name.as_str())));
         }
         let edit = match editor.answer("textDocument/rename", params) {
             Ok(edit) => edit,

@@ -1001,11 +1001,11 @@ fn applied(text: &str, edits: &[Json]) -> String {
     changed
 }
 
-/// The program after renaming what's at `needle` to `size`, when it's renamed to one that checks,
+/// The program after renaming what's at `needle` to `name`, when it's renamed to one that checks,
 /// and what came back otherwise.
-fn renamed_to_size(editor: &mut Editor, text: &str, needle: &str) -> Result<String, String> {
+fn renamed_to(editor: &mut Editor, text: &str, needle: &str, name: &str) -> Result<String, String> {
     editor.change("src/main.fen", text);
-    let params = params_at(editor, "src/main.fen", text, needle, vec![("newName", Json::string("size"))]);
+    let params = params_at(editor, "src/main.fen", text, needle, vec![("newName", Json::string(name))]);
     let edit = editor.request("textDocument/rename", params);
     let edits = edit.at(&["changes", editor.uri("src/main.fen").as_str()]).and_then(Json::as_array);
     let changed = applied(text, edits.ok_or_else(|| format!("no edit: {edit:?}"))?);
@@ -1029,7 +1029,7 @@ fn a_method_an_interface_or_a_union_reaches_renames_everywhere_it_must() {
         "area() for",
         "area()\n\ndef main",
     ] {
-        let changed = renamed_to_size(&mut editor, shapes, needle);
+        let changed = renamed_to(&mut editor, shapes, needle, "size");
         assert!(
             changed.as_ref().is_ok_and(|changed| !changed.contains("area")),
             "from `{needle}`: {changed:?}"
@@ -1037,8 +1037,116 @@ fn a_method_an_interface_or_a_union_reaches_renames_everywhere_it_must() {
     }
     // A type whose methods don't meet the interface keeps its own method's name.
     let plot = "struct Circle:\n    radius: float\n\n    def area(self) -> float:\n        return 3.0 * self.radius\n\nstruct Plot:\n    acres: float\n\n    def area(self, scale: float) -> float:\n        return self.acres * scale\n\ninterface Shape:\n    def area(self) -> float\n\ndef total[T: Shape](shapes: list[T]) -> float:\n    return sum(shape.area() for shape in shapes)\n\ndef main(stdout: Stdout):\n    stdout.print(total([Circle(radius=1.0)]), Plot(acres=2.0).area(3.0))\n";
-    let changed = renamed_to_size(&mut editor, plot, "area() for").unwrap();
+    let changed = renamed_to(&mut editor, plot, "area() for", "size").unwrap();
     assert_eq!(changed.matches("area").count(), 2, "Plot's own, and its call:\n{changed}");
+}
+
+/// A program naming errors, an error's case and types in each place a name of one is written.
+const ERRORS_NAMED: &str = "error LookupError:
+    Missing(name: str)
+
+error TooWeak:
+    level: int
+
+def price(prices: dict[str, int], name: str) -> int fails LookupError:
+    found = prices.get(name) else:
+        fail .Missing(name)
+    return found
+
+def challenge(level: int) -> str fails LookupError | TooWeak:
+    if level < 5: fail TooWeak(level)
+    return \"accepted\"
+
+struct Circle:
+    radius: float
+
+struct Square:
+    side: float
+
+def named(shape: Circle | Square) -> str:
+    match shape:
+        case Circle(radius):
+            return f\"circle {radius}\"
+        case Square(side):
+            return f\"square {side}\"
+
+struct Money:
+    cents: int
+
+extend Money:
+    def doubled(self) -> Money:
+        return Money(cents=self.cents * 2)
+
+struct Unit:
+    health = 10
+
+struct Units:
+    _items = list[Unit]()
+
+    def add(ref self, unit: Unit):
+        self._items.append(unit)
+
+    def len(self) -> int:
+        return len(self._items)
+
+    def [](ref self, i: int) -> Unit:
+        return self._items[i]
+
+def main(stdout: Stdout):
+    total = price({\"fig\": 3}, \"kiwi\") except .Missing():
+        stdout.print(\"no price\")
+        return
+    stdout.print(total)
+    said = challenge(2) except why:
+        case TooWeak(level):
+            stdout.print(f\"only level {level}\")
+            return
+        case _:
+            stdout.print(f\"{why}\")
+            return
+    stdout.print(said, named(Circle(radius=1.0)), Money(cents=3).doubled().cents)
+    mut units = Units()
+    units.add(Unit())
+    for ref unit in units:
+        unit.health += 1
+";
+
+/// An error, an error's case or a type is renamed everywhere it's named: after `fails`, alone or
+/// in a union of errors, in a `case` that matches it, in a one-case `except`, after `extend`, and as
+/// the type the `ref` form of `def []` gives (#3002). Each was refused, as one of those kept the old
+/// name.
+#[test]
+fn an_error_or_a_type_renames_in_fails_except_case_and_extend() {
+    let mut editor = Editor::new("rename-errors").unwrap();
+    editor.open("src/main.fen", MAIN);
+    let renames: [(&str, &[&str], &str); 6] = [
+        (
+            "LookupError",
+            &["LookupError:\n    Missing", "LookupError:\n    found", "LookupError | TooWeak"],
+            "PriceError",
+        ),
+        ("Missing", &["Missing(name: str)", "Missing(name)\n", "Missing():"], "Absent"),
+        ("TooWeak", &["TooWeak:\n    level", "TooWeak(level)\n", "TooWeak(level):"], "Feeble"),
+        ("Circle", &["Circle:\n", "Circle(radius):"], "Ring"),
+        ("Money", &["Money:\n    def doubled", "Money:\n        return"], "Cash"),
+        ("Unit", &["Unit:\n    health", "Unit:\n        return"], "Soldier"),
+    ];
+    // `Unit` is in `Units` too, which keeps its name.
+    let named = |text: &str, word: &str| {
+        text.match_indices(word).any(|(at, _)| {
+            text.get(at + word.len()..)
+                .is_some_and(|rest| !rest.starts_with(|ch: char| ch.is_ascii_alphanumeric() || ch == '_'))
+        })
+    };
+    for (old, needles, new) in renames {
+        for needle in needles {
+            let changed = renamed_to(&mut editor, ERRORS_NAMED, needle, new);
+            assert!(
+                changed.as_ref().is_ok_and(|changed| !named(changed, old)),
+                "renaming `{old}` from `{needle}`: {changed:?}"
+            );
+        }
+    }
 }
 
 /// A rename never leaves a program that doesn't check, nor merges what it renames with something

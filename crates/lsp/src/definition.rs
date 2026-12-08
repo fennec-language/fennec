@@ -121,6 +121,18 @@ fn failure_written<'e>(sources: &Sources, handler: &'e Expr) -> Option<(&'e str,
     Some((name, at, body))
 }
 
+/// The one case `except Case(...): ...` handles, and its block. The handler is a `match` whose
+/// one arm holds a `match` over the failure, which has a name nobody can write.
+fn except_case(handler: &Expr) -> Option<(&Pattern, &[Stmt])> {
+    let ExprKind::Match { arms, .. } = &handler.kind else { return None };
+    let [arm] = arms.as_slice() else { return None };
+    let [Stmt { kind: StmtKind::Expr(matched), .. }] = arm.body.as_slice() else { return None };
+    let ExprKind::Match { subject, arms } = &matched.kind else { return None };
+    let ExprKind::Name(failure) = &subject.kind else { return None };
+    let [case] = arms.as_slice() else { return None };
+    failure.contains(fennec_syntax::visit::HIDDEN).then_some((&case.pattern, case.body.as_slice()))
+}
+
 /// Where `name` is last written as a word on the line before `at`, if it is.
 fn name_before(sources: &Sources, at: u32, name: &str) -> Option<Span> {
     let (_, text, base) = sources.file_at(Span { start: at, end: at })?;
@@ -209,7 +221,12 @@ impl Finder<'_> {
 
     /// On the name a declaration in `span` declares, that declaration is what's there.
     fn names(&mut self, span: Span, name: &str, target: impl FnOnce() -> Target) {
-        if self.contains(name_in(self.sources, span, name)) {
+        // A name that isn't written, as `[]mut` for `def [](ref self, i)`, names nothing: the
+        // span `name_in` gives back then is the whole declaration.
+        let at = name_in(self.sources, span, name);
+        if usize::try_from(at.end.saturating_sub(at.start)).is_ok_and(|width| width == name.len())
+            && self.contains(at)
+        {
             self.found(target());
         }
     }
@@ -271,6 +288,8 @@ impl Finder<'_> {
                 }
             }
             Item::Extend(extension) => {
+                // `extend Money:` names the type it adds methods to.
+                self.names(extension.span, &extension.name, || Target::Global(extension.name.clone()));
                 for method in &extension.methods {
                     let member =
                         || Target::TypeMember { owner: extension.name.clone(), name: method.name.clone() };
@@ -329,6 +348,7 @@ impl Finder<'_> {
                 finder.declare(&param.name, param.span);
             }
             finder.type_expr(def.ret.as_ref());
+            finder.type_expr(def.fails.as_ref());
             finder.block(&def.body);
         });
         self.function = outer;
@@ -413,6 +433,11 @@ impl Finder<'_> {
         let path = written
             .find(|ch: char| !(ch.is_alphanumeric() || ch == '_' || ch == '.'))
             .unwrap_or(written.len());
+        // A union, a function type, a tuple or an optional's `?` is no name: only its parts are.
+        if !written.get(..path).is_some_and(|head| head.ends_with(ty.name.as_str())) {
+            ty.args.iter().for_each(|arg| self.type_expr(Some(arg)));
+            return;
+        }
         let module =
             written.get(..path).and_then(|head| head.strip_suffix(ty.name.as_str())?.strip_suffix('.'));
         let width = |text: &str| u32::try_from(text.len()).unwrap_or(0);
@@ -488,18 +513,7 @@ impl Finder<'_> {
                 }
                 finder.expr(body);
             }),
-            ExprKind::Else { value, default, .. } => match failure_written(self.sources, default) {
-                // `except why:` names the failure before the block, declared
-                // by what failed, as the checker records its type.
-                Some((name, at, body)) => {
-                    self.expr(value);
-                    self.scoped(|finder| {
-                        finder.declare_at(name, at, value.span);
-                        finder.block(body);
-                    });
-                }
-                None => children(expr, &mut |child| self.expr(child)),
-            },
+            ExprKind::Else { value, default, .. } => self.otherwise(expr, value, default),
             ExprKind::Match { subject, arms } => {
                 self.expr(subject);
                 for arm in arms {
@@ -516,6 +530,28 @@ impl Finder<'_> {
                 }
             }
             _ => children(expr, &mut |child| self.expr(child)),
+        }
+    }
+
+    /// `value else default`, or `value except ...`, which is `expr`.
+    fn otherwise(&mut self, expr: &Expr, value: &Expr, default: &Expr) {
+        // `except why:` names the failure before the block, declared by what failed, as the
+        // checker records its type. `except .Missing(name): ...` writes its case between `except`
+        // and the `:`, before the span of the `match` it becomes.
+        if let Some((name, at, body)) = failure_written(self.sources, default) {
+            self.expr(value);
+            self.scoped(|finder| {
+                finder.declare_at(name, at, value.span);
+                finder.block(body);
+            });
+        } else if let Some((pattern, body)) = except_case(default) {
+            self.expr(value);
+            self.scoped(|finder| {
+                finder.pattern(pattern, default.span);
+                finder.block(body);
+            });
+        } else {
+            children(expr, &mut |child| self.expr(child));
         }
     }
 
@@ -634,8 +670,9 @@ impl Finder<'_> {
     fn pattern(&mut self, pattern: &Pattern, arm: Span) {
         match pattern {
             Pattern::Bind(name) | Pattern::RefBind(name) | Pattern::MutBind(name) => self.declare(name, arm),
-            Pattern::Variant { name, args, .. } => {
-                self.names(arm, name, || Target::Case(name.clone()));
+            Pattern::Variant { name, args, dotted, .. } => {
+                let target = self.pattern_target(name, *dotted);
+                self.names(arm, name, || target);
                 for arg in args {
                     self.pattern(arg, arm);
                 }
@@ -663,11 +700,22 @@ impl Finder<'_> {
 }
 
 impl Finder<'_> {
+    /// What a pattern's `Name(...)` names: a type of a union, as `case Circle(radius)` matches, or
+    /// else a case, as `.Missing(name)` and `Missing(name)` do.
+    fn pattern_target(&self, name: &str, dotted: bool) -> Target {
+        if !dotted && self.lookup(name).is_none() && self.is_type(name) && !self.is_case(name) {
+            Target::Global(name.to_owned())
+        } else {
+            Target::Case(name.to_owned())
+        }
+    }
+
     /// The cases a pattern names, without declaring the names it binds.
     fn case_names(&mut self, pattern: &Pattern, arm: Span) {
         match pattern {
-            Pattern::Variant { name, args, .. } => {
-                self.names(arm, name, || Target::Case(name.clone()));
+            Pattern::Variant { name, args, dotted, .. } => {
+                let target = self.pattern_target(name, *dotted);
+                self.names(arm, name, || target);
                 for arg in args {
                     self.case_names(arg, arm);
                 }

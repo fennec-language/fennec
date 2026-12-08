@@ -16,7 +16,7 @@ def clients(net: Net, port: int, stdout: Stdout) fails NetError:
 def main(net: Net, stdout: Stdout) fails NetError | Crashed:
     with net.listen(0)? as server:
         port = server.port
-        with launch(() => clients(net, port=port, stdout=stdout)?)?:
+        with launch(() => clients(net, port=port, stdout=stdout))?:
             for conn in parallel(server):
                 line = conn.read_line()? else ""
                 if line == "stop": break

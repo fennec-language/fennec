@@ -37,9 +37,9 @@ def main(net: Net, stdout: Stdout) fails NetError | Crashed:
     with net.listen(0)? as server:
         port = server.port
         with launch(() => serving(server, stdout=stdout), stop_after=100ms)?:
-            with launch(() => listens(net, stdout)?)?:
+            with launch(() => listens(net, stdout))?:
                 for n in range(50):
-                    with launch(() => listened(net, n, stdout)?)?:
+                    with launch(() => listened(net, n, stdout))?:
                         pass
             with net.connect("127.0.0.1", port)? as asking:
                 asking.write("r0\n")?

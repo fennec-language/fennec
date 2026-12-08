@@ -9,7 +9,7 @@ def answer(questions: Inbox[int], answers: Sender[int]) fails Closed:
 
 def main(stdout: Stdout) fails Closed | Crashed:
     with channel[int](size=1) as questions, channel[int](size=1) as answers:
-        with launch(() => answer(questions.inbox(), answers.sender())?)?:
+        with launch(() => answer(questions.inbox(), answers.sender()))?:
             # Waits for an answer before asking anything.
             got = answers.receive() else 0
             stdout.print(got)

@@ -87,7 +87,7 @@ def read_twice() fails ParseError:
 
 test "reads in tasks start fresh too":
     for _ in range(2):
-        with launch(() => read_twice()?)?:
+        with launch(() => read_twice())?:
             pass
         read_twice()?
 

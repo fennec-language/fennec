@@ -708,7 +708,7 @@ def run_it(process: Process) fails ProcessError:
     _ = process.run("touch", [TOUCHED])?
 
 test "fs"(fs: Fs):
-    with launch(() => write_one(fs)?)?:
+    with launch(() => write_one(fs))?:
         pass
     assert fs.read_text("written_by_a_task.txt")? == "from the task\n"
 
@@ -718,7 +718,7 @@ test "clock"(clock: Clock):
 
 test "net"(net: Net):
     net.script("GET https://example.com/weather", Response(status=200, body="sunny".encode()))
-    with launch(() => ask(net)?)?:
+    with launch(() => ask(net))?:
         pass
     assert net.requests() == ["GET https://example.com/weather"]
 
@@ -730,7 +730,7 @@ test "env"(env: Env, stdout: Stdout):
 
 test "process"(process: Process):
     process.script("touch", Output())
-    with launch(() => run_it(process)?)?:
+    with launch(() => run_it(process))?:
         pass
     assert process.ran() == [["touch", TOUCHED]]
 "#
@@ -781,7 +781,7 @@ fn a_deadlocked_test_says_each_tasks_wait() {
     let dir = scratch("deadlocked-test").unwrap();
     let source = "from std.concurrent import Closed, Crashed, Inbox, Sender, channel\n\n\
                   def work(jobs: Inbox[int], results: Sender[int]) fails Closed:\n    for job in jobs:\n        results.send(job * 2)?\n\n\
-                  test \"a pool left without close\"():\n    with channel[int](size=4) as jobs, channel[int](size=4) as results:\n        with launch(() => work(jobs.inbox(), results.sender())?)?:\n            jobs.send(1)?\n            for doubled in results:\n                assert doubled == 2\n";
+                  test \"a pool left without close\"():\n    with channel[int](size=4) as jobs, channel[int](size=4) as results:\n        with launch(() => work(jobs.inbox(), results.sender()))?:\n            jobs.send(1)?\n            for doubled in results:\n                assert doubled == 2\n";
     let path = dir.join("stuck.fen");
     std::fs::write(&path, source).unwrap();
     let ran = fennec(&["test", path.to_str().unwrap()], "").unwrap();
@@ -837,7 +837,7 @@ fn a_real_server_in_a_test_takes_a_second_client_while_the_first_is_connected() 
          def echo(server: Server) fails NetError:\n    for conn in parallel(server):\n        \
          for line in conn.lines()?:\n            conn.write(f\"{line}\\n\")?\n\n\
          test \"two clients at once\"(net: Net):\n    with net.listen(0)? as server:\n        \
-         with launch(() => echo(server)?, stop_after=1s)? as _:\n            \
+         with launch(() => echo(server), stop_after=1s)? as _:\n            \
          with net.connect(\"127.0.0.1\", server.port)? as first:\n                \
          first.write(\"one\\n\")?\n                assert first.read_line()? == \"one\"\n                \
          with net.connect(\"127.0.0.1\", server.port)? as second:\n                    \
@@ -4591,7 +4591,7 @@ def greets(conn: Connection) fails NetError:
 
 def launches(conn: Connection) fails NetError | Crashed:
     conn.write(f\"launching {conn.peer}\\n\")?
-    with launch(() => greets(conn)?, stop_after=100ms)?:
+    with launch(() => greets(conn), stop_after=100ms)?:
         conn.write(\"served\\n\")?
 
 def serves(conn: Connection) fails NetError:
@@ -5074,6 +5074,56 @@ fn fix_renames_a_top_level_name_that_starts_with_an_underscore() {
         said.contains("`_helper` is a top-level name") && said.contains("`_shown` is a top-level name"),
         "{said}"
     );
+}
+
+/// `fennec check --json` offers every fix `fennec fix` makes for what the checker refuses: here a
+/// capability a function wasn't given and a local named after a builtin, which once only
+/// `fennec fix` made. Made, the offered fixes give what `fennec fix` writes.
+#[test]
+fn check_offers_the_fixes_fix_makes() {
+    let dir = scratch("offered").unwrap();
+    let program = dir.join("game.fen");
+    let path = program.to_string_lossy().into_owned();
+    let programs = [
+        "def shout(text: str):\n    stdout.print(text)\n\ndef main(out: Stdout):\n    shout(\"hi\")\n",
+        "def main(stdout: Stdout):\n    len = 2\n    stdout.print(len)\n",
+    ];
+    // A line and column, counted from 1, as a byte offset in `text`.
+    let offset = |text: &str, (line, column): (usize, usize)| {
+        text.split_inclusive('\n').take(line - 1).map(str::len).sum::<usize>() + column - 1
+    };
+    for source in programs {
+        std::fs::write(&program, source).unwrap();
+        let checked = fennec(&["check", "--json", &path], "").unwrap();
+        let report = fennec_lsp::Json::parse(text(&checked.stdout).trim()).unwrap_or(fennec_lsp::Json::Null);
+        assert_eq!(
+            report.get("fixable").and_then(fennec_lsp::Json::as_usize),
+            Some(1),
+            "{source}: {report:?}"
+        );
+        let found = report.get("diagnostics").and_then(fennec_lsp::Json::as_array).unwrap_or_default();
+        let fixes = found.first().and_then(|item| item.get("fixes")).and_then(fennec_lsp::Json::as_array);
+        let mut edits: Vec<_> = fixes
+            .unwrap_or_default()
+            .iter()
+            .filter_map(|edit| {
+                let at = |key: &str| edit.get(key).and_then(fennec_lsp::Json::as_usize);
+                let text = edit.get("text")?.as_str()?;
+                Some(((at("line")?, at("column")?), (at("end_line")?, at("end_column")?), text))
+            })
+            .collect();
+        // From the end, so each edit's place is still where it was.
+        edits.sort_by_key(|(start, ..)| std::cmp::Reverse(*start));
+        let mut offered = source.to_owned();
+        for (start, end, written) in edits {
+            let (start, end) = (offset(&offered, start), offset(&offered, end));
+            offered.replace_range(start..end, written);
+        }
+        let made = fennec(&["fix", &path], "").unwrap();
+        assert!(made.status.success(), "{source}: {}", text(&made.stderr));
+        assert_eq!(std::fs::read_to_string(&program).unwrap(), offered, "{source}");
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 /// `fennec fix` gives a function that uses a capability it wasn't given the parameter, passes it

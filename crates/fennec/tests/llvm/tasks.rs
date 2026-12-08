@@ -316,9 +316,9 @@ def produce(numbers: Sender[int]) fails Closed:
 
 def main(stdout: Stdout) fails Closed | Crashed:
     with channel[int](size=4) as jobs, channel[int](size=32) as results:
-        with launch(() => work(jobs, results.sender())?)?:
-            with launch(() => work(jobs, results.sender())?)?:
-                with launch(() => work(jobs, results.sender())?)?:
+        with launch(() => work(jobs, results.sender()))?:
+            with launch(() => work(jobs, results.sender()))?:
+                with launch(() => work(jobs, results.sender()))?:
                     for job in range(1, 21):
                         jobs.send(job)?
                     jobs.close()
@@ -328,7 +328,7 @@ def main(stdout: Stdout) fails Closed | Crashed:
         jobs.send(1) except Closed():
             stdout.print("closed")
     with channel[int](size=2) as numbers:
-        with launch(() => produce(numbers.sender())?)?:
+        with launch(() => produce(numbers.sender()))?:
             stdout.print(sum(number for number in numbers))
     with channel[int](size=4, to=.Every) as news:
         heard = news.inbox()
@@ -806,7 +806,7 @@ def guarding(inbox: Inbox[int], at: int) fails Refused:
             fail Refused(code=number)
 
 def guard_all(items: list[int], at: int) fails Crashed | Closed | TimedOut | Refused:
-    with launch((inbox) => guarding(inbox, at)?)? as sends:
+    with launch((inbox) => guarding(inbox, at))? as sends:
         for item in items:
             sends.send(item)?
 
@@ -888,12 +888,12 @@ def main(stdout: Stdout) fails Closed | Crashed:
     mut wrong = 0
     with channel[str](size=4) as results:
         back = results.sender()
-        with launch((inbox) => events(inbox, out=back)?, inbox_size=4)? as to_reader:
+        with launch((inbox) => events(inbox, out=back), inbox_size=4)? as to_reader:
             for n in range(6):
                 to_reader.send(Event(user=n, text=long(n)))?
                 if (results.receive() else "nothing") != f"{long(n)}|50":
                     wrong += 1
-        with launch((inbox) => messages(inbox, out=back)?, inbox_size=4)? as to_reader:
+        with launch((inbox) => messages(inbox, out=back), inbox_size=4)? as to_reader:
             for n in range(60):
                 message = Message.Said(text=long(n)) if n % 3 == 0 else (Message.Count(n=n) if n % 3 == 1 else Message.Many(texts=[long(n), long(n + 1)]))
                 to_reader.send(message)?
@@ -956,7 +956,7 @@ def main(stdout: Stdout) fails Oops | Crashed:
     # Kept to say after the task, which prints first.
     before = reads() + main_reads()
     first = whole()?
-    with launch(() => in_task(stdout)?)?:
+    with launch(() => in_task(stdout))?:
         pass
     stdout.print("main:", before, first, "after:", whole()?, len(NOTHING))
 "#,
@@ -1014,7 +1014,7 @@ def worker(out: Sender[int], n: int) fails Closed:
 
 def waited(back: Sender[int], results: Channel[int]) -> int fails Closed | Crashed:
     mut got = 0
-    with launch(() => worker(back, n=5)?)?:
+    with launch(() => worker(back, n=5))?:
         got = results.receive() else -1
     return got
 
@@ -1033,7 +1033,7 @@ def reader(inbox: Inbox[int]) fails Closed:
 
 def sent_until_closed() -> int fails Closed | Crashed:
     mut sent = 0
-    with launch((inbox) => reader(inbox)?, inbox_size=1)? as to_reader:
+    with launch((inbox) => reader(inbox), inbox_size=1)? as to_reader:
         for n in range(100):
             to_reader.send(n) except Closed():
                 break
@@ -1054,7 +1054,7 @@ def main(stdout: Stdout) fails Closed | Crashed:
     stdout.print(receives())
     stdout.print(sends())
     with channel[str](size=1) as said:
-        with launch(() => middle(said.sender())?)?:
+        with launch(() => middle(said.sender()))?:
             stdout.print("in a task:", said.receive() else "nothing")
     return
 "#,
@@ -1897,7 +1897,7 @@ def crashes(xs: list[int], stdout: Stdout):
     stdout.print(xs[5])
 
 def loud(stdout: Stdout) fails Closed | Crashed | Muted | TimedOut:
-    with launch((inbox) => audio(inbox, stdout)?, inbox_size=4)? as sounds:
+    with launch((inbox) => audio(inbox, stdout), inbox_size=4)? as sounds:
         sounds.send(.Play(name=\"boom\", volume=3.0))?
 
 def crashing(stdout: Stdout) fails Closed | Crashed | TimedOut:
@@ -1912,7 +1912,7 @@ def counts(inbox: Inbox[int], stdout: Stdout):
     stdout.print(\"sum\", received)
 
 def main(stdout: Stdout) fails Closed | Crashed | Muted | TimedOut:
-    with launch((inbox) => audio(inbox, stdout)?, stop_after=5s, inbox_size=4)? as sounds:
+    with launch((inbox) => audio(inbox, stdout), stop_after=5s, inbox_size=4)? as sounds:
         sounds.send(.Play(name=\"jump\", volume=0.8))?
         sounds.send(.StopAll)?
     with launch(() => tick(stdout))?:
@@ -1988,11 +1988,11 @@ def tally(inbox: Inbox[dict[str, list[(int, Delivery)]]], stdout: Stdout):
             stdout.print(name, len(items))
 
 def main(stdout: Stdout) fails Closed | Crashed | Lost | Late | TimedOut:
-    with launch((inbox) => deliver(inbox, stdout)?, inbox_size=2)? as deliveries:
+    with launch((inbox) => deliver(inbox, stdout), inbox_size=2)? as deliveries:
         deliveries.send(Delivery(parcel=\"box\", if=3))?
     with launch((inbox) => tally(inbox, stdout))? as batches:
         batches.send({\"a\": [(1, Delivery(parcel=\"x\", if=1)), (2, Delivery(parcel=\"y\", if=2))]})?
-    with launch((inbox) => deliver(inbox, stdout)?)? as more:
+    with launch((inbox) => deliver(inbox, stdout))? as more:
         more.send(Delivery(parcel=\"far\", if=12))?
 ";
 

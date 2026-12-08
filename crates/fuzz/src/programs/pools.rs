@@ -281,7 +281,7 @@ fn steps_written(
                      links.take()? as held:\n        stdout.print(\"task took\", held.number)\n        numbers = \
                      [held.number]\n        stdout.print(numbers[held.number])\n\ndef crashing{id}_{at}(links: \
                      Pool[Link{id}], stdout: Stdout) fails PoolError | Crashed:\n    with launch(() => \
-                     crasher{id}_{at}(links, stdout)?)?:\n        pass\n\n"
+                     crasher{id}_{at}(links, stdout))?:\n        pass\n\n"
                 );
                 let _ = writeln!(
                     body,

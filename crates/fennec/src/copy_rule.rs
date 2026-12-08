@@ -165,13 +165,15 @@ fn hot_functions(module: &Module) -> Vec<(String, fennec_syntax::Span)> {
 }
 
 /// Checks a program to run, with what its `@hot` code may not cost as errors, and its
-/// constants worked out while compiling.
+/// constants worked out while compiling. Each of the three checks here gives what the checker
+/// refuses with its fixes (`fennec_check::with_fixes`), as every command shows or makes them.
 pub(crate) fn check_to_run(
     module: &mut Module,
     sources: &Sources,
 ) -> Result<fennec_check::Signatures, Vec<Diagnostic>> {
     let written = positional(module, sources);
-    let signatures = baked(module, fennec_check::check_to_run)?;
+    let signatures = baked(module, fennec_check::check_to_run)
+        .map_err(|found| fennec_check::with_fixes(found, module, sources))?;
     let copies = implicit_copies(module, &signatures, written);
     if copies.is_empty() { Ok(signatures) } else { Err(copies) }
 }
@@ -183,7 +185,8 @@ pub(crate) fn check_rules(
     sources: &Sources,
 ) -> Result<fennec_check::Signatures, Vec<Diagnostic>> {
     let written = positional(module, sources);
-    let signatures = fennec_check::check_to_run(module)?;
+    let signatures = fennec_check::check_to_run(module)
+        .map_err(|found| fennec_check::with_fixes(found, module, sources))?;
     let copies = implicit_copies(module, &signatures, written);
     if copies.is_empty() { Ok(signatures) } else { Err(copies) }
 }
@@ -196,7 +199,8 @@ pub(crate) fn check_rules_to_build(
     sources: &Sources,
 ) -> Result<Option<fennec_check::Signatures>, Vec<Diagnostic>> {
     let written = positional(module, sources);
-    let (signatures, as_left) = crate::kept::check_to_build(module, sources)?;
+    let (signatures, as_left) = crate::kept::check_to_build(module, sources)
+        .map_err(|found| fennec_check::with_fixes(found, module, sources))?;
     let copies = implicit_copies(module, &signatures, written);
     if copies.is_empty() { Ok(as_left.then_some(signatures)) } else { Err(copies) }
 }

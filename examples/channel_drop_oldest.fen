@@ -34,7 +34,7 @@ def main(stdout: Stdout) fails Closed | Crashed:
     ) as go:
         waiting = go.inbox()
         with launch(
-            () => slow_screen(scores, listening.sender(), waiting, last=10, stdout=stdout)?,
+            () => slow_screen(scores, listening.sender(), waiting, last=10, stdout=stdout),
         )?:
             # Says 0 until the screen is listening, so it hears what comes next.
             while True:

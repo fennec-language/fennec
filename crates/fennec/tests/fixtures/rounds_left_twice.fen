@@ -19,7 +19,7 @@ def main(net: Net, stdout: Stdout) fails NetError | Crashed:
     for _ in range(2):
         with net.listen(0)? as server:
             port = server.port
-            with launch(() => clients(net, port=port, stdout=stdout)?)?:
+            with launch(() => clients(net, port=port, stdout=stdout))?:
                 for conn in parallel(server):
                     line = conn.read_line()? else ""
                     if line == "stop": break

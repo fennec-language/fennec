@@ -6,6 +6,6 @@ def until_told(stdin: Stdin) fails IoError:
     _ = stdin.read_line()?
 
 def main(stdin: Stdin, stdout: Stdout) fails Crashed | IoError:
-    with launch(() => until_told(stdin)?)?:
+    with launch(() => until_told(stdin))?:
         stdout.print("printed before the block's end")
     stdout.print("the block ended")

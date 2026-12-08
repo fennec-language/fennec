@@ -356,7 +356,7 @@ export struct Channel[T]:
     ##     done.send("finished")?
     ##
     ## with channel[str](size=1) as results:
-    ##     with launch(() => reports(results.sender())?)?:
+    ##     with launch(() => reports(results.sender()))?:
     ##         stdout.print(results.receive())
     ## ```
     ## ```output
@@ -537,7 +537,7 @@ export struct Sender[T]:
     ##     to.close()
     ##
     ## with channel[int](size=1) as numbers:
-    ##     with launch(() => counts_to_three(numbers.sender())?)?:
+    ##     with launch(() => counts_to_three(numbers.sender()))?:
     ##         stdout.print(sum(number for number in numbers))
     ## ```
     ## ```output
@@ -793,7 +793,7 @@ export def pool[T: Pooled, E: Worded](
     with channel[PoolNote[T]](size=size * 4 + 16) as notes, channel[Lent[T]](size=1) as all_started:
         inbox = notes.inbox()
         sender = notes.sender()
-        with launch(() => run_pool(0, inbox, sender, size, open, begun)?)?:
+        with launch(() => run_pool(0, inbox, sender, size, open, begun))?:
             # Lent once every keeper has said hello, so no borrower asks before the pool can answer.
             told(sender, PoolNote[T](kind=STARTED, reply=all_started.sender()))
             _ = all_started.receive()

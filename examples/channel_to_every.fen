@@ -28,8 +28,8 @@ def heard(
     totals: Channel[int],
     stdout: Stdout,
 ) fails Closed | Crashed:
-    with launch(() => one_at_a_time(first, count=10, total=totals.sender())?)?:
-        with launch(() => in_a_loop(second, count=10, total=totals.sender())?)?:
+    with launch(() => one_at_a_time(first, count=10, total=totals.sender()))?:
+        with launch(() => in_a_loop(second, count=10, total=totals.sender()))?:
             for hit in range(1, 11):
                 hits.send(hit)?
             stdout.print(totals.receive() else -1)

@@ -10,7 +10,7 @@ def listens(stdin: Stdin, stdout: Stdout) fails IoError:
 
 def waited(stdin: Stdin, clock: Clock, stdout: Stdout) fails Crashed | IoError:
     started = clock.now()
-    with launch(() => listens(stdin, stdout)?, stop_after=200ms)?:
+    with launch(() => listens(stdin, stdout), stop_after=200ms)?:
         stdout.print("in the block")
     took = clock.now() - started
     stdout.print("the block ended within two seconds:", took.nanos < 2_000_000_000)

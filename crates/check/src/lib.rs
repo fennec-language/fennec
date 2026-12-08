@@ -80,7 +80,6 @@ mod stdlib;
 mod stmt;
 mod sum;
 mod threading;
-pub use threading::add_capability_fixes;
 mod tuple_lowering;
 mod types;
 mod union_sources;
@@ -93,9 +92,7 @@ use fennec_syntax::{Diagnostic, Expr, ExprKind, Item, Module, Span};
 
 pub use builtins::{Builtin, builtin, builtins, engine_methods};
 pub use messages::missing_method;
-pub use named::add_pattern_fixes;
-pub use old_forms::{add_reserved_rename_fixes, reserved_name};
-pub use privacy::add_rename_fixes;
+pub use old_forms::reserved_name;
 pub use saving::rule_value_shown;
 pub use tuple_lowering::saving_function;
 
@@ -152,6 +149,30 @@ pub fn reaches(caller: &str, caller_std: bool, name: &str, std: bool) -> bool {
     reach::Code::of(caller, caller_std).reaches(name, std)
 }
 pub use types::{F32_DOESNT_FIT, Num, Type, past_f32};
+
+/// What the checker refused in `module`, each with the fix it knows for it, if any. Every command
+/// that shows or makes fixes gets them here, so `fennec check --json`, a run, a build, `fennec fix`
+/// and the editor offer the same ones:
+/// - a top-level `_name` renamed without its `_`, wherever it's written;
+/// - a local named after a builtin renamed, through its function;
+/// - another kit's type matched by position, with its fields named;
+/// - a capability a function wasn't given, threaded through from the first caller that has it.
+///
+/// A refusal that has a fix already, as one the checker made with its own, keeps it. `module` is
+/// the module that was checked, as written or as a failed check left it: with the program's own
+/// types that share a library type's name renamed apart, and its constants perhaps worked out.
+#[must_use]
+pub fn with_fixes(
+    mut diagnostics: Vec<Diagnostic>,
+    module: &Module,
+    sources: &fennec_syntax::Sources,
+) -> Vec<Diagnostic> {
+    privacy::add_rename_fixes(&mut diagnostics, module, sources);
+    old_forms::add_reserved_rename_fixes(&mut diagnostics, module, sources);
+    named::add_pattern_fixes(&mut diagnostics, sources);
+    threading::add_capability_fixes(&mut diagnostics, module, sources);
+    diagnostics
+}
 
 /// Checks a parsed module. Returns the signature of every function and method, or every
 /// problem found, in source order.

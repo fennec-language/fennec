@@ -83,7 +83,7 @@ def sent(stdout: Stdout) fails Closed | Crashed:
     _ = third.add(Unit(health=2))
     with channel[Id[Unit]](size=1) as replies:
         back = replies.sender()
-        with launch(() => adds_one(third, back)?)?:
+        with launch(() => adds_one(third, back))?:
             pass
         task_id = replies.receive() else fail Closed()
         own_id = third.add(Unit(health=40))

@@ -180,6 +180,9 @@ pub(crate) struct FnCx<'c> {
     /// The arrow functions being checked, innermost last, by span: what each waits on and calls
     /// is kept for wherever it's called.
     pub(crate) arrows_open: Vec<(u32, u32)>,
+    /// The arrow `with launch(...)` is given, while it's checked: its call's failure is the task's
+    /// own, as `except` takes one, so it's written with no `?`.
+    pub(crate) task_arrow: Option<(u32, u32)>,
     /// The functions whose arguments are being matched, innermost last, for what's passed for a
     /// function parameter.
     pub(crate) calling: Vec<String>,
@@ -265,6 +268,7 @@ impl<'c> FnCx<'c> {
             kept_generators: 0,
             looped_here: Vec::new(),
             arrows_open: Vec::new(),
+            task_arrow: None,
             calling: Vec::new(),
             direct_read: None,
             value_functions: 0,

@@ -9,6 +9,6 @@ def passes_on(inbox: Inbox[int], outbox: Sender[int]) fails Closed:
 def main(stdout: Stdout) fails Closed | Crashed:
     with channel[int](size=1) as first:
         with channel[int](size=1) as second:
-            with launch(() => passes_on(first.inbox(), outbox=second.sender())?)?:
-                with launch(() => passes_on(second.inbox(), outbox=first.sender())?)?:
+            with launch(() => passes_on(first.inbox(), outbox=second.sender()))?:
+                with launch(() => passes_on(second.inbox(), outbox=first.sender()))?:
                     stdout.print("both launched")

@@ -525,7 +525,7 @@ def main(stdout: Stdout) fails Crashed | Oops:
     for n in range(rounds):
         in_lock += locked(out, n=n)
     for n in [0, 3, 6]:
-        with launch(() => tasked(n, out)?)?:
+        with launch(() => tasked(n, out))?:
             pass
     lock out as held:
         stdout.print(direct, valued, workers, generated(rounds), in_lock, held.seen)

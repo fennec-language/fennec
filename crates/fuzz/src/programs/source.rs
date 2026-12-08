@@ -639,7 +639,7 @@ def guarding(inbox: Inbox[int], stdout: Stdout) fails Refused:
                 fail Refused(code=number)
 
 def guard_all(items: list[int], stdout: Stdout) fails Crashed | Closed | TimedOut | Refused:
-    with launch((inbox) => guarding(inbox, stdout)?)? as sends:
+    with launch((inbox) => guarding(inbox, stdout))? as sends:
         for item in items:
             sends.send(item)?
 
@@ -741,7 +741,7 @@ fn yielded_written(yielding: &Yielding) -> String {
          for word in words{id}({count}, width={words}):\n        match word:\n            case .Plain{id}(text):\n                \
          stdout.print(\"plain\", text)\n            case .Many{id}(items):\n                stdout.print(\"many\", items)\n    \
          with channel[Note{id}](size=64) as replies:\n        back = replies.sender()\n        \
-         with launch((inbox) => echoed{id}(inbox, back)?)? as sends:\n            for note in got:\n                \
+         with launch((inbox) => echoed{id}(inbox, back))? as sends:\n            for note in got:\n                \
          sends.send(note)?\n        for _ in range(len(got)):\n            note = replies.receive() else break\n            \
          stdout.print(\"back\", note)\n    return\n\n"
     )
@@ -757,7 +757,7 @@ fn woken_written(waking: &Waking) -> String {
          return\n\n\
          def woken{id}(stdout: Stdout) fails Crashed | Closed | TimedOut | Refused:\n    \
          with channel[int](size=1) as replies:\n        back = replies.sender()\n        \
-         with launch((inbox) => answering{id}(inbox, back, at={at})?)? as sends:\n            \
+         with launch((inbox) => answering{id}(inbox, back, at={at}))? as sends:\n            \
          for number in range({count}):\n                sends.send(number)?\n                \
          got = replies.receive() else break\n                stdout.print(\"got\", got)\n    return\n\n"
     )
@@ -1311,7 +1311,7 @@ fn listened_written(listening: &Listening) -> String {
             out,
             "{indent}with launch(\n{indent}    () => dropping{id}(\n{indent}        hits,\n{indent}        \
              replies=replies.sender(),\n{indent}        gate=gate,\n{indent}        last={sent},\n{indent}        \
-             stdout=stdout,\n{indent}    )?,\n{indent})?:\n{indent}    until_heard{id}(hits, replies=replies)?\n{indent}    "
+             stdout=stdout,\n{indent}    ),\n{indent})?:\n{indent}    until_heard{id}(hits, replies=replies)?\n{indent}    "
         );
     } else {
         out.push_str(&indent);
@@ -2136,7 +2136,7 @@ const FILED_TASKS: &str = "def written{N}(fs: Fs, path: str, pieces: list[str], 
             at += 1
 
 def tasked{N}(fs: Fs, path: str, pieces: list[str], stop_at: int) fails Crashed | IoError:
-    with launch(() => written{N}(fs, path, pieces, stop_at=stop_at)?) as task:
+    with launch(() => written{N}(fs, path, pieces, stop_at=stop_at)) as task:
         pass
 
 ";

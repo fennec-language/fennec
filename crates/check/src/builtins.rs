@@ -1560,7 +1560,7 @@ mod declared {
     /// A declaration can't say an argument is given by position and can be left out: one with a
     /// default is passed by name. So each such method declares one form, and its doc the other,
     /// until the checker reads its signatures from the declarations (#2214).
-    const AS_CALLED: [(&str, &str, &str); 7] = [
+    const AS_CALLED: [(&str, &str, &str); 12] = [
         (
             "list",
             "pop",
@@ -1590,6 +1590,31 @@ mod declared {
             "bytes",
             "hex",
             "`sep` is given by position and can be left out: the declaration says it's given, and its doc what's done without it",
+        ),
+        (
+            "Router",
+            "get",
+            "a route, checked where it's written and written in as a call to `handle`: its handler takes the `Request` and the path's parameters by name, which no one type can say",
+        ),
+        (
+            "Router",
+            "post",
+            "a route, checked where it's written and written in as a call to `handle`: its handler takes the `Request` and the path's parameters by name, which no one type can say",
+        ),
+        (
+            "Router",
+            "put",
+            "a route, checked where it's written and written in as a call to `handle`: its handler takes the `Request` and the path's parameters by name, which no one type can say",
+        ),
+        (
+            "Router",
+            "patch",
+            "a route, checked where it's written and written in as a call to `handle`: its handler takes the `Request` and the path's parameters by name, which no one type can say",
+        ),
+        (
+            "Router",
+            "delete",
+            "a route, checked where it's written and written in as a call to `handle`: its handler takes the `Request` and the path's parameters by name, which no one type can say",
         ),
         (
             "dict",

@@ -24,7 +24,6 @@ mod checker;
 mod codec;
 mod constants;
 pub mod copies;
-mod crossing;
 mod defaults;
 mod effects;
 mod enumerate_lowering;
@@ -34,7 +33,6 @@ mod except_fix;
 mod expect;
 mod expr;
 mod extend;
-pub use crossing::{Crossing, with_crossing};
 pub use extend::method_key;
 pub use shapes::SavedAs;
 mod fields;
@@ -1382,15 +1380,6 @@ fn differing_part(again: &Checked, carried: &Checked) -> String {
             )
         } else if let Some(key) = missing {
             format!("`{key}`, which checking it all again doesn't have")
-        } else if again.signatures.crossing != carried.signatures.crossing {
-            let shown = |crossing: &Crossing| {
-                crossing.types().map(ToString::to_string).collect::<Vec<_>>().join(", ")
-            };
-            format!(
-                "what crosses between threads: {} against {}",
-                shown(&again.signatures.crossing),
-                shown(&carried.signatures.crossing)
-            )
         } else if again.signatures != carried.signatures {
             let (one, other) = (&again.signatures, &carried.signatures);
             let part =
@@ -2047,7 +2036,6 @@ pub struct Signatures {
     locals: BTreeMap<String, Type>,
     types: Types,
     lock_verdicts: BTreeMap<String, String>,
-    crossing: Crossing,
     /// The types that write their own `serialize`, by name, with whose it is: the shape and the
     /// layout `pack` saves go by what those save rather than by their fields.
     own_saving: BTreeMap<String, shapes::Writer>,
@@ -2112,7 +2100,6 @@ impl Signatures {
             && within(&self.types.functions, &wider.types.functions)
             && within(&self.lock_verdicts, &wider.lock_verdicts)
             && within(&self.own_saving, &wider.own_saving)
-            && self.crossing.within(&wider.crossing)
     }
 
     /// What each function waits on or locks, itself or however many calls down, by its key, as
@@ -2121,13 +2108,6 @@ impl Signatures {
     #[must_use]
     pub fn lock_verdicts(&self) -> &BTreeMap<String, String> {
         &self.lock_verdicts
-    }
-
-    /// Which types can ever cross to another task, so whose count needs keeping so two threads
-    /// can change it. Signatures made without a check that worked it out say every type does.
-    #[must_use]
-    pub fn crossing(&self) -> &Crossing {
-        &self.crossing
     }
 
     /// The signatures with each `LiteralStr` written as the `str` it is once compiled: it's a
@@ -2145,7 +2125,6 @@ impl Signatures {
             each.cases.iter_mut().flat_map(|(_, fields)| fields).for_each(|(_, ty)| plain(ty));
         }
         self.locals.values_mut().for_each(plain);
-        self.crossing = std::mem::take(&mut self.crossing).without_literal();
         for body in self.types.functions.values_mut() {
             body.exprs.values_mut().chain(body.names.values_mut()).for_each(plain);
         }

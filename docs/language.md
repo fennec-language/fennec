@@ -935,13 +935,13 @@ with postgres.connect(net, entropy, "postgres://app@db.internal/shop?pool_size=2
 ```
 
 - `postgres.connect` always lends a pool. <!-- claim: postgres-connect-always-lends-pool -->
-  `pool_size=10` and `wait=30s` unless given, as an argument or in the URL, and giving one in both is an error. <!-- claim: pool-size-10-wait-30s -->
+  `pool_size=10` and `timeout=30s` unless given, as an argument or in the URL, and giving one in both is an error. <!-- claim: pool-size-10-wait-30s -->
 - `with db.transaction()? as tx:` takes a connection for a transaction, and `with db.borrow()? as conn:` takes one for a block of statements. <!-- claim: with-db-transaction-as-tx -->
-  When every connection is in use, the block waits up to `wait` for one. <!-- claim: when-every-connection-in-use -->
+  When every connection is in use, the block waits up to `timeout` for one. <!-- claim: when-every-connection-in-use -->
 - Each connection lives inside one keeper task's `with`, and the keeper lends it to one block at a time, so nothing can leak or be used twice. <!-- claim: each-connection-lives-inside-one -->
   The block uses the connection itself: nothing is sent to the keeper to run. <!-- claim: block-uses-connection-itself-nothing -->
 - A block that fails or crashes has its connection reset before the next block gets it, and replaced if the keeper can't prove it clean, so the pool heals itself and never shrinks. <!-- claim: block-fails-crashes-connection-reset -->
-- Pools are written in plain Fennec in `std.concurrent`, as `pool[T](open=..., size=10, wait=30s)`, which `examples/std_pool.fen` shows, and `postgres.connect` lends one. <!-- claim: pools-written-in-plain-fennec -->
+- Pools are written in plain Fennec in `std.concurrent`, as `pool[T](open=..., size=10, timeout=30s)`, which `examples/std_pool.fen` shows, and `postgres.connect` lends one. <!-- claim: pools-written-in-plain-fennec -->
 
 ### When tasks stop or crash
 
@@ -1776,13 +1776,13 @@ result = process.run(t"git log --author={author}")?
   A plain `VACUUM` still works. <!-- claim: plain-vacuum-still-works -->
 - `std.postgres` speaks Postgres's protocol in plain Fennec: its messages, signing in with SCRAM-SHA-256, and a query as the extended protocol's messages, its template's values bound apart and its rows read by column type into `sql.rows_as[T]`. <!-- claim: std-postgres-speaks-postgres-protocol -->
   `with postgres.connect(net, entropy, "postgres://app@db.internal/shop", password=secret)? as db:` lends a `PgPool`, a pool of `pool_size=` connections through `std.net`. <!-- claim: with-postgres-connect-net-entropy -->
-  `with db.transaction()? as tx:` and `with db.borrow()? as conn:` each lend one connection to a block, with `execute` and `query[T]` as `std.sqlite` has, and wait up to `wait=`, then fail with `Timeout`. <!-- claim: with-db-transaction-as-tx-2 -->
-  Their defaults are under Pools, and either can be in the URL instead, as `?pool_size=20&wait=5s`. <!-- claim: their-defaults-under-pools-either -->
+  `with db.transaction()? as tx:` and `with db.borrow()? as conn:` each lend one connection to a block, with `execute` and `query[T]` as `std.sqlite` has, and wait up to `timeout=`, then fail with `Timeout`. <!-- claim: with-db-transaction-as-tx-2 -->
+  Their defaults are under Pools, and either can be in the URL instead, as `?pool_size=20&timeout=5s`. <!-- claim: their-defaults-under-pools-either -->
   A URL with a password in it has to be a `Secret`, as `env.secret("DATABASE_URL")?` reads one. <!-- claim: url-with-password-in-secret -->
   A plain `str` URL with a password is refused, at compile time when it's written in the source, and otherwise the password goes in `password=`, a `Secret`. <!-- claim: plain-str-url-with-password -->
   A failure shows the URL with its password as `****`. <!-- claim: failure-shows-url-with-password -->
   Its connections are TLS unless `tls=False` says otherwise, and a server that won't take TLS is refused rather than spoken to in the clear. <!-- claim: connections-tls-unless-tls-false -->
-  Not built yet: TLS picked by host, in the clear for a loopback host and verified TLS for any other, with the URL's `sslmode=` taking `disable`, `require`, `verify-ca` or `verify-full`, and refusing `prefer` and `allow`; today the URL takes only `pool_size` and `wait`. <!-- claim: not-built-yet-tls-picked -->
+  Not built yet: TLS picked by host, in the clear for a loopback host and verified TLS for any other, with the URL's `sslmode=` taking `disable`, `require`, `verify-ca` or `verify-full`, and refusing `prefer` and `allow`; today the URL takes only `pool_size` and `timeout`. <!-- claim: not-built-yet-tls-picked -->
 - `t"..."` makes a `std` `Template`, as Python 3.14's t-strings do. <!-- claim: t-makes-std-template-as -->
   It holds the literal pieces and the values separately, and the values' type comes from where it goes, as in `Template[SqlValue]`. <!-- claim: holds-literal-pieces-values-separately -->
   A `Template[T]` has `strings`, one more than its `values`, plus each value's `expressions` as written and its `format_specs`, and `interpolations()` gives each value with both. <!-- claim: template-t-strings-one-more -->

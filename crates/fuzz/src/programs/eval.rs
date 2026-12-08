@@ -426,10 +426,7 @@ impl Bag {
                     }
                 }
                 Op::SelfAssigned => {}
-                Op::PopCount(key) => {
-                    let at = self.counts.iter().position(|(held, _)| held == key)?;
-                    self.counts.remove(at);
-                }
+                Op::PopCount(key) => self.counts.retain(|(held, _)| held != key),
             }
         }
         Some(self)
@@ -3580,10 +3577,11 @@ impl Machine {
             None => "None".to_owned(),
         };
         let missing = alone(3);
-        // `pop(at)` and `remove` give the item, a `T?`, so `else` takes a `None` held for the default.
+        // `remove(value)` finds only a value, never a `None` held, so `else` gives the default only
+        // for what isn't there.
         let taken = |item: Option<Option<usize>>| item.flatten().map_or_else(|| missing.clone(), alone);
-        // `pop()` gives a `T??`, which keeps a `None` held apart from the list being empty: `else`
-        // takes off only the outer one, so a `None` held comes out as itself.
+        // `pop()` and `pop(at)` give a `T??`, which keeps a `None` held apart from nothing being
+        // there: `else` takes off only the outer one, so a `None` held comes out as itself.
         let popped = |item: Option<Option<usize>>| match item {
             None => missing.clone(),
             Some(None) => "None".to_owned(),
@@ -3608,7 +3606,7 @@ impl Machine {
                         PopWay::Middle => list.len() / 2,
                         _ => list.len() - 1,
                     };
-                    lines.push(taken(Some(list.remove(at))));
+                    lines.push(popped(Some(list.remove(at))));
                 }
                 PopWay::First | PopWay::Middle | PopWay::Last => {}
                 PopWay::Removed => {

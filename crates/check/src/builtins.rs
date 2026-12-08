@@ -403,7 +403,7 @@ fn list_method(item: &Type, name: &str) -> Option<Method> {
         "clear" => changes(&[], Type::Unit),
         "remove_where" => changes(&[], Type::Unit).receiving(&item).any_args(),
         "sort" => changes(&[], Type::Unit).receiving(&item),
-        "pop" => changes(&[Type::Int], item).optional(1),
+        "pop" => changes(&[Type::Int], Type::optional(item)).optional(1),
         "reserve" => changes(&[Type::Int], Type::Unit),
         "capacity" => reads(&[], Type::Int),
         _ => return None,
@@ -421,7 +421,7 @@ fn set_method(item: &Type, name: &str) -> Option<Method> {
 fn dict_method(key: &Type, value: &Type, name: &str) -> Option<Method> {
     let (key, value) = (key.clone(), value.clone());
     Some(match name {
-        "pop" => changes(&[key], value),
+        "pop" => changes(&[key], Type::optional(value)),
         "get" => reads(&[key, value.clone()], Type::optional(value)).optional(1),
         "keys" => reads(&[], Type::list(key)),
         "values" => reads(&[], Type::list(value)),
@@ -770,11 +770,6 @@ impl FnCx<'_> {
         if let (Type::Dict(_, value), "get", [(_, key), (_, default)]) = (ty, name, plain.as_slice()) {
             self.error(get_with_default(object, args, span, (*key, *default)));
             return value.as_ref().clone();
-        }
-        // `pop()` gives `None` for an empty list. `pop(at)` fails on a position that isn't there,
-        // as `items[at]` does.
-        if let (Type::List(item), "pop", []) = (ty, name, plain.as_slice()) {
-            return Type::optional(item.as_ref().clone());
         }
         method.returns
     }

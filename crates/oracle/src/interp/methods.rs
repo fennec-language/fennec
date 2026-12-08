@@ -879,7 +879,7 @@ fn changed_in_place(
     }
     match value {
         Value::List(items) => list_change(items, name, args, span),
-        Value::Dict(pairs) => dict_change(pairs, name, args, span),
+        Value::Dict(pairs) => dict_change(pairs, name, args),
         Value::Set(items) => set_change(items, name, args),
         _ => None,
     }
@@ -902,10 +902,15 @@ fn list_change(items: &mut Vec<Value>, name: &str, args: &mut Vec<Value>, span: 
             items.push(std::mem::replace(item, Value::Unit));
             grown(items)
         }
-        // `pop()` gives a `T?`, which for a `list[int?]` is an `int??`: a `None` popped is kept
-        // apart from the list being empty.
+        // `pop()` and `pop(at)` give a `T?`, which for a `list[int?]` is an `int??`: a `None` popped
+        // is kept apart from nothing being there. `at` counts from the end when it's negative.
         ("pop", []) => Ok(Value::found_or_none(items.pop())),
-        ("pop", [Value::Int(at)]) => position(*at, items.len(), span).map(|at| items.remove(at)),
+        ("pop", [Value::Int(at)]) => {
+            let length = i64::try_from(items.len()).unwrap_or(i64::MAX);
+            let place = if *at < 0 { at.saturating_add(length) } else { *at };
+            let there = usize::try_from(place).ok().filter(|place| *place < items.len());
+            Ok(Value::found_or_none(there.map(|place| items.remove(place))))
+        }
         ("insert", [Value::Int(at), item]) => match inserting_at(*at, items.len()) {
             Some(at) => {
                 items.insert(at, std::mem::replace(item, Value::Unit));
@@ -937,20 +942,10 @@ fn list_change(items: &mut Vec<Value>, name: &str, args: &mut Vec<Value>, span: 
     })
 }
 
-fn dict_change(
-    pairs: &mut Vec<(Value, Value)>,
-    name: &str,
-    args: &mut [Value],
-    span: Span,
-) -> Option<Run<Value>> {
+fn dict_change(pairs: &mut Vec<(Value, Value)>, name: &str, args: &mut [Value]) -> Option<Run<Value>> {
     let found = |pairs: &Vec<(Value, Value)>, key: &Value| super::find_key(pairs, key);
     Some(match (name, &mut *args) {
-        ("pop", [key]) => match found(pairs, key) {
-            Ok(Some(at)) => Ok(pairs.remove(at).1),
-            Ok(None) => super::show::missing_key(key, span),
-            Err(flow) => Err(flow),
-        },
-        ("remove", [key]) => match found(pairs, key) {
+        ("pop" | "remove", [key]) => match found(pairs, key) {
             Ok(Some(at)) => Ok(Value::found(pairs.remove(at).1)),
             Ok(None) => Ok(Value::None),
             Err(flow) => Err(flow),

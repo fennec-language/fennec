@@ -722,7 +722,8 @@ def insert(
             case .Tables(tables):
                 mut children = tables
                 # Taken off the end too, so it's changed where it is.
-                mut last = children.pop(-1)
+                mut last = children[-1]
+                _ = children.pop()
                 insert(ref last, path, step + 1, keys, value, where)?
                 children.append(last)
                 table.values[place] = .Tables(tables=children)
@@ -785,7 +786,8 @@ def define(
                 table.values[held] = .Table(table=child)
             case .Tables(tables):
                 mut children = tables
-                mut last = children.pop(-1)
+                mut last = children[-1]
+                _ = children.pop()
                 define(ref last, keys, step + 1, array, where)?
                 children.append(last)
                 table.values[held] = .Tables(tables=children)
@@ -1334,8 +1336,10 @@ struct TomlWriter:
         if self._after_case:
             self._after_case = False
             return
-        table = self._tables.pop(-1)
-        wrap = self._wraps.pop(-1)
+        table = self._tables[-1]
+        wrap = self._wraps[-1]
+        _ = self._tables.pop()
+        _ = self._wraps.pop()
         self._done = .Table(table=table)
         if wrap != "":
             mut outer = TomlTable()
@@ -1358,7 +1362,8 @@ struct TomlWriter:
 
     def end_member(ref self):
         mut outer = TomlTable()
-        outer.add(self._members.pop(-1), self._done)
+        outer.add(self._members[-1], self._done)
+        _ = self._members.pop()
         self._done = .Table(table=outer)
 
     def table[T: Serializable](ref self, kind: str, ids: list[Id[T]], items: list[T]):

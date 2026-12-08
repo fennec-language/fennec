@@ -162,8 +162,8 @@ extend list[T]:
     def sort[K](ref self, key: ((T) -> K)? = None, reverse = False)
 
     ## Takes out the last item and gives it back, or `None` when there's none. `pop(at)`, with the
-    ## position given by position, takes out the item at `at` instead and gives it, a `T`, and a
-    ## position that isn't there stops the program, as `items[at]` does.
+    ## position given by position, takes out the item at `at` instead, counting from the end when
+    ## it's negative as `items[at]` does, and gives `None` for a position that isn't there.
     @intrinsic
     def pop(ref self) -> T?
 

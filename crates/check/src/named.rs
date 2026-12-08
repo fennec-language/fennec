@@ -7,7 +7,7 @@
 
 use std::collections::BTreeMap;
 
-use fennec_syntax::{Diagnostic, Edit, ExprKind, Module, Pattern, Sources, Span, TokenKind};
+use fennec_syntax::{Diagnostic, Edit, ExprKind, Kind, Module, Pattern, Sources, Span, TokenKind};
 
 /// What a pattern matching another kit's type by position is told, after the type's name.
 pub(crate) const POSITIONAL: &str = "comes from another kit, so this pattern names the fields it reads";
@@ -19,13 +19,6 @@ pub(crate) fn help(variant: &str, names: &[String]) -> String {
         "write `{variant}({})`, or `{variant}()` to read none, and a field added to it never breaks this; `fennec fix` adds the names",
         each.join(", ")
     )
-}
-
-/// The fields of a positional pattern that `help` was given, back from what it says.
-fn names_in(help: &str) -> Option<Vec<String>> {
-    let written = help.strip_prefix("write `")?.split('`').next()?;
-    let inside = written.split_once('(')?.1.strip_suffix(')')?;
-    Some(inside.split(", ").filter_map(|each| each.strip_suffix("=...")).map(str::to_owned).collect())
 }
 
 /// Puts each named pattern in its fields' order, as `fields` says it is for the variant a case's
@@ -86,12 +79,11 @@ fn in_order(pattern: &mut Pattern, span: Span, fields: &BTreeMap<(u32, u32, Stri
 /// `InvalidValue(_)` becomes `InvalidValue()`.
 pub fn add_pattern_fixes(diagnostics: &mut [Diagnostic], sources: &Sources) {
     for diagnostic in diagnostics.iter_mut() {
-        if !diagnostic.message.ends_with(POSITIONAL) || !diagnostic.fixes.is_empty() {
+        let Some(Kind::Positional { variant, fields }) = diagnostic.kind() else { continue };
+        if !diagnostic.fixes.is_empty() {
             continue;
         }
-        let Some(variant) = diagnostic.message.split('`').nth(1) else { continue };
-        let Some(names) = diagnostic.help.as_deref().and_then(names_in) else { continue };
-        if let Some(edit) = named_fix(sources, diagnostic.span, variant, &names) {
+        if let Some(edit) = named_fix(sources, diagnostic.span, variant, fields) {
             diagnostic.fixes.push(edit);
         }
     }

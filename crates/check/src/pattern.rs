@@ -615,7 +615,12 @@ impl FnCx<'_> {
         }
         let message = format!("`{variant}` {POSITIONAL}");
         let help = crate::named::help(variant, names);
-        self.error(Diagnostic::new(message, span).with_help(help));
+        let kind = fennec_syntax::Kind::Positional {
+            // As the message says it, a name from another kit dotted.
+            variant: variant.replace(fennec_syntax::KIT_MARK, "."),
+            fields: names.to_vec(),
+        };
+        self.error(Diagnostic::new(message, span).with_help(help).with_kind(kind));
     }
 
     /// `a | b`: each alternative has to bind the same names, with the same types.

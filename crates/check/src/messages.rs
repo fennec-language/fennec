@@ -1,7 +1,7 @@
 //! Diagnostics the checker shares among its passes, so a mistake reads the same wherever it's
 //! caught.
 
-use fennec_syntax::{Diagnostic, Span};
+use fennec_syntax::{Diagnostic, Kind, Span};
 
 use crate::types::{Type, a, article};
 
@@ -152,23 +152,13 @@ const HANDLE_IT: &str = "pass the failure up with `?` from a function that says 
 /// up (`Checker::pass_failures_up`).
 pub(crate) const UNHANDLED_RESULT: &str = "this is the result of something that can fail";
 pub(crate) const UNHANDLED: &str = "this can fail, but nothing handles it";
-/// How a failure nothing handles, given where a plain value goes, ends its message, after what
-/// it's given as (`unhandled_given`).
-pub(crate) const UNHANDLED_GIVEN: &str = ", but this can fail, and nothing handles that here";
-/// How a failure returned from a function that says no `fails` ends its message, after the
-/// function's name (`FnCx::returned_failure`).
-pub(crate) const RETURNED_WITHOUT_FAILS: &str = "` doesn't say it `fails`";
-
-/// Whether `message` tells of a failure nothing handles, in any of the forms above.
-pub(crate) fn unhandled_failure(message: &str) -> bool {
-    message == UNHANDLED_RESULT
-        || message == UNHANDLED
-        || message.ends_with(UNHANDLED_GIVEN)
-        || message.ends_with(RETURNED_WITHOUT_FAILS)
+/// Whether a problem tells of a failure nothing handles, in any of its forms.
+pub(crate) fn unhandled_failure(diagnostic: &Diagnostic) -> bool {
+    diagnostic.kind() == Some(&Kind::UnhandledFailure)
 }
 
 pub(crate) fn unhandled_result(span: Span) -> Diagnostic {
-    Diagnostic::new(UNHANDLED_RESULT, span).with_help(
+    Diagnostic::new(UNHANDLED_RESULT, span).with_kind(Kind::UnhandledFailure).with_help(
         "handle the failure where it's made, on a line of its own: pass it up with `?`, or handle it with `except why:` and a block that uses `why`",
     )
 }
@@ -177,8 +167,9 @@ pub(crate) fn unhandled_result(span: Span) -> Diagnostic {
 /// that an `except` on the call it's given to handles only that call's own failure, as
 /// `json.loads[Item](body.decode()) except why:` doesn't handle `decode`'s.
 fn unhandled_given(what: &str, expected: &Type, span: Span) -> Diagnostic {
-    let message = format!("{what} should be {}{UNHANDLED_GIVEN}", a(expected));
-    Diagnostic::new(message, span).with_help(
+    let message =
+        format!("{what} should be {}, but this can fail, and nothing handles that here", a(expected));
+    Diagnostic::new(message, span).with_kind(Kind::UnhandledFailure).with_help(
         "write `?` after it to pass the failure up, from a function that says `fails`, or give it a line of its own with `except`: an `except` after the call it's given to handles only that call's own failure",
     )
 }
@@ -186,7 +177,7 @@ fn unhandled_given(what: &str, expected: &Type, span: Span) -> Diagnostic {
 /// A method called on what can fail, as `parse("12").upper()`: said with the call and what it
 /// fails with.
 pub(crate) fn result_used(called: &fennec_syntax::Expr, ty: &Type) -> Diagnostic {
-    let found = Diagnostic::new(UNHANDLED_RESULT, called.span);
+    let found = Diagnostic::new(UNHANDLED_RESULT, called.span).with_kind(Kind::UnhandledFailure);
     let (Some(written), Type::Result(_, error)) = (fennec_syntax::short_text(called), ty) else {
         return found.with_help("handle the failure where it's made, on a line of its own: pass it up with `?`, or handle it with `except`");
     };
@@ -206,7 +197,9 @@ pub(crate) fn dropped_failure(span: Span) -> Diagnostic {
 
 /// What can fail, of type `ty`, that nothing handles, with the help said from the call.
 pub(crate) fn unhandled(expr: &fennec_syntax::Expr, ty: Option<&Type>) -> Diagnostic {
-    Diagnostic::new(UNHANDLED, expr.span).with_help(crate::plain::handle_it(expr, ty))
+    Diagnostic::new(UNHANDLED, expr.span)
+        .with_kind(Kind::UnhandledFailure)
+        .with_help(crate::plain::handle_it(expr, ty))
 }
 
 /// A condition that isn't a bool: Fennec has no truthiness. A bool from something that can fail,
@@ -248,7 +241,13 @@ pub(crate) fn not_bool(keyword: &str, ty: &Type, (cond, span): (&fennec_syntax::
 pub(crate) const F_STRINGS: &str = "Fennec formats text with f-strings, as `f\"{count} items\"`";
 
 pub(crate) fn no_method(ty: &Type, method: &str, span: Span) -> Diagnostic {
-    let diagnostic = Diagnostic::new(format!("{} has no method `{method}`", describe(ty)), span);
+    let who = describe(ty);
+    let diagnostic = Diagnostic::new(format!("{who} has no method `{method}`"), span)
+        // As the message says it, a name from another kit dotted.
+        .with_kind(Kind::NoMethod {
+            who: who.replace(fennec_syntax::KIT_MARK, "."),
+            method: method.to_owned(),
+        });
     match method {
         "length" | "size" | "count" => diagnostic.with_help("use `len(x)`"),
         "push" | "add" => diagnostic.with_help("use `append`"),
@@ -284,8 +283,10 @@ fn is_text(ty: &Type) -> bool {
 /// method. For telling a caller that can see more of a program than the checker does.
 #[must_use]
 pub fn missing_method(diagnostic: &Diagnostic) -> Option<(&str, &str)> {
-    let (who, method) = diagnostic.message.split_once(" has no method `")?;
-    Some((who, method.strip_suffix('`')?))
+    match diagnostic.kind()? {
+        Kind::NoMethod { who, method } => Some((who, method)),
+        _ => None,
+    }
 }
 
 /// A call given another number of arguments than its function takes, at the first one too many,

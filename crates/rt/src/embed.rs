@@ -883,6 +883,7 @@ pub(crate) fn finish_for_exit() -> (Vec<u8>, Option<Diagnostic>, Leftovers) {
 /// a task it launched, which that task's `with launch` block should have taken in the stop's place:
 /// that's a bug in Fennec, and says so, with what was noted on the way. A launched task told to
 /// stop ends quietly, and never comes here.
+#[cfg(any(test, feature = "threads"))]
 fn said_of_an_uncaught_stop(mut failure: Diagnostic) -> Diagnostic {
     if let Some(notes) = failure.message.strip_prefix(STOPPED_FAILURE) {
         failure.message = format!(
@@ -890,6 +891,12 @@ fn said_of_an_uncaught_stop(mut failure: Diagnostic) -> Diagnostic {
              failure: this is a bug in Fennec, please report it{notes}"
         );
     }
+    failure
+}
+
+/// Without threads a code launches no tasks, so no task's failure stops it.
+#[cfg(not(any(test, feature = "threads")))]
+fn said_of_an_uncaught_stop(failure: Diagnostic) -> Diagnostic {
     failure
 }
 

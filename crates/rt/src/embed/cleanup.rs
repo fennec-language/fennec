@@ -51,11 +51,13 @@ pub extern "C" fn crash_resume(number: i64) {
     // A replay that couldn't follow its recording says where, as it ends: a cleanup after that
     // doesn't follow either, and saying so here named the cleanup's call, not the cause.
     let followed = crate::replay::divergence().is_none();
-    let stop = crash.0.as_ref().is_some_and(|crash| crash.message.starts_with(super::STOPPED_FAILURE));
-    if let Some(mut again) = again.filter(|again| again.message != super::STOPPED_FAILURE && followed) {
+    if let Some(again) = again.filter(|again| again.message != super::STOPPED_FAILURE && followed) {
         // A cleanup that really crashed while a stop unwound takes the stop's place: a crash ends
-        // its task, and no block's end takes a crash for its task's failure.
-        if stop {
+        // its task, and no block's end takes a crash for its task's failure. Without threads
+        // there are no tasks to stop a code.
+        #[cfg(any(test, feature = "threads"))]
+        if crash.0.as_ref().is_some_and(|crash| crash.message.starts_with(super::STOPPED_FAILURE)) {
+            let mut again = again;
             if let Some(notes) =
                 crash.0.as_ref().and_then(|crash| crash.message.strip_prefix(super::STOPPED_FAILURE))
             {

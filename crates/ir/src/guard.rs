@@ -162,7 +162,7 @@ fn edge_of(
 
 fn builtin(name: &str, dest: Option<LocalId>, local: LocalId, span: fennec_syntax::Span) -> Inst {
     let args = vec![Operand::Local(local)];
-    Inst { kind: InstKind::Builtin { dest, name: name.to_owned(), args, changes: false }, span }
+    Inst::at(InstKind::Builtin { dest, name: name.to_owned(), args, changes: false }, span)
 }
 
 /// Writes in what crosses one region's edges.
@@ -187,7 +187,7 @@ fn guard(function: &mut Function, region: &Region, edge: &Edge) -> Vec<(usize, u
     // After the lock's taken: what's kept outside first, then what the body works on.
     let mut entering = Vec::new();
     for (local, keep) in &saved {
-        entering.push(Inst { kind: InstKind::Copy { dest: *keep, value: Operand::Local(*local) }, span });
+        entering.push(Inst::at(InstKind::Copy { dest: *keep, value: Operand::Local(*local) }, span));
         entering.push(builtin("shared.in", Some(*local), *local, span));
     }
     for (local, before) in &edge.changed {
@@ -203,14 +203,14 @@ fn guard(function: &mut Function, region: &Region, edge: &Edge) -> Vec<(usize, u
         let args = vec![Operand::Local(*local), Operand::Int(region.writing)];
         let kind =
             InstKind::Builtin { dest: Some(*local), name: "shared.out".to_owned(), args, changes: false };
-        leaving.push(Inst { kind, span });
+        leaving.push(Inst::at(kind, span));
     }
     for local in &edge.inside {
         leaving.push(builtin("shared.drop", None, *local, span));
     }
     let mut after = Vec::new();
     for (local, keep) in &saved {
-        after.push(Inst { kind: InstKind::Copy { dest: *local, value: Operand::Local(*keep) }, span });
+        after.push(Inst::at(InstKind::Copy { dest: *local, value: Operand::Local(*keep) }, span));
         after.push(builtin("shared.drop", None, *keep, span));
     }
     // From the end of each block back, so places found earlier stay right.
@@ -352,7 +352,7 @@ mod tests {
     use crate::{Block, Function, Inst, InstKind, Local, LocalId, Operand, Program, StructDef, Terminator};
 
     fn inst(kind: InstKind) -> Inst {
-        Inst { kind, span: Span::default() }
+        Inst::at(kind, Span::default())
     }
 
     fn local(name: &str, ty: Type) -> Local {

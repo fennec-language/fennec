@@ -993,10 +993,10 @@ fn the_validator_finds_malformed_ir() {
         function(vec![Type::Named("Point".to_owned())], Terminator::Return(Some(Operand::Int(1))));
     let handle = Operand::Local(LocalId(0));
     locks.blocks[0].insts = vec![
-        Inst { kind: InstKind::Lock { handle: handle.clone(), write: true }, span: Span::default() },
-        Inst { kind: InstKind::Unlock { handle: handle.clone() }, span: Span::default() },
-        Inst { kind: InstKind::LockAll { handles: vec![(handle.clone(), false)] }, span: Span::default() },
-        Inst { kind: InstKind::UnlockAll { handles: vec![handle] }, span: Span::default() },
+        Inst::at(InstKind::Lock { handle: handle.clone(), write: true }, Span::default()),
+        Inst::at(InstKind::Unlock { handle: handle.clone() }, Span::default()),
+        Inst::at(InstKind::LockAll { handles: vec![(handle.clone(), false)] }, Span::default()),
+        Inst::at(InstKind::UnlockAll { handles: vec![handle] }, Span::default()),
     ];
     assert_eq!(
         problems(locks),

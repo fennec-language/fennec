@@ -26,7 +26,7 @@ pub use ast::{
     HOLDABLE, Holds, Import, Interface, Item, MatchArm, Module, OPTIONAL, Param, Pattern, REF, Stmt,
     StmtKind, TestDef, TypeDef, TypeExpr, UnaryOp, WithName,
 };
-pub use diagnostic::{Also, Diagnostic, Edit, HELP_MARK, Hint, KIT_MARK, apply_fixes, without_kits};
+pub use diagnostic::{Also, Diagnostic, Edit, HELP_MARK, Hint, KIT_MARK, Kind, apply_fixes, without_kits};
 pub use doc_examples::doc_examples;
 pub use modules::{
     Imported, dotted, exported as std_exports, importable_type, let_programs_import_std_private_names,

@@ -763,7 +763,7 @@ def second(clock: Clock) fails Second:
     fail Second()
 
 def both(clock: Clock, stdout: Stdout) fails Crashed | First | Second:
-    with launch(() => first(clock)?)?, launch(() => second(clock)?)?:
+    with launch(() => first(clock))?, launch(() => second(clock))?:
         clock.sleep(200ms)
         stdout.print("the block's code is done")
 

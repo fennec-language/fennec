@@ -141,7 +141,13 @@ impl Interp {
 
     /// A list's `capacity()` and `reserve(n)`. Its room is known only as far as `docs/language.md`
     /// promises it: at least what it holds, and right after `reserve(n)`, at least `n` more.
-    pub(crate) fn list_room(&mut self, receiver: Receiver, name: &str, given: Vec<ArgVal>, span: Span) -> Run<Value> {
+    pub(crate) fn list_room(
+        &mut self,
+        receiver: Receiver,
+        name: &str,
+        given: Vec<ArgVal>,
+        span: Span,
+    ) -> Run<Value> {
         let mut args = Vec::with_capacity(given.len());
         for arg in given {
             if arg.name().is_some() {
@@ -172,8 +178,10 @@ impl Interp {
                 if *more < 0 {
                     return unsupported("`reserve` of fewer than none");
                 }
-                self.reserved =
-                    place.path.is_empty().then(|| (place.frame, place.name.clone(), held.saturating_add(*more)));
+                self.reserved = place
+                    .path
+                    .is_empty()
+                    .then(|| (place.frame, place.name.clone(), held.saturating_add(*more)));
                 Ok(Value::Unit)
             }
             _ => unsupported(format!("a list's `{name}` given these")),

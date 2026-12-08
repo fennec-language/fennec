@@ -2992,7 +2992,12 @@ impl Emit<'_, '_, '_> {
 
     /// A list's room: `capacity()` reads it from the list's header, and `reserve(n)` makes room for
     /// `n` more, the runtime taking the owner over and giving back the list to keep.
-    pub(crate) fn list_room(&mut self, dest: Option<LocalId>, name: &str, args: &[Operand]) -> Result<(), String> {
+    pub(crate) fn list_room(
+        &mut self,
+        dest: Option<LocalId>,
+        name: &str,
+        args: &[Operand],
+    ) -> Result<(), String> {
         match (name, args) {
             ("list.capacity", [list]) => {
                 let (list, _) = self.operand(list)?;

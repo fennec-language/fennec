@@ -380,9 +380,7 @@ impl Lowering<'_> {
             return self.tuple_item_at(items, (object, index), &ty, expr.span);
         }
         let key = match &held {
-            Some(
-                Type::List(_) | Type::Array(..) | Type::Str | Type::Bytes | Type::Tuple(_),
-            ) => Type::Int,
+            Some(Type::List(_) | Type::Array(..) | Type::Str | Type::Bytes | Type::Tuple(_)) => Type::Int,
             Some(Type::Dict(key, _)) => *key.clone(),
             Some(Type::Table(item)) => Type::Id(item.clone()),
             Some(Type::Named(name)) if name == "Args" => {

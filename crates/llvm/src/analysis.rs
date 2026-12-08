@@ -492,14 +492,7 @@ pub(crate) fn visit(inst: &InstKind, mut read: impl FnMut(&Operand), mut write: 
 
 /// Whether a builtin keeps what it's given after its receiver, so the given value has another owner.
 fn keeps_an_argument(name: &str) -> bool {
-    matches!(
-        name,
-        "list.append"
-            | "list.insert"
-            | "set.add"
-            | "Table.add"
-            | "dict.setdefault"
-    )
+    matches!(name, "list.append" | "list.insert" | "set.add" | "Table.add" | "dict.setdefault")
 }
 
 /// Each local an instruction may change: what it writes, as [`visit`] sees, and a local it gives

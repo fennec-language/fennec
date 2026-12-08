@@ -340,7 +340,7 @@ fn renamed(text: &str, edits: &[Json]) -> String {
 /// since the program as renamed wouldn't check: a use the lookup doesn't follow yet, as an error's
 /// name in `fails` or `except`, or a field's in its `where` rule (#3002). It only comes down, as
 /// those uses get targets.
-const RENAMES_REFUSED_AT_MOST: usize = 18;
+const RENAMES_REFUSED_AT_MOST: usize = 12;
 
 /// The examples whose every name is renamed: between them, a field with a `where` rule and `copy`,
 /// structs and their methods, an interface and errors in `fails` and `except`, enums and their

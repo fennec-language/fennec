@@ -22,14 +22,14 @@ struct Word:
 ## Why `run` fails, or "loaded" if it doesn't.
 def why_not[T](run: () -> T fails ParseError) -> str:
     _ = run() except why:
-        return why.message
+        return why.message()
     return "loaded"
 
 ## Why reading `data` as JSON fails, through a stream, or "loaded" if it doesn't.
 def streamed(data: bytes) -> str:
     mut src = MemoryStream.of(data)
     _ = json.load[Word](ref src) except why:
-        case ParseError(message=message):
+        case ParseError(reason=message):
             return message
         case _:
             return f"it couldn't be read: {why}"

@@ -650,7 +650,7 @@ impl Emit<'_, '_, '_> {
 
     /// An `InvalidValue` written at `at`, holding a message it takes over.
     fn invalid_value(&mut self, kind: &Kind, message: &str, at: &str) -> Result<(), String> {
-        let (offset, field) = self.field(kind, "message")?;
+        let (offset, field) = self.field(kind, "reason")?;
         if let Kind::Boxed(id) = kind {
             let block = self.new_block(*id)?;
             let fields = self.offset(&block, crate::lists::FIELDS_OFFSET);

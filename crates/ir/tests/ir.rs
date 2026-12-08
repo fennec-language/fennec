@@ -1652,7 +1652,7 @@ fn one_case_that_binds_nothing_takes_nothing_out() -> Result<(), String> {
     let one_case = printed(&program("except InvalidValue(): 8080"), "port_of")?;
     assert!(one_case.contains("8080"), "{one_case}");
     // One that binds what failed takes it out, as `except why:` does.
-    let named = printed(&program("except why: 8080 if why.message == \"\" else 1"), "port_of")?;
+    let named = printed(&program("except why: 8080 if why.reason == \"\" else 1"), "port_of")?;
     assert!(named.contains("err"), "{named}");
     assert_ne!(one_case, named);
     Ok(())

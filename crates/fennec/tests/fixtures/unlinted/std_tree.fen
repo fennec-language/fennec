@@ -61,9 +61,9 @@ def main(stdout: Stdout):
 
     # A node can't end up below itself.
     scene.move(trailer, parent=hub) except why:
-        stdout.print(why.message)
+        stdout.print(why.message())
     scene.move(hub, parent=hub) except why:
-        stdout.print(why.message)
+        stdout.print(why.message())
 
     scene.make_root(wheel)
     stdout.print(names(scene, scene.roots()), scene.parent(wheel))

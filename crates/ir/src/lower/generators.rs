@@ -253,7 +253,9 @@ impl<'a> Lowering<'a> {
             let mut here = marked.get(at)?.clone()?;
             for inst in self.blocks.get(at).into_iter().flat_map(|block| &block.insts) {
                 match &inst.kind {
-                    InstKind::CrashCleanup { cleanup: Operand::Local(local) } if !here.contains(local) => {
+                    InstKind::CrashCleanup { cleanup: Operand::Local(local), .. }
+                        if !here.contains(local) =>
+                    {
                         here.push(*local);
                     }
                     InstKind::CrashCleanupDone { cleanup: Operand::Local(local) } => {
@@ -409,6 +411,18 @@ impl<'a> Lowering<'a> {
                 lowering.finish(Terminator::Return(Some(Operand::Bool(false))));
             });
         }
+        // What says each cleanup's failure, as it was marked, to mark it again with.
+        let said: HashMap<LocalId, Option<String>> = self
+            .blocks
+            .iter()
+            .flat_map(|block| &block.insts)
+            .filter_map(|inst| match &inst.kind {
+                InstKind::CrashCleanup { cleanup: Operand::Local(local), said } => {
+                    Some((*local, said.clone()))
+                }
+                _ => None,
+            })
+            .collect();
         for (place, next, saved, leaving, marks) in places {
             self.branch_if_pc(pc, *place, span, |lowering| {
                 lowering.set_slot(slot::PC, Operand::Int(RUNNING), span);
@@ -417,7 +431,8 @@ impl<'a> Lowering<'a> {
                     lowering.emit(kind, span);
                 }
                 for cleanup in marks {
-                    lowering.emit(InstKind::CrashCleanup { cleanup: Operand::Local(*cleanup) }, span);
+                    let said = said.get(cleanup).cloned().flatten();
+                    lowering.emit(InstKind::CrashCleanup { cleanup: Operand::Local(*cleanup), said }, span);
                 }
                 if let Some(flag) = abandoning {
                     lowering.emit(InstKind::Copy { dest: flag, value: Operand::Bool(*leaving) }, span);

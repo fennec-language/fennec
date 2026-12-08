@@ -1069,7 +1069,7 @@ fn sized_integers_from_outside_fail_cleanly() -> std::io::Result<()> {
     stdout.print(from_value, parse_value, from_value2, parse_value2)
     for text in [\"300\", \"-1\", \"seven\"]:
         n = u8.parse(text) except problem:
-            stdout.print(\"failed:\", problem.message)
+            stdout.print(\"failed:\", problem.message())
             continue
         stdout.print(\"fit\", n)
     small = u8.parse(\"250\") except InvalidValue(): u8(0)

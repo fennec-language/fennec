@@ -504,7 +504,7 @@ A `Request` holds:
 - its `headers`, by their names in lower case, as a `dict[str, str]` too;
 - its `body`, as `bytes`.
 
-`request.text()` reads the body as text, and `request.json[T]()` reads it as JSON into a `T`. Both fail with a `ParseError` saying where, which, like `IoError`, needs no import. A `Response` takes `status`, `headers` and `body`. `json_response(value, status=200)` makes one of a value written as JSON, and `text_response(text, status=200)` one of text, each with its `content-type` set:
+`request.text()` reads the body as text, failing with an `InvalidValue` when it isn't UTF-8, and `request.json[T]()` reads it as JSON into a `T`, failing with a `ParseError` saying where. Neither needs an import, as `IoError` doesn't. A `Response` takes `status`, `headers` and `body`. `json_response(value, status=200)` makes one of a value written as JSON, and `text_response(text, status=200)` one of text, each with its `content-type` set:
 
 ```fennec
 from std.net import Request, Response, json_response, text_response

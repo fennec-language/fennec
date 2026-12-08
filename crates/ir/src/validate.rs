@@ -129,9 +129,8 @@ impl<'p> Check<'p> {
                 self.make_closure(*dest, function, captures);
             }
             InstKind::CallClosure { dest, closure, args } => self.call_closure(*dest, closure, args),
-            InstKind::CrashCleanup { cleanup } | InstKind::CrashCleanupDone { cleanup } => {
-                self.crash_cleanup(inst, cleanup);
-            }
+            InstKind::CrashCleanup { cleanup, said } => self.crash_cleanup(inst, cleanup, said.is_some()),
+            InstKind::CrashCleanupDone { cleanup } => self.crash_cleanup(inst, cleanup, false),
             InstKind::Lock { .. }
             | InstKind::Unlock { .. }
             | InstKind::LockAll { .. }
@@ -140,14 +139,25 @@ impl<'p> Check<'p> {
         }
     }
 
-    /// What a crash runs, which is a closure taking nothing.
-    fn crash_cleanup(&mut self, inst: &InstKind, cleanup: &Operand) {
+    /// What a crash runs, which is a closure taking nothing, or, where what says its failure is
+    /// named, one taking the failure passing, as an optional.
+    fn crash_cleanup(&mut self, inst: &InstKind, cleanup: &Operand, said: bool) {
         let held = match cleanup {
             Operand::Local(local) => self.local(*local),
             _ => None,
         };
-        if !matches!(held, Some(Type::Arrow(params, _)) if params.is_empty()) {
-            self.problems.push(format!("`{inst}` is on something other than a closure taking nothing"));
+        let fits = match held {
+            Some(Type::Arrow(params, _)) => match params.as_slice() {
+                [] => true,
+                [Type::Optional(_)] => said || matches!(inst, InstKind::CrashCleanupDone { .. }),
+                _ => false,
+            },
+            _ => false,
+        };
+        if !fits {
+            self.problems.push(format!(
+                "`{inst}` is on something other than a closure taking nothing or the failure passing"
+            ));
         }
     }
 

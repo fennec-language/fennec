@@ -873,7 +873,7 @@ fn made(written: &mut Written, out: &mut String, indent: &str, make: &str, all: 
         return;
     }
     let _ = writeln!(out, "{indent}value__ = {make}({given}) except broken__:");
-    let _ = writeln!(out, "{indent}    fail src__.rule(broken__.message)\n{indent}return value__");
+    let _ = writeln!(out, "{indent}    fail src__.rule(broken__.message())\n{indent}return value__");
 }
 
 /// Reads fields that come in order, every one there, as a format that saves no names gives them,
@@ -911,7 +911,7 @@ fn load_in_order(
         return;
     }
     let _ = writeln!(out, "{indent}    value__ = {make}({}) except broken__:", given.join(", "));
-    let _ = writeln!(out, "{indent}        fail src__.rule(broken__.message)\n{indent}    return value__");
+    let _ = writeln!(out, "{indent}        fail src__.rule(broken__.message())\n{indent}    return value__");
 }
 
 fn load_struct(

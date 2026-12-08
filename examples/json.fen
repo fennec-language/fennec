@@ -18,7 +18,7 @@ struct Player:
 
 def describe(text: str) -> str:
     numbers = json.loads[list[float]](text) except why:
-        case ParseError(message=message):
+        case ParseError(reason=message):
             return f"couldn't read it: {message}"
     return f"read {json.dumps(numbers)}"
 
@@ -29,7 +29,7 @@ struct Point:
 ## Why `run` fails, or "" if it doesn't.
 def why_not[T](run: () -> T fails ParseError) -> str:
     _ = run() except why:
-        return why.message
+        return why.message()
     return ""
 
 test "arrays and objects may nest 500 deep, and no deeper":

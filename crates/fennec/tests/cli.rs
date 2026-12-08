@@ -5272,14 +5272,14 @@ fn fix_names_the_fields_a_pattern_matches_in_another_kits_type() {
     );
     std::fs::create_dir_all(&dir).unwrap();
     let program = dir.join("read.fen");
-    std::fs::write(&program, "def checked(text: str) -> str fails InvalidValue:\n    fail InvalidValue(message=text)\n\ndef main(stdout: Stdout):\n    text = checked(\"/nothing/here\") except problem:\n        case InvalidValue(why):\n            str(why != \"\")\n    stdout.print(text)\n    said = checked(\"/nothing/here\") except problem:\n        case InvalidValue(_):\n            \"failed\"\n    stdout.print(said)\n").unwrap();
+    std::fs::write(&program, "def checked(text: str) -> str fails InvalidValue:\n    fail InvalidValue(reason=text)\n\ndef main(stdout: Stdout):\n    text = checked(\"/nothing/here\") except problem:\n        case InvalidValue(why):\n            str(why != \"\")\n    stdout.print(text)\n    said = checked(\"/nothing/here\") except problem:\n        case InvalidValue(_):\n            \"failed\"\n    stdout.print(said)\n").unwrap();
     let path = program.to_string_lossy().into_owned();
     let fixed = fennec(&["fix", &path], "").unwrap();
     let written = std::fs::read_to_string(&program).unwrap();
     let ran = fennec(&["run", &path], "").unwrap();
     std::fs::remove_dir_all(&dir).unwrap();
     assert!(fixed.status.success(), "{}", text(&fixed.stderr));
-    assert!(written.contains("case InvalidValue(message=why):"), "{written}");
+    assert!(written.contains("case InvalidValue(reason=why):"), "{written}");
     assert!(written.contains("case InvalidValue():"), "{written}");
     assert_eq!(text(&ran.stdout), "True\nfailed\n", "{}", text(&ran.stderr));
 }

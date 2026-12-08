@@ -58,7 +58,7 @@ pub(crate) fn run(name: &str, values: &[Value], span: Span) -> Result<Value, Dia
                 format!("this isn't {what} data: {why}")
             };
             let message = Value::str(&message);
-            Value::Err(Rc::new(Value::made_error("InvalidValue", vec![("message", message)])))
+            Value::Err(Rc::new(Value::made_error("InvalidValue", vec![("reason", message)])))
         }
     };
     Ok(match function {

@@ -17,7 +17,7 @@ def cli() -> Cli:
 ## What `args` read as, as `name`, `loud` and the rest, or why they couldn't be.
 def read(args: list[str]) -> str:
     given = cli().parse(args) except why:
-        return why.message
+        return why.message()
     return shown(given)
 
 def shown(given: CliArgs) -> str:

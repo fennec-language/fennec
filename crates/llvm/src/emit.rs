@@ -4308,7 +4308,7 @@ impl Emit<'_, '_, '_> {
             InstKind::Lock { handle, write } => self.lock(handle, *write, span),
             InstKind::Unlock { handle } => self.unlock(handle),
             // A crash doesn't run a `with` source's `else:` natively yet.
-            InstKind::CrashCleanup { cleanup } => {
+            InstKind::CrashCleanup { cleanup, .. } => {
                 self.crash_cleanup(cleanup, true);
                 Ok(())
             }

@@ -86,7 +86,7 @@ def main(stdout: Stdout):
     mut same = 0
     for _ in range(40):
         units = pack.loads[list[Unit]](data) except error:
-            stdout.print(error.message)
+            stdout.print(error.message())
             continue
         scored += score(units)
         if pack.dumps(units) == data:

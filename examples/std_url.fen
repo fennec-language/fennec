@@ -37,7 +37,7 @@ test "what can't be a URL says why":
     ]:
         problem = failure_of(() => url.parse(text)?)
         assert problem is not None
-        assert problem.message == f"`{text}` isn't a URL: {why}"
+        assert problem.message() == f"`{text}` isn't a URL: {why}"
 
 test "escapes and queries go both ways":
     assert url.quote("red fox/den") == "red%20fox%2Fden"

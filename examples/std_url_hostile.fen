@@ -10,13 +10,13 @@ from std import url
 ## Why `text` isn't a URL, or "parsed" if it is.
 def why_not(text: str) -> str:
     _ = url.parse(text) except why:
-        return why.message
+        return why.message()
     return "parsed"
 
 ## The host and port `text` parses to.
 def where(text: str) -> str:
     found = url.parse(text) except why:
-        return why.message
+        return why.message()
     return f"{found.host} {found.port} {found.address()}"
 
 test "only an IPv6 address goes in brackets":

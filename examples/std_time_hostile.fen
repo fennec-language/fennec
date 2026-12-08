@@ -9,7 +9,7 @@ from std.time import Duration, Time
 ## Why `text` isn't a time, or the time it is, as RFC 3339 writes it.
 def read(text: str) -> str:
     found = Time.parse(text) except why:
-        return why.message
+        return why.message()
     return found.iso()
 
 ## The message for text that isn't RFC 3339.
@@ -19,7 +19,7 @@ def not_rfc3339(text: str) -> str:
 ## Why `text` doesn't load as a `Visit`, or "loaded".
 def visit_why(text: str) -> str:
     _ = json.loads[Visit](text) except why:
-        return why.message
+        return why.message()
     return "loaded"
 
 struct Visit:

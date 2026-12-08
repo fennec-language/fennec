@@ -193,14 +193,14 @@ export struct Time:
         second = 0,
     ) -> Time fails InvalidValue:
         if year < 1678 or year > 2261:
-            fail InvalidValue(message=f"a `Time` holds the years from 1678 to 2261, not {year}")
+            fail InvalidValue(reason=f"a `Time` holds the years from 1678 to 2261, not {year}")
         if month < 1 or month > 12:
-            fail InvalidValue(message=f"a month is from 1 to 12, not {month}")
+            fail InvalidValue(reason=f"a month is from 1 to 12, not {month}")
         if day < 1 or day > Time._days_in_month(year, month=month):
-            fail InvalidValue(message=f"{year}-{Time._padded(month, width=2)} has no day {day}")
+            fail InvalidValue(reason=f"{year}-{Time._padded(month, width=2)} has no day {day}")
         if hour < 0 or hour > 23 or minute < 0 or minute > 59 or second < 0 or second > 59:
             fail InvalidValue(
-                message=f"{hour}:{Time._padded(minute, width=2)}:{Time._padded(second, width=2)} isn't a time of day",
+                reason=f"{hour}:{Time._padded(minute, width=2)}:{Time._padded(second, width=2)} isn't a time of day",
             )
         days = Time._days_from_date(year, month=month, day=day)
         return Time(
@@ -268,7 +268,7 @@ export struct Time:
         past = Time._days_from_date(2262, month=1, day=1) * 86_400_000_000_000
         if moment < first or moment >= past:
             fail InvalidValue(
-                message=f"{quoted_input(text)} is outside the years from 1678 to 2261 in UTC, which a `Time` holds",
+                reason=f"{quoted_input(text)} is outside the years from 1678 to 2261 in UTC, which a `Time` holds",
             )
         return Time(nanos=moment)
 
@@ -520,7 +520,7 @@ export struct Time:
     ## The error for text that isn't RFC 3339.
     def _not_rfc3339(text: str) -> InvalidValue:
         return InvalidValue(
-            message=f"{quoted_input(text)} isn't an RFC 3339 time, like `2026-11-06T21:55:56Z`",
+            reason=f"{quoted_input(text)} isn't an RFC 3339 time, like `2026-11-06T21:55:56Z`",
         )
 
     ## The name of the day of the week `weekday` counts, from 0 for Monday.

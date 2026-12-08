@@ -7,13 +7,13 @@ from std import csv
 ## What reading `text` fails with, in words, or "read" if it doesn't.
 def why_not(text: str) -> str:
     _ = csv.loads(text) except why:
-        return why.message
+        return why.message()
     return "read"
 
 ## What reading `text` as records fails with, in words, or "read" if it doesn't.
 def records_why(text: str) -> str:
     _ = csv.records(text) except why:
-        return why.message
+        return why.message()
     return "read"
 
 test "a huge field reads whole":
@@ -64,7 +64,7 @@ test "line endings of every kind, a byte order mark and odd characters read as t
 ## Why writing `rows` fails, or the text it writes.
 def written(rows: list[list[str]], delimiter: str) -> str:
     text = csv.dumps(rows, delimiter=delimiter) except why:
-        return why.message
+        return why.message()
     return text
 
 test "a delimiter is one character, and not a quote or a line break, for reading and writing alike":
@@ -112,7 +112,7 @@ test "every cut of a file reads or fails, and never stops the program":
 ## Why reading `text` with `delimiter` fails, or "read".
 def why_not_with(text: str, delimiter: str) -> str:
     _ = csv.loads(text, delimiter=delimiter) except why:
-        return why.message
+        return why.message()
     return "read"
 
 def main(stdout: Stdout):

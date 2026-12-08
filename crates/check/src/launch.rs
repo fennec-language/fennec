@@ -471,9 +471,9 @@ fn source_text(inbox: bool) -> String {
         // own doesn't look into (see `lend_lowering::cleanup_fails`), so it fails the block instead.
         Some("        match cut__made:".to_owned()),
         Some("            case 1:".to_owned()),
-        Some("                fail Crashed(why=\"the task crashed\")".to_owned()),
+        Some("                fail Crashed(reason=\"the task crashed\")".to_owned()),
         Some("            case 2:".to_owned()),
-        Some("                cut_failure__made = cut_failed__made else fail Crashed(why=\"the task crashed\")".to_owned()),
+        Some("                cut_failure__made = cut_failed__made else fail Crashed(reason=\"the task crashed\")".to_owned()),
         Some("                fail cut_failure__made".to_owned()),
         Some("            case _:".to_owned()),
         Some("                pass".to_owned()),
@@ -483,9 +483,9 @@ fn source_text(inbox: bool) -> String {
             "    failed__made = intrinsics.launch_end[{ENDED}](started__made, nanos__made, False, ref why__made)"
         )),
         channel("    intrinsics.channel_free(channel__made)"),
-        Some("    if why__made == 1: fail Crashed(why=\"the task crashed\")".to_owned()),
+        Some("    if why__made == 1: fail Crashed(reason=\"the task crashed\")".to_owned()),
         Some("    if why__made == 2:".to_owned()),
-        Some("        failure__made = failed__made else fail Crashed(why=\"the task crashed\")".to_owned()),
+        Some("        failure__made = failed__made else fail Crashed(reason=\"the task crashed\")".to_owned()),
         Some("        fail failure__made".to_owned()),
         channel(""),
         channel(&format!("def inbox__made(channel__made: int) -> Inbox[{MESSAGE}]:")),

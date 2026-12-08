@@ -550,20 +550,18 @@ export struct Request:
     body = bytes([])
     raw_path = ""
 
-    ## The body as text. A body that isn't UTF-8 fails with a `ParseError` saying so, as a client
+    ## The body as text. A body that isn't UTF-8 fails with an `InvalidValue` saying so, as a client
     ## can send any bytes.
     ##
     ## ```fennec
     ## from std.net import Request
     ##
     ## assert Request(method="POST", path="/", body="den".encode()).text()? == "den"
-    ## assert Request(method="POST", path="/", body=bytes([255])).text() fails ParseError()
+    ## assert Request(method="POST", path="/", body=bytes([255])).text() fails InvalidValue()
     ## ```
-    def text(self) -> str fails ParseError:
-        return self.body.decode() except InvalidValue(): fail ParseError(
-            message="the body isn't UTF-8 text",
-            line=1,
-            column=1,
+    def text(self) -> str fails InvalidValue:
+        return self.body.decode() except InvalidValue(): fail InvalidValue(
+            reason="the body isn't UTF-8 text",
         )
 
     ## The body read as JSON into a `T`, as `json.loads[T]` reads text: what a client sent. A body
@@ -576,7 +574,13 @@ export struct Request:
     ## assert request.json[list[int]]()? == [1, 2]
     ## ```
     def json[T: Deserializable](self) -> T fails ParseError:
-        return json.native_loads[T](self.text()?, names=None, extra=None)?
+        # Read as JSON, a body that isn't UTF-8 fails as `json.load` says so: at line 1, column 1.
+        text = self.body.decode() except InvalidValue(): fail ParseError(
+            reason="the body isn't UTF-8 text",
+            line=1,
+            column=1,
+        )
+        return json.native_loads[T](text, names=None, extra=None)?
 
 ## The most parameters a route can have, as `{id}` in `/notes/{id}`.
 MOST_ROUTE_PARAMETERS = 8

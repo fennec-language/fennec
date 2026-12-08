@@ -118,4 +118,4 @@ def read_back(text: str, url: bool) -> bytes fails InvalidValue:
     return bytes(out)
 
 def not_base64(text: str, why: str) -> InvalidValue:
-    return InvalidValue(message=f"{quoted_input(text)} isn't base64: {why}")
+    return InvalidValue(reason=f"{quoted_input(text)} isn't base64: {why}")

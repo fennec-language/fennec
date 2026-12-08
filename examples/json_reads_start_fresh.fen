@@ -26,7 +26,7 @@ struct World:
 ## Why reading `run` failed, or "loaded".
 def failure[T](run: () -> T fails ParseError) -> str:
     _ = run() except why:
-        return why.message
+        return why.message()
     return "loaded"
 
 ## A world of two units, one targeting the other, as JSON.
@@ -82,7 +82,7 @@ def read_twice() fails ParseError:
             and both == (3, "c")
         )
         if not fresh:
-            fail ParseError(message="a read in a task didn't start fresh", line=0, column=0)
+            fail ParseError(reason="a read in a task didn't start fresh", line=0, column=0)
     return
 
 test "reads in tasks start fresh too":

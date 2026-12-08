@@ -9,13 +9,13 @@ from std.path import Path
 ## Where `asked` is inside `www`, or why it can't be.
 def within_www(asked: str) -> str:
     found = Path("www").inside(asked) except why:
-        return why.message
+        return why.message()
     return found.text
 
 ## A static file server's first step: the file a request names, or a 403.
 def respond(request: Request) -> Response:
     found = Path("www").inside(request.path) except why:
-        return text_response(f"that isn't inside www: {why.message}", status=403)
+        return text_response(f"that isn't inside www: {why.message()}", status=403)
     return text_response(found.text)
 
 test "a path from outside stays inside":

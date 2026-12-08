@@ -9,7 +9,7 @@ from std.re import Regex, is_regex
 ## Why `pattern` can't be a `Regex`, or "built".
 def refused(pattern: str) -> str:
     _ = Regex.parse(pattern) except why:
-        return why.message
+        return why.message()
     return "built"
 
 test "a pattern too big is refused before it's built, saying how big":

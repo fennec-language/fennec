@@ -30,7 +30,7 @@ pub(super) mod shown;
 mod tests;
 #[cfg(test)]
 pub(super) use freeing::free_waiting;
-pub use freeing::{close_waiting, free, free_plain, free_text, set_abandon};
+pub use freeing::{close_waiting, free, free_plain, set_abandon};
 pub(super) use freeing::{release, run_abandons, share_abandons, strays};
 pub(super) use named::packable;
 pub use shown::{own_text, own_text_written};
@@ -1897,23 +1897,6 @@ fn cell_value(state: &State, block: &[u64]) -> Option<Value> {
     }
     let number = usize::try_from(*block.get(2)?).ok()?;
     state.heap.cells.get(number).cloned()
-}
-
-/// A new cell owned once holding a temporary's value.
-pub extern "C" fn cell_new(value: i64) -> i64 {
-    with(|state| {
-        let value = state.raw(value);
-        new_cell(state, value)
-    })
-}
-
-/// A temporary with the value a cell holds. The cell keeps its owners.
-pub extern "C" fn cell_read(address: i64) -> i64 {
-    with(|state| {
-        let block = u64::try_from(address).ok().and_then(|at| state.heap.block(at));
-        let value = block.and_then(|block| cell_value(state, block)).unwrap_or(Value::None);
-        state.push(value)
-    })
 }
 
 /// The addresses a value holds among its words, from `at`, added to `found`.

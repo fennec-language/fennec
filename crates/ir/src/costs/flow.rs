@@ -27,8 +27,10 @@ struct Place {
 type Shared = (usize, Place, bool);
 type Held = BTreeSet<Shared>;
 
-/// The program's functions by name, and its `shared` types.
-pub(super) type Known<'k> = (&'k HashMap<&'k str, &'k Function>, &'k HashSet<&'k str>);
+/// The program's functions by name, its `shared` types, and its structs' fields by the struct's
+/// name.
+pub(super) type Known<'k> =
+    (&'k HashMap<&'k str, &'k Function>, &'k HashSet<&'k str>, &'k HashMap<String, &'k [(String, Type)]>);
 
 /// How a list's item is written in a path, whichever item it is.
 const ITEM: &str = "[]";
@@ -139,6 +141,8 @@ struct Flow<'f> {
     /// The locals that are `shared` handles: another name for the cell, never a holder of what's
     /// in it, so changing what's in the cell doesn't copy it for them.
     handles: HashSet<usize>,
+    /// Each struct's fields, by the struct's name, to follow a path through.
+    structs: &'f HashMap<String, &'f [(String, Type)]>,
 }
 
 impl Flow<'_> {
@@ -148,6 +152,49 @@ impl Flow<'_> {
 
     fn place(&self, id: usize) -> Place {
         self.places.get(&id).cloned().unwrap_or(Place { local: id, path: Vec::new() })
+    }
+
+    /// What one step of a path reaches from a value of this type: a field, or an item.
+    fn step_type(&self, ty: &Type, step: &str) -> Option<Type> {
+        match ty {
+            Type::Optional(inner) => self.step_type(inner, step),
+            Type::List(item) | Type::Buffer(item) | Type::Array(item, _) | Type::Set(item)
+                if step == ITEM =>
+            {
+                Some((**item).clone())
+            }
+            Type::Dict(_, value) if step == ITEM => Some((**value).clone()),
+            Type::Generic(name, args) if step == ITEM && name == "Table" => args.first().cloned(),
+            Type::Tuple(items) => {
+                step.trim_start_matches('_').parse::<usize>().ok().and_then(|at| items.get(at)).cloned()
+            }
+            Type::Named(_) | Type::Generic(..) => {
+                let fields = self.structs.get(&ty.to_string())?;
+                fields.iter().find(|(field, _)| field == step).map(|(_, field)| field.clone())
+            }
+            _ => None,
+        }
+    }
+
+    /// A place cut short where its path comes back to a type it has gone through, or takes a step
+    /// that can't be followed, and whether it was cut: what's left is the place the rest is
+    /// somewhere inside. A path joined to another going round a loop, as `node =
+    /// node.children[0]` does, would grow each time round, and the walk would never settle. With
+    /// no type twice, no path is longer than there are types.
+    fn bounded(&self, mut place: Place) -> (Place, bool) {
+        let Some(root) = self.function.locals.get(place.local) else { return (place, false) };
+        let mut seen = vec![root.ty.clone()];
+        for at in 0..place.path.len() {
+            let next = seen.last().zip(place.path.get(at)).and_then(|(ty, step)| self.step_type(ty, step));
+            match next {
+                Some(next) if !seen.contains(&next) => seen.push(next),
+                _ => {
+                    place.path.truncate(at);
+                    return (place, true);
+                }
+            }
+        }
+        (place, false)
     }
 
     /// How a place reads in a message, by the names it goes through.
@@ -322,14 +369,20 @@ impl Flow<'_> {
         }
         let place = self.place(value);
         // Taking part of what another name holds holds only that part: `team = medic.team`
-        // holds the unit's `team`, not the whole unit.
+        // holds the unit's `team`, not the whole unit. What's held inside, as an item or a field,
+        // is somewhere in the holder, so the part taken may be it or hold it, not a part of it:
+        // `first = units[at]`, with a unit put into `units`, holds that unit, not an item of it.
         let inherited: Vec<(Place, bool)> = held
             .iter()
             .filter(|(by, ..)| *by == place.local)
             .map(|(_, value, deeper)| {
+                if *deeper {
+                    return (value.clone(), true);
+                }
                 let mut path = value.path.clone();
                 path.extend(place.path.iter().cloned());
-                (Place { local: value.local, path }, inside || *deeper)
+                let (joined, cut) = self.bounded(Place { local: value.local, path });
+                (joined, inside || cut)
             })
             .collect();
         for (value, inside) in std::iter::once((place, inside)).chain(inherited) {
@@ -374,7 +427,7 @@ pub(super) fn every_time(function: &Function, known: Known<'_>) -> HashSet<(u32,
 /// count.
 fn walk(
     function: &Function,
-    (by_name, handles): Known<'_>,
+    (by_name, handles, structs): Known<'_>,
     depths: &[usize],
     fresh: Option<(usize, &HashSet<usize>)>,
 ) -> Vec<(Span, Cost, usize)> {
@@ -392,6 +445,7 @@ fn walk(
         callers: (0..function.params).filter(|at| !function.mut_params.contains(at) && !handle(at)).collect(),
         by_name,
         handles: (0..function.locals.len()).filter(|at| handle(at)).collect(),
+        structs,
     };
     let count = function.blocks.len();
     let mut entry: Vec<Held> = vec![Held::new(); count];

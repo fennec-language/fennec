@@ -11,7 +11,10 @@
 //!   statement. Written once, the `else:` of a `with` inside another is one failure for the outer
 //!   one to clean up after, so what's written grows with how deep they nest, not doubling.
 //!
-//! It's the only place that knows how a source runs, so a native one can replace it alone.
+//! It's the only place that knows how a source runs. It also holds what every lowering in the
+//! checker writes with, which twenty other files use: the spans for what's written in and for
+//! copies of text (`Room`), what was found at a copy's text (`found_in_copies`), and the builders
+//! for names and statements. A native `with` would replace its writing in, not those.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -63,13 +66,15 @@ pub(crate) fn lower(
             made = made.max(made_in(name));
         }
     });
-    NEXT.with(|next| next.set(below_copies(written_low) - 1));
+    ROOM.with(|room| room.next.set(below_copies(written_low) - 1));
     let generators = module.items.iter().filter_map(|item| match item {
         Item::Function(def) if fennec_syntax::fuse::has_yield(&def.body) => Some(def.name.clone()),
         _ => None,
     });
-    GENERATORS.with(|names| *names.borrow_mut() = generators.collect());
-    COPIES.with(|copies| copies.set(lowest));
+    ROOM.with(|room| {
+        *room.generators.borrow_mut() = generators.collect();
+        room.copies.set(lowest);
+    });
     let mut lowering = Lowering {
         sources,
         launches,
@@ -241,31 +246,53 @@ struct Lowering<'s> {
     tails: BTreeSet<(u32, u32)>,
 }
 
-thread_local! {
+/// What writing in holds between its calls in a round: where the next span of each kind goes,
+/// and the copies made so far. One per thread, as each thread checks a program of its own.
+struct Room {
     /// The next span for something a lowering writes, counting down from just below the
     /// standard library's, where no program's text reaches.
-    static NEXT: std::cell::Cell<u32> = const { std::cell::Cell::new(Span::PRELUDE - 1) };
+    next: std::cell::Cell<u32>,
     /// Where the next copy of a generic source's text goes, counting down from the top: still
     /// the standard library's, so it keeps its own privacy, but past where its text reaches.
-    static COPIES: std::cell::Cell<u32> = const { std::cell::Cell::new(u32::MAX) };
+    copies: std::cell::Cell<u32>,
     /// Where each copy of the program's text written in so far went, as `Module::copied` holds it,
     /// so a copy of text inside an earlier copy is noted with the text too.
-    static COPIED: std::cell::RefCell<Vec<Copied>> = const { std::cell::RefCell::new(Vec::new()) };
+    copied: std::cell::RefCell<Vec<Copied>>,
     /// Each span a copy written in this round moved, and where to, in the order they moved: what
     /// the check found at the text is found at the copy too, for what's lowered later in the round.
-    static MOVED: std::cell::RefCell<Vec<Move>> = const { std::cell::RefCell::new(Vec::new()) };
+    moved: std::cell::RefCell<Vec<Move>>,
     /// The program's own top-level functions that yield: a call to one makes its generator and runs
     /// none of its body, so where the call is doesn't change what runs first (`hoist_owning`).
-    static GENERATORS: std::cell::RefCell<BTreeSet<String>> = const { std::cell::RefCell::new(BTreeSet::new()) };
+    generators: std::cell::RefCell<BTreeSet<String>>,
     /// Copies just made, noted in `COPIED` once it's no longer being read.
-    static PENDING: std::cell::RefCell<Vec<Copied>> = const { std::cell::RefCell::new(Vec::new()) };
+    pending: std::cell::RefCell<Vec<Copied>>,
     /// The next span for a copy of the program's text that stays the program's, counting down
     /// from just below the spans lowering writes, and the lowest it can be, past the program's text.
-    static PROGRAM_COPIES: std::cell::Cell<(u32, u32)> = const { std::cell::Cell::new((WRITTEN_FROM - 1, 0)) };
+    program_copies: std::cell::Cell<(u32, u32)>,
     /// Whether a copy among the program's text found no room this round.
-    static PROGRAM_COPIES_RAN_OUT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    program_copies_ran_out: std::cell::Cell<bool>,
     /// Whether a copy of the standard library's text found no room this round.
-    static STD_COPIES_RAN_OUT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    std_copies_ran_out: std::cell::Cell<bool>,
+}
+
+impl Room {
+    const fn new() -> Room {
+        Room {
+            next: std::cell::Cell::new(Span::PRELUDE - 1),
+            copies: std::cell::Cell::new(u32::MAX),
+            copied: std::cell::RefCell::new(Vec::new()),
+            moved: std::cell::RefCell::new(Vec::new()),
+            generators: std::cell::RefCell::new(BTreeSet::new()),
+            pending: std::cell::RefCell::new(Vec::new()),
+            program_copies: std::cell::Cell::new((WRITTEN_FROM - 1, 0)),
+            program_copies_ran_out: std::cell::Cell::new(false),
+            std_copies_ran_out: std::cell::Cell::new(false),
+        }
+    }
+}
+
+thread_local! {
+    static ROOM: Room = const { Room::new() };
 }
 
 /// A span a copy moved, as its start and end, and where to.
@@ -284,11 +311,13 @@ pub(crate) fn copies_from(module: &mut Module) {
     });
     // Statements end past their last expression, as a `pass` does, but never this far.
     let floor = text_end.saturating_add(1 << 20);
-    PROGRAM_COPIES.with(|next| next.set((top.saturating_sub(1), floor)));
-    PROGRAM_COPIES_RAN_OUT.with(|ran_out| ran_out.set(false));
-    STD_COPIES_RAN_OUT.with(|ran_out| ran_out.set(false));
-    COPIED.with(|held| *held.borrow_mut() = copied);
-    MOVED.with(|moved| moved.borrow_mut().clear());
+    ROOM.with(|room| {
+        room.program_copies.set((top.saturating_sub(1), floor));
+        room.program_copies_ran_out.set(false);
+        room.std_copies_ran_out.set(false);
+        *room.copied.borrow_mut() = copied;
+        room.moved.borrow_mut().clear();
+    });
 }
 
 /// What a check found by span, found too at each span a copy written in this round moved its
@@ -297,8 +326,8 @@ pub(crate) fn copies_from(module: &mut Module) {
 pub(crate) fn found_in_copies<V: Clone>(
     found: &BTreeMap<(u32, u32), V>,
 ) -> std::borrow::Cow<'_, BTreeMap<(u32, u32), V>> {
-    MOVED.with(|moved| {
-        let moved = moved.borrow();
+    ROOM.with(|room| {
+        let moved = room.moved.borrow();
         if found.is_empty() || moved.is_empty() {
             return std::borrow::Cow::Borrowed(found);
         }
@@ -327,13 +356,13 @@ pub(crate) enum Region {
 fn reserved_in(region: Region, length: u32) -> Option<u32> {
     match region {
         Region::Written => Some(reserved(length)),
-        Region::Program => PROGRAM_COPIES.with(|next| {
-            let (top, floor) = next.get();
+        Region::Program => ROOM.with(|room| {
+            let (top, floor) = room.program_copies.get();
             let Some(low) = top.checked_sub(length).filter(|low| *low > floor) else {
-                PROGRAM_COPIES_RAN_OUT.with(|ran_out| ran_out.set(true));
+                room.program_copies_ran_out.set(true);
                 return None;
             };
-            next.set((low - 1, floor));
+            room.program_copies.set((low - 1, floor));
             Some(low)
         }),
     }
@@ -343,31 +372,31 @@ fn reserved_in(region: Region, length: u32) -> Option<u32> {
 /// each file in a slot of its own, left too little below what the compiler writes in. What was
 /// written in then can't be told apart where it must be, so the round refuses the program.
 pub(crate) fn program_copies_ran_out() -> bool {
-    PROGRAM_COPIES_RAN_OUT.with(std::cell::Cell::get)
+    ROOM.with(|room| room.program_copies_ran_out.get())
 }
 
 /// Whether a copy of the standard library's text found no room this round, below the copies made
 /// so far and above where the library's own text ends. The round refuses the program then too.
 pub(crate) fn std_copies_ran_out() -> bool {
-    STD_COPIES_RAN_OUT.with(std::cell::Cell::get)
+    ROOM.with(|room| room.std_copies_ran_out.get())
 }
 
 /// Reserves `length` spans in a row for a copy of the standard library's text, below every copy
 /// made so far, giving the lowest. Nothing, when they've run out.
 fn std_copies_reserved(length: u32) -> Option<u32> {
-    COPIES.with(|copies| {
-        let Some(base) = copies.get().checked_sub(length).filter(|base| *base >= COPIES_FROM) else {
-            STD_COPIES_RAN_OUT.with(|ran_out| ran_out.set(true));
+    ROOM.with(|room| {
+        let Some(base) = room.copies.get().checked_sub(length).filter(|base| *base >= COPIES_FROM) else {
+            room.std_copies_ran_out.set(true);
             return None;
         };
-        copies.set(base);
+        room.copies.set(base);
         Some(base)
     })
 }
 
 /// Gives `module` the copies written in so far, in order of where each went.
 pub(crate) fn copies_into(module: &mut Module) {
-    let mut copied = COPIED.with(|copied| std::mem::take(&mut *copied.borrow_mut()));
+    let mut copied = ROOM.with(|room| std::mem::take(&mut *room.copied.borrow_mut()));
     copied.sort_by_key(|copy| copy.at);
     module.copied = copied;
 }
@@ -426,11 +455,11 @@ type Spans<'s> = dyn FnMut(&mut dyn FnMut(Span) -> Span) + 's;
 /// `copied_apart` for whatever `spans` changes every span of, through what it's handed: it's
 /// handed something that leaves each as it is first, then what moves each.
 fn copied_apart_by(region: Region, spans: &mut Spans<'_>) -> Option<()> {
-    let made = COPIED.with(|copied| copied_apart_from(region, spans, &copied.borrow()));
+    let made = ROOM.with(|room| copied_apart_from(region, spans, &room.copied.borrow()));
     // Each kept where it goes among the others, in order of where it went.
-    let pending = PENDING.with(|pending| std::mem::take(&mut *pending.borrow_mut()));
-    COPIED.with(|copied| {
-        let mut copied = copied.borrow_mut();
+    let pending = ROOM.with(|room| std::mem::take(&mut *room.pending.borrow_mut()));
+    ROOM.with(|room| {
+        let mut copied = room.copied.borrow_mut();
         for copy in pending {
             let at = copied.partition_point(|known| known.at < copy.at);
             copied.insert(at, copy);
@@ -496,8 +525,10 @@ fn copied_apart_from(region: Region, spans: &mut Spans<'_>, copied: &[Copied]) -
         }
         to
     });
-    MOVED.with(|moved| moved.borrow_mut().extend(moves));
-    PENDING.with(|pending| pending.borrow_mut().extend(made));
+    ROOM.with(|room| {
+        room.moved.borrow_mut().extend(moves);
+        room.pending.borrow_mut().extend(made);
+    });
     Some(())
 }
 
@@ -543,7 +574,7 @@ fn moved(
     moving.sort_unstable();
     let needed: u64 = moving.iter().map(|(start, end, ..)| u64::from(end - start) + 1).sum();
     if region == Region::Written {
-        let left = NEXT.with(std::cell::Cell::get).saturating_sub(WRITTEN_FROM);
+        let left = ROOM.with(|room| room.next.get()).saturating_sub(WRITTEN_FROM);
         if needed >= u64::from(left) {
             return None;
         }
@@ -617,14 +648,14 @@ pub(crate) fn below_written(module: &mut Module) {
             written_low = written_low.min(expr.span.start);
         }
     });
-    NEXT.with(|next| next.set(next.get().min(below_copies(written_low) - 1)));
+    ROOM.with(|room| room.next.set(room.next.get().min(below_copies(written_low) - 1)));
 }
 
 /// `low`, or the first span of a copy among what lowering writes that's lower, which takes spans
 /// no expression in it may: a statement's, or those between the stretches it keeps together.
 fn below_copies(low: u32) -> u32 {
-    COPIED.with(|copied| {
-        copied.borrow().iter().map(|copy| copy.at).filter(|at| *at >= WRITTEN_FROM).fold(low, u32::min)
+    ROOM.with(|room| {
+        room.copied.borrow().iter().map(|copy| copy.at).filter(|at| *at >= WRITTEN_FROM).fold(low, u32::min)
     })
 }
 
@@ -632,15 +663,17 @@ fn below_copies(low: u32) -> u32 {
 /// new thread starts them, as a new process does: what a program's build writes in is the same
 /// however many programs were built on its thread before it.
 pub(crate) fn start_program() {
-    NEXT.with(|next| next.set(Span::PRELUDE - 1));
-    COPIES.with(|copies| copies.set(u32::MAX));
+    ROOM.with(|room| {
+        room.next.set(Span::PRELUDE - 1);
+        room.copies.set(u32::MAX);
+    });
 }
 
 /// Reserves `length` spans in a row for text written in, giving the lowest.
 pub(crate) fn reserved(length: u32) -> u32 {
-    NEXT.with(|next| {
-        let low = next.get() - length;
-        next.set(low - 1);
+    ROOM.with(|room| {
+        let low = room.next.get() - length;
+        room.next.set(low - 1);
         low
     })
 }
@@ -673,9 +706,9 @@ fn made_in(name: &str) -> usize {
 /// Where a lowering writes something of its own: a span covering nothing, its own, so the
 /// types the program is checked again with, found by span, are never another's.
 pub(crate) fn here(_near: Span) -> Span {
-    let at = NEXT.with(|next| {
-        let at = next.get();
-        next.set(at - 1);
+    let at = ROOM.with(|room| {
+        let at = room.next.get();
+        room.next.set(at - 1);
         at
     });
     Span { start: at, end: at }
@@ -2023,7 +2056,7 @@ fn hoist_owning(call: &mut Expr, otherwise: &[Stmt], before: &mut Vec<Stmt>, mad
     let made_lazily = |part: &Expr| match &part.kind {
         ExprKind::Try { value, context: None } => match &value.kind {
             ExprKind::Call { callee, .. } => match &callee.kind {
-                ExprKind::Name(called) => GENERATORS.with(|names| names.borrow().contains(called)),
+                ExprKind::Name(called) => ROOM.with(|room| room.generators.borrow().contains(called)),
                 _ => false,
             },
             _ => false,
@@ -2248,7 +2281,7 @@ fn std_copied_apart(copy: &mut [Stmt]) -> Option<()> {
     let stretches = stretched(spans);
     let needed: u64 = stretches.iter().map(|(start, end)| u64::from(end - start) + 1).sum();
     let Ok(needed) = u32::try_from(needed) else {
-        STD_COPIES_RAN_OUT.with(|ran_out| ran_out.set(true));
+        ROOM.with(|room| room.std_copies_ran_out.set(true));
         return None;
     };
     if needed == 0 {
@@ -3021,7 +3054,7 @@ mod tests {
             fennec_syntax::visit::in_stmts(stmts, &mut |expr| found.push(expr.span));
             found
         };
-        super::COPIES.with(|copies| copies.set(u32::MAX));
+        super::ROOM.with(|room| room.copies.set(u32::MAX));
         let (mut one, mut two) = ([call()], [call()]);
         assert_eq!(super::std_copied_apart(&mut one), Some(()));
         assert_eq!(super::std_copied_apart(&mut two), Some(()));
@@ -3029,7 +3062,7 @@ mod tests {
         assert!(one.iter().all(|span| span.start >= super::COPIES_FROM), "{one:?}");
         assert!(one.iter().all(|span| !two.contains(span)), "{one:?} {two:?}");
         assert_eq!(one[0].end - one[0].start, 7, "the call keeps its length");
-        super::COPIES.with(|copies| copies.set(super::COPIES_FROM + 3));
+        super::ROOM.with(|room| room.copies.set(super::COPIES_FROM + 3));
         assert_eq!(super::std_copied_apart(&mut [call()]), None);
         assert!(super::std_copies_ran_out());
     }

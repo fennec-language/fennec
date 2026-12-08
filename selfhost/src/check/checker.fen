@@ -11,8 +11,8 @@ from span import Diagnostic
 def check(module: Module, library: list[Module]) -> list[Diagnostic]:
     mut checker = Checker()
     for source in library:
-        checker.program.add(source, True)
-    checker.program.add(module, False)
+        checker.program.add(source, prelude=True)
+    checker.program.add(module, prelude=False)
     checker.diagnostics += checker.program.problems
     checker.check_all()
     return sorted_diagnostics(checker.diagnostics)

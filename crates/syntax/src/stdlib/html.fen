@@ -248,12 +248,12 @@ struct PageScan:
                 elif c == "?":
                     self.spot = .Declaration
                 elif is_letter(c):
-                    self.start_tag(c, False)
+                    self.start_tag(c, closing=False)
                 else:
                     self.spot = .Text
             case .EndTagOpen:
                 if is_letter(c):
-                    self.start_tag(c, True)
+                    self.start_tag(c, closing=True)
                 elif c == ">":
                     self.spot = .Text
                 else:

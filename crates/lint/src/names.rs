@@ -71,7 +71,7 @@ struct Named<'m> {
     local: bool,
     /// The name of the type it's written with, for a parameter: `fs: Fs` names what it holds.
     written_type: Option<&'m str>,
-    /// Whether it's a parameter, which may be one of `calls::PLACEHOLDERS`, as in `dot(a, b)`.
+    /// Whether it's a parameter, which may be one of `PLACEHOLDERS`, as in `dot(a, b)`.
     parameter: bool,
 }
 
@@ -192,6 +192,10 @@ fn top_level<'m>(module: &'m Module, found: &mut Vec<Named<'m>>) {
 }
 
 /// What's wrong with a name, if anything.
+/// Parameter names that say only where a parameter comes, as in `dot(a, b)` or `max(a, b)`, which
+/// `short-name` takes as a parameter's name.
+const PLACEHOLDERS: [&str; 4] = ["a", "b", "c", "d"];
+
 fn judge(named: &Named<'_>) -> Option<Lint> {
     let Named { name, kind, span, local, written_type, parameter } = *named;
     // An operator method's name, like `+` or `[]`, isn't a name to judge.
@@ -200,9 +204,8 @@ fn judge(named: &Named<'_>) -> Option<Lint> {
     }
     let short = name.trim_start_matches('_');
     let named_for_its_type = written_type.is_some_and(|ty| ty.to_lowercase() == name);
-    // `positional-arguments` lets an argument go unnamed for a parameter that says only which comes
-    // first, as in `dot(a, b)`, so such a parameter's name is short enough.
-    let placeholder = parameter && crate::calls::PLACEHOLDERS.contains(&name);
+    // A parameter that says only which comes first, as in `dot(a, b)`, has a name short enough.
+    let placeholder = parameter && PLACEHOLDERS.contains(&name);
     let too_short = short.chars().count() == 1 || (short.chars().count() == 2 && !WORDS.contains(&short));
     let (rule, message) = if local && BUILTINS.contains(&name) {
         ("shadowed-builtin", format!("`{name}` hides the builtin of that name: call it something else"))

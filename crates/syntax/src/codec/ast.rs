@@ -3,15 +3,16 @@
 
 use crate::{
     Annotation, Arg, BinOp, Case, CompKind, Copied, Expr, ExprKind, Extension, FStrPart, Field, FnDef,
-    Generic, Holds, Import, Interface, Item, MatchArm, Module, Param, Pattern, Stmt, StmtKind, TestDef,
-    TypeDef, TypeExpr, UnaryOp, WithName,
+    Generic, Holds, Import, Interface, Item, MatchArm, Module, Param, Pattern, StdCall, Stmt, StmtKind,
+    TestDef, TypeDef, TypeExpr, UnaryOp, WithName,
 };
 
 use super::{Decode, Encode, Reader, Writer};
 use crate::{codec_fields as fields, codec_units as units};
 
-fields!(Module { items, std_rewritten, holds, files, copied });
+fields!(Module { items, std_rewritten, holds, files, copied, std_calls });
 fields!(Copied { at, len, from });
+fields!(StdCall { at, len, call });
 fields!(Holds { accepted, only_worked_out, moved });
 fields!(FnDef { name, generics, params, ret, arrow, fails, body, annotations, span });
 fields!(Generic { name, bounds, span });

@@ -37,9 +37,6 @@ impl Emit<'_, '_, '_> {
 
     /// A `Regex`'s pattern, borrowed for a call: `header`, from [`Self::pattern_header`], as a block.
     fn pattern(&mut self, header: &str, made: &mut Vec<(String, String)>) -> String {
-        if !self.headers() {
-            return header.to_owned();
-        }
         let (pattern, owned) = self.text_block(header);
         // Noted for a failing op too, which lets go of it on its way out of the function.
         if let Some(noted) = self.made_for_body.last_mut() {
@@ -52,9 +49,6 @@ impl Emit<'_, '_, '_> {
     /// A string operand as a block, as [`Self::pattern`] gives one.
     fn regex_text(&mut self, operand: &Operand, made: &mut Vec<(String, String)>) -> Result<String, String> {
         let (value, _) = self.operand(operand)?;
-        if !self.headers() {
-            return Ok(value);
-        }
         let (block, owned) = self.text_block(&value);
         // Noted for a failing op too, which lets go of it on its way out of the function.
         if let Some(noted) = self.made_for_body.last_mut() {
@@ -150,7 +144,7 @@ impl Emit<'_, '_, '_> {
                     "{places} = call ptr @fennec_regex_find_all(ptr {pattern}, ptr {whole}, i64 {ints}, i64 {from}, i64 {to})"
                 ));
                 self.leave_if_failed();
-                let groups = self.group_count(&header)?;
+                let groups = self.group_count(&header);
                 let (per, per_match, count) = (self.temp(), self.temp(), self.temp());
                 self.line(&format!("{per} = shl i64 {groups}, 1"));
                 self.line(&format!("{per_match} = add i64 {per}, 2"));
@@ -178,20 +172,17 @@ impl Emit<'_, '_, '_> {
     }
 
     /// How many groups the pattern in `header`, a pattern's header, has.
-    fn group_count(&mut self, header: &str) -> Result<String, String> {
-        let [p0, p1, p2] = self.header_words(header)?;
+    fn group_count(&mut self, header: &str) -> String {
+        let [p0, p1, p2] = self.header_words(header);
         self.declare("declare i64 @fennec_regex_groups(i64, i64, i64) nounwind");
         let groups = self.temp();
         self.line(&format!("{groups} = call i64 @fennec_regex_groups(i64 {p0}, i64 {p1}, i64 {p2})"));
-        Ok(groups)
+        groups
     }
 
     /// A string header's three words, for a runtime call that reads it where it is.
-    fn header_words(&mut self, header: &str) -> Result<[String; 3], String> {
-        if !self.headers() {
-            return Err("a regex call here takes strings held as headers".to_owned());
-        }
-        Ok([0, 1, 2].map(|at| self.header_word(header, at)))
+    fn header_words(&mut self, header: &str) -> [String; 3] {
+        [0, 1, 2].map(|at| self.header_word(header, at))
     }
 
     /// `search` (0), `match` (1) or `fullmatch` (2). The runtime reads the pattern and the text
@@ -208,8 +199,8 @@ impl Emit<'_, '_, '_> {
         let (from, to) = self.place_in_source(span);
         let pattern = self.pattern_header(regex)?;
         let (whole, _) = self.operand(text)?;
-        let [p0, p1, p2] = self.header_words(&pattern)?;
-        let [t0, t1, t2] = self.header_words(&whole)?;
+        let [p0, p1, p2] = self.header_words(&pattern);
+        let [t0, t1, t2] = self.header_words(&whole);
         let ints = self.element_number(ListItem::Int);
         self.declare(
             "declare ptr @fennec_regex_find(i64, i64, i64, i64, i64, i64, i64, i64, i64, i64) nounwind",
@@ -322,11 +313,7 @@ impl Emit<'_, '_, '_> {
         })?;
         let made = self.new_block(id)?;
         let fields = self.offset(&made, FIELDS);
-        let (text, text_type) = if self.headers() {
-            (self.text_from_block(&text), crate::headers::HEADER)
-        } else {
-            (text, "ptr")
-        };
+        let (text, text_type) = (self.text_from_block(&text), crate::headers::HEADER);
         for (offset, value, ty) in [
             (text_at, &text, text_type),
             (start_at, &start, "i64"),
@@ -369,7 +356,7 @@ impl Emit<'_, '_, '_> {
         self.line(&format!("store i64 {number}, ptr {base}"));
         if let (Some(value), Some((_, offset, held))) = (value, fields.first()) {
             let place = self.offset(&base, *offset);
-            if held.as_ref() == Some(&Kind::Str) && self.headers() {
+            if held.as_ref() == Some(&Kind::Str) {
                 let header = self.text_from_block(value);
                 self.line(&format!("store {} {header}, ptr {place}", crate::headers::HEADER));
             } else {
@@ -398,7 +385,7 @@ impl Emit<'_, '_, '_> {
         let place = self.place_for(&kind);
         self.line(&format!("br i1 {found}, label %{some}, label %{none}"));
         self.start_block(&some);
-        let groups = self.group_count(pattern)?;
+        let groups = self.group_count(pattern);
         let (block, owned) = self.text_block(whole);
         // Noted while the `Match` is built, so a slice that fails lets go of it on its way out.
         self.made_for_body.push(vec![(block.clone(), owned.clone())]);

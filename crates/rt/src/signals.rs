@@ -7,7 +7,7 @@
 //! What runs in a handler is theirs: a flag set, and a byte written for a thread of theirs or ours
 //! to wake on.
 
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, LazyLock, Mutex, Once, PoisonError};
 
 /// Whether a stop has been asked for, set by the handler itself.
@@ -30,10 +30,12 @@ pub(crate) fn listen() {
 /// What to do when a stop's asked for, by a number to forget it by: a server draining.
 type OnStop = Box<dyn Fn() + Send + Sync>;
 static ON_STOP: Mutex<Vec<(u64, OnStop)>> = Mutex::new(Vec::new());
-static NEXT_ON_STOP: AtomicU64 = AtomicU64::new(0);
+#[cfg(any(test, feature = "threads"))]
+static NEXT_ON_STOP: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// Runs `then` when a stop's asked for, on the thread that saw it, or now if one has been. Gives
 /// the number to forget it by.
+#[cfg(any(test, feature = "threads"))]
 pub(crate) fn on_stop(then: OnStop) -> u64 {
     let number = NEXT_ON_STOP.fetch_add(1, Ordering::Relaxed);
     let mut waiting = ON_STOP.lock().unwrap_or_else(PoisonError::into_inner);
@@ -48,6 +50,7 @@ pub(crate) fn on_stop(then: OnStop) -> u64 {
 }
 
 /// Forgets what `on_stop` gave `number`, once there's nothing left for it to do.
+#[cfg(any(test, feature = "threads"))]
 pub(crate) fn forget(number: u64) {
     ON_STOP.lock().unwrap_or_else(PoisonError::into_inner).retain(|(waiting, _)| *waiting != number);
 }

@@ -66,8 +66,8 @@ pub struct Layouts {
     in_place: InPlace,
     /// The types `Ty::Block` names, by number.
     blocks: std::cell::RefCell<Vec<Ty>>,
-    /// The types laid out by `add_through_lists`, whose items a list's description names by
-    /// their place here.
+    /// The types held in place that reach themselves through a list or a dict, whose items a
+    /// list's description names by their place here.
     through_lists: Vec<u32>,
     /// The types a dict holds in its entries, in the order each was first asked for, which is the
     /// number a dict's value word names one by here: a plain struct, or a string as its header.
@@ -124,7 +124,6 @@ struct InPlace {
     counted_fields: bool,
     /// Whether a result is kept in place: its case's number, then its value or its error, each
     /// held as a boxed type's field would hold it, so an error is the one word of its block.
-    /// `FENNEC_BOXED_RESULTS=1` keeps every result a block of its own, as before.
     results: bool,
 }
 
@@ -136,37 +135,18 @@ struct Sources<'s> {
 
 impl Layouts {
     /// The layouts of types already worked out, each given by name, like the copies of generic
-    /// types the IR makes. What contains itself is boxed, and everything else is plain.
+    /// types the IR makes, each declared as written: what contains itself is boxed, as
+    /// [`boxed_types`] decides, and everything else is plain.
     #[must_use]
     pub fn from_definitions(definitions: &[(String, Written)]) -> Layouts {
-        let sources =
-            Sources { definitions: definitions.iter().map(|(name, def)| (name.as_str(), def)).collect() };
-        let mut layouts = Layouts {
-            one_word_optionals: true,
-            native_buffers: true,
-            in_place: InPlace { counted_fields: true, results: results_in_place() },
-            wordless: wordless(definitions),
-            ..Layouts::default()
-        };
-        for (name, def) in definitions {
-            if let Written::Enum(cases) = def {
-                for (case, _) in cases {
-                    layouts.owners.entry(case.clone()).or_default().push(name.clone());
-                }
-            }
-        }
-        let names: Vec<String> = definitions.iter().map(|(name, _)| name.clone()).collect();
-        for name in &names {
-            layouts.add(&sources, name, &mut Vec::new());
-        }
-        layouts.add_through_lists(&sources, &names);
-        layouts.add_boxed(&sources, &names);
-        layouts
+        let declared: BTreeSet<String> = definitions.iter().map(|(name, _)| name.clone()).collect();
+        let boxed = boxed_types(definitions, &declared, &BTreeSet::new());
+        Layouts::from_definitions_boxing(definitions, &boxed)
     }
 
-    /// The layouts of types already worked out, as [`Self::from_definitions`] makes them, but with
-    /// which are blocks decided already, by [`boxed_types`]: exactly those are blocks, and every
-    /// other type is held in place, whatever its fields hold.
+    /// The layouts of types already worked out, with which are blocks decided already, by
+    /// [`boxed_types`]: exactly those are blocks, and every other type is held in place, whatever
+    /// its fields hold.
     #[must_use]
     pub fn from_definitions_boxing(definitions: &[(String, Written)], boxed: &BTreeSet<String>) -> Layouts {
         let sources =
@@ -174,7 +154,7 @@ impl Layouts {
         let mut layouts = Layouts {
             one_word_optionals: true,
             native_buffers: true,
-            in_place: InPlace { counted_fields: true, results: results_in_place() },
+            in_place: InPlace { counted_fields: true, results: true },
             decided: Some(boxed.clone()),
             wordless: wordless(definitions),
             ..Layouts::default()
@@ -362,124 +342,13 @@ impl Layouts {
         }
     }
 
-    /// Lays out what's left that can be in place because its lists are one word each, whatever
-    /// their items are: `Items(values: list[Json])`, with `Json` in place. A type directly inside
-    /// itself has no size, however far round, so it's left to be boxed, as is anything holding
-    /// one. Types go in the order that what's directly inside each comes before it. A regex's
-    /// `Match` stays boxed, as native code builds that block itself.
-    fn add_through_lists(&mut self, sources: &Sources<'_>, names: &[String]) {
-        if !self.in_place.counted_fields {
-            return;
-        }
-        let mut candidates: BTreeMap<String, Written> = names
-            .iter()
-            .filter(|name| {
-                !self.by_name.contains_key(*name) && !name.starts_with("Table[") && *name != "Match"
-            })
-            .filter_map(|name| Some((name.clone(), written(sources, name)?)))
-            // A `shared` type's whole point is to be one block, however it's held.
-            .filter(|(_, def)| !matches!(def, Written::Generator(_) | Written::Cell(_)))
-            .collect();
-        let order = loop {
-            let unfit: Vec<String> = candidates
-                .iter()
-                .filter(|(_, def)| !written_fields(def).all(|(_, ty, _)| self.fits_in_place(&candidates, ty)))
-                .map(|(name, _)| name.clone())
-                .collect();
-            if !unfit.is_empty() {
-                candidates.retain(|name, _| !unfit.contains(name));
-                continue;
-            }
-            match inside_first(&candidates) {
-                Ok(order) => break order,
-                Err(stuck) => candidates.retain(|name, _| !stuck.contains(name)),
-            }
-        };
-        let first = self.all.len();
-        let reserved: HashMap<String, u32> = order
-            .iter()
-            .enumerate()
-            .filter_map(|(at, name)| Some((name.clone(), u32::try_from(first + at).ok()?)))
-            .collect();
-        for name in &order {
-            let (Some(def), Some(id)) = (candidates.get(name), reserved.get(name)) else { continue };
-            // Everything that fits has a layout, and a gap would shift the numbers.
-            let Some(layout) = self.layout_in_place(name, def, &reserved) else { return };
-            self.all.push(layout);
-            self.by_name.insert(name.clone(), *id);
-            self.through_lists.push(*id);
-        }
-    }
-
-    /// Whether a field can be held in place, given the types being laid out with it.
-    fn fits_in_place(&self, candidates: &BTreeMap<String, Written>, ty: &Type) -> bool {
-        let plain = |ty: &Type| match ty {
-            Type::Int | Type::Float | Type::Bool | Type::Str => true,
-            Type::Named(name) => {
-                candidates.contains_key(name)
-                    || self.id(name).and_then(|id| self.get(id)).is_some_and(|layout| !layout.boxed)
-            }
-            _ => false,
-        };
-        match ty {
-            Type::List(item) => plain(item),
-            other => plain(other),
-        }
-    }
-
-    fn layout_in_place(&self, name: &str, def: &Written, reserved: &HashMap<String, u32>) -> Option<Layout> {
-        let held = |ty: &Type| match ty {
-            Type::Int => Some(Ty::Int),
-            Type::Float => Some(Ty::Float),
-            Type::Bool => Some(Ty::Bool),
-            Type::Str => Some(Ty::Str),
-            Type::Named(name) => reserved.get(name).copied().or_else(|| self.id(name)).map(Ty::Struct),
-            _ => None,
-        };
-        let place = |fields: &[WrittenField], start: u32| {
-            let mut typed = Vec::with_capacity(fields.len());
-            for (field, ty, default) in fields {
-                let ty = match ty {
-                    Type::List(item) => Ty::List(self.list_item(held(item)?)?),
-                    other => held(other)?,
-                };
-                typed.push((field.clone(), ty, default.clone()));
-            }
-            self.place_fields(typed, start)
-        };
-        match def {
-            Written::Struct(fields) => {
-                let (fields, size) = place(fields, 0)?;
-                Some(Layout {
-                    name: name.to_owned(),
-                    fields,
-                    size: size.max(WORD),
-                    cases: None,
-                    boxed: false,
-                    cell: false,
-                })
-            }
-            Written::Enum(cases) => {
-                let mut placed = Vec::with_capacity(cases.len());
-                let mut size = WORD;
-                for (case, fields) in cases {
-                    let (fields, end) = place(fields, WORD)?;
-                    size = size.max(end);
-                    placed.push(Case { name: case.clone(), fields });
-                }
-                Some(enum_of(name, placed, size, false))
-            }
-            Written::Generator(_) | Written::Cell(_) => None,
-        }
-    }
-
-    /// Where a type laid out by `add_through_lists` is among them.
+    /// Where a type that reaches itself through a list or a dict is among them.
     #[must_use]
     pub fn through_lists(&self, id: u32) -> Option<usize> {
         self.through_lists.iter().position(|known| *known == id)
     }
 
-    /// The types laid out by `add_through_lists`.
+    /// The types held in place that reach themselves through a list or a dict.
     #[must_use]
     pub fn all_through_lists(&self) -> &[u32] {
         &self.through_lists
@@ -766,7 +635,7 @@ impl Layouts {
             return None;
         }
         match value {
-            Ty::Struct(_) if dict_values_in_place() && !has_no_words(written, &self.wordless) => {
+            Ty::Struct(_) if !has_no_words(written, &self.wordless) => {
                 self.dict_value_number(value).map(Word::InPlace)
             }
             Ty::Struct(id) => Some(Word::Plain(id)),
@@ -780,7 +649,7 @@ impl Layouts {
     /// How a dict holds a string value: as its header in the entry, as a key is, where strings
     /// are headers, so one of 23 bytes or fewer needs no block at all; or as its block's address.
     fn str_value_word(&self) -> Option<Word> {
-        if self.native_buffers && dict_values_in_place() {
+        if self.native_buffers {
             return self.dict_value_number(Ty::Str).map(Word::InPlace);
         }
         Some(Word::Str)
@@ -994,14 +863,6 @@ impl Layouts {
     }
 }
 
-/// Whether every type that doesn't contain itself is held in place, as it is unless
-/// `FENNEC_BOXED_TYPES=1` lays types out as before step 4: a type holding a dict, an optional or a
-/// block a block too. It changes what a build makes, so a build's cache key says it.
-#[must_use]
-pub fn types_in_place() -> bool {
-    std::env::var("FENNEC_BOXED_TYPES").as_deref() != Ok("1")
-}
-
 /// Whether a type as written has no words: a struct known to have none, a tuple of such, or
 /// nothing at all.
 fn has_no_words(ty: &Type, wordless: &BTreeSet<String>) -> bool {
@@ -1031,22 +892,6 @@ fn wordless(definitions: &[(String, Written)]) -> BTreeSet<String> {
         }
         found.extend(more);
     }
-}
-
-/// Whether a dict holds a struct that's held in place in its own entries, each entry as wide as
-/// its key and its value, as it does unless `FENNEC_BOXED_DICT_VALUES=1` has it hold the address
-/// of a block made for each value, as before. It changes what a build makes, so a build's cache
-/// key says it.
-#[must_use]
-pub fn dict_values_in_place() -> bool {
-    std::env::var("FENNEC_BOXED_DICT_VALUES").as_deref() != Ok("1")
-}
-
-/// Whether a result is kept in place, as it is unless `FENNEC_BOXED_RESULTS=1` keeps each a block of
-/// its own. It changes what a build makes, so a build's cache key says it.
-#[must_use]
-pub fn results_in_place() -> bool {
-    std::env::var("FENNEC_BOXED_RESULTS").as_deref() != Ok("1")
 }
 
 /// Every field of a type, in every case of an enum.
@@ -1646,7 +1491,10 @@ mod tests {
                 ("n", maybe(Type::Int)),
             ])),
         )];
-        let layouts = Layouts::from_definitions(&definitions);
+        // `Node` holds itself through an `Option[Node]` enum, as the first layout writes it, so it's
+        // decided a block; the finished layout, given that, holds its optional as one word.
+        let boxed = std::collections::BTreeSet::from(["Node".to_owned()]);
+        let layouts = Layouts::from_definitions_boxing(&definitions, &boxed);
         let id = layouts.id("Node").unwrap();
         let layout = layouts.get(id).unwrap();
         let types: Vec<Ty> = layout.fields.iter().map(|field| field.ty).collect();
@@ -1671,8 +1519,9 @@ mod tests {
         ];
         let layouts = Layouts::from_definitions(&definitions);
         let boxed = |name: &str| layouts.id(name).and_then(|id| layouts.get(id)).map(|layout| layout.boxed);
+        // Only a type inside itself is a block: `Outer` is in place, holding its `Tree` as one word.
         for (name, wanted) in
-            [("Json", false), ("Tree", true), ("Outer", true), ("Folder", false), ("File", false)]
+            [("Json", false), ("Tree", true), ("Outer", false), ("Folder", false), ("File", false)]
         {
             assert_eq!(boxed(name), Some(wanted), "{name}");
         }

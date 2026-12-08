@@ -1374,7 +1374,8 @@ def main(stdout: Stdout):
         assert!(text.contains("define internal void @fen_lock_save("), "{text}");
         let main =
             text.split("define").find(|function| function.contains("@\"f_main\"(")).unwrap_or_default();
-        assert!(!main.contains("@fennec_lock_begin(") && !main.contains("@fen_lock_begin("), "{main}");
+        crate::absent::assert_absent(main, "@fennec_lock_begin(", main);
+        assert!(!main.contains("@fen_lock_begin("), "{main}");
         Ok(())
     }
 

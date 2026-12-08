@@ -106,6 +106,7 @@ impl Capture {
 
     /// Notes why a task of the test crashed, the first that did: a test's standard error goes
     /// nowhere a person reads, so the test's failure says it.
+    #[cfg(any(test, feature = "threads"))]
     pub(crate) fn crashed(&self, why: &str) {
         let mut captured = self.captured();
         if !captured.closed && captured.crashed.is_none() {

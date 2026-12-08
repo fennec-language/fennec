@@ -1412,7 +1412,7 @@ fn a_server_out_of_files_on_macos_ends_its_longest_idle_connection_for_the_next(
 /// A server out of files ends a closing connection's linger to make room, as it ends an idle one.
 /// A linger waits on its client, for what it still sends, for a second of quiet or two of a
 /// trickle, and wasn't marked as waiting on its client: a server whose files all went to
-/// lingering connections took no new one until a linger ran out (reviewer round 3, 2026-12-04).
+/// lingering connections took no new one until a linger ran out (found 2026-12-04).
 /// Under `ulimit -n 40`, 60 clients come one after another, each asking to close, reading its
 /// answer and staying, silent. On macOS a connection that finds no file is dropped at once, so of
 /// any two in a row at least one is answered, half of them in all, as for idle connections. Before,
@@ -1976,7 +1976,7 @@ def main(net: Net, stdout: Stdout):
 }
 
 /// Each line framing a chunked body is refused once it's past what it may hold, as it's read, not
-/// once its end comes (reviewer round 3, item 7): a size line past its 1,024 bytes, more than its
+/// once its end comes (found 2026-12-04): a size line past its 1,024 bytes, more than its
 /// ending after a chunk's data, and a trailer past what's left of the framing's 1 MiB. Each is sent
 /// with no end and answered at once, well within the request's 30 s. Before, a size line was read
 /// up to a mebibyte before its 1,024 were checked, so the first wasn't answered at all while its
@@ -3604,7 +3604,7 @@ fn a_client_still_sending_after_the_server_closes_is_let_go_within_its_linger() 
 /// reads of what's still coming never find it quiet, is let go once the server's 2 seconds of
 /// reading are up, as one sending slowly is. The linger looked at its time only when a read would
 /// block, so it read for as long as the client kept sending, and its task never made way: on one
-/// thread, no other client was served meanwhile (reviewer round 3, 2026-12-04). Another client is
+/// thread, no other client was served meanwhile (found 2026-12-04). Another client is
 /// served while it lingers, before it's let go.
 #[test]
 fn a_client_sending_flat_out_after_the_server_closes_is_let_go_within_its_linger() -> std::io::Result<()> {
@@ -4170,7 +4170,7 @@ def main(net: Net, clock: Clock, stdout: Stdout):
 
 /// A task told to stop before it comes to its round's connection's wait is cut short there, as at
 /// every other wait. That wait was the one park that didn't look for a stop first, so the task
-/// parked, and its block waited with it until the client closed (reviewer round 3, 2026-12-04).
+/// parked, and its block waited with it until the client closed (found 2026-12-04).
 /// A task that came to it before its hard stop, as one computing for only a second does, was
 /// woken by that, so this one comes after. The client stays connected and silent for 20 seconds;
 /// the block ends about three seconds in.
@@ -4286,7 +4286,7 @@ fn a_server_answers_a_failed_handler_with_a_500_and_logs_it() -> std::io::Result
 /// `serve` answers a request its handler crashed on with a 500, as `docs/language.md` says, the
 /// same one it answers a failed handler with, and carries on: the next request is answered as
 /// before. Before, the round's crash closed the connection with no answer at all, which a client
-/// or a proxy takes for a broken connection (reviewer round 3, 2026-12-04). Built for a heap
+/// or a proxy takes for a broken connection (found 2026-12-04). Built for a heap
 /// audit and run under it on 1, 4 and 16 threads, it ends with what it should have printed and
 /// nothing live, and says the crash.
 #[test]

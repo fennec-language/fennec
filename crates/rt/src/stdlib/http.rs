@@ -720,7 +720,7 @@ impl Reader<'_> {
     /// Everything until the other side is done.
     fn all(&mut self) -> Result<Vec<u8>, Failure> {
         // Checked before each read and after the last: what came in the read that ended the head
-        // is body too, and the end may come with nothing more read after it (the coverage lane's
+        // is body too, and the end may come with nothing more read after it (the
         // http-client-scripts fuzz target, 2026-11-23).
         while self.rest().len() <= self.most_body {
             if !self.more()? {

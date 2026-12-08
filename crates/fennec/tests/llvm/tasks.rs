@@ -2172,7 +2172,7 @@ fn what_main_printed_comes_out_before_a_block_end_waits_for_its_task() -> std::i
 
 /// A stop cuts a task's read of standard input short, as `docs/language.md` says it cuts every
 /// wait the task is in. The read waited on a blocking thread, which a stop couldn't cut, so the
-/// stopped task's block waited until input came or ended (reviewer round 3, 2026-12-04). The task
+/// stopped task's block waited until input came or ended (found 2026-12-04). The task
 /// reads a line in a block whose end gives it 200 ms, with standard input held open and silent:
 /// the block ends at its stop. Built for a heap audit and run under it, on 1, 4 and 16 threads: it
 /// ends with nothing live and nothing said.

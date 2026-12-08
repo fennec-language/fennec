@@ -7,6 +7,7 @@
 //! `read_only` refuses to write, make, remove or create anything. What either refuses fails with
 //! `IoError.PermissionDenied`, saying why. Bytes aren't modeled, so reading or writing them is
 //! refused.
+//! Rests on: harness.
 
 use fennec_syntax::{Span, WithName};
 

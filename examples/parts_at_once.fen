@@ -1,0 +1,22 @@
+# Different jobs at once are a `parallel` loop over the functions that do them: each runs in its
+# own round, and the results come back in the order the functions were listed.
+def square_sum(n: int) -> int:
+    return sum(number * number for number in range(1, n + 1))
+
+def cube_sum(n: int) -> int:
+    return sum(number * number * number for number in range(1, n + 1))
+
+def nth_prime(n: int) -> int:
+    mut found = 0
+    mut candidate = 1
+    while found < n:
+        candidate += 1
+        mut divisor = 2
+        while divisor * divisor <= candidate and candidate % divisor != 0:
+            divisor += 1
+        if divisor * divisor > candidate:
+            found += 1
+    return candidate
+
+def main(stdout: Stdout):
+    stdout.print([part(100) for part in parallel([square_sum, cube_sum, nth_prime])])

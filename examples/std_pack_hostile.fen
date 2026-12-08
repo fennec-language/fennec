@@ -98,7 +98,7 @@ def chain(depth: int) -> Node:
         node = Node(name=f"n{at}", next=node)
     return node
 
-test "a count or a length past what's left fails as soon as the data runs out"():
+test "a count or a length past what's left fails as soon as the data runs out":
     numbers = pack.dumps([7, 8])
     # Under the limit, the items are read one at a time, and the third isn't there.
     assert (
@@ -120,7 +120,7 @@ test "a count or a length past what's left fails as soon as the data runs out"()
         == "the data ends too soon, at byte 25"
     )
 
-test "a count or a length over the limit fails before anything is made for it"():
+test "a count or a length over the limit fails before anything is made for it":
     over = "a length is over the limit of 16000000"
     numbers = pack.dumps([7, 8])
     for said in [16_000_001, 1 << 40, (1 << 62) - 1]:
@@ -149,7 +149,7 @@ test "a count or a length over the limit fails before anything is made for it"()
         == "a length is over the limit of 1, at byte 16"
     )
 
-test "a case or a flag that doesn't exist fails, saying which"():
+test "a case or a flag that doesn't exist fails, saying which":
     box = pack.dumps(Shape.Box(width=3, height=4))
     # The case's number is the byte before the two ints.
     case_at = len(box) - 3
@@ -164,7 +164,7 @@ test "a case or a flag that doesn't exist fails, saying which"():
         == "a bool should be 0 or 1, at byte 14"
     )
 
-test "bytes saved for one type don't load as another whose fields aren't theirs"():
+test "bytes saved for one type don't load as another whose fields aren't theirs":
     point = pack.dumps(Point(x=1, y=2))
     assert (
         why_not(() => pack.loads[Person](point)?)
@@ -178,7 +178,7 @@ test "bytes saved for one type don't load as another whose fields aren't theirs"
     # the same, so it gives back what was saved.
     assert pack.loads[Point](with_byte(point, at=4, to=point[4] ^ 1))? == Point(x=1, y=2)
 
-test "nesting 64 deep is read, and one deeper is refused unless the limits allow it"():
+test "nesting 64 deep is read, and one deeper is refused unless the limits allow it":
     assert pack.loads[Node](pack.dumps(chain(64)))? == chain(64)
     assert (
         why_not(() => pack.loads[Node](pack.dumps(chain(65)))?)
@@ -186,7 +186,7 @@ test "nesting 64 deep is read, and one deeper is refused unless the limits allow
     )
     assert pack.loads[Node](pack.dumps(chain(100)), limits=Limits(depth=300))? == chain(100)
 
-test "bytes std.pack didn't write fail on their first byte"():
+test "bytes std.pack didn't write fail on their first byte":
     mut out = Packer()
     out.add(Point(x=1, y=2))
     # A `Packer`'s stream is read with an `Unpacker`, not `loads`.
@@ -203,7 +203,7 @@ test "bytes std.pack didn't write fail on their first byte"():
         == "these aren't bytes `std.pack` wrote, at byte 0"
     )
 
-test "a stream's size past the largest int fails, never stopping the program"():
+test "a stream's size past the largest int fails, never stopping the program":
     # A header, a layout's tag and shape, then its size: 2 ** 63, which an int can't hold, would
     # come out negative and get past the check that it fits in what's left.
     layout = [70, 80, 75, 83, 0, 0, 0, 0, 0, 0, 0, 0, 0]
@@ -213,7 +213,7 @@ test "a stream's size past the largest int fails, never stopping the program"():
     largest = bytes(layout + [255, 255, 255, 255, 255, 255, 255, 255, 127])
     assert stream_failure(largest) == "the data ends too soon, at byte 22"
 
-test "every kind of value reads back as it was"():
+test "every kind of value reads back as it was":
     everything = Everything(
         small=0,
         big=9223372036854775807,
@@ -242,7 +242,7 @@ test "every kind of value reads back as it was"():
     for ratio in [1e308, 5e-324, -1.5, math.NAN, math.INFINITY, -math.INFINITY]:
         assert pack.loads[float](pack.dumps(ratio))? == ratio
 
-test "an int takes the bytes its zigzag form needs, either side of where one more is needed"():
+test "an int takes the bytes its zigzag form needs, either side of where one more is needed":
     # Zigzag puts 0, -1, 1, -2, ... in that order, then 7 bits go in each byte: 1 byte up to 63
     # and down to -64, 2 bytes up to 8191 and down to -8192, and 10 for the largest either way.
     sizes = [
@@ -291,7 +291,7 @@ def everything() -> Everything:
         at=Point(x=-1, y=2),
     )
 
-test "a number written in more bytes than it needs fails, so a value packs one way only"():
+test "a number written in more bytes than it needs fails, so a value packs one way only":
     data = pack.dumps(Point(x=1, y=2))
     start = value_at(data)
     # x is 1, which zigzag writes as the one byte 2; 130 then 0 says the same in two.
@@ -301,7 +301,7 @@ test "a number written in more bytes than it needs fails, so a value packs one w
     )
     assert pack.loads[Point](data)? == Point(x=1, y=2)
 
-test "a text that isn't UTF-8, an overlong form among them, fails"():
+test "a text that isn't UTF-8, an overlong form among them, fails":
     data = pack.dumps(Labelled(x="ab", y=1))
     start = value_at(data)
     # The text's length, 2, then its two bytes: written instead as `/` in an overlong form.
@@ -309,7 +309,7 @@ test "a text that isn't UTF-8, an overlong form among them, fails"():
         bad = data[0:start + 1] + bytes(wrong) + data[start + 3:len(data)]
         assert why_not(() => pack.loads[Labelled](bad)?).startswith("a text isn't UTF-8")
 
-test "every cut of a value fails, and every byte changed fails or reads, never stopping"():
+test "every cut of a value fails, and every byte changed fails or reads, never stopping":
     whole = pack.dumps(everything())
     for end in range(len(whole)):
         assert why_not(() => pack.loads[Everything](whole[0:end])?) != "loaded"

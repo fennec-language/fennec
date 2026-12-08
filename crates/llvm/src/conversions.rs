@@ -422,7 +422,7 @@ impl Emit<'_, '_, '_> {
         };
         // A short int written plainly is read where its header holds it, with no block made for
         // it and no call. Anything else goes to the runtime, which says what's wrong with it.
-        let quick_end = if name == "int" && self.headers() {
+        let quick_end = if name == "int" {
             let (read, number) = self.plain_inline_int(&value);
             let (quick, slow, end) =
                 (self.label("plain_int"), self.label("other_int"), self.label("int_read"));
@@ -439,14 +439,12 @@ impl Emit<'_, '_, '_> {
         };
         // A float's text goes to the runtime as its header's words, read where it is: only text
         // that isn't a float is made a block, for the message that says so.
-        let by_header = matches!(name, "float" | "f32") && self.headers();
+        let by_header = matches!(name, "float" | "f32");
         let (block, made) = if by_header {
             (None, None)
-        } else if self.headers() {
+        } else {
             let (block, made) = self.text_block(&value);
             (Some(block), Some(made))
-        } else {
-            (Some(value.clone()), None)
         };
         let bits_at = self.place_for(&Kind::Int);
         let (read, bits, is_number) = (self.temp(), self.temp(), self.temp());
@@ -741,7 +739,7 @@ impl Emit<'_, '_, '_> {
         if let Some(shown) = shown {
             // The runtime takes over a string's block.
             let (text, kind) = self.operand(shown)?;
-            let text = if kind == Kind::Str && self.headers() {
+            let text = if kind == Kind::Str {
                 self.owned_text_block(&text)
             } else {
                 self.retain(&text);
@@ -949,8 +947,7 @@ impl Emit<'_, '_, '_> {
                 self.line(&format!("{compared} = icmp {cc} i64 {score}, {best}"));
                 Ok(compared)
             }
-            Kind::Str if self.headers() => self.header_binary(op, (score, best)),
-            Kind::Str => self.string_binary(op, (score, best)),
+            Kind::Str => self.header_binary(op, (score, best)),
             Kind::Struct(id) | Kind::Boxed(id) => {
                 let layout = self.layout_of(*id)?;
                 let own = format!("{}.<", layout.name);
@@ -1025,10 +1022,7 @@ impl Emit<'_, '_, '_> {
             Kind::Int | Kind::U64 | Kind::Bool | Kind::Float | Kind::F32 | Kind::Str => true,
             Kind::List(item) => self.item_kind(*item).is_ok_and(|held| self.orders_plainly(&held)),
             Kind::Struct(id) | Kind::Boxed(id) => {
-                self.module
-                    .layouts
-                    .get(*id)
-                    .is_some_and(|layout| layout.name.starts_with('(') && layout.cases.is_none())
+                self.module.layouts.get(*id).is_some_and(|layout| layout.tuple)
                     && self
                         .struct_fields(*id)
                         .is_ok_and(|fields| fields.iter().all(|(_, field)| self.orders_plainly(field)))
@@ -1041,7 +1035,7 @@ impl Emit<'_, '_, '_> {
     /// plainly, is of a type with its own `<`, or is a tuple that orders this way.
     fn orders_by_own(&self, id: u32) -> bool {
         let layouts = self.module.layouts;
-        layouts.get(id).is_some_and(|layout| layout.name.starts_with('('))
+        layouts.get(id).is_some_and(|layout| layout.tuple)
             && self.struct_fields(id).is_ok_and(|fields| {
                 fields.iter().all(|(_, field)| {
                     self.orders_plainly(field)
@@ -1214,7 +1208,7 @@ impl Emit<'_, '_, '_> {
             Kind::Int => (value, Passed::Nothing),
             Kind::Bool => (as_word(self, "zext", "i1", &value), Passed::Nothing),
             Kind::Float => (as_word(self, "bitcast", "double", &value), Passed::Nothing),
-            Kind::Str if self.headers() => {
+            Kind::Str => {
                 let (block, owned) = self.text_block(&value);
                 (as_word(self, "ptrtoint", "ptr", &block), Passed::Text(block, owned))
             }

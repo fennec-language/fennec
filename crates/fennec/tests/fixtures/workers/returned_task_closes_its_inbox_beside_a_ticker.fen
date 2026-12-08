@@ -1,6 +1,6 @@
 # A task's inbox closes when the task returns: a send to it fails with `Closed` while another task
 # beside it still runs, rather than waiting for room for good.
-from std.concurrent import Closed, Crashed, Inbox, Timeout
+from std.concurrent import Closed, Crashed, Inbox, TimedOut
 from std.time import Duration
 
 # Takes one message and returns.
@@ -11,7 +11,7 @@ def once(inbox: Inbox[int]):
 def ticker(clock: Clock, inbox: Inbox[int]):
     while True:
         clock.sleep(Duration(nanos=2_000_000))
-        heard = inbox.receive_within(Duration(nanos=0)) except Timeout(): 0
+        heard = inbox.receive_within(Duration(nanos=0)) except TimedOut(): 0
         if heard is None: return
 
 def sends(clock: Clock, stdout: Stdout) fails Crashed:

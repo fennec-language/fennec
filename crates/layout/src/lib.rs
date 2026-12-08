@@ -311,13 +311,10 @@ fn describe_numbered(layouts: &Layouts, ty: Ty, numbering: &Numbering) -> Option
         Ty::Bytes => Element::Boxed(usize::try_from(fennec_rt::embed::heap::BYTES_SHAPE).ok()?),
         // By its block's address, whose own shape says what it keeps.
         Ty::Gen => Element::Boxed(0),
-        Ty::Str if layouts.text_headers() => Element::Text,
-        Ty::Str => Element::Str,
+        Ty::Str => Element::Text,
         Ty::Obj => Element::Object,
-        // An optional string is a string's header, all zero for `None`, when strings are held
-        // as headers. Otherwise an optional's one word is a block's address, a string's too.
-        Ty::Maybe(Block::Str) if layouts.text_headers() => Element::Maybe(Rc::new(Element::Text)),
-        Ty::Maybe(Block::Str) => Element::Maybe(Rc::new(Element::Str)),
+        // An optional string is a string's header, all zero for `None`.
+        Ty::Maybe(Block::Str) => Element::Maybe(Rc::new(Element::Text)),
         Ty::Maybe(block) => Element::Maybe(Rc::new(describe(layouts, block.ty())?)),
         Ty::Block(id) => describe(layouts, layouts.block(id)?)?,
         Ty::List(ListItem::Struct(id)) if layouts.through_lists(id).is_some() => {
@@ -344,7 +341,7 @@ fn describe_numbered(layouts: &Layouts, ty: Ty, numbering: &Numbering) -> Option
                 if layout.cell {
                     held.push((Rc::from(fennec_rt::packed::LOCK), Element::Int));
                 }
-                Element::Struct { name, fields: held }
+                Element::Struct { name, fields: held, tuple: layout.tuple }
             }
         }
         _ => return None,
@@ -484,14 +481,8 @@ impl<'l> Registry<'l> {
             .filter(|id| layouts.get(**id).is_some_and(|layout| layout.cell))
             .filter_map(|id| numbering.number(*id))
             .collect();
-        let mut tables = Tables {
-            shapes,
-            cells,
-            blocks,
-            str_shape: numbering.str_shape(),
-            text_headers: layouts.text_headers(),
-            ..Tables::default()
-        };
+        let mut tables =
+            Tables { shapes, cells, blocks, str_shape: numbering.str_shape(), ..Tables::default() };
         // The numbers a type holding itself through a list refers to in its own description.
         let mut elements = HashMap::new();
         for (number, id) in layouts.all_through_lists().iter().enumerate() {

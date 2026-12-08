@@ -61,6 +61,19 @@ fn changing_ones_own_copy_of_a_parameter_copies_what_the_caller_holds() {
 }
 
 #[test]
+fn a_field_of_a_tables_item_is_followed_and_a_sibling_isnt_shared() {
+    let held = "from std.collections import Id, Table\n\nstruct Unit:\n    team: str\n    items: list[int]\n\n\
+                struct World:\n    units: Table[Unit]\n\n\
+                def f(ref world: World, actor: Id[Unit]) -> int:\n    medic = world.units[actor]\n    \
+                HOLD = medic.HOLD\n    world.units[actor].items.append(1)\n    return len(f\"{HOLD}\")\n";
+    assert_eq!(copies(&held.replace("HOLD", "team")).unwrap(), Vec::<String>::new());
+    assert_eq!(
+        copies(&held.replace("HOLD", "items")).unwrap(),
+        ["`world.units[actor].items` is copied here, since `items` still holds it and is used again"]
+    );
+}
+
+#[test]
 fn a_field_changed_in_place_is_named_and_a_sibling_isnt_shared() {
     let source = "struct World:\n    positions: list[int]\n    names: list[str]\n\n\
                   def f(ref world: World) -> int:\n    snapshot = world.positions\n    world.names.append(\"a\")\n    \
@@ -261,4 +274,42 @@ fn a_name_for_one_field_holds_only_that_field() {
                   def f(ref world: World) -> int:\n    unit = world.units[0]\n    team = unit.team\n    \
                   _ = world.units[0].items.pop(0)\n    return len(team)\n";
     assert_eq!(copies(source).unwrap(), Vec::<String>::new());
+}
+
+/// The copies a program's source gives, worked out on a thread of its own: a walk that never
+/// settles fails the test, rather than hanging it.
+fn settled_copies(source: &'static str) -> Result<Vec<String>, String> {
+    let (sender, receiver) = std::sync::mpsc::channel();
+    std::thread::spawn(move || sender.send(copies(source)));
+    let settled = receiver.recv_timeout(std::time::Duration::from_secs(30));
+    settled.map_err(|_| "the walk didn't settle in 30 seconds".to_owned())?
+}
+
+/// A `Table` read, written back and walked by `for ref` in a loop, as `ranged/c06_table.fen`
+/// does: what's put into the table and taken out again each time round is the same unit, not an
+/// item of it, so the walk settles.
+const TABLE_ROUND: &str = "from std.collections import Id, Table\n\nstruct Unit:\n    health: int\n\n\
+def scan(ref units: Table[Unit], starts: list[int], order: list[int]) -> int:\n    mut ids = list[Id[Unit]]()\n    \
+mut total = 0\n    for at in range(starts[0], starts[1]):\n        value = order[at]\n        \
+ids.append(units.add(Unit(health=value)))\n        for ref unit in units:\n            unit.health += 1\n        \
+mut first = units[ids[0]]\n        first.health += value\n        units[ids[0]] = first\n        if value == 7:\n            \
+_ = units.remove(ids[1])\n        total += len(units)\n    for unit in units:\n        total += unit.health\n    \
+return total\n";
+
+/// A tree walked down through two fields in turn, in loops in loops: each name holds a part of
+/// `start` further down each time round, which the walk counts as somewhere in `start` once the
+/// path comes back to a type it went through.
+const TREE_ROUND: &str = "struct Tree:\n    value: int\n    left: list[Tree]\n    right: list[Tree]\n\n\
+def walk(start: Tree, rounds: int) -> int:\n    mut node = start\n    mut total = 0\n    for _ in range(rounds):\n        \
+for _ in range(rounds):\n            for _ in range(rounds):\n                ahead = node.left[0]\n                \
+back = ahead.right[0]\n                node = back\n                total += node.value\n            \
+mut other = node.right\n            other.append(start)\n            node = other[0]\n    return total + start.value\n";
+
+#[test]
+fn a_walk_round_a_loop_settles_however_far_its_paths_go() {
+    assert_eq!(settled_copies(TABLE_ROUND).unwrap(), Vec::<String>::new());
+    assert_eq!(
+        settled_copies(TREE_ROUND).unwrap(),
+        ["`other` is copied here, since the caller still holds it"]
+    );
 }

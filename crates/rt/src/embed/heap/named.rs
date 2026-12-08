@@ -52,13 +52,9 @@ pub(in crate::embed) fn packable(element: &Element) -> bool {
     let all = |fields: &[(Rc<str>, Element)]| fields.iter().all(|(_, field)| packable(field));
     match element {
         Element::Int | Element::Float | Element::Bool | Element::U64 | Element::F32 => true,
-        // A tuple a backend lays out as a struct, like `(int, int)`, is a tuple as a `Value`.
-        Element::Struct { name, fields } => {
-            !name.starts_with('(')
-                && !is_array(name)
-                && name.as_ref() != "Id"
-                && !is_id_map(name)
-                && all(fields)
+        // A tuple a backend lays out as a struct is a tuple as a `Value`.
+        Element::Struct { name, fields, tuple } => {
+            !tuple && !is_array(name) && name.as_ref() != "Id" && !is_id_map(name) && all(fields)
         }
         Element::Enum { name, cases, .. } => {
             !is_option(name)
@@ -184,7 +180,7 @@ pub(super) fn write_named(
             words.extend([id.key(), id.tag]);
             Written::Done
         }
-        (Element::Struct { name, fields }, Value::Table(map)) if is_id_map(name) => {
+        (Element::Struct { name, fields, .. }, Value::Table(map)) if is_id_map(name) => {
             write_id_map(state, fields, map, words).into()
         }
         _ => Written::NotNamed,

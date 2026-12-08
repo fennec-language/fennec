@@ -280,7 +280,7 @@ fn a_send_to_a_channel_whose_block_left_from_an_else_is_closed() -> std::io::Res
     )
 }
 
-/// The same when the block ends by a `return` from the one case of `except Timeout() | Closed():`,
+/// The same when the block ends by a `return` from the one case of `except TimedOut() | Closed():`,
 /// or from a `case` arm under `except why:`: the channel is closed, as the block's way out runs
 /// its cleanup from there too.
 #[test]
@@ -741,7 +741,7 @@ fn a_crashing_task_runs_its_blocks_cleanup() -> std::io::Result<()> {
     }
     prints_in_both_builds(
         "task_crash_cleanup",
-        r#"from std.concurrent import Crashed, Sender, Timeout, channel
+        r#"from std.concurrent import Crashed, Sender, TimedOut, channel
 
 ## Says `text` on `done`, whether or not anything's there to hear it.
 def tell(done: Sender[str], text: str):
@@ -775,7 +775,7 @@ def main(stdout: Stdout):
     with channel[str](size=4) as said:
         stdout.print(ran(said.sender(), at=1), said.receive() else "none")
         ended = ran(said.sender(), at=9)
-        late = said.receive_within(1s) except Timeout(): None
+        late = said.receive_within(1s) except TimedOut(): None
         stdout.print(ended, late else "none")
 "#,
         "ended finished\ncrashed crashed\n",
@@ -795,7 +795,7 @@ fn a_failed_tasks_failure_ends_its_block_not_the_closed_inbox() -> std::io::Resu
     let program = dir.join("guard.fen");
     std::fs::write(
         &program,
-        r#"from std.concurrent import Closed, Crashed, Inbox, Timeout
+        r#"from std.concurrent import Closed, Crashed, Inbox, TimedOut
 
 error Refused:
     code: int
@@ -805,7 +805,7 @@ def guarding(inbox: Inbox[int], at: int) fails Refused:
         if number == at:
             fail Refused(code=number)
 
-def guard_all(items: list[int], at: int) fails Crashed | Closed | Timeout | Refused:
+def guard_all(items: list[int], at: int) fails Crashed | Closed | TimedOut | Refused:
     with launch((inbox) => guarding(inbox, at)?)? as sends:
         for item in items:
             sends.send(item)?
@@ -816,7 +816,7 @@ def outcome(items: list[int], at: int) -> str:
             return f"refused {code}"
         case Closed():
             return "closed"
-        case Crashed() | Timeout():
+        case Crashed() | TimedOut():
             return "other"
     return "done"
 
@@ -1109,7 +1109,7 @@ fn a_program_that_launches_is_refused_without_the_threads_runtime() -> std::io::
 /// A server takes each connection on the runtime's threads. A `fennec` with no threads runtime
 /// beside it refuses a program that serves when it's built, saying how to build that runtime, rather
 /// than quietly taking one connection at a time, which one slow client would hold up over and over.
-/// `FENNEC_THREADS_RUNTIME=0` asks for that, and builds.
+/// `FENNEC_THREADS_RUNTIME=0` is refused too: a server has one serving loop, on that runtime.
 #[test]
 fn a_program_that_serves_is_refused_without_the_threads_runtime() -> std::io::Result<()> {
     if !ready() || !crate::executables::runtime_beside_fennec() {
@@ -1149,10 +1149,13 @@ fn a_program_that_serves_is_refused_without_the_threads_runtime() -> std::io::Re
     let said = String::from_utf8_lossy(&refused.stderr);
     assert!(!refused.status.success(), "{said}");
     assert!(said.contains("a server takes each connection on the runtime's threads"), "{said}");
-    assert!(said.contains("FENNEC_THREADS_RUNTIME=0"), "{said}");
+    assert!(said.contains("libfennec_runtime_threads.a"), "{said}");
     assert!(!dir.join("serving").exists(), "nothing's built");
-    let one_at_a_time = build(Some("0"))?;
-    assert!(one_at_a_time.status.success(), "{}", String::from_utf8_lossy(&one_at_a_time.stderr));
+    let plain = build(Some("0"))?;
+    let said = String::from_utf8_lossy(&plain.stderr);
+    assert!(!plain.status.success(), "{said}");
+    assert!(said.contains("FENNEC_THREADS_RUNTIME=0 asks for the runtime without them"), "{said}");
+    assert!(!dir.join("serving").exists(), "nothing's built");
     std::fs::remove_dir_all(&dir)
 }
 
@@ -1869,7 +1872,7 @@ fn checking_a_channel_of_a_type_named_like_the_librarys_settles() -> std::io::Re
 }
 
 /// What the next test builds: tasks that read an inbox, fail, crash, and are launched in a loop.
-const LAUNCHED: &str = "from std.concurrent import Closed, Crashed, Inbox, Timeout
+const LAUNCHED: &str = "from std.concurrent import Closed, Crashed, Inbox, TimedOut
 
 enum Sound:
     Play(name: str, volume: float)
@@ -1893,11 +1896,11 @@ def tick(stdout: Stdout):
 def crashes(xs: list[int], stdout: Stdout):
     stdout.print(xs[5])
 
-def loud(stdout: Stdout) fails Closed | Crashed | Muted | Timeout:
+def loud(stdout: Stdout) fails Closed | Crashed | Muted | TimedOut:
     with launch((inbox) => audio(inbox, stdout)?, inbox_size=4)? as sounds:
         sounds.send(.Play(name=\"boom\", volume=3.0))?
 
-def crashing(stdout: Stdout) fails Closed | Crashed | Timeout:
+def crashing(stdout: Stdout) fails Closed | Crashed | TimedOut:
     xs = [1, 2]
     with launch(() => crashes(xs, stdout))?:
         pass
@@ -1908,7 +1911,7 @@ def counts(inbox: Inbox[int], stdout: Stdout):
         received += n
     stdout.print(\"sum\", received)
 
-def main(stdout: Stdout) fails Closed | Crashed | Muted | Timeout:
+def main(stdout: Stdout) fails Closed | Crashed | Muted | TimedOut:
     with launch((inbox) => audio(inbox, stdout)?, stop_after=5s, inbox_size=4)? as sounds:
         sounds.send(.Play(name=\"jump\", volume=0.8))?
         sounds.send(.StopAll)?
@@ -1961,7 +1964,7 @@ fn launched_tasks_run_beside_their_block_natively() -> std::io::Result<()> {
 }
 
 /// Launches whose messages and errors are of types a text form can't carry, for the test below.
-const LAUNCHED_ANY_TYPE: &str = "from std.concurrent import Closed, Crashed, Inbox, Timeout
+const LAUNCHED_ANY_TYPE: &str = "from std.concurrent import Closed, Crashed, Inbox, TimedOut
 
 # The library has a `Delivery` too: this one is the program's own.
 struct Delivery:
@@ -1984,7 +1987,7 @@ def tally(inbox: Inbox[dict[str, list[(int, Delivery)]]], stdout: Stdout):
         for name, items in batch.items():
             stdout.print(name, len(items))
 
-def main(stdout: Stdout) fails Closed | Crashed | Lost | Late | Timeout:
+def main(stdout: Stdout) fails Closed | Crashed | Lost | Late | TimedOut:
     with launch((inbox) => deliver(inbox, stdout)?, inbox_size=2)? as deliveries:
         deliveries.send(Delivery(parcel=\"box\", if=3))?
     with launch((inbox) => tally(inbox, stdout))? as batches:
@@ -2381,7 +2384,7 @@ def number_now(desks: Pool[Desk]) -> int fails PoolError:
 ## 1000 when no desk is free at once, as the pool has one only, and it's held.
 def none_free(desks: Pool[Desk]) -> int:
     _ = number_now(desks) except why:
-        case .Timeout:
+        case .TimedOut:
             return 1000
         case .Open:
             return -1
@@ -2411,7 +2414,7 @@ def main(stdout: Stdout) fails PoolError | Crashed:
 
 /// A channel's messages cross it as the runtime holds them, of each kind: a number, a string long
 /// enough for a block, a struct held in place, and a list. A `receive_within` or `send_within`
-/// that waits past its time fails as `Timeout`.
+/// that waits past its time fails as `TimedOut`.
 #[test]
 fn channels_carry_each_kind_of_message_natively() -> std::io::Result<()> {
     if !ready() {
@@ -2419,20 +2422,20 @@ fn channels_carry_each_kind_of_message_natively() -> std::io::Result<()> {
     }
     let printed = printed_by(
         "channels",
-        "from std.concurrent import Closed, Timeout, channel
+        "from std.concurrent import Closed, TimedOut, channel
 from std.time import Duration
 
 struct Job:
     name: str
     weight: int
 
-def numbers(stdout: Stdout) fails Closed | Timeout:
+def numbers(stdout: Stdout) fails Closed | TimedOut:
     with channel[int](size=4) as ch:
         ch.send(7)?
         ch.send(8)?
         stdout.print(ch.receive() else fail Closed(), ch.receive() else fail Closed())
 
-def signs(stdout: Stdout) fails Closed | Timeout:
+def signs(stdout: Stdout) fails Closed | TimedOut:
     with channel[int](size=2) as ints:
         ints.send(-7)?
         stdout.print(ints.receive() else fail Closed())
@@ -2449,12 +2452,12 @@ def signs(stdout: Stdout) fails Closed | Timeout:
         stdout.print(small.receive() else fail Closed())
     with channel[int](size=1) as waits:
         got: int? = waits.receive_within(Duration(nanos=-5)) except problem:
-            stdout.print(\"at once:\", problem.waited)
+            stdout.print(\"at once:\", problem.after)
             None
         if got is not None:
             stdout.print(\"got\", got)
 
-def words(stdout: Stdout) fails Closed | Timeout:
+def words(stdout: Stdout) fails Closed | TimedOut:
     with channel[str](size=4) as ch:
         ch.send(\"hi\")?
         ch.send(\"a string long enough to live in a block of its own\")?
@@ -2462,21 +2465,21 @@ def words(stdout: Stdout) fails Closed | Timeout:
         long = ch.receive() else fail Closed()
         stdout.print(short, len(long))
 
-def jobs(stdout: Stdout) fails Closed | Timeout:
+def jobs(stdout: Stdout) fails Closed | TimedOut:
     with channel[Job](size=2) as ch:
         ch.send(Job(name=\"first\", weight=3))?
         got = ch.receive() else fail Closed()
         stdout.print(got.name, got.weight)
 
-def lists(stdout: Stdout) fails Closed | Timeout:
+def lists(stdout: Stdout) fails Closed | TimedOut:
     with channel[list[float]](size=1) as ch:
         ch.send([1.5, 2.5])?
         stdout.print(ch.receive() else fail Closed())
 
-def waits(stdout: Stdout) fails Closed | Timeout:
+def waits(stdout: Stdout) fails Closed | TimedOut:
     with channel[int](size=1) as ch:
         got: int? = ch.receive_within(Duration(nanos=2_000_000)) except problem:
-            stdout.print(\"empty:\", problem.waited)
+            stdout.print(\"empty:\", problem.after)
             None
         if got is not None:
             stdout.print(\"got\", got)
@@ -2484,7 +2487,7 @@ def waits(stdout: Stdout) fails Closed | Timeout:
         ch.send_within(2, Duration(nanos=2_000_000)) except full:
             stdout.print(\"full:\", full)
 
-def main(stdout: Stdout) fails Closed | Timeout:
+def main(stdout: Stdout) fails Closed | TimedOut:
     numbers(stdout)?
     signs(stdout)?
     words(stdout)?

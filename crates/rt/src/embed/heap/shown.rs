@@ -247,7 +247,7 @@ pub(in crate::embed) fn item(
             0 => out.push_str("None"),
             address => item(state, inner, &mut std::iter::once(&address), out),
         },
-        Element::Struct { name, fields } if is_array(name) => {
+        Element::Struct { name, fields, .. } if is_array(name) => {
             out.push('[');
             for (at, (_, element)) in fields.iter().enumerate() {
                 if at > 0 {
@@ -257,7 +257,7 @@ pub(in crate::embed) fn item(
             }
             out.push(']');
         }
-        Element::Struct { name, fields } if name.starts_with('(') => {
+        Element::Struct { fields, tuple: true, .. } => {
             out.push('(');
             for (at, (_, element)) in fields.iter().enumerate() {
                 if at > 0 {
@@ -267,10 +267,10 @@ pub(in crate::embed) fn item(
             }
             out.push_str(if fields.len() == 1 { ",)" } else { ")" });
         }
-        Element::Struct { name, fields } if name.as_ref() == "Id" => id(fields, words, out),
-        Element::Struct { name, fields } if is_id_map(name) => id_map(state, fields, words, out),
+        Element::Struct { name, fields, .. } if name.as_ref() == "Id" => id(fields, words, out),
+        Element::Struct { name, fields, .. } if is_id_map(name) => id_map(state, fields, words, out),
         Element::Struct { name, .. } if own_value((name, element.words()), words, out) => {}
-        Element::Struct { name, fields } => {
+        Element::Struct { name, fields, .. } => {
             out.push_str(shown_type_name(type_name(name)));
             named_fields(state, fields, words, out);
         }

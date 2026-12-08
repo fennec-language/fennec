@@ -10,8 +10,8 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use fennec_check::{Signatures, Type};
-use fennec_syntax::{Expr, TypeDef, TypeExpr};
+use fennec_check::Type;
+use fennec_syntax::{Expr, TypeDef};
 
 use crate::named::Asked;
 use crate::{Block, Cap, ListItem, Ty, Word};
@@ -48,6 +48,9 @@ pub struct Layout {
     /// Whether it's a `shared` type: every copy of a value is a name for one block, which changes
     /// in place however many names it has.
     pub cell: bool,
+    /// Whether it's a tuple's: its fields are its items, `_0` and on, shown in parentheses and
+    /// ordered item by item.
+    pub tuple: bool,
 }
 
 #[derive(Default)]
@@ -91,10 +94,11 @@ pub struct Layouts {
 
 /// One layout as a line of [`Layouts::fingerprint`]: its name, size, whether it's boxed or a cell,
 /// and each field's name, kind (as `kind` writes it) and place, then each case's. A field's
-/// default isn't in it: native code never reads one.
+/// default isn't in it: native code never reads one, nor is whether it's a tuple's, which its name
+/// says.
 fn layout_line(out: &mut String, layout: &Layout, kind: &dyn Fn(Ty) -> String) {
     use std::fmt::Write as _;
-    let Layout { name, fields: own, size, cases, boxed, cell } = layout;
+    let Layout { name, fields: own, size, cases, boxed, cell, tuple: _ } = layout;
     let fields = |out: &mut String, fields: &[Field]| {
         for Field { name, ty, offset, default: _ } in fields {
             let _ = write!(out, " {name}:{}@{offset}", kind(*ty));
@@ -119,9 +123,6 @@ enum AskedNow {
 /// What a backend holds in place, where others hold the address of a block.
 #[derive(Clone, Copy, Default)]
 struct InPlace {
-    /// Whether a `str` is held as its 24-byte header (see the runtime's `text`), rather than
-    /// as its block's address.
-    text_headers: bool,
     /// Whether a struct's string and list fields live inside it, so a struct holding them is
     /// still plain: kept in place, its fields owned by whatever holds it.
     counted_fields: bool,
@@ -130,46 +131,13 @@ struct InPlace {
     results: bool,
 }
 
-/// What laying out types needs to see: the checker's structs, and the enums as written.
+/// What laying out types needs to see: the types already worked out.
 struct Sources<'s> {
-    signatures: Option<&'s Signatures>,
-    enums: HashMap<&'s str, &'s TypeDef>,
     /// Types already worked out, like the copies of generic ones the IR makes.
     definitions: HashMap<&'s str, &'s Written>,
 }
 
 impl Layouts {
-    /// The layouts of every plain struct the checker knows and every plain enum, the
-    /// standard library's included.
-    pub fn new<'s>(
-        signatures: &'s Signatures,
-        names: impl Iterator<Item = String>,
-        enums: impl Iterator<Item = &'s TypeDef>,
-    ) -> Layouts {
-        let sources = Sources {
-            signatures: Some(signatures),
-            definitions: HashMap::new(),
-            enums: enums.map(|def| (def.name.as_str(), def)).collect(),
-        };
-        let mut layouts = Layouts::default();
-        // In the enums' names' order, so each case's owners come out the same every run.
-        let mut enums: Vec<&TypeDef> = sources.enums.values().copied().collect();
-        enums.sort_unstable_by(|first, second| first.name.cmp(&second.name));
-        for def in enums {
-            for case in &def.cases {
-                layouts.owners.entry(case.name.clone()).or_default().push(def.name.clone());
-            }
-        }
-        let mut enum_names: Vec<&str> = sources.enums.keys().copied().collect();
-        enum_names.sort_unstable();
-        let names: Vec<String> = names.chain(enum_names.into_iter().map(str::to_owned)).collect();
-        for name in &names {
-            layouts.add(&sources, name, &mut Vec::new());
-        }
-        layouts.add_boxed(&sources, &names);
-        layouts
-    }
-
     /// The layouts of types already worked out, each given by name, like the copies of generic
     /// types the IR makes, each declared as written: what contains itself is boxed, as
     /// [`boxed_types`] decides, and everything else is plain.
@@ -185,15 +153,12 @@ impl Layouts {
     /// its fields hold.
     #[must_use]
     pub fn from_definitions_boxing(definitions: &[(String, Written)], boxed: &BTreeSet<String>) -> Layouts {
-        let sources = Sources {
-            signatures: None,
-            enums: HashMap::new(),
-            definitions: definitions.iter().map(|(name, def)| (name.as_str(), def)).collect(),
-        };
+        let sources =
+            Sources { definitions: definitions.iter().map(|(name, def)| (name.as_str(), def)).collect() };
         let mut layouts = Layouts {
             one_word_optionals: true,
             native_buffers: true,
-            in_place: InPlace { text_headers: true, counted_fields: true, results: true },
+            in_place: InPlace { counted_fields: true, results: true },
             decided: Some(boxed.clone()),
             wordless: wordless(definitions),
             ..Layouts::default()
@@ -314,7 +279,7 @@ impl Layouts {
             self.place_fields(typed, start).ok_or(None)
         };
         match def {
-            Written::Struct(written) => {
+            Written::Struct(written) | Written::Tuple(written) => {
                 let (placed, size) = fields(written, 0)?;
                 Ok(Layout {
                     name: name.to_owned(),
@@ -323,6 +288,7 @@ impl Layouts {
                     cases: None,
                     boxed: false,
                     cell: false,
+                    tuple: matches!(def, Written::Tuple(_)),
                 })
             }
             Written::Enum(cases) => {
@@ -356,7 +322,7 @@ impl Layouts {
         };
         match def {
             Written::Generator(_) | Written::Cell(_) => None,
-            Written::Struct(fields) => {
+            Written::Struct(fields) | Written::Tuple(fields) => {
                 // A `Table` is a block of its own, shared until it changes, like a list.
                 let (fields, size) = place(fields, 0, !name.starts_with("Table["))?;
                 Some(Layout {
@@ -366,6 +332,7 @@ impl Layouts {
                     cases: None,
                     boxed: false,
                     cell: false,
+                    tuple: matches!(def, Written::Tuple(_)),
                 })
             }
             Written::Enum(cases) => {
@@ -418,17 +385,6 @@ impl Layouts {
                 layouts.place_fields(typed, start)
             };
             let layout = match written {
-                Written::Struct(fields) | Written::Generator(fields) | Written::Cell(fields) => {
-                    place(self, fields, 0).map(|(fields, size)| Layout {
-                        name: name.clone(),
-                        fields,
-                        // A cell's lock is one more word, after its fields.
-                        size: size.max(WORD) + if matches!(written, Written::Cell(_)) { WORD } else { 0 },
-                        cases: None,
-                        boxed: true,
-                        cell: matches!(written, Written::Cell(_)),
-                    })
-                }
                 Written::Enum(cases) => {
                     let mut placed = Vec::with_capacity(cases.len());
                     let mut size = WORD;
@@ -438,6 +394,18 @@ impl Layouts {
                         placed.push(Case { name: case.clone(), fields });
                     }
                     (placed.len() == cases.len()).then(|| enum_of(name, placed, size, true))
+                }
+                plain => {
+                    plain.fields().and_then(|fields| place(self, fields, 0)).map(|(fields, size)| Layout {
+                        name: name.clone(),
+                        fields,
+                        // A cell's lock is one more word, after its fields.
+                        size: size.max(WORD) + if matches!(written, Written::Cell(_)) { WORD } else { 0 },
+                        cases: None,
+                        boxed: true,
+                        cell: matches!(written, Written::Cell(_)),
+                        tuple: matches!(written, Written::Tuple(_)),
+                    })
                 }
             };
             // Every candidate's fields fit, so each lays out; a gap would shift the ids.
@@ -496,68 +464,13 @@ impl Layouts {
             return None;
         }
         visiting.push(name.to_owned());
-        let structure = sources.signatures.and_then(|signatures| signatures.structure(name));
-        let layout = match structure {
-            _ if sources.definitions.contains_key(name) => {
-                let def = sources.definitions.get(name)?;
-                self.add_definition(sources, name, def, visiting)?
-            }
-            Some(structure) if !structure.rules => {
-                let mut fields = Vec::with_capacity(structure.fields.len());
-                for (field, ty) in &structure.fields {
-                    fields.push((field.clone(), self.field_ty(sources, ty, visiting, true)?, None));
-                }
-                let (fields, size) = self.place_fields(fields, 0)?;
-                Layout {
-                    name: name.to_owned(),
-                    fields,
-                    size: size.max(WORD),
-                    cases: None,
-                    boxed: false,
-                    cell: false,
-                }
-            }
-            Some(_) => return None,
-            None => self.enum_layout(sources, name, visiting)?,
-        };
+        let def = sources.definitions.get(name)?;
+        let layout = self.add_definition(sources, name, def, visiting)?;
         visiting.pop();
         let id = u32::try_from(self.all.len()).ok()?;
         self.all.push(layout);
         self.by_name.insert(name.to_owned(), id);
         Some(id)
-    }
-
-    /// Lays out a plain enum: the case's number, then the biggest case's worth of words.
-    fn enum_layout(
-        &mut self,
-        sources: &Sources<'_>,
-        name: &str,
-        visiting: &mut Vec<String>,
-    ) -> Option<Layout> {
-        let def = sources.enums.get(name)?;
-        if def.cases.is_empty() {
-            return None;
-        }
-        let mut cases = Vec::with_capacity(def.cases.len());
-        let mut size = WORD;
-        for case in &def.cases {
-            let mut fields = Vec::with_capacity(case.fields.len());
-            for field in &case.fields {
-                if field.rule.is_some() {
-                    return None;
-                }
-                let ty = written_type(field.ty.as_ref()?);
-                fields.push((
-                    field.name.clone(),
-                    self.field_ty(sources, &ty, visiting, false)?,
-                    field.default.clone(),
-                ));
-            }
-            let (fields, end) = self.place_fields(fields, WORD)?;
-            size = size.max(end);
-            cases.push(Case { name: case.name.clone(), fields });
-        }
-        Some(enum_of(name, cases, size, false))
     }
 
     /// How a plain field is held, laying out the type it names first.
@@ -605,7 +518,8 @@ impl Layouts {
                     self.get(id)?;
                     self.words_held(id) * WORD
                 }
-                Ty::Str | Ty::Maybe(Block::Str) if self.in_place.text_headers => 3 * WORD,
+                // A `str` is held as its 24-byte header (see the runtime's `text`).
+                Ty::Str | Ty::Maybe(Block::Str) => 3 * WORD,
                 _ => WORD,
             };
             placed.push(Field { name, ty, offset, default });
@@ -667,12 +581,6 @@ impl Layouts {
     pub fn words_held(&self, id: u32) -> u32 {
         let Some(layout) = self.get(id) else { return 0 };
         if layout.cases.is_none() && self.wordless.contains(&layout.name) { 0 } else { layout.size / WORD }
-    }
-
-    /// Whether a `str` is held in place as its 24-byte header.
-    #[must_use]
-    pub fn text_headers(&self) -> bool {
-        self.in_place.text_headers
     }
 
     /// Whether a plain struct or enum holds a block anywhere, in a field or a case.
@@ -739,7 +647,7 @@ impl Layouts {
             }
             Ty::Struct(id) => Some(Word::Plain(id)),
             // An optional string is three words, where strings are headers.
-            Ty::Maybe(Block::Str) if self.text_headers() => None,
+            Ty::Maybe(Block::Str) => None,
             value if value.counted() => self.block_number(value).map(Word::Block),
             _ => None,
         }
@@ -748,7 +656,7 @@ impl Layouts {
     /// How a dict holds a string value: as its header in the entry, as a key is, where strings
     /// are headers, so one of 23 bytes or fewer needs no block at all; or as its block's address.
     fn str_value_word(&self) -> Option<Word> {
-        if self.native_buffers && self.text_headers() {
+        if self.native_buffers {
             return self.dict_value_number(Ty::Str).map(Word::InPlace);
         }
         Some(Word::Str)
@@ -806,11 +714,9 @@ impl Layouts {
             decided,
             problem,
         } = self;
-        let InPlace { text_headers, counted_fields, results } = in_place;
-        let mut out = format!(
-            "{one_word_optionals} {native_buffers} {text_headers} {counted_fields} {results} {}\n",
-            all.len()
-        );
+        let InPlace { counted_fields, results } = in_place;
+        let mut out =
+            format!("{one_word_optionals} {native_buffers} {counted_fields} {results} {}\n", all.len());
         let by_name: BTreeMap<&String, &u32> = by_name.iter().collect();
         let owners: BTreeMap<&String, &Vec<String>> = owners.iter().collect();
         let _ = writeln!(out, "{by_name:?}\n{owners:?}\n{:?}\n{through_lists:?}", blocks.borrow());
@@ -983,7 +889,7 @@ fn wordless(definitions: &[(String, Written)]) -> BTreeSet<String> {
             .iter()
             .filter(|(name, def)| {
                 !found.contains(name)
-                    && matches!(def, Written::Struct(fields)
+                    && matches!(def, Written::Struct(fields) | Written::Tuple(fields)
                         if fields.iter().all(|(_, ty, _)| has_no_words(ty, &found)))
             })
             .map(|(name, _)| name.clone())
@@ -998,10 +904,8 @@ fn wordless(definitions: &[(String, Written)]) -> BTreeSet<String> {
 /// Every field of a type, in every case of an enum.
 fn written_fields(def: &Written) -> Box<dyn Iterator<Item = &WrittenField> + '_> {
     match def {
-        Written::Struct(fields) | Written::Generator(fields) | Written::Cell(fields) => {
-            Box::new(fields.iter())
-        }
         Written::Enum(cases) => Box::new(cases.iter().flat_map(|(_, fields)| fields)),
+        plain => Box::new(plain.fields().unwrap_or_default().iter()),
     }
 }
 
@@ -1027,23 +931,6 @@ fn inside_first(candidates: &BTreeMap<String, Written>) -> Result<Vec<String>, V
         order.extend(next);
     }
     Ok(order)
-}
-
-/// Whether a type mentions a type parameter.
-fn has_param(ty: &Type) -> bool {
-    match ty {
-        Type::Param(_) => true,
-        Type::List(inner)
-        | Type::Buffer(inner)
-        | Type::Set(inner)
-        | Type::Optional(inner)
-        | Type::Id(inner)
-        | Type::Table(inner) => has_param(inner),
-        Type::Dict(a, b) | Type::Result(a, b) => has_param(a) || has_param(b),
-        Type::Tuple(parts) | Type::Generic(_, parts) => parts.iter().any(has_param),
-        Type::Arrow(parts, result) => parts.iter().any(has_param) || has_param(result),
-        _ => false,
-    }
 }
 
 /// Whether native code keeps a field of this kind in place, counting its owners where it's copied
@@ -1416,9 +1303,8 @@ fn key_word(layouts: &Layouts, key: &Type) -> Option<Word> {
         // own, as they're shown differently.
         Type::Sized(num) => Some(sized_word(*num)),
         Type::Float if layouts.native_buffers => Some(Word::Float),
-        // A string key is held in the entry as its header, when strings are headers.
-        Type::Str if layouts.text_headers() => Some(Word::Text),
-        Type::Str => Some(Word::Str),
+        // A string key is held in the entry as its header.
+        Type::Str => Some(Word::Text),
         Type::Named(name) => {
             let id = layouts.id(name)?;
             layouts.get(id).filter(|layout| !layout.boxed)?;
@@ -1446,26 +1332,6 @@ fn dict_ty(layouts: &Layouts, key: &Type, value: &Type, held: &dyn Fn(&Type) -> 
     }
 }
 
-/// The type a field's written type names, when it's a plain one: a number, a bool, or a
-/// struct or enum by name.
-fn written_type(written: &TypeExpr) -> Type {
-    if written.optional {
-        return Type::Unknown;
-    }
-    match (written.name.as_str(), written.args.as_slice()) {
-        ("list", [item]) => Type::List(Box::new(written_type(item))),
-        ("Buffer", [item]) => Type::Buffer(Box::new(written_type(item))),
-        ("set", [item]) => Type::Set(Box::new(written_type(item))),
-        ("dict", [key, value]) => Type::Dict(Box::new(written_type(key)), Box::new(written_type(value))),
-        (_, [_, ..]) | ("list" | "dict" | "set" | "tuple" | "Id" | "Table", _) => Type::Unknown,
-        ("int", _) => Type::Int,
-        ("float", _) => Type::Float,
-        ("bool", _) => Type::Bool,
-        ("str", _) => Type::Str,
-        (name, _) => Type::Named(name.to_owned()),
-    }
-}
-
 /// An enum's layout from its cases: its words are the case's number, then `size` bytes in
 /// all.
 fn enum_of(name: &str, cases: Vec<Case>, size: u32, boxed: bool) -> Layout {
@@ -1473,7 +1339,7 @@ fn enum_of(name: &str, cases: Vec<Case>, size: u32, boxed: bool) -> Layout {
     let fields = (0..words)
         .map(|word| Field { name: format!("\0{word}"), ty: Ty::Int, offset: word * WORD, default: None })
         .collect();
-    Layout { name: name.to_owned(), fields, size, cases: Some(cases), boxed, cell: false }
+    Layout { name: name.to_owned(), fields, size, cases: Some(cases), boxed, cell: false, tuple: false }
 }
 
 /// A field as written: its name, type and default.
@@ -1485,38 +1351,29 @@ pub enum Written {
     /// A `shared` type's fields: a block however it could be held, one for all its copies.
     Cell(Vec<WrittenField>),
     Struct(Vec<WrittenField>),
+    /// A tuple's items, `_0` and on: laid out as a struct's fields are, and marked a tuple's.
+    Tuple(Vec<WrittenField>),
     /// A generator's block: always boxed, with the fields every generator has first.
     Generator(Vec<WrittenField>),
     Enum(Vec<(String, Vec<WrittenField>)>),
 }
 
-/// A struct's or enum's fields as written, when none has a `where` rule.
+impl Written {
+    /// The fields of anything but an enum, whose fields are each case's.
+    fn fields(&self) -> Option<&[WrittenField]> {
+        match self {
+            Written::Struct(fields)
+            | Written::Tuple(fields)
+            | Written::Generator(fields)
+            | Written::Cell(fields) => Some(fields),
+            Written::Enum(_) => None,
+        }
+    }
+}
+
+/// A struct's or enum's fields as written, from the definitions given.
 fn written(sources: &Sources<'_>, name: &str) -> Option<Written> {
-    if let Some(def) = sources.definitions.get(name) {
-        return Some((*def).clone());
-    }
-    if let Some(structure) = sources.signatures.and_then(|signatures| signatures.structure(name)) {
-        // Native code doesn't know what a generic type's parameters are.
-        if structure.rules || structure.fields.iter().any(|(_, ty)| has_param(ty)) {
-            return None;
-        }
-        let fields = structure.fields.iter().map(|(field, ty)| (field.clone(), ty.clone(), None));
-        return Some(Written::Struct(fields.collect()));
-    }
-    let def = sources.enums.get(name).filter(|def| def.generics.is_empty())?;
-    let mut cases = Vec::with_capacity(def.cases.len());
-    for case in &def.cases {
-        let mut fields = Vec::with_capacity(case.fields.len());
-        for field in &case.fields {
-            if field.rule.is_some() {
-                return None;
-            }
-            let ty = field.ty.as_ref().map_or(Type::Unknown, written_type);
-            fields.push((field.name.clone(), ty, field.default.clone()));
-        }
-        cases.push((case.name.clone(), fields));
-    }
-    (!cases.is_empty()).then_some(Written::Enum(cases))
+    sources.definitions.get(name).map(|def| (*def).clone())
 }
 
 /// A generator's block, by what it gives, what it can fail with, and the locals it keeps. A

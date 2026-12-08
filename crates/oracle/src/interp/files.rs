@@ -7,12 +7,13 @@
 //! `read_only` refuses to write, make, remove or create anything. What either refuses fails with
 //! `IoError.PermissionDenied`, saying why. Bytes aren't modeled, so reading or writing them is
 //! refused.
+//! Rests on: harness.
 
 use fennec_syntax::{Span, WithName};
 
 use super::disk::{Disk, Done, Fault, Reached};
 use super::stream::{FileLines, Source};
-use super::{Flow, Interp, Run, unsupported};
+use super::{Flow, Interp, Run, lost, unsupported};
 use crate::value::{Cap, Reach, Text, Value};
 
 /// The methods of an `Fs` that change what's on the disk, which one narrowed with `read_only`
@@ -107,7 +108,7 @@ impl Interp {
     fn disk<R>(&self, span: Span, work: impl FnOnce(&mut Disk) -> Done<R>) -> Run<R> {
         self.reach_out(super::parallel::Outside::Disk)?;
         self.outside_in_order(super::parallel::Outside::Disk)?;
-        let Ok(mut disk) = self.shared.disk.lock() else { return unsupported("the file system was lost") };
+        let Ok(mut disk) = self.shared.disk.lock() else { return lost("the file system was lost") };
         done(work(&mut disk), span)
     }
 

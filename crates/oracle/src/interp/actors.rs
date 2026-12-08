@@ -55,6 +55,7 @@
 //! and it can wait for them.
 //! What a task's block and the task itself reach, printing, the file system and `shared` values,
 //! is held to what `tasks.rs` says, each seeing the launch from its own side.
+//! Rests on: unpromised parallel-rounds-run-beside-each-other.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::atomic::Ordering;
@@ -65,7 +66,7 @@ use fennec_syntax::{Span, Stmt, WithName};
 use super::calls::ArgVal;
 use super::parallel::{ChannelUse, Handed, RoundsRan, Scope, Work};
 use super::tasks::Launched;
-use super::{Flow, Interp, Run, unsupported};
+use super::{Flow, Interp, Run, lost, unsupported};
 use crate::value::{Channel, Text, Value, same};
 
 /// What a run where every task waits on another says, when the runtime wouldn't see it.
@@ -85,6 +86,7 @@ const MOST_TASKS: usize = 1_000;
 // The runtime reports a deadlock through at most 1,024 stuck ranges on one thread (`MOST_RANGES`
 // in `crates/rt/src/embed/serve.rs`), and past that the program hangs. A run with more tasks
 // than that could be said to stop where compiled code hangs, so the oracle refuses first.
+// Rests on: harness.
 const _: () = assert!(MOST_TASKS <= 1024);
 
 /// Who runs, and the channels they share.
@@ -205,6 +207,7 @@ impl Actor {
 /// how far `sleep`s have moved the system's clock on, in nanoseconds, without waiting: an
 /// actor's own and those of whatever happened before what it does now, which is as long as the
 /// compiled program would have waited by then, since what runs side by side sleeps at once.
+/// Rests on: unpromised parallel-rounds-run-beside-each-other.
 #[derive(Clone, Default)]
 struct Clock {
     steps: Vec<u64>,
@@ -645,7 +648,7 @@ impl State {
 /// listeners started beside it heard it, each way tried, and what it lets go.
 fn sent_to_every(state: &mut State, orders: &Mutex<Orders>, number: i64, sent: &Clock) -> Run<Value> {
     let Ok(mut orders) = orders.lock() else {
-        return unsupported("the orders of messages were lost");
+        return lost("the orders of messages were lost");
     };
     state.heard_or_not(number, &mut orders);
     drop(orders);
@@ -654,7 +657,7 @@ fn sent_to_every(state: &mut State, orders: &Mutex<Orders>, number: i64, sent: &
 
 /// Who runs, and the channels they share, held.
 fn lock_state(shared: &super::Shared) -> Run<MutexGuard<'_, State>> {
-    shared.sched.state.lock().map_or_else(|_| unsupported("the tasks were lost"), Ok)
+    shared.sched.state.lock().map_or_else(|_| lost("the tasks were lost"), Ok)
 }
 
 /// The number the channels know whoever runs now by: the innermost `parallel` round the thread
@@ -718,6 +721,7 @@ impl Interp {
     /// is there before a receive takes the next message, and a round can wait on one after it.
     /// The thread is given a copy of the names the call's rounds read and of what they run
     /// inside, and runs them from the call's `Work`.
+    /// Rests on: unpromised parallel-rounds-run-beside-each-other.
     pub(crate) fn hand_on_rounds(&mut self, channel: i64) -> Run<()> {
         for at in 0..self.handing.len() {
             let Some(handing) = self.handing.get(at) else { break };
@@ -733,9 +737,9 @@ impl Interp {
                 frame.vars.truncate(mark.1);
             }
             let scopes = {
-                let Ok(mut held) = self.shared.scopes.lock() else { return unsupported("a launch was lost") };
+                let Ok(mut held) = self.shared.scopes.lock() else { return lost("a launch was lost") };
                 let Some(Scope::Rounds(call)) = held.get_mut(scope) else {
-                    return unsupported("a `parallel` call was lost");
+                    return lost("a `parallel` call was lost");
                 };
                 // A channel made in the round running now is its own: no other round reaches it.
                 if channel >= call.first_channel {
@@ -914,14 +918,13 @@ impl Interp {
         }
         self.shared.sched.turn.notify_all();
         while state.running != me && !state.given_up {
-            state =
-                self.shared.sched.turn.wait(state).map_or_else(|_| unsupported("the tasks were lost"), Ok)?;
+            state = self.shared.sched.turn.wait(state).map_or_else(|_| lost("the tasks were lost"), Ok)?;
         }
         if state.given_up {
             drop(state);
             return self.given_up_why();
         }
-        let Some(actor) = state.actors.get_mut(me) else { return unsupported("a task was lost") };
+        let Some(actor) = state.actors.get_mut(me) else { return lost("a task was lost") };
         let timed_out = std::mem::take(&mut actor.timed_out);
         let scopes = std::mem::take(&mut actor.scopes);
         drop(state);
@@ -951,7 +954,7 @@ impl Interp {
             return Ok(());
         }
         let me = self.actor;
-        let Some(actor) = state.actors.get_mut(me) else { return unsupported("a task was lost") };
+        let Some(actor) = state.actors.get_mut(me) else { return lost("a task was lost") };
         tick(&mut actor.clock, me);
         let mine = actor.clock.clone();
         let kind = usize::from(matches!(outside, super::parallel::Outside::Disk));
@@ -1052,7 +1055,7 @@ impl Interp {
             }
             if !races.is_empty() {
                 let Ok(mut orders) = self.shared.sched.orders.lock() else {
-                    return unsupported("the orders of messages were lost");
+                    return lost("the orders of messages were lost");
                 };
                 for at in races {
                     orders.may_race(at);
@@ -1063,9 +1066,11 @@ impl Interp {
             Ok(()) => pending.map_or(Ok(()), Err),
             // A failure out of the task keeps the place it was made, which is where a stop names
             // it, as compiled code's does.
+            // Rests on: points-where-failure-started-fail.
             Err(Flow::Fail(error, at)) => Err(Flow::Fail(error, at)),
             // A crash becomes a failure made by no line of the program, so a stop names no place,
             // as compiled code's doesn't: the crash itself was said where it happened.
+            // Rests on: unpromised task-crash-stop-names-no-place.
             Err(Flow::Crash(..)) => {
                 let why = Value::Str(Text::from("the task crashed".to_owned()));
                 let nowhere = Span { start: Span::PRELUDE, end: Span::PRELUDE };
@@ -1096,7 +1101,7 @@ impl Interp {
         let launched = Launched::new();
         let mut task_scopes = Vec::new();
         {
-            let Ok(scopes) = self.shared.scopes.lock() else { return unsupported("a launch was lost") };
+            let Ok(scopes) = self.shared.scopes.lock() else { return lost("a launch was lost") };
             for scope in scopes.iter() {
                 match scope {
                     Scope::Launch(outer) => task_scopes.push(Scope::Launch(outer.clone())),
@@ -1144,7 +1149,7 @@ impl Interp {
                 tick(&mut actor.clock, maker);
                 actor.clock.clone()
             }
-            None => return unsupported("a task was lost"),
+            None => return lost("a task was lost"),
         };
         let number = state.next_number;
         state.next_number += 1;
@@ -1263,7 +1268,7 @@ impl Interp {
                 tick(&mut actor.clock, maker);
                 actor.clock.clone()
             }
-            None => return unsupported("a task was lost"),
+            None => return lost("a task was lost"),
         };
         let Some(chan) = state.channels.get(&number) else {
             return unsupported("a channel let go of");
@@ -1279,7 +1284,7 @@ impl Interp {
             chan.sent.iter().rposition(|sent| happened_before(&sent.clock, &started)).map_or(0, |at| at + 1);
         let at = if surely_before < sent {
             let Ok(mut orders) = self.shared.sched.orders.lock() else {
-                return unsupported("the orders of messages were lost");
+                return lost("the orders of messages were lost");
             };
             sent - orders.choose(sent - surely_before + 1)
         } else {
@@ -1312,7 +1317,7 @@ impl Interp {
         let (race, task_first) = match inbox_of {
             Some(task) => {
                 let Ok(mut orders) = self.shared.sched.orders.lock() else {
-                    return unsupported("the orders of messages were lost");
+                    return lost("the orders of messages were lost");
                 };
                 let (at, task_first) = orders.race_point();
                 drop(orders);
@@ -1335,7 +1340,7 @@ impl Interp {
                         actor.clock.slept = slept;
                         actor.clock.clone()
                     }
-                    None => return unsupported("a task was lost"),
+                    None => return lost("a task was lost"),
                 };
                 let Some(chan) = state.channels.get_mut(&number) else { return Ok(Value::Int(1)) };
                 chan.waiting_sends.retain(|sent| sent.sender != sender);
@@ -1398,8 +1403,7 @@ impl Interp {
         let me = self.actor;
         let mut state = lock_state(&self.shared)?;
         let receiver = who(&mut self.rounds_as, me, &mut state)?;
-        let mut orders =
-            self.shared.sched.orders.lock().map_or_else(|_| unsupported("the tasks were lost"), Ok)?;
+        let mut orders = self.shared.sched.orders.lock().map_or_else(|_| lost("the tasks were lost"), Ok)?;
         let now = state.actors.get(receiver).map(|actor| actor.clock.clone()).unwrap_or_default();
         // Another `parallel` round runs beside it, which could send first or not.
         let channel = state.listeners.get(&number).map_or(number, |listener| listener.channel);
@@ -1446,12 +1450,8 @@ impl Interp {
             {
                 let mut state = lock_state(&self.shared)?;
                 let receiver = who(&mut self.rounds_as, me, &mut state)?;
-                let mut orders = self
-                    .shared
-                    .sched
-                    .orders
-                    .lock()
-                    .map_or_else(|_| unsupported("the tasks were lost"), Ok)?;
+                let mut orders =
+                    self.shared.sched.orders.lock().map_or_else(|_| lost("the tasks were lost"), Ok)?;
                 // What's there is taken first: a cut wait ends only with nothing left to take.
                 if let Some(taken) = take_message(&mut state, receiver, number, &mut orders)? {
                     thread_took_in(&mut state, receiver, me);

@@ -5,7 +5,7 @@
 from std import crypto
 from std.crypto import Secret
 
-test "equal looks at every byte, and two of different lengths are never equal"():
+test "equal looks at every byte, and two of different lengths are never equal":
     assert crypto.equal("token", "token")
     for other in ["tokeN", "Token", "toke", "tokens", "", "token\x00"]:
         assert not crypto.equal("token", other)
@@ -14,14 +14,14 @@ test "equal looks at every byte, and two of different lengths are never equal"()
     # Text and its bytes are the same bytes.
     assert crypto.equal("héllo", "héllo".encode())
 
-test "secrets compare what they hold, the same way"():
+test "secrets compare what they hold, the same way":
     token = Secret.of("s3cret")
     assert token == Secret.of("s3cret")
     for other in ["s3creT", "s3cre", "s3crets", ""]:
         assert not (token == Secret.of(other))
     assert Secret.of(bytes([1, 2])) == Secret.of(bytes([1, 2]))
 
-test "HMAC takes a key of any length, hashing one longer than its block"():
+test "HMAC takes a key of any length, hashing one longer than its block":
     message = "the message"
     # SHA-256's block is 64 bytes: a longer key is used as its hash, so the two sign alike.
     long = "k" * 65
@@ -42,7 +42,7 @@ test "HMAC takes a key of any length, hashing one longer than its block"():
         == "60e431591ee0b67f0d8a26aacbf5b77f8e0bc6213728c5140546040f0ee37f54"
     )
 
-test "a hash is the same however its input is cut"():
+test "a hash is the same however its input is cut":
     whole = "the quick brown fox, ünïcödé, and \x00 a NUL " * 50
     assert crypto.blake3([whole]) == crypto.blake3(whole)
     assert crypto.sha256(["", whole, ""]) == crypto.sha256(whole)
@@ -54,7 +54,7 @@ test "a hash is the same however its input is cut"():
     assert crypto.sha256(list[str]()) == crypto.sha256("")
     assert crypto.sha256("") == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
 
-test "a derived key is 64 hex digits, and keys BLAKE3 in either case"():
+test "a derived key is 64 hex digits, and keys BLAKE3 in either case":
     key = crypto.derive_key("den 2026-11 sessions", "the secret")
     assert len(key) == 64
     assert crypto.keyed_blake3(key, "message") == crypto.keyed_blake3(key.upper(), "message")

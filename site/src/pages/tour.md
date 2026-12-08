@@ -124,7 +124,7 @@ def factorial(n: int) -> int:
 
 - `return` can leave early too. A function with no `->` returns nothing. If you leave a return type out, the error's fix writes in the one the compiler inferred.
 - The rest is Python's: `if`, `elif` and `else`, `while`, `for` over anything that iterates, `break` and `continue`.
-- Short functions are passed with an arrow: `enemies.sort(key=enemy => enemy.health)`. An arrow is one expression, and anything longer is a nested `def`.
+- Short functions are passed with an arrow: `enemies.sort(key=(enemy) => enemy.health)`. An arrow is one expression, and anything longer is a nested `def`.
 - A function used as a value can't change a name around it, so a nested function that needs to change something takes a `ref` parameter. What it can change is a `shared` value it holds, inside [`lock`](#shared-and-lock): that's how a server's handler keeps a store every request reaches.
 
 <!-- runs as:
@@ -634,7 +634,7 @@ def main(stdout: Stdout):
     by_name = {enemy.name: enemy for enemy in alive}
     # just a loop
     total = sum(enemy.health for enemy in enemies)
-    strongest = max(enemies, key=enemy => enemy.health)
+    strongest = max(enemies, key=(enemy) => enemy.health)
     stdout.print(by_name, total, strongest)
 ```
 
@@ -944,7 +944,7 @@ def main(stdout: Stdout):
 
 - A parameter typed `Inbox[T]` makes `launch` create the channel: the task gets the receiving end and you get the sending end. The enum is the protocol, so you can only send real cases and the task must handle each one.
 - The `?` on the `with launch` line covers the task: its own failures, and `Crashed` if it crashes, come out where the block ends. A crash ends only its own task, and closes its inbox, so a send to it fails with `Closed`. The block goes on receiving from its other tasks until none is still at work, and then its waits end as a closed channel's do, so the crash comes out at the block's end. A task that's computing, or waiting on something outside the program, keeps them open, for at most its `stop_after` if it has one.
-- Channels are always bounded, and `send` waits when one is full. `send_within(message, d)` and `receive_within(d)` wait at most `d`, then fail with `Timeout`. A channel of your own is `with channel[Job](size=64) as jobs:`, from `std.concurrent`, a plain function as Python's `open()` is. `to=.Every` gives every listener every message.
+- Channels are always bounded, and `send` waits when one is full. `send_within(message, d)` and `receive_within(d)` wait at most `d`, then fail with `TimedOut`. A channel of your own is `with channel[Job](size=64) as jobs:`, from `std.concurrent`, a plain function as Python's `open()` is. `to=.Every` gives every listener every message.
 - `receive()` gives the next message, or `None` once the channel is closed and empty, and a `for` over a channel ends there. A channel closes when its `with` block ends, and a task's inbox when the task ends or its `with launch` block does. `close()` on a channel or a `Sender` closes it sooner, as a producer that's done does, and the loops reading it end once they've taken what's left. Several tasks go in one `with`, as `with launch(...)? as left, launch(...)? as right:`, each with its own inbox.
 - A pool, like a database's connections, has each connection lent to one block at a time by its keeper task, so nothing can leak or be used twice. `postgres.connect` lends one, and `std.concurrent` has `pool[T]` for your own.
 

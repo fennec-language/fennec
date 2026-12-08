@@ -1,6 +1,6 @@
 # A task reading a socket, with no `stop_after`, is still at work for as long as it reads, so a
 # timed receive after a crash times out. Written to, it ends, and the block says `Crashed`.
-from std.concurrent import Closed, Crashed, Timeout, channel
+from std.concurrent import Closed, Crashed, TimedOut, channel
 from std.net import NetError
 
 def crasher():
@@ -17,7 +17,7 @@ def waited(net: Net, stdout: Stdout) fails Closed | Crashed | NetError:
         port = server.port
         with launch(() => crasher())? as broken, launch(() => reads(net, port)?)? as reader:
             with server.accept()? as conn:
-                heard = results.receive_within(300ms) except Timeout():
+                heard = results.receive_within(300ms) except TimedOut():
                     stdout.print("timed out")
                     conn.write("done\n")?
                     return

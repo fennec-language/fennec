@@ -387,7 +387,7 @@ being-subject-match-is-doesnt | none yet
 fail-new-error-inside-block | none yet
 arms-name-every-case-neednt | none yet
 name-after-except-lowercase | none yet
-except-timeout-reads-as-python | none yet
+except-timedout-reads-as-python | none yet
 second-except-line-under-first | none yet
 several-cases-case-arms-directly | none yet
 arms-cover-every-case | none yet
@@ -525,6 +525,7 @@ fennec-fix-never-adds-return | none yet
 len-builtin-like-sum-sorted | none yet
 len-x-calls-type-def | none yet
 x-len-x-abs-value | none yet
+function-on-type-called-its-brackets | refused | docs/claims/function-on-type-without-brackets-refused.fen docs/claims/function-on-type-with-brackets.fen
 value-shown-name-type-written | none yet
 abs-builtin-same-way-abs | none yet
 not-built-yet-abs-x | not built

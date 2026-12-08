@@ -295,3 +295,15 @@ fn an_arrow_function_alone_in_a_tuple_stays_one() {
     check("def f():\n    x = ((n)=>n, 2)\n", "def f():\n    x = ((n) => n, 2)\n");
     check("def f():\n    g((n) => n)\n", "def f():\n    g((n) => n)\n");
 }
+
+/// Each pair the language writes two ways that read the same is written one way (2026-12-07): a
+/// test block's name with no empty brackets after it, and an arrow's one parameter in
+/// brackets.
+#[test]
+fn each_pair_of_forms_is_written_one_way() {
+    check("test \"adds\"():\n    assert 1 + 1 == 2\n", "test \"adds\":\n    assert 1 + 1 == 2\n");
+    check("test \"reads\"(fs: Fs):\n    pass\n", "test \"reads\"(fs: Fs):\n    pass\n");
+    check("def f():\n    g(x => x + 1)\n", "def f():\n    g((x) => x + 1)\n");
+    check("def f():\n    g(x=>x)\n", "def f():\n    g((x) => x)\n");
+    check("def f():\n    h((a, b) => a)\n", "def f():\n    h((a, b) => a)\n");
+}

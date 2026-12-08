@@ -6,7 +6,7 @@ use fennec_syntax::{Expr, Span};
 use super::builtins::{invalid, not_a_number};
 use super::calls::{ArgVal, Receiver};
 use super::expr::{dict_insert, set_insert, sized};
-use super::{Interp, MOST_ITEMS, Run, as_int, crash, past_budget, position, unsupported};
+use super::{Interp, MOST_ITEMS, Run, as_int, crash, lost, past_budget, position, unsupported};
 use crate::value::{Cap, Held, Instance, Text, Value};
 
 impl Interp {
@@ -89,6 +89,7 @@ impl Interp {
             Value::Cap(Cap::Fs(reach)) => self.fs_method(&reach, name, &args, &named, span),
             // A generator's text joined: each is asked for in turn, and a failure passes up from
             // there, as compiled code's loop does.
+            // Rests on: unpromised joining-generator-text-passes-failure-up.
             Value::Str(text)
                 if name == "join" && args.first().is_some_and(|over| !matches!(over, Value::List(_))) =>
             {
@@ -271,6 +272,7 @@ impl Interp {
         let ty = instance.ty.as_str();
         // `std.env`'s `Env`, run from its own source: its `get` is written in Rust. It reads the
         // variables the oracle was started with, as the compiled program reads its own.
+        // Rests on: harness.
         if ty == "Env" && self.program.from_std.get("std.env.Env").is_some_and(|found| found == "Env") {
             return Some(match (name, args) {
                 ("get", [Value::Str(variable)]) if named.is_empty() => {
@@ -376,6 +378,7 @@ impl Interp {
             },
             // Bytes and seeds that differ every run, as the compiled program's do, so its output
             // can't depend on them. A count below 0 stops the program, as the runtime's does.
+            // Rests on: unpromised entropy-differs-every-run.
             (Cap::Entropy, "bytes") => match args {
                 [Value::Int(count)] => match usize::try_from(*count) {
                     Ok(count) => {
@@ -1253,10 +1256,11 @@ impl Interp {
 
 /// Standard input, as the compiled program reads it (`crates/rt/src/inputs.rs`): what the run
 /// was given, read from where the last read stopped.
+/// Rests on: harness.
 impl Interp {
     /// What's left of standard input, taken off it.
     fn stdin_taken(&self, most: usize) -> Run<Vec<u8>> {
-        let Ok(mut held) = self.shared.stdin.lock() else { return unsupported("standard input was lost") };
+        let Ok(mut held) = self.shared.stdin.lock() else { return lost("standard input was lost") };
         let (bytes, at) = &mut *held;
         let rest = bytes.get(*at..).unwrap_or_default();
         let taken = rest.get(..most.min(rest.len())).unwrap_or_default().to_vec();

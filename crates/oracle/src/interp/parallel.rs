@@ -17,6 +17,7 @@
 //! tree where compiled code lifts it into ranges, and in order, as a plain `sum` does, where it
 //! doesn't, so a float `sum` gives the same bits and an int `sum` overflows where compiled code's
 //! does.
+//! Rests on: unpromised parallel-results-in-order-first-failure-first.
 
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
@@ -25,7 +26,7 @@ use fennec_check::Type;
 use fennec_syntax::{Expr, ExprKind, Span, Stmt, visit};
 
 use super::calls::ArgVal;
-use super::{Flow, Interp, Place, Run, Step, as_int, crash, unsupported};
+use super::{Flow, Interp, Place, Run, Step, as_int, crash, lost, unsupported};
 use crate::value::{Held, Value};
 
 /// What runs beside something else now: a `parallel` call's rounds, or a `with launch`'s block
@@ -79,6 +80,7 @@ pub(crate) struct Call {
     round: usize,
     /// Whether the round running now may not run at all in the compiled program: one after a
     /// round that failed or broke out, which another thread may have started anyway.
+    /// Rests on: unpromised parallel-rounds-after-a-stop-may-not-run.
     maybe: bool,
     /// Whether its rounds run alongside whoever reads what they make, as a stream's do.
     streamed: bool,
@@ -213,6 +215,7 @@ fn tree_sum(parts: &[Value], (from, to): (usize, usize), span: Span) -> Result<V
 }
 
 /// Two parts of a sum added, as compiled code adds them: ints checked, floats as they are.
+/// Rests on: every-check-stays-unless-compiler.
 fn added(left: Value, right: &Value, span: Span) -> Run<Value> {
     match (left, right) {
         (Value::Int(a), Value::Int(b)) => match a.checked_add(*b) {
@@ -303,7 +306,7 @@ impl Interp {
     /// isn't promised. A launched task's is held in order beside its block by `actors.rs`.
     pub(crate) fn reach_out(&self, outside: Outside) -> Run<()> {
         let Ok(scopes) = self.shared.scopes.lock() else {
-            return unsupported("a `parallel` call was lost");
+            return lost("a `parallel` call was lost");
         };
         if scopes.iter().any(|scope| matches!(scope, Scope::Rounds(_))) {
             return unsupported(format!(
@@ -319,7 +322,7 @@ impl Interp {
     /// round can be sent. What a wait of no time finds there hangs on time.
     pub(crate) fn beside_other_rounds(&self) -> Run<bool> {
         let Ok(scopes) = self.shared.scopes.lock() else {
-            return unsupported("a `parallel` call was lost");
+            return lost("a `parallel` call was lost");
         };
         Ok(scopes.iter().any(|scope| matches!(scope, Scope::Rounds(call) if call.count > 1)))
     }
@@ -329,9 +332,10 @@ impl Interp {
     /// all in a round that may not run, or in a stream's item, which runs alongside its reader; a
     /// receive while rounds after it haven't run here, whose messages could be the next; and a
     /// close, which other rounds' sends could come before or after.
+    /// Rests on: unpromised parallel-rounds-run-beside-each-other.
     pub(crate) fn channel_in_rounds(&self, channel: i64, used: ChannelUse) -> Run<()> {
         let Ok(scopes) = self.shared.scopes.lock() else {
-            return unsupported("a `parallel` call was lost");
+            return lost("a `parallel` call was lost");
         };
         for scope in scopes.iter() {
             let Scope::Rounds(call) = scope else { continue };
@@ -366,7 +370,7 @@ impl Interp {
         // One sent on a channel isn't the round's own that made it: another may have taken it.
         let sent = self.shared.sent_cells.lock().is_ok_and(|sent| sent.contains(&cell));
         let Ok(mut scopes) = self.shared.scopes.lock() else {
-            return unsupported("a `parallel` call was lost");
+            return lost("a `parallel` call was lost");
         };
         for scope in scopes.iter_mut() {
             let rounds = match scope {
@@ -396,7 +400,7 @@ impl Interp {
             }
             let round = rounds.round;
             let Ok(mut locked) = rounds.locked.lock() else {
-                return unsupported("a `parallel` call was lost");
+                return lost("a `parallel` call was lost");
             };
             let clashes =
                 locked.iter().any(|&(held, by, wrote)| held == cell && by != round && (wrote || writes));
@@ -427,7 +431,7 @@ impl Interp {
 
     pub(crate) fn push_scope(&self, scope: Scope) -> Run<()> {
         let Ok(mut scopes) = self.shared.scopes.lock() else {
-            return unsupported("a `parallel` call was lost");
+            return lost("a `parallel` call was lost");
         };
         scopes.push(scope);
         Ok(())
@@ -443,10 +447,10 @@ impl Interp {
         let started = self.shared.rounds_started.fetch_add(1, Ordering::SeqCst) + 1;
         let first_channel = self.channels_made()?;
         let Ok(mut scopes) = self.shared.scopes.lock() else {
-            return unsupported("a `parallel` call was lost");
+            return lost("a `parallel` call was lost");
         };
         let Some(Scope::Rounds(call)) = scopes.last_mut() else {
-            return unsupported("a `parallel` call was lost");
+            return lost("a `parallel` call was lost");
         };
         call.round = round;
         call.maybe = maybe;
@@ -463,6 +467,7 @@ impl Interp {
     /// rest run as rounds that may not run: their failures are passed over, since the first
     /// round's is the one passed up, and refused after a `break`, which would pass up a failure
     /// or not.
+    /// Rests on: unpromised parallel-rounds-run-beside-each-other.
     fn rounds(&mut self, count: usize, work: Option<Arc<Work>>, each: &mut Each<'_>) -> Run<Ran> {
         let scope = self.shared.scopes.lock().map_or(0, |scopes| scopes.len());
         self.push_call(false, count)?;
@@ -533,6 +538,7 @@ impl Interp {
         if let Some(handed) = self.handing.last_mut().and_then(|handing| handing.handed.take()) {
             // The round that handed the rest on stopped the call, but the rounds after it ran
             // beside it, where in the compiled program they may not have run at all.
+            // Rests on: unpromised parallel-rounds-after-a-stop-may-not-run.
             if stop.is_some() {
                 self.give_up();
                 return unsupported(
@@ -745,6 +751,7 @@ impl Interp {
     /// runtime's fixed tree (`tree_sum`), and the start is added to what that comes to. Any other
     /// runs in order, as a plain `sum` adds, up to the round that stopped the call, whose failure
     /// is passed up unless an add before it overflowed first.
+    /// Rests on: unpromised parallel-sum-tree-or-order.
     pub(crate) fn parallel_sum(
         &mut self,
         generator: &'static Expr,

@@ -198,6 +198,7 @@ fn named_constructors_and_methods_exist() {
     assert_eq!(
         with_types(program),
         [
+            "`Enemy.zero` is a function: call it, as `Enemy.zero()` @ Enemy.zero",
             "`Enemy` has no method `explode` @ a.explode()",
             "`heal` needs a `Enemy` to call it on @ Enemy.heal(1)",
             "`Enemy` has nothing called `at` @ Enemy.at",
@@ -205,6 +206,20 @@ fn named_constructors_and_methods_exist() {
             "`heal` takes 1 argument(s) @ 2",
         ]
     );
+}
+
+/// A function on a type is called with its brackets, even one that takes nothing, so a name
+/// written after a type without them is a case or a field. The fix writes the brackets.
+#[test]
+fn a_function_on_a_type_that_takes_nothing_is_called_with_its_brackets() {
+    let source = "struct Vec3:\n    x = 0.0\n\n    def zero() -> Vec3:\n        return Vec3()\n\n\
+                  def main(stdout: Stdout):\n    origin = Vec3.zero\n    stdout.print(origin.x, Vec3.zero().x)\n";
+    assert_eq!(problems(source), ["`Vec3.zero` is a function: call it, as `Vec3.zero()` @ Vec3.zero"]);
+    let module = fennec_syntax::parse(source).unwrap();
+    let diagnostics = fennec_check::check(&module).err().unwrap_or_default();
+    let fixed = fennec_syntax::apply_fixes(source, 0, &diagnostics).unwrap();
+    assert!(fixed.contains("    origin = Vec3.zero()\n"), "{fixed}");
+    assert!(problems(&fixed).is_empty(), "{fixed}");
 }
 
 #[test]

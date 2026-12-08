@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 
 use fennec_syntax::{Expr, ExprKind, FnDef, Span};
 
-use super::{Binding, Flow, Interp, Run, Shared, crash, unsupported};
+use super::{Binding, Flow, Interp, Run, Shared, crash, lost, unsupported};
 use crate::value::{Cap, Held, Stream, Text, Value};
 
 /// The most generators that may be running at once.
@@ -29,6 +29,7 @@ pub(crate) enum Source {
     /// Another stream, read on from where it is, by `enumerate` or `zip`, which start it when
     /// they're first asked for an item, as compiled code's do: at the call, the place held here
     /// until then.
+    /// Rests on: unpromised zip-and-enumerate-start-at-call.
     Of(Stream, Option<Span>),
     /// The lines of a file a `with` lent, read one at a time as they're asked for.
     Lines(FileLines),
@@ -68,15 +69,18 @@ pub(crate) struct GenLink {
     made: u64,
     /// Whether it's a generator function's that can fail. Such a generator stays in the function
     /// that made it, so its last owner lets go of it where compiled code frees it.
+    /// Rests on: unpromised generator-let-go-runs-cleanups-where-freed.
     can_fail: bool,
     /// Where its generator function is written, which a stop for its cleanup failing names, as
     /// compiled code's does.
+    /// Rests on: unpromised generator-cleanup-failure-stops-naming-its-function.
     written_at: Span,
 }
 
 thread_local! {
     /// Whether what's let go of now is let go of where compiled code frees it: a function's names
     /// as it ends, or a name's value as it's given another.
+    /// Rests on: unpromised generator-let-go-runs-cleanups-where-freed.
     static LETTING_GO: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// What came of the generators let go of then, for the interpreter to act on.
     static LET_GO: std::cell::RefCell<Option<LetGo>> = const { std::cell::RefCell::new(None) };
@@ -100,6 +104,7 @@ fn failed_on(side: usize, flow: Flow) -> Flow {
 pub(crate) enum LetGo {
     /// Its cleanup failed with this, which stops the program, as compiled code's free does, naming
     /// where the generator function is written.
+    /// Rests on: unpromised generator-cleanup-failure-stops-naming-its-function.
     Failed(Value, Span),
     /// Something the oracle doesn't model came of it, or a budget gone past.
     Refused(super::Refusal),
@@ -110,6 +115,7 @@ pub(crate) enum LetGo {
 /// Runs `let_go`, which lets go of a function's names or a name's value, as compiled code frees
 /// them: a generator that can fail let go of partway leaves at its `yield`, running the cleanup
 /// of each `with` it's in, then and there. What came of it, if one did.
+/// Rests on: unpromised generator-let-go-runs-cleanups-where-freed.
 pub(crate) fn letting_go(let_go: impl FnOnce()) -> Option<LetGo> {
     let before = LETTING_GO.with(|flag| flag.replace(true));
     let_go();
@@ -135,6 +141,7 @@ impl Drop for GenLink {
     /// Letting go of a generator lets its thread go: it wakes, finds nobody asking, and ends,
     /// running nothing more of the program. One that can fail, let go of partway where compiled
     /// code frees it, leaves at its `yield` instead, running each `with`'s cleanup.
+    /// Rests on: unpromised generator-let-go-runs-cleanups-where-freed.
     fn drop(&mut self) {
         if self.can_fail && self.started && !self.done && LETTING_GO.with(std::cell::Cell::get) {
             self.leave_for_good();
@@ -149,6 +156,7 @@ impl Drop for GenLink {
 impl GenLink {
     /// Lets it go for good as compiled code's free does, keeping what came of it. Two let go of at
     /// once run their cleanups in an order compiled code doesn't promise, so that's refused.
+    /// Rests on: unpromised generator-let-go-runs-cleanups-where-freed.
     fn leave_for_good(&mut self) {
         let came = match self.let_go() {
             None => LetGo::Ended,
@@ -288,12 +296,12 @@ impl Source {
                 if let Some(at) = start.take() {
                     stream.start(at)?;
                 }
-                let Ok(mut source) = stream.source.lock() else { return unsupported("a generator was lost") };
+                let Ok(mut source) = stream.source.lock() else { return lost("a generator was lost") };
                 source.next(shared)
             }
             Source::Lines(lines) => {
                 read_in_round(shared, lines.made)?;
-                let Ok(mut disk) = lines.disk.lock() else { return unsupported("the file system was lost") };
+                let Ok(mut disk) = lines.disk.lock() else { return lost("the file system was lost") };
                 let read = disk.read_line(lines.handle);
                 drop(disk);
                 super::files::done(read, lines.span).map(|line| line.map(|text| Value::Str(text.into())))
@@ -305,6 +313,7 @@ impl Source {
 impl Stream {
     /// Starts going over it at `at`, which a generator allows once: a second start stops the
     /// program, in compiled code's words.
+    /// Rests on: unpromised runtime-stop-words.
     pub(crate) fn start(&self, at: Span) -> Run<()> {
         if self.used.swap(true, std::sync::atomic::Ordering::Relaxed) {
             return crash("this generator has already been used", at);
@@ -364,7 +373,7 @@ impl Interp {
         match items {
             Items::List(items) => Ok(items.next()),
             Items::Stream(stream) => {
-                let Ok(mut source) = stream.source.lock() else { return unsupported("a generator was lost") };
+                let Ok(mut source) = stream.source.lock() else { return lost("a generator was lost") };
                 source.next(&self.shared)
             }
             Items::Channel(number) => {

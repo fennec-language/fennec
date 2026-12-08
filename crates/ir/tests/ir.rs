@@ -2099,7 +2099,7 @@ fn what_std_writes_in_fennec_is_lowered_with_its_types() {
     let source = "from std.math import Vec3
 
 struct Body:
-    position = Vec3.zero
+    position = Vec3.zero()
 
 def f() -> f32:
     return (Body().position + Vec3(x=3.0)).length()

@@ -461,6 +461,14 @@ roll = rng.randint(1, 6)
 Neighbors of one type passed by position are a hint, `same-typed-arguments`, which never fails a build. The exemptions by name are gone: for the first argument, for parameters named `a`, `b`, `c` and `d`, and the unwritten one for a method two types have with different parameters, which let an unrelated type change whether a call compiled. A bare `True` or `False` is refused there too, and its fix writes the name when every such method takes the same one.
 *Why:* A bare `True` or `False` never says what it's for, and a reader can tell from the call alone that the rule applies. The neighbors half was decided three times (2026-11-29, #2796; 2026-12-01; 2026-12-03, #2963), each time with a carve-out after newcomers tripped on it, until whether a call compiled turned on the names in the `def` and at the call, and std named parameters `a` and `b` to get the exemption. A swap of two arguments of one type is still worth knowing about, so it's a hint.
 
+**A function on a type is called with its brackets, even one that takes nothing (2026-12-07).** From the 2026-12-07 health check.
+```fennec
+velocity = Vec3.zero()
+light = Light.Green
+```
+`Vec3.zero` without them is a compile error whose fix writes `Vec3.zero()`.
+*Why:* A program could write the same call two ways, and only the checker knew which `Type.name` was a call and which was a case. A name after a type without brackets is now always a case, and the compiler has one way to call a type's function.
+
 **A function that can fail says so with `fails Name`, and every exit is visible.**
 ```fennec
 error LoadError:

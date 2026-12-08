@@ -3891,7 +3891,7 @@ impl Emit<'_, '_, '_> {
                 let wrapper = first.ok_or("no argument")?;
                 self.copy(dest.ok_or("no result")?, wrapper)
             }
-            buffer if buffer.starts_with("Buffer.") => self.buffer_builtin(dest, name, args, span),
+            "list.reserve" | "list.capacity" => self.list_room(dest, name, args),
             "str.len" | "str" | "repr" | "str.code" | "str.join" | "str.contains" | "str.upper"
             | "str.lower" | "str.replace" | "str.find" | "str.split" | "str.split_at" | "str.strip"
             | "str.lstrip" | "str.rstrip" => self.text_builtin(dest, name, args, span),

@@ -3225,23 +3225,6 @@ fn file_chunks_and_lines_fail_rather_than_end_early() -> std::io::Result<()> {
     Ok(())
 }
 
-/// A `Buffer` popped empty, or inserted into past its end, fails with a buffer's own message,
-/// not as a list does.
-#[test]
-fn an_empty_buffer_fails_to_pop_as_pinned() -> std::io::Result<()> {
-    if !ready() {
-        return Ok(());
-    }
-    same_as_pinned(
-        "empty_buffer",
-        "def main(stdout: Stdout):\n    mut kept = Buffer[str]()\n    kept.push(\"fox\")\n    stdout.print(kept.pop())\n    stdout.print(kept.pop())\n",
-    )?;
-    same_as_pinned(
-        "buffer_insert",
-        "def main(stdout: Stdout):\n    mut kept = Buffer[str]()\n    kept.insert(0, \"fox\")\n    kept.insert(1, \"kit\")\n    stdout.print(kept[0], kept[1])\n    kept.insert(5, \"den\")\n    stdout.print(kept[0])\n",
-    )
-}
-
 /// A field grown by a call that fails keeps what it had: the call runs before the field is read,
 /// so a failure out of it leaves the field as the last `+=` that finished left it, and what the
 /// calls print comes out in order.

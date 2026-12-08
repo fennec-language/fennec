@@ -1,0 +1,20 @@
+## A list's room: `capacity()` is always at least how many items it holds, and `reserve(n)` makes
+## room for `n` more, so adding them after it never grows it. How much room it has beyond that is
+## the runtime's to tune, so a program asks only what's promised.
+
+def main(stdout: Stdout):
+    mut squares: list[int] = []
+    squares.reserve(2)
+    stdout.print(len(squares), squares.capacity() >= 2)
+    for i in range(5):
+        squares.append(i * i)
+    # Adding past its room grows it.
+    stdout.print(len(squares), squares.capacity() >= len(squares), squares[4])
+    squares.reserve(20)
+    stdout.print(squares.capacity() >= len(squares) + 20)
+    _ = squares.pop()
+    stdout.print(len(squares), squares.capacity() >= len(squares))
+    mut names = ["fox"]
+    names.reserve(1)
+    names.append("fennec")
+    stdout.print(names, names.capacity() >= len(names))

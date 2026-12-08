@@ -474,6 +474,6 @@ impl FnCx<'_> {
 fn holds_items(ty: &Type) -> bool {
     matches!(
         ty,
-        Type::List(_) | Type::Buffer(_) | Type::Array(..) | Type::Set(_) | Type::Dict(..) | Type::Generic(..)
+        Type::List(_) | Type::Array(..) | Type::Set(_) | Type::Dict(..) | Type::Generic(..)
     )
 }

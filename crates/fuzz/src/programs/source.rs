@@ -79,11 +79,12 @@ def appended_all(ref items: list[int], more: list[int]):
     for item in more:
         items.append(item)
 
-def buffer_of(made: Buffer[int], items: list[int]) -> Buffer[int]:
-    mut buffer = made
+def with_room(room: int, items: list[int]) -> list[int]:
+    mut made: list[int] = []
+    made.reserve(room)
     for item in items:
-        buffer.push(item)
-    return buffer
+        made.append(item)
+    return made
 
 def counted(limit: int) -> Iterator[int]:
     for at in range(limit):
@@ -3626,7 +3627,7 @@ impl Writer {
             }
             Stmt::Buffered(name, op) => {
                 let line = match op {
-                    BufOp::Push(value) => format!("{name}.push({})", self.expr(value, false)),
+                    BufOp::Push(value) => format!("{name}.append({})", self.expr(value, false)),
                     BufOp::Pop => format!("_ = {name}.pop()"),
                     BufOp::Set(at, value) => {
                         let (at, value) = (self.expr(at, false), self.expr(value, false));
@@ -3636,8 +3637,8 @@ impl Writer {
                         let (at, value) = (self.expr(at, false), self.expr(value, false));
                         format!("{name}.insert({at}, {value})")
                     }
-                    BufOp::Remove(at) => format!("_ = {name}.remove({})", self.expr(at, false)),
-                    BufOp::Truncate(count) => format!("{name}.truncate({})", self.expr(count, false)),
+                    BufOp::Remove(at) => format!("_ = {name}.pop({})", self.expr(at, false)),
+                    BufOp::Reserve(more) => format!("{name}.reserve({})", self.expr(more, false)),
                     BufOp::Extend(other) => format!("{name}.extend({other})"),
                 };
                 self.line(indent, &line);
@@ -4193,15 +4194,10 @@ impl Writer {
             }
             Expr::CountOf(counts, key) => format!("({}.get(\"{key}\") else 0)", self.expr(counts, false)),
             Expr::Has(counts, key) => format!("(\"{key}\" in {})", self.expr(counts, false)),
-            Expr::Buffer(capacity, items) => {
-                let made = capacity
-                    .map_or_else(|| "Buffer[int]()".to_owned(), |n| format!("Buffer[int](capacity={n})"));
-                if items.is_empty() {
-                    return made;
-                }
-                // Filled through a function, since a buffer has no literal.
+            Expr::Buffer(room, items) => {
+                // Filled through a function, so its room is reserved before its items go in.
                 let items: Vec<String> = items.iter().map(|item| self.expr(item, false)).collect();
-                format!("buffer_of({made}, [{}])", items.join(", "))
+                format!("with_room({}, [{}])", room.unwrap_or(0), items.join(", "))
             }
             Expr::BufItems(buffer) => {
                 self.made += 1;

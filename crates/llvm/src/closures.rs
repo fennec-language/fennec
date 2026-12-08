@@ -139,7 +139,6 @@ pub(crate) fn has_one(ty: &Type) -> bool {
 fn inside(ty: &Type) -> Vec<&Type> {
     match ty {
         Type::List(inner)
-        | Type::Buffer(inner)
         | Type::Array(inner, _)
         | Type::Set(inner)
         | Type::Iterator(inner, None)

@@ -59,7 +59,7 @@ pub(crate) enum Value {
     Shared(Arc<Cell>),
     /// An end of the channel a `with launch` makes for its task.
     Channel(Channel),
-    /// A `Buffer`'s room, as `capacity()` gives it: only that it's at least this much is
+    /// A list's room, as `capacity()` gives it: only that it's at least this much is
     /// promised, as `docs/language.md` says, so it answers only the comparisons that settles, and
     /// anything else done with it is refused.
     Room(i64),
@@ -184,7 +184,7 @@ impl Value {
             Value::Id(_) => "Id",
             Value::Shared(_) => "shared value",
             Value::Channel(_) => "channel",
-            Value::Room(_) => "buffer's room",
+            Value::Room(_) => "list's room",
             Value::Unknown(_) => "value the oracle can't know",
         }
     }

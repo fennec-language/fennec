@@ -51,7 +51,7 @@ pub(crate) fn canon_in(layouts: Option<&Layouts>, ty: &Type) -> Type {
 fn always_a_block(ty: &Type) -> bool {
     matches!(
         canon(ty),
-        Type::Str | Type::List(_) | Type::Dict(..) | Type::Set(_) | Type::Bytes | Type::Buffer(_)
+        Type::Str | Type::List(_) | Type::Dict(..) | Type::Set(_) | Type::Bytes
     )
 }
 

@@ -98,7 +98,6 @@ pub(super) fn owner_name(ty: &Type) -> Option<&str> {
     match ty {
         Type::List(_) => Some("list"),
         Type::Array(..) => Some("array"),
-        Type::Buffer(_) => Some("Buffer"),
         Type::Set(_) => Some("set"),
         Type::Dict(..) => Some("dict"),
         Type::Tuple(_) => Some("tuple"),
@@ -409,10 +408,6 @@ impl Lowering<'_> {
         let mut write_backs = Vec::new();
         let dest;
         if let Some((mut name, object, changes)) = self.builtin(callee) {
-            // `Buffer[T]()` makes one, which has a name of its own: `Buffer.capacity` is a method.
-            if name == "Buffer" && object.is_none() {
-                "Buffer.new".clone_into(&mut name);
-            }
             let mut values = self.builtin_args((&mut name, object, changes), args, &mut write_backs, span)?;
             if let Some(size) = self.array_len(&name, &values) {
                 dest = keep.map(|ty| self.temporary(ty));

@@ -327,7 +327,7 @@ def generic_names(generics: list[Generic]) -> list[str]:
 ## Diagnostics in source order, then by message, with exact repeats dropped.
 def sorted_diagnostics(diagnostics: list[Diagnostic]) -> list[Diagnostic]:
     mut unique = []
-    for diagnostic in sorted(diagnostics, key=d => (d.span.start, d.message)):
+    for diagnostic in sorted(diagnostics, key=(d) => (d.span.start, d.message)):
         if len(unique) == 0 or unique[-1] != diagnostic:
             unique.append(diagnostic)
     return unique

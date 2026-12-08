@@ -14,7 +14,7 @@
 - Passed to a function as an `Iterator[T]`, given back, or kept in a field.
 - Used inside a nested function, an arrow function, a generator kept for later that reads it by name, or a `parallel` body.
 - Held in a list, a tuple, a union or a generic struct that's used in any of those, or that `parallel` goes over.
-- Given to an arrow function's own parameter, as `sorted(held, key=gen => sum(gen))` would be.
+- Given to an arrow function's own parameter, as `sorted(held, key=(gen) => sum(gen))` would be.
 - `except` on a generator function's call: making a generator runs none of its body, so the `except` would never run. On an arrow function's call it would leave the failure its `?` counted with nowhere to go.
 - A function giving back a generator that can fail, or giving back such a function, given where what's called works out what that function gives back, as `make: () -> T` or a `Maker[T]` holding one, with `?` or `except`. Code there can't tell a `T` is a generator, so it may handle the failure that function's `?` counted, or keep the generator where nothing counts it. A rule giving back a plain value, as `(int) -> bool`, is fine. This is looked at once the function's types are worked out, as are an arrow function's own parameter given one before its type is known and a name read from around that turns out to hold one.
 

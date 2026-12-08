@@ -8,7 +8,7 @@ from std.url import Url
 def search_link(site: str, words: str) -> str:
     return str(Url(scheme="https", host=site, path="/search", query={"q": words}))
 
-test "a URL comes apart into its parts"():
+test "a URL comes apart into its parts":
     found = url.parse("HTTPS://fox@Example.COM:8443/den%20map/a?q=red+fox&n=1#top")?
     assert found.scheme == "https" and found.user == "fox"
     assert found.host == "example.com" and found.port == 8443
@@ -17,19 +17,19 @@ test "a URL comes apart into its parts"():
     assert found.fragment == "top"
     assert str(found) == "https://fox@example.com:8443/den%20map/a?q=red+fox&n=1#top"
 
-test "an IPv6 host keeps its case and gets its brackets back"():
+test "an IPv6 host keeps its case and gets its brackets back":
     found = url.parse("http://[::1]:8080/")?
     assert found.host == "::1" and found.port == 8080
     assert found.address() == "[::1]:8080"
     assert str(found) == "http://[::1]:8080/"
 
-test "a relative URL has no scheme or host"():
+test "a relative URL has no scheme or host":
     found = url.parse("/search?q=fox")?
     assert found.scheme == "" and found.host == "" and found.path == "/search"
     assert str(found) == "/search?q=fox"
     assert url.parse("mailto:fox@example.com")?.path == "fox@example.com"
 
-test "what can't be a URL says why"():
+test "what can't be a URL says why":
     for text, why in [
         ("https://example.com:99999/", "its port `99999` isn't from 1 to 65535"),
         ("https://example.com/a b", "it can't hold a space or a control character"),
@@ -39,7 +39,7 @@ test "what can't be a URL says why"():
         assert problem is not None
         assert problem.message == f"`{text}` isn't a URL: {why}"
 
-test "escapes and queries go both ways"():
+test "escapes and queries go both ways":
     assert url.quote("red fox/den") == "red%20fox%2Fden"
     assert url.quote("red fox/den", keep="/") == "red%20fox/den"
     assert url.quote("été") == "%C3%A9t%C3%A9"
@@ -51,7 +51,7 @@ test "escapes and queries go both ways"():
         == "https://example.com/search?q=fox+%26+hound"
     )
 
-test "a name given twice keeps its first value, and query_all gives every one"():
+test "a name given twice keeps its first value, and query_all gives every one":
     found = url.parse("https://h/?tag=a&n=1&tag=b&tag=")?
     assert found.query == {"tag": "a", "n": "1"}
     assert found.query_all("tag") == ["a", "b", ""]

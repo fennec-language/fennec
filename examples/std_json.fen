@@ -152,7 +152,7 @@ def streamed(text: str) -> str:
             return "it couldn't be read"
     return "read"
 
-test "json.load from a stream takes extra= as loads does"():
+test "json.load from a stream takes extra= as loads does":
     text = "{\"x\": 1, \"y\": 2, \"z\": [3]}"
     mut kept = MemoryStream.of(text.encode())
     assert json.load[Point](ref kept, extra=.Ignore)? == Point(x=1, y=2)

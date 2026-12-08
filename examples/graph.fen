@@ -32,16 +32,16 @@ def main(stdout: Stdout):
     roads.add_edge(from_id=wood, to_id=river, edge=2.0)
     roads.add_edge(from_id=river, to_id=hill, edge=5.0)
     roads.add_edge(from_id=wood, to_id=hill, edge=9.0)
-    path = roads.shortest_path(from_id=den, to_id=hill, cost=length => length) else []
+    path = roads.shortest_path(from_id=den, to_id=hill, cost=(length) => length) else []
     stdout.print("den to hill:", [roads[id] for id in path])
     stdout.print(
         "den to alone:",
-        roads.shortest_path(from_id=den, to_id=alone, cost=length => length) is None,
+        roads.shortest_path(from_id=den, to_id=alone, cost=(length) => length) is None,
     )
-    home = roads.shortest_path(from_id=den, to_id=den, cost=length => length) else []
+    home = roads.shortest_path(from_id=den, to_id=den, cost=(length) => length) else []
     stdout.print("den to den:", [roads[id] for id in home])
 
-test "the order puts each node before every node it leads to"():
+test "the order puts each node before every node it leads to":
     mut graph = Graph[int, bool]()
     ids = [graph.add_node(at) for at in range(50)]
     for at in range(49):
@@ -49,7 +49,7 @@ test "the order puts each node before every node it leads to"():
     order = graph.topological_order() else []
     assert [graph[id] for id in order] == [49 - at for at in range(50)]
 
-test "a path takes the cheapest way, not the fewest edges"():
+test "a path takes the cheapest way, not the fewest edges":
     mut graph = Graph[str, float]()
     start = graph.add_node("start")
     middle = graph.add_node("middle")
@@ -57,5 +57,5 @@ test "a path takes the cheapest way, not the fewest edges"():
     graph.add_edge(from_id=start, to_id=end, edge=10.0)
     graph.add_edge(from_id=start, to_id=middle, edge=1.0)
     graph.add_edge(from_id=middle, to_id=end, edge=1.0)
-    path = graph.shortest_path(from_id=start, to_id=end, cost=length => length) else []
+    path = graph.shortest_path(from_id=start, to_id=end, cost=(length) => length) else []
     assert [graph[id] for id in path] == ["start", "middle", "end"]

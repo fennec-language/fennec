@@ -694,7 +694,7 @@ fn a_failure_out_of_a_task_names_where_it_was_made() {
     assert_eq!(printed, "launched\n");
     let Ended::Stopped(said) = ended else { panic!("{ended:?}") };
     assert!(
-        said.contains("error: `main` failed: the task crashed\n  Crashed(why=\"the task crashed\")\n"),
+        said.contains("error: `main` failed: the task crashed\n  Crashed(reason=\"the task crashed\")\n"),
         "{said}"
     );
     assert!(!said.contains("-->"), "{said}");
@@ -7414,12 +7414,12 @@ fn a_launched_task_reads_what_its_block_sent_and_its_failure_is_the_withs() {
         def main(stdout: Stdout):
             shared totals = Point(x=0, y=0)
             tally(totals, [1, 2, 5]) except why:
-                case Crashed(why=reason):
+                case Crashed(reason=reason):
                     stdout.print('crashed', reason)
                 case Closed() | TimedOut():
                     stdout.print('other')
             tally(totals, [4, 2, 0]) except why:
-                case Crashed(why=reason):
+                case Crashed(reason=reason):
                     stdout.print('crashed', reason)
                 case Closed() | TimedOut():
                     stdout.print('other')

@@ -379,7 +379,7 @@ export struct Unpacker:
         self._at = 0
 
     def _fail(self, at: int, message: str) -> ParseError:
-        return ParseError(message=f"{message}, at byte {at}", line=0, column=0)
+        return ParseError(reason=f"{message}, at byte {at}", line=0, column=0)
 
     ## A varint at `at`, and where what's after it starts, or -1 there if the bytes end first.
     def _varint(self, at: int) -> (int, int) fails ParseError:
@@ -560,14 +560,14 @@ def by_name[T: Deserializable](raw: PackReader, layout: bytes, at: int) -> T fai
     value = src.value[T]()?
     if src._raw._at != len(src._raw._data): fail src._raw._fail("there's more after the value")
     problem = src._raw._ids.problem()
-    if problem != "": fail ParseError(message=problem, line=0, column=0)
+    if problem != "": fail ParseError(reason=problem, line=0, column=0)
     return value
 
 def read_value[T: Deserializable](ref src: PackReader) -> T fails ParseError:
     value = T.deserialize(ref src)?
     if src._at != len(src._data): fail src._fail("there's more after the value")
     problem = src._ids.problem()
-    if problem != "": fail ParseError(message=problem if src._explain else "", line=0, column=0)
+    if problem != "": fail ParseError(reason=problem if src._explain else "", line=0, column=0)
     return value
 
 ## The top bit of an int cleared, for a shift by 1 that goes down as an unsigned number would.
@@ -831,7 +831,7 @@ struct PackReader:
 
     ## The error for what starts at byte `at`.
     def _fail_at(self, at: int, message: str) -> ParseError:
-        return ParseError(message=f"{message}, at byte {at}", line=0, column=0)
+        return ParseError(reason=f"{message}, at byte {at}", line=0, column=0)
 
     ## Reads the header, and gives whether the data was saved from a type of the same shape, to
     ## read in order. One saved from another shape is read by its layout's names. Data from the
@@ -1395,7 +1395,7 @@ struct PackByName:
         if kind != INT: fail self._was("a u64")
         # An int field that's a u64 now reads as one, when it isn't negative.
         n = self._raw.int()?
-        return u64.from(n) except why: fail self.here(why.message)
+        return u64.from(n) except why: fail self.here(why.message())
 
     def float(ref self) -> float fails ParseError:
         kind = self._kind()

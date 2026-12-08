@@ -126,8 +126,8 @@ fn a_match_over_a_failure_handles_each_case() {
 fn except_handles_a_failure_in_three_forms() {
     let declared = "error Bad:\n    Empty\n    Long(size: int)\n\n\
         def load(n: int) -> int fails Bad:\n    if n == 1: fail .Empty\n    return n\n\n\
-        def only(n: int) -> int fails InvalidValue:\n    if n == 1: fail InvalidValue(message='one')\n    return n\n\n\
-        def act(n: int) fails InvalidValue:\n    if n == 1: fail InvalidValue(message='one')\n\n";
+        def only(n: int) -> int fails InvalidValue:\n    if n == 1: fail InvalidValue(reason='one')\n    return n\n\n\
+        def act(n: int) fails InvalidValue:\n    if n == 1: fail InvalidValue(reason='one')\n\n";
     let fine = "def named(n: int) -> int:\n    x = load(n) except why:\n        return len(why.notes())\n    return x\n\n\
         def arms(n: int) -> int fails Bad:\n    x = load(n) except why:\n        case .Long(size):\n            size\n        case _:\n            fail why\n    return x\n\n\
         def one(n: int) -> int:\n    x = only(n) except InvalidValue(): 8080\n    y = only(n) except InvalidValue(): return 0\n    return x + y\n\n\

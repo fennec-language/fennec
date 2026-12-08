@@ -1126,8 +1126,9 @@ import game.world.physics as physics
 
 **JSON and TOML read into plain values.** Objects and tables become dicts in the order written, arrays become lists, and TOML's dates and times stay strings as written. The checker doesn't know the shape of text it hasn't seen, so the values' types are unknown and checked as they're used. Writing takes dicts, lists, tuples and structs. Typed reading, `loads[Settings](text)`, gives a struct, checked as it loads.
 
-**Bad text fails with `ParseError`.** It has the `message`, `line` and `column`, and the message says the line and column too. A value a format can't hold, like a set in JSON or `None` in TOML, stops the program, like overflow.
+**Bad text fails with `ParseError`.** It has the `reason`, `line` and `column`, and the message says the line and column too. A value a format can't hold, like a set in JSON or `None` in TOML, stops the program, like overflow.
 *Why:* Bad input is expected and has to be handled. Writing a set as JSON is a mistake in the program.
+- From the 2026-12-07 health check, a failure's words have one spelling: `reason` for the field and `message()` for the method. `InvalidValue`, `ParseError`, `CliError` and `TreeCycle` held a field `message` and `Crashed` a field `why`, and each is now `reason`. Reading the words is `why.message()` on every error, which the checker's fix already writes for `why.message` on one with no field of that name.
 
 **`Path` is a struct written in Fennec.** Its methods only look at its text: `join` (also `/`), `parent`, `name`, `stem`, `extension` and `normalize`. `extension` has no dot: `"png"`, not `".png"`. `fs` methods take a `Path` or a `str`.
 *Why:* Path handling needs nothing the language can't already do, and code written in Fennec is checked and compiled like everyone else's.

@@ -6,7 +6,7 @@ from std import math
 ## What `run` fails with, in words, or "fine" if it doesn't.
 def why[T](run: () -> T fails InvalidValue) -> str:
     _ = run() except error:
-        return error.message
+        return error.message()
     return "fine"
 
 test "int.parse reads an int written in decimal, with a sign and space around it":

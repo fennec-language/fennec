@@ -2715,32 +2715,32 @@ struct Words:
 
     def next(ref self) -> str fails ParseError:
         if self.at >= len(self.parts):
-            fail ParseError(message="out of words", line=0, column=self.at)
+            fail ParseError(reason="out of words", line=0, column=self.at)
         self.at += 1
         return self.parts[self.at - 1]
 
     def int(ref self) -> int fails ParseError:
         word = self.next()?
         n = int.parse(word) except InvalidValue():
-            fail ParseError(message=f"`{word}` should be an int", line=0, column=self.at)
+            fail ParseError(reason=f"`{word}` should be an int", line=0, column=self.at)
         return n
 
     def float(ref self) -> float fails ParseError:
         word = self.next()?
         x = float.parse(word) except InvalidValue():
-            fail ParseError(message=f"`{word}` should be a float", line=0, column=self.at)
+            fail ParseError(reason=f"`{word}` should be a float", line=0, column=self.at)
         return x
 
     def f32(ref self) -> f32 fails ParseError:
         word = self.next()?
         x = f32.parse(word) except InvalidValue():
-            fail ParseError(message=f"`{word}` should be an f32", line=0, column=self.at)
+            fail ParseError(reason=f"`{word}` should be an f32", line=0, column=self.at)
         return x
 
     def u64(ref self) -> u64 fails ParseError:
         word = self.next()?
         n = u64.parse(word) except InvalidValue():
-            fail ParseError(message=f"`{word}` should be a u64", line=0, column=self.at)
+            fail ParseError(reason=f"`{word}` should be a u64", line=0, column=self.at)
         return n
 
     def bool(ref self) -> bool fails ParseError:
@@ -2753,10 +2753,10 @@ struct Words:
         return self.next()?.encode()
 
     def at_item(self, at: int, message: str) -> ParseError:
-        return ParseError(message=f"item {at} {message}", line=0, column=0)
+        return ParseError(reason=f"item {at} {message}", line=0, column=0)
 
     def here(self, message: str) -> ParseError:
-        return ParseError(message=message, line=0, column=0)
+        return ParseError(reason=message, line=0, column=0)
 
     def saw_id(ref self, kind: str, position: int, generation: int):
         pass
@@ -2819,7 +2819,7 @@ struct Words:
     def record(ref self, name: str) fails ParseError:
         word = self.next()?
         if word != name:
-            fail ParseError(message=f"`{word}` should be a {name}", line=0, column=self.at)
+            fail ParseError(reason=f"`{word}` should be a {name}", line=0, column=self.at)
 
     def next_field(ref self, fields: list[(str, str)]) -> bool fails ParseError:
         word = self.next()?
@@ -2831,16 +2831,16 @@ struct Words:
                 self.place = at
                 return True
             at += 1
-        fail ParseError(message=f"no field `{word}`", line=0, column=self.at)
+        fail ParseError(reason=f"no field `{word}`", line=0, column=self.at)
 
     def field_at(self) -> int:
         return self.place
 
     def missing(self, name: str) -> ParseError:
-        return ParseError(message=f"`{name}` is missing", line=0, column=self.at)
+        return ParseError(reason=f"`{name}` is missing", line=0, column=self.at)
 
     def rule(self, message: str) -> ParseError:
-        return ParseError(message=f"in the text, {message}", line=0, column=self.at)
+        return ParseError(reason=f"in the text, {message}", line=0, column=self.at)
 
     def enum_case(ref self, name: str, cases: list[(str, bool)]) -> int fails ParseError:
         word = self.next()?
@@ -2849,13 +2849,13 @@ struct Words:
             if case_name == word:
                 return at
             at += 1
-        fail ParseError(message=f"no case `{word}` in {name}", line=0, column=self.at)
+        fail ParseError(reason=f"no case `{word}` in {name}", line=0, column=self.at)
 
     def end_case(ref self) fails ParseError:
         _ = self.next()?
 
     def member(ref self, names: list[str]) -> int fails ParseError:
-        fail ParseError(message="no unions here", line=0, column=0)
+        fail ParseError(reason="no unions here", line=0, column=0)
 
     def end_member(ref self) fails ParseError:
         pass

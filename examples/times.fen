@@ -27,14 +27,14 @@ test "text that isn't RFC 3339 fails, saying what it was given":
     mut problem = failure_of(() => Time.parse("2026-11-06T21:55")?)
     assert problem is not None
     assert (
-        problem.message == "`2026-11-06T21:55` isn't an RFC 3339 time, like `2026-11-06T21:55:56Z`"
+        problem.message() == "`2026-11-06T21:55` isn't an RFC 3339 time, like `2026-11-06T21:55:56Z`"
     )
     problem = failure_of(() => Time.parse("2026-11-06T21:55:56+0200")?)
     assert problem is not None
-    assert problem.message.startswith("`2026-11-06T21:55:56+0200` isn't an RFC 3339 time")
+    assert problem.message().startswith("`2026-11-06T21:55:56+0200` isn't an RFC 3339 time")
     problem = failure_of(() => Time.parse("2026-02-30T00:00:00Z")?)
     assert problem is not None
-    assert problem.message == "2026-02 has no day 30"
+    assert problem.message() == "2026-02 has no day 30"
 
 ## Whether the calendar has this date, in the years a `Time` holds.
 def is_date(year: int, month: int, day: int) -> bool:
@@ -97,7 +97,7 @@ test "a time saves as RFC 3339 text and a duration as its nanoseconds":
     assert json.loads[Visit](text)? == visit
     problem = failure_of(() => json.loads[Visit]("{\"at\": \"yesterday\", \"stayed\": 0}")?)
     assert problem is not None
-    assert problem.message == "`at` is `yesterday`, which isn't an RFC 3339 time"
+    assert problem.message() == "`at` is `yesterday`, which isn't an RFC 3339 time"
 
 def main(stdout: Stdout, clock: Clock):
     moment = Time.utc(

@@ -355,7 +355,7 @@ pub(crate) fn parse_error(message: String, line: i64, column: i64) -> Value {
         "ParseError",
         None,
         vec![
-            ("message".to_owned(), Value::Str(Text::from(message))),
+            ("reason".to_owned(), Value::Str(Text::from(message))),
             ("line".to_owned(), Value::Int(line)),
             ("column".to_owned(), Value::Int(column)),
         ],

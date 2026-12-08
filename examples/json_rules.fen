@@ -13,7 +13,7 @@ struct Squad:
 
 def failure[T](run: () -> T fails ParseError) -> str:
     _ = run() except why:
-        return why.message
+        return why.message()
     return "loaded"
 
 test "a value that keeps its rules loads":

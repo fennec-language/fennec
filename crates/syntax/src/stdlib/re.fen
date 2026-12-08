@@ -42,11 +42,11 @@ export struct Regex:
     ## words = Regex.parse(r"\w+") except InvalidValue(): return
     ## assert len(words.find_all("two words")) == 2
     ## failed = Regex.parse("[a-") except why:
-    ##     assert why.message.startswith("this pattern isn't valid")
+    ##     assert why.message().startswith("this pattern isn't valid")
     ##     return
     ## ```
     def parse(pattern: str) -> Regex fails InvalidValue:
-        if not is_regex(pattern): fail InvalidValue(message=pattern_problem(pattern))
+        if not is_regex(pattern): fail InvalidValue(reason=pattern_problem(pattern))
         return Regex(pattern=pattern)
 
 ## Where a `Regex` matched, and what its groups caught.

@@ -9,7 +9,7 @@ def why[T](run: () -> T fails InvalidValue) -> str:
         return error.message
     return "fine"
 
-test "int.parse reads an int written in decimal, with a sign and space around it"():
+test "int.parse reads an int written in decimal, with a sign and space around it":
     assert int.parse("42")? == 42
     assert int.parse("-17")? == -17
     assert int.parse("+7")? == 7
@@ -18,7 +18,7 @@ test "int.parse reads an int written in decimal, with a sign and space around it
     assert int.parse("9223372036854775807")? == 9223372036854775807
     assert int.parse("-9223372036854775808")? == -9223372036854775807 - 1
 
-test "int.parse fails on anything else, saying what it was given"():
+test "int.parse fails on anything else, saying what it was given":
     assert why(() => int.parse("")?) == "\"\" isn't an int"
     assert why(() => int.parse("4_2")?) == "\"4_2\" isn't an int"
     assert why(() => int.parse("0x10")?) == "\"0x10\" isn't an int"
@@ -28,7 +28,7 @@ test "int.parse fails on anything else, saying what it was given"():
     # Past an int's range is no int either.
     assert why(() => int.parse("9223372036854775808")?) == "\"9223372036854775808\" isn't an int"
 
-test "float.parse reads decimals and exponents, and too big is infinity"():
+test "float.parse reads decimals and exponents, and too big is infinity":
     assert float.parse("1.5")? == 1.5
     assert float.parse(".5")? == 0.5
     assert float.parse("5.")? == 5.0
@@ -40,13 +40,13 @@ test "float.parse reads decimals and exponents, and too big is infinity"():
     assert float.parse("-inf")? == -math.INFINITY
     assert float.parse("nan")? == math.NAN
 
-test "float.parse fails on anything else, saying what it was given"():
+test "float.parse fails on anything else, saying what it was given":
     assert why(() => float.parse("")?) == "\"\" isn't a float"
     assert why(() => float.parse("1_0.5")?) == "\"1_0.5\" isn't a float"
     assert why(() => float.parse("one")?) == "\"one\" isn't a float"
     assert why(() => float.parse("1.5.2")?) == "\"1.5.2\" isn't a float"
 
-test "math.NAN is a NaN, equal to itself, and INFINITY is bigger than any other float"():
+test "math.NAN is a NaN, equal to itself, and INFINITY is bigger than any other float":
     assert math.NAN - math.NAN != 0.0
     # Every NaN is the same float, so one equals another.
     assert math.NAN == float.parse("nan")?

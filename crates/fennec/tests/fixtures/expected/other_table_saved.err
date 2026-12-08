@@ -1,0 +1,8 @@
+error: `selected[0]` is an Id that finds nothing in `units`: its item was taken out, or it's from another `Table[str]`
+  --> <dir>/other_table_saved.fen:13:18
+   |
+13 |     stdout.print(json.dumps(world))
+   |                  ^^^^^^^^^^^^^^^^^
+   |
+   = in `main`
+   = called from the standard library, more than once

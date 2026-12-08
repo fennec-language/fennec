@@ -1,0 +1,5 @@
+error: division by zero
+ --> <dir>/given_mut_fails_4.fen:8:18
+  |
+8 |     stdout.print(10 // n)
+  |                  ^^^^^^^

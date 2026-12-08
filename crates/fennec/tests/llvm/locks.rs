@@ -322,7 +322,7 @@ fn changing_a_dict_or_an_item_in_a_shared_value_copies_nothing() -> std::io::Res
         (
             "pop",
             "    for n in range(2000):\n        lock table as ref held:\n            held.counts[f\"k{n}\"] = n\n        \
-             lock table as ref held:\n            seen += held.counts.pop(f\"k{n}\")\n",
+             lock table as ref held:\n            seen += held.counts.pop(f\"k{n}\") else 0\n",
         ),
         ("method", "    for n in range(2000):\n        lock table as ref held:\n            held.put(n)\n"),
         (

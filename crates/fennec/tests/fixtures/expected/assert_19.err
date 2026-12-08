@@ -1,0 +1,7 @@
+error: this assertion failed
+  --> <dir>/assert_19.fen:31:12
+   |
+31 |     assert 3 in [1, 2]
+   |            ^^^^^^^^^^^
+   |
+   = help: the left side is 3 and the right side is [1, 2]

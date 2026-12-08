@@ -162,50 +162,27 @@ extend list[T]:
     def sort[K](ref self, key: ((T) -> K)? = None, reverse = False)
 
     ## Takes out the last item and gives it back, or `None` when there's none. `pop(at)`, with the
-    ## position given by position, takes out the item at `at` instead and gives it, a `T`, and a
-    ## position that isn't there stops the program, as `items[at]` does.
+    ## position given by position, takes out the item at `at` instead, counting from the end when
+    ## it's negative as `items[at]` does, and gives `None` for a position that isn't there.
     @intrinsic
     def pop(ref self) -> T?
 
-## `Buffer`'s methods the compiler gives: the growable, counted run of slots a `list` is built on.
-## Each is declared here for its signature and its doc, and a test holds it to the checker's own.
-extend Buffer[T]:
-    ## How many items it has.
-    @intrinsic
-    def len(self) -> int
-
-    ## Adds `item` at the end.
-    @intrinsic
-    def push(ref self, item: T)
-
-    ## Takes out the last item and gives it back. An empty buffer stops the program.
-    @intrinsic
-    def pop(ref self) -> T
-
-    ## Adds every item of `more` at the end, in order.
-    @intrinsic
-    def extend(ref self, more: Buffer[T])
-
-    ## Puts `item` at `at`, moving the items from there on along by one.
-    @intrinsic
-    def insert(ref self, at: int, item: T)
-
-    ## Takes out the item at `at` and gives it back.
-    @intrinsic
-    def remove(ref self, at: int) -> T
-
     ## Makes room for at least `more` items past the ones it has, so adding them needn't grow it.
+    ## How much room it has beyond that is the runtime's to tune.
+    ##
+    ## ```fennec
+    ## mut squares: list[int] = []
+    ## squares.reserve(100)
+    ## assert squares.capacity() >= 100
+    ## ```
     @intrinsic
     def reserve(ref self, more: int)
 
-    ## Keeps only the first `length` items.
-    @intrinsic
-    def truncate(ref self, length: int)
-
-    ## How many items it has room for before it has to grow.
+    ## How many items it has room for before it has to grow: always at least how many it has.
+    ##
+    ## ```fennec
+    ## words = ["fox", "kit"]
+    ## assert words.capacity() >= len(words)
+    ## ```
     @intrinsic
     def capacity(self) -> int
-
-    ## Whether nothing else holds its block, so changing it changes no other buffer.
-    @intrinsic
-    def is_unique(self) -> bool

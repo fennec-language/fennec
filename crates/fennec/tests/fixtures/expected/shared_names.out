@@ -1,0 +1,7 @@
+3 3 3 three was last
+0 1 4 4 4
+6 0 6
+8 1
+1 100 ["one", "two", "three", "from a copy", "through a list", "through a copied list", "in a loop", "in a loop", "inside with"]
+[100] 0
+Log(lines=["in a loop"], count=1, note="in a loop was last")

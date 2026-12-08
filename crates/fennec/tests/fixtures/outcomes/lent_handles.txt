@@ -1,6 +1,0 @@
-source d8d838f4ab8a70412ced63549ed0d85e79f470ecf53f42d93e218e7852ce52c4
-code 0
-stdout 18
-closing notes 2
-1
-stderr 0

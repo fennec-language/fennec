@@ -51,7 +51,7 @@ pub(crate) fn live_loops(checker: &Checker, key: &str, def: &FnDef) -> Vec<((u32
         let StmtKind::For { names, is_mut: true, iter, body: block } = &each.kind else { return };
         let ([item], Some(looped)) = (names.as_slice(), place(iter)) else { return };
         let through = match body.and_then(|body| body.expr(iter.span)) {
-            Some(Type::List(_) | Type::Array(..) | Type::Buffer(_)) => Through::Positions,
+            Some(Type::List(_) | Type::Array(..)) => Through::Positions,
             Some(Type::Table(_)) => Through::Ids,
             _ => return,
         };

@@ -1,6 +1,0 @@
-source 2859d655e02c52cb592589f4b6a54b36ff5a70e1a76d24d0de699b34ce02e9b8
-code 0
-stdout 48
-["a", "b", "fox", "kit"] ["a", "b"] new ["a"]
-5
-stderr 0

@@ -255,7 +255,6 @@ pub(crate) fn filled(ty: &Type, params: &[(String, Type)]) -> Type {
         Type::Optional(inner) => Type::Optional(each(inner)),
         Type::Id(inner) => Type::Id(each(inner)),
         Type::Table(inner) => Type::Table(each(inner)),
-        Type::Buffer(inner) => Type::Buffer(each(inner)),
         Type::Iterator(inner, failure) => {
             Type::Iterator(each(inner), failure.as_ref().map(|failure| each(failure)))
         }

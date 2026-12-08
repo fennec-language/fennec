@@ -54,7 +54,6 @@ impl Signatures {
     fn shape_into(&self, ty: &Type, open: &mut Vec<String>, out: &mut String) {
         match ty {
             Type::List(item) => self.wrapped(("list[", "]"), &[item], open, out),
-            Type::Buffer(item) => self.wrapped(("Buffer[", "]"), &[item], open, out),
             Type::Set(item) => self.wrapped(("set[", "]"), &[item], open, out),
             Type::Iterator(item, _) => self.wrapped(("Iterator[", "]"), &[item], open, out),
             Type::Id(item) => self.wrapped(("Id[", "]"), &[item], open, out),

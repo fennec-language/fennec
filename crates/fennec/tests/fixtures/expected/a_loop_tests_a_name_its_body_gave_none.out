@@ -1,0 +1,29 @@
+False 0
+True 1
+True 2
+None
+some 0
+none 1
+none 2
+False 0 0
+False 0 1
+True 1 0
+True 1 1
+False 0
+False 1
+True 2
+False 0
+False 1
+None
+False 0
+True 1
+False 2
+False
+False
+True
+False 0
+True 1
+False 0
+True 1
+False 0
+True 1

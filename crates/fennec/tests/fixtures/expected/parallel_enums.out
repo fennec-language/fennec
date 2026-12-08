@@ -1,0 +1,3 @@
+[Token.Word(text="changed, and long enough that it can't be held inline"), Token.Word(text="changed, and long enough that it can't be held inline"), Token.Word(text="changed, and long enough that it can't be held inline"), Token.Word(text="changed, and long enough that it can't be held inline")]
+["changed, and long enough that it can't be held inline", "changed, and long enough that it can't be held inline", "changed, and long enough that it can't be held inline", "changed, and long enough that it can't be held inline"]
+Token.Blank Token.Blank 1000

@@ -1468,9 +1468,9 @@ fn names_in_stmts(body: &[Stmt], names: &mut BTreeSet<String>) {
     }
 }
 
-/// A comparison with a `Buffer`'s room that what's promised of it settles: that it's at least
-/// some number no bigger than its promised least. Any other is refused, as its answer would hang
-/// on how the runtime grows a buffer.
+/// A comparison with a list's room that what's promised of it settles: that it's at least some
+/// number no bigger than its promised least. Any other is refused, as its answer would hang on
+/// how the runtime grows a list.
 fn room_compared(op: BinOp, left: &Value, right: &Value) -> Run<bool> {
     let settled = match (op, left, right) {
         (BinOp::GtEq, Value::Room(least), Value::Int(than))

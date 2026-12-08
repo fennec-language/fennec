@@ -1,9 +1,0 @@
-source f90d448da122ad348aeeca40434d4f34eccc60e0da749be9e03622840d72a926
-code 0
-stdout 180
-True
-Enemy(name="a long name that sits in its own block", health=25, tags=["x", "hit"]) Enemy(name="a long name that sits in its own block", health=50, tags=["x"])
-False 1
-1
-9 2 1
-stderr 0

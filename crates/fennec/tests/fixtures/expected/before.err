@@ -1,0 +1,5 @@
+error: index -3 is out of range for length 2
+ --> <dir>/before.fen:3:5
+  |
+3 |     a[n] = 3
+  |     ^^^^

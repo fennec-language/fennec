@@ -274,6 +274,7 @@ parameter-typed-inbox-t-makes | none yet
 enum-protocol-you-can-only | none yet
 task-with-no-messages-takes | none yet
 line-covers-task-with-launch | none yet
+task-call-takes-no-own | refused | crates/check/tests/library.rs::a_tasks_call_takes_no_question_mark_of_its_own
 inbox-size-16-unless-given | none yet
 task-runs-runtime-threads-with | none yet
 channels-always-bounded-send-waits | none yet
@@ -426,6 +427,7 @@ main-may-also-return-int | none yet
 nothing-else-can-end-process | none yet
 failure-passes-up-only-with | none yet
 arrow-function-held-too-failure | none yet
+one-arrow-isnt-task-launch | refused | crates/check/tests/library.rs::a_tasks_call_takes_no_question_mark_of_its_own
 arrow-can-fail-refused-where | none yet
 one-builtin-keeps-as-value | none yet
 means-same-everywhere-parallel-included | none yet

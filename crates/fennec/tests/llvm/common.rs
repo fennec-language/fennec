@@ -580,7 +580,7 @@ def main(net: Net, stdout: Stdout, stderr: Stderr) fails NetError | Crashed | Io
     shared delivered = Count()
     with net.listen(0)? as server:
         stdout.print(server.port)
-        with launch((inbox) => hub(inbox, delivered)?, inbox_size=256)? as to_hub:
+        with launch((inbox) => hub(inbox, delivered), inbox_size=256)? as to_hub:
             for conn in parallel(server):
                 first = conn.read_line()? else ""
                 if first == "stop":

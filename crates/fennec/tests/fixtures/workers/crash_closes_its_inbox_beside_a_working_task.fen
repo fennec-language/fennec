@@ -24,9 +24,9 @@ def worker(stop: shared Stop, out: Sender[bool]) fails Closed:
 def sends(stdout: Stdout, stop: shared Stop) fails Closed | Crashed:
     with channel[int](size=1) as said, channel[bool](size=1) as done:
         with launch(
-            (inbox) => reader(inbox, said.sender())?,
+            (inbox) => reader(inbox, said.sender()),
         )? as to_reader, launch(
-            () => worker(stop, done.sender())?,
+            () => worker(stop, done.sender()),
         )? as working:
             to_reader.send(0)?
             _ = said.receive()

@@ -14,9 +14,9 @@ def doubler(inbox: Inbox[int], replies: Sender[int]) fails Closed:
 
 def asked(replies: Channel[int], started: Channel[int], ref got: int) fails Closed | Crashed:
     with launch(
-        () => crasher(started.sender())?,
+        () => crasher(started.sender()),
     )? as broken, launch(
-        (inbox) => doubler(inbox, replies.sender())?,
+        (inbox) => doubler(inbox, replies.sender()),
     )? as doubles:
         _ = started.receive()
         for n in range(1, 21):

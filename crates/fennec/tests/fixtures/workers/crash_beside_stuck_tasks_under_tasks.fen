@@ -22,9 +22,9 @@ def spread(jobs: Channel[int]):
 def waited(stdout: Stdout) fails Closed | Crashed:
     with channel[int](size=1) as answer, channel[int](size=4) as jobs:
         with launch(
-            () => answers(answer.sender())?,
+            () => answers(answer.sender()),
         )? as broken, launch(
-            () => ends_later(jobs)?,
+            () => ends_later(jobs),
         )? as nested, launch(
             () => spread(jobs),
         )? as ranges:

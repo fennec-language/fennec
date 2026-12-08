@@ -15,7 +15,7 @@ def answering(inbox: Inbox[int], back: Sender[int], refused: int) fails Closed |
 def asked(refused: int, stdout: Stdout) fails Closed | Crashed | Refused:
     with channel[int](size=1) as replies:
         back = replies.sender()
-        with launch((inbox) => answering(inbox, back, refused=refused)?)? as sends:
+        with launch((inbox) => answering(inbox, back, refused=refused))? as sends:
             for number in range(3):
                 sends.send(number)?
                 got = replies.receive() else break
@@ -31,7 +31,7 @@ def refusing(clock: Clock) fails Refused:
 # Fills a channel no one reads, so the second send waits for room, until the task's failure cuts it
 # short and it fails with `Closed`.
 def filled(between: Channel[int], clock: Clock, stdout: Stdout) fails Crashed | Refused:
-    with launch(() => refusing(clock)?)?:
+    with launch(() => refusing(clock))?:
         between.send(1) except Closed():
             stdout.print("first send closed")
         between.send(2) except Closed():

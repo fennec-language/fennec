@@ -22,10 +22,12 @@ pub enum Element {
     /// An `f32`, in a word as the `f64` that's exactly its value: shown as the shortest text that
     /// reads back as that `f32`.
     F32,
-    /// A struct, with its fields in the order they're written.
+    /// A struct, with its fields in the order they're written, or a tuple laid out as one: its
+    /// items are its fields, `_0` and on, and as a `Value` it's a `Value::Tuple`.
     Struct {
         name: Rc<str>,
         fields: Fields,
+        tuple: bool,
     },
     /// A boxed value inside another, by the address of its block, with the number of
     /// the block's shape. Packed lists never hold these.
@@ -174,7 +176,7 @@ fn pack_item(element: &Element, item: &Value, words: &mut Vec<u64>) -> Option<()
         (Element::Float, Value::Float(x)) => words.push(x.to_bits()),
         (Element::Bool, Value::Bool(b)) => words.push(u64::from(*b)),
         (Element::F32, Value::Float(x)) => words.push(as_f32(*x).to_bits()),
-        (Element::Struct { name, fields }, Value::Instance(instance))
+        (Element::Struct { name, fields, .. }, Value::Instance(instance))
             if instance.type_name == *name && instance.case.is_none() && !instance.is_error =>
         {
             for (field, element) in fields {
@@ -221,7 +223,7 @@ fn unpack_item<'w>(element: &Element, words: &mut dyn Iterator<Item = &'w u64>) 
             words.take(3).for_each(drop);
             Value::None
         }
-        Element::Struct { name, fields } => {
+        Element::Struct { name, fields, .. } => {
             let fields = fields
                 .iter()
                 .map(|(field, element)| (Rc::clone(field), unpack_item(element, words)))

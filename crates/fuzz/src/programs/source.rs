@@ -30,7 +30,7 @@ use super::ast::{Sticking, StuckWay};
 
 /// What every program starts with, for its body to use.
 const HEADER: &str = "from std.collections import Table
-from std.concurrent import Closed, Crashed, Inbox, Timeout
+from std.concurrent import Closed, Crashed, Inbox, TimedOut
 
 struct Point:
     x: int
@@ -623,7 +623,7 @@ const TASKS: &str = "def tallying(inbox: Inbox[int], totals: shared Point):
             held.y += 1
             held.x += number
 
-def tally(totals: shared Point, items: list[int]) fails Crashed | Closed | Timeout:
+def tally(totals: shared Point, items: list[int]) fails Crashed | Closed | TimedOut:
     with launch((inbox) => tallying(inbox, totals))? as sends:
         for item in items:
             sends.send(item)?
@@ -637,7 +637,7 @@ def guarding(inbox: Inbox[int], stdout: Stdout) fails Refused:
             if number == 7:
                 fail Refused(code=number)
 
-def guard_all(items: list[int], stdout: Stdout) fails Crashed | Closed | Timeout | Refused:
+def guard_all(items: list[int], stdout: Stdout) fails Crashed | Closed | TimedOut | Refused:
     with launch((inbox) => guarding(inbox, stdout)?)? as sends:
         for item in items:
             sends.send(item)?
@@ -733,7 +733,7 @@ fn yielded_written(yielding: &Yielding) -> String {
          yield .Many{id}(items=[at, at])\n\n\
          def echoed{id}(inbox: Inbox[Note{id}], back: Sender[Note{id}]) fails Closed:\n    for note in inbox:\n        \
          back.send(note)?\n    return\n\n\
-         def yielded{id}(stdout: Stdout) fails Crashed | Closed | Timeout:\n    mut got = list[Note{id}]()\n    \
+         def yielded{id}(stdout: Stdout) fails Crashed | Closed | TimedOut:\n    mut got = list[Note{id}]()\n    \
          for note in notes{id}({count}, width={notes}):\n        got.append(note)\n    for note in got:\n        \
          stdout.print(\"note\", note)\n    mut firsts = list[(str, list[int])]()\n    \
          for pair in pairs{id}({count}, width={pairs}):\n        firsts.append(pair)\n    stdout.print(\"pairs\", firsts)\n    \
@@ -754,7 +754,7 @@ fn woken_written(waking: &Waking) -> String {
         "def answering{id}(inbox: Inbox[int], back: Sender[int], at: int) fails Closed | Refused:\n    \
          for number in inbox:\n        if number == at:\n            {leaving}\n        back.send(number * 2)?\n    \
          return\n\n\
-         def woken{id}(stdout: Stdout) fails Crashed | Closed | Timeout | Refused:\n    \
+         def woken{id}(stdout: Stdout) fails Crashed | Closed | TimedOut | Refused:\n    \
          with channel[int](size=1) as replies:\n        back = replies.sender()\n        \
          with launch((inbox) => answering{id}(inbox, back, at={at})?)? as sends:\n            \
          for number in range({count}):\n                sends.send(number)?\n                \
@@ -1260,8 +1260,8 @@ fn listened_written(listening: &Listening) -> String {
              replies.send(-1)?\n                waited = True\n                _ = gate.receive() else fail Closed()\n            \
              continue\n        got.append(hit)\n        if hit == last:\n            break\n    \
              stdout.print(f\"listened {{got}}\")\n    replies.send(0)?\n\n\
-             def until_heard{id}(hits: Channel[int], replies: Channel[int]) fails Closed | Timeout:\n    while True:\n        \
-             hits.send(-1)?\n        heard = replies.receive_within(2ms) except Timeout(): continue\n        \
+             def until_heard{id}(hits: Channel[int], replies: Channel[int]) fails Closed | TimedOut:\n    while True:\n        \
+             hits.send(-1)?\n        heard = replies.receive_within(2ms) except TimedOut(): continue\n        \
              if heard is not None:\n            return\n\n"
         );
     }
@@ -1291,7 +1291,7 @@ fn listened_written(listening: &Listening) -> String {
     }
     let _ = write!(
         out,
-        "    return\n\ndef listened{id}(stdout: Stdout) fails Closed | Crashed | Timeout:\n    \
+        "    return\n\ndef listened{id}(stdout: Stdout) fails Closed | Crashed | TimedOut:\n    \
          with channel[int](size={size}, to=.Every) as hits:\n"
     );
     let mut indent = "        ".to_owned();
@@ -2438,10 +2438,10 @@ fn stuck_written(sticking: Sticking) -> String {
     let Sticking { id, way, n } = sticking;
     let waiting = match way {
         StuckWay::TimedReceive => format!(
-            "got = jobs.receive_within({n}ms) except Timeout(): -1\n        stdout.print(\"received\", got else -2)"
+            "got = jobs.receive_within({n}ms) except TimedOut(): -1\n        stdout.print(\"received\", got else -2)"
         ),
         StuckWay::TimedSend => format!(
-            "jobs.send(1)?\n        jobs.send_within(2, {n}ms) except why:\n            case Timeout():\n                \
+            "jobs.send(1)?\n        jobs.send_within(2, {n}ms) except why:\n            case TimedOut():\n                \
              stdout.print(\"send timed out\")\n            case _:\n                stdout.print(\"failed\", why)"
         ),
         StuckWay::Received => {
@@ -2461,7 +2461,7 @@ fn stuck_written(sticking: Sticking) -> String {
         "def drained{id}(jobs: Channel[int], stdout: Stdout):\n    stdout.print(\"drained{id} waits\")\n    number = \
          jobs.receive() else return\n    stdout.print(\"never\", number)\n\ndef taken{id}(number: int, jobs: \
          Channel[int]) -> int:\n    return (jobs.receive() else -1) + number\n\ndef stuck{id}(stdout: Stdout) fails \
-         Crashed | Closed | Timeout:\n    with channel[int](size=1) as jobs:\n        stdout.print(\"stuck{id}\", \
+         Crashed | Closed | TimedOut:\n    with channel[int](size=1) as jobs:\n        stdout.print(\"stuck{id}\", \
          {n})\n        {waiting}\n\n"
     )
 }
@@ -3690,7 +3690,7 @@ impl Writer {
                 self.stopped(
                     indent,
                     &format!("tally({name}, items={items})"),
-                    &["Crashed", "Closed", "Timeout"],
+                    &["Crashed", "Closed", "TimedOut"],
                     "crashed",
                 );
             }
@@ -3821,7 +3821,7 @@ impl Writer {
             Stmt::GuardAll(items) => {
                 let items: Vec<String> = items.iter().map(ToString::to_string).collect();
                 let call = format!("guard_all([{}], stdout)", items.join(", "));
-                self.stopped(indent, &call, &["Crashed", "Closed", "Timeout", "Refused"], "stopped");
+                self.stopped(indent, &call, &["Crashed", "Closed", "TimedOut", "Refused"], "stopped");
             }
             Stmt::Streamed(streaming) => {
                 let _ = write!(self.helpers, "{}", streamed_written(streaming));
@@ -3835,7 +3835,7 @@ impl Writer {
                 for (case, then) in [
                     ("Crashed()", "stdout.print(\"crashed\")"),
                     ("Closed()", "stdout.print(\"closed\")"),
-                    ("Timeout()", "stdout.print(\"timeout\")"),
+                    ("TimedOut()", "stdout.print(\"timeout\")"),
                     ("Refused(code=code)", "stdout.print(\"refused\", code)"),
                 ] {
                     self.line(indent + 1, &format!("case {case}:"));
@@ -3867,7 +3867,7 @@ impl Writer {
                 self.stopped(
                     indent,
                     &format!("listened{}(stdout)", listening.id),
-                    &["Crashed", "Closed", "Timeout"],
+                    &["Crashed", "Closed", "TimedOut"],
                     "crashed",
                 );
             }
@@ -3876,7 +3876,7 @@ impl Writer {
                 self.stopped(
                     indent,
                     &format!("yielded{}(stdout)", yielding.id),
-                    &["Crashed", "Closed", "Timeout"],
+                    &["Crashed", "Closed", "TimedOut"],
                     "crashed",
                 );
             }
@@ -4048,7 +4048,7 @@ impl Writer {
                     self.helpers,
                     "def worker{id}(inbox: Inbox[int], box: shared Bag):\n    for number in inbox:\n        \
                      lock box as ref held:\n{}\ndef sent{id}(box: shared Bag, items: list[int]) fails Crashed | Closed | \
-                     Timeout:\n    with launch((inbox) => worker{id}(inbox, box))? as sends:\n        for item in items:\n            \
+                     TimedOut:\n    with launch((inbox) => worker{id}(inbox, box))? as sends:\n        for item in items:\n            \
                      sends.send(item)?\n\n",
                     ops_written(ops, 3)
                 );
@@ -4056,7 +4056,7 @@ impl Writer {
                 self.stopped(
                     indent,
                     &format!("sent{id}({name}, items={items})"),
-                    &["Crashed", "Closed", "Timeout"],
+                    &["Crashed", "Closed", "TimedOut"],
                     "crashed",
                 );
             }

@@ -1,6 +1,6 @@
 # A send to a crashed task's full inbox fails with `Closed` while a ticker beside it waits on a
 # time limit.
-from std.concurrent import Closed, Crashed, Inbox, Timeout
+from std.concurrent import Closed, Crashed, Inbox, TimedOut
 from std.time import Duration
 
 # Crashes at its first message.
@@ -11,7 +11,7 @@ def reader(inbox: Inbox[int]):
 
 def ticker(inbox: Inbox[int]):
     while True:
-        heard = inbox.receive_within(Duration(nanos=2_000_000)) except Timeout(): 0
+        heard = inbox.receive_within(Duration(nanos=2_000_000)) except TimedOut(): 0
         if heard is None: return
 
 def sent(stdout: Stdout) fails Crashed:

@@ -2325,15 +2325,15 @@ fn read<'w>(state: &State, element: &Element, words: &mut dyn Iterator<Item = &'
             0 => Value::None,
             address => read(state, inner, &mut std::iter::once(&address)),
         },
-        // A tuple a backend lays out as a struct, named after its type, like `(int, str)`.
-        Element::Struct { name, fields } if name.starts_with('(') => {
+        // A tuple a backend lays out as a struct.
+        Element::Struct { fields, tuple: true, .. } => {
             Value::tuple(fields.iter().map(|(_, element)| read(state, element, words)).collect())
         }
         // An array kept in place, which a `Value` holds as a list.
-        Element::Struct { name, fields } if named::is_array(name) => {
+        Element::Struct { name, fields, .. } if named::is_array(name) => {
             Value::list(fields.iter().map(|(_, element)| read(state, element, words)).collect())
         }
-        Element::Struct { name, fields } => {
+        Element::Struct { name, fields, .. } => {
             let value = instance(name, None, read_fields(state, fields, words));
             // An error's block is laid out like a struct's, so its type says which it is.
             // Nothing looks at this on a value read back.
@@ -2477,7 +2477,7 @@ pub(super) fn write(state: &mut State, element: &Element, value: &Value, words: 
             let item = Rc::clone(state.tables.element(*number)?);
             words.push(u64::try_from(super::lists::write_list(state, &item, value)?).ok()?);
         }
-        (Element::Struct { name, fields }, value) if named::is_array(name) => {
+        (Element::Struct { name, fields, .. }, value) if named::is_array(name) => {
             let Value::List(items) = value.clone().unpacked() else { return None };
             if items.len() != fields.len() {
                 return None;
@@ -2486,14 +2486,12 @@ pub(super) fn write(state: &mut State, element: &Element, value: &Value, words: 
                 write(state, element, item, words)?;
             }
         }
-        (Element::Struct { name, fields }, Value::Tuple(items))
-            if name.starts_with('(') && items.len() == fields.len() =>
-        {
+        (Element::Struct { fields, tuple: true, .. }, Value::Tuple(items)) if items.len() == fields.len() => {
             for ((_, element), item) in fields.iter().zip(items.iter()) {
                 write(state, element, item, words)?;
             }
         }
-        (Element::Struct { name, fields }, Value::Instance(instance))
+        (Element::Struct { name, fields, .. }, Value::Instance(instance))
             if *instance.type_name == *type_name(name) && instance.case.is_none() =>
         {
             // An error is written like a struct: native code holds it as a block of its layout.
@@ -2654,7 +2652,7 @@ fn same_here(state: &State, a: u64, b: u64, later: &mut Vec<(u64, u64)>) -> bool
     let Some(shape) = shape_of(state, left) else { return false };
     let (left, right) =
         (left.get(HEADER_WORDS..).unwrap_or_default(), right.get(HEADER_WORDS..).unwrap_or_default());
-    if let Element::Struct { name, fields } = shape.as_ref()
+    if let Element::Struct { name, fields, .. } = shape.as_ref()
         && named::is_id_map(name)
     {
         return same_tables(state, fields, (left, right), later);

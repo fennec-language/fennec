@@ -9,7 +9,7 @@ use crate::value::{Instance, Value};
 /// A list of `Unit { name: str, hp: int }`, laid out in place, two words an item.
 fn units() -> Rc<Element> {
     let fields = vec![(Rc::from("name"), Element::Str), (Rc::from("hp"), Element::Int)];
-    Rc::new(Element::Struct { name: Rc::from("Unit"), fields })
+    Rc::new(Element::Struct { name: Rc::from("Unit"), fields, tuple: false })
 }
 
 fn unit(name: &str, hp: i64) -> Value {
@@ -99,7 +99,11 @@ fn items_holding_a_string_in_an_enum_case_own_it_only_in_that_case() {
     let cases =
         vec![(Rc::from("None"), Vec::new()), (Rc::from("Some"), vec![(Rc::from("value"), Element::Str)])];
     let option = Element::Enum { name: Rc::from("Option[str]"), cases, words: 2 };
-    let tag = Rc::new(Element::Struct { name: Rc::from("Tag"), fields: vec![(Rc::from("label"), option)] });
+    let tag = Rc::new(Element::Struct {
+        name: Rc::from("Tag"),
+        fields: vec![(Rc::from("label"), option)],
+        tuple: false,
+    });
     let tables = Tables { shapes: vec![Rc::new(Element::Str)], elements: vec![tag], ..Tables::default() };
     start(tables, crate::Inputs::default());
     let tagged = |label: Value| {
@@ -130,7 +134,7 @@ fn items_holding_a_string_in_an_enum_case_own_it_only_in_that_case() {
 #[test]
 fn a_struct_item_handed_over_as_a_block_is_found_by_its_fields() {
     let fields = vec![(Rc::from("name"), Element::Str), (Rc::from("hp"), Element::Int)];
-    let shape = Rc::new(Element::Struct { name: Rc::from("Unit"), fields });
+    let shape = Rc::new(Element::Struct { name: Rc::from("Unit"), fields, tuple: false });
     let tables = Tables {
         shapes: vec![Rc::clone(&shape), Rc::new(Element::Str)],
         str_shape: 1,
@@ -208,7 +212,7 @@ fn insert_counts_a_negative_place_from_the_end() {
 
 #[test]
 fn a_list_of_items_with_no_fields_reads_back_with_every_item() {
-    let empty = Rc::new(Element::Struct { name: Rc::from("Empty"), fields: Vec::new() });
+    let empty = Rc::new(Element::Struct { name: Rc::from("Empty"), fields: Vec::new(), tuple: false });
     let tables = Tables { shapes: vec![Rc::new(Element::Str)], elements: vec![empty], ..Tables::default() };
     start(tables, crate::Inputs::default());
     let list = u64::try_from(super::new(0, 2)).unwrap();
@@ -226,7 +230,7 @@ fn a_list_of_items_with_no_fields_reads_back_with_every_item() {
 /// (#2854).
 #[test]
 fn a_list_of_items_with_no_fields_holds_one_and_equals_only_one_as_long() {
-    let empty = Rc::new(Element::Struct { name: Rc::from("Empty"), fields: Vec::new() });
+    let empty = Rc::new(Element::Struct { name: Rc::from("Empty"), fields: Vec::new(), tuple: false });
     let tables = Tables { shapes: vec![Rc::new(Element::Str)], elements: vec![empty], ..Tables::default() };
     start(tables, crate::Inputs::default());
     let two = super::new(0, 2);
@@ -257,7 +261,7 @@ fn a_list_of_items_with_no_fields_is_counted_by_its_block() {
     extern "C" fn alike(_: i64, _: i64) -> i64 {
         0
     }
-    let empty = Rc::new(Element::Struct { name: Rc::from("Empty"), fields: Vec::new() });
+    let empty = Rc::new(Element::Struct { name: Rc::from("Empty"), fields: Vec::new(), tuple: false });
     let tables = Tables { shapes: vec![Rc::new(Element::Str)], elements: vec![empty], ..Tables::default() };
     start(tables, crate::Inputs::default());
     let before = live();
@@ -404,7 +408,7 @@ fn a_list_this_thread_cant_find_stops_rather_than_drops_what_was_added() {
 fn a_list_of_a_kind_the_runtime_numbered_reads_the_same_on_another_thread() {
     let kind = |name: &str| {
         let fields = vec![(Rc::from("only"), Element::Int)];
-        Rc::new(Element::Struct { name: Rc::from(name), fields })
+        Rc::new(Element::Struct { name: Rc::from(name), fields, tuple: false })
     };
     let item = |value: i64| {
         Value::Instance(Rc::new(Instance {
@@ -456,7 +460,13 @@ fn a_list_of_a_kind_the_runtime_numbered_reads_the_same_on_another_thread() {
 /// A thread's runtime whose program described `described` kinds, as each thread of one run has.
 fn begin_described(described: usize) {
     let elements = (0..described)
-        .map(|at| Rc::new(Element::Struct { name: Rc::from(format!("Described{at}")), fields: vec![] }))
+        .map(|at| {
+            Rc::new(Element::Struct {
+                name: Rc::from(format!("Described{at}")),
+                fields: vec![],
+                tuple: false,
+            })
+        })
         .collect();
     let tables = Tables { shapes: vec![Rc::new(Element::Str)], elements, ..Tables::default() };
     start(tables, crate::Inputs::default());
@@ -465,7 +475,7 @@ fn begin_described(described: usize) {
 /// A kind no program describes, one for each `at`.
 fn undescribed(tag: &str, at: usize) -> Rc<Element> {
     let fields = vec![(Rc::from("count"), Element::Int), (Rc::from("name"), Element::Str)];
-    Rc::new(Element::Struct { name: Rc::from(format!("{tag}{at}")), fields })
+    Rc::new(Element::Struct { name: Rc::from(format!("{tag}{at}")), fields, tuple: false })
 }
 
 /// Sixteen threads of one run number the same kinds at once, each in its own order and each only

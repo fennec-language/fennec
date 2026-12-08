@@ -1627,23 +1627,17 @@ pub(super) fn list_of_items(
     state.heap.insert(block)
 }
 
-/// A new list owned once of the strings `items` holds: three words of each one's header when
-/// native code holds strings as headers, and each one's block's address otherwise (see
+/// A new list owned once of the strings `items` holds, three words of each one's header (see
 /// `text::string_element`). The kind of item is found by its variant, with nothing made to compare.
 pub(super) fn list_of_texts(state: &mut State, items: &[u64]) -> i64 {
-    let headers = state.tables.text_headers;
     let at = if let Some(at) = state.tables.texts_element {
         at
     } else {
-        let found = state.tables.elements.iter().position(|known| match **known {
-            Element::Text => headers,
-            Element::Str => !headers,
-            _ => false,
-        });
+        let found = state.tables.elements.iter().position(|known| matches!(**known, Element::Text));
         let at = if let Some(at) = found {
             at
         } else {
-            let element = super::text::string_element(state);
+            let element = super::text::string_element();
             number_of_element(state, &element)
         };
         // A kind's number never changes once given, and a list of strings is made often, as
@@ -1651,10 +1645,9 @@ pub(super) fn list_of_texts(state: &mut State, items: &[u64]) -> i64 {
         state.tables.texts_element = Some(at);
         at
     };
-    // A header's three words, or a block's address: what `Element::Text` and `Element::Str` take,
-    // written out, as asking either cost a call each time.
-    let stride = if headers { 3 } else { 1 };
-    let block = build(state, at, stride, (items, items.len() / stride), 0);
+    // A header's three words, what `Element::Text` takes, written out, as asking cost a call each
+    // time.
+    let block = build(state, at, 3, (items, items.len() / 3), 0);
     state.heap.insert(block)
 }
 

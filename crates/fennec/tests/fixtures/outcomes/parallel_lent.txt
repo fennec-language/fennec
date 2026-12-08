@@ -1,4 +1,4 @@
-source 2847f1cc7442facfba4420fe3d641d2b3fcdde064398cb91fb9426ec250980b8
+source 1bad9e7bd3fa6ab52ca9797b4ee51a09eeb4c67296f1f0cdfebb9274c1e294d2
 code 0
 stdout 654
 a word long enough to be held in a block of its own, 0! a word long enough to be held in a block of its own, 19999! a word long enough to be held in a block of its own, 7

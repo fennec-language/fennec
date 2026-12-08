@@ -339,11 +339,12 @@ standard error, which the program writes to as well. So a harness gives `run` a 
 | `past its budget: WHICH` | It went past one of the oracle's budgets: steps, calls nested, sizes, what it prints, orders of its tasks' messages |
 | `doesn't check: WHY` | The checker refuses it, and the oracle runs only programs that check |
 | `the oracle stopped` | The oracle itself crashed: a bug in the oracle, never the program's |
+| `the oracle stopped: WHAT` | The oracle lost track of something it keeps for itself, WHAT: a bug in it too, which `lost.txt` lists, with why it's believed it can't happen |
 
 Each is typed where it's found, never read back from a message. A program can't write the file, as
 what a program writes is held in memory. No file means the oracle never finished. The gate, CI and
 the fuzzer read the outcome, so a program ending with 3 is compared like any other, and the last
-two always fail them.
+three always fail them.
 
 `coverage` says, for each example, whether it runs and prints its `.out` file, or why it's skipped.
 Two lists beside the crate set some apart. `never.txt` holds those the oracle can never model, as

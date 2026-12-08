@@ -25,7 +25,7 @@ fn habits_from_other_languages_get_a_hint() {
         ("x = nil", "write `None`"),
         ("x = none", "write `None`"),
         ("x = undefined", "write `None`"),
-        ("lambda", "write an arrow function: `x => x * 2`"),
+        ("lambda", "write an arrow function: `(x) => x * 2`"),
         ("raise(1)", "Fennec has no exceptions: write `fail SomeError(...)`"),
         ("nothing_here", "give it a value first, as `nothing_here = ...`, or check the spelling"),
     ];

@@ -1316,9 +1316,9 @@ pub extern "C" fn split_header(
 ///
 /// Any other separator, and any other text split by whitespace, is split as a `str`.
 ///
-/// A part of 23 bytes or fewer is held inline in its header, with no block, when lists hold
-/// headers. The items go into a list kept from one call to the next, then into the list made, so
-/// the list is made once at its size.
+/// A part of 23 bytes or fewer is held inline in its header, with no block. The items go into a
+/// list kept from one call to the next, then into the list made, so the list is made once at its
+/// size.
 pub(super) fn split_bytes(
     state: &mut State,
     whole: &[u8],
@@ -1327,24 +1327,23 @@ pub(super) fn split_bytes(
 ) -> Result<i64, Diagnostic> {
     let mut items = SPLIT_ITEMS.take();
     items.clear();
-    let headers = state.tables.text_headers;
     match between {
         Some([byte]) => {
             let mut rest = whole;
             while let Some((part, after)) =
                 find_byte(rest, *byte).and_then(|found| rest.split_at_checked(found))
             {
-                put_part(state, &mut items, headers, part);
+                put_part(state, &mut items, part);
                 rest = after.get(1..).unwrap_or_default();
             }
-            put_part(state, &mut items, headers, rest);
+            put_part(state, &mut items, rest);
         }
         None if whole.is_ascii() => {
             // `str`'s whitespace, for ASCII: tab to carriage return, and space.
             for part in
                 whole.split(|byte| matches!(byte, b'\t'..=b'\r' | b' ')).filter(|part| !part.is_empty())
             {
-                put_part(state, &mut items, headers, part);
+                put_part(state, &mut items, part);
             }
         }
         _ => {
@@ -1359,9 +1358,8 @@ pub(super) fn split_bytes(
     Ok(list)
 }
 
-/// `text.split(separator)` for a separator of one to eight bytes, where lists hold strings as
-/// headers: the list, or `None`, having done nothing, for any other split, which
-/// [`split_bytes`] makes.
+/// `text.split(separator)` for a separator of one to eight bytes: the list, or `None`, having done
+/// nothing, for any other split, which [`split_bytes`] makes.
 ///
 /// The separator is looked for where the text's bytes are, a word at a time, as `find` looks. Its
 /// bytes are a string's, so they start with a character's first byte and end with one's last, and
@@ -1370,9 +1368,6 @@ pub(super) fn split_bytes(
 /// place, and a longer one is a string of its own made from them, so no byte is copied on its own
 /// and nothing is read as a `str`.
 fn split_in_words(state: &mut State, text: &[u64; 3], separator: &[u64; 3]) -> Option<i64> {
-    if !state.tables.text_headers {
-        return None;
-    }
     let (between, size) = super::text::bytes_of(state, separator);
     if size == 0 || size > WORD_BYTES {
         return None;
@@ -1494,22 +1489,17 @@ fn long_part_of_words(
     [address, number(length), 0]
 }
 
-/// Adds a part `split` found to its items: inline in its header when it fits and lists hold
-/// headers, and otherwise a string of its own, counting its characters from its bytes, which
-/// are UTF-8 already.
-fn put_part(state: &mut State, items: &mut Vec<u64>, headers: bool, part: &[u8]) {
-    if headers && part.len() <= super::text::INLINE_BYTES {
+/// Adds a part `split` found to its items: inline in its header when it fits, and otherwise a
+/// string of its own, counting its characters from its bytes, which are UTF-8 already.
+fn put_part(state: &mut State, items: &mut Vec<u64>, part: &[u8]) {
+    if part.len() <= super::text::INLINE_BYTES {
         items.extend(super::text::inline(part));
         return;
     }
     // A character's bytes after its first all start with the bits 10.
     let chars = part.iter().filter(|byte| **byte & 0xC0 != 0x80).count();
     let address = text_from_bytes(state, part, chars).cast_unsigned();
-    if headers {
-        items.extend([address, u64::try_from(part.len()).unwrap_or(0), 0]);
-    } else {
-        items.push(address);
-    }
+    items.extend([address, u64::try_from(part.len()).unwrap_or(0), 0]);
 }
 
 /// Where `wanted` is first in `bytes`, looking eight bytes at a time.
@@ -1539,10 +1529,9 @@ fn split_into(state: &mut State, whole: &str, between: Option<&str>, at: Span) -
     if between == Some("") {
         return Err(Diagnostic::new("can't split by an empty string", at));
     }
-    let headers = state.tables.text_headers;
     let mut items = SPLIT_ITEMS.take();
     items.clear();
-    let mut put = |state: &mut State, part: &str| put_part(state, &mut items, headers, part.as_bytes());
+    let mut put = |state: &mut State, part: &str| put_part(state, &mut items, part.as_bytes());
     let mut one = between.map(str::chars);
     match (one.as_mut().and_then(Iterator::next), one.as_mut().and_then(Iterator::next), between) {
         (_, _, None) => whole.split_whitespace().for_each(|part| put(state, part)),
@@ -1748,35 +1737,30 @@ mod split_tests {
     use super::split;
     use crate::packed::Element;
 
-    /// The parts `split` gave, read back from the list's items, headers or blocks' addresses. Each
-    /// part in a block of its own keeps how many characters it has, as `len` reads them.
-    fn parts(list: i64, headers: bool) -> Vec<String> {
+    /// The parts `split` gave, read back from the headers that are the list's items. Each part in a
+    /// block of its own keeps how many characters it has, as `len` reads them.
+    fn parts(list: i64) -> Vec<String> {
         with(|state| {
             let block = state.heap.block(list.cast_unsigned()).unwrap_or_default();
-            if headers {
-                let items = lists::items(block, 3);
-                let texts = text::texts(state, items);
-                for (part, words) in texts.iter().zip(items.chunks(3)) {
-                    let Ok(words) = <[u64; 3]>::try_from(words) else { continue };
-                    if let Some(address) = text::block_of(&words) {
-                        let block = state.heap.block(address).unwrap_or_default();
-                        let chars = block.get(3).copied();
-                        assert_eq!(chars, Some(u64::try_from(part.chars().count()).unwrap()), "{part:?}");
-                        // Past its last byte, its words are zero, as native code compares them whole.
-                        let past = block
-                            .get(super::TEXT_HEADER_WORDS..)
-                            .unwrap_or_default()
-                            .iter()
-                            .flat_map(|word| word.to_le_bytes())
-                            .skip(part.len());
-                        assert!(past.into_iter().all(|byte| byte == 0), "{part:?}");
-                    }
+            let items = lists::items(block, 3);
+            let texts = text::texts(state, items);
+            for (part, words) in texts.iter().zip(items.chunks(3)) {
+                let Ok(words) = <[u64; 3]>::try_from(words) else { continue };
+                if let Some(address) = text::block_of(&words) {
+                    let block = state.heap.block(address).unwrap_or_default();
+                    let chars = block.get(3).copied();
+                    assert_eq!(chars, Some(u64::try_from(part.chars().count()).unwrap()), "{part:?}");
+                    // Past its last byte, its words are zero, as native code compares them whole.
+                    let past = block
+                        .get(super::TEXT_HEADER_WORDS..)
+                        .unwrap_or_default()
+                        .iter()
+                        .flat_map(|word| word.to_le_bytes())
+                        .skip(part.len());
+                    assert!(past.into_iter().all(|byte| byte == 0), "{part:?}");
                 }
-                texts
-            } else {
-                let items = lists::items(block, 1);
-                items.iter().map(|item| super::text(state, item.cast_signed()).unwrap_or_default()).collect()
             }
+            texts
         })
     }
 
@@ -1832,7 +1816,7 @@ mod split_tests {
     }
 
     /// `split` gives what Rust's own split gives, by a separator or by runs of whitespace, short
-    /// parts and long, wide characters too, whether native code holds strings as headers or blocks.
+    /// parts and long, wide characters too.
     #[test]
     fn a_split_gives_the_parts_rusts_own_gives() {
         let long = "a part long enough to need a block of its own";
@@ -1848,28 +1832,25 @@ mod split_tests {
             // A `.` after each `/`, which looking for `/` a word at a time could take for one.
             format!("a/./b/./{long}/./c//."),
         ];
-        for headers in [true, false] {
-            let tables =
-                Tables { shapes: vec![Rc::new(Element::Str)], text_headers: headers, ..Tables::default() };
-            start(tables, crate::Inputs::default());
-            let slash = with(|state| heap::text_address(state, "/"));
-            for whole in &texts {
-                let address = with(|state| heap::text_address(state, whole));
-                let by_slash: Vec<&str> = whole.split('/').collect();
-                assert_eq!(parts(split(address, slash, 0, 0), headers), by_slash, "{whole:?}");
-                let by_space: Vec<&str> = whole.split_whitespace().collect();
-                assert_eq!(parts(split(address, 0, 0, 0), headers), by_space, "{whole:?}");
-                // The same given as headers, inline or holding a block, with none made a block.
-                let [t0, t1, t2] = with(|state| Some(text::header(state, whole))).unwrap();
-                let [s0, s1, s2] = with(|state| Some(text::header(state, "/"))).unwrap();
-                assert_eq!(parts(super::split_header(t0, t1, t2, s0, s1, s2, 0, 0), headers), by_slash);
-                assert_eq!(parts(super::split_header(t0, t1, t2, 0, 0, 0, 0, 0), headers), by_space);
-            }
-            let empty = with(|state| heap::text_address(state, ""));
-            assert_eq!(split(slash, empty, 0, 0), 0);
-            let (_, failure, _) = finish();
-            assert!(failure.is_some_and(|failure| failure.message == "can't split by an empty string"));
+        let tables = Tables { shapes: vec![Rc::new(Element::Str)], ..Tables::default() };
+        start(tables, crate::Inputs::default());
+        let slash = with(|state| heap::text_address(state, "/"));
+        for whole in &texts {
+            let address = with(|state| heap::text_address(state, whole));
+            let by_slash: Vec<&str> = whole.split('/').collect();
+            assert_eq!(parts(split(address, slash, 0, 0)), by_slash, "{whole:?}");
+            let by_space: Vec<&str> = whole.split_whitespace().collect();
+            assert_eq!(parts(split(address, 0, 0, 0)), by_space, "{whole:?}");
+            // The same given as headers, inline or holding a block, with none made a block.
+            let [t0, t1, t2] = with(|state| Some(text::header(state, whole))).unwrap();
+            let [s0, s1, s2] = with(|state| Some(text::header(state, "/"))).unwrap();
+            assert_eq!(parts(super::split_header(t0, t1, t2, s0, s1, s2, 0, 0)), by_slash);
+            assert_eq!(parts(super::split_header(t0, t1, t2, 0, 0, 0, 0, 0)), by_space);
         }
+        let empty = with(|state| heap::text_address(state, ""));
+        assert_eq!(split(slash, empty, 0, 0), 0);
+        let (_, failure, _) = finish();
+        assert!(failure.is_some_and(|failure| failure.message == "can't split by an empty string"));
     }
 }
 

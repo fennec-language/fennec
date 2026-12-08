@@ -138,6 +138,9 @@ pub(crate) enum Refusal {
     NotModeled(String),
     /// One of the oracle's budgets, of steps, depth, size or what it prints, gone past.
     PastBudget(String),
+    /// Something the oracle keeps for itself gone missing, which it never lets happen: a bug in
+    /// the oracle, never a gap in what it models. Each is in `lost.txt`, with why it can't happen.
+    Lost(&'static str),
 }
 
 impl From<String> for Refusal {
@@ -154,6 +157,12 @@ impl From<&str> for Refusal {
 
 pub(crate) fn unsupported<T>(what: impl Into<Refusal>) -> Run<T> {
     Err(Flow::Unsupported(what.into()))
+}
+
+/// Stops a run on something the oracle keeps for itself gone missing, a bug in the oracle, saying
+/// what. Every message is in `lost.txt`, which says why it's believed it can't happen.
+pub(crate) fn lost<T>(what: &'static str) -> Run<T> {
+    Err(Flow::Unsupported(Refusal::Lost(what)))
 }
 
 /// Gives up a run past one of the oracle's budgets, saying which.
@@ -497,7 +506,7 @@ impl Interp {
     pub(crate) fn print(&self, text: &str) -> Run<()> {
         self.reach_out(parallel::Outside::Printing)?;
         self.outside_in_order(parallel::Outside::Printing)?;
-        let Ok(mut out) = self.shared.out.lock() else { return unsupported("standard output was lost") };
+        let Ok(mut out) = self.shared.out.lock() else { return lost("standard output was lost") };
         if out.len() + text.len() > MOST_OUTPUT {
             return past_budget("ran too long: it printed too much");
         }
@@ -1178,7 +1187,7 @@ impl Interp {
                     let side = stream::failed_side().unwrap_or(0);
                     let wrap = wraps.get(side).copied().flatten();
                     left = match wrap {
-                        Some(_) => self.wrapped(wrap, iter.span),
+                        Some(wrap) => self.wrapped(wrap, iter.span),
                         None => Err(Flow::Fail(error, failed_at)),
                     };
                     break;
@@ -1203,16 +1212,11 @@ impl Interp {
         }
     }
 
-    /// A failure passed up as the wrapper `wrap` makes, when there is one: `value? from Wrap(...)`
+    /// A failure passed up as the wrapper `wrap` makes: `value? from Wrap(...)`
     /// passes the failure up as `Wrap(...)`, made only then.
-    fn wrapped(&mut self, wrap: Option<&'static Expr>, at: Span) -> Run<()> {
-        match wrap {
-            Some(wrap) => {
-                let wrapper = self.eval(wrap)?;
-                Err(Flow::Fail(wrapper, at))
-            }
-            None => unsupported("a failure lost as it was wrapped"),
-        }
+    fn wrapped(&mut self, wrap: &'static Expr, at: Span) -> Run<()> {
+        let wrapper = self.eval(wrap)?;
+        Err(Flow::Fail(wrapper, at))
     }
 
     /// Leaving a loop, as `left` says, over generators made for it: each is let go there, the
@@ -1248,7 +1252,7 @@ impl Interp {
                     Err(Flow::Fail(error, failed_at))
                 }
                 (Flow::Fail(cleanup, failed_at), _) => match wrap {
-                    Some(_) => self.wrapped(wrap, at),
+                    Some(wrap) => self.wrapped(wrap, at),
                     None => Err(Flow::Fail(cleanup, failed_at)),
                 },
                 (other, _) => return Err(other),

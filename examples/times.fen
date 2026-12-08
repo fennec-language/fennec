@@ -10,20 +10,20 @@ from std.time import Duration, Time
 def next_due(done: Time, every: Duration) -> str:
     return (done + every).format("%a %d %b %Y")
 
-test "a moment prints as RFC 3339 text and reads back"():
+test "a moment prints as RFC 3339 text and reads back":
     landing = Time.utc(year=1969, month=7, day=20, hour=20, minute=17, second=40)?
     assert str(landing) == "1969-07-20T20:17:40Z"
     assert landing.nanos == -14_182_940_000_000_000
     assert Time.parse(str(landing))? == landing
     assert landing.weekday() == 6
 
-test "an offset is taken off, and a fraction kept"():
+test "an offset is taken off, and a fraction kept":
     found = Time.parse("2026-11-06T23:55:56.25+02:00")?
     assert found.iso() == "2026-11-06T21:55:56.25Z"
     assert found.nanosecond() == 250_000_000
     assert Time.parse("2026-11-06 21:55:56.123456789123z")?.nanosecond() == 123_456_789
 
-test "text that isn't RFC 3339 fails, saying what it was given"():
+test "text that isn't RFC 3339 fails, saying what it was given":
     mut problem = failure_of(() => Time.parse("2026-11-06T21:55")?)
     assert problem is not None
     assert (
@@ -42,12 +42,12 @@ def is_date(year: int, month: int, day: int) -> bool:
         return False
     return True
 
-test "the calendar has leap days where it should"():
+test "the calendar has leap days where it should":
     assert is_date(2024, month=2, day=29) and is_date(2000, month=2, day=29)
     assert not is_date(1900, month=2, day=29) and not is_date(2023, month=2, day=29)
     assert not is_date(2262, month=1, day=1) and not is_date(2026, month=4, day=31)
 
-test "every day from 1678 to 2261 comes back as the same date"():
+test "every day from 1678 to 2261 comes back as the same date":
     first = Time.utc(year=1678, month=1, day=1)?.days()
     last = Time.utc(year=2261, month=12, day=31)?.days()
     mut days = first
@@ -64,13 +64,13 @@ test "every day from 1678 to 2261 comes back as the same date"():
             year += 1
             day_of_year = 1
 
-test "format lays a moment out"():
+test "format lays a moment out":
     moment = Time.utc(year=2026, month=11, day=6, hour=21, minute=55, second=56)?
     assert moment.format("%a %d %b %Y %H:%M") == "Fri 06 Nov 2026 21:55"
     assert moment.format("%A %B %j %y %z %Z 100%% %q") == "Friday November 310 26 +0000 UTC 100% %q"
     assert next_due(moment, every=Duration.hours(24 * 7)) == "Fri 13 Nov 2026"
 
-test "durations print as they're written"():
+test "durations print as they're written":
     assert str(Duration.seconds(1.0 / 60.0)) == "16.666667ms"
     assert str(1h30min) == "1h30min"
     assert str(90500ms) == "1min30.5s"
@@ -90,7 +90,7 @@ struct Visit:
     at: Time
     stayed: Duration
 
-test "a time saves as RFC 3339 text and a duration as its nanoseconds"():
+test "a time saves as RFC 3339 text and a duration as its nanoseconds":
     visit = Visit(at=Time.utc(year=2026, month=11, day=6, hour=21)?, stayed=1h30min)
     text = json.dumps(visit)
     assert text == "{\"at\": \"2026-11-06T21:00:00Z\", \"stayed\": 5400000000000}"

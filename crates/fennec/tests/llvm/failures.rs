@@ -3540,7 +3540,8 @@ type SourceCrash<'a> = (String, &'a str, &'a str, &'a [(&'a str, &'a str)]);
 /// would leave a call of the source, so its chain names the function the `with` is in: one in the
 /// source's own text, one in a function it calls, one in an arrow in it, which says the arrow's
 /// call and not the `with`'s twice, one from a source inside another, and one in a standard
-/// library source the source opens. Each skipped the function holding the `with`.
+/// library source the source opens. Each skipped the function holding the `with`. So did an error
+/// a standard library source inside it raises, which passes up the same way.
 #[test]
 fn a_crash_leaving_a_with_source_of_the_programs_says_its_call() -> std::io::Result<()> {
     if !ready() {
@@ -3570,7 +3571,12 @@ fn a_crash_leaving_a_with_source_of_the_programs_says_its_call() -> std::io::Res
                def bound(net: Net) -> int fails NetError:\n    with socket(net, 99999)? as _:\n        \
                return 1\n    return 0\n\n\
                def main(net: Net, stdout: Stdout) fails NetError:\n    stdout.print(bound(net)?)\n";
-    let cases: [SourceCrash<'_>; 5] = [
+    let opened = "from std.fs import Fs, File\n\ndef opened(fs: Fs, path: str) -> with File fails IoError:\n    \
+                  with fs.open(path)? as file:\n        lend file\n\n\
+                  def counted(fs: Fs) -> int fails IoError:\n    with opened(fs, \"missing.txt\")? as _:\n        \
+                  return 1\n    return 0\n\n\
+                  def main(fs: Fs, stdout: Stdout) fails IoError:\n    stdout.print(counted(fs)?)\n";
+    let cases: [SourceCrash<'_>; 6] = [
         (program(0), "8:11", "picked", &[("run", "25:14"), ("main", "37:18")]),
         (program(1), "2:12", "nth", &[("via", "12:11"), ("run", "28:14"), ("main", "37:18")]),
         (
@@ -3581,6 +3587,7 @@ fn a_crash_leaving_a_with_source_of_the_programs_says_its_call() -> std::io::Res
         ),
         (program(3), "8:11", "picked", &[("inner", "20:10"), ("run", "33:10"), ("main", "37:18")]),
         (net.to_owned(), "4:10", "socket", &[("bound", "8:10"), ("main", "13:18")]),
+        (opened.to_owned(), "4:10", "opened", &[("counted", "8:10"), ("main", "13:18")]),
     ];
     for (which, (source, place, crashed_in, chain)) in cases.into_iter().enumerate() {
         let name = format!("source_crash_{which}");

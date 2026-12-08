@@ -440,6 +440,7 @@ impl FnCx<'_> {
         for item in &items {
             self.launch_takes_a_try(item);
         }
+        let launching = items.iter().any(|item| is_launch(item));
         for (item, ty) in items.iter().zip(&types) {
             let shared = self.checker.program.takes_lock(ty);
             if shared && names.is_empty() {
@@ -491,11 +492,14 @@ impl FnCx<'_> {
             };
             self.lock.replace(format!("while {names} {verb} locked"))
         };
+        let outer_launch = self.in_launch_block;
+        self.in_launch_block |= launching;
         self.push(false);
         if let ([value], [_, _, ..]) = (items.as_slice(), names) {
             self.split_lent(value, types.first().unwrap_or(&Type::Unknown), names, body);
             let flow = self.stmts(body, used);
             self.pop();
+            self.in_launch_block = outer_launch;
             self.lock = outer;
             self.locked_types = outer_types;
             return flow;
@@ -507,6 +511,7 @@ impl FnCx<'_> {
         }
         let flow = self.with_body((value, names), body, used);
         self.pop();
+        self.in_launch_block = outer_launch;
         self.lock = outer;
         self.locked_types = outer_types;
         flow
@@ -834,5 +839,14 @@ impl FnCx<'_> {
             }
             _ => None,
         }
+    }
+}
+
+/// Whether a `with`'s value is a call of `launch`, with its `?` or without.
+fn is_launch(item: &Expr) -> bool {
+    match &item.kind {
+        ExprKind::Try { value, .. } => is_launch(value),
+        ExprKind::Call { callee, .. } => matches!(&callee.kind, ExprKind::Name(name) if name == "launch"),
+        _ => false,
     }
 }

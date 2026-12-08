@@ -277,6 +277,7 @@ task-with-no-messages-takes | none yet
 line-covers-task-with-launch | none yet
 inbox-size-16-unless-given | none yet
 task-runs-runtime-threads-with | none yet
+not-built-yet-yield-inside | not built
 channels-always-bounded-send-waits | none yet
 both-ends-plain-values-there | none yet
 send-message-fails-with-closed | none yet

@@ -254,6 +254,9 @@ impl FnCx<'_> {
             span,
             "work out the items under the lock, then yield them after the block",
         );
+        if self.in_launch_block {
+            self.error(crate::messages::yield_in_launch_block(span));
+        }
         let ty = self.expr(value);
         self.lent_not_given(value, &ty, "yields");
         // A function that yields gives back its items one at a time, so it says so, once.

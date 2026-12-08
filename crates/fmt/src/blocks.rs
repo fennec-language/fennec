@@ -188,9 +188,14 @@ impl<'s, 't> Driver<'s, 't> {
             });
         match split {
             Some(colon) => {
-                let (header, body) = line.split_at(colon + 1);
+                let (header, _) = line.split_at(colon + 1);
                 write(&mut self.writer, &header.shaped(room), level, None);
-                write(&mut self.writer, &body.shaped(room.saturating_sub(INDENT)), level + 1, comment);
+                // The body is written as the next pass reads it, a line of its own in the block
+                // its header opens, so it gets every break that line would: a long `except` in it
+                // moves its value under it now, not on a second pass.
+                let opened = opened_kind(toks.get(..=colon).unwrap_or(&[]));
+                let body = runs(indexes.get(colon + 1..).unwrap_or(&[]));
+                self.write_line(&body, level + 1, opened, next, false);
             }
             None => write(&mut self.writer, &line.shaped(room), level, comment),
         }
@@ -313,6 +318,18 @@ fn except_runs_over(item: &Item<'_>, level: usize) -> bool {
         .lines
         .iter()
         .any(|line| line.code.contains("except") && line.indent + line.code.chars().count() > WIDTH)
+}
+
+/// Token indexes in order, as the runs of neighbours they make: `[3, 4, 5, 9]` is `[(3, 6), (9, 10)]`.
+fn runs(indexes: &[usize]) -> Vec<(usize, usize)> {
+    let mut runs: Vec<(usize, usize)> = Vec::new();
+    for &at in indexes {
+        match runs.last_mut() {
+            Some((_, end)) if *end == at => *end = at + 1,
+            _ => runs.push((at, at + 1)),
+        }
+    }
+    runs
 }
 
 /// Whether a line has a `:` outside brackets, which a line with a body always has.

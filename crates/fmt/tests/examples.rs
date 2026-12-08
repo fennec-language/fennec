@@ -81,6 +81,56 @@ fn the_prelude_keeps_its_meaning() {
     }
 }
 
+/// Every `.fen` file under `dir`, at any depth, but none in a build's or a tool's own folder.
+fn fen_files_under(dir: &Path, paths: &mut Vec<PathBuf>) -> std::io::Result<()> {
+    for entry in fs::read_dir(dir)? {
+        let path = entry?.path();
+        let name = path.file_name().and_then(|name| name.to_str()).unwrap_or("");
+        if path.is_dir() {
+            if !matches!(name, "target" | "node_modules" | ".git" | ".claude") {
+                fen_files_under(&path, paths)?;
+            }
+        } else if path.extension().is_some_and(|ext| ext == "fen") {
+            paths.push(path);
+        }
+    }
+    Ok(())
+}
+
+/// One pass of the formatter reaches its fixed point on every `.fen` file in the repo that parses,
+/// fixtures and tests' programs included, which needn't be formatted already: formatting what it
+/// gives changes nothing, and neither pass changes the syntax tree.
+#[test]
+fn every_fen_file_in_the_repo_formats_in_one_pass() {
+    let mut paths = Vec::new();
+    fen_files_under(&examples_dir().join(".."), &mut paths).unwrap();
+    paths.sort();
+    let (mut parsed, mut unsettled) = (0, Vec::new());
+    for path in &paths {
+        // Some fixtures aren't UTF-8 on purpose, and some don't parse: neither has a fixed point.
+        let Ok(source) = fs::read_to_string(path) else { continue };
+        let Ok(before) = fennec_syntax::parse(&source) else { continue };
+        parsed += 1;
+        let once = fennec_fmt::format(&source);
+        let twice = once.as_ref().map(|once| fennec_fmt::format(once));
+        let same_tree = once.as_ref().is_ok_and(|once| {
+            fennec_syntax::parse(once)
+                .is_ok_and(|after| fennec_fmt::without_spans(&after) == fennec_fmt::without_spans(&before))
+        });
+        if !same_tree || twice != once.as_ref().map(|once| Ok(once.clone())) {
+            unsettled.push(path.display().to_string());
+        }
+    }
+    // Finding few would pass with little checked.
+    assert!(parsed > 1000, "only {parsed} of {} .fen files parsed", paths.len());
+    assert!(
+        unsettled.is_empty(),
+        "one pass of fmt didn't settle {} files:\n{}",
+        unsettled.len(),
+        unsettled.join("\n")
+    );
+}
+
 /// A program of about `lines` lines, made of the examples over and over.
 fn big_program(lines: usize) -> std::io::Result<String> {
     let sources =

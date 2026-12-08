@@ -96,6 +96,12 @@ fn the_fennec_command_never_imports_what_std_keeps_for_itself() -> std::io::Resu
 /// The test starts the daemon, rather than leaving that to `fennec run`: a command waits only 2
 /// seconds for a daemon it starts, and on a loaded machine builds in its own process and goes on
 /// while the daemon is still starting, so a `daemon status` right after could find none yet.
+///
+/// Its commands are started as the daemon is, not through `sh` as `output_within` starts them: the
+/// environment names the daemon's socket, and macOS's `sh` drops the `DYLD_` variables Cargo gives
+/// a test. A run through `sh` looked for another socket and started a daemon of its own, which a
+/// status listing two daemons, read by its first line, showed or hid by the order of their names.
+/// So the test also holds the status to one daemon.
 #[cfg(unix)]
 #[test]
 fn fennec_std_tests_leaves_the_daemon_alone() -> std::io::Result<()> {
@@ -123,13 +129,15 @@ fn fennec_std_tests_leaves_the_daemon_alone() -> std::io::Result<()> {
     };
     let status_output =
         || allowed(crate::executables::fennec_command()).args(["daemon", "status"]).output_within();
-    // The daemon's first line, as "running: Fennec …, process …, up … s, 2 requests served".
+    // The one daemon's line, as "running: Fennec …, process …, up … s, 2 requests served".
     let served = || -> std::io::Result<String> {
         let said = String::from_utf8_lossy(&status_output()?.stdout).into_owned();
-        Ok(said.lines().next().unwrap_or_default().to_owned())
+        let running: Vec<&str> = said.lines().filter(|line| line.starts_with("running: ")).collect();
+        assert_eq!(running.len(), 1, "one daemon should be running: {said}");
+        Ok(running.concat())
     };
     let run = |command: Command, which: &str| -> std::io::Result<()> {
-        let ran = allowed(command).args(["run", "--no-test", &shown]).output_before(FENNEC_DEADLINE)?;
+        let ran = allowed(command).args(["run", "--no-test", &shown]).output()?;
         let said = String::from_utf8_lossy(&ran.stderr);
         assert!(ran.status.success() && ran.stdout == b"hi\n", "{which} didn't run the program: {said}");
         Ok(())

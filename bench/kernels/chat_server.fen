@@ -188,13 +188,13 @@ def main(stdout: Stdout) fails Closed | Crashed:
         with channel[HubReport](size=1) as reports:
             back = results.sender()
             report_to = reports.sender()
-            with launch((inbox) => shard(inbox, back)?, inbox_size=256)? as first:
-                with launch((inbox) => shard(inbox, back)?, inbox_size=256)? as second:
-                    with launch((inbox) => shard(inbox, back)?, inbox_size=256)? as third:
-                        with launch((inbox) => shard(inbox, back)?, inbox_size=256)? as fourth:
+            with launch((inbox) => shard(inbox, back), inbox_size=256)? as first:
+                with launch((inbox) => shard(inbox, back), inbox_size=256)? as second:
+                    with launch((inbox) => shard(inbox, back), inbox_size=256)? as third:
+                        with launch((inbox) => shard(inbox, back), inbox_size=256)? as fourth:
                             shards = [first, second, third, fourth]
                             with launch(
-                                (inbox) => hub(inbox, shards, report_to)?,
+                                (inbox) => hub(inbox, shards, report_to),
                                 inbox_size=64,
                             )? as to_hub:
                                 for event in sent:

@@ -20,7 +20,7 @@ def waited(net: Net, clock: Clock, stdout: Stdout) fails Closed | Crashed | NetE
         with launch(
             () => crasher(),
         )? as broken, launch(
-            () => reads(net, port)?,
+            () => reads(net, port),
             stop_after=200ms,
         )? as reader:
             heard = results.receive()

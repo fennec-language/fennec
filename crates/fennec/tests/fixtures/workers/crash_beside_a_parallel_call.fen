@@ -14,7 +14,7 @@ def spread(out: Sender[int]) fails Closed:
     out.send(len(parts))?
 
 def gather(results: Channel[int], ref got: int) fails Closed | Crashed:
-    with launch(() => crasher())? as broken, launch(() => spread(results.sender())?)? as spreads:
+    with launch(() => crasher())? as broken, launch(() => spread(results.sender()))? as spreads:
         for _ in range(2):
             heard = results.receive() else break
             got += heard

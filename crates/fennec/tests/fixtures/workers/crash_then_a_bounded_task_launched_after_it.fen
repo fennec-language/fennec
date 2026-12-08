@@ -28,12 +28,12 @@ def late(net: Net, clock: Clock, port: int, out: Sender[int]) fails Closed | Net
 def waited(net: Net, clock: Clock, stdout: Stdout) fails Closed | Crashed | NetError:
     with net.listen(0)? as server, channel[int](size=1) as results:
         port = server.port
-        with launch(() => says_then_crashes(results.sender())?)? as broken:
+        with launch(() => says_then_crashes(results.sender()))? as broken:
             _ = results.receive()
             # Well past where a bound counted from the crash would be up.
             clock.sleep(1500ms)
             launched = clock.now()
-            with launch(() => late(net, clock, port, results.sender())?, stop_after=1s)? as later:
+            with launch(() => late(net, clock, port, results.sender()), stop_after=1s)? as later:
                 stdout.print("heard", results.receive())
                 stdout.print("then", results.receive())
                 took = clock.now() - launched

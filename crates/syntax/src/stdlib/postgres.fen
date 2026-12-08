@@ -25,7 +25,7 @@
 ##
 ## `connect` lends a pool of connections, 10 unless `pool_size=` says, each kept by a task of its
 ## own in `std.concurrent`. A connection runs one query at a time, so `transaction()` and
-## `borrow()` each lend one to a block, waiting up to `wait=`, `30s` unless it's set, for one to
+## `borrow()` each lend one to a block, waiting up to `timeout=`, `30s` unless it's set, for one to
 ## come free. Its connections are TLS unless `tls=False` says otherwise.
 ##
 ## Inside this module, which a program doesn't call into, what a client sends is made as bytes
@@ -622,7 +622,7 @@ def failure_from_fields(fields: dict[str, str]) -> SqlError:
 ##
 ## found = postgres.settings("postgres://ana@localhost", tls=False)?
 ## stdout.print(found.host, found.port, found.user, found.database)
-## stdout.print(found.pool_size, found.wait, found.tls)
+## stdout.print(found.pool_size, found.timeout, found.tls)
 ## ```
 ## ```output
 ## localhost 5432 ana ana
@@ -634,11 +634,11 @@ export struct PgSettings:
     user: str
     database: str
     pool_size: int
-    wait: Duration
+    timeout: Duration
     tls: bool
 
-## The settings in `url`, `postgres://user@host:port/database?pool_size=20&wait=5s`, with
-## `pool_size`, `wait` and `tls` given beside it. `pool_size` and `wait` may be in the URL or an
+## The settings in `url`, `postgres://user@host:port/database?pool_size=20&timeout=5s`, with
+## `pool_size`, `timeout` and `tls` given beside it. `pool_size` and `timeout` may be in the URL or an
 ## argument, not both, and are 10 and `30s` when neither has it. `tls` is `True` unless it's
 ## given. The port is 5432 and the database is the user's name unless the URL says. A URL with a
 ## password in it, `postgres://user:password@host/database`, has to be a `Secret`, as
@@ -649,9 +649,9 @@ export struct PgSettings:
 ## ```fennec
 ## from std import postgres
 ##
-## found = postgres.settings("postgres://app@db.internal:6000/shop?pool_size=20&wait=5s")?
+## found = postgres.settings("postgres://app@db.internal:6000/shop?pool_size=20&timeout=5s")?
 ## stdout.print(found.host, found.port, found.user, found.database)
-## stdout.print(found.pool_size, found.wait, found.tls)
+## stdout.print(found.pool_size, found.timeout, found.tls)
 ## ```
 ## ```output
 ## db.internal 6000 app shop
@@ -660,7 +660,7 @@ export struct PgSettings:
 export def settings(
     url: str | Secret[str],
     pool_size: int? = None,
-    wait: Duration? = None,
+    timeout: Duration? = None,
     tls: bool? = None,
 ) -> PgSettings fails SqlError:
     written = url_text(url)
@@ -683,9 +683,9 @@ export def settings(
     if database == "":
         database = user
     for name in read.query.keys():
-        if name != "pool_size" and name != "wait":
+        if name != "pool_size" and name != "timeout":
             fail .Failed(
-                reason=f"the database URL's `{name}` isn't a setting: `pool_size` and `wait` are",
+                reason=f"the database URL's `{name}` isn't a setting: `pool_size` and `timeout` are",
             )
     mut size = 10
     if "pool_size" in read.query:
@@ -697,11 +697,11 @@ export def settings(
         size = pool_size
     if size < 1: fail .Failed(reason=f"a pool needs at least one connection, not {size}")
     mut waiting = 30s
-    if "wait" in read.query:
-        if wait is not None: fail set_twice("wait")
-        waiting = duration_of(read.query["wait"])?
-    elif wait is not None:
-        waiting = wait
+    if "timeout" in read.query:
+        if timeout is not None: fail set_twice("timeout")
+        waiting = duration_of(read.query["timeout"])?
+    elif timeout is not None:
+        waiting = timeout
     secure = tls else True
     return PgSettings(
         host=read.host,
@@ -709,7 +709,7 @@ export def settings(
         user=user,
         database=database,
         pool_size=size,
-        wait=waiting,
+        timeout=waiting,
         tls=secure,
     )
 
@@ -743,10 +743,10 @@ def masked(text: str) -> str:
 def set_twice(name: str) -> SqlError:
     return .Failed(reason=f"`{name}` is set in the database URL and as an argument: set it in one")
 
-## A wait written in a URL: whole milliseconds, seconds or minutes, like `500ms`, `5s` or `2m`.
+## A timeout written in a URL: whole milliseconds, seconds or minutes, like `500ms`, `5s` or `2m`.
 def duration_of(text: str) -> Duration fails SqlError:
     wrong = SqlError.Failed(
-        reason=f"the database URL's `wait` is like `5s`, `500ms` or `2m`, not `{text}`",
+        reason=f"the database URL's `timeout` is like `5s`, `500ms` or `2m`, not `{text}`",
     )
     if text.endswith("ms"): return Duration.millis(int(text[:-2]) else fail wrong)
     if text.endswith("s"): return Duration.millis((int(text[:-1]) else fail wrong) * 1000)
@@ -770,7 +770,7 @@ def duration_of(text: str) -> Duration fails SqlError:
 ##
 ## The pool has up to `pool_size` connections, 10 unless the URL or an argument says, and
 ## `pool_size=1` for one. One connects now, so a wrong URL or password fails here, and the rest
-## when they're first needed. `db.transaction()` and `db.borrow()` wait up to `wait`, `30s`
+## when they're first needed. `db.transaction()` and `db.borrow()` wait up to `timeout`, `30s`
 ## unless it's set, for a connection to come free.
 ##
 ## ```fennec check
@@ -791,11 +791,11 @@ export def connect(
     url: str | Secret[str],
     password: Secret[str]? = None,
     pool_size: int? = None,
-    wait: Duration? = None,
+    timeout: Duration? = None,
     tls: bool? = None,
     allow_weak_sign_in = False,
 ) -> with PgPool fails SqlError:
-    found = settings(url, pool_size=pool_size, wait=wait, tls=tls)?
+    found = settings(url, pool_size=pool_size, timeout=timeout, tls=tls)?
     mut secret = password
     in_url = password_in(url)?
     if in_url is not None:
@@ -806,7 +806,7 @@ export def connect(
     with pool[PgDatabase, SqlError](
         open=() => signed_in(net, entropy, found, secret, allow_weak_sign_in)?,
         size=found.pool_size,
-        wait=found.wait,
+        timeout=found.timeout,
         first=first,
     ) else fail .Failed(reason="the pool's tasks crashed") as connections:
         lend PgPool(_pool=connections) except:
@@ -849,7 +849,7 @@ export struct PgPool:
     _pool: Pool[PgDatabase]
 
     ## A transaction for a `with` block, on a connection of its own: it commits when the block
-    ## ends, and rolls back if the block fails or crashes. Waits up to the pool's `wait` for a
+    ## ends, and rolls back if the block fails or crashes. Waits up to the pool's `timeout` for a
     ## connection, then fails with `Timeout`.
     ##
     ## ```fennec check
@@ -871,7 +871,7 @@ export struct PgPool:
                     pass
 
     ## A connection of its own for a `with` block, for queries that go together without a
-    ## transaction. Waits up to the pool's `wait` for one, then fails with `Timeout`.
+    ## transaction. Waits up to the pool's `timeout` for one, then fails with `Timeout`.
     ##
     ## ```fennec check
     ## from std import postgres
@@ -1146,7 +1146,7 @@ export struct PgDatabase:
         mut marked = False
         while True:
             # A server that doesn't answer soon isn't kept waiting for: the connection's replaced.
-            message = next_message(self._conn, ref reader, wait=Duration.millis(RESET_WAIT_MS))?
+            message = next_message(self._conn, ref reader, timeout=Duration.millis(RESET_WAIT_MS))?
             match message:
                 case .Row(cells=cells, present=_):
                     if len(cells) == 1 and cells[0] == RESET_MARK.encode():
@@ -1273,21 +1273,21 @@ def send(conn: Connection, data: bytes) fails SqlError:
     conn.write(data) except error:
         fail .Failed(reason=f"the connection to the server failed: {error.message()}")
 
-## What the server's sent next, waiting for at most `wait` when it's given.
-def more_from(conn: Connection, wait: Duration?) -> bytes fails NetError:
-    if wait is None: return conn.read(65536)?
-    return conn.read(65536, timeout=wait)?
+## What the server's sent next, waiting for at most `timeout` when it's given.
+def more_from(conn: Connection, timeout: Duration?) -> bytes fails NetError:
+    if timeout is None: return conn.read(65536)?
+    return conn.read(65536, timeout=timeout)?
 
-## The next whole message from the server, waiting for it, for at most `wait` when it's given.
+## The next whole message from the server, waiting for it, for at most `timeout` when it's given.
 def next_message(
     conn: Connection,
     ref reader: PgReader,
-    wait: Duration? = None,
+    timeout: Duration? = None,
 ) -> PgMessage fails SqlError:
     while True:
         found = reader.next()?
         if found is not None: return found
-        more = more_from(conn, wait) except error:
+        more = more_from(conn, timeout) except error:
             fail .Failed(reason=f"the connection to the server failed: {error.message()}")
         if len(more) == 0: fail .Failed(reason="the server closed the connection")
         reader.feed(more)

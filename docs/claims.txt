@@ -11,7 +11,7 @@
 #   `# help:` lines it says too, and its twin that checks; or a test of the refusal.
 # - outside: a test against the real system or a hostile peer, which a recording can't show.
 # - cost: a count, or a bench with a bound.
-# - explains: a sentence with nothing of its own to show, and who read it and found so.
+# - explains: a sentence with nothing of its own to show, which someone read and found so: `read`.
 # - not built: a sentence that says **Not built yet**.
 # - none yet: nothing shows it yet. There are at most as many as the limit below, which only
 #   comes down.
@@ -21,11 +21,11 @@
 #
 # A new sentence takes an id the page doesn't have, from its first words, and a row here.
 
-at most | none yet | 674
+at most | none yet | 664
 
-page-source-truth-for-language | explains | coverage-lane
-if-decisions-md-disagrees-with | explains | coverage-lane
-everything-here-built-unless-says | explains | coverage-lane
+page-source-truth-for-language | explains | read
+if-decisions-md-disagrees-with | explains | read
+everything-here-built-unless-says | explains | read
 fennec-reads-glance-builds-almost | none yet
 everything-plain-value-default-compiler | runs | docs/claims/four-rules.fen docs/claims/copies.fen
 name-holds-own-value | runs | docs/claims/four-rules.fen
@@ -59,12 +59,12 @@ second-use-compiler-cant-see | runs | docs/claims/generator-used-again-in-a-loop
 generator-can-fail-got-with | runs | docs/claims/generator-that-can-fail.fen
 there-can-named-built-another | runs | docs/claims/generator-that-can-fail.fen
 anywhere-else-compile-error-since | refused | docs/claims/generator-that-can-fail-refused.fen
-docs-generators-md-lists-each | explains | coverage-lane
+docs-generators-md-lists-each | explains | read
 generator-function-cant-take-ref | refused | docs/claims/generator-takes-no-ref-refused.fen
-generator-runs-little-time-after | explains | coverage-lane
-take-copy-give-back-list | explains | coverage-lane
+generator-runs-little-time-after | explains | read
+take-copy-give-back-list | explains | read
 one-silent-mistake-remains-changing | runs | docs/claims/silent-mistake.fen
-rule-gets-added-for-only | explains | coverage-lane
+rule-gets-added-for-only | explains | read
 enumerate-takes-anything-you-can | runs | docs/claims/loops.fen
 for-i-ref-x-in | refused | docs/claims/loops-refused.fen docs/claims/loops.fen
 for-unit-id-ref-unit | runs | docs/claims/loops.fen
@@ -81,7 +81,7 @@ items-for-keyed-things-dict | runs | docs/claims/loops.fen
 not-built-yet-for-your-2 | not built
 looping-over-dict-gives-keys | runs | docs/claims/loops.fen
 generator-passed-call-like-sum | refused | docs/claims/loops-changes-refused.fen
-use-loop-for | explains | coverage-lane
+use-loop-for | explains | read
 f-ref-xs-i-ref | refused | docs/claims/loops-changes-refused.fen
 xs-swap-i-j-swaps | runs | docs/claims/loops.fen docs/claims/loops-refused.fen
 copy-x-field-makes-changed | runs | docs/claims/copies.fen docs/claims/copy-runs-where-rules.fen
@@ -111,12 +111,12 @@ not-built-yet-u64-literal | not built
 sized-integer-saves-as-number | runs | examples/json_sized_ints.fen
 u64-saves-as-whole-number | runs | examples/json_u64.fen crates/fennec/tests/examples.rs::error_examples_the_checker_catches_fail_with_their_expected_message
 every-sized-type-checks-overflow | runs | crates/fennec/tests/llvm/failures.rs::what_overflows_a_size_stops_the_program
-wrapping-saturating-methods-for-when | explains | coverage-lane
+wrapping-saturating-methods-for-when | explains | read
 bit-work-not-arithmetic-drops | runs | examples/sized_numbers.fen crates/fennec/tests/llvm/numbers.rs::a_shift_drops_bits_past_a_sizes_top
 count-past-type-width-stops | runs | crates/fennec/tests/llvm/failures.rs::what_overflows_a_size_stops_the_program crates/fennec/tests/llvm/failures.rs::a_bad_shift_fails_as_pinned
 floats-give-same-bits-every | runs | docs/claims/floats-same-bits-everywhere.fen
 arithmetic-sqrt-exact-in-ieee | runs | docs/claims/floats-same-bits-everywhere.fen crates/oracle/tests/programs.rs::std_math_runs_from_its_own_source
-each-platform-own-c-library | explains | coverage-lane
+each-platform-own-c-library | explains | read
 round-x-places-scales-power | runs | docs/claims/floats-same-bits-everywhere.fen crates/oracle/tests/programs.rs::rounding_scales_by_the_power_of_ten_nearest_it
 round-tie-goes-by-what-x-is | runs | docs/claims/round-goes-by-what-x-is.fen
 std-random-random-seed-draws | runs | examples/std_random.fen crates/oracle/tests/programs.rs::a_seeded_random_draws_the_compiled_numbers_and_entropy_seeds_one
@@ -127,7 +127,7 @@ floats-one-total-order-nan | runs | crates/fennec/tests/llvm/numbers.rs::floats_
 hashing-sorting-all-follow | runs | crates/fennec/tests/llvm/numbers.rs::floats_compare_and_hash_as_decided crates/fennec/tests/llvm/numbers.rs::floats_in_cases_and_fields_compare_and_hash_as_floats_do
 not-built-yet-using-compiler | not built
 std-math-vec2-vec3-vec4 | runs | examples/game_math_f32.fen crates/fennec/tests/game_math.rs::std_maths_f32_types_give_what_glams_give crates/fennec/tests/game_math.rs::std_math_gives_what_glam_gives
-they-re-concrete-types-not | explains | coverage-lane
+they-re-concrete-types-not | explains | read
 number-written-out-goes-into | runs | crates/fennec/tests/llvm/numbers.rs::a_float_written_out_takes_f32_by_an_operator_min_max_and_a_case
 each-matches-glam-own-type | runs | crates/fennec/tests/game_math.rs::std_maths_f32_types_give_what_glams_give crates/fennec/tests/game_math.rs::std_math_gives_what_glam_gives
 numbers-written-out-joined-arithmetic | runs | crates/fennec/tests/llvm/numbers.rs::sums_of_literals_are_worked_out_in_the_size_they_go_into crates/check/tests/types.rs::sums_of_literals_take_the_size_they_go_into
@@ -141,16 +141,16 @@ size-never-changes-doesnt-go | refused | docs/claims/array-isnt-a-list-refused.f
 wrong-count-position-known-outside | refused | crates/check/tests/types.rs::a_fixed_size_array_refuses_a_wrong_size_or_position crates/fennec/tests/examples.rs::error_examples_the_checker_catches_fail_with_their_expected_message
 buffer-t-growable-run-slots | runs | examples/buffer.fen
 room-capacity-always-least-what | runs | examples/buffer.fen crates/fennec/tests/llvm/loops.rs::a_buffer_reserves_room_for_that_many_more crates/oracle/tests/programs.rs::a_buffers_room_is_known_only_as_far_as_its_promised
-how-much-room-beyond-how | explains | coverage-lane
-units-update-unit-id-value | none yet
-tables-for-large-flat-data | none yet
-id-index-tag-add-took | none yet
-id-made-before-copy-table | none yet
-each-add-gives-id-tag | none yet
-program-never-sees-tag-id | none yet
-id-local-process-table | none yet
-name-something-across-servers-send | none yet
-id-from-another-table-finds | none yet
+how-much-room-beyond-how | explains | read
+units-update-unit-id-value | runs | docs/claims/table-update-and-reused-slots.fen crates/oracle/tests/programs.rs::a_table_gives_each_item_an_id_that_finds_it_or_nothing
+tables-for-large-flat-data | explains | read
+id-index-tag-add-took | runs | docs/claims/table-update-and-reused-slots.fen examples/id_in_a_map.fen crates/oracle/tests/programs.rs::a_table_gives_each_item_an_id_that_finds_it_or_nothing
+id-made-before-copy-table | runs | docs/claims/table-ids-across-copies.fen
+each-add-gives-id-tag | runs | docs/claims/table-ids-across-copies.fen
+program-never-sees-tag-id | refused | docs/claims/id-cant-be-ordered-refused.fen examples/id_in_a_map.fen
+id-local-process-table | explains | read
+name-something-across-servers-send | explains | read
+id-from-another-table-finds | runs | examples/id_in_a_map.fen crates/fennec/tests/llvm/stdlib.rs::ids_from_another_table_match_what_was_pinned
 four-questions-each-with-own | none yet
 question-words-can-change-mut | none yet
 every-borrow-lives-in-block | none yet
@@ -188,9 +188,9 @@ never-holds-one-own-type | none yet
 cant-store-function-captures-shared | none yet
 shown-as-what-holds-read | none yet
 shared-value-never-compared-nor | refused | crates/check/tests/shared.rs::a_shared_value_is_compared_only_inside_its_lock crates/fennec/tests/llvm/locks.rs::shared_values_inside_other_values_cant_be_compared
-what-holds-would-read-under | explains | coverage-lane
+what-holds-would-read-under | explains | read
 compare-where-true-inside-lock | runs | docs/claims/compare-inside-the-lock.fen
-ask-whether-two-same-one | explains | coverage-lane
+ask-whether-two-same-one | explains | read
 inside-lock-body-nothing-shows | none yet
 use-name-lock-gives-after | none yet
 memory-freed-when-last-holder | none yet
@@ -795,7 +795,7 @@ once-megabyte-waiting-whatever-prints | none yet
 inside-lock-print-finds-megabyte | none yet
 nothing-printed-dropped-program-ends | none yet
 program-with-no-tasks-writes | none yet
-capability-isnt-value-reaches-outside | explains | checker-lane
+capability-isnt-value-reaches-outside | explains | read
 so-compared-or-key-compile-errors | refused | crates/check/tests/safety.rs::a_value_holding_a_capability_isnt_compared_or_a_key
 asking-whether-one-might-be | runs | docs/claims/capability-might-be-none-asked.fen
 chat-server-rooms-every-connection | none yet

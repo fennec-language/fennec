@@ -1537,7 +1537,7 @@ fn find_byte(bytes: &[u8], wanted: u8) -> Option<usize> {
 /// after. An empty separator fails, as the method says.
 fn split_into(state: &mut State, whole: &str, between: Option<&str>, at: Span) -> Result<i64, Diagnostic> {
     if between == Some("") {
-        return crate::collections::str_method(whole, "split", &[Value::str("")], at).map(|_| 0);
+        return Err(Diagnostic::new("can't split by an empty string", at));
     }
     let headers = state.tables.text_headers;
     let mut items = SPLIT_ITEMS.take();
@@ -1610,9 +1610,9 @@ mod place_tests {
         character(text, 5);
         let at = usize::try_from(text).unwrap();
         // Letting go of another string leaves it.
-        heap::free_text(other);
+        heap::free(other);
         assert_eq!(kept().0, at);
-        heap::free_text(text);
+        heap::free(text);
         assert_eq!(kept(), (0, 0, 0));
         finish();
     }
@@ -1670,10 +1670,10 @@ mod place_tests {
                     );
                     Some(())
                 });
-                heap::free_text(part);
+                heap::free(part);
             }
         }
-        heap::free_text(text);
+        heap::free(text);
         finish();
     }
 
@@ -1733,9 +1733,9 @@ mod place_tests {
         {
             let part = slice(text, from, to, 0, 0);
             with(|state| assert_eq!(super::text(state, part).as_deref(), Some(""), "[{from}:{to}]"));
-            heap::free_text(part);
+            heap::free(part);
         }
-        heap::free_text(text);
+        heap::free(text);
         finish();
     }
 }
@@ -1972,7 +1972,7 @@ mod concat_tests {
                 text = append(text, piece);
             }
             assert_eq!(read(text).1, 12 * u64::try_from(pieces).unwrap());
-            heap::free_text(text);
+            heap::free(text);
             allocated() - before
         };
         let joined = |pieces: usize| {
@@ -1986,8 +1986,8 @@ mod concat_tests {
             let comma = string(", ");
             let text = join(comma, list);
             assert_eq!(read(text).1, 14 * u64::try_from(pieces).unwrap() - 2);
-            heap::free_text(text);
-            heap::free_text(comma);
+            heap::free(text);
+            heap::free(comma);
             allocated() - before
         };
         for pieces in [1_000, 3_000, 10_000] {
@@ -2060,22 +2060,7 @@ mod sized_tests {
         assert!(failure.is_some_and(|failure| failure.message.contains("isn't built yet for a `u64`")));
     }
 
-    /// `u64.parse` takes 0 to 2^64 − 1 and nothing else.
-    #[test]
-    fn a_u64_parses_from_zero_to_its_most() {
-        begin();
-        let mut bits = 0;
-        assert_eq!(numbers::parse_u64(string("18446744073709551615"), &mut bits), 1);
-        assert_eq!(bits.cast_unsigned(), u64::MAX);
-        assert_eq!(numbers::parse_u64(string(" 42 "), &mut bits), 1);
-        assert_eq!(bits, 42);
-        for wrong in ["-1", "18446744073709551616", "1.5", ""] {
-            assert_eq!(numbers::parse_u64(string(wrong), &mut bits), 0, "{wrong:?}");
-        }
-        finish();
-    }
-
-    /// `int`, `u64` and `float` read text as Rust's own `trim` then `parse` do, whether it's short
+    /// `int` and `float` read text as Rust's own `trim` then `parse` do, whether it's short
     /// ASCII read where it is or anything else: every kind of whitespace around it, signs, too big,
     /// not a number, and the edge of what's read in place.
     #[test]
@@ -2114,11 +2099,6 @@ mod sized_tests {
                 },
                 "int {text:?}"
             );
-            let unsigned = numbers::parse_u64(address, &mut bits);
-            assert_eq!(unsigned == 1, text.trim().parse::<u64>().is_ok(), "u64 {text:?}");
-            if let Ok(n) = text.trim().parse::<u64>() {
-                assert_eq!(bits.cast_unsigned(), n);
-            }
             let float = numbers::parse_float(address, &mut bits);
             match text.trim().parse::<f64>() {
                 Ok(n) => assert_eq!(

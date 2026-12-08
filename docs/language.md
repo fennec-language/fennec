@@ -911,13 +911,13 @@ with postgres.connect(net, entropy, "postgres://app@db.internal/shop?pool_size=2
 ```
 
 - `postgres.connect` always lends a pool. <!-- claim: postgres-connect-always-lends-pool -->
-  `pool_size=10` and `wait=30s` unless given, as an argument or in the URL, and giving one in both is an error. <!-- claim: pool-size-10-wait-30s -->
+  `pool_size=10` and `timeout=30s` unless given, as an argument or in the URL, and giving one in both is an error. <!-- claim: pool-size-10-wait-30s -->
 - `with db.transaction()? as tx:` takes a connection for a transaction, and `with db.borrow()? as conn:` takes one for a block of statements. <!-- claim: with-db-transaction-as-tx -->
-  When every connection is in use, the block waits up to `wait` for one. <!-- claim: when-every-connection-in-use -->
+  When every connection is in use, the block waits up to `timeout` for one. <!-- claim: when-every-connection-in-use -->
 - Each connection lives inside one keeper task's `with`, and the keeper lends it to one block at a time, so nothing can leak or be used twice. <!-- claim: each-connection-lives-inside-one -->
   The block uses the connection itself: nothing is sent to the keeper to run. <!-- claim: block-uses-connection-itself-nothing -->
 - A block that fails or crashes has its connection reset before the next block gets it, and replaced if the keeper can't prove it clean, so the pool heals itself and never shrinks. <!-- claim: block-fails-crashes-connection-reset -->
-- Pools are written in plain Fennec in `std.concurrent`, as `pool[T](open=..., size=10, wait=30s)`, which `examples/std_pool.fen` shows, and `postgres.connect` lends one. <!-- claim: pools-written-in-plain-fennec -->
+- Pools are written in plain Fennec in `std.concurrent`, as `pool[T](open=..., size=10, timeout=30s)`, which `examples/std_pool.fen` shows, and `postgres.connect` lends one. <!-- claim: pools-written-in-plain-fennec -->
 
 ### When tasks stop or crash
 
@@ -1617,7 +1617,7 @@ Loading is safe on untrusted input: <!-- claim: loading-safe-untrusted-input -->
   - JSON and TOML nest at most 500 deep. <!-- claim: json-toml-nest-most-500 -->
     They don't limit the text's size, a string's length or a collection's length: what they make is never more than a few times the text, so the limit on what's read, as a server's on a body, bounds them. <!-- claim: they-dont-limit-text-size -->
   - The HTTP server reads at most 8 blank lines before a request, a request line and headers of at most 16,384 bytes together, each line refused as it's read once it's past what's left of them, at most 100 headers and a body of at most 10,485,760 bytes, by its `content-length` or in chunks. <!-- claim: http-server-reads-most-8 -->
-    A chunked body's size lines are at most 1,024 bytes each and, with its trailers, at most 1 MiB in all, and its extensions and trailers are passed over. <!-- claim: chunked-body-size-lines-most -->
+    A chunked body's size lines are at most 1,024 bytes each and, with its trailers, at most 1 MiB in all, each line refused as it's read once it's past what it may hold, and its extensions and trailers are passed over. <!-- claim: chunked-body-size-lines-most -->
     A `transfer-encoding` beside a `content-length`, on an HTTP/1.0 request, or not ending in `chunked`, is a 400, and another coding before `chunked` is a 501, so a proxy in front can't read where a body ends differently. <!-- claim: transfer-encoding-beside-content-length -->
     Past them it answers 414 for the request line, 431 for the headers and 413 for the body, and closes the connection. <!-- claim: past-them-answers-414-for -->
     Each request has to come whole within the server's `timeout` of its first byte, and each answer has to be taken whole within it too, or the connection's closed: a client that sends a byte at a time, or never reads, holds a connection and its answer's memory no longer than that. <!-- claim: each-request-come-whole-within -->
@@ -1648,6 +1648,9 @@ Loading is safe on untrusted input: <!-- claim: loading-safe-untrusted-input -->
     A redirect's `location` is read as a URL reference: `//host/path` is another host on the same scheme, held to `net.hosts` as any is, its fragment isn't sent, and a byte past 127 in it is escaped. <!-- claim: redirect-location-read-as-url -->
     A caller's `host` header stands in for the URL's, and its `content-length`, `transfer-encoding` and `connection` are left out, since the client writes how the body's framed and that the connection closes: a request has one of each. <!-- claim: caller-host-header-stands-in -->
     A status is read only from a line that starts `HTTP/1.` and a digit, with three digits from 100 to 599 after it; any other first line fails the request. <!-- claim: status-read-only-from-line -->
+  - A connection a server took, from `net.listen`, waits at most 5 minutes for each read given no `timeout=`, then fails with `NetError.TimedOut`, and its `read_line` holds a line to 65,536 bytes, its ending included, unless `max_line=` says otherwise, up to 1,048,576: a client that goes quiet, or sends a line with no end, can't hold a connection or its memory for good. <!-- claim: connection-server-took-from-net -->
+    A client's connection, from `net.connect`, waits as long as it takes and holds a line to 1,048,576 bytes. <!-- claim: client-connection-from-net-connect -->
+    A line past the most fails with `NetError.Other`, naming the most. <!-- claim: line-past-most-fails-with -->
   - `Time.parse` reads the years from 1678 to 2261 in UTC, the years a `Time` holds, and fails on a moment its offset takes past either end. <!-- claim: time-parse-reads-years-from -->
   - `int.parse`, `float.parse` and the sized ints' `parse` read text of any length, in time in proportion to it. <!-- claim: int-parse-float-parse-sized -->
     A failure quotes text past 40 characters by its first 20 and its length, so a hostile number can't make a message as long as itself. <!-- claim: failure-quotes-text-past-40 -->
@@ -1749,13 +1752,13 @@ result = process.run(t"git log --author={author}")?
   A plain `VACUUM` still works. <!-- claim: plain-vacuum-still-works -->
 - `std.postgres` speaks Postgres's protocol in plain Fennec: its messages, signing in with SCRAM-SHA-256, and a query as the extended protocol's messages, its template's values bound apart and its rows read by column type into `sql.rows_as[T]`. <!-- claim: std-postgres-speaks-postgres-protocol -->
   `with postgres.connect(net, entropy, "postgres://app@db.internal/shop", password=secret)? as db:` lends a `PgPool`, a pool of `pool_size=` connections through `std.net`. <!-- claim: with-postgres-connect-net-entropy -->
-  `with db.transaction()? as tx:` and `with db.borrow()? as conn:` each lend one connection to a block, with `execute` and `query[T]` as `std.sqlite` has, and wait up to `wait=`, then fail with `Timeout`. <!-- claim: with-db-transaction-as-tx-2 -->
-  Their defaults are under Pools, and either can be in the URL instead, as `?pool_size=20&wait=5s`. <!-- claim: their-defaults-under-pools-either -->
+  `with db.transaction()? as tx:` and `with db.borrow()? as conn:` each lend one connection to a block, with `execute` and `query[T]` as `std.sqlite` has, and wait up to `timeout=`, then fail with `Timeout`. <!-- claim: with-db-transaction-as-tx-2 -->
+  Their defaults are under Pools, and either can be in the URL instead, as `?pool_size=20&timeout=5s`. <!-- claim: their-defaults-under-pools-either -->
   A URL with a password in it has to be a `Secret`, as `env.secret("DATABASE_URL")?` reads one. <!-- claim: url-with-password-in-secret -->
   A plain `str` URL with a password is refused, at compile time when it's written in the source, and otherwise the password goes in `password=`, a `Secret`. <!-- claim: plain-str-url-with-password -->
   A failure shows the URL with its password as `****`. <!-- claim: failure-shows-url-with-password -->
   Its connections are TLS unless `tls=False` says otherwise, and a server that won't take TLS is refused rather than spoken to in the clear. <!-- claim: connections-tls-unless-tls-false -->
-  Not built yet: TLS picked by host, in the clear for a loopback host and verified TLS for any other, with the URL's `sslmode=` taking `disable`, `require`, `verify-ca` or `verify-full`, and refusing `prefer` and `allow`; today the URL takes only `pool_size` and `wait`. <!-- claim: not-built-yet-tls-picked -->
+  Not built yet: TLS picked by host, in the clear for a loopback host and verified TLS for any other, with the URL's `sslmode=` taking `disable`, `require`, `verify-ca` or `verify-full`, and refusing `prefer` and `allow`; today the URL takes only `pool_size` and `timeout`. <!-- claim: not-built-yet-tls-picked -->
 - `t"..."` makes a `std` `Template`, as Python 3.14's t-strings do. <!-- claim: t-makes-std-template-as -->
   It holds the literal pieces and the values separately, and the values' type comes from where it goes, as in `Template[SqlValue]`. <!-- claim: holds-literal-pieces-values-separately -->
   A `Template[T]` has `strings`, one more than its `values`, plus each value's `expressions` as written and its `format_specs`, and `interpolations()` gives each value with both. <!-- claim: template-t-strings-one-more -->
@@ -1920,8 +1923,8 @@ Nothing printed is dropped: a program that ends, fails, or is asked to stop writ
 A program with no tasks writes as it prints, with nothing else to hold up. <!-- claim: program-with-no-tasks-writes -->
 
 A capability isn't a value: it's how a program reaches outside itself. <!-- claim: capability-isnt-value-reaches-outside -->
-So `==`, `!=` and `in` on one are compile errors, and so are one given where `T: Eq` goes and one as a set item or dict key. <!-- claim: so-compared-or-key-compile-errors -->
-Asking whether one that might be None is, `out is None`, is fine, and a struct or tuple holding one compares and keys by what else it holds. <!-- claim: asking-whether-one-might-be -->
+So `==`, `!=` and `in` on one, or on a struct or tuple holding one with no `def ==` of its own, are compile errors, and so are one, or what holds one, given where `T: Eq` or `T: Hashable` goes or kept as a set item or dict key. <!-- claim: so-compared-or-key-compile-errors -->
+Asking whether one that might be None is, `out is None`, is fine. <!-- claim: asking-whether-one-might-be -->
 
 ## A whole program
 

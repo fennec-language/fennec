@@ -1234,14 +1234,6 @@ fn close_up(state: &mut State, address: u64, at: usize) -> Option<()> {
     Some(())
 }
 
-/// Takes out the item at an address native code worked out in a list only one owner holds.
-pub extern "C" fn remove_at(list: i64, item: i64) {
-    with(|state| {
-        let at = item.saturating_sub(list) / 8;
-        close_up(state, u64::try_from(list).unwrap_or(0), usize::try_from(at).unwrap_or(0));
-    });
-}
-
 /// Takes over a list's owner and gives back a list only that owner holds with a zeroed item at
 /// `at`, for native code to fill. A negative place counts from the end, as `[]`, `get`, `pop(at)`
 /// and `swap` do: `-1` goes before the last item. Fails for a place that isn't in the list or just

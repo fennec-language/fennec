@@ -503,22 +503,63 @@ struct Lexer:
         while not (self.char_at(at) == "}" and nesting == 0):
             character = self.char_at(at)
             if character == "" or character == "\n":
-                fail Diagnostic(
-                    message="this `{` isn't closed on its line",
-                    span=self.span(self.pos),
-                    help="close it with `}` on the same line, or write `{{` for a brace",
-                )
+                fail self.brace_not_closed(self.pos)
             elif character == "\"":
-                fail Diagnostic(
-                    message="a `\"` can't go inside `{}` in a string",
-                    span=Span(start=self.offset(at), end=self.offset(at) + 1),
-                    help="give the value a name before the string, and write the name in the `{}`",
-                )
+                fail self.quote_in_braces(self.pos, quote=at)
             elif character in "([{":
                 nesting += 1
             elif character in ")]}" and nesting > 0:
                 nesting -= 1
             at += 1
+
+    ## A `{` at character `brace` that isn't closed on its line.
+    def brace_not_closed(self, brace: int) -> Diagnostic:
+        return Diagnostic(
+            message="this `{` isn't closed on its line",
+            span=Span(start=self.offset(brace), end=self.offset(brace)),
+            help="close it with `}` on the same line, or write `{{` for a brace",
+        )
+
+    ## A `"` at character `quote` inside the `{}` that opens at character `brace`. Where the `{}`
+    ## closes on its line, reading the `"`s in it as strings, the help names its value before
+    ## the string: `{found["squares"]}` gives `squares = found["squares"]`. Where it doesn't, the
+    ## `"` ended the string before any `}`, so the `{` is what's said.
+    def quote_in_braces(self, brace: int, quote: int) -> Diagnostic:
+        written = self.braced_with_quotes(brace + 1)
+        if written is None: return self.brace_not_closed(brace)
+        name = quoted_name(written) else "value"
+        return Diagnostic(
+            message="a `\"` can't go inside `{}` in a string",
+            span=Span(start=self.offset(quote), end=self.offset(quote) + 1),
+            help=f"give the value a name before the string, as `{name} = {written}`, and write `{{{name}}}` in it",
+        )
+
+    ## What's written in the `{}` whose text starts at character `inside`, up to its `}` or its
+    ## format's `:`, reading `"`s as strings. None where the `}` isn't on the same line.
+    def braced_with_quotes(self, inside: int) -> str?:
+        mut nesting = 0
+        mut quoted = False
+        mut spec = None
+        mut at = inside
+        while self.char_at(at) != "" and self.char_at(at) != "\n":
+            character = self.char_at(at)
+            if character == "\"":
+                quoted = not quoted
+            elif quoted:
+                pass
+            elif character in "([{":
+                nesting += 1
+            elif character in ")]" and nesting > 0:
+                nesting -= 1
+            elif character == ":" and nesting == 0 and spec is None:
+                spec = at
+            elif character == "}" and nesting == 0:
+                # A `"` written `\"`, as a string escapes one, is a `"` here too.
+                return self.text(inside, spec else at).strip().replace("\\\"", "\"")
+            elif character == "}":
+                nesting -= 1
+            at += 1
+        return None
 
     ## A `"""` with no `"""` after it, named by the line it's on, which may be far above where the
     ## file ends.
@@ -657,8 +698,11 @@ struct Lexer:
         mut spec_start = None
         while not (self.peek(0) == "}" and nesting == 0):
             c = self.peek(0)
-            if c == "" or c == "\n" or c == "\"":
+            if c == "" or c == "\n":
                 fail self.unterminated(start)
+            elif c == "\"":
+                # The `{` is the character before the code.
+                fail self.quote_in_braces(code_start - 1, quote=self.pos)
             elif c in "([{":
                 nesting += 1
             elif c in ")]}" and nesting > 0:
@@ -671,6 +715,18 @@ struct Lexer:
         code_end = spec_start else end
         spec = self.text(spec_start + 1, end) if spec_start is not None else None
         return .Code(self.text(code_start, code_end), self.offset(code_start), spec)
+
+## The text of the first string in `written`, where it would do as a local's name: `squares` in
+## `found["squares"]`.
+def quoted_name(written: str) -> str?:
+    pieces = written.split("\"")
+    if len(pieces) < 2: return None
+    text = pieces[1]
+    lower = "abcdefghijklmnopqrstuvwxyz_"
+    if text == "" or is_keyword(text) or text[0] not in lower: return None
+    for character in text:
+        if character not in lower and character not in "0123456789": return None
+    return text
 
 ## What an f-string's `{expression=}` shows: written out with its `=`, as in Python, the
 ## expression before the `=`, or `None` for a plain `{expression}`. A `=` that ends `==`, `!=`,

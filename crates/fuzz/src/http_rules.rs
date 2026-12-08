@@ -81,43 +81,25 @@ const MOST_BODY: usize = 10_485_760;
 /// The most blank lines `std.net` passes over before a request line.
 const MOST_BLANK_LINES: usize = 8;
 
-/// How much a served connection reads at a time, as `READ_BYTES` in the runtime's `embed/serve.rs`.
-const READ_BYTES: usize = 16 * 1024;
-
-/// The most the runtime reads into a line outside a request's head, as a chunked body's line,
-/// `MOST_LINE_BYTES`: a longer one fails before its end is seen. A head's lines are held to what's
-/// left of the head's room instead (`past_room`).
-const MOST_LINE_BYTES: usize = 1 << 20;
-
-/// Whether the line of a head from `at` is past its room, `room` bytes and two for its ending, as
-/// the server reads each line of a head with what's left of the head's room (#2836): `Ok` when
-/// it's refused, a 414 for a request line and a 431 for a header, however it ends, since the
-/// server's line reader gives up on it before its end. `None` for a line within its room.
+/// Whether the line from `at` is past its room, `room` bytes and two for its ending, as the server
+/// reads each line of a head with what's left of the head's room (#2836), and each line framing a
+/// chunked body with its own most: `Some` when it's refused, however it ends, before the input's end
+/// too. `None` for a line within its room.
 ///
-/// The reader reads `READ_BYTES` at a time and gives up the first time it holds more than the room
-/// with no `\n` in it. So a line ended by a bare `\n` past the room is read whole, and refused as a
-/// bare `\n` is, when its `\n` came in the read that took it past the room: within a read of the
-/// room's end, how the bytes came decides, which isn't promised, nor is a line near the room's end.
-/// Before the input's end, a line that hasn't ended is refused all the same once it's past the
-/// room, as the reader doesn't wait for its end.
-fn past_room(input: &[u8], at: usize, room: usize) -> Option<Result<(), Stop>> {
+/// The server's line reader refuses a line once it holds more than the room with no `\n` in it, and
+/// one whose `\n` came with the read that took it past the room, so a line's end, or the input's,
+/// doesn't decide: a line holding more than the room, its ending included, is refused.
+fn past_room(input: &[u8], at: usize, room: usize) -> Option<()> {
     let rest = input.get(at..)?;
-    let most = room.saturating_add(2);
     // What the reader holds of the line by its end: up to its `\n`, or all that's left.
-    let (held, bare) = match rest.iter().position(|byte| *byte == b'\n') {
-        Some(end) => (end + 1, end.checked_sub(1).and_then(|at| rest.get(at)) != Some(&b'\r')),
-        None => (rest.len(), false),
-    };
-    if held.abs_diff(most) <= 2 || (bare && held > most && held <= most + READ_BYTES + 2) {
-        return Some(Err(Stop::Unpromised));
-    }
-    (held > most).then_some(Ok(()))
+    let held = rest.iter().position(|byte| *byte == b'\n').map_or(rest.len(), |end| end + 1);
+    (held > room.saturating_add(2)).then_some(())
 }
 
 /// What a request line, or a blank line before it, from `at` gets when it's past a whole head's
 /// room: a 414.
 fn long_first(input: &[u8], at: usize) -> Option<Result<(Wanted, bool), Stop>> {
-    past_room(input, at, MOST_HEADER_BYTES).map(|past| past.map(|()| (Wanted::Refused(414), false)))
+    past_room(input, at, MOST_HEADER_BYTES).map(|()| Ok((Wanted::Refused(414), false)))
 }
 
 /// How long the server may take to answer and close.
@@ -381,15 +363,18 @@ fn cut_body() -> Early {
     if waits() { Early::Stop(Stop::End) } else { Early::Refused(400) }
 }
 
-/// A line of a chunked body from `at`, as the server reads one: a 400 for one ended by a bare `\n`,
-/// a body cut short at the end, and nothing promised for text that isn't UTF-8 or a line near or
-/// past the most the runtime reads into one.
-fn chunk_line<'a>(input: &'a [u8], at: &mut usize) -> Result<&'a [u8], Early> {
+/// A line of a chunked body from `at`, as the server reads one, with `room` bytes and its ending
+/// as the most it may hold: `status` past that, however it ends (`past_room`), a 400 for one ended
+/// by a bare `\n`, a body cut short at the end, and nothing promised for text that isn't UTF-8.
+fn chunk_line<'a>(input: &'a [u8], at: &mut usize, room: usize, status: u16) -> Result<&'a [u8], Early> {
+    if past_room(input, *at, room).is_some() {
+        return Err(Early::Refused(status));
+    }
     match request_line(input, *at) {
         None => Err(cut_body()),
         Some(Err(())) => Err(Early::Refused(400)),
         Some(Ok((line, next))) => {
-            if line.len() + 2 >= MOST_LINE_BYTES || std::str::from_utf8(line).is_err() {
+            if std::str::from_utf8(line).is_err() {
                 return Err(Early::Stop(Stop::Unpromised));
             }
             *at = next;
@@ -422,7 +407,7 @@ fn chunked_body(input: &[u8], at: &mut usize) -> Result<Vec<u8>, Early> {
     let mut body = Vec::new();
     let mut framing = 0;
     loop {
-        let line = chunk_line(input, at)?;
+        let line = chunk_line(input, at, MOST_CHUNK_LINE, 400)?;
         framing += line.len() + 2;
         if line.len() > MOST_CHUNK_LINE || framing > MOST_CHUNK_FRAMING || has_control(line, true) {
             return refused(400);
@@ -437,12 +422,13 @@ fn chunked_body(input: &[u8], at: &mut usize) -> Result<Vec<u8>, Early> {
         let Some(data) = input.get(*at..*at + size) else { return Err(cut_body()) };
         body.extend_from_slice(data);
         *at += size;
-        if !chunk_line(input, at)?.is_empty() {
+        // Nothing but its ending may follow a chunk's data.
+        if !chunk_line(input, at, 0, 400)?.is_empty() {
             return refused(400);
         }
     }
     loop {
-        let line = chunk_line(input, at)?;
+        let line = chunk_line(input, at, MOST_CHUNK_FRAMING.saturating_sub(framing), 431)?;
         if line.is_empty() {
             return Ok(body);
         }
@@ -514,8 +500,8 @@ fn head_fits(input: &[u8], mut at: usize, size: usize) -> Result<(), Early> {
     let (mut size, mut lines) = (size, 0);
     loop {
         // A header line past what's left of the head's room is a 431, however it ends.
-        if let Some(past) = past_room(input, at, MOST_HEADER_BYTES.saturating_sub(size)) {
-            return Err(past.map_or_else(Early::Stop, |()| Early::Refused(431)));
+        if past_room(input, at, MOST_HEADER_BYTES.saturating_sub(size)).is_some() {
+            return Err(Early::Refused(431));
         }
         let Some(Ok((line, next))) = request_line(input, at) else { return Err(cut_head(input, at)) };
         at = next;
@@ -776,7 +762,22 @@ pub(crate) fn judged(input: &[u8], said: &[u8], cut: bool) -> Result<(), String>
 
 #[cfg(test)]
 mod tests {
-    use super::{Answer, MOST_HEADER_BYTES, READ_BYTES, Stop, Wanted, answer, answers_before_end, wanted};
+    use super::{
+        Answer, MOST_CHUNK_FRAMING, MOST_HEADER_BYTES, Stop, Wanted, answer, answers_before_end, wanted,
+    };
+
+    /// The client target's server takes a connection the client made, even once the client has
+    /// ended, and gives up once a client that never connected has ended, rather than waiting for
+    /// good.
+    #[test]
+    fn the_client_targets_server_waits_only_while_the_client_runs() {
+        let ran = std::sync::atomic::AtomicBool::new(true);
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        assert!(super::accepted_before(&listener, &ran).is_none());
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let _client = std::net::TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        assert!(super::accepted_before(&listener, &ran).is_some());
+    }
 
     /// Before the input's end, the server answers only what's whole: a request cut short anywhere
     /// is waited on, not refused, and a bare `\n` is refused at once, as it is with the end.
@@ -807,24 +808,23 @@ mod tests {
     }
 
     /// A line of a head past what's left of the head's room is refused however it ends, as the
-    /// server's line reader gives up on it before its end since #2836: a 414 for a request line
-    /// and a 431 for a header, before the input's end too. A bare `\n` within a read of the room's
-    /// end may come before the reader gives up, so that isn't promised. The nightly fuzzing run
-    /// found the first and the last from 2026-12-01 on, kept in `found/http-server`.
+    /// server's line reader gives up on it before its end since #2836, and refuses one past it whose
+    /// end it did see: a 414 for a request line and a 431 for a header, before the input's end too.
+    /// The nightly fuzzing run found the first and the last from 2026-12-01 on, kept in
+    /// `found/http-server`.
     #[test]
     fn a_line_past_the_heads_room_is_refused_however_it_ends() {
         let refused = |input: &[u8]| match wanted(input).0.as_slice() {
             [Wanted::Refused(status)] => Some(*status),
             _ => None,
         };
-        let far = MOST_HEADER_BYTES + READ_BYTES + 8;
-        let bare_first = format!("{}\n\n", "G".repeat(far));
-        assert_eq!(refused(bare_first.as_bytes()), Some(414));
-        let bare_header = format!("GET / HTTP/1.1\r\nx-a: {}\n\r\n", "b".repeat(far));
-        assert_eq!(refused(bare_header.as_bytes()), Some(431));
-        let near = format!("{}\n\n", "G".repeat(MOST_HEADER_BYTES + 100));
-        let (answers, stop) = wanted(near.as_bytes());
-        assert!(answers.is_empty() && matches!(stop, Stop::Unpromised), "{answers:?}");
+        for past in [3, 100, 20_000] {
+            let bare_first = format!("{}\n\n", "G".repeat(MOST_HEADER_BYTES + past));
+            assert_eq!(refused(bare_first.as_bytes()), Some(414), "{past}");
+            let bare_header =
+                format!("GET / HTTP/1.1\r\nx-a: {}\n\r\n", "b".repeat(MOST_HEADER_BYTES + past));
+            assert_eq!(refused(bare_header.as_bytes()), Some(431), "{past}");
+        }
         // Before the input's end, a line that hasn't ended is refused once it's past the room.
         let unended_first = "a".repeat(MOST_HEADER_BYTES + 10);
         assert_eq!(answers_before_end(unended_first.as_bytes()), [false]);
@@ -833,6 +833,30 @@ mod tests {
             "9".repeat(MOST_HEADER_BYTES)
         );
         assert_eq!(answers_before_end(unended_header.as_bytes()), [false, false]);
+    }
+
+    /// Each line framing a chunked body is refused once it's past what it may hold, however it ends
+    /// and before the input's end too, as `std.net` reads it with that as `max_line=` (reviewer
+    /// round 3, item 7): a size line past 1,024 bytes a 400, more than its ending after a chunk's
+    /// data a 400, and a trailer past what's left of the framing's 1 MiB a 431.
+    #[test]
+    fn a_chunked_bodys_framing_line_is_refused_once_its_past_its_most() {
+        let head = "POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n";
+        let refused = |input: &[u8]| match wanted(input).0.as_slice() {
+            [Wanted::Refused(status)] => Some(*status),
+            _ => None,
+        };
+        let long_size = format!("{head}{}", "f".repeat(1030));
+        let long_ending = format!("{head}1\r\nxyz\r\n0\r\n\r\n");
+        let long_trailer = format!("{head}0\r\nx-a: {}", "b".repeat(MOST_CHUNK_FRAMING));
+        for (sent, status) in [(&long_size, 400), (&long_ending, 400), (&long_trailer, 431)] {
+            let shown = sent.get(..head.len() + 8).unwrap_or(sent);
+            assert_eq!(refused(sent.as_bytes()), Some(status), "{shown}");
+            assert_eq!(answers_before_end(sent.as_bytes()), [false], "{shown}");
+        }
+        // Within its most, a size line that hasn't ended is waited on.
+        let short_size = format!("{head}{}", "f".repeat(1020));
+        assert_eq!(answers_before_end(short_size.as_bytes()), Vec::<bool>::new());
     }
 
     #[test]
@@ -1068,6 +1092,31 @@ fn chunked(input: &[u8], mut at: usize) -> Result<Vec<u8>, Answer> {
 }
 
 /// The target: what the client reads from a server answering with the input.
+/// The connection a client makes to `listener`, or none once `ran` says the client has ended without
+/// making one. A plain `accept` waited for good after a client that never connected, and the input
+/// with it, using no CPU time.
+fn accepted_before(
+    listener: &std::net::TcpListener,
+    ran: &std::sync::atomic::AtomicBool,
+) -> Option<TcpStream> {
+    listener.set_nonblocking(true).ok()?;
+    loop {
+        match listener.accept() {
+            Ok((stream, _)) => {
+                stream.set_nonblocking(false).ok()?;
+                return Some(stream);
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
+                if ran.load(std::sync::atomic::Ordering::Acquire) {
+                    return None;
+                }
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            Err(_) => return None,
+        }
+    }
+}
+
 pub(crate) fn http_client(input: &[u8]) -> Result<(), String> {
     if crate::llvm::built_reader("http-client")?.is_none() {
         return Ok(());
@@ -1075,8 +1124,10 @@ pub(crate) fn http_client(input: &[u8]) -> Result<(), String> {
     let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).map_err(|err| err.to_string())?;
     let port = listener.local_addr().map_err(|err| err.to_string())?.port();
     let answer_with = input.to_vec();
+    let ran = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let client_ran = std::sync::Arc::clone(&ran);
     let serving = std::thread::spawn(move || {
-        let Ok((mut stream, _)) = listener.accept() else { return };
+        let Some(mut stream) = accepted_before(&listener, &client_ran) else { return };
         let _ = stream.set_read_timeout(Some(ANSWERED_WITHIN));
         // The request, up to the empty line that ends it.
         let mut asked = Vec::new();
@@ -1086,8 +1137,11 @@ pub(crate) fn http_client(input: &[u8]) -> Result<(), String> {
         }
         let _ = stream.write_all(&answer_with);
     });
-    let printed = crate::llvm::run_reader("http-client", &[std::ffi::OsStr::new(&port.to_string())])?;
+    let printed = crate::llvm::run_reader("http-client", &[std::ffi::OsStr::new(&port.to_string())]);
+    // A client that ended without connecting leaves the server nothing to wait for.
+    ran.store(true, std::sync::atomic::Ordering::Release);
     let _ = serving.join();
+    let printed = printed?;
     let Some(printed) = printed else { return Ok(()) };
     let printed = String::from_utf8_lossy(&printed).into_owned();
     let said = printed.trim_end();

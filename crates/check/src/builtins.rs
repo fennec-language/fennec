@@ -506,8 +506,9 @@ pub(crate) fn named_arguments(ty: &Type, name: &str) -> &'static [&'static str] 
         _ if name == "sort" => &["key", "reverse"],
         Some("Net") if name == "_connect" => &["timeout", "tls"],
         Some("Net") if name == "_listen" => &["tls"],
-        // `crlf=True` takes a line as ending only at `\r\n`, as HTTP and SMTP do.
-        Some("Connection") if name == "read_line" => &["crlf", "timeout"],
+        // `crlf=True` takes a line as ending only at `\r\n`, as HTTP and SMTP do, and `max_line=` is
+        // the most bytes a line may hold.
+        Some("Connection") if name == "read_line" => &["crlf", "max_line", "timeout"],
         Some(owner) if waits_on_network(owner, name) => &["timeout"],
         // `durable=False` puts a whole file in its path's place without waiting for the disk.
         Some("Fs") if matches!(name, "write_text" | "write_bytes") => &["durable"],
@@ -878,9 +879,10 @@ impl FnCx<'_> {
                         self.error(mismatch(&format!("`{option}`"), &Type::Bool, &ty, arg.value.span));
                     }
                 }
-                Some(option @ ("indent" | "level" | "port" | "most_output" | "most_body" | "most"))
-                    if named.contains(&option) =>
-                {
+                Some(
+                    option
+                    @ ("indent" | "level" | "port" | "most_output" | "most_body" | "most" | "max_line"),
+                ) if named.contains(&option) => {
                     if !self.checker.fits(&Type::Int, &ty) {
                         self.error(mismatch(&format!("`{option}`"), &Type::Int, &ty, arg.value.span));
                     }
@@ -1558,7 +1560,7 @@ mod declared {
     /// A declaration can't say an argument is given by position and can be left out: one with a
     /// default is passed by name. So each such method declares one form, and its doc the other,
     /// until the checker reads its signatures from the declarations (#2214).
-    const AS_CALLED: [(&str, &str, &str); 7] = [
+    const AS_CALLED: [(&str, &str, &str); 12] = [
         (
             "list",
             "pop",
@@ -1588,6 +1590,31 @@ mod declared {
             "bytes",
             "hex",
             "`sep` is given by position and can be left out: the declaration says it's given, and its doc what's done without it",
+        ),
+        (
+            "Router",
+            "get",
+            "a route, checked where it's written and written in as a call to `handle`: its handler takes the `Request` and the path's parameters by name, which no one type can say",
+        ),
+        (
+            "Router",
+            "post",
+            "a route, checked where it's written and written in as a call to `handle`: its handler takes the `Request` and the path's parameters by name, which no one type can say",
+        ),
+        (
+            "Router",
+            "put",
+            "a route, checked where it's written and written in as a call to `handle`: its handler takes the `Request` and the path's parameters by name, which no one type can say",
+        ),
+        (
+            "Router",
+            "patch",
+            "a route, checked where it's written and written in as a call to `handle`: its handler takes the `Request` and the path's parameters by name, which no one type can say",
+        ),
+        (
+            "Router",
+            "delete",
+            "a route, checked where it's written and written in as a call to `handle`: its handler takes the `Request` and the path's parameters by name, which no one type can say",
         ),
         (
             "dict",

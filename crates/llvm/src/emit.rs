@@ -945,6 +945,11 @@ impl<'p> Module<'_, 'p> {
         self.helpers.entry(name.to_owned()).or_insert(text);
     }
 
+    /// Whether a helper of this name is written already, for one that takes some writing.
+    pub(crate) fn has_helper(&self, name: &str) -> bool {
+        self.helpers.contains_key(name)
+    }
+
     pub(crate) fn function_named(&self, name: &str) -> Result<&'p Function, String> {
         self.reads.function(name).ok_or_else(|| format!("it uses `{name}`, which isn't lowered"))
     }
@@ -5071,7 +5076,8 @@ mod tests {
         let source = "struct Spot:\n    x: int\n    y: float\n\ndef ints(ref xs: list[int]):\n    xs.clear()\n    return\n\ndef spots(ref xs: list[Spot]):\n    xs.clear()\n    return\n\ndef names(ref xs: list[str]):\n    xs.clear()\n    return\n\ndef main(stdout: Stdout):\n    mut a = [1]\n    mut b = [Spot(x=1, y=2.0)]\n    mut c = [\"c\"]\n    ints(ref a)\n    spots(ref b)\n    names(ref c)\n    stdout.print(len(a), len(b), len(c))\n    return\n";
         for plain in ["ints", "spots"] {
             let text = text_of(source, plain)?;
-            assert!(!text.contains("@fennec_list_clear(") && text.contains("store i64 0, ptr"), "{text}");
+            crate::absent::assert_absent(&text, "@fennec_list_clear(", &text);
+            assert!(text.contains("store i64 0, ptr"), "{text}");
         }
         let text = text_of(source, "names")?;
         assert!(text.contains("call void @fennec_list_clear("), "{text}");
@@ -5154,7 +5160,8 @@ def main(stdout: Stdout, args: Args, clock: Clock):
 ";
         let text = text_of(source, "main")?;
         assert!(text.contains("@fennec_args_list("), "{text}");
-        assert!(!text.contains("fennec_capability_call"), "{text}");
+        // No method goes through the crossing every method with no export of its own goes to.
+        crate::absent::assert_absent(&text, "@fennec_native_capability(", &text);
         Ok(())
     }
 
@@ -5215,7 +5222,7 @@ def main(stdout: Stdout):
         let text = text_of(source, "is_eof")?;
         let (before, after) = text.split_once("same_case").ok_or_else(|| text.clone())?;
         assert!(before.contains("icmp ne i64"), "the cases are compared first: {text}");
-        assert!(!before.contains("call i8 @fennec_box_equal("), "{text}");
+        crate::absent::assert_absent(before, "call i8 @fennec_box_equal(", &text);
         assert!(after.contains("call i8 @fennec_box_equal("), "{text}");
         Ok(())
     }
@@ -5231,7 +5238,7 @@ def main(stdout: Stdout):
 ";
         let text = text_of(source, "has_x")?;
         assert!(text.contains("@fennec_text_contains("), "{text}");
-        assert!(!text.contains("fennec_text_block"), "{text}");
+        crate::absent::assert_absent(&text, "fennec_text_block", &text);
         Ok(())
     }
 
@@ -5397,7 +5404,7 @@ def main(stdout: Stdout):
             assert!(text.contains("getelementptr inbounds %\"s.Unit\""), "{function}: {text}");
             assert!(text.contains("fennec_list_grow"), "{function}: {text}");
             // Nothing here has an owner to let go of, as a field read with one would.
-            assert!(!text.contains("call void @fennec_free"), "{function}: {text}");
+            crate::absent::assert_absent(&text, "call void @fennec_free", &format!("{function}: {text}"));
         }
         // A plain read of a field reads it.
         assert!(text_of(&source, "read")?.contains("getelementptr"));
@@ -5432,7 +5439,7 @@ def main(stdout: Stdout):
             assert!(text.contains("@fennec_str_append("), "{function}: {text}");
         }
         let text = text_of(source, "anew")?;
-        assert!(!text.contains("@fennec_str_append("), "{text}");
+        crate::absent::assert_absent(&text, "@fennec_str_append(", &text);
         Ok(())
     }
 
@@ -5649,7 +5656,7 @@ def main(stdout: Stdout):
         let mut program = lowered(source)?;
         let plain = emitted(&program)?;
         assert!(plain.contains("@fennec_fs_capability("), "{plain}");
-        assert!(!plain.contains("@fennec_native_capability("), "{plain}");
+        crate::absent::assert_absent(&plain, "@fennec_native_capability(", &plain);
         // A test is a function named `test:` and its number, as `fennec test` and `fennec run`
         // build one in.
         let mut test = program.functions.iter().find(|function| function.name == "adds").cloned();
@@ -5659,7 +5666,7 @@ def main(stdout: Stdout):
         program.functions.extend(test);
         let tested = emitted(&program)?;
         assert!(tested.contains("@fennec_native_capability("), "{tested}");
-        assert!(!tested.contains("@fennec_fs_capability("), "{tested}");
+        crate::absent::assert_absent(&tested, "@fennec_fs_capability(", &tested);
         Ok(())
     }
 
@@ -5859,7 +5866,7 @@ def main(stdout: Stdout):
         let (units, _, _) = emit(&lowered(source)?)?;
         let text: String = units.iter().map(|unit| unit.text.as_str()).collect();
         assert!(text.contains("@fennec_free_plain"), "{text}");
-        assert!(!text.contains("@fennec_free("), "{text}");
+        crate::absent::assert_absent(&text, "@fennec_free(", &text);
         Ok(())
     }
 
@@ -6040,7 +6047,7 @@ def main(stdout: Stdout):
         for bounds in ["[1:]", "[-1:]", "[:-1]", "[len(joined):len(lines)]"] {
             let walked = source.replace("[1:]", bounds);
             let text = text_of(&walked, "main")?;
-            assert!(!text.contains("@fennec_list_slice("), "{bounds}: {text}");
+            crate::absent::assert_absent(&text, "@fennec_list_slice(", &format!("{bounds}: {text}"));
         }
         let kept = "def main(stdout: Stdout):\n    lines = [\"a\", \"b\", \"c\"]\n    rest = lines[1:]\n    stdout.print(rest)\n";
         let text = text_of(kept, "main")?;
@@ -6055,7 +6062,7 @@ def main(stdout: Stdout):
         let source = "def walked(text: str, stdout: Stdout):\n    mut count = 0\n    for part in text.split(\",\"):\n        count += len(part)\n    stdout.print(count)\n\ndef listed(text: str, stdout: Stdout):\n    parts = text.split(\",\")\n    stdout.print(len(parts))\n\ndef main(stdout: Stdout):\n    walked(\"a,b\", stdout)\n    listed(\"a,b\", stdout)\n";
         let walked = text_of(source, "walked")?;
         assert!(walked.contains("@fennec_str_split_at_header("), "{walked}");
-        assert!(!walked.contains("@fennec_str_split_header("), "{walked}");
+        crate::absent::assert_absent(&walked, "@fennec_str_split_header(", &walked);
         let listed = text_of(source, "listed")?;
         assert!(listed.contains("@fennec_str_split_header("), "{listed}");
         Ok(())
@@ -6405,15 +6412,16 @@ def main(stdout: Stdout):
     /// builds, then says once that it's the compiler's limit (#2820).
     #[test]
     fn what_it_cant_take_says_which_function() -> Result<(), String> {
-        // Sorting lists of lists isn't built natively yet; by a key giving an int, it is.
-        let source = "def f() -> int:\n    xs = sorted([[2], [1]])\n    return len(xs)\n\ndef main(stdout: Stdout):\n    stdout.print(f())\n";
+        // Sorting lists of a type with its own `<` isn't built natively yet, as that `<` can fail
+        // where the runtime's sort has nowhere to say so; by a key giving an int, it is.
+        let source = "struct Money:\n    cents: int\n\n    def <(self, other: Money) -> bool:\n        return self.cents < other.cents\n\ndef f() -> int:\n    xs = sorted([[Money(cents=2)], [Money(cents=1)]])\n    return len(xs)\n\ndef main(stdout: Stdout):\n    stdout.print(f())\n";
         let error = emit(&lowered(source)?).err().unwrap_or_default();
         let lines: Vec<&str> = error.lines().collect();
         assert_eq!(
             lines.get(..2),
             Some(
                 &[
-                    "`f`: it orders `list[int]` values, which the compiler can't build yet",
+                    "`f`: it orders `list[Money]` values, which the compiler can't build yet",
                     "  = help: give it a key that gives a number, a `str`, a `bool` or a tuple of those, as `sorted(items, key=(item) => ...)`",
                 ][..]
             ),
@@ -6421,7 +6429,10 @@ def main(stdout: Stdout):
         );
         assert_eq!(lines.last().copied(), Some(CANT_BUILD_YET_HELP), "{error}");
         assert_eq!(lines.iter().filter(|line| **line == CANT_BUILD_YET_HELP).count(), 1, "{error}");
-        let keyed = source.replace("sorted([[2], [1]])", "sorted([[2], [1]], key=(row) => row[0])");
+        let keyed = source.replace(
+            "sorted([[Money(cents=2)], [Money(cents=1)]])",
+            "sorted([[Money(cents=2)], [Money(cents=1)]], key=(row) => row[0].cents)",
+        );
         emit(&lowered(&keyed)?)?;
         Ok(())
     }

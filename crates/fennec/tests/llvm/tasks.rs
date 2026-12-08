@@ -8,8 +8,8 @@ use crate::executables::{FENNEC_DEADLINE, Running, Within, runtime_built};
 
 use super::common::{
     apart_from, counts_of, cpu_with_the_sanitizers_cost, fennec, folder, measured, outcome, peak_memory_of,
-    printed_by, prints_in_both_builds, prints_with_nothing_left, ready, same_as_expected_in_both_builds,
-    same_as_pinned, same_with_and_without,
+    printed_by, prints_holding_nothing, prints_in_both_builds, prints_with_nothing_left, ready,
+    same_as_expected_in_both_builds, same_as_pinned,
 };
 
 /// The same in a program with tasks, where a lock's value is read through the lock's edge: 2,000
@@ -106,16 +106,15 @@ fn a_value_out_of_its_list_or_dict_goes_back_when_a_task_crashes() -> std::io::R
 /// block they name, and no block made for the message itself: a string, short, long and empty; a
 /// struct of numbers, bools and a narrow number; one holding strings, an optional string and bytes;
 /// and a struct of those inside another. Each arrives as sent, the sender keeps and changes its
-/// own, and a message holding a list still goes as a block. It prints the same with
-/// `FENNEC_BLOCK_MESSAGES=1`, where each goes as a block, in dev and release, and ends with
-/// nothing held. CI runs it under the address and thread sanitizers, at 1, 4 and 8 threads.
+/// own, and a message holding a list still goes as a block. It prints what it should in dev and
+/// release, and ends with nothing held. CI runs it under the address and thread sanitizers, at 1,
+/// 4 and 8 threads.
 #[test]
 fn a_flat_message_crosses_a_channel_as_its_words() -> std::io::Result<()> {
     if !ready() || !crate::executables::threads_runtime_built() {
         return Ok(());
     }
-    same_with_and_without(
-        "FENNEC_BLOCK_MESSAGES",
+    prints_holding_nothing(
         "flat_messages",
         include_str!("../fixtures/workers/flat_messages.fen"),
         include_str!("../fixtures/workers/flat_messages.out"),
@@ -125,16 +124,15 @@ fn a_flat_message_crosses_a_channel_as_its_words() -> std::io::Result<()> {
 /// Enums in messages: an enum, a struct holding one, an enum holding another, a union and a struct
 /// holding one, a struct holding an optional number, and an enum with a case holding a list, which
 /// isn't flat. A struct holding a flat enum crosses as its words, with a copy of the blocks only its
-/// case names. Each case arrives as sent while the sender changes its own. It prints the same with
-/// `FENNEC_BLOCK_MESSAGES=1`, in dev and release, and ends with nothing held. CI runs it under the
-/// address and thread sanitizers, at 1, 4 and 8 threads.
+/// case names. Each case arrives as sent while the sender changes its own. It prints what it should
+/// in dev and release, and ends with nothing held. CI runs it under the address and thread
+/// sanitizers, at 1, 4 and 8 threads.
 #[test]
 fn an_enum_in_a_message_crosses_whole_as_its_words_or_a_block() -> std::io::Result<()> {
     if !ready() || !crate::executables::threads_runtime_built() {
         return Ok(());
     }
-    same_with_and_without(
-        "FENNEC_BLOCK_MESSAGES",
+    prints_holding_nothing(
         "enum_messages",
         include_str!("../fixtures/workers/enum_messages.fen"),
         include_str!("../fixtures/workers/enum_messages.out"),
@@ -2349,7 +2347,7 @@ def main(stdout: Stdout):
 }
 
 /// A pool's wait counts only time a value could come free, however slowly the pool's own tasks
-/// start or hand a value over. A `take(wait=10ms)` just after a value was given back timed out on
+/// start or hand a value over. A `take(timeout=10ms)` just after a value was given back timed out on
 /// a busy Windows runner, in a doc example on main's Windows run (2026-12-02), as the ask went
 /// from the borrower to the dispatcher to the keeper and back. A wait of no time at all makes it
 /// sure: a first take, a take while a pool of four has values free, and a take just after the
@@ -2376,7 +2374,7 @@ struct Desk:
         pass
 
 def number_now(desks: Pool[Desk]) -> int fails PoolError:
-    with desks.take(wait=0ms)? as desk:
+    with desks.take(timeout=0ms)? as desk:
         return desk.number
     return 0
 
@@ -2394,7 +2392,7 @@ def none_free(desks: Pool[Desk]) -> int:
 def taken_from(size: int) -> int fails PoolError | Crashed:
     with pool[Desk, InvalidValue](open=() => Desk(number=size), size=size)? as desks:
         mut taken = 0
-        with desks.take(wait=0ms)? as held:
+        with desks.take(timeout=0ms)? as held:
             taken += held.number
             if size == 1:
                 taken += none_free(desks)
@@ -2500,6 +2498,42 @@ def main(stdout: Stdout) fails Closed | Timeout:
         "7 8\n-7\n-1.5\n18446744073709551615\n-0.1\nat once: -5ns\nhi 50\nfirst 3\n[1.5, 2.5]\nempty: 2ms\nfull: gave up after 2ms\n"
     );
     Ok(())
+}
+
+/// A function crosses a channel as any block does, copied with what it captured: an arrow, one
+/// holding a list, and a named function, each received and called, and one never received, let go
+/// of when its channel closes. It checked and then didn't build: "it sends a function on a channel,
+/// which the compiler can't build yet" (the 12-06 nightly, comparing
+/// `library::a_channel_of_functions_is_written_in` with the oracle).
+#[test]
+fn a_function_crosses_a_channel_with_what_it_captured() -> std::io::Result<()> {
+    if !ready() {
+        return Ok(());
+    }
+    let dir = folder("functions-on-channels")?;
+    let program = dir.join("steps.fen");
+    std::fs::write(
+        &program,
+        "from std.concurrent import Closed, channel
+
+def doubled(number: int) -> int:
+    return number * 2
+
+def main(stdout: Stdout) fails Closed:
+    bases = [10, 20, 30]
+    with channel[(int) -> int](size=3) as jobs:
+        add: (int) -> int = (number) => number + 1
+        jobs.send(add)?
+        jobs.send((number) => number + bases[2])?
+        jobs.send(doubled)?
+        for step in [jobs.receive(), jobs.receive(), jobs.receive()]:
+            if step is not None:
+                stdout.print(step(1))
+    with channel[(int) -> int](size=2) as left:
+        left.send((number) => number + len(bases))?
+",
+    )?;
+    prints_with_nothing_left(&dir, &program, "2\n31\n2\n", &["1", "4"])
 }
 
 /// With nothing asked, a program that uses `parallel` is built with the runtime that runs it on

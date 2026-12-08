@@ -562,8 +562,6 @@ pub(crate) struct Checker {
     /// What each kit is handed, by kit and capability, where it's first handed over, when the
     /// module asks only for that to be worked out.
     pub(crate) worked_out: BTreeMap<String, BTreeMap<String, Span>>,
-    /// Which types can cross to another task, once every function is checked.
-    pub(crate) crossing: crate::Crossing,
     pub(crate) diagnostics: Vec<Diagnostic>,
     /// Each statement that's a call nothing handles a failure of and nothing uses the value of:
     /// passed up, its value is dropped with `_ =` too (`pass_failures_up`).
@@ -700,7 +698,6 @@ impl Checker {
             handovers: crate::holds::Handovers::default(),
             holds: module.holds.clone(),
             worked_out: BTreeMap::new(),
-            crossing: crate::Crossing::default(),
             diagnostics,
             unused_failures: BTreeSet::new(),
         }
@@ -938,10 +935,6 @@ impl Checker {
             self.diagnostics.extend(refused);
         }
         if self.diagnostics.is_empty() {
-            // Only when asked for: nothing a build lowers reads it yet (`crossing::with_crossing`).
-            if crate::crossing::wanted() {
-                self.crossing = crate::crossing::crossing(&mut self);
-            }
             let moved = self.types_moved();
             return (Ok(self.checked(structs, errors)), moved);
         }
@@ -1178,7 +1171,6 @@ impl Checker {
             errors,
             locals,
             lock_verdicts: self.lock_verdicts,
-            crossing: std::mem::take(&mut self.crossing),
             own_saving,
             ..Signatures::default()
         };
@@ -1569,8 +1561,11 @@ impl Checker {
             (None, None) if gives_back => value,
             (None, _) => Type::Unit,
         };
-        // A value that isn't fully known has been reported already.
-        if def.ret.is_none() && gives_back && value.is_known() && !prelude {
+        // A value that isn't fully known has been reported already. So has a last line that
+        // passes a failure up with no `?`: with the `?` it's told to have, it gives nothing.
+        let said_unmarked =
+            body.unmarked_tail && matches!(&value, Type::Result(held, _) if **held == Type::Unit);
+        if def.ret.is_none() && gives_back && value.is_known() && !prelude && !said_unmarked {
             let fixable = self.can_write(&value, def.span);
             let ends_on = self.ends_on_value(key, &def.body, &value) && !effects.yields;
             self.diagnostics.push(missing_return_type(&def, &value, (effects.yields, ends_on), fixable));

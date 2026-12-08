@@ -14,7 +14,7 @@ use std::collections::BTreeSet;
 use fennec_syntax::{Item, Sources, Span};
 
 use crate::analysis::Analysis;
-use crate::declaration::declarations;
+use crate::declaration::{declarations, member_owners};
 use crate::definition::{Target, imported_names, name_in, target};
 
 /// Each name an import in the program's files lists: the name, where it's written, and whether
@@ -84,8 +84,101 @@ fn words<'t>(text: &'t str, name: &'t str) -> impl Iterator<Item = usize> + 't {
 /// Every place in the program's own files that refers to what `found` does, its declaration
 /// included, in the order the files and places come.
 pub(crate) fn references(analysis: &Analysis, found: &Target) -> Vec<Span> {
+    places(analysis, found, &declared(analysis, found))
+}
+
+/// Every place that renaming `found` renames: each that refers to it, and to each declaration
+/// that has to be renamed with it to keep the program whole (#3002).
+/// - A method an interface declares is each type's that meets the interface: renaming a type's
+///   `area` renames the interface's `area`, and every other type's that meets it.
+/// - A member reached through a union is each of the union's types': renaming the `area` that
+///   `shape.area()` calls, with `shape` a `Circle | Square`, renames both.
+///
+/// Refused, saying why, when one of those is the standard library's.
+pub(crate) fn renamed(analysis: &Analysis, found: &Target) -> Result<Vec<Span>, String> {
+    let Some(module) = &analysis.module else { return Ok(Vec::new()) };
+    let name = found.name();
+    let owners = method_owners(module);
+    let mut wanted = declared(analysis, found);
+    loop {
+        let before = wanted.len();
+        let declaring = owners
+            .iter()
+            .filter(|(_, wants, interface)| *interface && wants.iter().any(|(wanted, ..)| wanted == name));
+        for (interface, wants, _) in declaring {
+            let declares = declared(analysis, &member(interface, name));
+            let meeting = owners.iter().filter(|(_, has, interface)| !*interface && wants.is_subset(has));
+            for (met, ..) in meeting {
+                let has = declared(analysis, &member(met, name));
+                if !declares.is_disjoint(&wanted) || !has.is_disjoint(&wanted) {
+                    wanted.extend(declares.iter().copied());
+                    wanted.extend(has);
+                }
+            }
+        }
+        for (path, text) in analysis.sources.files() {
+            for offset in words(text, name) {
+                let Some(at) = analysis.span_at(path, offset) else { continue };
+                let Some(here) = target(module, &analysis.sources, at) else { continue };
+                // Only a member whose object's type is known to be one of several: one whose type
+                // isn't known may be any type's member of the name, and isn't taken as all of them.
+                if member_owners(&here, module, &analysis.sources, analysis.checked.as_ref()).len() < 2 {
+                    continue;
+                }
+                let all = declarations(&here, module, &analysis.sources, analysis.checked.as_ref());
+                let spans =
+                    all.iter().map(|declaration| (declaration.name_at.start, declaration.name_at.end));
+                if spans.clone().all(|span| !wanted.contains(&span)) {
+                    continue;
+                }
+                if all.iter().any(|declaration| declaration.library || declaration.name_at.in_prelude()) {
+                    return Err(format!(
+                        "`{name}` here is the standard library's too, which can't be renamed"
+                    ));
+                }
+                wanted.extend(spans);
+            }
+        }
+        if wanted.len() == before {
+            return Ok(places(analysis, found, &wanted));
+        }
+    }
+}
+
+/// `owner.name`, as `Type.name` names it.
+fn member(owner: &str, name: &str) -> Target {
+    Target::TypeMember { owner: owner.to_owned(), name: name.to_owned() }
+}
+
+/// A method as a type meets an interface by it: its name, and how many parameters and type
+/// parameters it takes, as Go's tools tell what meets an interface for a rename.
+type Shape = (String, usize, usize);
+
+/// Each type and interface of the program with its methods' shapes, an `extend`'s with its
+/// type's, and whether it's an interface.
+fn method_owners(module: &fennec_syntax::Module) -> Vec<(String, BTreeSet<Shape>, bool)> {
+    let mut owners: Vec<(String, BTreeSet<Shape>, bool)> = Vec::new();
+    for item in &module.items {
+        let (owner, methods, interface) = match item {
+            Item::Struct(def) | Item::Enum(def) | Item::Error(def) => (&def.name, &def.methods, false),
+            Item::Extend(extension) => (&extension.name, &extension.methods, false),
+            Item::Interface(interface) => (&interface.name, &interface.methods, true),
+            _ => continue,
+        };
+        let names =
+            methods.iter().map(|method| (method.name.clone(), method.params.len(), method.generics.len()));
+        match owners.iter_mut().find(|(known, _, is)| known == owner && *is == interface) {
+            Some((_, known, _)) => known.extend(names),
+            None => owners.push((owner.clone(), names.collect(), interface)),
+        }
+    }
+    owners
+}
+
+/// Every place in the program's own files that refers to one of the declarations named at
+/// `wanted`, as `found`'s name, in the order the files and places come.
+fn places(analysis: &Analysis, found: &Target, wanted: &BTreeSet<(u32, u32)>) -> Vec<Span> {
     let Some(module) = &analysis.module else { return Vec::new() };
-    let wanted = declared(analysis, found);
     if wanted.is_empty() {
         return Vec::new();
     }
@@ -103,7 +196,7 @@ pub(crate) fn references(analysis: &Analysis, found: &Target) -> Vec<Span> {
         for offset in words(text, name) {
             let Some(at) = analysis.span_at(path, offset) else { continue };
             let Some(here) = target(module, &analysis.sources, at) else { continue };
-            if declared(analysis, &here).intersection(&wanted).next().is_some() {
+            if declared(analysis, &here).intersection(wanted).next().is_some() {
                 places.push(Span { start: at, end: at + length });
             }
         }

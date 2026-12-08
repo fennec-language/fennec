@@ -24,17 +24,21 @@ pub(crate) fn fill(def: &mut FnDef, slots: &[(&str, Type)]) -> Option<()> {
     }
     // A local's declared type, as `mut read_x: Type0__slot = None`.
     fennec_syntax::visit::written_types_in(&mut def.body, &mut |ty| whole &= fill_type(ty, slots).is_some());
-    // A tuple type alone in brackets, as in `src.item[Item0__slot]()`, is written as a tuple of one
-    // item, the tuple, as `[(int, str),]` is: a tuple there is otherwise read as the brackets'
-    // several types.
+    // A type alone in brackets, as in `Sender[Message__slot](...)`, is spelled as brackets spell
+    // one, so a function type there is `->[int, int]`. A tuple type there is written as a tuple
+    // of one item, the tuple, as `[(int, str),]` is: a tuple there is otherwise read as the
+    // brackets' several types.
     fennec_syntax::visit::in_function(def, &mut |expr| {
         if let ExprKind::Index { index, .. } = &mut expr.kind
             && let ExprKind::Name(name) = &index.kind
-            && let Some((_, ty @ Type::Tuple(_))) = slots.iter().find(|(slot, _)| slot == name)
+            && let Some((_, ty)) = slots.iter().find(|(slot, _)| slot == name)
         {
             let span = index.span;
-            match ty.written(span).and_then(|written| written.as_expr(span)) {
-                Some(tuple) => **index = Expr { kind: ExprKind::Tuple(vec![tuple]), span },
+            match ty.written(span).and_then(|written| written.as_bracketed(span)) {
+                Some(tuple) if matches!(ty, Type::Tuple(_)) => {
+                    **index = Expr { kind: ExprKind::Tuple(vec![tuple]), span };
+                }
+                Some(spelled) => **index = spelled,
                 None => whole = false,
             }
         }

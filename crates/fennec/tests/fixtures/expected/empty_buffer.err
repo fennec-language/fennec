@@ -1,5 +1,0 @@
-error: can't pop from an empty Buffer
- --> <dir>/empty_buffer.fen:5:18
-  |
-5 |     stdout.print(kept.pop())
-  |                  ^^^^^^^^^^

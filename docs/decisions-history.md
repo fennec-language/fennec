@@ -46,6 +46,12 @@ score = load_score(path) else as failure:
 ```
 *Why:* A block that handles a failure usually wants to say which one, and `match` is a lot to write for that.
 
+**`Buffer[T]` is the one public building block for memory.** It's safe, bounds-checked, growable and reference-counted: the same block as a `list`, with public methods. `push` fills the next slot, growing if it's full, `b[i]` reads and writes a filled slot, and `reserve`, `capacity`, `pop`, `truncate` and `is_unique` do the rest, the last being what copy-on-write needs. A buffer tracks how many slots are filled, so reading a slot nothing wrote is an ordinary out-of-bounds failure, and freeing it knows what to release.
+*Why:* The built-in collections need no machinery a program can't use, so a game's own pool or ring buffer is built from the same safe piece.
+
+**`is_unique()` is true only when nothing else holds the buffer, and may be false when unsure.** Use it to choose a faster path, like changing a buffer in place rather than copying it, never to change what a program does or prints.
+*Why:* How many things hold a value depends on where the compiler keeps temporaries, which can change between versions. A promise that's only ever true when it's safe lets each one answer from what it knows, and keeps output the same.
+
 ## Standard library
 
 **JSON and TOML read into plain values.** Objects and tables become dicts in the order written, arrays become lists, and TOML's dates and times stay strings as written. The checker doesn't know the shape of text it hasn't seen, so the values' types are unknown and checked as they're used. Writing takes dicts, lists, tuples and structs. Typed reading, `loads[Settings](text)`, gave a struct, checked as it loads. Replaced: reading is only typed now.

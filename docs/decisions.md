@@ -1492,6 +1492,7 @@ match tok:
 
 **Taking from an empty `list`, `Deque`, `Heap` or `PriorityQueue` gives `None`.** `pop`, `popleft` and `peek` return optionals, so the checker makes the empty case visible: `next = todo.pop() else break`. Built.
 - From the 2026-12-07 health check, `items[at]` stops on a miss and every method that can miss gives `T?`: a list's `pop(at)` and a dict's `pop(key)` give `None` for what isn't there, as `pop()` and `remove` do. Before, both stopped the program. `discard` stays, for a line that only takes something out.
+- That made a dict's `pop(key)` and `remove(key)` the same method, so `remove` is cut from dicts, as the health check asks of two names for one job. `pop` had 43 calls in the repo to `remove`'s 13, and it's Python's name. A list's and a set's `remove(item)` stay, since they take an item, not a key, and `d.remove(k)` is refused with a help line that points at `pop(key)`.
 *Why:* Draining a list or a queue until it's empty is the normal way to use one, so the empty case is expected, not a mistake.
 
 **Regular expressions take linear time.** `std.re` runs patterns on a Pike VM, which follows every way a pattern could match at once, so no pattern can make matching blow up. There are no backreferences or lookarounds, which need backtracking. A pattern written in the program is checked before it runs. `Regex.parse(text)` builds one from a pattern from outside, failing with `InvalidValue` that says what's wrong, as `int.parse` does.

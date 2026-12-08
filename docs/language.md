@@ -1406,7 +1406,7 @@ user = found else return f"Nobody here is called {name}."
   `fennec fix` writes the parentheses the way it's read. <!-- claim: fennec-fix-writes-parentheses-way -->
 - Taking from an empty collection gives `None`: `list.pop()` returns `T?`, as a queue's `pop` does, so draining one reads `next = todo.pop() else break`. <!-- claim: taking-from-empty-collection-gives -->
   `pop(at)` gives `None` for a position that isn't there, as every method that can miss does, where `items[at]` stops the program. <!-- claim: pop-at-gives-none-position -->
-  A dict's `pop(key)` and `remove(key)` give `V?` the same way: the value, or `None`, so `if ages.remove(name) is None:` asks whether it was there, where `ages[key]` stops the program. <!-- claim: dict-pop-key-remove-key -->
+  A dict's `pop(key)` gives `V?` the same way: the value, or `None`, so `if ages.pop(name) is None:` asks whether it was there, where `ages[key]` stops the program. <!-- claim: dict-pop-key-gives-v -->
   A list's and a set's `remove(item)` give `T?` the same way, never stopping on what isn't there. <!-- claim: list-set-remove-item-give -->
   `discard(x)` takes it out if it's there and gives nothing, on all three, for a line that only takes something out: `items.remove(x)` on a line of its own is refused, since nothing uses what it gives back, and the fix writes `discard`. <!-- claim: discard-x-takes-out-if -->
   `items.get(at)` gives `T?` for a position that may not be there, counting from the end when it's negative as `items[at]` does. <!-- claim: items-get-at-gives-t -->

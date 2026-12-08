@@ -176,7 +176,7 @@ def change_age(ref service: Service, id: int, request: Request) -> Response:
         return failed(400, message="the body isn't an age")
     if id not in service.users: return failed(404, message=f"no user {id}")
     service.users[id].age = change.age
-    _ = service.cache.remove(id)
+    _ = service.cache.pop(id)
     return Response(status=200, body=json.dumps(service.users[id]))
 
 def place_order(ref service: Service, request: Request) -> Response:
@@ -188,7 +188,7 @@ def place_order(ref service: Service, request: Request) -> Response:
     service.next_order += 1
     service.users[made.user].spent += made.quantity * made.price
     service.users[made.user].orders += 1
-    _ = service.cache.remove(made.user)
+    _ = service.cache.pop(made.user)
     if made.user not in service.orders:
         service.orders[made.user] = []
     service.orders[made.user].append(order)

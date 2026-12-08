@@ -14,12 +14,12 @@ const MOST_COUNT: i64 = 1 << 12;
 const MOST_GROWING: usize = 12;
 
 /// The calls in `CALLS` that can double what they're given.
-const GROWING: [usize; 7] = [0, 1, 9, 10, 11, 15, 19];
+const GROWING: [usize; 7] = [0, 1, 8, 9, 10, 14, 18];
 
 /// One call the runtime takes from native code, given two or three values.
 type Call = fn(i64, i64, i64) -> i64;
 
-const CALLS: [Call; 26] = [
+const CALLS: [Call; 24] = [
     |a, _, _| embed::lists::grow(a),
     |a, _, _| embed::lists::unshare(a),
     |a, _, _| {
@@ -29,10 +29,6 @@ const CALLS: [Call; 26] = [
     |a, b, _| embed::lists::new(a, b.clamp(0, MOST_COUNT)),
     |a, b, _| embed::lists::sorted(a, b),
     |a, b, c| embed::lists::sorted_by(a, b, c),
-    |a, b, _| {
-        embed::lists::remove_at(a, b);
-        0
-    },
     |a, b, _| i64::from(embed::lists::contains(a, b)),
     |a, b, c| embed::lists::slice(a, b, c),
     |a, b, _| embed::lists::insert(a, b, 0, 0),
@@ -54,7 +50,6 @@ const CALLS: [Call; 26] = [
     },
     |a, _, _| embed::heap::unshare(a),
     |a, b, _| i64::from(embed::heap::equal(a, b)),
-    |a, _, _| embed::heap::cell_read(a),
 ];
 
 /// The runtime never follows an address it didn't hand out: native code calling it with anything

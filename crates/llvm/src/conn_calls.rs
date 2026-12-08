@@ -4,8 +4,7 @@
 //! and its arguments as values, and gives back a value.
 //!
 //! They're made in every build, a test's included: the exports answer a test's fake network
-//! themselves, so what a test runs is what a server runs. `FENNEC_NAMED_CONN_CALLS=1` has a build
-//! call them by name instead, as before, for a test that compares the two: a dev compiler only.
+//! themselves, so what a test runs is what a server runs.
 //!
 //! - **A failure** comes back as `-1 - n`, the temporary `n` holding the call's `Err`, which is
 //!   taken from there as a named call's is.
@@ -27,14 +26,6 @@ const NO_TIMEOUT: i64 = i64::MIN;
 /// `Head`'s cases, by the number `fennec_conn_read_head` gives back for each.
 const HEAD_CASES: [&str; 5] = ["Lines", "Ended", "Unended", "LongFirst", "TooBig"];
 
-/// Whether a build calls a connection's per-request methods by name, as `FENNEC_NAMED_CONN_CALLS=1`
-/// asks, rather than through their typed exports: only in a dev compiler, for the test that compares
-/// the two. It changes what a build makes, so a build's cache key says it.
-#[must_use]
-pub(crate) fn named_conn_calls() -> bool {
-    cfg!(debug_assertions) && std::env::var("FENNEC_NAMED_CONN_CALLS").as_deref() == Ok("1")
-}
-
 impl Emit<'_, '_, '_> {
     /// A connection's method `name` through its typed export, when it has one: says whether it
     /// did. `handle` is the connection's, and `rest` the method's arguments, `timeout=` last when
@@ -47,9 +38,6 @@ impl Emit<'_, '_, '_> {
         rest: &[Operand],
         span: Span,
     ) -> Result<bool, String> {
-        if named_conn_calls() {
-            return Ok(false);
-        }
         let (method, timed) = name.strip_suffix(".timeout").map_or((name, false), |method| (method, true));
         let (given, timeout) = if timed {
             let (timeout, given) = rest.split_last().ok_or("a timeout with nothing to time")?;

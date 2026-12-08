@@ -588,6 +588,27 @@ pub(crate) fn shared_compared(what: &str, at: Span) -> Diagnostic {
     .with_help(SHARED_COMPARED_FIX)
 }
 
+/// `==`, `!=` or `in`, which `what` names, on a handle of `kind`, or on what holds one when not
+/// `bare` (`values.rs`), with what to compare instead. A `shared` value and a capability are said
+/// in their own words.
+pub(crate) fn handle_compared(what: &str, kind: crate::values::Handle, bare: bool, at: Span) -> Diagnostic {
+    let instead =
+        if bare { "compare what it gives or holds instead" } else { "compare its plain fields instead" };
+    match kind {
+        crate::values::Handle::Shared => shared_compared(what, at),
+        crate::values::Handle::Capability if bare => capability_compared(what, at),
+        crate::values::Handle::Capability => capability_compared(what, at).with_help(instead),
+        other => Diagnostic::new(
+            format!(
+                "{what} can't compare {}: a handle is used through its methods, not compared",
+                other.said()
+            ),
+            at,
+        )
+        .with_help(instead),
+    }
+}
+
 /// `==`, `!=` or `in` on a capability, which `what` names.
 pub(crate) fn capability_compared(what: &str, at: Span) -> Diagnostic {
     Diagnostic::new(

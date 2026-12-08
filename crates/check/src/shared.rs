@@ -11,18 +11,17 @@ use crate::function::{FnCx, Origin};
 use crate::program::Program;
 use crate::stmt::Flow;
 use crate::types::{Type, a};
+use crate::values::Handle;
 
-/// Whether a type is a capability, through which all I/O goes.
+/// Whether a type is a capability, through which all I/O goes: one of the eleven in
+/// `values::HANDLE_TYPES`.
 pub(crate) fn is_capability(name: &str) -> bool {
-    matches!(
-        name,
-        "Stdout" | "Stderr" | "Fs" | "Clock" | "Args" | "Stdin" | "Process" | "Entropy" | "Env" | "Signals"
-    )
+    crate::values::is_capability(name)
 }
 
 /// Whether a type is a capability, by itself.
 pub(crate) fn is_capability_type(ty: &Type) -> bool {
-    matches!(ty, Type::Named(name) if is_capability(name) || name == "Net")
+    matches!(ty, Type::Named(name) if is_capability(name))
 }
 
 impl Program {
@@ -71,38 +70,6 @@ impl Checker {
         for (case, field) in fields.chain(in_cases) {
             let held = self.field_type(name, case, &field.name);
             if self.holds_function_value(&held, open) {
-                found = true;
-                break;
-            }
-        }
-        open.pop();
-        found
-    }
-
-    /// Whether a value of this type holds a capability, in it or anything inside it.
-    pub(crate) fn holds_capability(&mut self, ty: &Type, open: &mut Vec<String>) -> bool {
-        if is_capability_type(ty) {
-            return true;
-        }
-        if ty.children().iter().any(|child| self.holds_capability(&(*child).clone(), open)) {
-            return true;
-        }
-        let (Type::Named(name) | Type::Generic(name, _)) = ty else { return false };
-        if open.contains(name) {
-            return false;
-        }
-        let Some(info) = self.program.type_info(name) else { return false };
-        let def = info.def.clone();
-        open.push(name.clone());
-        let fields = def.fields.iter().map(|field| (None, field));
-        let in_cases = def
-            .cases
-            .iter()
-            .flat_map(|case| case.fields.iter().map(|field| (Some(case.name.as_str()), field)));
-        let mut found = false;
-        for (case, field) in fields.chain(in_cases) {
-            let held = self.field_type(name, case, &field.name);
-            if self.holds_capability(&held, open) {
                 found = true;
                 break;
             }
@@ -695,50 +662,28 @@ impl FnCx<'_> {
         true
     }
 
-    /// `==` and `!=` can't compare a value that is or holds a `shared` one: what it holds is
-    /// read under its lock, and the answer is old by the time it's used, where the lock that made
-    /// it true is gone. Said once for the comparison, on the first side holding one; whether it
-    /// was said.
-    pub(crate) fn compares_shared(
+    /// `==`, `!=` and `in` compare plain values: not a handle, or what holds one
+    /// (`values.rs`). Asking whether one that might be None is, `out == None`, compares no
+    /// handle, and a type with its own `def ==` decides with its own code, but for a `shared`
+    /// value: what it holds is read under its lock, and the answer would be old by the time it's
+    /// used. Said once, on the first side that's or holds one; whether it was said.
+    pub(crate) fn compares_handle(
         &mut self,
-        op: fennec_syntax::BinOp,
+        what: &str,
         (left, right): (&Type, &Type),
         spans: (Span, Span),
     ) -> bool {
-        for (ty, at) in [(left, spans.0), (right, spans.1)] {
-            let ty = self.checker.settled(ty);
-            if self.checker.shows_shared(&ty, &mut Vec::new()) {
-                self.error(crate::messages::shared_compared(&format!("`{}`", op.symbol()), at));
-                return true;
-            }
-        }
-        false
-    }
-
-    /// `==` and `!=` can't compare a capability, or a value holding one, but a capability that
-    /// might be None with `None`, and a type with its own `def ==`, whose code decides: it's how a
-    /// program reaches outside itself, not a value. Said once, on the first side that's or holds
-    /// one; whether it was said.
-    pub(crate) fn compares_capability(
-        &mut self,
-        op: fennec_syntax::BinOp,
-        (left, right): (&Type, &Type),
-        spans: (Span, Span),
-    ) -> bool {
-        // Asking whether one that might be None is, `out == None`, compares no capability.
         let (left, right) = (self.checker.settled(left), self.checker.settled(right));
         if left == Type::None || right == Type::None {
             return false;
         }
-        // A type's own `def ==` is its own code, which compares no capability: one there is refused.
-        if left.method_owner().is_some_and(|name| self.checker.program.method(name, "==").is_some()) {
-            return false;
-        }
+        let own = left.method_owner().is_some_and(|name| self.checker.program.method(name, "==").is_some());
         for (ty, at) in [(&left, spans.0), (&right, spans.1)] {
-            if self.checker.holds_capability(ty, &mut Vec::new()) {
-                self.error(crate::messages::capability_compared(&format!("`{}`", op.symbol()), at));
-                return true;
-            }
+            let wanted = |kind: Handle| !own || kind == Handle::Shared;
+            let Some(kind) = self.checker.handle_where(ty, &wanted) else { continue };
+            let bare = self.checker.handle_of(&ty.without_none()).is_some();
+            self.error(crate::messages::handle_compared(what, kind, bare, at));
+            return true;
         }
         false
     }

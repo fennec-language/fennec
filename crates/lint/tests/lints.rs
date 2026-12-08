@@ -1214,7 +1214,7 @@ fn a_short_name_is_flagged_unless_it_says_enough() {
 }
 
 /// `ch` for a character, as a loop over text names it, is short enough: newcomers wrote it in their
-/// first hour (the LLVM lane's first-hour pass, 2026-12-03). Another `c` name isn't.
+/// first hour (a first-hour pass, 2026-12-03). Another `c` name isn't.
 #[test]
 fn ch_for_a_character_is_short_enough() {
     let counting = "def letters(text: str) -> int:\n    mut count = 0\n    for ch in text:\n        if ch != \" \":\n            count += 1\n    return count\n";

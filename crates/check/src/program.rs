@@ -653,7 +653,7 @@ impl Program {
             let ty = self.shared_or_lent(name, written, held, generics, depth)?;
             return Ok(if written.optional { Type::optional(ty) } else { ty });
         }
-        let builtin = BUILT_IN_TYPES.contains(&name);
+        let builtin = is_built_in_type(name);
         let declared = generics.iter().any(|generic| generic == name)
             || self.types.contains_key(name)
             || self.aliases.contains_key(name);
@@ -692,8 +692,7 @@ impl Program {
             }
             "Id" => Type::Id(arg()),
             "Table" => Type::Table(arg()),
-            "Stdout" | "Fs" | "Clock" | "Args" | "Stdin" | "Process" | "Entropy" | "Net" | "Env"
-            | "Signals" | "Stderr" => Type::named(name),
+            name if crate::values::is_capability(name) => Type::named(name),
             name if generics.iter().any(|generic| generic == name) => Type::Param(name.to_owned()),
             name if self.types.contains_key(name) && !args.is_empty() => Type::Generic(name.to_owned(), args),
             name if self.types.contains_key(name) => Type::named(name),
@@ -797,7 +796,7 @@ impl Program {
 
 pub(crate) use fennec_syntax::visit::BUILT_IN_INTERFACES;
 
-pub(crate) const BUILT_IN_TYPES: [&str; 41] = [
+pub(crate) const BUILT_IN_TYPES: [&str; 30] = [
     "int",
     "float",
     "i8",
@@ -825,21 +824,15 @@ pub(crate) const BUILT_IN_TYPES: [&str; 41] = [
     "tuple",
     "Id",
     "Table",
-    "Stdout",
-    "Fs",
-    "Clock",
-    "Args",
-    "Stdin",
-    "Process",
-    "Entropy",
-    "Net",
-    "Env",
-    "Signals",
-    "Stderr",
     "Result",
     "Iterator",
     "->",
 ];
+
+/// Whether `name` is a type the language provides: one of `BUILT_IN_TYPES`, or a capability.
+pub(crate) fn is_built_in_type(name: &str) -> bool {
+    BUILT_IN_TYPES.contains(&name) || crate::values::is_capability(name)
+}
 
 /// An interface written where a type goes, as in `list[Shape]`.
 fn interface_as_type(name: &str, span: Span) -> Diagnostic {

@@ -999,7 +999,7 @@ impl FnCx<'_> {
         }
         if name == "repr" {
             for (given, at) in &plain {
-                self.no_function_shown(given, "`repr` of this", *at);
+                self.no_handle_shown(given, "`repr` of this", *at);
             }
         }
         let result = self.builtin_result(name, &plain, span);

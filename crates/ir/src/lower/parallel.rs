@@ -28,9 +28,9 @@
 //! ranges longer than a leaf, at their middle, so each half holds at least one position.
 //!
 //! This is done only when the backend asks (`Options::outline_parallel`), and only where the
-//! lifted function can hold what's written: a body that leaves the loop early or the function,
-//! yields, or can fail, and a comprehension or sum with an `if`, are lowered as before, which
-//! runs the same way, in order.
+//! lifted function can hold what's written: a body that leaves its round early, a `for mut` one
+//! that can fail, and a comprehension or sum with an `if`, are lowered as before, which runs its
+//! rounds in order (#3210). The checker refuses a `return` or `yield` in a round.
 
 use std::collections::HashMap;
 
@@ -86,22 +86,6 @@ fn fails_in(body: &[Stmt]) -> bool {
             _ => false,
         })
         || arm_blocks(body).iter().any(|block| fails_in(block))
-}
-
-/// Whether nothing in a body leaves the function it's in, other than by failing.
-fn no_returning(body: &[Stmt]) -> bool {
-    body.iter().all(|stmt| match &stmt.kind {
-        StmtKind::Return(_) | StmtKind::Yield(_) => false,
-        StmtKind::If { branches, otherwise } => {
-            branches.iter().all(|(_, block)| no_returning(block))
-                && otherwise.as_deref().is_none_or(no_returning)
-        }
-        StmtKind::While { body, .. }
-        | StmtKind::For { body, .. }
-        | StmtKind::With { body, .. }
-        | StmtKind::OnFailure { body, .. } => no_returning(body),
-        _ => true,
-    }) && arm_blocks(body).iter().all(|block| no_returning(block))
 }
 
 /// The blocks of statements the expressions in `body` hold, however deep: each case of a `match`,
@@ -321,8 +305,8 @@ impl Lowering<'_> {
         ) else {
             return None;
         };
-        // A round's `continue` and `break` give back their codes; only `return` can't leave it.
-        if self.type_at(server.span)? != Type::Named("Server".to_owned()) || !no_returning(body) {
+        // A round's `continue` and `break` give back their codes; the checker refuses a `return`.
+        if self.type_at(server.span)? != Type::Named("Server".to_owned()) {
             return None;
         }
         if self.writes_outside(body, name) {

@@ -569,6 +569,83 @@ fn a_parallel_loop_cant_change_names_outside_it() {
     );
 }
 
+/// `parallel` runs its rounds at once, so a round can't leave the function, with `return` or
+/// `yield`, as a statement, in a nested block or in an `except` arm, and a `for ref` round can't
+/// read what it goes over. A function or arrow function written in a round has its own `return`,
+/// and `continue` and `break` stay in the loop.
+#[test]
+fn a_parallel_round_cant_do_what_needs_its_rounds_one_at_a_time() {
+    let leaves = "a `parallel` round can't `{word}`: its rounds run at once, so one can't leave the function while the others run @ {at}";
+    let left = |word: &str, at: &str| leaves.replace("{word}", word).replace("{at}", at);
+    let reads = "a `for ref` over `parallel(kept)` can't read `kept` in its body: its rounds run at once, and the others change it as it reads @ kept";
+    let source = "
+        error Odd:
+            number: int
+
+        def halved(number: int) -> int fails Odd:
+            if number % 2 == 1:
+                fail Odd(number)
+            return number // 2
+
+        def first_big(items: list[int]) -> int:
+            for item in parallel(items):
+                if item > 10:
+                    return item
+            return -1
+
+        def first_odd(items: list[int]) -> int:
+            for item in parallel(items):
+                _ = halved(item) except why:
+                    return why.number
+            return 0
+
+        def bigs(items: list[int]) -> Iterator[int]:
+            for item in parallel(items):
+                yield item
+
+        def raised(spots: list[int]) -> list[int]:
+            mut kept = spots
+            for ref spot in parallel(kept):
+                spot = kept[0] + 1
+            return kept
+
+        def main(stdout: Stdout):
+            stdout.print(first_big([1, 20]), first_odd([2, 3]), list(bigs([1])), raised([1, 2]))
+    ";
+    assert_eq!(
+        problems(source),
+        [
+            left("return", "return item"),
+            left("return", "return why.number"),
+            left("yield", "yield item"),
+            reads.to_owned()
+        ]
+    );
+    let help = "`continue` ends this round, and `break` stops new rounds from starting";
+    assert_eq!(helps(source)[..3], [help, help, help]);
+    let fine = "
+        def doubled(n: int) -> int:
+            return n * 2
+
+        def main(stdout: Stdout):
+            mut kept = [1, 2, 3]
+            first = kept[0]
+            for item in parallel(kept):
+                if item == 2:
+                    continue
+                if item > 5:
+                    break
+                def tripled(n: int) -> int:
+                    return n * 3
+                stdout.print(tripled(item), doubled(item))
+            for ref spot in parallel(kept):
+                spot += first
+            stdout.print(kept)
+    ";
+    let empty: [&str; 0] = [];
+    assert_eq!(problems(fine), empty);
+}
+
 #[test]
 fn a_plain_name_read_from_a_place_says_where_to_write() {
     let types = "struct Stats:\n    mana = 1\n\nstruct Unit:\n    stats: Stats\n    health = 1\n\n    def heal(ref self):\n        self.health += 1\n";

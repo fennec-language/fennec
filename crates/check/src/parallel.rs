@@ -23,6 +23,22 @@ pub(crate) fn called_as_outer(call: &Expr) -> bool {
 }
 
 impl FnCx<'_> {
+    /// Reports what a `parallel` loop's body can't do with its rounds running at once: leave the
+    /// function, with `return` or `yield`, or read what a `for ref` over it changes.
+    pub(crate) fn rounds_at_once(&mut self, (names, is_mut): (&[String], bool), items: &Expr, body: &[Stmt]) {
+        let mut leaving = Vec::new();
+        leaves_in(body, &mut leaving);
+        for (word, span) in leaving {
+            self.error(crate::messages::leaves_a_round(word, span));
+        }
+        if let ([item], true, Some(looped)) = (names, is_mut, crate::loops::place(items))
+            && crate::ref_lowering::body_reads(body, &looped, item)
+        {
+            let text = crate::loops::place_text(items);
+            self.error(crate::messages::round_reads_its_items(&text, items.span));
+        }
+    }
+
     /// Reports each write in a `parallel` loop's body to a name from outside the loop. `names`
     /// are the loop's own, which `for mut` may change.
     pub(crate) fn writes_only_its_own(&mut self, body: &[Stmt], names: &[String]) {
@@ -146,5 +162,41 @@ fn root_name(expr: &Expr) -> Option<&str> {
         ExprKind::Name(name) => Some(name),
         ExprKind::Attr { object, .. } | ExprKind::Index { object, .. } => root_name(object),
         _ => None,
+    }
+}
+
+/// The `return`s and `yield`s in a body that leave the function it's in: those written as a
+/// statement, in nested blocks, and in a `match`'s cases, which an `except why:` is written in as.
+/// A function or arrow function written inside has its own, which leave only it.
+fn leaves_in(body: &[Stmt], found: &mut Vec<(&'static str, fennec_syntax::Span)>) {
+    for stmt in body {
+        match &stmt.kind {
+            StmtKind::Def(_) => continue,
+            StmtKind::Return(_) => found.push(("return", stmt.span)),
+            StmtKind::Yield(_) => found.push(("yield", stmt.span)),
+            StmtKind::OnFailure { cleanup, .. } => leaves_in(cleanup, found),
+            _ => {}
+        }
+        for block in crate::loops::blocks(stmt) {
+            leaves_in(block, found);
+        }
+        for value in crate::loops::exprs(stmt) {
+            leaves_in_expr(value, found);
+        }
+    }
+}
+
+fn leaves_in_expr(value: &Expr, found: &mut Vec<(&'static str, fennec_syntax::Span)>) {
+    match &value.kind {
+        ExprKind::Lambda { .. } => return,
+        ExprKind::Match { arms, .. } => {
+            for arm in arms {
+                leaves_in(&arm.body, found);
+            }
+        }
+        _ => {}
+    }
+    for child in crate::effects::children(value) {
+        leaves_in_expr(child, found);
     }
 }

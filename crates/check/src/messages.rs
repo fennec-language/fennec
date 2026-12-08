@@ -649,3 +649,24 @@ pub(crate) fn with_takes_a_source((name, value): (&str, &fennec_syntax::Expr), t
     )
     .with_help(help)
 }
+
+/// A `return` or `yield` in a `parallel` round: the rounds run at once, so one can't leave the
+/// function while the others run on.
+pub(crate) fn leaves_a_round(word: &str, span: Span) -> Diagnostic {
+    let message = format!(
+        "a `parallel` round can't `{word}`: its rounds run at once, so one can't leave the function while the others run"
+    );
+    Diagnostic::new(message, span)
+        .with_help("`continue` ends this round, and `break` stops new rounds from starting")
+}
+
+/// A `for ref` over `parallel(xs)` whose body reads `xs`: the other rounds change `xs` while it
+/// reads, at once.
+pub(crate) fn round_reads_its_items(items: &str, span: Span) -> Diagnostic {
+    let message = format!(
+        "a `for ref` over `parallel({items})` can't read `{items}` in its body: its rounds run at once, and the others change it as it reads"
+    );
+    Diagnostic::new(message, span).with_help(
+        "read what the body needs before the loop, or loop without `parallel` to go one item at a time",
+    )
+}

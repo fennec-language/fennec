@@ -1,0 +1,21 @@
+# A `parallel` call runs its rounds at the same time: round 0 sends on `ping` and waits on `pong`,
+# and round 1 waits on `ping` and answers on `pong`. Run one after the other, in either order,
+# the first round would wait forever for the second.
+from std.concurrent import Channel, Closed, channel
+
+def played(at: int, ping: Channel[int], pong: Channel[int]) -> int:
+    if at == 0:
+        ping.send(1) except Closed():
+            return -1
+        answer = pong.receive() else -1
+        return answer
+    heard = ping.receive() else -1
+    pong.send(heard + 1) except Closed():
+        return -1
+    return heard
+
+def main(stdout: Stdout):
+    with channel[int](size=1) as ping:
+        with channel[int](size=1) as pong:
+            got = [played(at, ping, pong) for at in parallel(range(2))]
+            stdout.print(got)

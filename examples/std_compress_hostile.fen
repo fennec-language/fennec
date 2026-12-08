@@ -22,7 +22,7 @@ def read_as(data: bytes, gzipped: bool) -> str:
 
 TEXT = "the quick brown fox jumps over the lazy dog, again and again and again. " * 20
 
-test "never more than most= bytes out, however the data is built"():
+test "never more than most= bytes out, however the data is built":
     zeros = compress.deflate("\x00" * 100_000, level=9)
     assert len(compress.inflate(zeros, most=100_000)?) == 100_000
     assert why_not(() => compress.inflate(zeros, most=99_999)?).startswith(
@@ -39,7 +39,7 @@ test "never more than most= bytes out, however the data is built"():
     )
     assert len(compress.gunzip(compress.gzip(""), most=0)?) == 0
 
-test "nothing may follow the end, and a header is what its RFC has"():
+test "nothing may follow the end, and a header is what its RFC has":
     packed = compress.zlib(TEXT)
     assert (
         why_not(() => compress.unzlib(packed + bytes([0]))?)
@@ -71,7 +71,7 @@ test "nothing may follow the end, and a header is what its RFC has"():
             == "this isn't gzip data: its header has a flag gzip doesn't define"
         )
 
-test "cut short anywhere it fails, and with a byte changed it fails or reads the same"():
+test "cut short anywhere it fails, and with a byte changed it fails or reads the same":
     for packed in [compress.gzip(TEXT), compress.zlib(TEXT), compress.gzip(TEXT, level=0)]:
         gzipped = packed[0] == 31
         for end in range(len(packed)):

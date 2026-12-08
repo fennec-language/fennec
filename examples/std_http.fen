@@ -134,7 +134,7 @@ test "a response header that would start another is answered as a 500"(net: Net)
     assert said.startswith("HTTP/1.1 500 Internal Server Error")
     assert "stolen" not in said
 
-test "ok is the 200s, and json reads the body or says what's wrong"():
+test "ok is the 200s, and json reads the body or says what's wrong":
     assert not Response(status=199).ok()
     assert Response(status=200).ok()
     assert Response(status=299).ok()
@@ -143,7 +143,7 @@ test "ok is the 200s, and json reads the body or says what's wrong"():
     assert Response(status=200, body="[1,".encode()).json[list[int]]() fails ParseError()
     assert Response(status=200, body="{}".encode()).json[list[int]]() fails ParseError()
 
-test "a request's text and json read its body, or say it isn't UTF-8"():
+test "a request's text and json read its body, or say it isn't UTF-8":
     assert Request(method="POST", path="/", body="[1, 2]".encode()).json[list[int]]()? == [1, 2]
     cut = Request(method="POST", path="/", body="[1,".encode())
     assert cut.json[list[int]]() fails ParseError()
@@ -166,7 +166,7 @@ test "a connection is a Writer and a Reader, from std.io"(net: Net):
             got = conn.reader().lines()?
             assert list(got) == ["one", "two", "3"]
 
-test "each NetError says what went wrong"():
+test "each NetError says what went wrong":
     assert NetError.NotFound(host="nowhere").message() == "there's no host called `nowhere`"
     assert NetError.Refused(host="h", port=1).message() == "`h` refused a connection on port 1"
     assert NetError.TimedOut(after=20ms).message() == "gave up after 0.02s"

@@ -568,7 +568,7 @@ def visible(world: World) -> list[Enemy]:
         return enemy.distance_to(world.camera) < world.view_range
     return [e for e in world.enemies if in_view(e)]
 
-enemies.sort(key=e => e.health)          # an arrow's type comes from where it's passed
+enemies.sort(key=(e) => e.health)          # an arrow's type comes from where it's passed
 
 def main(stdout: Stdout):                # no arrow: returns nothing
     stdout.print("hi")

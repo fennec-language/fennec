@@ -1,5 +1,6 @@
 //! How values print, compare and order, as the compiled program does: a type's own `def str`,
 //! `def ==` and `def <` are called where it has them.
+//! Rests on: unpromised ordering-through-def-lt.
 
 use std::cmp::Ordering;
 use std::fmt::Write as _;
@@ -14,6 +15,7 @@ pub(crate) const ROOM_UNPROMISED: &str = "a list's exact room, which `docs/langu
 
 /// What a stop says of a failure, `said`, with each of the failure's notes on a line of its own
 /// after, as compiled code says them.
+/// Rests on: unpromised failure-notes-under-stop.
 pub(crate) fn noted(mut said: String, error: &Value) -> String {
     if let Value::Instance(instance) = error {
         for note in &instance.notes {
@@ -27,6 +29,7 @@ pub(crate) fn noted(mut said: String, error: &Value) -> String {
 /// Stops the program as compiled code does on reading or changing a key a dict doesn't have:
 /// `the dict has no key "bo"`. A key whose showing could run the program's own code, as an
 /// instance's, is refused rather than shown another way.
+/// Rests on: unpromised runtime-stop-words.
 pub(crate) fn missing_key<T>(key: &Value, span: fennec_syntax::Span) -> Run<T> {
     let mut shown = String::new();
     if plain_repr_into(key, &mut shown) {
@@ -238,6 +241,7 @@ impl Interp {
         // A generic type's value prints with no type arguments, as it's written, `Holder(item=3)`,
         // whatever `T` is: decided 2026-11-14, after the compiled program was found printing
         // `Holder[int](item=3)` but `Holder(item="x")`.
+        // Rests on: value-shown-name-type-written.
         let printed_by_std =
             is_core_error(&instance.ty) || matches!(instance.ty.as_str(), "Path" | "Metadata");
         if !self.program.types.contains_key(instance.ty.as_str()) && !printed_by_std {

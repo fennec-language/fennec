@@ -198,6 +198,7 @@ impl Interp {
     /// in a hidden local only until then, as a part changed by assigning is checked before it's
     /// written back (#3087). A broken one stops the program at the call, as compiled code says,
     /// with the part not written back, which nothing after the stop could see.
+    /// Rests on: unpromised rule-runs-before-def-set-write-back.
     pub(crate) fn invoke_settled(
         &mut self,
         mark: usize,
@@ -941,11 +942,13 @@ impl Interp {
                 self.bind(&name, value)?;
             }
             // Its names last until the frame's let go of, below, where compiled code frees them.
+            // Rests on: unpromised generator-let-go-runs-cleanups-where-freed.
             self.stmts(&def.body)
         })();
         let came = super::stream::letting_go(|| self.pop_frame(previous));
         // Letting go of a generator partway, its cleanup failing, stops the program where the
         // function ends, as compiled code's free does, unless it's stopped already.
+        // Rests on: unpromised generator-cleanup-failure-stops-naming-its-function.
         if !matches!(ran, Err(Flow::Crash(..) | Flow::Unsupported(_))) {
             self.came_of_letting_go(came)?;
         }

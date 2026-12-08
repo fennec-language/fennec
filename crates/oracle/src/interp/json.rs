@@ -5,6 +5,7 @@
 //!
 //! What's saved is worked out from the type the checker gave the value, since a value alone
 //! doesn't say which `Table` an `Id` is for, or whether it's held as an optional.
+//! Rests on: unpromised json-where-the-page-is-silent.
 
 mod parse;
 pub(crate) mod read;

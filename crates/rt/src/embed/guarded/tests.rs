@@ -19,9 +19,13 @@ fn tables() -> Tables {
             (Rc::from("lines"), Element::List(Rc::clone(&strings))),
             (Rc::from("count"), Element::Int),
         ],
+        tuple: false,
     };
-    let owner =
-        Element::Struct { name: Rc::from("Owner"), fields: vec![(Rc::from("log"), Element::Boxed(0))] };
+    let owner = Element::Struct {
+        name: Rc::from("Owner"),
+        fields: vec![(Rc::from("log"), Element::Boxed(0))],
+        tuple: false,
+    };
     let str_shape = 2;
     Tables {
         shapes: vec![Rc::new(log), Rc::new(owner), Rc::new(Element::Str)],
@@ -232,11 +236,15 @@ fn two_values_held_at_once_each_end_up_with_only_what_is_their_own() {
 /// Tables with three more shapes: one that can't be copied, as a generator in the middle of
 /// running can't; one holding an `Owner` and one of those; and one holding a `Log` and one of those.
 fn tables_with_what_cant_be_copied() -> Tables {
-    let running =
-        Element::Struct { name: Rc::from("Running"), fields: vec![(Rc::from("\0at"), Element::Int)] };
+    let running = Element::Struct {
+        name: Rc::from("Running"),
+        fields: vec![(Rc::from("\0at"), Element::Int)],
+        tuple: false,
+    };
     let beside = |name: &str, held: usize| Element::Struct {
         name: Rc::from(name),
         fields: vec![(Rc::from("held"), Element::Boxed(held)), (Rc::from("running"), Element::Boxed(2))],
+        tuple: false,
     };
     let mut tables = tables();
     // Before the strings' shape, which stays the last.

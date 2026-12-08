@@ -27,8 +27,7 @@
 //! and a parameter's and a field's default read by a function written before them. Last, a callee
 //! that stops keeping what it's handed, or changing it, while its callers stay as written. The input
 //! picks 1 to 4 edits in a row, each switching one or two pieces and sometimes moving one, so
-//! later declarations move, and whether each version's types are laid out boxed. An edit may
-//! leave the program failing to check, which is compared too.
+//! later declarations move. An edit may leave the program failing to check, which is compared too.
 
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -242,13 +241,11 @@ const MAIN: &str = "def main(stdout: Stdout, clock: Clock):
     return
 ";
 
-/// An edit: the pieces it switches and the variant each switches to, whether it moves the first of
-/// them to the end, and whether the version after it lays its types out boxed
-/// (`FENNEC_BOXED_TYPES`), as they were before step 4.
+/// An edit: the pieces it switches and the variant each switches to, and whether it moves the
+/// first of them to the end.
 struct Edit {
     switched: Vec<(usize, usize)>,
     moved: bool,
-    boxed: bool,
 }
 
 /// What the input chooses: the order the pieces are written in at first, then each edit.
@@ -275,8 +272,7 @@ fn plan(input: &[u8]) -> Plan {
                     (piece, usize::from(byte()) % count)
                 })
                 .collect();
-            let way = byte();
-            Edit { switched, moved: way % 6 == 0, boxed: way % 5 == 1 }
+            Edit { switched, moved: byte() % 6 == 0 }
         })
         .collect();
     Plan { order, edits }
@@ -285,10 +281,9 @@ fn plan(input: &[u8]) -> Plan {
 /// The files of a version, `program.fen` first, each by name with its text.
 type Files = Vec<(String, String)>;
 
-/// A version of the program: its files, and whether it's built with its types boxed.
+/// A version of the program: its files.
 struct Version {
     files: Files,
-    boxed: bool,
 }
 
 /// A file being written: its imports, then the rest.
@@ -360,7 +355,7 @@ fn written(order: &[usize], chosen: &[usize]) -> Files {
 fn versions(plan: &Plan) -> Vec<Version> {
     let mut order = plan.order.clone();
     let mut chosen = vec![0; PIECES.len()];
-    let mut out = vec![Version { files: written(&order, &chosen), boxed: false }];
+    let mut out = vec![Version { files: written(&order, &chosen) }];
     for edit in &plan.edits {
         for &(piece, variant) in &edit.switched {
             if let Some(held) = chosen.get_mut(piece) {
@@ -373,7 +368,7 @@ fn versions(plan: &Plan) -> Vec<Version> {
             order.retain(|&piece| piece != first);
             order.push(first);
         }
-        out.push(Version { files: written(&order, &chosen), boxed: edit.boxed });
+        out.push(Version { files: written(&order, &chosen) });
     }
     out
 }
@@ -382,9 +377,6 @@ fn versions(plan: &Plan) -> Vec<Version> {
 /// show edits`. A padded file shows its padding as the line that stands for it.
 fn shown_files(version: &Version) -> String {
     let mut out = String::new();
-    if version.boxed {
-        out.push_str("# ==== built with FENNEC_BOXED_TYPES=1 ====\n");
-    }
     for (name, text) in &version.files {
         let _ = writeln!(out, "# ==== {name} ====");
         let mut padded = false;
@@ -617,11 +609,10 @@ fn analyses_agree_in(versions: &[Version], folder: &Path) -> Result<usize, Strin
     Ok(used)
 }
 
-/// How a build is made: with the edit cache or nothing kept, and with types boxed or not.
+/// How a build is made: with the edit cache or nothing kept.
 #[derive(Clone, Copy)]
 struct Way {
     cached: bool,
-    boxed: bool,
 }
 
 /// `fennec build` of the program at `program` into `executable`, with `envs` set: whether it
@@ -637,11 +628,6 @@ fn built(
     command.args(["build"]).arg(program).arg("-o").arg(executable).env("FENNEC_NO_DAEMON", "1");
     for (name, value) in envs {
         command.env(name, value);
-    }
-    if way.boxed {
-        command.env("FENNEC_BOXED_TYPES", "1");
-    } else {
-        command.env_remove("FENNEC_BOXED_TYPES");
     }
     if way.cached {
         command.env("FENNEC_CACHE_AUDIT", "1");
@@ -706,7 +692,7 @@ fn builds_agree(fennec: &Path, versions: &[Version], work: &Path) -> Result<usiz
             &program,
             &kept_executable,
             &[("FENNEC_HOME", &kept_home), ("FENNEC_LINK_KEEP", &kept_objects)],
-            Way { cached: true, boxed: version.boxed },
+            Way { cached: true },
         )
         .map_err(|err| format!("version {at} built with the cache: {err}\n{source}"))?;
         if at == 0 || !kept_built {
@@ -720,7 +706,7 @@ fn builds_agree(fennec: &Path, versions: &[Version], work: &Path) -> Result<usiz
             &program,
             &cold_executable,
             &[("FENNEC_HOME", &cold_home), ("FENNEC_LINK_KEEP", &cold_objects)],
-            Way { cached: false, boxed: version.boxed },
+            Way { cached: false },
         )
         .map_err(|err| format!("version {at} built with nothing kept: {err}\n{source}"))?;
         if !cold_built {
@@ -773,9 +759,9 @@ mod tests {
         Edit, PIECES, Plan, analyses_agree, builds_agree, check_folder, checks_agree, loaded, versions,
     };
 
-    /// An edit switching `switched`, moving none, laid out as `boxed` says.
-    fn edit(switched: &[(usize, usize)], moved: bool, boxed: bool) -> Edit {
-        Edit { switched: switched.to_vec(), moved, boxed }
+    /// An edit switching `switched`, moving the first of them where `moved` says.
+    fn edit(switched: &[(usize, usize)], moved: bool) -> Edit {
+        Edit { switched: switched.to_vec(), moved }
     }
 
     /// The first way of writing every piece makes a program, of several files, that checks.
@@ -795,7 +781,7 @@ mod tests {
     /// A short run of edits, as the gate runs: a body, a number turning negative away from where it
     /// indexes, a field added and a declaration moved, a file growing past its span slot, an
     /// import renamed, an enum's module swapped, a function and its import moved to another file
-    /// and a default changed, some built with types boxed. Each is built reusing the edit cache and
+    /// and a default changed. Each is built reusing the edit cache and
     /// with nothing kept, byte for byte the same. It needs `fennec` built beside the tests, found
     /// as every other test here finds it, on Windows too, where the path it had named no `.exe`. Where building is asked for,
     /// by `FENNEC_EXPECT_LLVM` as CI and the gate set it, not being able to fails it, saying why;
@@ -814,13 +800,13 @@ mod tests {
         let plan = Plan {
             order: (0..PIECES.len()).collect(),
             edits: vec![
-                edit(&[(0, 1)], false, false),
-                edit(&[(11, 1)], false, false),
-                edit(&[(10, 1), (0, 2)], true, true),
-                edit(&[(11, 2), (10, 2)], false, false),
-                edit(&[(15, 1)], false, false),
-                edit(&[(12, 1), (13, 1)], false, false),
-                edit(&[(14, 2), (17, 1)], false, true),
+                edit(&[(0, 1)], false),
+                edit(&[(11, 1)], false),
+                edit(&[(10, 1), (0, 2)], true),
+                edit(&[(11, 2), (10, 2)], false),
+                edit(&[(15, 1)], false),
+                edit(&[(12, 1), (13, 1)], false),
+                edit(&[(14, 2), (17, 1)], false),
             ],
         };
         let work = crate::llvm::work().join("edits-test");
@@ -840,7 +826,7 @@ mod tests {
             for variant in 1..kind.variants.len() {
                 let plan = Plan {
                     order: (0..PIECES.len()).collect(),
-                    edits: vec![edit(&[(piece, variant)], false, false), edit(&[(piece, 0)], false, false)],
+                    edits: vec![edit(&[(piece, variant)], false), edit(&[(piece, 0)], false)],
                 };
                 let carried = checks_agree(&versions(&plan)).unwrap_or_else(|err| unreachable!("{err}"));
                 loads += carried.loads;
@@ -860,7 +846,7 @@ mod tests {
             for variant in 1..kind.variants.len() {
                 let plan = Plan {
                     order: (0..PIECES.len()).collect(),
-                    edits: vec![edit(&[(piece, variant)], false, false), edit(&[(piece, 0)], false, false)],
+                    edits: vec![edit(&[(piece, variant)], false), edit(&[(piece, 0)], false)],
                 };
                 used += analyses_agree(&versions(&plan)).unwrap_or_else(|err| unreachable!("{err}"));
                 versions_made += 3;

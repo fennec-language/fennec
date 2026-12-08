@@ -205,39 +205,21 @@ pub(super) fn same_as_expected_in_both_builds(name: &str, source: &str) -> std::
     Ok(())
 }
 
-/// Built with every type that doesn't contain itself in place and with `FENNEC_BOXED_TYPES=1`, in
-/// dev and release, a program prints `wanted` each way and ends with nothing held.
-pub(super) fn same_in_place_and_boxed(name: &str, source: &str, wanted: &str) -> std::io::Result<()> {
-    same_with_and_without("FENNEC_BOXED_TYPES", name, source, wanted)
-}
-
-/// Built without the switch `switch` and with it set to `1`, in dev and release, a program prints
-/// `wanted` each way and ends with nothing held.
-pub(super) fn same_with_and_without(
-    switch: &str,
-    name: &str,
-    source: &str,
-    wanted: &str,
-) -> std::io::Result<()> {
-    for set in [false, true] {
-        for how in [&[][..], &["--release"][..]] {
-            let dir = folder(name)?;
-            let (program, executable) = (dir.join(format!("{name}.fen")), dir.join(name));
-            std::fs::write(&program, source)?;
-            let mut command = crate::executables::fennec_command();
-            command.arg("build").args(how).arg(&program).arg("-o").arg(&executable).env("FENNEC_HOME", &dir);
-            command.env_remove(switch);
-            if set {
-                command.env(switch, "1");
-            }
-            let built = command.output_before(FENNEC_DEADLINE)?;
-            assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
-            let ran = Command::new(&executable).env("FENNEC_COUNTS", "1").output_within()?;
-            std::fs::remove_dir_all(&dir)?;
-            let said = String::from_utf8_lossy(&ran.stderr).into_owned();
-            assert_eq!(String::from_utf8_lossy(&ran.stdout), wanted, "{switch} {set} {how:?}: {said}");
-            assert!(said.lines().any(|line| line.ends_with(" live 0")), "{switch} {set} {how:?}: {said}");
-        }
+/// Built in dev and release, a program prints `wanted` each way and ends with nothing held.
+pub(super) fn prints_holding_nothing(name: &str, source: &str, wanted: &str) -> std::io::Result<()> {
+    for how in [&[][..], &["--release"][..]] {
+        let dir = folder(name)?;
+        let (program, executable) = (dir.join(format!("{name}.fen")), dir.join(name));
+        std::fs::write(&program, source)?;
+        let mut command = crate::executables::fennec_command();
+        command.arg("build").args(how).arg(&program).arg("-o").arg(&executable).env("FENNEC_HOME", &dir);
+        let built = command.output_before(FENNEC_DEADLINE)?;
+        assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+        let ran = Command::new(&executable).env("FENNEC_COUNTS", "1").output_within()?;
+        std::fs::remove_dir_all(&dir)?;
+        let said = String::from_utf8_lossy(&ran.stderr).into_owned();
+        assert_eq!(String::from_utf8_lossy(&ran.stdout), wanted, "{how:?}: {said}");
+        assert!(said.lines().any(|line| line.ends_with(" live 0")), "{how:?}: {said}");
     }
     Ok(())
 }

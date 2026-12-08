@@ -3,7 +3,7 @@
 //! function's signature, so it's known before its body is checked, even when it calls itself.
 //! Nested functions and arrow functions are their own bodies, so they aren't searched.
 
-use fennec_syntax::{Expr, ExprKind, FStrPart, Stmt, StmtKind};
+use fennec_syntax::{Expr, ExprKind, FStrPart, Span, Stmt, StmtKind};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Effects {
@@ -15,6 +15,50 @@ pub(crate) fn of_body(body: &[Stmt]) -> Effects {
     let mut effects = Effects::default();
     block(body, &mut effects);
     effects
+}
+
+/// The `yield`s of a body inside a `with launch` block (`inside` when the body is one), which
+/// aren't built yet (#3243): a task's failure is caught where its block ends, on the stack of the
+/// code that made it, and a generator's block isn't on its caller's.
+pub(crate) fn yields_in_launch_blocks(body: &[Stmt], inside: bool) -> Vec<Span> {
+    let mut found = Vec::new();
+    for stmt in body {
+        match &stmt.kind {
+            StmtKind::Yield(_) if inside => found.push(stmt.span),
+            StmtKind::If { branches, otherwise } => {
+                for (_, block) in branches {
+                    found.extend(yields_in_launch_blocks(block, inside));
+                }
+                found.extend(yields_in_launch_blocks(otherwise.as_deref().unwrap_or_default(), inside));
+            }
+            StmtKind::With { value, body, .. } => {
+                found.extend(yields_in_launch_blocks(body, inside || launches(value)));
+            }
+            StmtKind::While { body, .. } | StmtKind::For { body, .. } | StmtKind::OnFailure { body, .. } => {
+                found.extend(yields_in_launch_blocks(body, inside));
+            }
+            StmtKind::Expr(value) | StmtKind::Assign { value, .. } => {
+                if let ExprKind::Match { arms, .. } = &value.kind {
+                    for arm in arms {
+                        found.extend(yields_in_launch_blocks(&arm.body, inside));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    found
+}
+
+/// Whether a `with`'s value launches a task: a call of `launch`, with its `?` or without, or
+/// several values, one of them such a call.
+fn launches(value: &Expr) -> bool {
+    match &value.kind {
+        ExprKind::Try { value, .. } => launches(value),
+        ExprKind::Call { callee, .. } => matches!(&callee.kind, ExprKind::Name(name) if name == "launch"),
+        ExprKind::Tuple(items) => items.iter().any(launches),
+        _ => false,
+    }
 }
 
 fn block(body: &[Stmt], effects: &mut Effects) {

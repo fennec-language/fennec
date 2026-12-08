@@ -28,7 +28,7 @@ def batch(clock: Clock, stdout: Stdout, number: int) fails Closed | Crashed:
 def runs(net: Net, clock: Clock, stdout: Stdout) fails Closed | Crashed | NetError:
     with net.listen(0)? as server:
         port = server.port
-        with launch(() => serves(server)?, stop_after=200ms)? as serving:
+        with launch(() => serves(server), stop_after=200ms)? as serving:
             for number in range(1, 4):
                 batch(clock, stdout, number) except why:
                     stdout.print(f"batch {number}: then {why}")

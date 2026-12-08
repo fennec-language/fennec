@@ -249,6 +249,17 @@ pub struct Block {
 pub struct Inst {
     pub kind: InstKind,
     pub span: Span,
+    /// The `with` calls of the program's own sources the step was written in a copy of, innermost
+    /// first: what crashes here leaves each on its way out, as it would leave a call of the source.
+    pub through: Box<[Span]>,
+}
+
+impl Inst {
+    /// A step at `span`, in no copy of a source.
+    #[must_use]
+    pub fn at(kind: InstKind, span: Span) -> Self {
+        Self { kind, span, through: Box::default() }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Hash)]
@@ -582,15 +593,31 @@ pub enum Terminator {
     NoMatch {
         value: Operand,
         span: Span,
+        /// As [`Inst::through`].
+        through: Box<[Span]>,
     },
     /// Ends the program: an `assert` that failed, or a `where` rule that a value written
     /// out breaks.
     Stop {
         message: String,
         span: Span,
+        /// As [`Inst::through`].
+        through: Box<[Span]>,
     },
     /// The checker has shown control never gets here.
     Unreachable,
+}
+
+impl Terminator {
+    /// The `with` calls of the program's own sources an end that crashes is in a copy of, as
+    /// [`Inst::through`].
+    #[must_use]
+    pub fn through(&self) -> &[Span] {
+        match self {
+            Self::NoMatch { through, .. } | Self::Stop { through, .. } => through,
+            _ => &[],
+        }
+    }
 }
 
 impl InstKind {

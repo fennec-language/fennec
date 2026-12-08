@@ -35,10 +35,7 @@ pub(crate) fn kept(path: &str, cache: &Cache) -> Option<(fennec_blake3::Hash, St
         return Some(held);
     }
     let state = cache.kit_state(&name_of(path), BUILD)?;
-    let files = kept_files(path, &state)?;
-    if !crate::verdict::same_files(&state, &files) {
-        return None;
-    }
+    let files = crate::verdict::unchanged(path, &state)?;
     let image = cache.written_hash("run-image", &image_name(path))?;
     let kept = kept_hash(path, &files, image);
     crate::held::note_image(path, &files, (image, kept.clone()));
@@ -70,16 +67,6 @@ pub(crate) fn program(path: &str, cache: &Cache, image: fennec_blake3::Hash) -> 
     Some(program)
 }
 
-/// The files a kept image is held to, by the state it was kept with: a kit's files, or a single
-/// file's, which are the files it read last time and reads again unless one changed.
-fn kept_files(path: &str, state: &KitState) -> Option<Vec<KitFile>> {
-    if std::path::Path::new(path).is_dir() {
-        crate::verdict::kit_files(path, Some(state))
-    } else {
-        crate::verdict::noted_files(state)
-    }
-}
-
 /// What says a kept image is the program another run built, so that run's executable can be run
 /// again: the image, and what the executable shows of where it came from, which the image doesn't
 /// hold. That's the path the program was given as and where that is, which name every file in a
@@ -92,12 +79,7 @@ fn kept_files(path: &str, state: &KitState) -> Option<Vec<KitFile>> {
 fn kept_hash(path: &str, files: &[KitFile], image: fennec_blake3::Hash) -> String {
     let mut hasher = fennec_blake3::Hasher::new_derive_key("fennec kept image 2026-11-24");
     hasher.update(format!("{path}\0{}\0", crate::run::absolute(path)).as_bytes());
-    let mut each: Vec<(&str, String)> =
-        files.iter().map(|file| (file.module.as_str(), file.text.to_hex())).collect();
-    each.sort();
-    for (module, text) in each {
-        hasher.update(format!("{module}\0{text}\n").as_bytes());
-    }
+    crate::verdict::hash_files(&mut hasher, files);
     hasher.update(image.as_bytes());
     hasher.finalize().to_hex()
 }
@@ -117,7 +99,7 @@ pub(crate) fn store(path: &str, cache: &Cache, files: &[KitFile], program: &Prog
     let noted = crate::verdict::with_embedded(files, program);
     fennec_build::kept("keep the kit's state", cache.store_kit_state(&name_of(path), BUILD, &noted))?;
     let state = cache.kit_state(&name_of(path), BUILD)?;
-    let files = kept_files(path, &state)?;
+    let files = crate::verdict::files_now(path, Some(&state))?;
     let image = fennec_blake3::hash(&bytes);
     let kept = kept_hash(path, &files, image);
     // The build daemon holds it for the next run of these same files, which then reads nothing.
@@ -126,7 +108,7 @@ pub(crate) fn store(path: &str, cache: &Cache, files: &[KitFile], program: &Prog
 }
 
 /// What a kit's files are now, with what was last noted to save reading them.
-pub(crate) fn files_now(path: &str, cache: &Cache) -> Option<Vec<KitFile>> {
+pub(crate) fn kit_files_now(path: &str, cache: &Cache) -> Option<Vec<KitFile>> {
     let state: Option<KitState> = cache.kit_state(&name_of(path), BUILD);
     crate::verdict::kit_files(path, state.as_ref())
 }

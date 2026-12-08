@@ -209,14 +209,14 @@ impl<'p> Machine<'p> {
                     let value = value.as_ref().map_or(Value::Unit, |value| read(&locals, value));
                     return Ok((value, locals));
                 }
-                Terminator::NoMatch { value, span } => {
+                Terminator::NoMatch { value, span, .. } => {
                     let shown = text::repr(&read(&locals, value));
                     return match shown {
                         Some(shown) => fail(format!("no case matches {shown}"), *span),
                         None => not_here("a match no case takes"),
                     };
                 }
-                Terminator::Stop { message, span } => return fail(message.clone(), *span),
+                Terminator::Stop { message, span, .. } => return fail(message.clone(), *span),
                 Terminator::Unreachable => return not_here("code the checker says is unreachable"),
             };
         }

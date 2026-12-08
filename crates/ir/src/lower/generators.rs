@@ -400,8 +400,11 @@ impl<'a> Lowering<'a> {
         let pc = self.temporary(Type::Int);
         self.emit(InstKind::GetSlot { dest: pc, generator: this.clone(), slot: slot::PC }, span);
         self.branch_if_pc(pc, RUNNING, span, |lowering| {
-            lowering
-                .finish(Terminator::Stop { message: "this generator is already running".to_owned(), span });
+            lowering.finish(Terminator::Stop {
+                message: "this generator is already running".to_owned(),
+                span,
+                through: Box::default(),
+            });
         });
         for ended in [FINISHED, FAILED] {
             self.branch_if_pc(pc, ended, span, |lowering| {
@@ -876,7 +879,7 @@ impl<'a> Lowering<'a> {
         // What's after the marker is the help the runtime shows under the error.
         let message =
             format!("this generator has already been used{}{}", fennec_syntax::HELP_MARK, USED_ONCE);
-        self.finish(Terminator::Stop { message, span });
+        self.finish(Terminator::Stop { message, span, through: Box::default() });
         self.current = otherwise;
         let kind = InstKind::SetSlot {
             generator: generator.clone(),
@@ -931,7 +934,7 @@ impl<'a> Lowering<'a> {
         // can't fail never gets here, so its slot isn't read as anything.
         let Some(own) = self.generator_error(generator) else {
             let message = "a generator that can't fail failed, which is a bug in the compiler".to_owned();
-            self.finish(Terminator::Stop { message, span });
+            self.finish(Terminator::Stop { message, span, through: Box::default() });
             return Ok(());
         };
         // The checker refuses a generator that can fail looped over where its failure can't pass
@@ -989,12 +992,12 @@ fn make_block_function(
     let made = LocalId(locals.len());
     locals.push(Local { name: None, ty: item, copied: false });
     let mut insts =
-        vec![Inst { kind: InstKind::MakeGenerator { dest: made, generator: name.to_owned(), args }, span }];
+        vec![Inst::at(InstKind::MakeGenerator { dest: made, generator: name.to_owned(), args }, span)];
     let mut result = made;
     if matches!(returns, Type::Result(..)) {
         result = LocalId(locals.len());
         locals.push(Local { name: None, ty: returns.clone(), copied: false });
-        insts.push(Inst { kind: InstKind::MakeOk { dest: result, value: Some(Operand::Local(made)) }, span });
+        insts.push(Inst::at(InstKind::MakeOk { dest: result, value: Some(Operand::Local(made)) }, span));
     }
     Function {
         name: name.to_owned(),
@@ -1017,7 +1020,7 @@ fn stop_on_failure(
     span: Span,
 ) {
     let this = Operand::Local(LocalId(0));
-    let inst = |kind: InstKind| Inst { kind, span };
+    let inst = |kind: InstKind| Inst::at(kind, span);
     let (ended, failed, held, said) =
         (temporary(Type::Int), temporary(Type::Bool), temporary(error), temporary(Type::Str));
     let shown = "a generator's cleanup failed as it was let go by its last owner: ".to_owned();
@@ -1073,7 +1076,7 @@ fn abandon_function(
         LocalId(locals.len() - 1)
     };
     let pc = temporary(Type::Int);
-    let inst = |kind: InstKind| Inst { kind, span };
+    let inst = |kind: InstKind| Inst::at(kind, span);
     let mut blocks = vec![crate::Block {
         insts: vec![inst(InstKind::GetSlot { dest: pc, generator: this.clone(), slot: slot::PC })],
         end: Terminator::Unreachable,

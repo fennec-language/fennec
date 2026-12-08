@@ -210,7 +210,11 @@ impl Lowering<'_> {
         let (empty, found) = (self.new_block(), self.new_block());
         self.finish(Terminator::Branch { cond: Operand::Local(first), then: empty, otherwise: found });
         self.current = empty;
-        self.finish(Terminator::Stop { message: format!("`{name}` of an empty list"), span });
+        self.finish(Terminator::Stop {
+            message: format!("`{name}` of an empty list"),
+            span,
+            through: Box::default(),
+        });
         self.current = found;
         Ok(Operand::Local(best))
     }

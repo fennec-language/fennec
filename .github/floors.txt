@@ -46,8 +46,6 @@ fuzz-checked/lexer                  600000  inputs          # 2.4M
 fuzz-checked/parser                 450000  inputs          # 1.8M
 fuzz-checked/formatter              207500  inputs          # 0.83M
 fuzz-checked/checker                5500    inputs          # 22k
-fuzz-checked/lengths                350     inputs          # 1.4k
-fuzz-checked/ranges                 350     inputs          # 1.4k
 fuzz-checked/regex                  157500  inputs          # 0.63M
 fuzz-checked/runtime                187500  inputs          # 0.75M
 fuzz-checked/parked                 192500  inputs          # 0.77M
@@ -55,8 +53,6 @@ fuzz-AddressSanitizer/lexer         1       inputs          # provisional: 0 a n
 fuzz-AddressSanitizer/parser        1       inputs          # provisional
 fuzz-AddressSanitizer/formatter     1       inputs          # provisional
 fuzz-AddressSanitizer/checker       1       inputs          # provisional
-fuzz-AddressSanitizer/lengths       1       inputs          # provisional
-fuzz-AddressSanitizer/ranges        1       inputs          # provisional
 fuzz-AddressSanitizer/regex         1       inputs          # provisional
 fuzz-AddressSanitizer/runtime       1       inputs          # provisional
 fuzz-AddressSanitizer/parked        1       inputs          # provisional

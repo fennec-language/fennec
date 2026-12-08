@@ -1408,8 +1408,8 @@ user = found else return f"Nobody here is called {name}."
 - A one-line `x if condition else y` and a missing value's `else` can't share an expression without parentheses, since `ports.get(name) else 80 if given else 8080` reads two ways: write `ports.get(name) else (80 if given else 8080)`, or give one of them its own line. <!-- claim: one-line-x-if-condition -->
   `fennec fix` writes the parentheses the way it's read. <!-- claim: fennec-fix-writes-parentheses-way -->
 - Taking from an empty collection gives `None`: `list.pop()` returns `T?`, as a queue's `pop` does, so draining one reads `next = todo.pop() else break`. <!-- claim: taking-from-empty-collection-gives -->
-  `pop(at)` stops the program on a position that isn't there, like `items[at]`. <!-- claim: pop-at-stops-program-position -->
-  A dict's `pop(key)` stops the program on a key that isn't there, like `ages[key]`, and `remove(key)` gives `V?` instead: the value, or `None`, so `if ages.remove(name) is None:` asks whether it was there. <!-- claim: dict-pop-key-stops-program -->
+  `pop(at)` gives `None` for a position that isn't there, as every method that can miss does, where `items[at]` stops the program. <!-- claim: pop-at-gives-none-position -->
+  A dict's `pop(key)` and `remove(key)` give `V?` the same way: the value, or `None`, so `if ages.remove(name) is None:` asks whether it was there, where `ages[key]` stops the program. <!-- claim: dict-pop-key-remove-key -->
   A list's and a set's `remove(item)` give `T?` the same way, never stopping on what isn't there. <!-- claim: list-set-remove-item-give -->
   `discard(x)` takes it out if it's there and gives nothing, on all three, for a line that only takes something out: `items.remove(x)` on a line of its own is refused, since nothing uses what it gives back, and the fix writes `discard`. <!-- claim: discard-x-takes-out-if -->
   `items.get(at)` gives `T?` for a position that may not be there, counting from the end when it's negative as `items[at]` does. <!-- claim: items-get-at-gives-t -->

@@ -550,7 +550,7 @@ pub fn given() -> impl Iterator<Item = (&'static str, &'static str)> {
 #[cfg(test)]
 mod tests {
     /// Each file of the standard library has its own range of spans, so a span names the file it's
-    /// in and reads its own text, which `fennec fix --migrate --std` writes back by.
+    /// in and reads its own text.
     #[test]
     fn each_library_file_has_its_own_spans() {
         let files: Vec<(&str, &str)> = super::prelude_files().collect();

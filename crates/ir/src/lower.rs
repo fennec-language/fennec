@@ -159,14 +159,21 @@ fn lower_from(
     take_what_was_found(&mut program, &context);
     (program.structs, program.enums, program.errors) = (defs, enums, errors);
     crate::arrays::spill_big_arrays(&mut program);
-    at_the_text(&mut program, &module.copied);
+    at_the_text(&mut program, module);
     program
 }
 
 /// Each step's place, where it's in a copy of the program's text the checker wrote in, as the
 /// text it copies, so what goes wrong there says where it's written. Each copy was lowered with
-/// the types found for its own spans (#2056); nothing after this finds anything by span.
-fn at_the_text(program: &mut Program, copied: &[fennec_syntax::Copied]) {
+/// the types found for its own spans (#2056); nothing after this finds anything by span. So is
+/// the call each copy of the standard library's text a `with` wrote in is for.
+fn at_the_text(program: &mut Program, module: &Module) {
+    let copied = &module.copied;
+    program.std_calls = module
+        .std_calls
+        .iter()
+        .map(|copy| fennec_syntax::StdCall { call: copy.call.copied_from(copied), ..*copy })
+        .collect();
     if copied.is_empty() {
         return;
     }

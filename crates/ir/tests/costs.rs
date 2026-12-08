@@ -61,6 +61,19 @@ fn changing_ones_own_copy_of_a_parameter_copies_what_the_caller_holds() {
 }
 
 #[test]
+fn a_field_of_a_tables_item_is_followed_and_a_sibling_isnt_shared() {
+    let held = "from std.collections import Id, Table\n\nstruct Unit:\n    team: str\n    items: list[int]\n\n\
+                struct World:\n    units: Table[Unit]\n\n\
+                def f(ref world: World, actor: Id[Unit]) -> int:\n    medic = world.units[actor]\n    \
+                HOLD = medic.HOLD\n    world.units[actor].items.append(1)\n    return len(f\"{HOLD}\")\n";
+    assert_eq!(copies(&held.replace("HOLD", "team")).unwrap(), Vec::<String>::new());
+    assert_eq!(
+        copies(&held.replace("HOLD", "items")).unwrap(),
+        ["`world.units[actor].items` is copied here, since `items` still holds it and is used again"]
+    );
+}
+
+#[test]
 fn a_field_changed_in_place_is_named_and_a_sibling_isnt_shared() {
     let source = "struct World:\n    positions: list[int]\n    names: list[str]\n\n\
                   def f(ref world: World) -> int:\n    snapshot = world.positions\n    world.names.append(\"a\")\n    \

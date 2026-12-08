@@ -59,12 +59,17 @@ pub extern "C" fn crash_resume(number: i64) {
     set_failed(1);
 }
 
-/// `fennec_crash_caught(held, notes)`: a `with launch` block's crash cleanup has ended. Gives back 1
-/// when the crash ends at that block, as a stop its task's failure caused, with the crash's notes
-/// handed back in `notes`, and 0 when it goes on, as `fennec_crash_resume` has it. Nothing catches
-/// a crash yet, so it always goes on: `notes` is left 0.
-pub extern "C" fn crash_caught(number: i64, notes: &mut i64) -> i64 {
+/// `fennec_crash_caught(held, said, notes)`: a `with launch` block's crash cleanup has ended, saying
+/// `said`, a string's block or 0, which it takes over. Gives back 1 when the crash ends at that
+/// block, as a stop its task's failure caused, with the crash's notes handed back in `notes` and
+/// `said` let go of, and 0 when it goes on: `said` is noted on it, as `fennec_crash_note` notes it,
+/// and it goes on as `fennec_crash_resume` has it. Nothing catches a crash yet, so it always goes
+/// on: `notes` is left 0.
+pub extern "C" fn crash_caught(number: i64, said: i64, notes: &mut i64) -> i64 {
     *notes = 0;
+    if said != 0 {
+        crash_note(number, said);
+    }
     crash_resume(number);
     0
 }

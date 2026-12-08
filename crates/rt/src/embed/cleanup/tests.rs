@@ -44,19 +44,24 @@ fn failure() -> Option<String> {
     with(|state| state.failure.as_ref().map(|failure| failure.message.clone()))
 }
 
-/// A `with launch` block's cleanup that catches nothing ends as any crash's cleanup does: the crash
-/// goes on, with no notes handed back.
+/// A `with launch` block's cleanup that catches nothing ends as any crash's cleanup does: what it
+/// said is noted on the crash, which goes on, with no notes handed back.
 #[test]
 fn a_crash_nothing_catches_goes_on_as_after_any_cleanup() {
     begin();
     crash("the block crashed");
     let held = crash_hold();
     assert!(!failed());
+    let said = with(|state| super::super::heap::text_address(state, "the well is dry"));
     let mut notes = -1;
-    assert_eq!(crash_caught(held, &mut notes), 0, "not caught");
+    assert_eq!(crash_caught(held, said, &mut notes), 0, "not caught");
     assert_eq!(notes, 0, "no notes");
     assert!(failed());
-    assert_eq!(failure().as_deref(), Some("the block crashed"));
+    assert_eq!(
+        failure().as_deref(),
+        Some("the block crashed\nnote: the cleanup failed: the well is dry"),
+        "what the cleanup said is noted, as `fennec_crash_note` notes it"
+    );
     assert!(!threads::cleaning_up(), "the cleanup's over");
     finish();
 }

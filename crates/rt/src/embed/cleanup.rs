@@ -101,8 +101,13 @@ pub extern "C" fn crash_caught(number: i64, said: i64, notes: &mut i64) -> i64 {
         noted && is_the_stop && !super::failed()
     };
     if !caught {
+        // The stop passing a block whose task failed carries that failure as a note of its own, as
+        // the failure that takes its place further out does: it's a task's failure beside the one
+        // that comes out, not a cleanup's. On a real crash it's what the block's cleanup failed
+        // with, as before.
+        let how = if is_the_stop { "" } else { CLEANUP_FAILED };
         if said != 0 {
-            crash_note(number, said);
+            note_on(number, said, how);
         }
         crash_resume(number);
         return 0;
@@ -136,6 +141,14 @@ pub extern "C" fn crash_caught(number: i64, said: i64, notes: &mut i64) -> i64 {
 /// didn't. A failure is a note on the crash, under its message, as a failed block's cleanup is on
 /// its failure.
 pub extern "C" fn crash_note(number: i64, text: i64) {
+    note_on(number, text, CLEANUP_FAILED);
+}
+
+/// What a note a crash's cleanup failed with starts with.
+const CLEANUP_FAILED: &str = "the cleanup failed: ";
+
+/// Notes `text`, a string's block it lets go of, on the crash held as `number`, after `how`.
+fn note_on(number: i64, text: i64, how: &str) {
     let Ok(at) = u64::try_from(text) else { return };
     let note = with(|state| {
         let note = state.heap.block(at).map(super::heap::block_text);
@@ -145,7 +158,8 @@ pub extern "C" fn crash_note(number: i64, text: i64) {
     let Some(note) = note.filter(|note| !note.is_empty()) else { return };
     held(|held| {
         if let Some((Some(crash), _)) = held.get_mut(&number) {
-            crash.message.push_str("\nnote: the cleanup failed: ");
+            crash.message.push_str("\nnote: ");
+            crash.message.push_str(how);
             crash.message.push_str(&note.replace('\n', "\n  "));
         }
     });

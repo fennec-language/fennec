@@ -1,0 +1,5 @@
+error: index 3 is out of range for length 3
+ --> <dir>/array_past_the_end.fen:4:18
+  |
+4 |     stdout.print(values[at + 0])
+  |                  ^^^^^^^^^^^^^^

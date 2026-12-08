@@ -1,9 +1,0 @@
-source 7cba137d19c510c931df0cc93d93d8b538eec466ab1e0fc3c6c1ae9d8112db75
-code 0
-stdout 50
-2 1 None []
-37 [] none
-ash True
-3 2 None
-[[], []]
-stderr 0

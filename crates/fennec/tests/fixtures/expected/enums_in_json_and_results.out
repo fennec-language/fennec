@@ -1,0 +1,10 @@
+err Failure.Why(reason="a reason long enough to be held as a block of its own")
+err Failure.Plain
+ok 2
+{"token": {"Word": {"text": "a string long enough that it can't be held inline"}}, "tokens": ["Blank", {"Num": {"value": 2}}, {"Word": {"text": "x"}}], "name": "a string long enough that it can't be held inline"}
+True Doc(token=Token.Word(text="a string long enough that it can't be held inline"), tokens=[Token.Blank, Token.Num(value=2), Token.Word(text="x")], name="a string long enough that it can't be held inline")
+Token.Word(text="a string long enough that it can't be held inline")
+[Token.Blank, Token.Num(value=2), Token.Word(text="x")]
+5
+Shape.Circle(radius=1.5) Shape.Empty [Shape.Rect(w=1.0, h=2.0)]
+Shape.Rect(w=1.0, h=2.0)

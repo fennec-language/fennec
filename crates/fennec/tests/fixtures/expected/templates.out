@@ -1,0 +1,5 @@
+select <str ash> where score > <int 10> order by score
+no values <int 10><str ash>
+score desc
+name >5
+least 

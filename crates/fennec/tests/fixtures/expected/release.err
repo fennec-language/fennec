@@ -1,0 +1,5 @@
+error: index 5 is out of range for length 2
+  --> release.fen:21:18
+   |
+21 |     stdout.print([1, 2][5])
+   |                  ^^^^^^^^^

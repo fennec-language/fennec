@@ -1,0 +1,5 @@
+HELLO hello HeLLo 2 0
+WÖRLD wörld wörLd 3 0
+   None 0
+MIXED 123 mixed 123 MiXeD 123 None 0
+["a", "b", "c"] ["a", "b", "", "c"] [] ["x", "x"]

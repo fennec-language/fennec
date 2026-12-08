@@ -1,0 +1,8 @@
+error: index 4 is out of range for length 4
+  --> <dir>/eight_a_turn.fen:31:30
+   |
+31 |         total += items[at] + items[at + 2]
+   |                              ^^^^^^^^^^^^^
+   |
+   = in `past`
+   = called from `main` at <dir>/eight_a_turn.fen:39:18

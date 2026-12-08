@@ -4166,8 +4166,7 @@ fn what_each_file_imports_is_its_own() {
 }
 
 /// A program the store has is the one built with the output switches a run has now: one run
-/// with `FENNEC_BOXED_RESULTS` or `FENNEC_STRIP_FACTS` makes a program of its own, and runs
-/// without them go on using theirs.
+/// with `FENNEC_STRIP_FACTS` makes a program of its own, and runs without it go on using theirs.
 ///
 /// Counted by the programs the store holds, each under its root, since how a run puts one out
 /// differs: on a Mac it's the store's own file, and elsewhere a copy, a new file every run.
@@ -4199,7 +4198,6 @@ fn a_run_with_another_output_switch_never_gets_the_program_built_without_it() {
             .current_dir(&dir)
             .env("FENNEC_HOME", dir.join("home"))
             .env_remove("FENNEC_NO_CACHE")
-            .env_remove("FENNEC_BOXED_RESULTS")
             .env_remove("FENNEC_STRIP_FACTS");
         if let Some(switch) = switch {
             command.env(switch, "1");
@@ -4210,11 +4208,13 @@ fn a_run_with_another_output_switch_never_gets_the_program_built_without_it() {
     };
     assert_eq!(run(None), 1, "the first run builds its program");
     assert_eq!(run(None), 0, "a second runs the one the store has");
-    for switch in ["FENNEC_BOXED_RESULTS", "FENNEC_STRIP_FACTS"] {
-        assert_eq!(run(Some(switch)), 1, "a run with {switch} builds a program of its own");
-        assert_eq!(run(Some(switch)), 0, "and runs it again with {switch}");
-    }
-    assert_eq!(run(None), 0, "a run without them has its own still");
+    assert_eq!(
+        run(Some("FENNEC_STRIP_FACTS")),
+        1,
+        "a run with FENNEC_STRIP_FACTS builds a program of its own"
+    );
+    assert_eq!(run(Some("FENNEC_STRIP_FACTS")), 0, "and runs it again with FENNEC_STRIP_FACTS");
+    assert_eq!(run(None), 0, "a run without it has its own still");
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -10566,9 +10566,6 @@ fn a_switch_that_changes_a_program_never_gets_one_built_without_it() -> std::io:
             "FENNEC_CHECK_PROOFS",
             "FENNEC_STRIP_FACTS",
             "FENNEC_THREADS_RUNTIME",
-            "FENNEC_BOXED_RESULTS",
-            "FENNEC_BOXED_TYPES",
-            "FENNEC_BOXED_DICT_VALUES",
             "FENNEC_AUDIT",
             "FENNEC_NO_CACHE",
         ] {
@@ -10601,9 +10598,6 @@ fn a_switch_that_changes_a_program_never_gets_one_built_without_it() -> std::io:
         ("FENNEC_CHECK_PROOFS", "1"),
         ("FENNEC_STRIP_FACTS", "1"),
         ("FENNEC_THREADS_RUNTIME", "0"),
-        ("FENNEC_BOXED_RESULTS", "1"),
-        ("FENNEC_BOXED_TYPES", "1"),
-        ("FENNEC_BOXED_DICT_VALUES", "1"),
         ("FENNEC_AUDIT", "1"),
     ]
     .into_iter()
@@ -11025,10 +11019,10 @@ const EDITS: &[(&str, &[(&str, &str)])] = &[
 
 /// A build of `edited.fen` in `dir` for [`an_edit_build_makes_what_a_build_without_the_cache_makes`]:
 /// its output, the objects it linked in order, and the program. It's from the cache in `dir`, or
-/// with none, and with types boxed or not.
+/// with none, and with facts stripped (`FENNEC_STRIP_FACTS`) or not.
 type EditBuilt = (Output, Vec<Vec<u8>>, Vec<u8>);
 
-fn edit_build(dir: &Path, name: &str, cached: bool, boxed: bool) -> std::io::Result<EditBuilt> {
+fn edit_build(dir: &Path, name: &str, cached: bool, stripped: bool) -> std::io::Result<EditBuilt> {
     use crate::executables::Within as _;
     let objects = dir.join(format!("{name}-objects"));
     let mut command = crate::executables::fennec_command();
@@ -11038,10 +11032,10 @@ fn edit_build(dir: &Path, name: &str, cached: bool, boxed: bool) -> std::io::Res
     } else {
         command.env("FENNEC_HOME", dir.join("no-home")).env("FENNEC_NO_CACHE", "1");
     }
-    if boxed {
-        command.env("FENNEC_BOXED_TYPES", "1");
+    if stripped {
+        command.env("FENNEC_STRIP_FACTS", "1");
     } else {
-        command.env_remove("FENNEC_BOXED_TYPES");
+        command.env_remove("FENNEC_STRIP_FACTS");
     }
     let output = command.output_within()?;
     assert!(output.status.success(), "{name}: {}", text(&output.stderr));
@@ -11077,7 +11071,7 @@ fn compiled_of(output: &Output) -> Option<(usize, usize)> {
 /// What a dev build makes after an edit, from the cache the builds before it filled, is what a
 /// build with no cache at all makes: every object it links and the program, byte for byte. Each
 /// of the edits changes what some function's object is made from in a way of its own (see
-/// [`EDITS`]), and a switch that lays types out another way goes on, then off again. So whatever
+/// [`EDITS`]), and a switch that changes what's built, stripping facts, goes on, then off again. So whatever
 /// a build reuses, it can never be an object made from anything but what it would make now.
 #[test]
 fn an_edit_build_makes_what_a_build_without_the_cache_makes() -> std::io::Result<()> {
@@ -11130,18 +11124,19 @@ fn an_edit_build_makes_what_a_build_without_the_cache_makes() -> std::io::Result
         "{reused:?}"
     );
     std::fs::write(dir.join("edited.fen"), EDITED_BASE)?;
-    let boxed = (edit_build(&dir, "boxed", true, true)?, edit_build(&dir, "boxed-whole", false, true)?);
-    same("types boxed", "boxed", &boxed.0, &boxed.1);
-    assert!(boxed.0.2 != base.1.2, "boxing types changed nothing: the switch tests nothing here");
+    let stripped =
+        (edit_build(&dir, "stripped", true, true)?, edit_build(&dir, "stripped-whole", false, true)?);
+    same("facts stripped", "stripped", &stripped.0, &stripped.1);
+    assert!(stripped.0.2 != base.1.2, "stripping facts changed nothing: the switch tests nothing here");
     // Back as it was, the program is the first one again, from the store; and a program not built
-    // before reuses what was compiled with types in place.
+    // before reuses what was compiled with facts kept.
     assert!(
         edit_build(&dir, "back", true, false)?.2 == base.1.2,
-        "the program after boxing and back changed"
+        "the program after stripping facts and back changed"
     );
     std::fs::write(dir.join("edited.fen"), EDITED_BASE.replace("LIMIT = 40", "LIMIT = 42"))?;
     let last = (edit_build(&dir, "last", true, false)?, edit_build(&dir, "last-whole", false, false)?);
-    same("types in place again", "last", &last.0, &last.1);
+    same("facts kept again", "last", &last.0, &last.1);
     std::fs::remove_dir_all(&dir)?;
     Ok(())
 }

@@ -8,8 +8,8 @@
 //! error are the daemon's, so what the build prints goes where an in-process build's would. The
 //! request starts with [`MAGIC`] and the daemon's build of Fennec, which a child from any other
 //! build refuses. Then come sections, each a tag, its length and its bytes, ended by [`END`]:
-//! - request: [`JOB`], [`PROGRAM`], [`SIGNATURES`], and section 4, the LLVM lane's kept
-//!   analyses, once they go too;
+//! - request: [`JOB`], [`PROGRAM`], [`SIGNATURES`], and section 4, the code generator's
+//!   kept analyses, once they go too;
 //! - answer: [`STARTED`] once the request is read, then [`RESULT`], then the analyses it changed.
 //!
 //! A child runs in a process group of its own, with the tools it runs. Whoever ends it ends the

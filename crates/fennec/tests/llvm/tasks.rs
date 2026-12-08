@@ -8,8 +8,8 @@ use crate::executables::{FENNEC_DEADLINE, Running, Within, runtime_built};
 
 use super::common::{
     apart_from, counts_of, cpu_with_the_sanitizers_cost, fennec, folder, measured, outcome, peak_memory_of,
-    printed_by, prints_in_both_builds, prints_with_nothing_left, ready, same_as_expected_in_both_builds,
-    same_as_pinned, same_with_and_without,
+    printed_by, prints_holding_nothing, prints_in_both_builds, prints_with_nothing_left, ready,
+    same_as_expected_in_both_builds, same_as_pinned,
 };
 
 /// The same in a program with tasks, where a lock's value is read through the lock's edge: 2,000
@@ -106,16 +106,15 @@ fn a_value_out_of_its_list_or_dict_goes_back_when_a_task_crashes() -> std::io::R
 /// block they name, and no block made for the message itself: a string, short, long and empty; a
 /// struct of numbers, bools and a narrow number; one holding strings, an optional string and bytes;
 /// and a struct of those inside another. Each arrives as sent, the sender keeps and changes its
-/// own, and a message holding a list still goes as a block. It prints the same with
-/// `FENNEC_BLOCK_MESSAGES=1`, where each goes as a block, in dev and release, and ends with
-/// nothing held. CI runs it under the address and thread sanitizers, at 1, 4 and 8 threads.
+/// own, and a message holding a list still goes as a block. It prints what it should in dev and
+/// release, and ends with nothing held. CI runs it under the address and thread sanitizers, at 1,
+/// 4 and 8 threads.
 #[test]
 fn a_flat_message_crosses_a_channel_as_its_words() -> std::io::Result<()> {
     if !ready() || !crate::executables::threads_runtime_built() {
         return Ok(());
     }
-    same_with_and_without(
-        "FENNEC_BLOCK_MESSAGES",
+    prints_holding_nothing(
         "flat_messages",
         include_str!("../fixtures/workers/flat_messages.fen"),
         include_str!("../fixtures/workers/flat_messages.out"),
@@ -125,16 +124,15 @@ fn a_flat_message_crosses_a_channel_as_its_words() -> std::io::Result<()> {
 /// Enums in messages: an enum, a struct holding one, an enum holding another, a union and a struct
 /// holding one, a struct holding an optional number, and an enum with a case holding a list, which
 /// isn't flat. A struct holding a flat enum crosses as its words, with a copy of the blocks only its
-/// case names. Each case arrives as sent while the sender changes its own. It prints the same with
-/// `FENNEC_BLOCK_MESSAGES=1`, in dev and release, and ends with nothing held. CI runs it under the
-/// address and thread sanitizers, at 1, 4 and 8 threads.
+/// case names. Each case arrives as sent while the sender changes its own. It prints what it should
+/// in dev and release, and ends with nothing held. CI runs it under the address and thread
+/// sanitizers, at 1, 4 and 8 threads.
 #[test]
 fn an_enum_in_a_message_crosses_whole_as_its_words_or_a_block() -> std::io::Result<()> {
     if !ready() || !crate::executables::threads_runtime_built() {
         return Ok(());
     }
-    same_with_and_without(
-        "FENNEC_BLOCK_MESSAGES",
+    prints_holding_nothing(
         "enum_messages",
         include_str!("../fixtures/workers/enum_messages.fen"),
         include_str!("../fixtures/workers/enum_messages.out"),
@@ -2171,7 +2169,7 @@ fn what_main_printed_comes_out_before_a_block_end_waits_for_its_task() -> std::i
 
 /// A stop cuts a task's read of standard input short, as `docs/language.md` says it cuts every
 /// wait the task is in. The read waited on a blocking thread, which a stop couldn't cut, so the
-/// stopped task's block waited until input came or ended (reviewer round 3, 2026-12-04). The task
+/// stopped task's block waited until input came or ended (found 2026-12-04). The task
 /// reads a line in a block whose end gives it 200 ms, with standard input held open and silent:
 /// the block ends at its stop. Built for a heap audit and run under it, on 1, 4 and 16 threads: it
 /// ends with nothing live and nothing said.
